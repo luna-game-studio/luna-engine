@@ -1,0 +1,332 @@
+# Scripting guide
+
+How to write a module in TypeScript. A script module is a full module ([module-authoring.md](module-authoring.md)): a manifest, a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, faults and reload, with the same rules and checks as a Rust or hot module. The design is [design/scripting.md](../design/scripting.md); this guide is how to use it.
+
+Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `counter`, `turret` and `orbit` beside it, and the TypeScript gameplay module `game.combat` (`crates/luna-example-gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
+
+## 1. Where scripts fit
+
+luna has three ways to add a module (ADR 0023): a Rust crate built as a native shared library, the same crate linked into the web build, and a script module. Scripts are the flexible path on every target, and on the web the only way to add code the build did not include. The static module `luna.script` (crate `luna-script`) is the script host: it adds each script module as a child module of its own (`build = "script"`), which requires `luna.script`, so disabling the host suspends every script module.
+
+A game adds its script modules at startup, natively from their directory, in the web build from their text (`luna_script::load_files`, without docs):
+
+```rust
+    luna_script::load(&mut app, "examples/guide/spin.toml").unwrap();
+```
+
+Agents and tools add one with the capability `script.load { path }` and list them with `script.list` (backend, trust, entry file and the last error with its TypeScript position).
+
+## 2. Files and manifest
+
+A module is one directory:
+
+```text
+crates/luna-script/examples/guide/
+  spin.toml          the manifest, read before any code runs
+  spin.ts            the entry module: exports load (and optionally unload)
+  spin.test.ts       its tests (§13)
+  docs/spin.toml     structured docs, as for any module
+  api/<table>.json   API tables it provides, with their .lock.json (§7)
+```
+
+The manifest is the module manifest in TOML, the same keys as a hot module's sidecar; the entry file is its stem with `.ts` (or `.js`). `[limits]` applies only when the module runs sandboxed (§10):
+
+```toml
+# The scripting guide's example module, read before any of its code runs. Its entry file is
+# `spin.ts` beside it.
+name = "game.spin"
+version = "0.1.0"
+docs = "docs"
+
+[[requires]]
+name = "luna.scene"
+version = "^0.1"
+
+[provides]
+labels = ["game.spin.rotate"]
+
+[contract]
+components = ["game.spin::Spin"]
+
+# Transform is an input of luna.scene.
+[grants]
+world_write = ["luna.scene"]
+
+# Applied when luna.script sandboxes its script modules.
+[limits]
+fuel_per_frame = 10_000_000
+memory_mb = 16
+```
+
+Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (in `[[requires]]`, or the provider of a table in `[uses]`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
+
+```ts
+import { component, f32, system } from "luna";
+import type { Chunk } from "luna";
+import { Transform } from "luna.scene";
+```
+
+## 3. The module
+
+The entry module exports `load()`. Registration (`component`, `channel`, `system`, `api.provide`, `api.use`, `capability`, `singleton`, `symbol`) is valid at its top level and in `load`; called later it throws `luna.Status("WRONG_PHASE")`. The whole of `game.spin`:
+
+```ts
+/** Radians per second about the entity's Y axis. */
+export const Spin = component("game.spin::Spin", { speed: f32 });
+
+export function load(): void {
+  system({
+    name: "game.spin.rotate", stage: "fixed", labels: ["game.spin.rotate"],
+    query: { read: [Spin], writeMarked: [Transform] },
+    parallel: true,
+    run(chunk: Chunk) {
+      const s = chunk.read(Spin), t = chunk.write(Transform);
+      for (let i = 0; i < chunk.len; i++) {
+        const speed = s.speed(i);
+        // A row whose setter does not run stays unmarked, so a spin of 0 wakes no change log.
+        if (speed === 0) continue;
+        const half = speed * chunk.dt * 0.5, sin = Math.sin(half), cos = Math.cos(half);
+        const x = t.rotation(i, 0), y = t.rotation(i, 1), z = t.rotation(i, 2), w = t.rotation(i, 3);
+        t.setRotation(i, 0, x * cos - z * sin);
+        t.setRotation(i, 1, y * cos + w * sin);
+        t.setRotation(i, 2, z * cos + x * sin);
+        t.setRotation(i, 3, w * cos - y * sin);
+      }
+    },
+  });
+}
+```
+
+It writes `luna-scene::Transform`, another module's input, so its manifest asks for `world_write = ["luna.scene"]`; without it the system's declaration is `DENIED` when it registers.
+
+## 4. Data: components, channels, singletons, symbols
+
+`component(name, fields, opts)` registers a POD component: fields in declaration order, laid out with C alignment, of the descriptor kinds `u8 u16 u32 i8 i16 i32 f32 f64 bool entity u64 i64`, or `array(kind, n)`. Numbers are JS numbers; `u64` and `i64` are `BigInt`; an `entity` is a number, exact because entity ids stay below 2^53. `opts` gives `default` values and `flags` (`output`, `transient`, `rollback`). `channel(name, fields, { capacity, payloadBytes })` registers an event channel whose record is that layout. Each returns a **handle**: the name, the id and the layout, which the module exports so tests, eval and other scripts import it through the contract module:
+
+```ts
+export const Counter = component("example.counter_js::Counter", { value: u32 });
+export const Scaled = component("example.counter_js::Scaled", { value: u32 });
+export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
+export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
+```
+
+Names follow `<module>::<Type>` and the manifest's `[contract]` lists them; `check_module` compares the list with what `load` registered. A script can register the contract of a module written in another language under that module's names, as `game.combat` does with `luna-example-gameplay::Health`, so the two are swappable implementations of one contract. Reloading with a changed layout of the module's own component migrates its rows by field name; registering another module's component with a different layout is `CONFLICT`.
+
+`singleton(name)` creates or finds the module's singleton entity (created in `load` and in capabilities, found in a chunk), `symbol(name)` interns a symbol and `symbolName(id)` reads it back, `blob(name)` names a blob. `utf8` and `fromUtf8` turn text into blob bytes and back.
+
+## 5. Systems and chunks
+
+`system(desc)` takes every field of a declared system: `name`, `stage` (`startup`, `first`, `pre_update`, `fixed`, `update`, `post_update`, `render`, `last`), `labels`, `before`, `after`, `query: { read, write, writeMarked, with, without, changed }`, `reads` and `writes` (components touched beyond the query, singleton components included), `blobReads`, `blobWrites`, `sends`, `readsEvents`, `parallel` and `run`. It is checked against the module's grants and registered like any declared system, so `schedule.list` shows it and the access guard checks it. Order against other modules uses their labels (`after: ["luna.physics.events"]`), never their system names.
+
+`run(chunk)` is called once per chunk of rows, never per entity. A chunk has `len`, `entity(i)`, `dt` and `step` (`FixedTime` in the fixed stage, else `Time` and the frame count), `read(C)` and `write(C)` for the query's terms, `get(e, C)` for a component in `reads`, `events(ch, since)` for a channel in `readsEvents`, `blob(e, b)`, `send(ch, record)` for a channel in `sends`, and `commands` (`spawn`, `insert`, `remove`, `despawn`, `attach`, `detach`, `setBlob`), applied after the system's last chunk. Anything the declaration does not list is `DENIED` and faults the module, even if the script catches the thrown status.
+
+**Views.** `chunk.read(C)` and `chunk.write(C)` return a view over the column, read in place: `field(i)` and `setField(i, v)` per field, `field(i, k)` and `setField(i, k, v)` for array fields. A `write` term marks every row, a `writeMarked` term only the rows whose setter ran. A view is valid until `run` returns; one kept past it throws. Views of a component the file declares are turned into plain typed-array indexing by the transform (`s.speed(i)` becomes an indexed load), so a loop over them runs at typed-array speed.
+
+A system that sends one event per row:
+
+```ts
+  system({
+    name: "example.counter_js.increment",
+    query: { write: [Counter] },
+    sends: [Stepped],
+    run(chunk: Chunk) {
+      const c = chunk.write(Counter);
+      for (let i = 0; i < chunk.len; i++) {
+        const v = c.value(i) + 1;
+        c.setValue(i, v);
+        chunk.send(Stepped, { counter: chunk.entity(i), value: v });
+      }
+    },
+  });
+```
+
+A system that runs once per fixed step, on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton), and follows a channel: `chunk.events(ch, since)` returns the records from cursor `since` on, with the record's accessors, `seq(i)`, `step(i)` (the fixed step it was sent in) and `next`, the cursor to read from next. `chunk.get` returns a plain object of the fields (array fields as arrays) or `undefined`, and writes beyond the query are commands:
+
+```ts
+  // Membership follows trigger edges, never a scan of all entities.
+  system({
+    name: "game.combat.track", stage: "fixed", after: ["luna.physics.events"],
+    query: { read: [FixedTime] },
+    reads: [Tags, Inside], writes: [Inside], readsEvents: [TriggerEvent],
+    run(chunk: Chunk) {
+      const ev = chunk.events(TriggerEvent, triggers);
+      triggers = ev.next;
+```
+
+**Parallel systems.** Natively a system with `parallel: true` runs its rows on the job pool, each worker thread on its own **replica** of the module: another context that ran `load` again with its own module-level variables. So a parallel `run` writes nothing at module level, and `load` must register the same things in the same order every time (a replica that registers differently faults the module). On the web parallel systems run serially.
+
+## 6. State and reload
+
+Everything that must persist is in the World: components, blobs, singletons. Module-level variables, and variables `load` closes over, are a **cache** rebuilt by `load`: `module.reload` drops the module's contexts, transforms and evaluates the files again, runs `load` and migrates changed layouts by field name; `module.disable` and `module.enable` work as for any module. `luna.script` does not watch files; an editor or agent calls `module.reload`.
+
+`game.combat`'s channel cursors are such a cache: they only skip records already read, and a record counts only in the fixed step it was sent in, so a cursor lost to a reload reads nothing twice. A long-running behaviour stores its step in a component (a `luna-logic::Timer` or `StateMachine`), never in a suspended function: a generator or `async` function may be used within one call, but nothing suspended survives it.
+
+## 7. API tables
+
+A table's description lives beside the manifest in `api/<name>.json` with its lock file `api/<name>.lock.json`, the format every module uses, and `crates/luna-abi/tests/abi_append_only.rs` checks it append-only. The manifest lists what it provides and uses:
+
+```toml
+[provides]
+apis = [{ name = "game.turret.v1", minor = 0 }]
+
+[uses]
+apis = [{ name = "luna.physics.query.v1", minor = 0 }]
+```
+
+**Use.** `api.use(table)` in `load` takes the contract module's constant (or the table's name) and returns a wrapper whose entries take the input record and return the output record (reused by the next call of the same entry); a negative status throws `luna.Status`. The host knows the call in progress, so the wrapper takes no chunk. An `exclusive` entry called from a chunk throws `WRONG_PHASE`; a chunk calls `chunk` entries:
+
+```ts
+        const hit = physics.raycast({
+          origin: [t.translation(i, 0), t.translation(i, 1), t.translation(i, 2)],
+          direction: [0, 0, 1], max_distance: tu.range(i),
+        });
+```
+
+**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.json`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.world.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
+
+```ts
+  api.provide("game.turret.v1", {
+    state(cx: ApiContext, { turret: e }: { turret: Entity }) {
+      const t = turret(cx, e);
+      return { target: t.target, shots: t.shots, cooldown: t.cooldown };
+    },
+    reload(cx: ApiContext, { turret: e, cooldown }: { turret: Entity; cooldown: number }) {
+      const t = turret(cx, e);
+      cx.commands!.insert(e, Turret, { ...t, cooldown });
+      return { shots: t.shots };
+    },
+  });
+```
+
+Rust modules call a script's table through `api_facade!` exactly as any other provider's.
+
+## 8. Capabilities
+
+Plain data edits and API entries need no capability: agents reach every component through `luna.world` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.world.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
+
+```ts
+  capability({
+    id: "counter_js.spawn", effects: "mutating",
+    summary: "Spawns `count` counters starting at 0; returns their entities.",
+    args: { count: "integer" },
+    examples: [{ args: { count: 2 }, note: "spawn two counters" }],
+  }, (cx: CapabilityContext, { count }: { count: number }) => {
+    if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
+    const entities: Entity[] = [];
+    for (let i = 0; i < count; i++) {
+      entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
+    }
+    return { entities };
+  });
+```
+
+## 9. Faults and errors
+
+| Event | Result |
+|---|---|
+| a syntax error, an import outside the rules | the load fails with the TypeScript file, line and column; the module stays registered and disabled |
+| an exception from `run`, an API entry or a capability | `PANIC`: the module faults, its dependents are suspended, `script.list` keeps the message and stack at TypeScript positions |
+| `throw new Status("INVALID", "…")` from a capability or API entry | that status to the caller; no fault |
+| an access outside the declaration, a write the grants do not allow | `DENIED`; a system faults, a capability fails |
+| fuel, memory or stack exhausted (sandboxed) | `LIMIT`; the module faults while the frame finishes |
+
+The engine never type-checks: a script with type errors that transforms cleanly runs. Type checking is the editor's (§14).
+
+## 10. Trust, sandboxing and backends
+
+Trust is the App's policy, never something a module declares. `luna-script::ScriptSettings` on the `luna.script` singleton has `trust`, read when a module is added: `TRUST_OWN` (0, the default: the game's own scripts) or `TRUST_NONE` (1: every script module is sandboxed, for an App that loads third-party modules).
+
+| | trusted | sandboxed |
+|---|---|---|
+| grants | what the manifest asks for | the same, except `modules` and `io_write` |
+| checks | every call against the declaration, grants and ownership | the same |
+| limits | none: a module that loops hangs the frame, as native code would | `[limits]`: `fuel_per_frame` interpreter checkpoints per frame, `memory_mb`, a 512 KiB stack; out of any is `LIMIT` |
+| backend | the browser's JS engine on the web, V8 natively with `luna-script`'s feature `v8`, else QuickJS-NG | QuickJS-NG, natively and in the web build |
+
+`script.eval` always runs sandboxed on QuickJS-NG. The same source runs on every backend, and a module's tests run it on each one built (§13).
+
+**Performance per backend** (release; the 100k-row two-column system of `crates/luna-script/tests/gate.rs`, against 0.072 ms for the same system in Rust):
+
+| Backend | 100k rows per frame | other costs |
+|---|---|---|
+| V8 (native, feature `v8`) | 0.15 ms | `chunk.get` 27 ns; an API call 0.08 µs |
+| the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, so `chunk.get` and API calls cost more than on V8 |
+| QuickJS-NG (native default, sandbox, eval) | 17.1 ms | an API call 0.74 µs; `script.eval` about 0.8 ms; a parallel system over 1M rows 4.9 to 7.1 times faster on 8 threads than on one |
+
+V8 adds 47.7 MB to a stripped native binary, so it is off by default; a game whose script systems carry real per-frame work natively turns it on. QuickJS-NG gives every build the whole feature set. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
+
+## 11. Determinism
+
+Every backend removes the globals that read time, randomness or the collector before any module code runs: `Math.random`, `Date`, `performance`, `WeakRef`, `FinalizationRegistry`, `setTimeout`, `setInterval`, `SharedArrayBuffer`, `Atomics`, `eval` and `Function`. Using one throws a `ReferenceError` naming the replacement: `luna-ecs::FixedTime` and `Time` for time, `luna-logic::Rng` for randomness. Arithmetic, `Math.sqrt`, `Math.fround`, `Math.abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `imul`, `clz32`, typed-array conversions, `JSON`, strings and `Array.prototype.sort` give the same bits on every engine and target, so f32 component math written with them (`Math.fround` after each operation, as `game.combat` does) matches a Rust module's.
+
+The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) differ between engines, and even between QuickJS-NG natively and in the web build. A module that must give the same bits everywhere says so in its manifest:
+
+```toml
+name = "example.orbit"
+version = "0.1.0"
+docs = "docs"
+determinism = "platform"
+```
+
+Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic.
+
+**No async callbacks on the web.** QuickJS-NG and V8 settle a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
+
+## 12. Static declarations
+
+A script module's shape must be readable from its source without running it, so that a tool could one day translate a typed subset of it into a Rust module:
+
+1. **Declarations are literals.** Component and channel layouts, blob names, system descriptors (name, stage, labels, order, the query and every access list, `parallel`), the tables provided and used and capability descriptors are literal values at module top level or directly in `load`, with string-literal names, the runtime's field types, and literal arrays of imported or top-level handles. No layouts built in loops, no spread or conditional fields, no descriptors returned from functions, no registration that depends on World data or on another call's result.
+2. **Callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability reads and writes components through `chunk.read`, `write`, `get` and `cx.world`, events and blobs through `chunk.events` and `blob`, structural changes through `commands` and `send`, other modules through `api.use` wrappers; it does not reach the column buffers or a view's internals and does not pass a view out of the call.
+
+The runtime enforces what is cheap (registration outside `load` is `WRONG_PHASE`, views are detached after their call, the raw host functions are unreachable); review keeps the rest. Every example module and `game.combat` follow it.
+
+## 13. Tests
+
+A module's tests are `*.test.ts` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.world` (reads, and writes applied at once, as `luna.world` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
+
+```ts
+import type { Test } from "luna";
+import { Transform } from "luna.scene";
+import { Spin } from "game.spin";
+
+export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test): void {
+  const e = t.world.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
+  t.fixed(60);
+  const [x, y, z, w] = t.world.get(e, Transform)!.rotation;
+  t.assert(Math.abs(x) + Math.abs(z) + Math.abs(w) < 1e-4 && Math.abs(Math.abs(y) - 1) < 1e-4,
+    `rotation ${[x, y, z, w]}`);
+}
+```
+
+The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (QuickJS-NG, V8 with the feature, the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
+
+```rust
+fn spin_app() -> App {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    luna_script::load(&mut app, "examples/guide/spin.toml").unwrap();
+    app
+}
+
+#[test]
+fn the_guide_module_keeps_the_module_contract_and_passes_its_tests() {
+    check_script_module(spin_app, "examples/guide").unwrap();
+}
+```
+
+Test files themselves run on QuickJS-NG with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers QuickJS-NG; `cargo test -p <crate> --features luna-script/v8` adds V8; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
+
+## 14. Editor setup
+
+The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their docs), from the running App, so they always match the providers. The example program writes them, with a `tsconfig.json` mapping each module name to its declarations, for the script modules under a directory:
+
+```text
+cargo run -p luna-script --example luna-script-types -- crates/luna-script/examples
+```
+
+A game writes the same files from its own App with `luna_script::declarations(&mut app)`. Agents read one module's, table's or component's declarations with `script.describe`.
+
+## 15. Gameplay in TypeScript
+
+The gameplay guide's damage zone is written as a script module too: `crates/luna-example-gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
