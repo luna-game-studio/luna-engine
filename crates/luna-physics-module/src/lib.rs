@@ -2008,6 +2008,9 @@ impl Module for PhysicsModule {
         world.register::<character::CharacterInput>();
         world.register::<character::CharacterState>();
         world.register::<vehicle::Vehicle>();
+        world.register::<vehicle::VehicleEngine>();
+        world.register::<vehicle::VehicleTransmission>();
+        world.register::<vehicle::VehicleWheel>();
         world.register::<vehicle::VehicleInput>();
         world.register::<vehicle::VehicleState>();
         world.register::<soft::SoftBody>();

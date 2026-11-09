@@ -171,10 +171,10 @@ fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
     }
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["instances"], 57, "the new box is drawn");
-    let t = app
-        .world
-        .get::<Transform>(luna::Entity::from_bits(e).unwrap())
-        .unwrap();
+    let body = luna::Entity::from_bits(e).unwrap();
+    let looks = drawn_children(&app, body);
+    assert_eq!(looks.len(), 1, "one child draws it");
+    let t = app.world.get::<Transform>(looks[0]).unwrap();
     assert_eq!(t.scale, [0.4; 3], "drawn at its size");
     assert!(
         (translation_of(&app, e).y - 0.4).abs() < 0.03,
@@ -182,22 +182,109 @@ fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
     );
 }
 
+/// The children of `e` holding a `MeshInstance`.
+fn drawn_children(app: &App, e: luna::Entity) -> Vec<luna::Entity> {
+    use luna::luna_renderer::MeshInstance;
+    let children = app.world.children(e);
+    children
+        .filter(|&c| app.world.get::<MeshInstance>(c).is_some())
+        .collect()
+}
+
 #[test]
-fn the_demo_systems_live_in_the_demo_scene_module_which_keeps_the_module_contract() {
-    luna::luna_app::testing::check_module(demo, "demo.scene").unwrap();
+fn the_demo_modules_keep_the_module_contract_and_reloading_them_spawns_nothing() {
+    use luna::luna_app::testing::check_module;
+    check_module(demo, "demo.camera").unwrap();
+    check_module(demo, "demo.bodies").unwrap();
     let mut app = demo();
-    let scene = app.module("demo.scene").unwrap();
-    assert_eq!(scene.systems, ["demo.scene.fly_camera", "demo.scene.draw"]);
+    assert_eq!(
+        app.module("demo.camera").unwrap().systems,
+        ["demo.camera.fly"]
+    );
+    assert_eq!(
+        app.module("demo.bodies").unwrap().systems,
+        ["demo.bodies.draw"]
+    );
     let instances = |app: &mut App| {
         step(app, vec![], &time(0.016));
         app.invoke("render.stats", json!({})).unwrap()["instances"].clone()
     };
     let before = instances(&mut app);
-    app.reload_module("demo.scene").unwrap();
+    app.reload_module("demo.camera").unwrap();
+    app.reload_module("demo.bodies").unwrap();
     assert_eq!(
         instances(&mut app),
         before,
         "a reload spawns no second scene"
+    );
+}
+
+#[test]
+fn every_system_lives_in_a_module() {
+    let mut app = demo();
+    let list = app.invoke("schedule.list", json!({})).unwrap();
+    let systems: Vec<&serde_json::Value> = list["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["systems"].as_array().unwrap())
+        .collect();
+    assert!(systems.len() > 10, "{list}");
+    for s in systems {
+        assert!(s["module"].is_string(), "{s}");
+    }
+}
+
+#[test]
+fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
+    use luna::luna_renderer::{Mesh, Texture};
+    use luna::luna_scene::{Asset, Guid};
+    let mut app = demo();
+    let mut assets = vec![];
+    app.world
+        .query::<(luna::Entity, &Asset, &Guid)>()
+        .for_each(&mut app.world, |(e, a, _)| assets.push((e, a.state)));
+    assert_eq!(assets.len(), 3, "two meshes and a texture");
+    for (e, state) in assets {
+        assert_eq!(state, Asset::READY);
+        let w = &app.world;
+        assert!(w.get::<Mesh>(e).is_some() || w.get::<Texture>(e).is_some());
+    }
+    // Everything the scene file holds is under its root, which carries the looks of bodies
+    // without a mesh; the bodies under it are still simulated.
+    let mut roots = vec![];
+    app.world
+        .query::<(luna::Entity, &luna_demo::Looks)>()
+        .for_each(&mut app.world, |(e, _)| roots.push(e));
+    assert_eq!(roots.len(), 1);
+    assert_eq!(
+        app.world.children(roots[0]).count(),
+        99,
+        "the scene file's entities"
+    );
+    step(&mut app, vec![], &time(0.02));
+    let stats = app.invoke("physics.stats", json!({})).unwrap();
+    assert_eq!(stats["bodies"], 56);
+}
+
+#[test]
+fn the_move_actions_fly_the_camera_whatever_key_they_are_bound_to() {
+    let mut app = demo();
+    let rebind = json!({ "actions": { "move_forward": { "bindings": ["code:KeyI"] } } });
+    app.invoke("platform.actions.set", rebind).unwrap();
+    let before = camera(&mut app);
+    step(&mut app, vec![key(KeyCode::KeyW, true)], &time(0.5));
+    assert_eq!(
+        camera(&mut app).translation,
+        before.translation,
+        "W is unbound"
+    );
+    let swap = vec![key(KeyCode::KeyW, false), key(KeyCode::KeyI, true)];
+    step(&mut app, swap, &time(0.5));
+    let moved = translation(&camera(&mut app)) - translation(&before);
+    assert!(
+        moved.normalize().dot(forward(&before)) > 0.999,
+        "moved {moved}"
     );
 }
 
@@ -319,6 +406,23 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
     );
     // The chain swung down from its pivot.
     assert!(translation_of(&app, named["link4"]).y < 3.5);
+    // The car's wheels are its children, each drawn by a child of its own; the chassis keeps
+    // scale 1, so the wheels do not inherit the size of its box.
+    let car = luna::Entity::from_bits(named["car"]).unwrap();
+    assert_eq!(app.world.get::<Transform>(car).unwrap().scale, [1.0; 3]);
+    let wheels: Vec<luna::Entity> = app
+        .world
+        .children(car)
+        .filter(|&c| {
+            app.world
+                .get::<luna_physics_module::vehicle::VehicleWheel>(c)
+                .is_some()
+        })
+        .collect();
+    assert_eq!(wheels.len(), 4);
+    for w in wheels {
+        assert_eq!(drawn_children(&app, w).len(), 1, "wheel {w:?} is drawn");
+    }
     let hair = app
         .invoke("physics.hair.get", json!({"entity": named["head"]}))
         .unwrap();
@@ -326,8 +430,9 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
 }
 
 #[test]
-fn the_demo_scene_module_documents_everything_it_registers() {
-    luna::luna_app::testing::check_docs(demo, "demo.scene").unwrap();
+fn the_demo_modules_document_everything_they_register() {
+    luna::luna_app::testing::check_docs(demo, "demo.camera").unwrap();
+    luna::luna_app::testing::check_docs(demo, "demo.bodies").unwrap();
 }
 
 /// The ids `docs.search` ranks for `query`, best first.

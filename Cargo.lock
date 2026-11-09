@@ -1950,6 +1950,7 @@ dependencies = [
  "luna",
  "luna-physics-module",
  "luna-vgeo",
+ "rayon",
  "serde_json",
  "wasm-bindgen",
 ]

@@ -31,7 +31,8 @@ impl Module for AllDocs {
             Box::new(luna::luna_ui::UiModule::default()),
             Box::new(luna::luna_logic::LogicModule),
             Box::new(AgentLink { port: 1 }),
-            Box::new(luna_demo::SceneModule),
+            Box::new(luna_demo::CameraModule),
+            Box::new(luna_demo::BodiesModule),
         ];
         modules.iter().flat_map(|m| m.docs()).collect()
     }
