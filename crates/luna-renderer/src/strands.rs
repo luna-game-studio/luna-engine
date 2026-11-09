@@ -167,7 +167,7 @@ impl StrandFrame {
         const FS: ShaderStages = ShaderStages::FRAGMENT;
         let items = self.items.import(g, "strand_items");
         let mut imported: HashMap<BufferHandle, BufferId> = HashMap::new();
-        let mut import = |g: &mut RenderGraph<'static>, name: &str, b: StrandBuffer| {
+        let mut import = |g: &mut RenderGraph<'static>, name: &'static str, b: StrandBuffer| {
             let desc = BufferDesc {
                 size: b.size,
                 usage: BufferUsage::STORAGE,

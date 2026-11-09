@@ -4,7 +4,7 @@ A field of 25 high-poly spheres (196,608 triangles each, cluster LODs) on a grou
 
 ## What it contains
 
-- Modules: `luna.platform` (`PlatformModule`), `luna.renderer` (`Target::Window`, `Backend::Auto`), `luna.physics` (`PhysicsModule`), `luna.physics_hair` (`PhysicsHairModule`, GPU hair on the renderer's device), `luna.agent_link` (`AgentLink`).
+- Modules: `luna.platform` (`PlatformModule`), `luna.renderer` (`Target::Window`, `Backend::Auto`), `luna.physics` (`PhysicsModule`), `luna.physics_hair` (`PhysicsHairModule`, GPU hair on the renderer's device), `luna.agent_link` (`AgentLink`), natively `luna.docs_http` (`DocsHttp::from_env()`).
 - Meshes are cooked at build time: `build.rs` runs the `luna-vgeo` builder on `cube_sphere(128)` and a cube with 8 x 8 quads per face and writes LVGM files to `OUT_DIR`; the crate embeds them with `include_bytes!`. The browser build has no mesh builder, so both targets load the same embedded assets with `VgMesh::from_bytes`.
 - Physics: every scene object has a `RigidBody` (the slab static, the rest dynamic); the physics module writes their `Transform`s, `luna.scene` propagates them to `GlobalTransform`, which the renderer draws. The system `luna_demo.draw_bodies` gives rigid bodies without a mesh (what `physics.body.create` spawns), ragdoll parts and characters a cube or sphere mesh scaled to their shape (a sphere or box over the bounds of other shapes, such as the convex hull head). `luna_demo.draw_extras` hands the renderer every soft body as a dynamic mesh (`RenderDynamicMeshes`): the cloth, the soft sphere and the soft cube as their faces with smooth normals, a rope as a 3 cm tube, lit on both sides in the G-buffer like the rest of the scene; vehicle wheels are flattened spheres from a pool of entities. Hair is drawn by the renderer as lit ribbons straight from the buffer the GPU simulation writes (`RenderStrands`), in the same frame and with no read back.
 - Advanced scene: `scripts/advanced_scene.json` lists capability calls that add a 5-link chain on a hinge, a walking character, a pinned cloth, a rope pinned at one end, a pressurized soft sphere, a soft cube, a car driving in circles, a tipped human ragdoll and a head with 128 hair strands in front of the start camera. The smoke tests and `tests/demo.rs` run it; an agent can send the same calls.
@@ -27,6 +27,8 @@ cargo run -p luna-demo --release                    # wgpu (Vulkan through wgpu)
 cargo run -p luna-demo --release --features vulkan  # the engine's own Vulkan backend
 ```
 
+Debug builds also serve the docs of the loaded modules at `http://127.0.0.1:<port>/` (`luna.docs_http`; the URL is in the log, the port is the OS's pick unless `LUNA_DOCS_PORT=<port>`, which also turns the server on in release builds; `LUNA_DOCS_PORT=off` turns it off).
+
 `Backend::Auto` picks the Vulkan backend when built with `vulkan` and a device exists, then wgpu, then the null backend. `render.stats` reports which one runs. The agent link connects to `ws://127.0.0.1:7710`; set `LUNA_MCP_PORT=<port>` to use another bridge port. The demo keeps running without a bridge and reconnects when one appears.
 
 ## Web
@@ -39,6 +41,8 @@ python3 -m http.server 8080 -d crates/luna-demo/web
 ```
 
 Open `http://localhost:8080/` in a browser with WebGPU. The page has `<canvas id="luna-canvas">`, which the platform window binds to; CSS sizes it to the page and the renderer follows the canvas size. Windows wider than 16:9 (headless Chrome's page is 1280 x 577) keep the horizontal field of view of 16:9 and see less vertically, instead of a wider, more stretched view. `?luna_mcp=<port>` picks the bridge port (default 7710). Serve from `localhost` or `127.0.0.1`: the bridge only accepts those origins by default, and WebGPU needs a secure context.
+
+A page cannot listen on a socket, so the browser build has no docs server; `tools/docs_export.sh` writes the same pages for the demo's modules to `crates/luna-demo/web/docs` (gitignored), served at `http://localhost:8080/docs/`, and agents read the docs through the agent link.
 
 In the browser `render.stats` returns `null` for `visible_clusters` and `visible_triangles` (no blocking GPU readback), and `render.screenshot` fails; everything else works as natively.
 

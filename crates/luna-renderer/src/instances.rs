@@ -207,7 +207,7 @@ fn free_slot() -> InstanceGpu {
 }
 
 /// Sorted, merged runs of the given slots.
-fn ranges(mut slots: Vec<u32>) -> Vec<Range<u32>> {
+pub(crate) fn ranges(mut slots: Vec<u32>) -> Vec<Range<u32>> {
     slots.sort_unstable();
     slots.dedup();
     let mut out: Vec<Range<u32>> = vec![];

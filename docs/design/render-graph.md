@@ -15,7 +15,7 @@ Resolves the map ticket "RenderGraph design". Evidence: `docs/research/virtual-g
                                └─ describe() → JSON (passes, resources, barriers) for agents
 ```
 
-- The graph is rebuilt every frame. Building is cheap (a few `Vec`s); there is no graph cache in v1.
+- The graph is rebuilt every frame; there is no graph cache in v1. Building is cheap (R11-33): `TransientPool::graph()` hands out an empty graph that reuses the arrays of the last graph the pool executed, so a frame like the last allocates nothing to build and compile (tested with a counting allocator). Names are `Name`s: a static string, optionally followed by a number (`Name::indexed("bvh_", 2)` reads `bvh_2`; `&'static str` converts), formatted only by `describe` and error messages. Recording closures are stored in one reused, 16-byte aligned buffer instead of a box each (a closure needing more alignment does not compile) and are called or dropped exactly once; `RenderGraph` and `CompiledGraph` are neither `Send` nor `Sync`, as boxed closures made them. `compile` merges each pass's uses per subresource by sorting them in place and tracks culling and states in flat per-subresource arrays: no maps or sets. The renderer's demo frame (53 passes at 1280 x 720) builds and compiles in a median of 6.8 µs against the 30 µs gate (`crates/luna-demo/tests/graph_cost.rs`, release, `taskset -c 0-11`, ignored like the other timing gates).
 - `TransientPool` lives across frames (in the renderer, next to the `Device`) and owns the transient GPU objects.
 - One frame = one `CommandList` = one `Device::submit`. No async compute, no multiple queues.
 
@@ -123,6 +123,7 @@ Step 9's `LoadOp::Load` on both attachments yields `ColorTarget → ColorTarget`
 ## Testing
 
 - Null backend (`tests/null.rs`): culling of unused passes and of passes feeding only culled ones, side-effect passes, declaration order, `StorageWrite → IndirectArgs` between a cull and a raster pass, per-mip HZB transitions, no barrier for same-state reads and a barrier between repeated writes, imported final states with merged mip ranges, state conflicts / out-of-range subresources / attachments on compute passes as errors, panics on undeclared use, pool reuse across frames and destruction of stale objects, `describe` JSON. The null backend validates every list at submit.
+- Allocation (`tests/alloc.rs`): building and compiling a renderer-shaped frame (indexed names, a mip chain, capturing closures) the third time from the pool's storage allocates nothing; indexed names read as base and number in `describe`.
 - wgpu backend (`tests/webgpu.rs`, skipped without an adapter): a compute pass writes indirect args and vertex positions, a render pass draws indirect with vertex pulling into a transient `R32Uint` target, a transfer pass copies it into an imported readback buffer; pixel values are checked for two consecutive frames (the second reuses pooled objects).
 
 ## Out of v1

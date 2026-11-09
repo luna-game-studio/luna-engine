@@ -123,12 +123,17 @@ impl Module for SceneModule {
     }
 }
 
-/// Opens the window and runs the demo with the agent link. Natively it blocks until the window
-/// closes; on wasm32 it returns and the browser drives the frames.
+/// Opens the window and runs the demo with the agent link, natively also with the docs server
+/// unless the environment turns it off. Natively it blocks until the window closes; on wasm32 it
+/// returns and the browser drives the frames.
 pub fn run() -> Result<(), luna_platform::PlatformError> {
     luna_platform::init_logging();
     let mut app = app(RendererConfig::default());
     app.add_module(agent_link()).expect("agent link module");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(docs) = luna_docs_http::DocsHttp::from_env() {
+        app.add_module(docs).expect("docs server module");
+    }
     luna::run(app)
 }
 

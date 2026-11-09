@@ -1948,10 +1948,21 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
  "luna",
+ "luna-docs-http",
  "luna-physics-module",
  "luna-vgeo",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "luna-docs-http"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-app",
+ "luna-ecs",
+ "serde_json",
 ]
 
 [[package]]

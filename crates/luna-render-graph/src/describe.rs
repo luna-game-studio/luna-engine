@@ -7,15 +7,17 @@ impl CompiledGraph<'_> {
     /// Passes (in execution order, culled ones flagged) with their uses and barriers, resources
     /// with their lifetimes, and the final barriers. States are RHI `ResourceState` debug names.
     pub fn describe(&self) -> Value {
-        let resources: Vec<Value> = self
+        let s = &self.s;
+        let name = |p: usize| s.passes[p].name.to_string();
+        let resources: Vec<Value> = s
             .resources
             .iter()
-            .zip(&self.lifetimes)
+            .zip(&s.lifetimes)
             .map(|(r, life)| {
                 let mut v = json!({
-                    "name": r.name,
+                    "name": r.name.to_string(),
                     "imported": r.import.is_some(),
-                    "lifetime": life.map(|(first, last)| [&self.passes[first].name, &self.passes[last].name]),
+                    "lifetime": life.map(|(first, last)| [name(first), name(last)]),
                 });
                 match r.desc {
                     Desc::Buffer(d) => {
@@ -39,16 +41,15 @@ impl CompiledGraph<'_> {
             })
             .collect();
 
-        let passes: Vec<Value> = self
+        let passes: Vec<Value> = s
             .passes
             .iter()
-            .enumerate()
-            .map(|(p, pass)| {
-                let uses: Vec<Value> = self.uses[p]
+            .map(|pass| {
+                let uses: Vec<Value> = s.uses[pass.uses.clone()]
                     .iter()
                     .map(|u| {
                         let mut v = json!({
-                            "resource": self.resources[u.res].name,
+                            "resource": s.resources[u.res].name.to_string(),
                             "state": format!("{:?}", u.state),
                             "write": u.write,
                         });
@@ -57,12 +58,12 @@ impl CompiledGraph<'_> {
                     })
                     .collect();
                 json!({
-                    "name": pass.name,
+                    "name": pass.name.to_string(),
                     "kind": format!("{:?}", pass.kind),
-                    "culled": !self.live[p],
+                    "culled": !pass.live,
                     "side_effect": pass.side_effect,
                     "uses": uses,
-                    "barriers": self.barriers_json(&self.barriers[p]),
+                    "barriers": self.barriers_json(&s.barriers[pass.barriers.clone()]),
                 })
             })
             .collect();
@@ -70,7 +71,7 @@ impl CompiledGraph<'_> {
         json!({
             "passes": passes,
             "resources": resources,
-            "final_barriers": self.barriers_json(&self.final_barriers),
+            "final_barriers": self.barriers_json(&s.barriers[s.final_barriers.clone()]),
         })
     }
 
@@ -79,7 +80,7 @@ impl CompiledGraph<'_> {
             .iter()
             .map(|b| {
                 let mut v = json!({
-                    "resource": self.resources[b.res].name,
+                    "resource": self.s.resources[b.res].name.to_string(),
                     "before": format!("{:?}", b.before),
                     "after": format!("{:?}", b.after),
                 });
@@ -91,7 +92,7 @@ impl CompiledGraph<'_> {
 
     /// Textures get `mips` and `layers` as `[first, count]`; buffers are tracked whole.
     fn add_range(&self, v: &mut Value, res: usize, range: TextureRange) {
-        if let Desc::Texture(_) = self.resources[res].desc {
+        if let Desc::Texture(_) = self.s.resources[res].desc {
             v["mips"] = json!([range.base_mip, range.mip_count]);
             v["layers"] = json!([range.base_layer, range.layer_count]);
         }

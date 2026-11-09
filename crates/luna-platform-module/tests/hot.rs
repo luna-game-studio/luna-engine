@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use luna_app::App;
@@ -10,8 +11,14 @@ use luna_platform_module::{PlatformFrame, PlatformModule};
 use serde_json::json;
 
 /// Builds the example jump module natively and copies it to `jump.<ext>`, the file the App loads,
-/// with its manifest and docs.
+/// with its manifest and docs. Runs once per test binary: tests run in parallel, and copying over
+/// the file while another test opens it makes that open fail.
 fn install() -> PathBuf {
+    static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+    INSTALLED.get_or_init(build_and_install).clone()
+}
+
+fn build_and_install() -> PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target_dir = workspace.join("target/hot-modules/jump");
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))

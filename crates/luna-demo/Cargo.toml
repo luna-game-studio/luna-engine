@@ -19,6 +19,9 @@ luna-physics-module = { path = "../luna-physics-module" }
 luna-vgeo = { path = "../luna-vgeo" }
 glam = "0.34"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+luna-docs-http = { path = "../luna-docs-http" }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 

@@ -149,6 +149,7 @@ fn scene_in(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     app.world.spawn((instance, MeshInstance { mesh, material }));
@@ -425,6 +426,7 @@ fn walled_scene(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     app.world.spawn((
@@ -878,6 +880,7 @@ fn with_and_without_backface_culling(
                 fov_y: FOV,
                 near: NEAR,
                 active: 1,
+                target: None,
             },
         ));
         for &t in instances {
@@ -1522,6 +1525,7 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
                     fov_y: FOV,
                     near: NEAR,
                     active: 1,
+                    target: None,
                 },
             ));
             app.world.spawn((DirectionalLight {
@@ -1582,6 +1586,7 @@ fn dynamic_scene(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     if sphere {
@@ -1881,5 +1886,74 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             "{backend:?}: {seen:?}"
         );
         assert!(seen.last() > seen.first(), "{backend:?}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_camera_with_a_target_texture_renders_the_scene_into_it() {
+    // Shows a texture over the output, texel for pixel.
+    const SHOW: &str = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(p.xy), 0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [-0.3, -0.4, -1.0]) else {
+            continue;
+        };
+        let expected = frame(&mut app);
+        // The main camera turns its back on the sphere; a second camera where it stood renders
+        // into a texture that an overlay pass shows.
+        let mut main = None;
+        app.world
+            .query::<(luna_ecs::Entity, &Camera)>()
+            .for_each(&mut app.world, |(e, _)| main = Some(e));
+        let turned = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
+        app.world
+            .get_mut::<Transform>(main.unwrap())
+            .unwrap()
+            .rotation = turned;
+        app.update();
+        let away = frame(&mut app);
+        assert_ne!(center(&away), center(&expected), "{backend:?}: sky behind");
+        let target = app.world.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        app.world.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: Some(target),
+            },
+        ));
+        let image = [Binding::Resource(target)];
+        slot_pass(
+            &mut app,
+            Slot::Overlay,
+            RenderPass::FULLSCREEN,
+            SHOW,
+            &image,
+        );
+        app.update();
+        app.update();
+        assert_eq!(stats(&mut app)["views"], 2, "{backend:?}");
+        let shown = frame(&mut app);
+        let differing = (0..SIZE * SIZE)
+            .filter(|i| {
+                let (a, b) = (
+                    shown.pixel(i % SIZE, i / SIZE),
+                    expected.pixel(i % SIZE, i / SIZE),
+                );
+                a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 2)
+            })
+            .count();
+        assert_eq!(differing, 0, "{backend:?}: the target view shows the scene");
     }
 }
