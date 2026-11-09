@@ -342,24 +342,24 @@ fn a_custom_cell_reports_its_popup_and_the_edit() {
     ui.events();
     let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
     ui.click([r[0] + 40.0, r[1] + r[3] / 2.0]);
-    let got: Vec<(String, Option<Entity>, i64, i64, [f64; 4])> = ui
+    let got: Vec<(Sent, [f64; 4])> = ui
         .events()
         .into_iter()
-        .map(|(e, _)| (ui.kind_name(e.kind), e.item, e.i[0], e.i[1], e.f))
+        .map(|(e, _)| ((ui.kind_name(e.kind), e.item, e.i[0], e.i[1]), e.f))
         .filter(|e| {
-            ["custom_popup_edited", "item_edited", "custom_item_clicked"].contains(&e.0.as_str())
+            ["custom_popup_edited", "item_edited", "custom_item_clicked"].contains(&e.0.0.as_str())
         })
         .collect();
-    let kinds: Vec<&str> = got.iter().map(|e| e.0.as_str()).collect();
+    let kinds: Vec<&str> = got.iter().map(|e| e.0.0.as_str()).collect();
     assert_eq!(
         kinds,
         ["custom_popup_edited", "item_edited", "custom_item_clicked"]
     );
     // The popup event names the cell and its rect in the screen's units.
-    let p = &got[0];
+    let (p, f) = &got[0];
     assert_eq!((p.1, p.2, p.3), (Some(root), 0, 0));
-    assert_eq!(p.4[0] as f32, r[0] + 16.0);
-    assert_eq!(p.4[3] as f32, r[3]);
+    assert_eq!(f[0] as f32, r[0] + 16.0);
+    assert_eq!(f[3] as f32, r[3]);
     // As a button, only its arrow pops up, and the rest only edits.
     let mut c = item_cell(ui.world(), root, 0).unwrap();
     c.custom_button = true;
@@ -715,7 +715,7 @@ fn a_drag_near_an_edge_scrolls_the_tree() {
     ui.mouse_motion([100.0, 98.0]);
     ui.advance(0.5);
     let y = tree_scroll(ui.world(), t)[1];
-    assert!(y >= 11.0 && y <= 13.0, "{y}");
+    assert!((11.0..=13.0).contains(&y), "{y}");
     // Off the edges nothing scrolls.
     ui.mouse_motion([100.0, 50.0]);
     ui.advance(0.5);
