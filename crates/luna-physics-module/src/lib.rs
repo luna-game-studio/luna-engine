@@ -35,6 +35,7 @@ pub mod ragdoll;
 mod ragdoll_caps;
 pub mod soft;
 mod soft_caps;
+mod state;
 pub mod vehicle;
 mod vehicle_caps;
 
@@ -81,6 +82,7 @@ pub use events::{ContactEvent, TriggerEvent};
 pub use luna_physics;
 pub use luna_physics::body::MotionType;
 pub use query::QueryFilter;
+pub use state::{PhysicsCacheMark, PhysicsSavedState, STATE_BLOB, restore_state, save_state};
 
 /// Name of the physics module.
 pub const PHYSICS: &str = "luna.physics";
@@ -505,6 +507,14 @@ pub struct Physics {
     /// Records of the fixed steps run since `luna.physics.events` last sent them.
     contact_events: Vec<ContactEvent>,
     trigger_events: Vec<TriggerEvent>,
+    /// While a saved state is restored: the body ids each object had, and the lowest slot
+    /// above them that may be free, for objects the state does not know.
+    plan: BTreeMap<Entity, Vec<BodyId>>,
+    spare: u32,
+    /// While a saved state is restored: the states of each joint's bodies when it was made.
+    made_at: BTreeMap<Entity, Vec<u8>>,
+    /// The singleton holds the state `physics.save_state` wrote; the next step takes it off.
+    shown: bool,
 }
 
 impl Default for Physics {
@@ -568,6 +578,10 @@ impl Physics {
             contacts,
             contact_events: Vec::new(),
             trigger_events: Vec::new(),
+            plan: BTreeMap::new(),
+            spare: 0,
+            made_at: BTreeMap::new(),
+            shown: false,
         })
     }
 
@@ -1114,75 +1128,13 @@ pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
     Ok(())
 }
 
-/// States saved by `physics.save_state`, by name. World data: it survives the module being
-/// disabled.
-#[derive(Default)]
-pub struct PhysicsSavedStates(pub BTreeMap<String, Vec<u8>>);
-
-/// The simulation state of the running module (every body's pose, velocity and sleep state, the
-/// contact cache, constraints and gravity) as bytes for [`restore_state`].
-pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let mut recorder = StateRecorder::new();
-    physics
-        .world
-        .save_state(&mut recorder, StateRecorderState::ALL, None);
-    character::save_states(physics, &mut recorder);
-    Ok(recorder.into_data())
-}
-
-/// Rolls the simulation back to a state from [`save_state`] and writes every body's pose and
-/// velocity into its entity. Fails and changes nothing when the data is cut off, holds values
-/// the bodies and characters cannot take or names a body that no longer exists; bodies created
-/// since keep their state.
-pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
-    if world.resource::<Physics>().is_none() {
-        return Err("luna.physics is not running".into());
-    }
-    sync_in(world);
-    let backup = save_state(world)?;
-    let mut physics = world.remove_resource::<Physics>().unwrap();
-    let mut recorder = StateRecorder::from_data(data.to_vec());
-    let ok = physics.world.restore_state(&mut recorder, None)
-        && character::restore_states(&mut physics, &mut recorder);
-    if !ok {
-        // The world restore undoes itself; the characters are put back with it.
-        let mut recorder = StateRecorder::from_data(backup);
-        let restored = physics.world.restore_state(&mut recorder, None)
-            && character::restore_states(&mut physics, &mut recorder);
-        debug_assert!(restored, "the state saved before restoring restores");
-        world.insert_resource(physics);
-        return Err(
-            "the state does not match the bodies (cut off, corrupt, or a body was removed since)"
-                .into(),
-        );
-    }
-    physics.kinematic_targets.clear();
-    let entities: Vec<Entity> = physics
-        .world
-        .bodies()
-        .iter()
-        .filter_map(|b| Entity::from_bits(b.user_data()))
-        .collect();
-    for e in entities {
-        physics.write_back(world, e);
-    }
-    objects::rewrite(&mut physics);
-    objects::sync_out(world, &mut physics);
-    physics.awake = physics.world.active_bodies().to_vec();
-    world.insert_resource(physics);
-    Ok(())
-}
-
-/// The physics state saved into the World while `luna.physics` is disabled; enabling the module
-/// continues from it. The world is kept as bytes: every body's id and creation settings (shapes
-/// and materials written once; soft bodies with their shared settings), then its saved state.
+/// A copy of the running world to make it again with other layers. The world is kept as bytes:
+/// every body's id and creation settings (shapes and materials written once; soft bodies with
+/// their shared settings), then its saved state.
 /// Constraints are taken out of the world as values (vehicle and path settings cannot be written
 /// as bytes) and put back in their order; their state is in the bytes too. The module's own
 /// bookkeeping, characters and ragdolls included, stays as is.
-pub struct PhysicsSnapshot {
+pub(crate) struct WorldCopy {
     bodies: Vec<u8>,
     state: Vec<u8>,
     settings: PhysicsSettings,
@@ -1192,8 +1144,8 @@ pub struct PhysicsSnapshot {
     module: Physics,
 }
 
-impl PhysicsSnapshot {
-    fn save(mut physics: Physics) -> Self {
+impl WorldCopy {
+    pub(crate) fn save(mut physics: Physics) -> Self {
         let world = &physics.world;
         let mut bodies = Vec::new();
         let (mut shapes, mut materials, mut filters, mut shared) = Default::default();
@@ -1239,7 +1191,7 @@ impl PhysicsSnapshot {
         physics
             .world
             .set_contact_listener(Some(physics.contacts.clone()));
-        PhysicsSnapshot {
+        WorldCopy {
             bodies,
             state: state.into_data(),
             settings,
@@ -1249,7 +1201,7 @@ impl PhysicsSnapshot {
     }
 
     /// Rebuilds the world: the bodies with their ids, then their state.
-    fn restore(self) -> Result<Physics, String> {
+    pub(crate) fn restore(self) -> Result<Physics, String> {
         let mut physics = self.module;
         let world = &mut physics.world;
         world.set_settings(self.settings);
@@ -1491,6 +1443,9 @@ struct Change {
 /// log dropped entries it had not read. Runs in `PreUpdate`; capabilities call it to make their
 /// changes take effect at once.
 pub fn sync_in(world: &mut World) {
+    if world.resource::<Physics>().is_some() && !state::marked(world) {
+        state::rebuild(world);
+    }
     layers::sync(world);
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
@@ -1607,6 +1562,14 @@ fn owns(world: &World, e: Entity, id: BodyId) -> bool {
         && world.get::<RigidBody>(e).is_some()
 }
 
+/// Whether `e` needs a body made: it has no `PhysicsBody`, or one naming a body this cache did not
+/// make (from a restored or loaded World). 0 stays: the body could not be made.
+fn unmade(world: &World, physics: &Physics, e: Entity) -> bool {
+    world
+        .get::<PhysicsBody>(e)
+        .is_none_or(|p| p.id != 0 && !physics.owners.contains_key(&e))
+}
+
 /// Syncs the `changed` entities (sorted, no repeats).
 fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
     let stale = changed
@@ -1621,7 +1584,7 @@ fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
         .iter()
         .copied()
         .filter(|&e| {
-            world.get::<PhysicsBody>(e).is_none()
+            unmade(world, physics, e)
                 && world.get::<RigidBody>(e).is_some()
                 && world.get::<Transform>(e).is_some()
         })
@@ -1658,8 +1621,8 @@ fn sync_all(world: &mut World, physics: &mut Physics) {
     let mut new = Vec::new();
     world
         .query::<(Entity, &RigidBody, &Transform)>()
-        .without::<PhysicsBody>()
         .for_each(world, |(e, ..)| new.push(e));
+    new.retain(|&e| unmade(world, physics, e));
     create_bodies(world, physics, new);
     let changes = Mutex::new(Vec::new());
     let (sim, applied) = (&physics.world, &physics.applied);
@@ -1711,7 +1674,10 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         let shape = physics.shape(world, rb.shape);
         let settings = creation_settings(&rb, shape, &BodyInputs::new(world, physics), &t, &v, e)
             .filter(|_| parent.is_none());
-        let id = settings.and_then(|s| physics.world.create_body(&s));
+        let id = settings.and_then(|s| {
+            state::plan(physics, e);
+            physics.world.create_body(&s)
+        });
         match id {
             None if parent.is_some() => log::warn!(
                 "luna.physics: no body for entity {e:?}: its parent has a `Transform`, and bodies are roots or under a parent without one"
@@ -1886,6 +1852,13 @@ fn step(world: &mut World) {
         .and_then(|c| world.get::<FixedTime>(c))
         .copied()
         .unwrap_or_default();
+    if world
+        .resource::<Physics>()
+        .is_some_and(|p| p.shown && !p.paused)
+    {
+        world.resource_mut::<Physics>().unwrap().shown = false;
+        state::take(world);
+    }
     if let Some(physics) = world.resource_mut::<Physics>()
         && !physics.paused
     {
@@ -2057,9 +2030,6 @@ impl Module for PhysicsModule {
         }
         events::register(world);
         world.register_blob(SHAPE_BLOB);
-        if world.resource::<PhysicsSavedStates>().is_none() {
-            world.insert_resource(PhysicsSavedStates::default());
-        }
         if world.resource::<PhysicsGroupFilters>().is_none() {
             world.insert_resource(PhysicsGroupFilters::default());
         }
@@ -2067,23 +2037,26 @@ impl Module for PhysicsModule {
             world.insert_resource(PhysicsDebugDraw::default());
         }
         world.register::<PhysicsLayerTable>();
+        world.register::<PhysicsSavedState>();
+        world.register::<PhysicsCacheMark>();
+        world.register_blob(STATE_BLOB);
+        world.register_blob(hair::HAIR_STATE_BLOB);
         let single = world.singleton(PHYSICS);
         let table = world.get::<PhysicsLayerTable>(single).copied();
-        let physics = match world.remove_resource::<PhysicsSnapshot>() {
-            Some(snapshot) => snapshot
-                .restore()
-                .map_err(|e| ModuleError::Failed(format!("luna.physics: {e}")))?,
-            // An invalid table is replaced by the running layers at the first sync-in.
-            None => world.remove_resource::<Physics>().unwrap_or_else(|| {
-                table
-                    .and_then(|t| Physics::with_layers(t).ok())
-                    .unwrap_or_default()
-            }),
-        };
+        // An invalid table is replaced by the running layers at the first sync-in.
+        let physics = world.remove_resource::<Physics>().unwrap_or_else(|| {
+            table
+                .and_then(|t| Physics::with_layers(t).ok())
+                .unwrap_or_default()
+        });
         if table.is_none() {
             world.insert(single, (physics.layers,));
         }
         world.insert_resource(physics);
+        state::mark(world);
+        if state::on_singleton(world) {
+            state::rebuild(world);
+        }
         // Each system is named after its label and runs after the one before it.
         let systems: [fn(&mut World); 4] = [sync_in, step, sync_out, events::send];
         let mut after = FIXED_ANCHOR;
@@ -2117,7 +2090,7 @@ impl Module for PhysicsModule {
     fn unload(&mut self, world: &mut World) {
         debug_draw::release(world);
         if let Some(physics) = world.remove_resource::<Physics>() {
-            world.insert_resource(PhysicsSnapshot::save(physics));
+            state::show(world, state::save(&physics));
         }
     }
 }
