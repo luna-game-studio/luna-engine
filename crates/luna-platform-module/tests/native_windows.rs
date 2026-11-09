@@ -1,0 +1,145 @@
+//! Native windows: input records name the OS window they came from, `NativeWindow` entities
+//! become OS window requests, and the platform answers with each open window's `Window`.
+
+use std::sync::Arc;
+
+use luna_app::App;
+use luna_ecs::{Component, Entity};
+use luna_platform::{InputEvent, Instant, MouseButton, Services, Time};
+use luna_platform_module::{
+    INPUT_CAUSE_AGENT, INPUT_CLOSE_REQUESTED, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED,
+    INPUT_WINDOW, NATIVE_BORDERLESS, NATIVE_POPUP, NativeWindow, NativeWindows, PLATFORM,
+    PlatformFrame, PlatformHost, PlatformModule, Window,
+};
+use serde_json::json;
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
+    app
+}
+
+fn frame(app: &mut App, events: Vec<InputEvent>) {
+    let mut time = Time::new(Instant::now());
+    time.tick(Instant::now());
+    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
+    app.update();
+}
+
+/// The kinds, ids and causes of the input records sent since `cursor`.
+fn records(app: &mut App, cursor: &mut luna_ecs::EventCursor) -> Vec<(u32, u64, u32)> {
+    app.world
+        .read_events(cursor)
+        .unwrap()
+        .map(|e| {
+            let r = luna_platform_module::InputEvent::from_bytes(e.record);
+            (r.kind, r.id, r.cause)
+        })
+        .collect()
+}
+
+fn input_cursor(app: &mut App) -> luna_ecs::EventCursor {
+    let channel = app
+        .world
+        .channel_id(luna_platform_module::InputEvent::NAME)
+        .unwrap();
+    app.world.channel_cursor(channel)
+}
+
+#[test]
+fn input_from_a_native_window_follows_a_record_naming_it() {
+    let mut app = app();
+    let mut cursor = input_cursor(&mut app);
+    let press = InputEvent::MouseButton {
+        button: MouseButton::Left,
+        pressed: true,
+    };
+    let events = vec![
+        InputEvent::Window { window: 7 },
+        InputEvent::PointerMoved { x: 3.0, y: 4.0 },
+        press,
+        InputEvent::CloseRequested,
+    ];
+    frame(&mut app, events);
+    assert_eq!(
+        records(&mut app, &mut cursor),
+        vec![
+            (INPUT_WINDOW, 7, 0),
+            (INPUT_POINTER_MOVED, 0, 0),
+            (INPUT_MOUSE_BUTTON, 0, 0),
+            (INPUT_CLOSE_REQUESTED, 0, 0),
+        ]
+    );
+}
+
+#[test]
+fn simulated_input_starts_in_the_main_window() {
+    let mut app = app();
+    let mut cursor = input_cursor(&mut app);
+    let args = json!({ "events": [{ "type": "pointer_moved", "x": 1.0, "y": 1.0 }] });
+    app.invoke("platform.input.simulate", args).unwrap();
+    let from_native = vec![
+        InputEvent::Window { window: 7 },
+        InputEvent::PointerMoved { x: 3.0, y: 4.0 },
+    ];
+    frame(&mut app, from_native);
+    let got = records(&mut app, &mut cursor);
+    assert_eq!(
+        got[2..],
+        [
+            (INPUT_WINDOW, 0, INPUT_CAUSE_AGENT),
+            (INPUT_POINTER_MOVED, 0, INPUT_CAUSE_AGENT)
+        ]
+    );
+}
+
+/// An App whose in-memory services open native windows at a scale factor of 2, and the host
+/// that holds them (the App sees them while it lives).
+fn with_windows() -> (App, Arc<PlatformHost>) {
+    let app = app();
+    let services = Services::default();
+    services.emulate_native_windows(2.0);
+    let host = PlatformHost::new(None, services);
+    luna_platform_module::attach(&app.world, &host);
+    (app, host)
+}
+
+fn services(app: &App) -> Services {
+    luna_platform_module::services(&app.world).unwrap()
+}
+
+#[test]
+fn a_native_window_entity_opens_an_os_window_that_answers_with_its_size() {
+    let (mut app, _host) = with_windows();
+    frame(&mut app, vec![]);
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    assert!(app.world.get::<NativeWindows>(platform).is_some());
+    let e: Entity = app.world.spawn((NativeWindow {
+        present: None,
+        position: [10.0, 20.0],
+        size: [100.0, 50.0],
+        flags: NATIVE_BORDERLESS | NATIVE_POPUP,
+    },));
+    frame(&mut app, vec![]);
+    let asked = services(&app).native_window_requests();
+    let r = asked[&e.to_bits()];
+    assert_eq!((r.position, r.size), ([10.0, 20.0], [100.0, 50.0]));
+    assert_eq!(r.flags, NATIVE_BORDERLESS | NATIVE_POPUP);
+    frame(&mut app, vec![]);
+    let w = *app.world.get::<Window>(e).unwrap();
+    assert_eq!((w.width, w.height, w.scale), (100.0, 50.0, 2.0));
+
+    app.world.remove::<NativeWindow>(e);
+    frame(&mut app, vec![]);
+    assert!(services(&app).native_window_requests().is_empty());
+    frame(&mut app, vec![]);
+    assert!(app.world.get::<Window>(e).is_none(), "closed");
+}
+
+#[test]
+fn without_native_windows_the_platform_says_so() {
+    let mut app = app();
+    frame(&mut app, vec![]);
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    assert!(app.world.get::<NativeWindows>(platform).is_none());
+}

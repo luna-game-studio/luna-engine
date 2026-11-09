@@ -4,6 +4,7 @@
 //! subtree.
 //!
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
+//! - **native** (`PreUpdate`): native windows the OS resized take the new size (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
@@ -88,6 +89,20 @@ pub use widgets::foldable::{
     foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
     set_folded, title_bar_controls, title_label,
 };
+pub use widgets::graph::{
+    ARRANGE_PART, GRID_PATTERN_DOTS, GRID_PATTERN_LINES, GRID_TOGGLE_PART, GraphEdit,
+    MENU_HBOX_PART, MENU_PART, MINIMAP_TOGGLE_PART, SNAPPING_DISTANCE_MAX, SNAPPING_DISTANCE_MIN,
+    SNAPPING_DISTANCE_PART, SNAPPING_TOGGLE_PART, UiGraphEdit, UiGraphElement, ZOOM_IN_PART,
+    ZOOM_LABEL_PART, ZOOM_OUT_PART, ZOOM_RESET_PART, graph_api, graph_elements, graph_part,
+    graph_scroll_range, graph_toolbar, select_only_graph_element, set_graph_element_selected,
+    set_graph_position_offset, set_graph_scroll_offset, set_graph_zoom, set_graph_zoom_custom,
+    set_graph_zoom_limits, set_graph_zoom_step, set_snapping_distance,
+};
+pub use widgets::graph_node::{
+    GRAPH_TITLE_PART, GraphNode, GraphPort, GraphSlot, GraphSlotField, SLOTS_BLOB, TITLEBAR_PART,
+    UiGraphNode, clear_graph_slot, clear_graph_slots, graph_node_title_label, graph_node_titlebar,
+    graph_ports, graph_slot, set_graph_slot, set_graph_slot_field,
+};
 pub use widgets::item_list::{
     ICON_MODE_LEFT, ICON_MODE_TOP, LIST_HINT_BOTH, LIST_HINT_BOTTOM, LIST_HINT_DISABLED,
     LIST_HINT_TOP, LIST_SELECT_MULTI, LIST_SELECT_SINGLE, LIST_SELECT_TOGGLE, LOOK_CURSOR,
@@ -132,6 +147,11 @@ pub use widgets::tabs::{
     move_tab, offset_buttons_visible, previous_tab, remove_tab, select_next_available,
     select_previous_available, set_current_tab, set_deselect_enabled, set_tab_count,
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
+};
+pub use widgets::text_edit::{
+    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditDone, TextEditRange,
+    TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
+    text_edit_buffer,
 };
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
@@ -200,6 +220,9 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::text_edit::register(world);
+    widgets::graph::register(world);
+    widgets::color_picker::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -240,6 +263,9 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
+            .provides_api(widgets::graph::graph_api::NAME, 0)
+            .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -264,6 +290,8 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
         });
+        let mut os_sizes = overlay::OsSizes::new(ctx.world());
+        ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
@@ -277,7 +305,9 @@ impl Module for UiModule {
             }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            events::flush(w, &mut cache.lock().unwrap().events)
+            let mut c = cache.lock().unwrap();
+            widgets::text_edit::flush(w, &mut c.events);
+            events::flush(w, &mut c.events)
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
@@ -291,6 +321,9 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::text_edit::provide(ctx)?;
+        widgets::graph::provide(ctx)?;
+        widgets::color_picker::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }
@@ -319,6 +352,7 @@ impl UiSettings {
             emulate_mouse_from_touch: true,
             emulate_touch_from_mouse: false,
             swap_cancel_ok: widgets::dialog::SWAP_CANCEL_OK_AUTO,
+            embed_subwindows: true,
         }
     }
 }

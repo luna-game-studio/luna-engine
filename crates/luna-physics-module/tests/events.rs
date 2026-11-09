@@ -184,6 +184,35 @@ fn records_keep_coming_after_the_module_is_disabled_and_enabled() {
     assert_eq!(records(&mut app, CONTACTS).len(), 1);
 }
 
+#[test]
+fn a_contact_rolled_back_to_touching_ends_again() {
+    let mut app = app();
+    ground(&mut app, 0);
+    let ball = ball(&mut app, [0.0, 1.0, 0.0], RigidBody::CONTACTS);
+    run(&mut app, 30);
+    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    let lift = |app: &mut App| {
+        app.world.get_mut::<Transform>(ball).unwrap().translation = [0.0, 5.0, 0.0];
+        run(app, 2);
+    };
+    lift(&mut app);
+    luna_physics_module::restore_state(&mut app.world, &saved).unwrap();
+    lift(&mut app);
+    let kinds: Vec<Value> = records(&mut app, CONTACTS)
+        .iter()
+        .map(|r| r["kind"].clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ContactEvent::BEGAN,
+            ContactEvent::ENDED,
+            ContactEvent::ENDED
+        ]
+        .map(|k| json!(k))
+    );
+}
+
 /// Every record a pile of balls dropped on the ground and through a sensor sends in `frames`
 /// frames on a pool of `threads` threads.
 fn pile_records(threads: usize, frames: u32) -> (Vec<Value>, Vec<Value>) {

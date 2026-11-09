@@ -18,8 +18,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 mod input;
+mod windows;
 use input::Cache;
 pub use input::*;
+pub use windows::*;
 
 /// The module's name and the name of its singleton entity.
 pub const PLATFORM: &str = "luna.platform";
@@ -115,8 +117,10 @@ luna_ecs::component! {
 
 type Shared = Arc<Mutex<Cache>>;
 
+type Natives = luna_ecs::QueryState<(Entity, &'static NativeWindow)>;
+
 /// Publishes the handed frame; without one it does nothing.
-fn ingest(world: &mut World, cache: &mut Cache) {
+fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
     let Some(host) = host(world) else { return };
     let Some(frame) = host.frame.lock().unwrap().take() else {
         return;
@@ -142,6 +146,7 @@ fn ingest(world: &mut World, cache: &mut Cache) {
         }
     }
     cache.ingest(world, frame.events, &host.services);
+    windows::answer(world, natives);
 }
 
 fn no_args() -> Value {
@@ -589,6 +594,8 @@ impl Module for PlatformModule {
                 Action::NAME,
                 StepInput::NAME,
                 ActionHold::NAME,
+                NativeWindow::NAME,
+                NativeWindows::NAME,
             ])
             .contract_channels(&[InputEvent::NAME])
             .contract_blobs(&[BINDINGS])
@@ -614,13 +621,18 @@ impl Module for PlatformModule {
         if w.query::<&ActionSet>().count(w) == 0 {
             input::spawn_default_sets(w, luna_platform::command_is_meta());
         }
+        windows::register(w);
         let cache: Shared = Arc::new(Mutex::new(Cache::new(w, channel)));
+        let (mut natives, mut asked): (Natives, Natives) = (w.query(), w.query());
         ctx.singleton();
 
         let ingesting = cache.clone();
         ctx.add_system(Stage::First, "luna.platform.ingest", move |w| {
             let _owner = &own;
-            ingest(w, &mut ingesting.lock().unwrap())
+            ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
+        });
+        ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
+            windows::request(w, &mut asked)
         });
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],

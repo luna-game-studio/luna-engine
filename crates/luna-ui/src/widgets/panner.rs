@@ -353,6 +353,11 @@ fn feed(world: &mut World, e: Entity, input: PanInput, cause: u32) -> bool {
     if p != before {
         *world.get_mut::<UiViewPanner>(e).unwrap() = p;
     }
+    if let Some(o) = out
+        && super::graph::pan(world, e, o, cause)
+    {
+        return used;
+    }
     let (kind, f) = match out {
         None => return used,
         Some(PanOut::Pan([x, y])) => ("panned", [x, y, 0.0]),
