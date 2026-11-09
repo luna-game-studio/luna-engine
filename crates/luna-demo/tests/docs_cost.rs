@@ -33,6 +33,7 @@ impl Module for AllDocs {
             Box::new(AgentLink { port: 1 }),
             Box::new(luna_demo::CameraModule),
             Box::new(luna_demo::BodiesModule),
+            Box::new(luna_demo::UiPanelModule),
         ];
         modules.iter().flat_map(|m| m.docs()).collect()
     }

@@ -1,0 +1,25 @@
+# demo.ui: the demo's UI panel, a widget of each kind in tabs, driven over MCP like any UI.
+
+[[entry]]
+id = "luna-demo::DemoUi"
+kind = "component"
+summary = "The widgets of the demo's UI panel, on the `demo.ui` singleton; agents find what to click and type into here."
+details = "`demo.ui` spawns the panel once at the right of the screen: a panel container with a tab container whose pages are Controls (button, check box, check button, option button, link button, a slider whose value a progress bar shares, spin box, line edit, colour picker button), Lists (item list, tree), Text (BBCode rich text label showing the imported `checker.png` and `fonts/Inter_Regular.woff2`, text edit, and `code_slot`, the place the code editor goes) and Graph (two connected graph nodes). Read it with `ecs.singleton.get` (`name` `demo.ui`), click a widget with `ui.input.click`, type with `platform.input.simulate`, read what happened with `ui.event.read`. Reloading the module keeps the panel."
+fields = [
+  { name = "panel", type = "entity" },
+  { name = "tabs", type = "entity" },
+  { name = "button", type = "entity" },
+  { name = "check_box", type = "entity" },
+  { name = "option_button", type = "entity" },
+  { name = "slider", type = "entity" },
+  { name = "progress", type = "entity" },
+  { name = "spin_box", type = "entity" },
+  { name = "line_edit", type = "entity" },
+  { name = "color_button", type = "entity" },
+  { name = "item_list", type = "entity" },
+  { name = "tree", type = "entity" },
+  { name = "rich_text", type = "entity" },
+  { name = "text_edit", type = "entity" },
+  { name = "code_slot", type = "entity" },
+  { name = "graph", type = "entity" },
+]

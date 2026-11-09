@@ -196,6 +196,7 @@ fn the_demo_modules_keep_the_module_contract_and_reloading_them_spawns_nothing()
     use luna::luna_app::testing::check_module;
     check_module(demo, "demo.camera").unwrap();
     check_module(demo, "demo.bodies").unwrap();
+    check_module(demo, "demo.ui").unwrap();
     let mut app = demo();
     assert_eq!(
         app.module("demo.camera").unwrap().systems,
@@ -244,11 +245,15 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     app.world
         .query::<(luna::Entity, &Asset, &Guid)>()
         .for_each(&mut app.world, |(e, a, _)| assets.push((e, a.state)));
-    assert_eq!(assets.len(), 3, "two meshes and a texture");
+    assert_eq!(assets.len(), 4, "two meshes, a texture and a font");
     for (e, state) in assets {
         assert_eq!(state, Asset::READY);
         let w = &app.world;
-        assert!(w.get::<Mesh>(e).is_some() || w.get::<Texture>(e).is_some());
+        assert!(
+            w.get::<Mesh>(e).is_some()
+                || w.get::<Texture>(e).is_some()
+                || w.get::<luna::luna_ui::text::UiFont>(e).is_some()
+        );
     }
     // Everything the scene file holds is under its root, which carries the looks of bodies
     // without a mesh; the bodies under it are still simulated.

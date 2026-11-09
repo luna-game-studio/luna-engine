@@ -10,21 +10,25 @@
 
 mod bodies;
 mod camera;
+mod ui;
 
 pub use bodies::{BodiesModule, Looks};
 pub use camera::CameraModule;
+pub use ui::{DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
 
 use luna::luna_platform;
 use luna::luna_renderer::{RenderImportModule, RendererConfig, RendererModule};
 use luna::luna_scene::{AssetsModule, SOURCE_BLOB};
+use luna::luna_ui::{UiImportModule, UiModule};
 use luna::{AgentLink, App, PlatformModule, Plugin};
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::PhysicsHairModule;
 use serde_json::json;
 
 /// The scene's assets by the path that names them: a unit cube sphere with 196,608 triangles
-/// and the cube (-1, -1, -1)..(1, 1, 1), both cooked by `build.rs`, and the checker texture.
-const ASSETS: [(&str, &[u8]); 3] = [
+/// and the cube (-1, -1, -1)..(1, 1, 1), both cooked by `build.rs`, the checker texture and the
+/// font the UI panel's rich text shows.
+const ASSETS: [(&str, &[u8]); 4] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
@@ -33,7 +37,8 @@ const ASSETS: [(&str, &[u8]); 3] = [
         "cube.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/cube.lvgm")),
     ),
-    ("checker.png", include_bytes!("../assets/checker.png")),
+    (PICTURE, include_bytes!("../assets/checker.png")),
+    (FONT, include_bytes!("../assets/fonts/Inter_Regular.woff2")),
 ];
 /// The scene, its meshes and texture referenced by GUID.
 const SCENE: &str = include_str!("../assets/scene.json");
@@ -54,7 +59,11 @@ pub fn app(renderer: RendererConfig) -> App {
         .expect("physics module");
     app.add_module(PhysicsHairModule::default())
         .expect("physics hair module");
-    app.add_plugin(Plugin::new("demo").with(CameraModule).with(BodiesModule))
+    app.add_module(UiModule::default()).expect("luna.ui module");
+    app.add_module(UiImportModule)
+        .expect("luna.ui_import module");
+    let demo = Plugin::new("demo").with(CameraModule).with(BodiesModule);
+    app.add_plugin(demo.with(UiPanelModule))
         .expect("demo plugin");
     load_scene(&mut app);
     app
