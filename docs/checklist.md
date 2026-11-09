@@ -180,7 +180,7 @@
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [x] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
-- [ ] U18 ScrollContainer — #87
+- [x] U18 ScrollContainer — #87
 - [x] U19 SplitContainer — #88
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90

@@ -760,6 +760,8 @@ fn tick(world: &mut World, e: Entity, h: Entity, v: Entity, dt: f32) {
             s.last_accum = s.drag_accum;
         }
         s.since_motion += dt;
+        // shortcut: the finger state lives in `UiScroll`, so a held finger re-sorts the container
+        // each frame; move it to a component layout does not track when content gets large.
         put(world, e, s);
         return;
     }
