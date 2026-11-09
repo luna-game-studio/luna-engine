@@ -21,6 +21,7 @@ mod hit;
 mod hover;
 mod keys;
 mod nav;
+mod panel;
 mod shortcut;
 mod tooltip;
 mod windows;
@@ -57,6 +58,7 @@ pub use nav::{
     find_prev_valid_focus,
 };
 pub(crate) use shortcut::matches as matches_shortcut;
+pub use panel::UiWorldPanel;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
 pub use tooltip::TOOLTIP_BLOB;
 
@@ -83,6 +85,7 @@ luna_ecs::component! {
 /// Registers the routing components and the `UnhandledInput` channel.
 pub(crate) fn register(world: &mut World) -> ChannelId {
     world.register::<UiInputLog>();
+    world.register::<UiWorldPanel>();
     world.register::<UiWindowFocus>();
     world.register_blob(CONSUMES);
     world.register_blob(TOOLTIP_BLOB);
@@ -360,10 +363,19 @@ impl Router {
         to_root(world, root, self.pos)
     }
 
-    /// The node receiving pointer input under the pointer (in the focused window).
+    /// The node receiving pointer input under the pointer: in the focused window or on the
+    /// screen, else on the world panel the pointer's ray meets first.
     fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
         let at = self.at(world, root);
-        windows::target(world, at)
+        windows::target(world, at).or_else(|| panel::find(world, self.pos))
+    }
+
+    /// The pointer in the units of the root of `e`'s tree.
+    fn point(&self, world: &mut World, mut e: Entity) -> [f32; 2] {
+        while let Some(p) = tree::parent(world, e) {
+            e = p;
+        }
+        panel::point(world, e, self.pos)
     }
 
     /// Routes one record; returns whether a node handled it.
@@ -405,7 +417,7 @@ impl Router {
                 } else {
                     self.hit(world, root)
                 };
-                self.send(world, commands, root, target, seq, r)
+                self.send(world, commands, target, seq, r)
             }
             INPUT_MAGNIFY | INPUT_PAN => {
                 let at = to_root(world, root, [r.x, r.y]);
@@ -420,7 +432,7 @@ impl Router {
             }
             INPUT_TOUCH => self.touch(world, commands, root, seq, r),
             INPUT_FOCUS_LOST => {
-                self.drop_capture(world, commands, root, seq, r);
+                self.drop_capture(world, commands, seq, r);
                 false
             }
             INPUT_KEY
@@ -439,19 +451,21 @@ impl Router {
         &self,
         world: &mut World,
         commands: &mut Commands,
-        root: Entity,
         target: Option<Entity>,
         seq: u64,
         r: &InputEvent,
     ) -> bool {
-        let at = self.at(world, root);
+        let Some(target) = target else {
+            return false;
+        };
+        let at = self.point(world, target);
         let ev = Routed {
             seq,
             record: r,
             at,
             internal: false,
         };
-        target.is_some_and(|t| deliver(world, commands, t, &ev))
+        deliver(world, commands, target, &ev)
     }
 
     /// Hovers the node under the pointer and returns it.
@@ -462,7 +476,7 @@ impl Router {
             .then(|| windows::window_under(world, at))
             .flatten();
         let over = if self.inside {
-            find_control(world, at)
+            find_control(world, at).or_else(|| panel::find(world, self.pos))
         } else {
             None
         };
@@ -521,12 +535,15 @@ impl Router {
         let under = self.update_hover(world, root, cause);
         let over = self.capture.or_else(|| self.hit(world, root));
         self.tooltip_motion(world, over, at);
-        let mut shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+        let mut shape = over.map_or(ARROW, |o| {
+            let at = self.point(world, o);
+            self.cursor_shape(world, o, at)
+        });
         if dnd::dragging(world) {
             shape = dnd::over(world, under, at, cause).unwrap_or(shape);
         }
         self.show_cursor(world, shape);
-        self.send(world, commands, root, over, seq, r)
+        self.send(world, commands, over, seq, r)
     }
 
     /// The cursor of the first node from `over` up that wants one other than the arrow and has
@@ -597,7 +614,7 @@ impl Router {
         if bit == LEFT {
             focus::click(world, target, &self.hover.chain, cause);
         }
-        let handled = self.send(world, commands, root, Some(target), seq, r);
+        let handled = self.send(world, commands, Some(target), seq, r);
         if bit == LEFT && dnd::dragging(world) {
             // A forced drag drops on the pressed node.
             let at = self.at(world, root);
@@ -633,7 +650,7 @@ impl Router {
         if self.mask == 0 {
             self.capture = None;
         }
-        self.send(world, commands, root, Some(target), seq, r)
+        self.send(world, commands, Some(target), seq, r)
     }
 
     /// Focus left the window: the capture gets a release of each held button and ends.
@@ -641,14 +658,13 @@ impl Router {
         &mut self,
         world: &mut World,
         commands: &mut Commands,
-        root: Entity,
         seq: u64,
         r: &InputEvent,
     ) {
         let (Some(target), mask) = (self.capture.take(), std::mem::take(&mut self.mask)) else {
             return;
         };
-        let at = self.at(world, root);
+        let at = self.point(world, target);
         for (bit, name) in [(1, "Left"), (2, "Right"), (4, "Middle")] {
             if mask & bit != 0 {
                 let release = InputEvent {

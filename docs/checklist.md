@@ -171,7 +171,7 @@
 - [x] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状） — #75
 - [x] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
 - [x] U11 拖放服务（阈值状态机、类型化载荷、源与目标组件、预览层、取消、键盘拖放、跨根拖放、`luna.ui.api.v1`） — #77
-- [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
+- [x] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
 - [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
 - [x] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示（窗口根、堆叠与窗口焦点、移动/缩放/关闭、装饰、弹出族放置、`wrap_controls`、`luna.ui.window.v1`） — #79
 - [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
