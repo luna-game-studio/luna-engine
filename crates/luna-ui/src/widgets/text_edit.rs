@@ -287,16 +287,12 @@ fn carets_bytes(carets: &[Caret]) -> Vec<u8> {
     out
 }
 
-/// The carets a carets blob holds: (caret, origin, selected).
-fn carets_from(bytes: &[u8]) -> Vec<((i64, i64), (i64, i64), bool)> {
-    let word = |r: &[u8], i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
-    (bytes.chunks_exact(20))
-        .map(|r| {
-            let caret = (word(r, 0) as i64, word(r, 1) as i64);
-            let origin = (word(r, 2) as i64, word(r, 3) as i64);
-            (caret, origin, word(r, 4) != 0)
-        })
-        .collect()
+/// The carets a carets blob holds: line, column, origin line, origin column, selected.
+fn carets_from(bytes: &[u8]) -> Vec<[i64; 5]> {
+    let words: Vec<i64> = (bytes.as_chunks::<4>().0.iter())
+        .map(|w| u32::from_le_bytes(*w) as i64)
+        .collect();
+    words.as_chunks::<5>().0.to_vec()
 }
 
 fn blob(world: &mut World, e: Entity, name: &str) -> Vec<u8> {
@@ -363,7 +359,10 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
         let wanted = carets_from(&carets);
         run(world, e, &mut area, |t| {
             t.remove_secondary_carets();
-            for (i, &(caret, origin, selected)) in wanted.iter().enumerate() {
+            for (i, &[line, column, origin_line, origin_column, selected]) in
+                wanted.iter().enumerate()
+            {
+                let (caret, origin) = ((line, column), (origin_line, origin_column));
                 let index = if i == 0 {
                     Some(0)
                 } else {
@@ -373,7 +372,7 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
                     t.deselect(Some(index));
                     t.set_caret_line(caret.0, -1, index);
                     t.set_caret_column(caret.1, index);
-                    if selected {
+                    if selected != 0 {
                         t.select(origin, caret, index);
                     }
                 }
