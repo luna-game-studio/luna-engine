@@ -16,8 +16,6 @@ wide = []
 undeclared = []
 # Takes each increment from the `counter.step.v1` API inside the increment system's chunks.
 step_api = []
-# Every chunk loops forever, to check the fuel limit.
-runaway = []
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }

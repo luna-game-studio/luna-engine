@@ -492,19 +492,20 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Load hot module".into(),
-                summary: "Loads a hot module from a native library or .wasm file and enables it.".into(),
+                summary: "Loads a hot module from a native shared library and enables it.".into(),
                 description: "The module name is the file name without extension and `lib` prefix. Its systems \
                               and capabilities appear right away; its components join the World by name. \
-                              `.wasm` files run sandboxed in the engine's wasm interpreter on every platform."
+                              Hot modules are native only: a `.wasm` file is refused, and the web build \
+                              links source modules statically and extends further through scripts."
                     .into(),
-                keywords: strings(&["module", "hot", "load", "plugin", "dll", "wasm", "dynamic"]),
+                keywords: strings(&["module", "hot", "load", "plugin", "dll", "shared library", "dynamic"]),
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "path": { "type": "string", "description": "Path of the .so/.dll/.dylib or .wasm file" } },
+                    "properties": { "path": { "type": "string", "description": "Path of the .so/.dll/.dylib file" } },
                     "required": ["path"],
                 }),
                 output_schema: Some(state_schema()),
-                examples: vec![Example::new(json!({ "path": "modules/counter.wasm" }), "load the counter module")],
+                examples: vec![Example::new(json!({ "path": "modules/libcounter.so" }), "load the counter module")],
                 ..CapabilityDesc::new("module.load", Effects::Mutating)
             },
             |app, args| {

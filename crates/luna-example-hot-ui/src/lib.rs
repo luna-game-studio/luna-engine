@@ -6,7 +6,7 @@
 //!
 //! The component layouts below mirror `luna-ui`'s (`repr(C)`, fields in declaration order).
 //!
-//! Builds as a native `cdylib` and for `wasm32-unknown-unknown`.
+//! Builds as a native `cdylib` (and an `rlib`).
 
 use luna_abi::{Capability, Host, HotModule, status};
 

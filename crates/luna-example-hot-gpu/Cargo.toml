@@ -6,7 +6,7 @@ license.workspace = true
 description = "An example hot module whose compute pass in the simulate slot counts in a GPU buffer it reads back"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }

@@ -1,5 +1,5 @@
 # The counter module's manifest, read by the host before the module's code loads. It sits
-# beside the built file as `counter.toml` (next to `counter.wasm` or `libcounter.so`).
+# beside the built file as `counter.toml` (next to `libcounter.so`).
 name = "counter"
 version = "0.1.0"
 abi = "2.4"

@@ -1,15 +1,12 @@
 //! The C ABI between the engine and hot modules, plus a Rust SDK for writing hot modules.
 //!
 //! Everything that crosses the boundary is an integer, a `(ptr, len)` byte range or JSON text,
-//! so the same signatures work as native function pointers and as wasm imports and exports
-//! (where pointers are offsets into the module's own memory).
+//! so the signatures are plain C function pointers.
 //!
-//! A module implements [`HotModule`] and calls [`luna_module!`] once; the same source then
-//! builds as a native `cdylib` and for `wasm32-unknown-unknown`.
+//! A module implements [`HotModule`] and calls [`luna_module!`] once; the crate then builds as a
+//! native `cdylib`.
 
 #[rustfmt::skip]
-// The SDK does not wrap the deprecated imports.
-#[allow(dead_code)]
 mod host;
 mod json;
 
@@ -21,17 +18,13 @@ pub use json::{
 /// Returned by `luna_module_abi`; the host refuses modules built against another version.
 pub const ABI_VERSION: u32 = 2;
 
-/// The wasm import module that provides the host functions.
-pub const HOST_IMPORT_MODULE: &str = "luna_host_v2";
-
-/// Names of the functions every hot module exports (native symbol = wasm export).
+/// Names of the functions every hot module exports.
 pub mod export {
     pub const ABI: &str = "luna_module_abi";
     pub const LOAD: &str = "luna_module_load";
     pub const UNLOAD: &str = "luna_module_unload";
     pub const RUN_CHUNK: &str = "luna_module_run_chunk";
     pub const INVOKE: &str = "luna_module_invoke";
-    pub const ALLOC: &str = "luna_module_alloc";
     /// Optional: serves the entries of the API tables the module provides.
     pub const API_CALL: &str = "luna_module_api_call";
 }
@@ -119,7 +112,6 @@ pub type RunChunkFn = unsafe extern "C" fn(
 ) -> i32;
 pub type InvokeFn =
     unsafe extern "C" fn(capability: u32, run: u64, args: *const u8, args_len: u32) -> i32;
-pub type AllocFn = unsafe extern "C" fn(size: u32, align: u32) -> *mut u8;
 pub type ApiCallFn = unsafe extern "C" fn(
     api: u32,
     entry: u32,
@@ -161,22 +153,17 @@ pub trait HotModule {
 #[derive(Clone, Copy, Debug)]
 pub struct Host(u64);
 
-#[cfg(not(target_arch = "wasm32"))]
 static HOST_TABLE: std::sync::atomic::AtomicPtr<LunaHostV2> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-/// Calls a host function: through the table stored at load natively, through imports on wasm.
+/// Calls a host function through the table stored at load.
 macro_rules! host {
     ($f:ident($($a:expr),*)) => {{
-        #[cfg(target_arch = "wasm32")]
-        let r = unsafe { host::imports::$f($($a),*) };
-        #[cfg(not(target_arch = "wasm32"))]
-        let r = unsafe {
+        unsafe {
             let t = HOST_TABLE.load(std::sync::atomic::Ordering::Acquire);
             assert!(!t.is_null(), "host functions are only available after luna_module_load");
             ((*t).$f)($($a),*)
-        };
-        r
+        }
     }};
 }
 
@@ -637,7 +624,6 @@ pub unsafe fn bytes_of<T: Copy>(v: &T) -> &[u8] {
 pub mod rt {
     use super::*;
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::Mutex;
 
     fn guard(f: impl FnOnce() -> Result<(), i32>) -> i32 {
         match catch_unwind(AssertUnwindSafe(f)) {
@@ -649,12 +635,9 @@ pub mod rt {
     }
 
     /// # Safety
-    /// `host` must point to a host table that outlives the module (null on wasm).
+    /// `host` must point to a host table that outlives the module.
     pub unsafe fn load<M: HotModule>(host: *const LunaHostV2, ctx: u64) -> i32 {
-        #[cfg(not(target_arch = "wasm32"))]
         HOST_TABLE.store(host as *mut _, std::sync::atomic::Ordering::Release);
-        #[cfg(target_arch = "wasm32")]
-        let _ = host;
         guard(|| M::load(Host(ctx)))
     }
 
@@ -702,11 +685,9 @@ pub mod rt {
         args_len: u32,
     ) -> i32 {
         guard(|| {
-            // Copied because on wasm the bytes live in the alloc scratch buffer, which host
-            // calls made during the invoke (e.g. `query`) reuse.
-            let args = unsafe { slice(args, args_len as usize) }.to_vec();
-            let args = String::from_utf8(args).map_err(|_| status::INVALID)?;
-            M::invoke(capability, Host(run), &args)
+            let args = unsafe { slice(args, args_len as usize) };
+            let args = std::str::from_utf8(args).map_err(|_| status::INVALID)?;
+            M::invoke(capability, Host(run), args)
         })
     }
 
@@ -722,15 +703,13 @@ pub mod rt {
         output_cap: u32,
     ) -> i32 {
         guard(|| {
-            // Copied because on wasm both live in the alloc scratch buffer, which host calls made
-            // during the call may reuse; the output is written back last.
-            let input = unsafe { slice(input, input_len as usize) }.to_vec();
-            let mut out = vec![0; output_cap as usize];
-            M::api_call(api, entry, Host(run), &input, &mut out)?;
-            if !out.is_empty() {
-                unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), output, out.len()) };
-            }
-            Ok(())
+            let input = unsafe { slice(input, input_len as usize) };
+            let output: &mut [u8] = if output_cap == 0 {
+                &mut []
+            } else {
+                unsafe { std::slice::from_raw_parts_mut(output, output_cap as usize) }
+            };
+            M::api_call(api, entry, Host(run), input, output)
         })
     }
 
@@ -740,21 +719,6 @@ pub mod rt {
         } else {
             unsafe { std::slice::from_raw_parts(ptr, len) }
         }
-    }
-
-    static SCRATCH: Mutex<Vec<u128>> = Mutex::new(Vec::new());
-
-    /// One growable 16-byte aligned buffer; each call invalidates the previous one.
-    pub fn alloc(size: u32, align: u32) -> *mut u8 {
-        if align > 16 {
-            return std::ptr::null_mut();
-        }
-        let mut s = SCRATCH.lock().unwrap_or_else(|e| e.into_inner());
-        let n = (size as usize).div_ceil(16).max(1);
-        if s.len() < n {
-            s.resize(n, 0);
-        }
-        s.as_mut_ptr() as *mut u8
     }
 }
 
@@ -825,11 +789,6 @@ macro_rules! luna_module {
             unsafe {
                 $crate::rt::api_call::<$m>(api, entry, run, input, input_len, output, output_cap)
             }
-        }
-
-        #[unsafe(no_mangle)]
-        pub extern "C" fn luna_module_alloc(size: u32, align: u32) -> *mut u8 {
-            $crate::rt::alloc(size, align)
         }
     };
 }

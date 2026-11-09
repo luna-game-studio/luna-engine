@@ -598,7 +598,7 @@ fn a_component_descriptor_with_a_bad_count_is_rejected() {
 #[test]
 fn hot_module_entry_points_report_missing_files_and_reload_static_modules() {
     let app = App::new();
-    let path = "no/such/counter.wasm";
+    let path = "no/such/libcounter.so";
     let mut name = LunaBuf::default();
     let status =
         unsafe { luna_module_load_hot(app.0, path.as_ptr().cast(), path.len(), &mut name) };

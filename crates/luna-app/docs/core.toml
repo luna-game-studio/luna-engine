@@ -20,8 +20,8 @@ code = '[{"id": "docs.search", "args": {"query": "spawn entity"}}, {"id": "docs.
 [[entry]]
 id = "op.module.hot_reload"
 kind = "operation"
-summary = "Load a hot module from a native library or .wasm file, then reload it after rebuilding it."
-keywords = ["hot reload", "hot module", "plugin", "wasm", "dll", "热重载", "热插拔"]
+summary = "Load a hot module from a native shared library, then reload it after rebuilding it."
+keywords = ["hot reload", "hot module", "plugin", "dll", "shared library", "热重载", "热插拔"]
 goal = "New module code runs in the engine without restarting it, and the World keeps its data."
 steps = [
   "Put the module's manifest `<stem>.toml` (and its `docs/` directory) beside the built file.",
@@ -221,7 +221,7 @@ summary = "Lists every registered module with its manifest, plugin, state and wh
 [[entry]]
 id = "module.load"
 kind = "capability"
-summary = "Loads a hot module from a native library or .wasm file and enables it."
+summary = "Loads a hot module from a native shared library and enables it."
 
 [[entry]]
 id = "module.reload"

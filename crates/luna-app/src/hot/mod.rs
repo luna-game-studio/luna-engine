@@ -1,16 +1,14 @@
-//! Hot modules: native libraries and wasm files that speak the `luna-abi` C ABI.
+//! Hot modules: native shared libraries that speak the `luna-abi` C ABI.
 //!
 //! Every host call carries a handle (`ctx` or `run`) that is the address of a [`Scope`]: what
 //! the call may touch (the module context during load, a command buffer during `run_chunk`,
 //! the World during `invoke`).
 
-#[cfg(not(target_arch = "wasm32"))]
 mod native;
-mod wasm;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use luna_abi::status;
 use luna_ecs::{
@@ -25,18 +23,12 @@ use crate::{
     ModuleError, ModuleManifest,
 };
 
-pub(crate) enum Source {
-    /// A native library, or a wasm file if the extension is `.wasm`.
-    Path(PathBuf),
-    Wasm(Vec<u8>),
-}
-
-/// A hot module as the App's module list sees it. `load` opens the code (a fresh shadow copy
-/// for native libraries) and `unload` closes it.
+/// A hot module as the App's module list sees it. `load` opens a fresh shadow copy of the
+/// library and `unload` closes it.
 pub(crate) struct HotModule {
     /// From the sidecar, with `build` set by the host.
     manifest: ModuleManifest,
-    source: Source,
+    path: PathBuf,
     code: Option<Arc<Code>>,
     /// Components this module's registration created; its systems may write them even when
     /// they are output components. Kept across reloads.
@@ -44,10 +36,10 @@ pub(crate) struct HotModule {
 }
 
 impl HotModule {
-    pub(crate) fn new(manifest: ModuleManifest, source: Source) -> Self {
+    pub(crate) fn new(manifest: ModuleManifest, path: PathBuf) -> Self {
         HotModule {
             manifest,
-            source,
+            path,
             code: None,
             owned: Vec::new(),
         }
@@ -62,7 +54,7 @@ impl Module for HotModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("hot module `{name}`: {why}"));
-        let code = Arc::new(Code::open(&self.manifest, &self.source).map_err(failed)?);
+        let code = Arc::new(Code::open(&self.manifest, &self.path).map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
             code: code.clone(),
@@ -70,12 +62,7 @@ impl Module for HotModule {
             error: None,
             apis: Vec::new(),
         };
-        let h = handle(&mut scope);
-        let status = match &code.kind {
-            #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => Ok(lib.load(h)),
-            Kind::Wasm(m) => lock(m).load(h).map_err(|e| e.to_string()),
-        };
+        let status = code.lib.load(handle(&mut scope));
         let Scope::Load {
             ctx,
             error,
@@ -87,7 +74,7 @@ impl Module for HotModule {
             unreachable!()
         };
         match status {
-            Ok(s) if s >= 0 => {
+            s if s >= 0 => {
                 let loaded = Loaded {
                     apis,
                     owned: owned.clone(),
@@ -97,12 +84,9 @@ impl Module for HotModule {
                 self.code = Some(code);
                 Ok(())
             }
-            Ok(s) => {
-                Err(failed(error.unwrap_or_else(|| {
-                    format!("luna_module_load returned status {s}")
-                })))
-            }
-            Err(trap) => Err(failed(format!("luna_module_load trapped: {trap}"))),
+            s => Err(failed(error.unwrap_or_else(|| {
+                format!("luna_module_load returned status {s}")
+            }))),
         }
     }
 
@@ -111,14 +95,10 @@ impl Module for HotModule {
         if code.faulted() {
             return;
         }
-        let status = match &code.kind {
-            #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => Ok(lib.unload()),
-            Kind::Wasm(m) => lock(m).unload().map_err(|e| e.to_string()),
-        };
-        if !matches!(status, Ok(s) if s >= 0) {
+        let status = code.lib.unload();
+        if status < 0 {
             eprintln!(
-                "hot module `{}`: luna_module_unload failed: {status:?}",
+                "hot module `{}`: luna_module_unload returned status {status}",
                 self.manifest.name
             );
         }
@@ -126,12 +106,6 @@ impl Module for HotModule {
 
     fn faulted(&self) -> bool {
         self.code.as_ref().is_some_and(|c| c.faulted())
-    }
-
-    fn begin_frame(&mut self) {
-        if let Some(Kind::Wasm(m)) = self.code.as_deref().map(|c| &c.kind) {
-            lock(m).refuel();
-        }
     }
 }
 
@@ -183,47 +157,17 @@ fn send_denied(world: &World, channel: ChannelId, foreign: &Foreign) -> Option<S
 pub(crate) struct Code {
     name: String,
     faulted: AtomicBool,
-    kind: Kind,
+    lib: native::Library,
     /// Set when `luna_module_load` succeeds, before any other call into the module.
     loaded: OnceLock<Loaded>,
 }
 
-// One per loaded module, behind an Arc, so the size difference costs nothing.
-#[allow(clippy::large_enum_variant)]
-enum Kind {
-    #[cfg(not(target_arch = "wasm32"))]
-    Native(native::Library),
-    Wasm(Mutex<wasm::Instance>),
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl Code {
-    fn open(manifest: &ModuleManifest, source: &Source) -> Result<Code, String> {
-        let wasm = |bytes: &[u8]| wasm::Instance::new(bytes, manifest).map(Mutex::new);
-        let kind = match source {
-            Source::Wasm(bytes) => Kind::Wasm(wasm(bytes)?),
-            Source::Path(p) if p.extension().is_some_and(|e| e == "wasm") => {
-                let bytes =
-                    std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-                Kind::Wasm(wasm(&bytes)?)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Source::Path(p) => Kind::Native(native::Library::open(p)?),
-            #[cfg(target_arch = "wasm32")]
-            Source::Path(p) => {
-                return Err(format!(
-                    "{} is not a .wasm file; native hot modules cannot load on wasm32",
-                    p.display()
-                ));
-            }
-        };
+    fn open(manifest: &ModuleManifest, path: &Path) -> Result<Code, String> {
         Ok(Code {
             name: manifest.name.clone(),
             faulted: AtomicBool::new(false),
-            kind,
+            lib: native::Library::open(path)?,
             loaded: OnceLock::new(),
         })
     }
@@ -517,12 +461,9 @@ fn parse_stage(s: &str) -> Option<Stage> {
     Stage::ALL.into_iter().find(|stage| stage.name() == s)
 }
 
-/// Per query term: bytes per row and whether the term is written; the `write_marked` terms'
-/// components.
+/// Per query term: bytes per row; the `write_marked` terms' components.
 pub(crate) struct Terms {
     sizes: Vec<usize>,
-    writes: Vec<bool>,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     marked: Vec<ComponentId>,
 }
 
@@ -537,11 +478,6 @@ impl Terms {
                     Access::Entity => size_of::<Entity>(),
                     Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => size(id),
                 })
-                .collect(),
-            writes: desc
-                .terms
-                .iter()
-                .map(|t| matches!(t, Access::Write(_) | Access::WriteMarked(_)))
                 .collect(),
             marked: desc
                 .terms
@@ -643,17 +579,17 @@ impl Layouts {
 
 /// Calls `call(handle, chunk)` for each chunk with a fresh chunk scope, one after another, and
 /// returns the chunks' commands in chunk order plus the first negative status (which stops it).
-fn serial_chunks<E>(
+fn serial_chunks(
     query: &mut QueryState,
     world: &mut World,
     layouts: &Layouts,
     apis: &[Api],
-    mut call: impl FnMut(u64, &RawChunk) -> Result<i32, E>,
-) -> Result<(Vec<Op>, i32), E> {
+    mut call: impl FnMut(u64, &RawChunk) -> i32,
+) -> (Vec<Op>, i32) {
     let reader: *const World = world;
-    let (mut ops, mut status, mut err) = (Vec::new(), status::OK, None);
+    let (mut ops, mut status) = (Vec::new(), status::OK);
     query.for_each_chunk_raw(world, |chunk| {
-        if status < 0 || err.is_some() {
+        if status < 0 {
             return;
         }
         let mut scope = Scope::Chunk {
@@ -664,22 +600,18 @@ fn serial_chunks<E>(
             ops: Vec::new(),
             apis,
         };
-        match call(handle(&mut scope), &chunk) {
-            Ok(s) if s < 0 => status = s,
-            Ok(_) => {}
-            Err(e) => err = Some(e),
+        let s = call(handle(&mut scope), &chunk);
+        if s < 0 {
+            status = s;
         }
         if let Scope::Chunk { ops: o, .. } = scope {
             ops.extend(o);
         }
     });
-    match err {
-        Some(e) => Err(e),
-        None => Ok((ops, status)),
-    }
+    (ops, status)
 }
 
-/// The host functions, shared by the native table and the wasm imports. Errors are statuses.
+/// The host functions behind the native table. Errors are statuses.
 impl Scope<'_, '_> {
     fn fail(&mut self, (status, why): Failure) -> i32 {
         if let Scope::Load { error, .. } | Scope::Invoke { error, .. } = self {
@@ -1211,13 +1143,9 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Runs the query in `json` and calls `call(handle, chunk, terms)` per chunk. Returns the
-    /// status for the module; `E` is a wasm trap to pass through.
-    pub(crate) fn query<E>(
-        &mut self,
-        json: &[u8],
-        mut call: impl FnMut(u64, &RawChunk, &Terms) -> Result<i32, E>,
-    ) -> Result<i32, E> {
+    /// Runs the query in `json` and calls `call(handle, chunk)` per chunk. Returns the status
+    /// for the module.
+    pub(crate) fn query(&mut self, json: &[u8], call: impl FnMut(u64, &RawChunk) -> i32) -> i32 {
         let Scope::Invoke {
             world,
             ops,
@@ -1227,12 +1155,12 @@ impl Scope<'_, '_> {
             ..
         } = self
         else {
-            return Ok(status::WRONG_PHASE);
+            return status::WRONG_PHASE;
         };
         // SAFETY: the invoke owns the World; `busy` keeps host calls on this scope away from it.
         let world = unsafe { &mut **world };
         let Ok(desc) = parse(json).and_then(|v| parse_query(world, &v)) else {
-            return Ok(status::INVALID);
+            return status::INVALID;
         };
         let written = desc.terms.iter().filter_map(|t| match *t {
             Access::Write(id) | Access::WriteMarked(id) => Some(id),
@@ -1240,9 +1168,8 @@ impl Scope<'_, '_> {
         });
         if let Some(why) = written.clone().find_map(|id| code.write_denied(world, id)) {
             *error = Some(format!("query writes {why}"));
-            return Ok(status::DENIED);
+            return status::DENIED;
         }
-        let terms = Terms::new(world, &desc);
         let all = SystemDesc {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
@@ -1257,16 +1184,13 @@ impl Scope<'_, '_> {
             grant(&mut layouts.channels, [ch.0], |c| c.2 &= !WRITE);
         }
         let Ok(mut q) = world.query_dynamic(desc) else {
-            return Ok(status::INVALID);
+            return status::INVALID;
         };
         *busy = true;
-        let r = serial_chunks(&mut q, world, &layouts, code.apis(), |h, c| {
-            call(h, c, &terms)
-        });
+        let (chunk_ops, status) = serial_chunks(&mut q, world, &layouts, code.apis(), call);
         *busy = false;
-        let (chunk_ops, status) = r?;
         ops.extend(chunk_ops);
-        Ok(status)
+        status
     }
 }
 
@@ -1283,8 +1207,7 @@ struct HotSystem {
     system: u32,
     terms: Terms,
     layouts: Layouts,
-    /// Native modules run the chunks of a parallel system on several threads.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    /// The chunks of a parallel system run on several threads.
     parallel: bool,
 }
 
@@ -1296,32 +1219,17 @@ impl HotSystem {
         let system = self.system;
         let layouts = &self.layouts;
         let apis = self.code.apis();
-        let ran: Result<(Vec<Op>, i32), String> = match &self.code.kind {
-            #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) if self.parallel => Ok(native::parallel_chunks(
-                query,
-                world,
-                layouts,
-                &self.terms,
-                apis,
-                |h, c| lib.run_chunk(system, h, c),
-            )),
-            #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => serial_chunks(query, world, layouts, apis, |h, c| {
-                Ok::<_, String>(lib.run_chunk(system, h, c))
-            }),
-            Kind::Wasm(m) => {
-                let mut inst = lock(m);
-                serial_chunks(query, world, layouts, apis, |h, c| {
-                    inst.run_chunk(system, h, c, &self.terms)
-                        .map_err(|e| format!("run_chunk {}: {e}", wasm::trapped(&e)))
-                })
-            }
+        let lib = &self.code.lib;
+        let call = |h, c: &RawChunk| lib.run_chunk(system, h, c);
+        let (ops, s) = if self.parallel {
+            native::parallel_chunks(query, world, layouts, &self.terms, apis, call)
+        } else {
+            serial_chunks(query, world, layouts, apis, call)
         };
-        let done = ran.and_then(|(ops, s)| match s {
+        let done = match s {
             s if s < 0 => Err(format!("run_chunk of system {system} returned status {s}")),
             _ => apply(world, ops),
-        });
+        };
         if let Err(why) = done {
             self.code.fault(&why);
         }
@@ -1351,24 +1259,13 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
     };
     let h = handle(&mut scope);
     let (entry, input) = (call.entry, call.input);
-    let ran = match &code.kind {
-        #[cfg(not(target_arch = "wasm32"))]
-        Kind::Native(lib) => Ok(lib.api_call(api, entry, h, input, call.output)),
-        Kind::Wasm(m) => lock(m)
-            .api_call(api, entry, h, input, call.output)
-            .map_err(|e| (wasm::status(&e), format!("{}: {e}", wasm::trapped(&e)))),
-    };
-    match ran {
-        Err((s, why)) => {
-            code.fault(&format!("api_call {why}"));
-            s
-        }
-        Ok(status::PANIC) => {
+    match code.lib.api_call(api, entry, h, input, call.output) {
+        status::PANIC => {
             code.fault("api_call panicked");
             status::PANIC
         }
-        Ok(s) if s < 0 => s,
-        Ok(_) => match scope {
+        s if s < 0 => s,
+        _ => match scope {
             // SAFETY: the call's exclusive World, borrowed by no one while the call returns.
             Scope::Invoke { world, ops, .. } => match apply(unsafe { &mut *world }, ops) {
                 Ok(()) => status::OK,
@@ -1407,11 +1304,7 @@ fn invoke(
         busy: false,
     };
     let h = handle(&mut scope);
-    let ran = match &code.kind {
-        #[cfg(not(target_arch = "wasm32"))]
-        Kind::Native(lib) => Ok(lib.invoke(capability, h, args.as_bytes())),
-        Kind::Wasm(m) => lock(m).invoke(capability, h, args.as_bytes()),
-    };
+    let ran = code.lib.invoke(capability, h, args.as_bytes());
     let Scope::Invoke {
         ops, result, error, ..
     } = scope
@@ -1423,17 +1316,12 @@ fn invoke(
         m.unwrap_or_else(|| format!("capability failed with status {s}"))
     };
     match ran {
-        Err(trap) => {
-            let why = format!("invoke {}: {trap}", wasm::trapped(&trap));
-            code.fault(&why);
-            Err(CapError::from_status(wasm::status(&trap), why))
-        }
-        Ok(status::PANIC) => {
+        status::PANIC => {
             code.fault("invoke panicked");
             Err(CapError::Panic(message(status::PANIC)))
         }
-        Ok(s) if s < 0 => Err(CapError::from_status(s, message(s))),
-        Ok(_) => {
+        s if s < 0 => Err(CapError::from_status(s, message(s))),
+        _ => {
             apply(&mut app.world, ops).map_err(CapError::Failed)?;
             match result {
                 Some(json) => serde_json::from_str(&json).map_err(|e| {

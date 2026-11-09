@@ -192,7 +192,7 @@ fn pages_follow_modules_as_they_load_and_unload() {
 
 #[test]
 fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
-    let path = common::install("docs_http", common::Target::Wasm, "");
+    let path = common::install("docs_http", "");
     let (mut app, port) = serving();
     let counter = "/entry/counter%3A%3ACounter.html";
     assert_eq!(get(&mut app, port, counter).0, 404);

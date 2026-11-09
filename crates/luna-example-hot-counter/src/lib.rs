@@ -16,11 +16,11 @@
 //! Its statics are caches: ids looked up again at every load, and the sum one `counter.total.get`
 //! gathers from its chunks. Counters, events and labels live in the World.
 //!
-//! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
+//! Builds as a native `cdylib` (and an `rlib`). The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature
 //! leaves `counter::Gain` out of the mirror system's declared reads; the `step_api` feature
 //! takes each increment from the `counter.step.v1` API (`step(value) -> value`), called from
-//! the increment system's chunks; the `runaway` feature makes every chunk loop forever.
+//! the increment system's chunks.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -488,11 +488,7 @@ impl HotModule for CounterModule {
         Ok(())
     }
 
-    #[allow(clippy::empty_loop)]
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
-        if cfg!(feature = "runaway") {
-            loop {}
-        }
         // SAFETY: the increment query is (entity, `counter::Counter`), the sum query
         // (`counter::Counter`); the counter is laid out as `Counter`.
         match system {

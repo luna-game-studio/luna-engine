@@ -1,5 +1,5 @@
 # The badge module's manifest, read by the host before the module's code loads. It sits
-# beside the built file as `badge.toml` (next to `badge.wasm` or `libbadge.so`).
+# beside the built file as `badge.toml` (next to `libbadge.so`).
 name = "badge"
 version = "0.1.0"
 abi = "2.5"

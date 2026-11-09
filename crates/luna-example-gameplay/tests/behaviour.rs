@@ -1,5 +1,5 @@
 //! One behaviour, four implementations of module `game.combat`: the static Rust module, the hot
-//! module (native and wasm), a C program and an agent working through the MCP bridge all pass
+//! module, a C program and an agent working through the MCP bridge all pass
 //! [`damage_zone_behaviour`], which only uses capabilities.
 
 use std::path::{Path, PathBuf};
@@ -110,19 +110,13 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
     through_app(app);
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Target {
-    Native,
-    Wasm,
-}
-
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// Builds the hot combat module and installs it with its manifest as `combat.<ext>` in
 /// directory `dir`; returns the installed file.
-fn install_hot(target: Target, dir: &str) -> PathBuf {
+fn install_hot(dir: &str) -> PathBuf {
     let target_dir = workspace().join("target/hot-modules/gameplay");
     let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.current_dir(workspace())
@@ -134,28 +128,16 @@ fn install_hot(target: Target, dir: &str) -> PathBuf {
             "--target-dir",
         ])
         .arg(&target_dir);
-    if target == Target::Wasm {
-        cmd.args(["--target", "wasm32-unknown-unknown"]);
-    }
     let built = cmd.status().expect("cargo runs");
     assert!(built.success(), "building the hot module failed");
-    let (built, ext) = match target {
-        Target::Native => (
-            target_dir.join("debug").join(format!(
-                "{}luna_example_hot_gameplay{}",
-                std::env::consts::DLL_PREFIX,
-                std::env::consts::DLL_SUFFIX
-            )),
-            std::env::consts::DLL_EXTENSION,
-        ),
-        Target::Wasm => (
-            target_dir.join("wasm32-unknown-unknown/debug/luna_example_hot_gameplay.wasm"),
-            "wasm",
-        ),
-    };
+    let built = target_dir.join("debug").join(format!(
+        "{}luna_example_hot_gameplay{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
     let dir = target_dir.join("installed").join(dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let module = dir.join(format!("combat.{ext}"));
+    let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &module).unwrap();
     let manifest = workspace().join("crates/luna-example-hot-gameplay/combat.toml");
     std::fs::copy(manifest, module.with_extension("toml")).unwrap();
@@ -171,16 +153,7 @@ fn install_hot(target: Target, dir: &str) -> PathBuf {
 #[test]
 fn the_native_hot_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
-    app.load_hot_module(install_hot(Target::Native, "native"))
-        .unwrap();
-    through_app(app);
-}
-
-#[test]
-fn the_wasm_hot_module_passes_the_damage_zone_behaviour() {
-    let mut app = engine();
-    app.load_hot_module(install_hot(Target::Wasm, "wasm"))
-        .unwrap();
+    app.load_hot_module(install_hot("native")).unwrap();
     through_app(app);
 }
 
@@ -306,7 +279,7 @@ fn an_agent_with_the_hot_module_passes_the_damage_zone_behaviour() {
         nap();
     };
     agent.wait_for_engine(&mut pump);
-    let module = install_hot(Target::Wasm, "agent");
+    let module = install_hot("agent");
     let path = module.to_str().unwrap();
     let loaded = agent.invoke("module.load", json!({ "path": path }), &mut pump);
     assert_eq!(loaded["state"], "enabled", "{loaded}");

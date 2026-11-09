@@ -3,7 +3,7 @@
 //! `counter.step.v1` inside its chunks.
 
 mod common;
-use common::{Target, install, manifest};
+use common::{install, manifest};
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
@@ -76,8 +76,8 @@ impl Module for Reader {
     }
 }
 
-fn provides(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn provides(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let e = spawn_counter(&mut app, 1);
@@ -103,12 +103,7 @@ fn provides(test: &str, target: Target) {
 
 #[test]
 fn a_static_module_calls_the_api_a_native_hot_module_provides() {
-    provides("api_native_provider", Target::Native);
-}
-
-#[test]
-fn a_static_module_calls_the_api_a_wasm_hot_module_provides() {
-    provides("api_wasm_provider", Target::Wasm);
+    provides("api_native_provider");
 }
 
 const STEP: &str = r#"{
@@ -139,8 +134,8 @@ impl Module for Step {
     }
 }
 
-fn uses(test: &str, target: Target) {
-    let path = install(test, target, "step_api");
+fn uses(test: &str) {
+    let path = install(test, "step_api");
     manifest(&path, USES_STEP);
     let mut app = App::new();
     app.add_module(Step).unwrap();
@@ -160,18 +155,13 @@ fn uses(test: &str, target: Target) {
 }
 
 #[test]
-fn a_wasm_module_calls_a_static_modules_api_from_a_chunk() {
-    uses("api_wasm_user", Target::Wasm);
-}
-
-#[test]
 fn a_native_module_calls_a_static_modules_api_from_a_chunk() {
-    uses("api_native_user", Target::Native);
+    uses("api_native_user");
 }
 
 #[test]
 fn a_hot_module_using_an_api_no_module_provides_fails_to_load() {
-    let path = install("api_missing", Target::Wasm, "step_api");
+    let path = install("api_missing", "step_api");
     manifest(&path, USES_STEP);
     let mut app = App::new();
     let err = app.load_hot_module(&path).unwrap_err().to_string();

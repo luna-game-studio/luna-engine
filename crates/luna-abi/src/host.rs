@@ -4,8 +4,7 @@
 /// The host ABI's minor version: the `since` of the newest host or C function.
 pub const ABI_MINOR: u32 = 5;
 
-/// The host functions, passed to `luna_module_load` on native targets. On wasm the same
-/// functions are imports from [`crate::HOST_IMPORT_MODULE`], named like the fields.
+/// The host functions, passed to `luna_module_load`.
 #[repr(C)]
 pub struct LunaHostV2 {
     /// `size_of::<LunaHostV2>()` of the host; functions appended later lie beyond it.
@@ -74,43 +73,4 @@ pub struct LunaHostV2 {
     pub use_api: unsafe extern "C" fn(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32,
     /// Thread class `chunk`. Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry.
     pub api_call: unsafe extern "C" fn(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32,
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) mod imports {
-    #[link(wasm_import_module = "luna_host_v2")]
-    unsafe extern "C" {
-        pub fn log(level: u32, ptr: *const u8, len: u32);
-        pub fn register_component(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn register_system(ctx: u64, json: *const u8, len: u32, system: u32) -> i32;
-        pub fn register_capability(ctx: u64, json: *const u8, len: u32, capability: u32) -> i32;
-        pub fn spawn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32;
-        pub fn despawn(run: u64, entity: u64) -> i32;
-        pub fn insert(run: u64, entity: u64, component: u32, ptr: *const u8, len: u32) -> i32;
-        pub fn remove(run: u64, entity: u64, component: u32) -> i32;
-        pub fn get(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32;
-        pub fn component_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn set_result(run: u64, json: *const u8, len: u32) -> i32;
-        pub fn query(run: u64, json: *const u8, len: u32, system: u32) -> i32;
-        pub fn register_channel(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn channel_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn events_send(run: u64, channel: u32, record: *const u8, record_len: u32, payload: *const u8, payload_len: u32) -> i32;
-        pub fn events_read(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32;
-        pub fn blob_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn blob_get(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
-        pub fn blob_set(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32;
-        pub fn singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
-        pub fn symbol_intern(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32;
-        pub fn attach(run: u64, child: u64, parent: u64, before: u64) -> i32;
-        pub fn detach(run: u64, entity: u64) -> i32;
-        pub fn read_component(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32;
-        pub fn read_blob(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
-        pub fn read_events(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32;
-        pub fn find_singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
-        pub fn mark_changed(run: u64, row: u32) -> i32;
-        pub fn provide_api(ctx: u64, json: *const u8, len: u32, api: u32) -> i32;
-        pub fn use_api(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32;
-        pub fn api_call(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32;
-    }
 }

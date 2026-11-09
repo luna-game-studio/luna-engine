@@ -1,5 +1,5 @@
 # The combat module's manifest, read by the host before the module's code loads. It sits beside
-# the built file as `combat.toml` (next to `combat.wasm` or `libcombat.so`).
+# the built file as `combat.toml` (next to `libcombat.so`).
 name = "game.combat"
 version = "0.1.0"
 abi = "2.5"

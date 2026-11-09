@@ -1,5 +1,5 @@
 //! `game.combat` as a hot module: the data contract and systems of the static module
-//! `luna-example-gameplay`, built against `luna-abi` only, native or for wasm. Its manifest is
+//! `luna-example-gameplay`, built against `luna-abi` only. Its manifest is
 //! `combat.toml`.
 //!
 //! Both systems run once per fixed step on the one row of the `luna-ecs::FixedTime` query (the

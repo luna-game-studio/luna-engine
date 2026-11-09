@@ -313,7 +313,7 @@ pub unsafe extern "C" fn luna_module_disable(
     guard(|| Ok(self::app(app)?.disable_module(text(name, name_len, "name")?)?))
 }
 
-/// Loads a hot module from a native library or `.wasm` file, enables it and writes its name
+/// Loads a hot module from a native shared library, enables it and writes its name
 /// to `out_name`. World data registered by an earlier load of the same module is reused.
 ///
 /// # Safety

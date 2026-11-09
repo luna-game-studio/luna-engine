@@ -1,8 +1,8 @@
-//! Hot modules: the example counter module built as a native library and as wasm, loaded,
-//! updated, unloaded and reloaded against the same World.
+//! Hot modules: the example counter module built as a native library, loaded, updated,
+//! unloaded and reloaded against the same World.
 
 mod common;
-use common::{Target, install, workspace};
+use common::{install, workspace};
 
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::{ComponentDesc, ComponentFlags, ComponentId, Entity, Stage};
@@ -24,8 +24,8 @@ fn counter(app: &App, e: Entity) -> u32 {
 }
 
 /// load → update → invoke → unload (data stays, system stops) → reload new code → continues.
-fn lifecycle(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn lifecycle(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
@@ -50,7 +50,7 @@ fn lifecycle(test: &str, target: Target) {
     app.update();
     assert_eq!((counter(&app, a), counter(&app, b)), (3, 13));
 
-    install(test, target, "v2");
+    install(test, "v2");
     app.reload_module("counter").unwrap();
     app.update();
     assert_eq!((counter(&app, a), counter(&app, b)), (5, 15));
@@ -62,12 +62,7 @@ fn lifecycle(test: &str, target: Target) {
 
 #[test]
 fn a_native_hot_module_loads_unloads_and_reloads_new_code_keeping_world_data() {
-    lifecycle("native_lifecycle", Target::Native);
-}
-
-#[test]
-fn a_wasm_hot_module_loads_unloads_and_reloads_new_code_keeping_world_data() {
-    lifecycle("wasm_lifecycle", Target::Wasm);
+    lifecycle("native_lifecycle");
 }
 
 thread_local! {
@@ -89,8 +84,8 @@ impl Module for Ticker {
 }
 
 /// A counter at `u32::MAX` makes the module's system panic on overflow.
-fn panic_in_run_chunk(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn panic_in_run_chunk(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.add_module(Ticker).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -105,22 +100,17 @@ fn panic_in_run_chunk(test: &str, target: Target) {
 
 #[test]
 fn a_native_hot_module_that_panics_in_run_chunk_is_faulted_and_the_engine_keeps_running() {
-    panic_in_run_chunk("native_panic", Target::Native);
-}
-
-#[test]
-fn a_wasm_hot_module_that_traps_in_run_chunk_is_faulted_and_the_engine_keeps_running() {
-    panic_in_run_chunk("wasm_panic", Target::Wasm);
+    panic_in_run_chunk("native_panic");
 }
 
 #[test]
 fn reloading_with_a_changed_component_layout_migrates_the_counters_by_field_name() {
-    let path = install("layout_change", Target::Native, "");
+    let path = install("layout_change", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let e = spawn_counter(&mut app, 7);
 
-    install("layout_change", Target::Native, "wide");
+    install("layout_change", "wide");
     app.reload_module("counter").unwrap();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
     let desc = app.world.component_desc(counter_id(&app)).unwrap();
@@ -133,28 +123,28 @@ fn reloading_with_a_changed_component_layout_migrates_the_counters_by_field_name
 
 #[test]
 fn a_module_cannot_change_the_layout_of_a_component_it_does_not_own() {
-    let path = install("layout_owner", Target::Native, "");
+    let path = install("layout_owner", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let e = spawn_counter(&mut app, 7);
 
-    let wide = std::fs::read(install("layout_intruder", Target::Wasm, "wide")).unwrap();
-    let err = app
-        .load_hot_module_wasm(ModuleManifest::new("intruder", "0.1.0"), wide)
-        .unwrap_err()
-        .to_string();
+    let wide = install("layout_intruder", "wide");
+    std::fs::write(
+        wide.with_extension("toml"),
+        "name = \"intruder\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let err = app.load_hot_module(&wide).unwrap_err().to_string();
     assert!(err.contains("different layout"), "{err}");
     assert_eq!(counter(&app, e), 7);
 }
 
 #[test]
 fn the_counter_module_describes_its_capabilities_for_agents() {
-    let path = install("capabilities", Target::Wasm, "");
+    let path = install("capabilities", "");
     let make_app = || {
-        let bytes = std::fs::read(&path).unwrap();
         let mut app = App::new();
-        let manifest = ModuleManifest::from_toml(&common::manifest_text("")).unwrap();
-        app.load_hot_module_wasm(manifest, bytes).unwrap();
+        app.load_hot_module(&path).unwrap();
         app
     };
     luna_app::testing::check_capabilities(make_app, "counter").unwrap();
@@ -164,43 +154,30 @@ fn the_counter_module_describes_its_capabilities_for_agents() {
 fn a_file_that_is_not_a_hot_module_fails_to_load_and_is_not_registered() {
     let dir = workspace().join("target/hot-modules/tests/not_a_module");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("junk.wasm");
-    std::fs::write(&path, b"not wasm").unwrap();
+    let path = dir.join(format!("junk.{}", std::env::consts::DLL_EXTENSION));
+    std::fs::write(&path, b"not a library").unwrap();
     let mut app = App::new();
     assert!(app.load_hot_module(&path).is_err());
     assert_eq!(app.module_state("junk"), None);
 }
 
-/// A wasm module built for ABI 1: it imports `luna_host_v1.log` and its `luna_module_abi`
-/// returns 1.
-const ABI_1_WASM: &[u8] = &[
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
-    0x01, 0x0b, 0x02, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x00, 0x60, 0x00, 0x01, 0x7f, // types
-    0x02, 0x14, 0x01, 0x0c, b'l', b'u', b'n', b'a', b'_', b'h', b'o', b's', b't', b'_', b'v', b'1',
-    0x03, b'l', b'o', b'g', 0x00, 0x00, // import luna_host_v1.log
-    0x03, 0x02, 0x01, 0x01, // one function of type 1
-    0x07, 0x13, 0x01, 0x0f, b'l', b'u', b'n', b'a', b'_', b'm', b'o', b'd', b'u', b'l', b'e', b'_',
-    b'a', b'b', b'i', 0x00, 0x01, // export luna_module_abi
-    0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x01, 0x0b, // returns 1
-];
-
 #[test]
-fn a_wasm_module_built_for_abi_1_is_rejected_with_a_message_naming_its_version() {
+fn a_wasm_file_is_rejected_because_hot_modules_are_native_shared_libraries() {
+    let dir = workspace().join("target/hot-modules/tests/wasm_file");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("counter.wasm");
+    std::fs::write(&path, b"\0asm\x01\0\0\0").unwrap();
     let mut app = App::new();
-    let err = app
-        .load_hot_module_wasm(ModuleManifest::new("old", "0.1.0"), ABI_1_WASM.to_vec())
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("built for hot module ABI 1, the engine speaks 2"),
-        "{err}"
-    );
-    assert_eq!(app.module_state("old"), None);
+    let err = app.load_hot_module(&path).unwrap_err().to_string();
+    assert!(err.contains("counter.wasm"), "{err}");
+    assert!(err.contains("native shared libraries"), "{err}");
+    assert!(err.contains("scripts"), "{err}");
+    assert_eq!(app.module_state("counter"), None);
 }
 
 #[test]
 fn a_native_hot_module_registers_a_system_that_runs_on_update() {
-    let path = install("native_update", Target::Native, "");
+    let path = install("native_update", "");
     let mut app = App::new();
     assert_eq!(app.load_hot_module(&path).unwrap(), "counter");
     let a = spawn_counter(&mut app, 0);
@@ -213,8 +190,8 @@ fn a_native_hot_module_registers_a_system_that_runs_on_update() {
 
 /// The counter system sends one `counter::Stepped` event per counter it steps; the module reads
 /// them back, plus `counter::label` blobs, through its capabilities.
-fn events_and_blobs(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn events_and_blobs(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let spawned = app
@@ -268,18 +245,13 @@ fn events_and_blobs(test: &str, target: Target) {
 
 #[test]
 fn a_native_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
-    events_and_blobs("native_events", Target::Native);
-}
-
-#[test]
-fn a_wasm_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
-    events_and_blobs("wasm_events", Target::Wasm);
+    events_and_blobs("native_events");
 }
 
 /// The module reads a `counter::Counter` off a singleton found by name, and interns a symbol
 /// and reads its name back.
-fn singletons_and_symbols(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn singletons_and_symbols(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let rules = app.world.singleton("game.rules");
@@ -325,8 +297,8 @@ fn singletons_and_symbols(test: &str, target: Target) {
 }
 
 /// The module attaches and detaches counters through deferred host calls.
-fn hierarchy(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn hierarchy(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let [root, a, b] = [0; 3].map(|v| spawn_counter(&mut app, v));
@@ -358,27 +330,17 @@ fn hierarchy(test: &str, target: Target) {
 
 #[test]
 fn a_native_hot_module_attaches_and_detaches_entities() {
-    hierarchy("native_hierarchy", Target::Native);
-}
-
-#[test]
-fn a_wasm_hot_module_attaches_and_detaches_entities() {
-    hierarchy("wasm_hierarchy", Target::Wasm);
+    hierarchy("native_hierarchy");
 }
 
 #[test]
 fn a_native_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
-    singletons_and_symbols("native_singletons", Target::Native);
-}
-
-#[test]
-fn a_wasm_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
-    singletons_and_symbols("wasm_singletons", Target::Wasm);
+    singletons_and_symbols("native_singletons");
 }
 
 #[test]
 fn events_from_a_parallel_native_system_are_logged_in_row_order() {
-    let path = install("native_event_order", Target::Native, "");
+    let path = install("native_event_order", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     // Above the row threshold, so the chunks run on the pool.
@@ -446,8 +408,8 @@ fn set_gain(app: &mut App, factor: u32) {
 /// entity's counter, `Stepped` events with their step, and the source's label, inside its
 /// chunks, and marks a row only when its value changes; the changes system counts the marked
 /// rows through a `changed` filter.
-fn chunk_reads(test: &str, target: Target) {
-    let path = install(test, target, "");
+fn chunk_reads(test: &str) {
+    let path = install(test, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     set_gain(&mut app, 3);
@@ -509,19 +471,14 @@ fn chunk_reads(test: &str, target: Target) {
 
 #[test]
 fn a_native_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
-    chunk_reads("native_chunk_reads", Target::Native);
-}
-
-#[test]
-fn a_wasm_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
-    chunk_reads("wasm_chunk_reads", Target::Wasm);
+    chunk_reads("native_chunk_reads");
 }
 
 /// 40,000 mirrors, above the row threshold, so the native mirror system runs its chunks on the
 /// pool: every other mirror follows a counter, the rest follow the singleton, which has none.
 #[test]
 fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_serial_one() {
-    let path = install("native_parallel_mirror", Target::Native, "");
+    let path = install("native_parallel_mirror", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     set_gain(&mut app, 2);
@@ -547,7 +504,7 @@ fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_seria
 
 #[test]
 fn a_hot_system_declaring_a_write_to_an_output_or_managed_component_it_does_not_own_is_denied() {
-    let path = install("protected_writes", Target::Native, "");
+    let path = install("protected_writes", "");
     let mut owner = App::new();
     owner.load_hot_module(&path).unwrap();
     let id = owner.world.component_id_by_name("counter::Mirror").unwrap();
@@ -573,7 +530,7 @@ fn a_hot_system_declaring_a_write_to_an_output_or_managed_component_it_does_not_
 
 #[test]
 fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
-    let path = install("undeclared_read", Target::Wasm, "undeclared");
+    let path = install("undeclared_read", "undeclared");
     let mut app = App::new();
     app.add_module(Ticker).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -589,7 +546,7 @@ fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
 
 #[test]
 fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
-    let path = install("docs", Target::Wasm, "");
+    let path = install("docs", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
     let got = app
@@ -615,7 +572,7 @@ fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
 
 #[test]
 fn the_counter_module_documents_everything_it_registers() {
-    let path = install("docs_check", Target::Wasm, "");
+    let path = install("docs_check", "");
     let make_app = || {
         let mut app = App::new();
         app.load_hot_module(&path).unwrap();

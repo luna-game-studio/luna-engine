@@ -809,7 +809,7 @@ LunaStatus luna_module_enable(struct LunaApp *app, const char *name, size_t name
 // `app` must be a live App; `name` must point to `name_len` bytes.
 LunaStatus luna_module_disable(struct LunaApp *app, const char *name, size_t name_len);
 
-// Loads a hot module from a native library or `.wasm` file, enables it and writes its name
+// Loads a hot module from a native shared library, enables it and writes its name
 // to `out_name`. World data registered by an earlier load of the same module is reused.
 //
 // # Safety

@@ -126,12 +126,12 @@ fn the_module_check_reports_every_broken_rule() {
 
 #[test]
 fn the_core_capabilities_pass_the_capability_check() {
-    // `module.load`'s example loads `modules/counter.wasm` relative to the working directory.
-    let built = common::install("check", common::Target::Wasm, "");
+    // `module.load`'s example loads `modules/libcounter.so` relative to the working directory.
+    let built = common::install("check", "");
     let root = built.parent().unwrap();
     std::fs::create_dir_all(root.join("modules")).unwrap();
-    std::fs::copy(&built, root.join("modules/counter.wasm")).unwrap();
-    common::manifest(&root.join("modules/counter.wasm"), "");
+    std::fs::copy(&built, root.join("modules/libcounter.so")).unwrap();
+    std::fs::write(root.join("modules/counter.toml"), common::manifest_text("")).unwrap();
     std::env::set_current_dir(root).unwrap();
     check_capabilities(core_fixture, "luna.core").unwrap();
 }

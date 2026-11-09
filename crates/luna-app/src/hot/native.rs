@@ -1,19 +1,29 @@
-//! Native hot modules: a shadow copy of a `cdylib` opened with libloading, and the host table.
+//! Native hot modules: the module's `luna_module_*` entry points and the host table. Only
+//! [`Library::open`] touches the file system: it opens a shadow copy of a `cdylib` with
+//! libloading; everything else calls the entry points.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use luna_abi::{
-    AbiFn, ApiCallFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, export, status,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use luna_abi::{AbiFn, export};
+use luna_abi::{ApiCallFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, status};
 use luna_ecs::{Entity, QueryState, RawChunk, World};
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
 use super::{Layouts, Op, Scope, Terms, handle, resolve};
 use crate::Api;
 
+// The web build opens no libraries.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct Library {
+    #[cfg(not(target_arch = "wasm32"))]
     lib: Option<libloading::Library>,
+    #[cfg(not(target_arch = "wasm32"))]
     shadow: PathBuf,
     load: LoadFn,
     unload: UnloadFn,
@@ -25,6 +35,7 @@ pub(crate) struct Library {
 
 /// Copies `path` to `<temp>/luna-hot-<pid>/<stem>-<n>.<ext>` so every load maps a fresh file:
 /// the original can be rebuilt while loaded, and the loader cannot hand back a cached image.
+#[cfg(not(target_arch = "wasm32"))]
 fn shadow_copy(path: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!("luna-hot-{}", std::process::id()));
@@ -40,6 +51,15 @@ fn shadow_copy(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Library {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn open(path: &Path) -> Result<Library, String> {
+        Err(format!(
+            "{}: the web build opens no libraries",
+            path.display()
+        ))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open(path: &Path) -> Result<Library, String> {
         let shadow = shadow_copy(path)?;
         let opened = Self::open_shadow(&shadow);
@@ -61,6 +81,7 @@ impl Library {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::type_complexity)]
     fn open_shadow(
         shadow: &Path,
@@ -138,6 +159,7 @@ impl Library {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Library {
     fn drop(&mut self) {
         drop(self.lib.take());
@@ -150,6 +172,7 @@ const PAR_CHUNK: usize = 4096;
 
 /// Below this many matched rows a parallel system runs on the calling thread, where the pool
 /// costs more than it saves; the same threshold as `QueryState::for_each_auto`.
+#[cfg(not(target_arch = "wasm32"))]
 const PAR_MIN_ROWS: usize = 32_768;
 
 /// A chunk's pointers, sent to a worker thread.
@@ -234,12 +257,13 @@ pub(crate) fn parallel_chunks(
         (ops, marks, s)
     };
     let rows: usize = parts.iter().map(|p| p.len).sum();
-    let results: Vec<(Vec<Op>, Vec<u8>, i32)> =
-        if rows >= PAR_MIN_ROWS && rayon::current_num_threads() > 1 {
+    let results: Vec<(Vec<Op>, Vec<u8>, i32)> = match rows {
+        #[cfg(not(target_arch = "wasm32"))]
+        r if r >= PAR_MIN_ROWS && rayon::current_num_threads() > 1 => {
             parts.par_iter().map(run).collect()
-        } else {
-            parts.iter().map(run).collect()
-        };
+        }
+        _ => parts.iter().map(run).collect(),
+    };
     for (p, (_, marks, _)) in parts.iter().zip(&results) {
         for (row, _) in marks.iter().enumerate().filter(|m| *m.1 != 0) {
             // SAFETY: as above; the parts' tables are unchanged until the ops apply.
@@ -437,15 +461,9 @@ unsafe extern "C" fn host_query(run: u64, p: *const u8, len: u32, system: u32) -
             return status::WRONG_PHASE;
         };
         let code = code.clone();
-        let super::Kind::Native(lib) = &code.kind else {
-            return status::WRONG_PHASE;
-        };
-        let r = s.query(unsafe { bytes(p, len) }, |h, c, _| {
-            Ok::<_, std::convert::Infallible>(lib.run_chunk(system, h, c))
-        });
-        match r {
-            Ok(status) => status,
-        }
+        s.query(unsafe { bytes(p, len) }, |h, c| {
+            code.lib.run_chunk(system, h, c)
+        })
     })
 }
 

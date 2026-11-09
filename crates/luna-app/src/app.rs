@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::docs::{DocStore, Text};
-use crate::hot::{HotModule, Source};
+use crate::hot::HotModule;
 use crate::module::{Foreign, names_match};
 use crate::{
     Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
@@ -123,11 +123,6 @@ impl App {
     /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
         self.publish_catalog_version();
-        for m in &mut self.modules {
-            if m.state == ModuleState::Enabled {
-                m.module.begin_frame();
-            }
-        }
         self.schedule.run(&mut self.world);
         self.unload_system_faults();
         self.run_invocations();
@@ -187,14 +182,23 @@ impl App {
         }
     }
 
-    /// Loads a hot module from a native dynamic library or a `.wasm` file and enables it;
+    /// Loads a hot module from a native shared library (`.so`, `.dll`, `.dylib`) and enables it;
     /// returns its name. Its manifest is the sidecar `<stem>.toml` beside the file, where the
-    /// stem drops a `lib` prefix (`libfoo.so` and `foo.wasm` both read `foo.toml`), resolved
-    /// before any of its code loads. Without a sidecar the module is named after the stem, at
-    /// version `0.0.0`, with no requirements, APIs or grants. A module that fails to load is not
-    /// registered.
+    /// stem drops a `lib` prefix (`libfoo.so` reads `foo.toml`), resolved before any of its code
+    /// loads. Without a sidecar the module is named after the stem, at version `0.0.0`, with no
+    /// requirements, APIs or grants. A module that fails to load is not registered. A `.wasm`
+    /// file, and any file in the web build, is refused: the web build links source modules
+    /// statically and extends further through scripts.
     pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
         let path = path.as_ref();
+        if cfg!(target_arch = "wasm32") || path.extension().is_some_and(|e| e == "wasm") {
+            return Err(ModuleError::Failed(format!(
+                "cannot load {}: hot modules are native shared libraries (.so, .dll, .dylib) \
+                 only; the web build links source modules statically and extends further \
+                 through scripts",
+                path.display()
+            )));
+        }
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let stem = stem.strip_prefix("lib").unwrap_or(&stem);
         let sidecar = path.with_file_name(format!("{stem}.toml"));
@@ -213,26 +217,9 @@ impl App {
             let dir = sidecar.parent().unwrap_or(Path::new("")).join(dir);
             manifest.docs = Some(dir.display().to_string());
         }
-        manifest.build = match path.extension() {
-            Some(e) if e == "wasm" => Build::Wasm,
-            _ => Build::Native,
-        };
-        self.add_hot(manifest, Source::Path(path.to_path_buf()))
-    }
-
-    /// Loads a wasm hot module from its bytes with `manifest` and enables it.
-    pub fn load_hot_module_wasm(
-        &mut self,
-        mut manifest: ModuleManifest,
-        bytes: Vec<u8>,
-    ) -> Result<(), ModuleError> {
-        manifest.build = Build::Wasm;
-        self.add_hot(manifest, Source::Wasm(bytes)).map(|_| ())
-    }
-
-    fn add_hot(&mut self, manifest: ModuleManifest, source: Source) -> Result<String, ModuleError> {
+        manifest.build = Build::Native;
         let name = manifest.name.clone();
-        let r = self.add_module(HotModule::new(manifest, source));
+        let r = self.add_module(HotModule::new(manifest, path.to_path_buf()));
         if let Err(e) = &r
             && !matches!(e, ModuleError::Duplicate(_))
             && let Ok(i) = self.index(&name)
@@ -481,7 +468,7 @@ impl App {
         }
         let rec = &self.modules[i];
         let files: Vec<Text> = match (&rec.manifest.docs, rec.manifest.build) {
-            (Some(dir), Build::Native | Build::Wasm) => crate::docs::dir_files(Path::new(dir)),
+            (Some(dir), Build::Native) => crate::docs::dir_files(Path::new(dir)),
             _ => rec
                 .module
                 .docs()

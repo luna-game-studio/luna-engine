@@ -1,5 +1,4 @@
-//! `src/host.rs` (the `LunaHostV2` table and the wasm import list) is generated from the host
-//! functions of `abi.json`. Set `LUNA_UPDATE_ABI=1` to rewrite it instead of failing.
+//! `src/host.rs` (the `LunaHostV2` table) is generated from the host functions of `abi.json`. Set `LUNA_UPDATE_ABI=1` to rewrite it instead of failing.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -66,8 +65,7 @@ fn generate(abi: &Value) -> String {
     .unwrap();
     writeln!(
         out,
-        "/// The host functions, passed to `luna_module_load` on native targets. On wasm the same\n\
-         /// functions are imports from [`crate::HOST_IMPORT_MODULE`], named like the fields.\n\
+        "/// The host functions, passed to `luna_module_load`.\n\
          #[repr(C)]\n\
          pub struct LunaHostV{major} {{\n    \
          /// `size_of::<LunaHostV{major}>()` of the host; functions appended later lie beyond it.\n    \
@@ -86,30 +84,12 @@ fn generate(abi: &Value) -> String {
         )
         .unwrap();
     }
-    out.push_str("}\n\n");
-    writeln!(
-        out,
-        "#[cfg(target_arch = \"wasm32\")]\n\
-         pub(crate) mod imports {{\n    \
-         #[link(wasm_import_module = \"luna_host_v{major}\")]\n    \
-         unsafe extern \"C\" {{"
-    )
-    .unwrap();
-    for f in &host {
-        writeln!(
-            out,
-            "        pub fn {}{};",
-            f["name"].as_str().unwrap(),
-            signature(f)
-        )
-        .unwrap();
-    }
-    out.push_str("    }\n}\n");
+    out.push_str("}\n");
     out
 }
 
 #[test]
-fn the_host_table_and_wasm_imports_match_the_abi_description() {
+fn the_host_table_matches_the_abi_description() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let abi: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("abi.json")).unwrap()).unwrap();

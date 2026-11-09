@@ -1,4 +1,4 @@
-//! A wasm hot module casts rays through `luna.physics.query.v1` from its parallel chunks.
+//! A hot module casts rays through `luna.physics.query.v1` from its parallel chunks.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,8 +9,8 @@ use luna_ecs::Entity;
 use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, spawn_body, sync_in};
 use luna_scene::Transform;
 
-/// Builds the example raycast module for wasm32 and copies it with its manifest and docs to
-/// `raycast.wasm`, `raycast.toml` and `docs/`, the files the App loads; once for all tests.
+/// Builds the example raycast module and copies it with its manifest and docs to
+/// `raycast.<ext>`, `raycast.toml` and `docs/`, the files the App loads; once for all tests.
 fn install() -> PathBuf {
     static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
     INSTALLED.get_or_init(build).clone()
@@ -21,16 +21,25 @@ fn build() -> PathBuf {
     let target_dir = workspace.join("target/hot-modules/raycast");
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .current_dir(&workspace)
-        .args(["build", "-q", "-p", "luna-example-hot-raycast"])
-        .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
+        .args([
+            "build",
+            "-q",
+            "-p",
+            "luna-example-hot-raycast",
+            "--target-dir",
+        ])
         .arg(&target_dir)
         .status()
         .expect("cargo runs");
     assert!(status.success(), "building the raycast module failed");
     let dir = target_dir.join("installed");
     std::fs::create_dir_all(&dir).unwrap();
-    let built = target_dir.join("wasm32-unknown-unknown/debug/luna_example_hot_raycast.wasm");
-    let dst = dir.join("raycast.wasm");
+    let built = target_dir.join("debug").join(format!(
+        "{}luna_example_hot_raycast{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let dst = dir.join(format!("raycast.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
     let source = workspace.join("crates/luna-example-hot-raycast");
     std::fs::copy(source.join("raycast.toml"), dir.join("raycast.toml")).unwrap();
@@ -64,7 +73,7 @@ fn probe(app: &App, e: Entity) -> (u64, f32) {
 }
 
 #[test]
-fn a_wasm_module_raycasts_from_its_chunks() {
+fn a_hot_module_raycasts_from_its_chunks() {
     let mut app = app();
     let floor = ShapeDesc::Box {
         half_extents: [50.0, 0.5, 50.0],

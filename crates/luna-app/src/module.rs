@@ -17,7 +17,6 @@ pub enum Build {
     #[default]
     Static,
     Native,
-    Wasm,
 }
 
 /// What a module promises about repeating its simulation: nothing, the same result for any
@@ -127,25 +126,6 @@ pub struct Grants {
     pub io_write: bool,
 }
 
-/// What a wasm module may spend. Native and static modules are not limited.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Limits {
-    /// wasm fuel (about one per instruction) for each frame, and again for each capability call.
-    pub fuel_per_frame: u64,
-    /// The cap on the module's linear memory.
-    pub memory_mb: u32,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Limits {
-            fuel_per_frame: 200_000_000,
-            memory_mb: 64,
-        }
-    }
-}
-
 /// What the host reads before running any of a module's code. Hot modules ship it as
 /// `<file stem>.toml` beside the file, in the same shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +154,6 @@ pub struct ModuleManifest {
     pub contract: Option<Contract>,
     #[serde(default)]
     pub grants: Grants,
-    #[serde(default)]
-    pub limits: Limits,
     /// The module's doc directory: `crates/<crate>/docs` for static modules (relative to the
     /// docs root), relative to the sidecar for hot modules, which load every `*.toml` in it.
     #[serde(default)]
@@ -195,7 +173,6 @@ impl ModuleManifest {
             uses: Uses::default(),
             contract: None,
             grants: Grants::default(),
-            limits: Limits::default(),
             docs: None,
         }
     }
@@ -293,8 +270,6 @@ pub trait Module: Send + 'static {
     fn faulted(&self) -> bool {
         false
     }
-    /// Called on every enabled module when a frame starts, before any system runs.
-    fn begin_frame(&mut self) {}
 }
 
 /// Components and channels other modules own that a module's grants do not open to it, with

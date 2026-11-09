@@ -56,7 +56,6 @@ fn modules_are_listed_and_toggled_through_capabilities() {
                 "uses": { "apis": [] }, "contract": null,
                 "grants": { "world_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
-                "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
                 "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
     );
     assert_eq!(
@@ -285,7 +284,7 @@ mod common;
 
 #[test]
 fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
-    let path = common::install("core_capabilities", common::Target::Wasm, "");
+    let path = common::install("core_capabilities", "");
     let mut app = App::new();
     let loaded = app
         .invoke("module.load", json!({ "path": path.to_str().unwrap() }))
@@ -297,9 +296,9 @@ fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
         .unwrap();
     assert_eq!(reloaded, json!({ "name": "counter", "state": "enabled" }));
     let err = app
-        .invoke("module.load", json!({ "path": "no/such/module.wasm" }))
+        .invoke("module.load", json!({ "path": "no/such/libmodule.so" }))
         .unwrap_err();
-    assert!(err.to_string().contains("no/such/module.wasm"), "{err}");
+    assert!(err.to_string().contains("no/such/libmodule.so"), "{err}");
 }
 
 #[test]
