@@ -15,5 +15,7 @@ pub mod range;
 pub mod scroll;
 pub mod spin_box;
 pub mod split;
+pub mod tab_container;
+pub mod tabs;
 mod texture_button;
 pub mod visuals;
