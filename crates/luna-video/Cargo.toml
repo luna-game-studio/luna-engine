@@ -11,3 +11,6 @@ luna-ecs = { path = "../luna-ecs" }
 luna-ui = { path = "../luna-ui" }
 log = "0.4"
 lewton = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"

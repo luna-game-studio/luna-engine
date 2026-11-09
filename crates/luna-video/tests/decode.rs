@@ -3,23 +3,34 @@
 //! the Y', Cb and Cr planes (`*.framecrc`) and 16-bit PCM (`a420.pcm`).
 
 use luna_video::{AudioCursor, Media, VideoCursor};
+use wasm_bindgen_test::wasm_bindgen_test;
+
+/// The sample file and its reference checksums, compiled in so the tests run in wasm32 too.
+fn data(name: &str) -> (&'static [u8], &'static str) {
+    match name {
+        "a420" => (
+            include_bytes!("data/a420.ogv"),
+            include_str!("data/a420.framecrc"),
+        ),
+        "a422" => (
+            include_bytes!("data/a422.ogv"),
+            include_str!("data/a422.framecrc"),
+        ),
+        _ => (
+            include_bytes!("data/a444.ogv"),
+            include_str!("data/a444.framecrc"),
+        ),
+    }
+}
 
 fn sample(name: &str) -> Media {
-    let bytes = std::fs::read(format!(
-        "{}/tests/data/{name}.ogv",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
-    Media::parse(&bytes).unwrap()
+    Media::parse(data(name).0).unwrap()
 }
 
 fn reference(name: &str) -> Vec<u32> {
-    let text = std::fs::read_to_string(format!(
-        "{}/tests/data/{name}.framecrc",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
-    text.lines()
+    data(name)
+        .1
+        .lines()
         .filter(|l| !l.starts_with('#'))
         .map(|l| u32::from_str_radix(l.rsplit("0x").next().unwrap(), 16).unwrap())
         .collect()
@@ -47,22 +58,22 @@ fn decodes_every_frame_exactly(name: &str) {
     }
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn a_420_stream_decodes_every_frame_exactly() {
     decodes_every_frame_exactly("a420");
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn a_422_stream_decodes_every_frame_exactly() {
     decodes_every_frame_exactly("a422");
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn a_444_stream_decodes_every_frame_exactly() {
     decodes_every_frame_exactly("a444");
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn seeking_backward_and_across_key_frames_shows_the_exact_frame() {
     let track = sample("a420").video.unwrap();
     assert_eq!((track.info.pic_width, track.info.pic_height), (120, 68));
@@ -75,7 +86,7 @@ fn seeking_backward_and_across_key_frames_shows_the_exact_frame() {
     }
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn rgba_is_the_picture_region_in_video_range_bt601() {
     let track = sample("a420").video.unwrap();
     let mut cursor = VideoCursor::new(track).unwrap();
@@ -103,18 +114,14 @@ fn rgba_is_the_picture_region_in_video_range_bt601() {
     assert_eq!(rgba[3], 255);
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn vorbis_decodes_to_the_reference_pcm() {
     let audio = sample("a420").audio.unwrap();
     assert_eq!(
         (audio.rate, audio.channels, audio.length),
         (11025, 1, 33075)
     );
-    let bytes = std::fs::read(format!(
-        "{}/tests/data/a420.pcm",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
+    let bytes = include_bytes!("data/a420.pcm");
     let want: Vec<i16> = bytes
         .chunks_exact(2)
         .map(|b| i16::from_le_bytes([b[0], b[1]]))
@@ -137,7 +144,7 @@ fn vorbis_decodes_to_the_reference_pcm() {
     assert!(worst <= Some(2), "largest difference {worst:?}");
 }
 
-#[test]
+#[wasm_bindgen_test(unsupported = test)]
 fn audio_read_after_a_seek_matches_the_straight_decode() {
     let audio = sample("a420").audio.unwrap();
     let mut straight = AudioCursor::new(audio.clone());

@@ -1908,6 +1908,7 @@ dependencies = [
  "luna-renderer",
  "luna-scene",
  "luna-ui",
+ "luna-video",
 ]
 
 [[package]]
@@ -2285,6 +2286,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-ui",
+ "wasm-bindgen-test",
 ]
 
 [[package]]
