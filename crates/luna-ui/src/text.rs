@@ -13,14 +13,16 @@
 //!   `message\0translation\0` pairs. A label with `auto_translate` shows the translation of its
 //!   text for `UiSettings::locale` (exact locale first, then its language), else the text.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, World, component};
 use luna_text::{
-    Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, ShapedText, Spacing,
-    SubpixelPositioning, TextStyle,
+    Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, Spacing, SubpixelPositioning,
+    TextStyle,
 };
 
 use crate::*;
@@ -337,7 +339,7 @@ pub fn set_font_pages(world: &mut World, font: Entity, pages: &[Entity]) -> bool
 
 /// The texture of page `page` of the bitmap font loaded as `font`.
 pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity> {
-    let t = TEXT.read(world)?;
+    let t = read(world)?;
     let mut e = t
         .fonts
         .iter()
@@ -446,7 +448,8 @@ pub fn set_locale(world: &mut World, locale: &str) {
 /// One paragraph of a node, shaped on demand.
 struct Para {
     text: String,
-    paragraph: Paragraph,
+    /// Shared with the nodes showing the same text in the same style until one reshapes it.
+    paragraph: Arc<Paragraph>,
 }
 
 /// What a node's paragraphs were shaped with.
@@ -466,6 +469,56 @@ struct NodeText {
 /// The text module cache ([`TEXT`]): the font database, font and translation tables
 /// built from the World, and each node's shaped paragraphs.
 pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
+
+thread_local! {
+    /// The text cache this thread holds read, with its World's id.
+    static HELD: RefCell<Option<(u64, Rc<luna_app::SlotRef<UiText>>)>> =
+        const { RefCell::new(None) };
+}
+
+/// The text cache, read for one use or from the read this thread holds.
+pub(crate) enum TextRef {
+    Held(Rc<luna_app::SlotRef<UiText>>),
+    Read(luna_app::SlotRef<UiText>),
+}
+
+impl std::ops::Deref for TextRef {
+    type Target = UiText;
+    fn deref(&self) -> &UiText {
+        match self {
+            TextRef::Held(t) => t,
+            TextRef::Read(t) => t,
+        }
+    }
+}
+
+/// `world`'s text cache, unless it does not exist yet. Threads that read it for many nodes
+/// hold it with [`hold`], so they do not contend for the slot.
+pub(crate) fn read(world: &World) -> Option<TextRef> {
+    let held = HELD.with_borrow(|h| match h {
+        Some((id, t)) if *id == world.id() => Some(t.clone()),
+        _ => None,
+    });
+    match held {
+        Some(t) => Some(TextRef::Held(t)),
+        None => TEXT.read(world).map(TextRef::Read),
+    }
+}
+
+/// Holds `world`'s text cache read on this thread until the returned guard drops.
+pub(crate) fn hold(world: &World) -> Hold {
+    let t = TEXT.read(world).map(|t| (world.id(), Rc::new(t)));
+    Hold(HELD.replace(t))
+}
+
+/// Gives the thread back the text cache it held before (mostly none) when dropped.
+pub(crate) struct Hold(Option<(u64, Rc<luna_app::SlotRef<UiText>>)>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HELD.set(self.0.take());
+    }
+}
 
 const NODE_SHARDS: usize = 64;
 /// Shared paragraphs a shard holds before it starts over.
@@ -492,7 +545,7 @@ fn shared_key(style: &Style, text: &str) -> SharedKey {
 }
 
 pub struct UiText {
-    db: RwLock<FontDb>,
+    db: FontDb,
     default_font: FontId,
     fonts: HashMap<Entity, FontId>,
     /// Font entity → what its face was loaded from (its base).
@@ -510,7 +563,7 @@ pub struct UiText {
     nodes: Vec<Mutex<HashMap<Entity, NodeText>>>,
     /// Shaped paragraphs by style and text, shared by the nodes that show the same text; in
     /// shards by key.
-    shared: Vec<Mutex<HashMap<SharedKey, Paragraph>>>,
+    shared: Vec<Mutex<HashMap<SharedKey, Arc<Paragraph>>>>,
     /// Paragraphs shaped since the last [`UiText::take_shaped`].
     shaped: AtomicU32,
     font_logs: Vec<ChangeCursor>,
@@ -563,7 +616,7 @@ impl UiText {
         let mut db = FontDb::new();
         let default_font = db.load(OPEN_SANS.to_vec()).expect("Open Sans loads")[0];
         UiText {
-            db: RwLock::new(db),
+            db,
             default_font,
             fonts: HashMap::new(),
             bases: HashMap::new(),
@@ -598,19 +651,19 @@ impl UiText {
         self.shaped.swap(0, Ordering::Relaxed)
     }
 
-    fn shared_shard(&self, key: &SharedKey) -> &Mutex<HashMap<SharedKey, Paragraph>> {
+    fn shared_shard(&self, key: &SharedKey) -> &Mutex<HashMap<SharedKey, Arc<Paragraph>>> {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
         let h = BuildHasherDefault::<DefaultHasher>::default().hash_one(key);
         &self.shared[h as usize % NODE_SHARDS]
     }
 
     /// A paragraph shaped for another node with the same text and style.
-    fn shared(&self, style: &Style, text: &str) -> Option<Paragraph> {
+    fn shared(&self, style: &Style, text: &str) -> Option<Arc<Paragraph>> {
         let key = shared_key(style, text);
         self.shared_shard(&key).lock().unwrap().get(&key).cloned()
     }
 
-    fn share(&self, style: &Style, text: &str, p: &Paragraph) {
+    fn share(&self, style: &Style, text: &str, p: &Arc<Paragraph>) {
         let key = shared_key(style, text);
         let mut shard = self.shared_shard(&key).lock().unwrap();
         // shortcut: a full shard starts over; keep the most used paragraphs if texts churn.
@@ -626,8 +679,8 @@ impl UiText {
     }
 
     /// The font database, for reading.
-    pub fn db(&self) -> std::sync::RwLockReadGuard<'_, FontDb> {
-        self.db.read().unwrap()
+    pub fn db(&self) -> &FontDb {
+        &self.db
     }
 
     /// The face of font entity `f` when it is loaded, else the default font's.
@@ -703,7 +756,7 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
     let b = t.blobs;
     let entities: BTreeMap<Entity, UiFont> = crate::all::<UiFont>(world).into_iter().collect();
     t.fonts.retain(|e, _| entities.contains_key(e));
-    let mut db = t.db.write().unwrap();
+    let db = &mut t.db;
     // Faces: a variation after its base, so a reloaded base reloads its variations.
     let depth = |mut e: Entity| {
         let mut d = 0;
@@ -1024,16 +1077,13 @@ pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]>
     }
     let mut p = Paragraph::new();
     p.add_text(s, TextStyle::new(font, size));
-    Some([p.shape(&db).width, height])
+    Some([p.shape(db).width, height])
 }
 
 /// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
 /// before the cache exists.
-pub(crate) fn theme_font(
-    world: &World,
-    e: Entity,
-) -> Option<(luna_app::SlotRef<UiText>, FontId, f32)> {
-    let t = TEXT.read(world)?;
+pub(crate) fn theme_font(world: &World, e: Entity) -> Option<(TextRef, FontId, f32)> {
+    let t = read(world)?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (style::item_value(world, e, &items::FONT).entity())
         .filter(loaded)
@@ -1066,8 +1116,8 @@ fn shown_text(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> String {
 pub(crate) struct Shaped {
     pub label: UiLabel,
     pub style: LabelStyle,
-    /// Each paragraph's first character in the shown text, and its glyphs.
-    pub paras: Vec<(u32, ShapedText)>,
+    /// Each paragraph's first character in the shown text, and the paragraph, shaped.
+    pub paras: Vec<(u32, Arc<Paragraph>)>,
     /// Characters of the shown text (before uppercasing and cutting).
     pub chars: u32,
     /// Characters that show (-1: all) and their fraction of `chars`.
@@ -1079,7 +1129,7 @@ pub(crate) struct Shaped {
 
 /// Shapes `e`'s paragraphs, reusing those whose text and style did not change.
 pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
-    let t = TEXT.read(world)?;
+    let t = read(world)?;
     let label = world.get::<UiLabel>(e).copied()?;
     let style = label_style(world, &t, e, &label);
     let shown = shown_text(world, &t, e, &label);
@@ -1138,7 +1188,7 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
                     ts.language = Some(key.language.clone()).filter(|l| !l.is_empty());
                     paragraph.add_text(s, ts);
                     paragraph.set_direction(key.direction);
-                    paragraph
+                    Arc::new(paragraph)
                 });
                 Para {
                     text: s.to_string(),
@@ -1151,15 +1201,14 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     let mut out = Vec::with_capacity(node.paras.len());
     let mut start = 0;
     for p in &mut node.paras {
-        if p.paragraph.is_stale(&db) {
+        if p.paragraph.is_stale(db) {
             t.shaped.fetch_add(1, Ordering::Relaxed);
-            p.paragraph.shape(&db);
+            Arc::make_mut(&mut p.paragraph).shape(db);
             t.share(&node.style, &p.text, &p.paragraph);
         }
-        out.push((start, p.paragraph.shape(&db).clone()));
+        out.push((start, p.paragraph.clone()));
         start += p.text.chars().count() as u32 + 1;
     }
-    drop(db);
     t.node_shard(e).lock().unwrap().insert(e, node);
     Some(Shaped {
         label,
@@ -1170,4 +1219,31 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
         ratio,
         tab_stops: read_floats(world.blob(e, t.blobs.tab_stops)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_text_cache_serves_its_world_on_its_thread_until_the_hold_ends() {
+        let (mut world, mut other) = (World::new(), World::new());
+        let _owners = (TEXT.own(&world, None), TEXT.own(&other, None));
+        sync(&mut world);
+        sync(&mut other);
+        {
+            let _hold = hold(&world);
+            assert!(matches!(read(&world), Some(TextRef::Held(_))));
+            assert!(matches!(read(&other), Some(TextRef::Read(_))));
+            let elsewhere = std::thread::scope(|s| {
+                s.spawn(|| matches!(read(&world), Some(TextRef::Read(_))))
+                    .join()
+                    .unwrap()
+            });
+            assert!(elsewhere);
+        }
+        assert!(matches!(read(&world), Some(TextRef::Read(_))));
+        // Taken and put back by a sync, which a read still held would forbid.
+        sync(&mut world);
+    }
 }

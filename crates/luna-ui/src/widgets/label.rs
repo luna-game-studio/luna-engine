@@ -69,7 +69,7 @@ impl Lines {
     /// `e`'s lines when it is `width` wide with the text `inset` from its edges.
     pub fn with_inset(world: &World, e: Entity, width: f32, inset: Inset) -> Option<Lines> {
         let s = text::shape(world, e)?;
-        let t = crate::text::TEXT.read(world)?;
+        let t = crate::text::read(world)?;
         let db = t.db();
         let label = s.label;
         let font_h = db.metrics(s.style.font, s.style.size).height;
@@ -93,11 +93,19 @@ impl Lines {
         let mut min_w: f32 = 0.0;
         let mut paras = Vec::with_capacity(s.paras.len());
         for (start, p) in &s.paras {
-            let mut p = p.clone();
-            p.tab_align(&s.tab_stops);
-            let mut lines: Vec<ShapedText> = (p.line_breaks(&db, &[width], breaks).into_iter())
+            let shaped = p.shaped().expect("shape leaves its paragraphs shaped");
+            let tabbed;
+            let p = if s.tab_stops.is_empty() {
+                shaped
+            } else {
+                let mut p = shaped.clone();
+                p.tab_align(&s.tab_stops);
+                tabbed = p;
+                &tabbed
+            };
+            let mut lines: Vec<ShapedText> = (p.line_breaks(db, &[width], breaks).into_iter())
                 .map(|r| {
-                    let mut line = p.substr(&db, r);
+                    let mut line = p.substr(db, r);
                     line.tab_align(&s.tab_stops);
                     line
                 })
@@ -133,7 +141,6 @@ impl Lines {
         if with_max {
             min_w = min_w.min(maximum);
         }
-        drop(db);
         let mut l = Lines {
             s,
             paras,
@@ -485,7 +492,7 @@ pub(crate) fn draws_kept(
     mut l: Lines,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>, Option<Kept>)> {
     let shown = l.fitting(size[1]);
-    l.fit(&crate::text::TEXT.read(world)?.db(), shown);
+    l.fit(crate::text::read(world)?.db(), shown);
     let rtl = world
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);

@@ -197,7 +197,7 @@ pub(crate) fn shape_str(world: &World, e: Entity, s: &str) -> Option<ShapedText>
     let db = t.db();
     let mut p = Paragraph::new();
     p.add_text(s, TextStyle::new(font, size));
-    Some(p.shape(&db).clone())
+    Some(p.shape(db).clone())
 }
 
 /// The left edge of each drawn gutter of text edit `e`, with its index.

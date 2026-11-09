@@ -946,7 +946,8 @@ fn is_rtl(world: &World, e: Entity) -> bool {
 fn line(world: &World, e: Entity) -> Option<ShapedText> {
     let l = part(world, e, TEXT_PART)?;
     let shaped = text::shape(world, l)?;
-    shaped.paras.into_iter().next().map(|(_, s)| s)
+    let (_, p) = shaped.paras.into_iter().next()?;
+    p.shaped().cloned()
 }
 
 fn icon_size(world: &World, icon: Option<Entity>) -> [f32; 2] {
@@ -1368,7 +1369,7 @@ pub(crate) fn sync(world: &mut World) {
     let placements = {
         let kept = FIELDS.read(world);
         let world = &*world;
-        crate::layout::par_map(&placed, |e| {
+        crate::layout::par_map(world, &placed, |e| {
             let f = kept.as_ref()?;
             let was = f.sizes.get(&e).copied();
             kept_placement(world, e, was?)

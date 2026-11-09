@@ -1,6 +1,6 @@
 //! Module caches found from the World they serve.
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use luna_ecs::World;
 use parking_lot::lock_api::{ArcRwLockReadGuard, ArcRwLockWriteGuard};
@@ -23,18 +23,19 @@ use parking_lot::{RawRwLock, RwLock};
 /// assert_eq!(*cache.lock().unwrap(), 1);
 /// ```
 pub struct ModuleCache<T: ?Sized> {
-    slots: Mutex<Vec<(u64, Weak<T>)>>,
+    /// Read far more often than set, from many threads at once.
+    slots: std::sync::RwLock<Vec<(u64, Weak<T>)>>,
 }
 
 impl<T: ?Sized> ModuleCache<T> {
     pub const fn new() -> Self {
         ModuleCache {
-            slots: Mutex::new(Vec::new()),
+            slots: std::sync::RwLock::new(Vec::new()),
         }
     }
 
-    fn slots(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Weak<T>)>> {
-        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    fn slots(&self) -> std::sync::RwLockWriteGuard<'_, Vec<(u64, Weak<T>)>> {
+        self.slots.write().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Makes `cache` the one of `world`, replacing any other.
@@ -46,7 +47,7 @@ impl<T: ?Sized> ModuleCache<T> {
 
     /// The cache of `world`, while its owner keeps it.
     pub fn get(&self, world: &World) -> Option<Arc<T>> {
-        let slots = self.slots();
+        let slots = self.slots.read().unwrap_or_else(|e| e.into_inner());
         let (_, weak) = slots.iter().find(|(id, _)| *id == world.id())?;
         weak.upgrade()
     }

@@ -491,7 +491,7 @@ impl Cache {
             }
         }
         self.emit_layout_events(world, touched);
-        stats.shaped_paragraphs = crate::text::TEXT.read(world).map_or(0, |t| t.take_shaped());
+        stats.shaped_paragraphs = crate::text::read(world).map_or(0, |t| t.take_shaped());
         LAYOUT_STATS.put(world, stats);
     }
 
@@ -690,7 +690,7 @@ impl Cache {
                 let tree = &self.trees[t];
                 let w: &World = world;
                 let fns = &self.measures;
-                let out = par_map(&idx, |i| {
+                let out = par_map(w, &idx, |i| {
                     let (_, m, hfw) = measure(w, tree.o.entities[i as usize], fns);
                     (m, hfw)
                 });
@@ -734,7 +734,7 @@ impl Cache {
                 let tree = &self.trees[t];
                 let w: &World = world;
                 let index = &self.index;
-                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, index));
+                let out = par_map(w, &idx, |i| arrange(w, tree, i, &slots, env, index));
                 stats.arranged += idx.len() as u32;
                 for (i, out) in idx.into_iter().zip(out) {
                     let tu = t as u32;
@@ -834,14 +834,18 @@ fn approx(a: &[f32; 2], b: &[f32; 2]) -> bool {
 
 /// Runs `f` over `idx`, in parallel when there are at least 64 (never on wasm32).
 pub(crate) fn par_map<I: Copy + Sync, T: Send>(
+    world: &World,
     idx: &[I],
     f: impl Fn(I) -> T + Sync + Send,
 ) -> Vec<T> {
+    // Each thread reads the text cache once for all the items it works on.
     #[cfg(not(target_arch = "wasm32"))]
     if idx.len() >= 64 {
         use rayon::prelude::*;
-        return idx.par_iter().map(|&i| f(i)).collect();
+        let hold = || crate::text::hold(world);
+        return idx.par_iter().map_init(hold, |_, &i| f(i)).collect();
     }
+    let _hold = crate::text::hold(world);
     idx.iter().map(|&i| f(i)).collect()
 }
 
@@ -886,6 +890,9 @@ fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure, 
     (content, UiMeasure { min, desired, max }, hfw)
 }
 
+/// A node's place in the trees: its tree and its index in it.
+type TreeAt = (u32, u32);
+
 /// What arranging one node produced.
 struct Arranged {
     /// The rect and global it had.
@@ -896,7 +903,7 @@ struct Arranged {
     /// Whether its new size has it measured again.
     rewrap: bool,
     /// The rects of the children its arranger placed, by their place in the trees.
-    sorted: Option<Vec<(Option<(u32, u32)>, UiRect)>>,
+    sorted: Option<Vec<(Option<TreeAt>, UiRect)>>,
     /// Children whose maximum from the arranger is not the one they were measured with.
     remax: Vec<Entity>,
 }

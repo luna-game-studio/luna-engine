@@ -788,7 +788,7 @@ fn underline(world: &World, e: Entity, size: [f32; 2], l: &mut DrawList) {
     let Some(line) = lines.paras.first().and_then(|p| p.lines.first()) else {
         return;
     };
-    let Some(t) = crate::text::TEXT.read(world) else {
+    let Some(t) = crate::text::read(world) else {
         return;
     };
     let st = &lines.s.style;

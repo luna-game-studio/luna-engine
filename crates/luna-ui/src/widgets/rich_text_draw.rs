@@ -137,7 +137,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         behind.style_box(b, rect);
     }
     let (Some(t), Some(docs)) = (
-        crate::text::TEXT.read(world),
+        crate::text::read(world),
         crate::widgets::rich_text::RICH_DOCS.get(world),
     ) else {
         return behind.to_bytes();
@@ -157,7 +157,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     selection(&d, st.selection, look.selection, &mut behind);
     images(doc, &d, &mut behind);
     let db = t.db();
-    decorations(doc, &d, &look, &r, st.hovered, &db, &mut front);
+    decorations(doc, &d, &look, &r, st.hovered, db, &mut front);
     let fx = fx_records(world, e);
     let glyphs = glyphs(doc, &d, &look, st, &fx);
     let font = value(world, e, crate::style::DATA_FONT, "normal_font").entity();

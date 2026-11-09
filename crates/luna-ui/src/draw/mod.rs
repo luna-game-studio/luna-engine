@@ -588,12 +588,10 @@ impl Draw {
         if !full {
             // Worked out in parallel: what each resized node needs.
             let (relocs, kept) = (&self.relocs, &moved);
-            let needs = layout::par_map(&sized, |e| {
+            let needs = layout::par_map(world, &sized, |e| {
                 let only_rect = !all_labels && !kept.contains(&e) && !labels.contains(&e);
-                match relocs.get(&e).filter(|_| only_rect) {
-                    Some(r) => Some(r.geometry != glyphs::geometry(world, e)),
-                    None => None,
-                }
+                (relocs.get(&e).filter(|_| only_rect))
+                    .map(|r| r.geometry != glyphs::geometry(world, e))
             });
             for (e, need) in sized.into_iter().zip(needs) {
                 match need {
@@ -629,7 +627,7 @@ impl Draw {
             };
             let moved: Vec<Entity> = moved.into_iter().collect();
             let glyphs = &self.glyphs;
-            let needs = layout::par_map(&moved, |e| {
+            let needs = layout::par_map(world, &moved, |e| {
                 (
                     panel(e),
                     // A graph node draws its ports where its children are.
@@ -791,7 +789,7 @@ impl Draw {
     /// parallel; the nodes this cannot draw go to `drawn` to be painted.
     fn relocate(&mut self, world: &World, nodes: Vec<Entity>, drawn: &mut BTreeSet<Entity>) {
         let (relocs, textures) = (&self.relocs, &self.textures);
-        let moved = layout::par_map(&nodes, |e| relocate(world, e, &relocs[&e], textures));
+        let moved = layout::par_map(world, &nodes, |e| relocate(world, e, &relocs[&e], textures));
         for (e, m) in nodes.into_iter().zip(moved) {
             let (Some(m), Some(run)) = (m, self.runs.get(&e)) else {
                 drawn.insert(e);
@@ -833,18 +831,49 @@ impl Draw {
         self.place(world, e, drawing, None);
     }
 
+    fn place_texture(&mut self, world: &World, t: Entity) {
+        place_texture(world, t, self.pixels, &mut self.textures, &mut self.images);
+    }
+
     /// Paints `nodes`, working out their drawings in parallel when there are many.
     fn paint_all(&mut self, world: &World, nodes: &BTreeSet<Entity>) {
         let nodes: Vec<Entity> = nodes.iter().copied().collect();
         let draw = self.draw;
         let (glyphs, textures) = (&self.glyphs, &self.textures);
-        let drawings = layout::par_map(&nodes, |e| {
+        let mut drawings = layout::par_map(world, &nodes, |e| {
             let d = drawing(world, e, draw);
             let ready = ready(world, &d, glyphs, textures);
             (d, ready)
         });
+        // The glyphs and textures not placed yet are placed once for all the nodes that draw
+        // them, then those nodes are built again.
+        let (mut keys, mut seen, mut missing) = (vec![], HashSet::new(), BTreeSet::new());
+        let mut again = vec![];
+        for (k, (_, ready)) in drawings.iter_mut().enumerate() {
+            if let Err(m) = ready {
+                // In the nodes' order, so the atlas packs the same way every time.
+                keys.extend(m.glyphs.drain(..).filter(|&g| seen.insert(g)));
+                missing.extend(m.textures.drain(..));
+                again.push(k);
+            }
+        }
+        if !again.is_empty() {
+            let ids = &mut self.textures;
+            self.glyphs
+                .place(world, &keys, &mut || ids.id(), &mut self.images);
+            for t in missing {
+                self.place_texture(world, t);
+            }
+            let (glyphs, textures, ds) = (&self.glyphs, &self.textures, &drawings);
+            let built =
+                layout::par_map(world, &again, |k| ready(world, &ds[k].0, glyphs, textures));
+            for (k, r) in again.into_iter().zip(built) {
+                drawings[k].1 = r;
+            }
+        }
         let cleared = self.glyphs.cleared();
         for (e, (d, ready)) in nodes.into_iter().zip(drawings) {
+            let ready = ready.ok();
             // A page cleared for a node painted here takes glyphs the others found.
             let ready = ready.filter(|_| self.glyphs.cleared() == cleared);
             self.place(world, e, d, ready);
@@ -874,12 +903,7 @@ impl Draw {
                 let pixels = self.pixels;
                 let (textures, images) = (&mut self.textures, &mut self.images);
                 let mut place = |t: Entity| {
-                    if textures.get(t).is_none() {
-                        match target_size(world, t) {
-                            Some(size) => textures.place_target(t, Some(size), images),
-                            None => textures.place(t, image(world, t, pixels), images),
-                        };
-                    }
+                    place_texture(world, t, pixels, textures, images);
                     textures.get(t)
                 };
                 let boxes = paint::paint(&behind, world, &mut place);
@@ -1204,18 +1228,50 @@ struct Ready {
     own_drawing: bool,
 }
 
-/// The primitives of drawing `d` when every glyph and texture it reads is placed already.
+/// Places texture `t` in the atlas (or as a target) unless it is placed.
+fn place_texture(
+    world: &World,
+    t: Entity,
+    pixels: BlobId,
+    textures: &mut atlas::Textures,
+    images: &mut Images,
+) {
+    if textures.get(t).is_none() {
+        match target_size(world, t) {
+            Some(size) => textures.place_target(t, Some(size), images),
+            None => textures.place(t, image(world, t, pixels), images),
+        };
+    }
+}
+
+/// What a drawing reads that is not placed yet: glyphs and textures.
+#[derive(Default)]
+struct Missing {
+    glyphs: Vec<luna_text::GlyphKey>,
+    textures: Vec<Entity>,
+}
+
+/// The primitives of drawing `d` when every glyph and texture it reads is placed already;
+/// otherwise what is not.
 fn ready(
     world: &World,
     d: &Drawing,
     glyphs: &glyphs::Glyphs,
     textures: &atlas::Textures,
-) -> Option<Ready> {
-    let (text, bitmaps, pages) = glyphs.ready(world, d.text.as_ref())?;
-    let mut missing = false;
+) -> Result<Ready, Missing> {
+    let mut missing = Missing::default();
+    let (text, bitmaps, pages) = match glyphs.ready(world, d.text.as_ref()) {
+        Ok(r) => r,
+        Err(keys) => {
+            missing.glyphs = keys;
+            (vec![], DrawList::new(), vec![])
+        }
+    };
     let mut placed = |t: Entity| {
         let got = textures.get(t);
-        missing |= got.is_none();
+        if got.is_none() {
+            missing.textures.push(t);
+        }
         got
     };
     let boxes = paint::paint(&d.behind, world, &mut placed);
@@ -1227,7 +1283,10 @@ fn ready(
     } else {
         paint::Painted::default()
     };
-    (!missing).then_some(Ready {
+    if !missing.glyphs.is_empty() || !missing.textures.is_empty() {
+        return Err(missing);
+    }
+    Ok(Ready {
         text,
         pages,
         boxes,
@@ -1767,7 +1826,7 @@ impl Draw {
             ks.dedup();
             let placing = Placing { snap, scale };
             let (seen, runs) = (&pool.seen, &self.runs);
-            let moved = layout::par_map(&ks, |k| {
+            let moved = layout::par_map(world, &ks, |k| {
                 let s = seen[k as usize];
                 if s.hidden {
                     return Move::Hidden;

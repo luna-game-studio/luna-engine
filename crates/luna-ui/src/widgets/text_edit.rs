@@ -543,7 +543,7 @@ fn measured<R>(
             let db = t.db();
             let style = TextStyle::new(font, size);
             let wrap = view::wrap(world, e);
-            let mut m = ShapedMetrics::new(&db, style, tab, cache).wrapped(wrap);
+            let mut m = ShapedMetrics::new(db, style, tab, cache).wrapped(wrap);
             f(Some(&mut m), buffer, state)
         }
         None => f(None, buffer, state),

@@ -541,7 +541,7 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
 /// Lays node `e`'s document out at `width`; in the background new paragraphs are shaped only
 /// while the frame's budget lasts.
 fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
-    let Some(t) = crate::text::TEXT.read(world) else {
+    let Some(t) = crate::text::read(world) else {
         return;
     };
     let env = layout_env(world, &t, e, r, &node.doc);
@@ -553,7 +553,7 @@ fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32
     let was_done = node.done;
     let (shaped, done) = node
         .layout
-        .update_some(&mut node.doc, &db, &env, width, budget);
+        .update_some(&mut node.doc, db, &env, width, budget);
     node.shaped |= shaped > 0;
     node.done = done;
     if was_done && !done {
@@ -1071,7 +1071,7 @@ pub(crate) fn key(
         return false;
     };
     let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
-    let line = crate::text::TEXT.read(world).map_or(0.0, |t| {
+    let line = crate::text::read(world).map_or(0.0, |t| {
         let font = t.face(value(world, e, DATA_FONT, "normal_font").entity());
         let size = value(world, e, DATA_FONT_SIZE, "normal_font_size").int() as f32;
         t.db().metrics(font, size).height as f64

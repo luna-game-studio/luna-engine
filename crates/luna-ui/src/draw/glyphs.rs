@@ -64,7 +64,7 @@ impl Glyphs {
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
-        let (Some(text), true) = (text, crate::text::TEXT.read(world).is_some()) else {
+        let (Some(text), true) = (text, crate::text::read(world).is_some()) else {
             self.painted.remove(&e);
             return (vec![], DrawList::new());
         };
@@ -88,7 +88,7 @@ impl Glyphs {
     /// Notes that label `e` was drawn showing `text` with glyphs from `pages`, as
     /// [`Glyphs::paint`] notes it.
     pub fn painted(&mut self, world: &World, e: Entity, text: Option<&Text>, pages: &[Page]) {
-        match text.filter(|_| crate::text::TEXT.read(world).is_some()) {
+        match text.filter(|_| crate::text::read(world).is_some()) {
             Some(t) => self.painted.insert(e, t.geometry),
             None => self.painted.remove(&e),
         };
@@ -98,29 +98,62 @@ impl Glyphs {
     }
 
     /// What [`Glyphs::paint`] would give for `text` when all its glyphs are in the atlas and on
-    /// published pages already, with the pages it reads; `None` otherwise.
+    /// published pages already, with the pages it reads; otherwise the glyphs that are not.
     pub fn ready(
         &self,
         world: &World,
         text: Option<&Text>,
-    ) -> Option<(Vec<UiPrim>, DrawList, Vec<Page>)> {
+    ) -> Result<(Vec<UiPrim>, DrawList, Vec<Page>), Vec<GlyphKey>> {
         let mut pages: Vec<Page> = vec![];
-        let drawn = text.filter(|_| crate::text::TEXT.read(world).is_some());
+        let drawn = text.filter(|_| crate::text::read(world).is_some());
         let Some(d) = drawn.and_then(|t| t.drawn.as_ref()) else {
-            return Some((vec![], DrawList::new(), pages));
+            return Ok((vec![], DrawList::new(), pages));
         };
+        let mut missing = vec![];
         let mut find = |db: &FontDb, key: GlyphKey| -> Result<Option<(AtlasGlyph, u32)>, ()> {
-            let Some(a) = self.atlas.cached(db, key).ok_or(())? else {
-                return Ok(None);
-            };
-            let tex = *self.pages.get(&(a.kind, a.page)).ok_or(())?;
-            if !pages.contains(&(a.kind, a.page)) {
-                pages.push((a.kind, a.page));
+            let a = self.atlas.cached(db, key);
+            let tex = a.flatten().and_then(|a| self.pages.get(&(a.kind, a.page)));
+            match (a, tex) {
+                (Some(None), _) => Ok(None),
+                (Some(Some(a)), Some(&tex)) => {
+                    if !pages.contains(&(a.kind, a.page)) {
+                        pages.push((a.kind, a.page));
+                    }
+                    Ok(Some((a, tex)))
+                }
+                _ => {
+                    // Looked for on, so every missing glyph is found at once.
+                    missing.push(key);
+                    Ok(None)
+                }
             }
-            Ok(Some((a, tex)))
         };
-        let (prims, bitmaps) = build(world, d, &mut find)?;
-        Some((prims, bitmaps, pages))
+        let built = build(world, d, &mut find);
+        match built {
+            Some((prims, bitmaps)) if missing.is_empty() => Ok((prims, bitmaps, pages)),
+            _ => Err(missing),
+        }
+    }
+
+    /// Puts glyphs `keys` in the atlas and their pages on published textures.
+    pub fn place(
+        &mut self,
+        world: &World,
+        keys: &[GlyphKey],
+        id: &mut dyn FnMut() -> u32,
+        ui: &mut Images,
+    ) {
+        let Some(t) = crate::text::read(world) else {
+            return;
+        };
+        let db = t.db();
+        for &key in keys {
+            if let Some(a) = self.atlas.glyph(db, key) {
+                self.pages
+                    .entry((a.kind, a.page))
+                    .or_insert_with(|| new_page(id(), ui));
+            }
+        }
     }
 
     /// The primitives of glyphs `d` and the drawing of its bitmap font glyphs.
@@ -157,7 +190,7 @@ type Find<'a> = dyn FnMut(&FontDb, GlyphKey) -> Result<Option<(AtlasGlyph, u32)>
 fn build(world: &World, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, DrawList)> {
     {
         let mut bitmaps = DrawList::new();
-        let Some(t) = crate::text::TEXT.read(world) else {
+        let Some(t) = crate::text::read(world) else {
             return Some((vec![], bitmaps));
         };
         let (style, draws, os) = (&d.style, &d.draws, d.os);
@@ -207,7 +240,7 @@ fn build(world: &World, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, Draw
                 outline: (g.outline * os).round() as u16,
                 sideways: g.flags.contains(GlyphFlags::SIDEWAYS),
             };
-            let Some((a, tex)) = find(&db, key).ok()? else {
+            let Some((a, tex)) = find(db, key).ok()? else {
                 continue;
             };
             let py = (g.at[1] * os).round();
@@ -330,7 +363,7 @@ impl Recipe {
 /// Node `e`'s glyphs when it shows text.
 pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
     let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
-    if !text || crate::text::TEXT.read(world).is_none() {
+    if !text || crate::text::read(world).is_none() {
         return None;
     }
     let geometry = geometry(world, e);

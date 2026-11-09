@@ -48,3 +48,22 @@ fn changing_a_fallback_reshapes_and_unrelated_fonts_do_not() {
     assert!(p.is_stale(&db));
     assert_eq!(p.shape(&db).glyphs[0].font, Some(hebrew));
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn the_last_shaping_is_read_without_reshaping_even_when_stale() {
+    let mut db = FontDb::new();
+    let inter = db.load(INTER.to_vec()).unwrap()[0];
+    let mut p = Paragraph::new();
+    p.add_text("A", TextStyle::new(inter, 16.0));
+    assert!(p.shaped().is_none());
+    let plain = p.shape(&db).glyphs[0].advance;
+    db.set_settings(
+        inter,
+        FontSettings {
+            embolden: 1.0,
+            ..Default::default()
+        },
+    );
+    assert!(p.is_stale(&db));
+    assert_eq!(p.shaped().unwrap().glyphs[0].advance, plain);
+}

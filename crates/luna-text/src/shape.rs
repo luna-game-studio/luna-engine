@@ -345,6 +345,11 @@ impl Paragraph {
         self.shaped.as_ref().unwrap()
     }
 
+    /// The glyphs as last shaped, stale or not; none before the first [`Self::shape`].
+    pub fn shaped(&self) -> Option<&ShapedText> {
+        self.shaped.as_ref()
+    }
+
     /// Whether [`Self::shape`] would reshape.
     pub fn is_stale(&self, db: &FontDb) -> bool {
         self.shaped.is_none()
