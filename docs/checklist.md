@@ -184,7 +184,7 @@
 - [x] U19 SplitContainer — #88
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
-- [ ] U25 ItemList — #94
+- [x] U25 ItemList — #94
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
