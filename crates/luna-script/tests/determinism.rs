@@ -59,8 +59,8 @@ fn results(app: &mut App, op: &str) -> Vec<[f64; 3]> {
     let b = app.world.blob_id("test.mathbits::results").unwrap();
     let bytes = app.world.blob(e, b).unwrap();
     let f = |c: &[u8], at: usize| f64::from_ne_bytes(c[at..at + 8].try_into().unwrap());
-    let rows = bytes.chunks_exact(24);
-    rows.map(|c| [f(c, 0), f(c, 8), f(c, 16)]).collect()
+    let (rows, _) = bytes.as_chunks::<24>();
+    rows.iter().map(|c| [f(c, 0), f(c, 8), f(c, 16)]).collect()
 }
 
 /// The same bits; NaNs are equal whatever their payload, which engines do not keep.
