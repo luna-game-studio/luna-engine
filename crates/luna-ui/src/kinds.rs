@@ -92,6 +92,7 @@ fn builtin(world: &mut World) {
     widgets::split::define_kinds(world);
     widgets::joystick::define_kinds(world);
     widgets::subviewport::define_kinds(world);
+    widgets::video::define_kinds(world);
     widgets::range::define_kinds(world);
     widgets::button::define_kinds(world);
     widgets::foldable::define_kinds(world);

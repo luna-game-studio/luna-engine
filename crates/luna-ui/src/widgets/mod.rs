@@ -17,4 +17,5 @@ pub mod spin_box;
 pub mod split;
 pub mod subviewport;
 mod texture_button;
+pub mod video;
 pub mod visuals;

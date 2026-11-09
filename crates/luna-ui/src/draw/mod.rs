@@ -363,6 +363,7 @@ impl Draw {
                 changed::<widgets::item_list::UiItemList>(world),
                 changed::<widgets::item_list::UiListItem>(world),
                 changed::<widgets::subviewport::UiSubViewportHost>(world),
+                changed::<widgets::video::UiVideo>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -440,6 +441,7 @@ impl Draw {
                     || widgets::scroll::draws(world, *e)
                     || widgets::item_list::draws(world, *e)
                     || widgets::subviewport::draws(world, *e)
+                    || widgets::video::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -481,6 +483,7 @@ impl Draw {
                     || widgets::scroll::draws(world, e)
                     || widgets::item_list::draws(world, e)
                     || widgets::subviewport::draws(world, e)
+                    || widgets::video::draws(world, e)
             }));
             textures.clear();
         }
@@ -589,6 +592,7 @@ impl Draw {
             widgets::scroll::drawing(world, e),
             widgets::item_list::drawing(world, e),
             widgets::subviewport::drawing(world, e),
+            widgets::video::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;

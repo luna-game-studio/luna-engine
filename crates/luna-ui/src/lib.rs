@@ -109,6 +109,7 @@ pub use widgets::split::{
     split_action, split_draggers, split_offsets, step_split_offset,
 };
 pub use widgets::subviewport::UiSubViewportHost;
+pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -161,6 +162,7 @@ pub fn init(world: &mut World) {
     widgets::split::register(world);
     widgets::joystick::register(world);
     widgets::subviewport::register(world);
+    widgets::video::register(world);
     widgets::panner::register(world);
     widgets::range::register(world);
     widgets::button::register(world);
