@@ -101,6 +101,7 @@ fn builtin(world: &mut World) {
     widgets::menu_button::define_kinds(world);
     widgets::scroll::define_kinds(world);
     widgets::item_list::define_kinds(world);
+    widgets::graph::define_kinds(world);
     overlay::define_kinds(world);
 }
 
@@ -147,6 +148,8 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
     if let Some(items) = widgets::menu::theme_items(world, e) {
         items
     } else if let Some(items) = widgets::item_list::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::graph::theme_items(world, e) {
         items
     } else if let Some(items) = widgets::button::theme_items(world, e) {
         items

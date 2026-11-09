@@ -76,6 +76,20 @@ pub use widgets::foldable::{
     foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
     set_folded, title_bar_controls, title_label,
 };
+pub use widgets::graph::{
+    ARRANGE_PART, GRID_PATTERN_DOTS, GRID_PATTERN_LINES, GRID_TOGGLE_PART, GraphEdit,
+    MENU_HBOX_PART, MENU_PART, MINIMAP_TOGGLE_PART, SNAPPING_DISTANCE_MAX, SNAPPING_DISTANCE_MIN,
+    SNAPPING_DISTANCE_PART, SNAPPING_TOGGLE_PART, UiGraphEdit, UiGraphElement, ZOOM_IN_PART,
+    ZOOM_LABEL_PART, ZOOM_OUT_PART, ZOOM_RESET_PART, graph_api, graph_elements, graph_part,
+    graph_scroll_range, graph_toolbar, select_only_graph_element, set_graph_element_selected,
+    set_graph_position_offset, set_graph_scroll_offset, set_graph_zoom, set_graph_zoom_custom,
+    set_graph_zoom_limits, set_graph_zoom_step, set_snapping_distance,
+};
+pub use widgets::graph_node::{
+    GRAPH_TITLE_PART, GraphNode, GraphPort, GraphSlot, GraphSlotField, SLOTS_BLOB, TITLEBAR_PART,
+    UiGraphNode, clear_graph_slot, clear_graph_slots, graph_node_title_label, graph_node_titlebar,
+    graph_ports, graph_slot, set_graph_slot, set_graph_slot_field,
+};
 pub use widgets::item_list::{
     ICON_MODE_LEFT, ICON_MODE_TOP, LIST_HINT_BOTH, LIST_HINT_BOTTOM, LIST_HINT_DISABLED,
     LIST_HINT_TOP, LIST_SELECT_MULTI, LIST_SELECT_SINGLE, LIST_SELECT_TOGGLE, LOOK_CURSOR,
@@ -170,6 +184,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::graph::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -208,6 +223,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::graph::graph_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -257,6 +273,7 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::graph::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

@@ -324,6 +324,11 @@ impl Cache {
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
             track::<widgets::item_list::UiItemList>(world, Source::Arranger),
             track::<widgets::item_list::UiListItem>(world, Source::Kind),
+            track::<widgets::graph::UiGraphEdit>(world, Source::Arranger),
+            // An element's offset and size place it in its graph edit.
+            track::<widgets::graph::UiGraphElement>(world, Source::Place),
+            track::<widgets::graph_node::UiGraphNode>(world, Source::Arranger),
+            track_blob(world, widgets::graph_node::SLOTS_BLOB, Source::Arranger),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -385,6 +390,7 @@ impl Cache {
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
         widgets::range::sync(world);
+        widgets::graph::sync(world);
         widgets::foldable::sync(world);
         widgets::dialog::sync(world);
         widgets::spin_box::sync(world);
@@ -396,7 +402,10 @@ impl Cache {
         text::sync(world);
         widgets::split::sync(world);
         self.run(world);
-        if widgets::scroll::after_layout(world) | widgets::item_list::after_layout(world) {
+        if widgets::scroll::after_layout(world)
+            | widgets::item_list::after_layout(world)
+            | widgets::graph::after_layout(world)
+        {
             self.run(world);
         }
         widgets::split::paint(world);
@@ -914,6 +923,9 @@ fn arrange(
             }
             if let Arranger::Foldable(fo) = &a {
                 out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+            }
+            if let Arranger::GraphNode(gn) = &a {
+                out.extend(widgets::graph_node::place_parts(world, e, gn, rect.size));
             }
             if let Arranger::Dialog(dl) = &a {
                 out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));

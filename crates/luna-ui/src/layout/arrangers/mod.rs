@@ -84,6 +84,9 @@ pub enum Arranger {
     Menu(crate::widgets::menu::Menu),
     Scroll(crate::widgets::scroll::Scroll),
     ItemList(crate::widgets::item_list::ItemList),
+    GraphEdit(crate::widgets::graph::GraphEdit),
+    GraphElement,
+    GraphNode(crate::widgets::graph_node::GraphNode),
 }
 
 impl Arranger {
@@ -134,6 +137,23 @@ impl Arranger {
             let l = crate::widgets::item_list::ItemList::of(world, e, l);
             return Some(Arranger::ItemList(l));
         }
+        if let Some(g) = world.get::<crate::widgets::graph::UiGraphEdit>(e) {
+            let g = crate::widgets::graph::GraphEdit::of(world, e, g);
+            return Some(Arranger::GraphEdit(g));
+        }
+        if world
+            .get::<crate::widgets::graph_node::UiGraphNode>(e)
+            .is_some()
+        {
+            let n = crate::widgets::graph_node::GraphNode::of(world, e);
+            return Some(Arranger::GraphNode(n));
+        }
+        if world
+            .get::<crate::widgets::graph::UiGraphElement>(e)
+            .is_some()
+        {
+            return Some(Arranger::GraphElement);
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -152,6 +172,9 @@ impl Arranger {
             Arranger::Menu(_) => "menu",
             Arranger::Scroll(_) => "scroll",
             Arranger::ItemList(_) => "item_list",
+            Arranger::GraphEdit(_) => "graph_edit",
+            Arranger::GraphElement => "graph_element",
+            Arranger::GraphNode(_) => "graph_node",
         }
     }
 
@@ -222,6 +245,20 @@ impl Arranger {
                  truncated to whole pixels), placed at the panel offset less the scroll position \
                  (whole pixels); in one column an item reaches the list's end"
             }
+            Arranger::GraphEdit(_) => {
+                "graph_edit: each element gets its size (at least its minimum) at its offset times \
+                 the zoom less the scroll offset, unrounded; other children are placed by their \
+                 anchors"
+            }
+            Arranger::GraphElement => {
+                "graph_element: the minimum is the largest child minimum in whole pixels; every \
+                 child gets the element's whole rect"
+            }
+            Arranger::GraphNode(_) => {
+                "graph_node: child minimums are truncated to whole pixels; children stack below the \
+                 title bar with the separation, expanding ones sharing the free height by stretch \
+                 ratio, truncated, the last one reaching the panel's bottom"
+            }
         }
     }
 
@@ -241,6 +278,9 @@ impl Arranger {
             Arranger::Menu(m) => m.measure(),
             Arranger::Scroll(s) => s.measure(size, kids),
             Arranger::ItemList(l) => l.measure(size, kids),
+            Arranger::GraphEdit(g) => g.measure(),
+            Arranger::GraphElement => crate::widgets::graph::element_measure(kids),
+            Arranger::GraphNode(n) => n.measure(kids),
         }
     }
 
@@ -260,6 +300,15 @@ impl Arranger {
             Arranger::Menu(m) => m.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
             Arranger::ItemList(l) => l.slots(size, me, kids),
+            Arranger::GraphEdit(g) => g.slots(size, me, kids),
+            Arranger::GraphElement => vec![
+                UiRect {
+                    position: [0.0; 2],
+                    size
+                };
+                kids.len()
+            ],
+            Arranger::GraphNode(n) => n.slots(size, me, kids),
         }
     }
 

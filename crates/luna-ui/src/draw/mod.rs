@@ -358,6 +358,12 @@ impl Draw {
                 changed::<widgets::menu_button::UiOptionButton>(world),
                 changed::<widgets::item_list::UiItemList>(world),
                 changed::<widgets::item_list::UiListItem>(world),
+                changed::<widgets::graph::UiGraphEdit>(world),
+                changed::<widgets::graph::UiGraphElement>(world),
+                {
+                    let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
+                    world.track_blob_changes(id)
+                },
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -433,8 +439,15 @@ impl Draw {
                     || widgets::menu::draws(world, *e)
                     || widgets::scroll::draws(world, *e)
                     || widgets::item_list::draws(world, *e)
+                    || widgets::graph::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
+            // A graph node draws its ports where its children are.
+            drawn.extend(
+                moved
+                    .iter()
+                    .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
+            );
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
             let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
@@ -473,6 +486,7 @@ impl Draw {
                     || widgets::menu::draws(world, e)
                     || widgets::scroll::draws(world, e)
                     || widgets::item_list::draws(world, e)
+                    || widgets::graph::draws(world, e)
             }));
             textures.clear();
         }
@@ -571,6 +585,7 @@ impl Draw {
             widgets::menu::drawing(world, e),
             widgets::scroll::drawing(world, e),
             widgets::item_list::drawing(world, e),
+            widgets::graph::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
