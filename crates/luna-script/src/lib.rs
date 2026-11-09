@@ -52,6 +52,15 @@ impl Default for ScriptSettings {
     }
 }
 
+/// The clock QuickJS-NG compiled for wasm32 imports from the page. Script modules have no clock
+/// (their `Date` and `performance` are removed), so the engine module answers it with 0 and
+/// the page needs no import for it.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+extern "C" fn __rquickjs_host_now_us() -> f64 {
+    0.0
+}
+
 /// The static module `luna.script`.
 pub struct ScriptHost;
 
