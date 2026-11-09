@@ -91,7 +91,7 @@ impl GraphSlot {
         out[56..64].copy_from_slice(&bits(self.icon_right).to_le_bytes());
     }
 
-    fn decode(b: &[u8]) -> Option<GraphSlot> {
+    fn decode(b: &[u8; RECORD]) -> Option<GraphSlot> {
         if b[0] == 0 {
             return None;
         }
@@ -237,7 +237,8 @@ fn table(world: &World, n: Entity) -> Vec<Option<GraphSlot>> {
         .blob_id(SLOTS_BLOB)
         .and_then(|id| world.blob(n, id))
         .unwrap_or_default();
-    bytes.chunks_exact(RECORD).map(GraphSlot::decode).collect()
+    let (records, _) = bytes.as_chunks::<RECORD>();
+    records.iter().map(GraphSlot::decode).collect()
 }
 
 fn write_table(world: &mut World, n: Entity, mut t: Vec<Option<GraphSlot>>) {
