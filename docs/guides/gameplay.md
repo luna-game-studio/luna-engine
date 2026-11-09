@@ -270,23 +270,22 @@ A script host does the same on behalf of a script: the script becomes the child 
 
 ## 6. By an agent
 
-An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data and reads the results with the generic `ecs.*` capabilities; no combat-specific capability is needed:
+An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the World with a few lines of TypeScript through `script.eval`; no combat-specific capability is needed:
 
 ```text
 luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
-luna_invoke {"id": "ecs.symbol.list", "args": {}}                 -> index of "combat.damageable"
+luna_invoke {"id": "script.eval", "args": {"code": "return luna.world.symbol('combat.damageable');"}}
 luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.json>}}   -> {"root": zone}
 luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
 luna_invoke {"id": "physics.step", "args": {"steps": 61}}
-luna_invoke {"id": "ecs.get", "args": {"entity": <victim>}}
-luna_invoke {"id": "ecs.event.read", "args": {"channel": "luna-example-gameplay::HitEvent"}}
+luna_invoke {"id": "script.eval", "args": {"code": <read Health and the HitEvent records>}}
 ```
 
-`ecs.get`, `ecs.query` and `ecs.event.read` reach every reflected item. To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`ecs.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
+The eval code imports the module's handles from its contract module (`import { Health, HitEvent } from "game.combat"`) and reads every reflected item through `luna.world` (`get`, `query`, `events`). To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`luna.world.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
 
 ## 7. The zone as data
 
-The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per load (mark the root `luna-ecs::Prefab` to keep it as a template for `scene.instantiate`):
+The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per load (mark the root `luna-ecs::Prefab` to keep it as a template for `luna.scene.v1` `instantiate`):
 
 ```json
 { "entities": [
@@ -325,26 +324,28 @@ The short list (full rules in paradigm §13.4):
 
 ## 10. Testing a gameplay feature
 
-One behaviour test, written against capabilities only, runs against every implementation:
+One behaviour test, written against capabilities only (`scene.load`, `physics.step` and `script.eval`), runs against every implementation:
 
 ```rust
+/// Runs TypeScript through `script.eval` and returns its value.
+fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
+    invoke("script.eval", json!({ "code": code }))["value"].take()
+}
+
 /// A 4 x 2 x 4 zone dealing 5 damage every half second hurts the damageable creature inside it
 /// twice in a second, and leaves alone an untagged creature inside it and a damageable one
 /// outside it.
 fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // Requests served between frames must not advance the simulation; physics.step does.
-    let core = invoke("ecs.singleton.get", json!({ "name": "luna.core" }))["entity"].clone();
-    invoke(
-        "ecs.set",
-        json!({ "entity": core, "components": { "luna-ecs::FixedTime": { "paused": true } } }),
+    let damageable = eval(
+        invoke,
+        r#"
+        import { FixedTime } from "luna.core";
+        luna.world.set(luna.world.singleton("luna.core"), FixedTime, { paused: true });
+        return luna.world.symbol("combat.damageable");
+        "#,
     );
-    let symbols = invoke("ecs.symbol.list", json!({}));
-    let damageable = symbols["symbols"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|s| s == "combat.damageable")
-        .expect("the module interns combat.damageable") as u32;
+    let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
     let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
     let zone = load(serde_json::from_str(ZONE).unwrap());
@@ -355,32 +356,29 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));
 
-    let mut health = |e: &Value| {
-        let got = invoke("ecs.get", json!({ "entity": e }));
-        got["components"][HEALTH]["current"].as_f64().unwrap()
-    };
-    assert_eq!(health(&victim), 90.0);
-    assert_eq!(health(&untagged), 100.0);
-    assert_eq!(health(&outside), 100.0);
-
-    let events = invoke("ecs.event.read", json!({ "channel": HITS }));
-    let hits: Vec<&Value> = events["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| &e["record"])
-        .collect();
-    assert_eq!(hits.len(), 2, "{events}");
-    for (hit, left) in hits.iter().zip([95.0, 90.0]) {
-        assert_eq!(hit["target"], victim);
-        assert_eq!(hit["source"], zone);
-        assert_eq!(hit["amount"], 5.0);
-        assert_eq!(hit["health"], left);
-    }
+    let read = format!(
+        r#"
+        import {{ Health, HitEvent }} from "game.combat";
+        const health = [{victim}, {untagged}, {outside}].map((e) => luna.world.get(e, Health).current);
+        const events = luna.world.events(HitEvent, 0);
+        const hits = [];
+        for (let i = 0; i < events.len; i++) {{
+          hits.push([events.target(i), events.source(i), events.amount(i), events.health(i)]);
+        }}
+        return {{ health, hits }};
+        "#
+    );
+    let got = eval(invoke, &read);
+    assert_eq!(got["health"], json!([90, 100, 100]), "{got}");
+    let [victim, zone] = [victim, zone].map(|e| e.as_u64().unwrap());
+    assert_eq!(
+        got["hits"],
+        json!([[victim, zone, 5, 95], [victim, zone, 5, 90]])
+    );
 }
 ```
 
-Each implementation only supplies `invoke`: the Rust module and the hot module through `App::invoke`, the C program and the agent through `luna_invoke` over the MCP bridge.
+Each implementation only supplies `invoke`: the Rust module and the hot module through `App::invoke`, the C program and the agent through `luna_invoke` over the MCP bridge. Each App adds the script host with `script.eval` on (the C program with `luna_app_add_module(app, "luna.script")` and `ScriptSettings.eval` set to 1).
 
 ```rust
 /// Runs the behaviour on a started App.

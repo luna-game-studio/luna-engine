@@ -1800,7 +1800,7 @@ since = "2.5"
 id = "luna_app_add_module"
 kind = "c_function"
 summary = "Adds and enables a module linked into the library by its name, or enables it again if it was disabled: `luna.scene`, `luna.logic`, `luna.platform`."
-details = "Adds and enables a module linked into the library by its name, or enables it again if it was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name."
+details = "Adds and enables a module linked into the library by its name, or enables it again if it was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding `luna.scene` first), `luna.physics_hair`, `luna.ui`, `luna.script` (the script host, with `script.eval` off until `luna-script::ScriptSettings.eval` is 1) or `luna.agent_link` (default port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "name", type = "const char*", summary = "UTF-8 name." },

@@ -19,22 +19,22 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
 
 ## Capability descriptor (engine side)
 
-`luna-app` owns the registry and the descriptor type (`luna_app::CapabilityDesc`, with `to_json` / `from_json`); the bridge uses the same type. This is the JSON shape every Capability has in the catalog. Ids are `<area>.<verb>`, or `<area>.<group>.<verb>` when an area has groups of related capabilities (`physics.body.create`), matching `^[a-z0-9_]+(\.[a-z0-9_]+){1,2}$`, unique and stable; the verb comes from a closed list and the area is the module's (`docs/design/paradigm.md` §15.2, checked by `check_capabilities`).
+`luna-app` owns the registry and the descriptor type (`luna_app::CapabilityDesc`, with `to_json` / `from_json`); the bridge uses the same type. This is the JSON shape every Capability has in the catalog. Ids are `<area>.<verb>`, or `<area>.<group>.<verb>` when an area has groups of related capabilities (`physics.state.save`), matching `^[a-z0-9_]+(\.[a-z0-9_]+){1,2}$`, unique and stable; the verb comes from a closed list and the area is the module's (`docs/design/paradigm.md` §15.2, checked by `check_capabilities`).
 
 ```json
 {
-  "id": "ecs.spawn",
-  "title": "Spawn entity",
-  "summary": "Create an entity with the given components and return its id.",
+  "id": "physics.step",
+  "title": "Step physics",
+  "summary": "Run whole fixed steps now, paused or not, and write the results to the entities.",
   "description": "Markdown: when and how to use it, limits.",
-  "keywords": ["create", "entity"],
-  "input_schema": {"type": "object", "required": ["components"], "properties": {"components": {"type": "object", "description": "..."}}},
-  "output_schema": {"type": "object", "properties": {"entity": {"type": "integer"}}},
+  "keywords": ["advance", "single step"],
+  "input_schema": {"type": "object", "properties": {"steps": {"type": "integer", "minimum": 1, "maximum": 600, "default": 1}}},
+  "output_schema": {"type": "object", "properties": {"steps": {"type": "integer"}, "total_steps": {"type": "integer"}}},
   "effects": "mutating",
   "idempotent": false,
-  "examples": [{"args": {"components": {"Position": {"x": 0, "y": 0}}}, "note": "spawn at origin"}],
-  "docs": ["doc:design/ecs.md#entities"],
-  "module": "luna.core",
+  "examples": [{"args": {"steps": 60}, "note": "advance one second at 60 Hz"}],
+  "docs": ["doc:design/physics.md#implementation-notes-ecs-module-capabilities-c-api"],
+  "module": "luna.physics",
   "since": "0.1.0",
   "deprecated": null,
   "aliases": []
@@ -154,11 +154,15 @@ The tools stay four; scripting is two capabilities of `luna.script` that `luna_i
 2. `luna_invoke` of `script.describe` with `module`, `component`, `channel` or `api`: the TypeScript declarations of that contract module or item, headed by its import line, with each item's doc summary and `eval` examples; with no argument, `luna.d.ts`, whose `EvalLuna` is what the code gets as `luna`.
 3. `luna_invoke` of `script.eval` with `code`, the body of an async function: it imports contract modules (`import { Transform } from "luna.scene"`), reads and writes through `luna.world` (writes apply at once), calls API tables through `luna.api(name)` and capabilities through `luna.invoke(id, args)` (read-only ones freely; one that changes the engine only when the eval's `grants.invoke` names its area), and returns `{ value, logs }`. Frames run between evals, so "do, step, look" is two evals with time between them.
 
-`script.eval` is refused until the App sets `luna-script::ScriptSettings.eval` to 1; the demo does. The server instructions point agents at this loop. `crates/luna-mcp/tests/tools.rs` runs `script.eval` through the bridge; `mcp_smoke.py` and `browser_smoke.py` spawn a body with one eval and read its position with another.
+`script.eval` is refused until the App sets `luna-script::ScriptSettings.eval` to 1; the demo does. The server instructions point agents at this loop. `crates/luna-mcp/tests/tools.rs` runs `script.eval` through the bridge; `mcp_smoke.py` and `browser_smoke.py` drive the demo through eval (S10).
 
 ### The catalog moves to eval (S9)
 
 Capabilities whose work eval does through `luna.world` or an API table are deprecated: their `deprecated` text names the eval code and their doc entry holds it as a `lang = "eval"` example, which `crates/luna-demo/tests/catalog.rs` runs on the demo App. 56 of the demo App's capabilities are deprecated (the core's `ecs` data capabilities, the renderer's settings, material and builders, `scene.instantiate`, thirty `physics.*`, six `ui.*` and the two `platform.actions.*`); the rest stay, and eval reaches them through `luna.invoke` (the list and the reasons: `docs/design/scripting.md` §8.5). They still work; S10 removes the deprecated ones. The four tools are unchanged.
+
+### The catalog after the move (S10)
+
+The deprecated capabilities are gone, with their handlers, schemas and doc entries; their eval examples sit on the doc entries of the components, channels and API entries they use, and `crates/luna-demo/tests/catalog.rs` runs every `lang = "eval"` example of every entry on the demo App. The physics settings, pause, debug drawing and collision group filters became World data on the `luna.physics` singleton, so their five capabilities went too (`docs/design/physics.md`). The demo App's catalog went from 114 capabilities (58 kept, 56 deprecated) before S10 to 53 after: `the_catalog_holds_only_the_keep_list` checks it equals `KEEP` in that test (`docs/design/scripting.md` §8.6 lists them). Agents and both smokes drive the engine through `script.eval`; the four tools are unchanged.
 
 ### No engine connected
 
@@ -172,7 +176,7 @@ Under 1,000 characters: search first, describe before the first invoke of an id,
 
 The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first; a deprecated entry (its entry's or its capability's `deprecated` set) ranks after every other hit, so what replaces it comes first (S9). An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
 
-Golden queries (`crates/luna-demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `ecs.spawn`; `debug view` → `luna-renderer::RenderSettings` (S9: before it was `render.debug_view.set` among capabilities, now deprecated); `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` → `op.physics.drop_body` (S9: before it was `physics.body.create` in the top three capabilities). `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
+Golden queries (`crates/luna-demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `op.ecs.edit_entities` in the top three (S10: before it was the removed `ecs.spawn`; the C function `luna_commands_spawn` may rank above it); `debug view` → `luna-renderer::RenderSettings` (S9: before it was `render.debug_view.set`, removed in S10); `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` → `op.physics.drop_body` (S9: before it was `physics.body.create`, removed in S10). `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
 
 ## Deferred
 

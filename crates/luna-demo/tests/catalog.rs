@@ -99,7 +99,11 @@ fn running() -> App {
 #[test]
 fn the_catalog_holds_only_the_keep_list() {
     let app = demo();
-    let mut ids: Vec<&str> = app.capabilities().iter().map(|(_, d)| d.id.as_str()).collect();
+    let mut ids: Vec<&str> = app
+        .capabilities()
+        .iter()
+        .map(|(_, d)| d.id.as_str())
+        .collect();
     ids.sort_unstable();
     let mut keep = KEEP.to_vec();
     keep.sort_unstable();
@@ -118,7 +122,11 @@ fn every_eval_example_runs_on_the_demo() {
     for id in &ids {
         let got = app.invoke("docs.get", json!({ "id": id })).unwrap();
         let examples = got["entry"]["examples"].as_array().cloned();
-        for x in examples.into_iter().flatten().filter(|x| x["lang"] == "eval") {
+        for x in examples
+            .into_iter()
+            .flatten()
+            .filter(|x| x["lang"] == "eval")
+        {
             ran += 1;
             let code = x["code"].as_str().unwrap();
             if let Err(e) = running().invoke("script.eval", json!({ "code": code })) {

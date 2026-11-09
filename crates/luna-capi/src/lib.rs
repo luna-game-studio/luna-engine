@@ -282,18 +282,27 @@ unsafe extern "C" fn add_logic(app: *mut LunaApp) -> LunaStatus {
     })
 }
 
+unsafe extern "C" fn add_script(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        add_or_enable(self::app(app)?, luna::luna_script::MODULE, || {
+            luna::luna_script::ScriptHost
+        })
+    })
+}
+
 unsafe extern "C" fn add_agent_link(app: *mut LunaApp) -> LunaStatus {
     unsafe { luna_agent_link_add_module(app, 0) }
 }
 
 /// The static modules `luna_app_add_module` adds by name.
-const MODULES: [(&str, AddModule); 7] = [
+const MODULES: [(&str, AddModule); 8] = [
     ("luna.scene", add_scene),
     ("luna.logic", add_logic),
     ("luna.platform", luna_platform_add_module),
     ("luna.physics", luna_physics_add_module),
     ("luna.physics_hair", luna_physics_hair_add_module),
     ("luna.ui", luna_ui_add_module),
+    ("luna.script", add_script),
     ("luna.agent_link", add_agent_link),
 ];
 
@@ -306,8 +315,9 @@ fn add_or_enable<M: luna_app::Module>(app: &mut App, name: &str, make: impl FnOn
 
 /// Adds and enables a module linked into the library by its name, or enables it again if it
 /// was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding
-/// `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as
-/// their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
+/// `luna.scene` first), `luna.physics_hair`, `luna.ui`, `luna.script` (the script host, with
+/// `script.eval` off until `luna-script::ScriptSettings.eval` is 1) or `luna.agent_link` (default
+/// port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
 ///
 /// # Safety
 /// `app` must be a live App; `name` must point to `name_len` bytes.

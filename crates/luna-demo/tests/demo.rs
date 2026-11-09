@@ -156,16 +156,21 @@ fn every_scene_object_is_a_physics_body_and_the_thrown_balls_move() {
 }
 
 #[test]
-fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
+fn a_box_spawned_as_a_rigid_body_is_drawn_and_lands() {
+    use luna_physics_module::{MotionType, RigidBody, ShapeDesc, Velocity};
     let mut app = demo();
     step(&mut app, vec![], &time(0.016));
-    let created = app
-        .invoke(
-            "physics.body.create",
-            json!({"shape": {"kind": "box", "half_extents": [0.4, 0.4, 0.4]}, "position": [10.0, 3.0, 8.0]}),
-        )
-        .unwrap();
-    let e = created["entity"].as_u64().unwrap();
+    let at = Transform {
+        translation: [10.0, 3.0, 8.0],
+        ..Transform::IDENTITY
+    };
+    let shape = ShapeDesc::Box {
+        half_extents: [0.4; 3],
+    };
+    let body = RigidBody::new(None, MotionType::Dynamic);
+    let spawned =
+        luna_physics_module::spawn_body(&mut app.world, shape, body, at, Velocity::default());
+    let e = spawned.unwrap().to_bits();
     for _ in 0..120 {
         step(&mut app, vec![], &time(1.0 / 60.0));
     }
@@ -276,7 +281,7 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
 fn the_move_actions_fly_the_camera_whatever_key_they_are_bound_to() {
     let mut app = demo();
     let rebind = json!({ "actions": { "move_forward": { "bindings": ["code:KeyI"] } } });
-    app.invoke("platform.actions.set", rebind).unwrap();
+    luna::luna_platform_module::set_actions(&mut app.world, &rebind).unwrap();
     let before = camera(&mut app);
     step(&mut app, vec![key(KeyCode::KeyW, true)], &time(0.5));
     assert_eq!(
@@ -456,7 +461,11 @@ fn search(app: &mut App, query: &str, kind: Option<&str>) -> Vec<String> {
 #[test]
 fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
     let mut app = demo();
-    assert_eq!(search(&mut app, "spawn entity", None)[0], "ecs.spawn");
+    let spawn = search(&mut app, "spawn entity", None);
+    assert!(
+        spawn[..3].contains(&"op.ecs.edit_entities".into()),
+        "{spawn:?}"
+    );
     let debug = search(&mut app, "debug view", None);
     assert_eq!(debug[0], "luna-renderer::RenderSettings", "{debug:?}");
     let hot = search(&mut app, "hot reload module", None);

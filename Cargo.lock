@@ -2620,6 +2620,7 @@ dependencies = [
  "luna-mcp",
  "luna-physics-module",
  "luna-scene",
+ "luna-script",
  "serde_json",
  "tokio",
 ]

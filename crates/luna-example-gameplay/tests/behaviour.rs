@@ -1,6 +1,7 @@
 //! One behaviour, four implementations of module `game.combat`: the static Rust module, the hot
 //! module, a C program and an agent working through the MCP bridge all pass
-//! [`damage_zone_behaviour`], which only uses capabilities.
+//! [`damage_zone_behaviour`], which only uses capabilities: it loads scenes, steps physics and
+//! reads and writes the World through `script.eval`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -16,7 +17,6 @@ use tokio::runtime::Runtime;
 
 const ZONE: &str = include_str!("../damage_zone.json");
 const HEALTH: &str = "luna-example-gameplay::Health";
-const HITS: &str = "luna-example-gameplay::HitEvent";
 
 /// A body at `x` on the ground plane with 100 health, tagged with `tags`.
 fn creature(x: f32, tags: &[u32]) -> Value {
@@ -33,23 +33,25 @@ fn creature(x: f32, tags: &[u32]) -> Value {
           "blobs": { "luna-physics-module::shape": { "kind": "sphere", "radius": 0.5 } } } ] })
 }
 
+/// Runs TypeScript through `script.eval` and returns its value.
+fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
+    invoke("script.eval", json!({ "code": code }))["value"].take()
+}
+
 /// A 4 x 2 x 4 zone dealing 5 damage every half second hurts the damageable creature inside it
 /// twice in a second, and leaves alone an untagged creature inside it and a damageable one
 /// outside it.
 fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // Requests served between frames must not advance the simulation; physics.step does.
-    let core = invoke("ecs.singleton.get", json!({ "name": "luna.core" }))["entity"].clone();
-    invoke(
-        "ecs.set",
-        json!({ "entity": core, "components": { "luna-ecs::FixedTime": { "paused": true } } }),
+    let damageable = eval(
+        invoke,
+        r#"
+        import { FixedTime } from "luna.core";
+        luna.world.set(luna.world.singleton("luna.core"), FixedTime, { paused: true });
+        return luna.world.symbol("combat.damageable");
+        "#,
     );
-    let symbols = invoke("ecs.symbol.list", json!({}));
-    let damageable = symbols["symbols"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|s| s == "combat.damageable")
-        .expect("the module interns combat.damageable") as u32;
+    let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
     let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
     let zone = load(serde_json::from_str(ZONE).unwrap());
@@ -60,37 +62,38 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));
 
-    let mut health = |e: &Value| {
-        let got = invoke("ecs.get", json!({ "entity": e }));
-        got["components"][HEALTH]["current"].as_f64().unwrap()
-    };
-    assert_eq!(health(&victim), 90.0);
-    assert_eq!(health(&untagged), 100.0);
-    assert_eq!(health(&outside), 100.0);
-
-    let events = invoke("ecs.event.read", json!({ "channel": HITS }));
-    let hits: Vec<&Value> = events["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| &e["record"])
-        .collect();
-    assert_eq!(hits.len(), 2, "{events}");
-    for (hit, left) in hits.iter().zip([95.0, 90.0]) {
-        assert_eq!(hit["target"], victim);
-        assert_eq!(hit["source"], zone);
-        assert_eq!(hit["amount"], 5.0);
-        assert_eq!(hit["health"], left);
-    }
+    let read = format!(
+        r#"
+        import {{ Health, HitEvent }} from "game.combat";
+        const health = [{victim}, {untagged}, {outside}].map((e) => luna.world.get(e, Health).current);
+        const events = luna.world.events(HitEvent, 0);
+        const hits = [];
+        for (let i = 0; i < events.len; i++) {{
+          hits.push([events.target(i), events.source(i), events.amount(i), events.health(i)]);
+        }}
+        return {{ health, hits }};
+        "#
+    );
+    let got = eval(invoke, &read);
+    assert_eq!(got["health"], json!([90, 100, 100]), "{got}");
+    let [victim, zone] = [victim, zone].map(|e| e.as_u64().unwrap());
+    assert_eq!(
+        got["hits"],
+        json!([[victim, zone, 5, 95], [victim, zone, 5, 90]])
+    );
 }
 
-/// An App with the engine modules the combat module requires.
+/// An App with the engine modules the combat module requires, and the script host with eval on.
 fn engine() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_logic::LogicModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let host = app.world.find_singleton(luna_script::MODULE).unwrap();
+    let settings = app.world.get_mut::<luna_script::ScriptSettings>(host);
+    settings.unwrap().eval = 1;
     app
 }
 

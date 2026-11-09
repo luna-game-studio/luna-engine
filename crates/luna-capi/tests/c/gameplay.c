@@ -264,6 +264,13 @@ int main(int argc, char **argv) {
     check(luna_app_add_module(app, STR("luna.scene")), "adding luna.scene");
     check(luna_app_add_module(app, STR("luna.logic")), "adding luna.logic");
     check(luna_app_add_module(app, STR("luna.physics")), "adding luna.physics");
+    /* The agent reads and writes the World through script.eval. */
+    check(luna_app_add_module(app, STR("luna.script")), "adding luna.script");
+    uint64_t host;
+    uint32_t settings;
+    check(luna_singleton_get(app, STR("luna.script"), &host), "finding the script host");
+    check(luna_component_id(app, STR("luna-script::ScriptSettings"), &settings), "ScriptSettings");
+    check(luna_entity_set_json(app, host, settings, STR("{\"eval\": 1}")), "turning eval on");
     Combat combat = {0};
     check(combat_load(app, &combat), "loading game.combat");
     check(luna_agent_link_add_module(app, (uint16_t)atoi(argv[1])), "adding the agent link");

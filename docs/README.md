@@ -71,4 +71,4 @@ Run the bridge with `cargo run -p luna-mcp`. It exposes four tools:
 3. `luna_invoke`: run a capability on the running engine.
 4. `luna_read_doc`: read a section of these documents.
 
-Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`), with the verb from the list in `design/paradigm.md` §15.2: `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, `ui.*` (planned, `design/ui.md`), plus whatever hot modules add.
+Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.state.save`), with the verb from the list in `design/paradigm.md` §15.2: `script.*`, `docs.*`, `ecs.*`, `module.*`, `schedule.*`, `render.*`, `physics.*`, `platform.*`, `ui.*`, `agent_link.*`, plus whatever hot modules add. Agents do most work through `script.eval` (`design/scripting.md` §8); the capabilities are the small set it cannot do itself.

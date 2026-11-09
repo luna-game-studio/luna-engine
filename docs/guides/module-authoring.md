@@ -34,7 +34,7 @@ A **Plugin** is only a named bundle of modules enabled together (a game, a game 
 |---|---|---|
 | 1 | Components are POD with a descriptor: `component!` in Rust, a JSON layout descriptor from C and hot modules. No pointers, `String`, `Vec`, `Box`. Variable-size data are blobs; shared data live on their own entity. | `component!` layout asserts; descriptor validation on registration |
 | 2 | All observable state is reflected World data: components, singleton entities, blobs, channels, symbols, the hierarchy. No Rust resources, no statics except caches. | `crates/luna/tests/paradigm.rs` (no undescribed World items); `check_module` |
-| 3 | Cross-boundary references are `Entity` values; your private ids (GPU handles, body ids, indices) never leave the module. `0` is none. | review; `ecs.get` shows only entities |
+| 3 | Cross-boundary references are `Entity` values; your private ids (GPU handles, body ids, indices) never leave the module. `0` is none. | review; `luna.world.get` shows only entities |
 | 4 | Every system declares stage, labels and access. Order against other modules uses their exported labels only. | debug access guard; `check_module`; `reload_keeps_system_order` |
 | 5 | Caches sync in from change logs and out through their own active lists; nothing scans every entity per frame when nothing changed. | perf gates (`sync_cost.rs`, `luna-ecs/tests/cost.rs`, renderer steady frame) |
 | 6 | Events are records in channels; no observers or callbacks across modules. Side effects are intents to a presentation channel. | review; ADR 0005 |
@@ -272,7 +272,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 - Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
 - Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
-- Plain data edits need no capability: `ecs.get`, `ecs.set`, `ecs.spawn`, `ecs.event.read` reach every reflected item. Add capabilities for verbs and for every mutating API entry.
+- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.world` and every entry through `luna.api(name)` in `script.eval`. Give your components, channels and API entries doc entries with `lang = "eval"` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
 - Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
 
 ## 8. Extension points

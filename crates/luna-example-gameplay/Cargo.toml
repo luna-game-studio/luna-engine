@@ -28,5 +28,6 @@ luna-agent-link = { path = "../luna-agent-link" }
 luna-capi = { path = "../luna-capi" }
 luna-mcp = { path = "../luna-mcp" }
 luna-scene = { path = "../luna-scene" }
+luna-script = { path = "../luna-script" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
