@@ -47,7 +47,12 @@ pub fn popup_centered_clamped(
     size: [f32; 2],
     fallback: f32,
 ) -> Result<(), String> {
-    open(world, w, PLACE_CENTERED_CLAMPED, [size[0], size[1], fallback, 0.0])
+    open(
+        world,
+        w,
+        PLACE_CENTERED_CLAMPED,
+        [size[0], size[1], fallback, 0.0],
+    )
 }
 
 /// Shows tooltip window `w` at the pointer `at` plus `UiSettings::tooltip_offset`, flipped to the
@@ -153,7 +158,12 @@ fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 
 /// `rect` moved inside `parent` at its right and bottom edges, then at its left edge and below
 /// the title bar (Godot's `Window::fit_rect_in_parent`; it never shrinks).
-pub(crate) fn fit_rect_in_parent(world: &World, w: Entity, mut r: [f32; 4], parent: [f32; 2]) -> [f32; 4] {
+pub(crate) fn fit_rect_in_parent(
+    world: &World,
+    w: Entity,
+    mut r: [f32; 4],
+    parent: [f32; 2],
+) -> [f32; 4] {
     for i in 0..2 {
         if r[i] + r[i + 2] > parent[i] {
             r[i] = parent[i] - r[i + 2];
@@ -163,7 +173,11 @@ pub(crate) fn fit_rect_in_parent(world: &World, w: Entity, mut r: [f32; 4], pare
     let borderless = world
         .get::<UiWindow>(w)
         .is_none_or(|x| x.flags & WINDOW_BORDERLESS != 0);
-    let title = if borderless { 0.0 } else { super::decor::title_height(world, w) };
+    let title = if borderless {
+        0.0
+    } else {
+        super::decor::title_height(world, w)
+    };
     r[1] = r[1].max(title);
     r
 }
@@ -207,7 +221,9 @@ fn requested(world: &World, w: Entity, s: &UiWindowState, parent: [f32; 2]) -> [
         PLACE_CENTERED_RATIO => centred(parent.map(|p| p * req[2])),
         PLACE_CENTERED_CLAMPED => {
             let expected = or_own([req[0], req[1]]);
-            centred(std::array::from_fn(|i| (parent[i] * req[2]).trunc().min(expected[i])))
+            centred(std::array::from_fn(|i| {
+                (parent[i] * req[2]).trunc().min(expected[i])
+            }))
         }
         PLACE_TOOLTIP => tooltip_rect(world, w, [req[0], req[1]], parent),
         _ => [0.0; 4],
@@ -250,7 +266,11 @@ fn place_popup(world: &mut World, w: Entity, s: &UiWindowState, parent: [f32; 2]
     win.size = fit_size(world, w, win.size);
     if has_area(rect) {
         win.position = [rect[0], rect[1]];
-        win.size = fit_size(world, w, std::array::from_fn(|i| rect[i + 2].min(parent[i])));
+        win.size = fit_size(
+            world,
+            w,
+            std::array::from_fn(|i| rect[i + 2].min(parent[i])),
+        );
     }
     let screen = [0.0, 0.0, parent[0], parent[1]];
     if world.get::<UiPopup>(w).is_some() {
@@ -263,7 +283,11 @@ fn place_popup(world: &mut World, w: Entity, s: &UiWindowState, parent: [f32; 2]
     }
     let r = [win.position[0], win.position[1], win.size[0], win.size[1]];
     if has_area(screen) && !intersects(screen, r) {
-        log::error!("window {} popped up outside the screen at {:?}", w.to_bits(), win.position);
+        log::error!(
+            "window {} popped up outside the screen at {:?}",
+            w.to_bits(),
+            win.position
+        );
         win.position = std::array::from_fn(|i| ((parent[i] - win.size[i]) / 2.0).trunc());
     }
     if win.clamp_to_embedder {

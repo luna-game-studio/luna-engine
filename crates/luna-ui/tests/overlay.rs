@@ -175,6 +175,23 @@ fn a_popup_closes_when_its_parent_window_takes_the_focus() {
 }
 
 #[test]
+fn a_window_takes_the_theme_of_its_owner() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let theme = style::spawn_theme(ui.world());
+    let wide = style::ThemeValue::Constant(42);
+    style::set_item(ui.world(), theme, "separation", "BoxContainer", wide).unwrap();
+    let opener = add(&mut ui, root, [0.0, 0.0], [10.0, 10.0]);
+    ui.get_mut::<UiStyle>(opener).theme = Some(theme);
+    let p = spawn(ui.world(), "popup", None).unwrap();
+    ui.get_mut::<UiWindow>(p).owner = Some(opener);
+    let b = ui.spawn("vbox", p);
+    ui.step();
+    let sep = style::value(ui.world(), b, style::DATA_CONSTANT, "separation");
+    assert_eq!(sep.int(), 42);
+}
+
+#[test]
 fn a_popup_moves_inside_the_screen() {
     let mut ui = UiTestApp::new();
     ui.step();
@@ -196,7 +213,11 @@ fn a_window_wrapping_its_controls_grows_to_their_minimum() {
     popup(ui.world(), p, [0.0, 0.0, 0.0, 0.0]).unwrap();
     ui.step();
     assert_eq!(ui.get::<UiWindow>(p).size, [210.0, 120.0]);
-    assert_eq!(ui.size(p), [210.0, 120.0], "laid out in the frame it opened");
+    assert_eq!(
+        ui.size(p),
+        [210.0, 120.0],
+        "laid out in the frame it opened"
+    );
 }
 
 #[test]
@@ -253,7 +274,10 @@ fn a_shown_window_stacks_above_and_a_click_raises_the_other() {
     ui.events();
     ui.click([110.0, 110.0]);
     assert!(layer(&ui, a) > layer(&ui, b));
-    assert_events!(ui, [("window_focus_exited", b), ("window_focus_entered", a)]);
+    assert_events!(
+        ui,
+        [("window_focus_exited", b), ("window_focus_entered", a)]
+    );
 }
 
 #[test]
@@ -381,7 +405,11 @@ fn dragging_a_resize_margin_resizes_the_window() {
     let (mut ui, w) = decorated();
     ui.mouse_motion([202.0, 150.0]);
     let platform = ui.world().find_singleton(PLATFORM).unwrap();
-    assert_eq!(ui.get::<PointerCursor>(platform).shape, 10, "horizontal resize");
+    assert_eq!(
+        ui.get::<PointerCursor>(platform).shape,
+        10,
+        "horizontal resize"
+    );
     ui.mouse_button([202.0, 150.0], Left, true);
     ui.mouse_motion([232.0, 150.0]);
     ui.mouse_button([232.0, 150.0], Left, false);
@@ -435,7 +463,13 @@ fn embedded() -> Embedded {
     let item = ui.world().intern("item").0;
     let source = |ui: &mut UiTestApp, e: Entity| {
         let preview = None;
-        ui.world().insert(e, (UiDragSource { kind: item, preview },));
+        ui.world().insert(
+            e,
+            (UiDragSource {
+                kind: item,
+                preview,
+            },),
+        );
         let blob = ui.world().register_blob(DRAG_DATA);
         ui.world().set_blob(e, blob, b"Drag Data".to_vec());
     };
@@ -482,7 +516,9 @@ impl Embedded {
         let dropped = evs
             .into_iter()
             .filter(|(ev, _)| self.ui.kind_name(ev.kind) == "dropped");
-        dropped.map(|(ev, _)| (ev.source.unwrap(), ev.other)).collect()
+        dropped
+            .map(|(ev, _)| (ev.source.unwrap(), ev.other))
+            .collect()
     }
 }
 

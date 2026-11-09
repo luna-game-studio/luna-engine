@@ -64,7 +64,9 @@ pub fn windows(world: &mut World) -> Vec<Entity> {
 pub fn is_window(world: &World, e: Entity) -> bool {
     world.get::<UiNode>(e).is_some()
         && world.get::<UiWindow>(e).is_some()
-        && world.get::<UiRoot>(e).is_some_and(|r| r.kind == ROOT_WINDOW)
+        && world
+            .get::<UiRoot>(e)
+            .is_some_and(|r| r.kind == ROOT_WINDOW)
         && tree::parent(world, e).is_none()
 }
 
@@ -138,7 +140,8 @@ pub fn parent_window(world: &mut World, w: Entity) -> Option<Entity> {
 /// input and close requests.
 pub fn blocked(world: &mut World, root: Entity) -> bool {
     stack(world).into_iter().any(|w| {
-        world.get::<UiWindow>(w).is_some_and(|x| x.exclusive) && parent_window(world, w) == Some(root)
+        world.get::<UiWindow>(w).is_some_and(|x| x.exclusive)
+            && parent_window(world, w) == Some(root)
     })
 }
 

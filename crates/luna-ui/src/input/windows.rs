@@ -155,7 +155,9 @@ pub(crate) fn target(world: &mut World, p: [f32; 2]) -> Option<Entity> {
             return find_in(world, w, p);
         }
     }
-    screens(world).into_iter().find_map(|r| find_in(world, r, p))
+    screens(world)
+        .into_iter()
+        .find_map(|r| find_in(world, r, p))
 }
 
 /// The root receiving pointer input at `p`: the focused window, a window that takes no focus
@@ -188,25 +190,31 @@ fn is_pointer(kind: u32) -> bool {
 fn is_key(kind: u32) -> bool {
     matches!(
         kind,
-        INPUT_KEY
-            | INPUT_TEXT
-            | INPUT_IME_START..=INPUT_IME_DELETE_SURROUNDING
-            | INPUT_GAMEPAD_BUTTON
-            | INPUT_GAMEPAD_AXIS
+        INPUT_KEY | INPUT_TEXT | INPUT_IME_START
+            ..=INPUT_IME_DELETE_SURROUNDING | INPUT_GAMEPAD_BUTTON | INPUT_GAMEPAD_AXIS
     )
 }
 
 impl Router {
     /// The window manager's part of record `r`; `Some(handled)` ends its routing.
-    pub(super) fn windows(&mut self, world: &mut World, root: Entity, r: &InputEvent) -> Option<bool> {
+    pub(super) fn windows(
+        &mut self,
+        world: &mut World,
+        root: Entity,
+        r: &InputEvent,
+    ) -> Option<bool> {
         let cause = cause_of(r);
         let pressed = r.flags & INPUT_PRESSED != 0;
         match r.kind {
             INPUT_FOCUS_LOST => {
                 // Godot's application focus out closes popups.
                 for w in stack(world) {
-                    let popup = world.get::<UiWindow>(w).is_some_and(|x| x.flags & WINDOW_POPUP != 0);
-                    if popup && world.get::<UiPopup>(w).is_some() && window_state(world, w).popped_up
+                    let popup = world
+                        .get::<UiWindow>(w)
+                        .is_some_and(|x| x.flags & WINDOW_POPUP != 0);
+                    if popup
+                        && world.get::<UiPopup>(w).is_some()
+                        && window_state(world, w).popped_up
                     {
                         close_popup(world, w, HIDE_REASON_UNFOCUSED);
                     }
@@ -240,7 +248,10 @@ impl Router {
                 self.wm.drag = None;
                 if d.mode == Mode::Close {
                     set_close_pressed(world, d.window, false);
-                    if has(decor_of(world, d.window).close_in(rect_of(world, d.window)), at) {
+                    if has(
+                        decor_of(world, d.window).close_in(rect_of(world, d.window)),
+                        at,
+                    ) {
                         request_close(world, d.window, cause);
                     }
                 }
@@ -334,7 +345,12 @@ impl Router {
         let mut win = *world.get::<UiWindow>(w).unwrap();
         match d.mode {
             Mode::Move => {
-                let mut r = [d.rect[0] + diff[0], d.rect[1] + diff[1], d.rect[2], d.rect[3]];
+                let mut r = [
+                    d.rect[0] + diff[0],
+                    d.rect[1] + diff[1],
+                    d.rect[2],
+                    d.rect[3],
+                ];
                 if win.clamp_to_embedder
                     && let Some(screen) = screen_root(world)
                 {
@@ -400,7 +416,9 @@ impl Router {
             return None;
         }
         if let Some(f) = focused {
-            let popup = world.get::<UiWindow>(f).is_some_and(|x| x.flags & WINDOW_POPUP != 0);
+            let popup = world
+                .get::<UiWindow>(f)
+                .is_some_and(|x| x.flags & WINDOW_POPUP != 0);
             if popup && world.get::<UiPopup>(f).is_some() && r.flags & INPUT_REPEAT == 0 {
                 close_popup(world, f, HIDE_REASON_CANCELED);
             }

@@ -21,8 +21,8 @@ mod window;
 
 use luna_ecs::World;
 
-pub use api::{PopupCentered, PopupRect, WindowDone, WindowNode, window_api};
 pub(crate) use api::provide;
+pub use api::{PopupCentered, PopupRect, WindowDone, WindowNode, window_api};
 pub(crate) use decor::decor_of;
 pub use popup::*;
 pub use stacking::*;

@@ -145,11 +145,18 @@ pub fn content_scale(cs: &UiContentScale, video: [f32; 2]) -> ([f32; 2], [f32; 6
         factor = factor.floor().max(1.0);
     }
     if cs.mode == CONTENT_SCALE_DISABLED || cs.size[0] <= 0.0 || cs.size[1] <= 0.0 {
-        return (video.map(|v| v / factor), [factor, 0.0, 0.0, factor, 0.0, 0.0]);
+        return (
+            video.map(|v| v / factor),
+            [factor, 0.0, 0.0, factor, 0.0, 0.0],
+        );
     }
     let desired = cs.size;
     let viewport_aspect = desired[0] / desired[1];
-    let video_aspect = if video[1] > 0.0 { video[0] / video[1] } else { 0.0 };
+    let video_aspect = if video[1] > 0.0 {
+        video[0] / video[1]
+    } else {
+        0.0
+    };
     let (mut viewport, mut screen);
     if cs.aspect == CONTENT_SCALE_ASPECT_IGNORE || (viewport_aspect - video_aspect).abs() < 1e-5 {
         (viewport, screen) = (desired, video);
@@ -188,7 +195,13 @@ pub fn content_scale(cs: &UiContentScale, video: [f32; 2]) -> ([f32; 2], [f32; 6
     });
     let (logical, s) = if cs.mode == CONTENT_SCALE_VIEWPORT {
         let target = viewport.map(|v| (v / factor).floor());
-        let s: [f32; 2] = std::array::from_fn(|i| if target[i] > 0.0 { screen[i] / target[i] } else { 1.0 });
+        let s: [f32; 2] = std::array::from_fn(|i| {
+            if target[i] > 0.0 {
+                screen[i] / target[i]
+            } else {
+                1.0
+            }
+        });
         (target, s)
     } else {
         let logical: [f32; 2] = viewport.map(|v| v / factor);

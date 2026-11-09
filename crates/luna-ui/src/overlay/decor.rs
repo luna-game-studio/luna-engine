@@ -41,7 +41,12 @@ pub(crate) fn decor_of(world: &World, w: Entity) -> Decor {
     Decor {
         title_height: int("title_height"),
         resize_margin: int("resize_margin"),
-        close: [size[0] - int("close_h_offset"), -int("close_v_offset"), iw, ih],
+        close: [
+            size[0] - int("close_h_offset"),
+            -int("close_v_offset"),
+            iw,
+            ih,
+        ],
     }
 }
 

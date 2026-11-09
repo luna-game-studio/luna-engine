@@ -301,7 +301,10 @@ impl Router {
         self.touches
             .retain(|_, e| hit::shown_in(world, *e).is_some());
         self.hover.validate(world, cause);
-        for root in hit::screens(world).into_iter().chain(overlay::windows(world)) {
+        for root in hit::screens(world)
+            .into_iter()
+            .chain(overlay::windows(world))
+        {
             focus::validate(world, root, cause);
         }
     }
@@ -432,7 +435,10 @@ impl Router {
     /// Hovers the node under the pointer and returns it.
     fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) -> Option<Entity> {
         let at = self.at(world, root);
-        let window = self.inside.then(|| windows::window_under(world, at)).flatten();
+        let window = self
+            .inside
+            .then(|| windows::window_under(world, at))
+            .flatten();
         let over = if self.inside {
             find_control(world, at)
         } else {

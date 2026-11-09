@@ -108,17 +108,20 @@ impl Lookup {
     }
 }
 
-/// The themes a node's lookups search: its own and its ancestors', nearest first, then the
-/// project theme and the default theme.
+/// The themes a node's lookups search: its own and its ancestors', nearest first (from a window
+/// root on through its owner), then the project theme and the default theme.
 pub(crate) fn themes(world: &World, e: Entity) -> Vec<Entity> {
     let mut out = vec![];
     let mut at = Some(e);
-    while let Some(x) = at {
+    // Owners may form a loop; no real tree is this deep.
+    let mut hops = 0;
+    while let Some(x) = at.filter(|_| hops < 4096) {
+        hops += 1;
         let t = world.get::<UiStyle>(x).and_then(|s| s.theme);
         if let Some(t) = t.filter(|&t| world.get::<UiTheme>(t).is_some()) {
             out.push(t);
         }
-        at = tree::parent(world, x);
+        at = tree::parent(world, x).or_else(|| world.get::<UiWindow>(x)?.owner);
     }
     let settings = world.find_singleton(UI);
     let project = settings.and_then(|s| world.get::<UiSettings>(s)?.project_theme);
