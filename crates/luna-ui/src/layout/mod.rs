@@ -719,14 +719,15 @@ impl Cache {
         touched: &mut HashMap<(u32, u32), Touch>,
     ) -> Vec<(u32, u32, u8)> {
         let mut rewrap = Vec::new();
-        let mut slots: HashMap<Entity, UiRect> = HashMap::new();
         for t in 0..self.trees.len() {
+            // The rects the arrangers gave this tree's nodes, by index.
+            let mut slots: Vec<Option<UiRect>> = vec![None; self.trees[t].o.entities.len()];
             for d in 0..self.trees[t].o.levels() {
                 let idx = self.dirty_at(t, d, PLACE | GLOBAL | SORT);
                 let tree = &self.trees[t];
                 let w: &World = world;
-                let fns = &self.measures;
-                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, fns));
+                let (fns, index) = (&self.measures, &self.index);
+                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, fns, index));
                 stats.arranged += idx.len() as u32;
                 for (i, out) in idx.into_iter().zip(out) {
                     let tu = t as u32;
@@ -740,7 +741,7 @@ impl Cache {
                         touch.sorted |= out.sorted.is_some();
                     }
                     if out.rect != old {
-                        write(world, e, out.rect);
+                        set(world, e, out.rect);
                         if out.rect.size != old.size {
                             self.mark_children(tu, i, PLACE);
                             if i == 0 {
@@ -754,7 +755,7 @@ impl Cache {
                         }
                     }
                     if out.global != old_g {
-                        write(world, e, out.global);
+                        set(world, e, out.global);
                         let moved = (out.global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
                         self.mark_children(tu, i, if moved { GLOBAL | PLACE } else { GLOBAL });
                     }
@@ -764,8 +765,9 @@ impl Cache {
                         }
                     }
                     for (k, r) in out.sorted.into_iter().flatten() {
-                        slots.insert(k, r);
-                        if let Some(&(kt, ki)) = self.index.get(&k) {
+                        // Children the arranger placed are in this tree.
+                        if let Some((kt, ki)) = k.filter(|&(kt, _)| kt == tu) {
+                            slots[ki as usize] = Some(r);
                             self.mark(kt, ki, PLACE | GLOBAL);
                         }
                     }
@@ -887,8 +889,8 @@ struct Arranged {
     global: UiGlobal,
     /// Whether its new size has it measured again.
     rewrap: bool,
-    /// The rects of the children its arranger placed.
-    sorted: Option<Vec<(Entity, UiRect)>>,
+    /// The rects of the children its arranger placed, by their place in the trees.
+    sorted: Option<Vec<(Option<(u32, u32)>, UiRect)>>,
     /// Children whose maximum from the arranger is not the one they were measured with.
     remax: Vec<Entity>,
 }
@@ -897,9 +899,10 @@ fn arrange(
     world: &World,
     tree: &Tree,
     i: u32,
-    slots: &HashMap<Entity, UiRect>,
+    slots: &[Option<UiRect>],
     env: &Env,
     fns: &Measures,
+    index: &HashMap<Entity, (u32, u32)>,
 ) -> Arranged {
     let o = &tree.o;
     let f = tree.flags[i as usize];
@@ -922,9 +925,9 @@ fn arrange(
                 .is_some_and(|n| n.flags & NODE_PART == 0)
                 && env.arranger(world, pe).is_some()
         };
-        let rect = match slots.get(&e) {
+        let rect = match slots[i as usize] {
             _ if f & PLACE == 0 => old,
-            Some(r) => *r,
+            Some(r) => r,
             // A child its parent's arranger skipped (hidden) keeps its rect.
             None if in_arranger() => old,
             None => {
@@ -998,7 +1001,8 @@ fn arrange(
                     world, e, sc, rect.size, rtl, &ks,
                 ));
             }
-            Some(out)
+            let at = |(k, r): (Entity, UiRect)| (index.get(&k).copied(), r);
+            Some(out.into_iter().map(at).collect())
         }
         _ => None,
     };
@@ -1198,6 +1202,16 @@ pub(crate) fn current(world: &mut World, e: Entity) -> Result<(Ctx, Ctx), String
 }
 
 /// Writes `v` unless the entity already holds exactly it (so change logs stay quiet).
+/// Writes `v` over `e`'s `T`, which it differs from.
+fn set<T: Component>(world: &mut World, e: Entity, v: T) {
+    match world.get_mut::<T>(e) {
+        Some(old) => *old = v,
+        None => {
+            world.insert(e, (v,));
+        }
+    }
+}
+
 fn write<T: Component + PartialEq>(world: &mut World, e: Entity, v: T) {
     match world.get::<T>(e) {
         Some(old) if *old == v => {}
