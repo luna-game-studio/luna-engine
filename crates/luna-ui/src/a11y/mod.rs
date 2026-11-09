@@ -182,7 +182,7 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
     let rels = world
         .blob_id(A11Y_RELATIONS)
         .and_then(|id| world.blob(e, id));
-    for r in rels.unwrap_or_default().chunks_exact(16) {
+    for r in rels.unwrap_or_default().as_chunks::<16>().0 {
         let word = |i: usize| u64::from_le_bytes(r[i..i + 8].try_into().unwrap());
         let other = NodeId(word(8));
         match word(0) {

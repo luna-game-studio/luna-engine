@@ -184,7 +184,8 @@ component! {
 }
 
 component! {
-    /// Accessibility overrides; 0 role is the kind's default.
+    /// Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the
+    /// node's components give), `live` how changes are spoken (`a11y::LIVE_*`).
     #[derive(Default)]
     pub struct UiA11y { pub role: u32, pub live: u8 }
 }

@@ -211,7 +211,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiA11y"
 kind = "component"
-summary = "Accessibility overrides; 0 role is the kind's default."
+summary = "Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the node's components give), `live` how changes are spoken (`a11y::LIVE_*`)."
 fields = [
   { name = "role", type = "u32" },
   { name = "live", type = "u8" },

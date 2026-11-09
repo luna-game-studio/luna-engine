@@ -240,6 +240,10 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
     );
     assert_eq!(n.role(), Role::Region);
     assert_eq!(a11y::role_of(ui.world(), b), "region");
+    let title = spawn(&mut ui, "label", "Dialog");
+    a11y::set_relations(ui.world(), b, &[(a11y::REL_LABELLED_BY, title)]);
+    ui.step();
+    assert_eq!(node(&mut ui, b).labelled_by(), [node_id(title)]);
 }
 
 #[test]
