@@ -111,6 +111,7 @@ pub use widgets::graph_connect::{
     is_graph_node_connected, is_valid_graph_connection_type, set_graph_connection_activity,
     set_graph_type_rule,
 };
+pub use widgets::graph_connect::{TYPE_NAMES_BLOB, graph_type_name, set_graph_type_name};
 pub use widgets::graph_frame::{
     GraphFrame, UiGraphFrame, attach_graph_element_to_frame, detach_graph_element_from_frame,
     graph_element_frame, graph_frame_elements,
@@ -175,14 +176,17 @@ pub use widgets::tabs::{
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
 };
 pub use widgets::text_edit::{
-    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditDone, TextEditRange,
-    TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
-    text_edit_buffer,
+    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditClipboard,
+    TextEditDone, TextEditGutter, TextEditGutterAt, TextEditGutterIndex, TextEditLines,
+    TextEditRange, TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit,
+    text_edit_api, text_edit_buffer,
 };
 pub use widgets::tree::*;
+pub use widgets::tree_edit::{UiTreeEditor, tree_editor, tree_option_menu};
 pub use widgets::tree_view::{
     TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
-    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part,
+    tree_drop_section_at_position, tree_drop_target_at_position, tree_item_at_position,
     tree_item_rect, tree_scroll, tree_scroll_bars,
 };
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
@@ -258,6 +262,7 @@ pub fn init(world: &mut World) {
     widgets::item_list::register(world);
     widgets::rich_text::register(world);
     widgets::tree::register(world);
+    widgets::tree_edit::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
     widgets::color_picker::register(world);

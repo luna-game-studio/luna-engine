@@ -12,7 +12,8 @@ use crate::widgets::menu::UiMenuItem;
 use crate::widgets::range::UiRange;
 use crate::widgets::tabs::UiTab;
 use crate::widgets::{
-    button, foldable, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
+    button, foldable, graph_node, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
+    text_edit,
 };
 use crate::*;
 
@@ -21,6 +22,7 @@ use crate::*;
 pub(crate) fn route(world: &mut World, r: &InputEvent, payload: &[u8]) -> bool {
     let Some(e) = entity_of(luna_platform::accesskit::NodeId(r.id))
         .filter(|&e| world.contains(e) && world.get::<UiNode>(e).is_some())
+        .or_else(|| row_of(world, r.id))
     else {
         return false;
     };
@@ -31,11 +33,23 @@ pub(crate) fn route(world: &mut World, r: &InputEvent, payload: &[u8]) -> bool {
     };
     let action = world.symbol_name(Symbol(r.code)).unwrap_or("").to_owned();
     let value = String::from_utf8_lossy(payload).into_owned();
-    act(world, e, &action, &value, [r.x, r.y], cause);
-    let mut ev = event(world, "action", cause, e);
+    // A tree row's action comes from its tree, about the row.
+    let tree = widgets::tree::item_tree(world, e).filter(|_| world.get::<UiNode>(e).is_none());
+    match tree {
+        Some(_) => widgets::tree_a11y::act(world, e, &action, cause),
+        None => act(world, e, &action, &value, [r.x, r.y], cause),
+    }
+    let mut ev = event(world, "action", cause, tree.unwrap_or(e));
+    ev.item = tree.map(|_| e);
     ev.i[0] = r.code as i64;
     emit(world, ev, payload);
     true
+}
+
+/// The tree row with accessibility node id `id`.
+fn row_of(world: &World, id: u64) -> Option<Entity> {
+    let e = entity_of(luna_platform::accesskit::NodeId(id))?;
+    (world.contains(e) && widgets::tree::item_tree(world, e).is_some()).then_some(e)
 }
 
 fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], cause: u32) {
@@ -98,6 +112,8 @@ fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], ca
                 if let Some(s) = parent {
                     let _ = split::set_split_offset(world, s, d.index as usize, v as i32);
                 }
+            } else if world.get::<text_edit::UiTextArea>(e).is_some() {
+                text_edit::a11y_action(world, e, action, value, xy, cause);
             } else if world.get::<line_edit::UiTextEdit>(e).is_some() {
                 line_edit::a11y_action(world, e, action, value, cause);
             } else if let (Some(_), Some(v)) = (world.get::<UiRange>(e), number) {
@@ -111,17 +127,26 @@ fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], ca
                 .and_then(|p| p.owner)
                 .filter(|&o| world.get::<line_edit::UiTextEdit>(o).is_some())
                 .unwrap_or(e);
-            if action == "set_text_selection" {
+            if world.get::<text_edit::UiTextArea>(field).is_some() {
+                text_edit::a11y_action(world, field, action, value, xy, cause);
+            } else if action == "set_text_selection" {
                 line_edit::select(world, field, xy[0] as i64, xy[1] as i64);
             } else {
                 line_edit::a11y_action(world, field, action, value, cause);
             }
+        }
+        "custom_action" if world.get::<UiGraphNode>(e).is_some() => {
+            graph_node::a11y_action(world, e, xy[0] as i32, cause);
         }
         "scroll_up" | "scroll_down" | "scroll_left" | "scroll_right" => {
             let bars = if world.get::<UiScroll>(e).is_some() {
                 scroll::scroll_bars(world, e).ok()
             } else if world.get::<item_list::UiItemList>(e).is_some() {
                 item_list::item_list_scroll_bars(world, e)
+                    .ok()
+                    .map(|[v, h]| [h, v])
+            } else if world.get::<widgets::tree::UiTree>(e).is_some() {
+                widgets::tree_view::tree_scroll_bars(world, e)
                     .ok()
                     .map(|[v, h]| [h, v])
             } else {

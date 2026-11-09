@@ -2,8 +2,8 @@
 //! multicaret behaviour (`tests/scene/test_text_edit.cpp`), measured in Godot's default font.
 
 use luna_text::{
-    FontDb, FontId, LineCache, MultilineBuffer, MultilineEdit, SEARCH_BACKWARDS, SEARCH_MATCH_CASE,
-    SEARCH_WHOLE_WORDS, ShapedMetrics, TextEvent, TextStyle,
+    BreakFlags, FontDb, FontId, LineCache, MultilineBuffer, MultilineEdit, SEARCH_BACKWARDS,
+    SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedMetrics, TextEvent, TextStyle, Wrap,
 };
 
 const OPEN_SANS: &[u8] = include_bytes!("../../luna-ui/assets/fonts/OpenSans_SemiBold.woff2");
@@ -14,6 +14,7 @@ struct Te {
     db: FontDb,
     font: FontId,
     cache: LineCache,
+    wrap: Option<Wrap>,
 }
 
 /// What a step reported: the edited line ranges, then whether the text changed, a caret
@@ -29,13 +30,14 @@ impl Te {
             db,
             font,
             cache: LineCache::default(),
+            wrap: None,
         }
     }
 
     fn run<R>(&mut self, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
         let style = TextStyle::new(self.font, 16.0);
         let tab = self.b.tab_size();
-        let mut m = ShapedMetrics::new(&self.db, style, tab, &mut self.cache);
+        let mut m = ShapedMetrics::new(&self.db, style, tab, &mut self.cache).wrapped(self.wrap);
         f(&mut self.b.edit(&mut m))
     }
 
@@ -1501,4 +1503,104 @@ fn add_caret_at_carets_adds_a_caret_a_line_away_at_the_same_x() {
         e.add_caret_at_carets(true);
     });
     assert_eq!(te.b.caret_count(), 1);
+}
+
+#[test]
+fn wrapped_lines_break_into_rows_at_words_and_carets_keep_their_row() {
+    let mut te = Te::new();
+    let text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit.";
+    te.run(|e| e.set_text(text));
+    assert_eq!(
+        te.run(|e| e.line_wrap_count(0)),
+        0,
+        "no wrap without a width"
+    );
+    te.wrap = Some(Wrap {
+        width: 150.0,
+        flags: BreakFlags::DEFAULT | BreakFlags::ADAPTIVE,
+        indent: false,
+    });
+    let rows = te.run(|e| e.line_rows(0));
+    assert!(rows.len() >= 3, "{rows:?}");
+    let len = text.chars().count();
+    assert_eq!((rows[0].start, rows.last().unwrap().end), (0, len));
+    for w in rows.windows(2) {
+        assert_eq!(w[0].end, w[1].start);
+        assert_eq!(
+            text.chars().nth(w[1].start - 1),
+            Some(' '),
+            "rows break after spaces"
+        );
+    }
+    let (count, wrapped) = te.run(|e| (e.line_wrap_count(0), e.line_wrapped_text(0)));
+    assert_eq!(
+        (count, wrapped.concat()),
+        (rows.len() - 1, text.to_string())
+    );
+    let index = |te: &mut Te, c| te.run(|e| e.line_wrap_index_at_column(0, c));
+    assert_eq!(index(&mut te, rows[1].start - 1), 0);
+    assert_eq!(index(&mut te, rows[1].start), 1);
+    assert_eq!(index(&mut te, len), rows.len() - 1);
+
+    // A caret two chars into row 0 moved to row 1 lands near two chars into it, inside it.
+    te.run(|e| {
+        e.set_caret_column(2, 0);
+        e.set_caret_line(0, 1, 0);
+    });
+    let (_, column) = te.caret(0);
+    assert!(
+        column > rows[1].start && column < rows[1].end,
+        "{column} in {rows:?}"
+    );
+    assert_eq!(te.run(|e| e.caret_wrap_index(0)), 1);
+
+    // Out of range.
+    let bad = te.run(|e| {
+        (
+            e.is_line_wrapped(1),
+            e.line_wrap_count(1),
+            e.line_wrap_index_at_column(1, 0),
+            e.line_wrap_index_at_column(0, 10000),
+            e.line_wrapped_text(1).len(),
+        )
+    });
+    assert_eq!(bad, (false, 0, 0, 0, 0));
+}
+
+#[test]
+fn edits_of_one_action_undo_together_until_the_action_changes_or_closes() {
+    use luna_text::EditAction;
+    let mut te = Te::new();
+    let typing = |te: &mut Te, s: &str| {
+        te.run(|e| {
+            e.start_action(EditAction::Typing);
+            e.insert_text_at_caret(s, None);
+            e.end_action();
+        })
+    };
+    typing(&mut te, "a");
+    typing(&mut te, "b");
+    typing(&mut te, "c");
+    te.run(|e| e.undo());
+    assert_eq!(te.b.text(), "", "three keystrokes undo as one");
+    te.run(|e| e.redo());
+    assert_eq!(te.b.text(), "abc");
+
+    typing(&mut te, "d");
+    // A caret move closes the group.
+    te.run(|e| e.push_current_op());
+    typing(&mut te, "e");
+    te.run(|e| e.undo());
+    assert_eq!(te.b.text(), "abcd");
+
+    // A different action closes it too.
+    typing(&mut te, "f");
+    te.run(|e| {
+        e.start_action(EditAction::Backspace);
+        e.backspace(None);
+        e.end_action();
+    });
+    te.run(|e| e.undo());
+    assert_eq!(te.b.text(), "abcdf");
+    assert_eq!(te.b.current_action(), EditAction::None);
 }

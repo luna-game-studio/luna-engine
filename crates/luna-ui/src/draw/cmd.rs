@@ -438,6 +438,21 @@ impl DrawList {
         let data = tex(Some(style_box)).into_iter().chain(rect.map(f));
         self.push(STYLE_BOX, data)
     }
+
+    /// Appends the records of draw blob `bytes` moved by `offset` (its own transforms are
+    /// moved with it); the node's space holds again after them.
+    pub fn append_moved(&mut self, bytes: &[u8], offset: [f32; 2]) -> &mut Self {
+        let [x, y] = offset;
+        self.set_transform([1.0, 0.0, 0.0, 1.0, x, y]);
+        for (op, mut data) in records(bytes) {
+            if op == SET_TRANSFORM && data.len() == 6 {
+                data[4] = f(f32::from_bits(data[4]) + x);
+                data[5] = f(f32::from_bits(data[5]) + y);
+            }
+            self.push(op, data);
+        }
+        self.set_transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    }
 }
 
 /// The records of a `draw` blob: (op, data words). Stops at the first truncated record.

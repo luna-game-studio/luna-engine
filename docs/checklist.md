@@ -198,8 +198,8 @@
 - [x] U37 GraphEdit II：连线、选择、框架 — #106
 - [x] U38 ColorPicker 与 ColorPickerButton — #107
 - [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
-- [ ] U29 TextEdit II：输入、视口、绘制 — #98
-- [ ] U35 Tree II：编辑与拖放 — #104
+- [x] U29 TextEdit II：输入、视口、绘制 — #98
+- [x] U35 Tree II：编辑与拖放 — #104
 - [x] U39 FileDialog — #108
 - [ ] U30 CodeEdit I — #99
 - [ ] U31 CodeEdit II — #100
@@ -207,6 +207,7 @@
 - [x] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
 - [x] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
 - [x] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
+- [ ] U40b 原生子窗口各自的无障碍树（每窗口一个 AccessKit 适配器） — #172
 
 ### C17 开发范式与架构改造（R11，地图 #115）
 - [x] 调研：各引擎的引擎层架构范式 — #116

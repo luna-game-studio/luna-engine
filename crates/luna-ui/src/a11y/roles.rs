@@ -4,12 +4,17 @@
 
 use luna_ecs::{Entity, Symbol, World};
 use luna_platform::accesskit::{
-    Action, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
+    Action, CustomAction, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
 };
 
 use super::node_id;
 use crate::text::{TEXT_BLOB, UiLabel};
 use crate::widgets::button::{CHECK_SWITCH, URI_BLOB, UiCheck, UiLink, UiPressable};
+use crate::widgets::color_picker::{
+    UiColorPicker, UiColorPickerButton, UiColorPickerParts, UiColorPickerState, UiColorSwatch,
+};
+use crate::widgets::graph_connect::{self, CONNECTIONS_BLOB, TYPE_NAMES_BLOB};
+use crate::widgets::graph_node::{self, SLOTS_BLOB};
 use crate::widgets::menu::{CHECKABLE_NONE, CHECKABLE_RADIO, UiMenu, UiMenuItem};
 use crate::widgets::menu_button::{UiMenuBar, UiMenuButton, UiOptionButton};
 use crate::widgets::range::{UiProgress, UiRange, UiScrollBar, UiSlider, UiTextureProgress};
@@ -17,7 +22,8 @@ use crate::widgets::tab_container::UiTabContainer;
 use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
-    dialog, item_list, line_edit, rich_text, spin_box, split, subviewport, video,
+    color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split, subviewport,
+    text_edit, tree_a11y, video,
 };
 use crate::*;
 
@@ -94,18 +100,33 @@ type Describe = fn(&World, Entity, &mut Node) -> bool;
 /// components it reads, which a reader's tree watches for changes. One line per widget.
 pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
+    (
+        &[text_edit::UiTextArea::NAME, line_edit::UiTextEdit::NAME],
+        text_area,
+    ),
     (&[line_edit::UiTextEdit::NAME], text_field),
     (&[spin_box::UiSpinBox::NAME, UiRange::NAME], spin),
     (&[split::UiSplitDragger::NAME, UiSplit::NAME], dragger),
     (&[UiRange::NAME, UiSlider::NAME, UiScrollBar::NAME], range),
+    (&[UiColorSwatch::NAME, UiPressable::NAME], swatch),
+    (
+        &[UiColorPickerButton::NAME, UiPressable::NAME],
+        color_button,
+    ),
     (&[UiPressable::NAME, UiCheck::NAME, UiLink::NAME], button),
     (&[UiFoldable::NAME], foldable),
     (&[UiTab::NAME, UiTabBar::NAME], tab),
     (&[UiTabBar::NAME], tab_bar),
     (&[UiTabContainer::NAME], tab_page),
+    (
+        &[file_dialog::UiFileEntry::NAME, item_list::UiListItem::NAME],
+        file_entry,
+    ),
     (&[item_list::UiListItem::NAME], list_item),
     (&[item_list::UiItemList::NAME], list),
     (&[UiMenuItem::NAME], menu_item),
+    (&[UiTree::NAME], tree_a11y::describe_tree),
+    (&[UiTreeItem::NAME], tree_a11y::describe_item),
     (&[UiMenu::NAME], |w, e, n| {
         has::<UiMenu>(w, e) && set_role(n, Role::Menu)
     }),
@@ -113,6 +134,7 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
         has::<UiMenuBar>(w, e) && set_role(n, Role::MenuBar)
     }),
     (&[UiScroll::NAME], scroll),
+    (&[file_dialog::UiFileDialog::NAME], file_dialog),
     (&[dialog::UiDialog::NAME], |w, e, n| {
         has::<dialog::UiDialog>(w, e) && window(w, e, n, Role::Dialog)
     }),
@@ -132,14 +154,60 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiTextureRect::NAME, UiNinePatch::NAME], |w, e, n| {
         (has::<UiTextureRect>(w, e) || has::<UiNinePatch>(w, e)) && set_role(n, Role::Image)
     }),
-    (&[video::UiVideo::NAME], |w, e, n| {
-        has::<video::UiVideo>(w, e) && set_role(n, Role::Video)
-    }),
+    (&[video::UiVideo::NAME], player),
     (&[subviewport::UiSubViewportHost::NAME], host),
+    (&[UiColorPicker::NAME, UiColorPickerState::NAME], picker),
+    (&[UiGraphNode::NAME, UiGraphElement::NAME], graph_node),
+    (&[UiGraphFrame::NAME, UiGraphElement::NAME], graph_frame),
+    (&[UiGraphEdit::NAME], |w, e, n| {
+        has::<UiGraphEdit>(w, e) && set_role(n, Role::Group)
+    }),
+    (&[UiColorPickerState::NAME], color_shape),
 ];
 
 /// Blobs the descriptions read.
-pub(crate) const BLOBS: &[&str] = &[TEXT_BLOB, URI_BLOB, line_edit::PLACEHOLDER_BLOB];
+pub(crate) const BLOBS: &[&str] = &[
+    TEXT_BLOB,
+    URI_BLOB,
+    line_edit::PLACEHOLDER_BLOB,
+    SLOTS_BLOB,
+    CONNECTIONS_BLOB,
+    TYPE_NAMES_BLOB,
+    CELLS_BLOB,
+    CELL_TEXT_BLOB,
+    text_edit::CARETS_BLOB,
+];
+
+/// The nodes whose description reads `e`'s state beyond its parent and children: a colour
+/// picker's shape controls, and a graph edit's slots (their port type names).
+pub(crate) fn dependents(world: &World, e: Entity) -> Vec<Entity> {
+    if let Some(x) = world.get::<UiColorPickerParts>(e) {
+        return [x.main, x.bar].into_iter().flatten().collect();
+    }
+    if world.get::<UiGraphEdit>(e).is_some() {
+        let nodes = tree::children(world, e).into_iter();
+        let nodes = nodes.filter(|&n| world.get::<UiGraphNode>(n).is_some());
+        return nodes
+            .flat_map(|n| graph_node::slot_children(world, n))
+            .collect();
+    }
+    Vec::new()
+}
+
+/// What node `e` is within its parent, as the parent tells it (Godot's container name): a
+/// graph node's child is one of its slots.
+pub(crate) fn in_container(world: &World, e: Entity, n: &mut Node) {
+    let Some(p) = tree::parent(world, e) else {
+        return;
+    };
+    if world.get::<UiGraphNode>(p).is_none() {
+        return;
+    }
+    let slots = graph_node::slot_children(world, p);
+    if let Some(i) = slots.iter().position(|&c| c == e) {
+        n.set_description(slot_text(world, p, i, false));
+    }
+}
 
 /// Whether `e` is among its parent's children for a reader: shown nodes but menu separators,
 /// and the tabs that are not hidden (a tab bar hides tabs scrolled out of view).
@@ -160,6 +228,9 @@ pub(crate) fn focused_item(world: &World, e: Entity) -> Option<Entity> {
     if let Some(b) = world.get::<UiTabBar>(e) {
         let tabs = widgets::tabs::tab_list(world, e);
         return tabs.get(usize::try_from(b.current).ok()?).copied();
+    }
+    if let Some(row) = tree_a11y::focused_row(world, e) {
+        return Some(row);
     }
     if world.get::<UiMenu>(e).is_some() {
         let items = widgets::menu::menu_items(world, e);
@@ -313,6 +384,48 @@ fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
             anchor: at(anchor),
             focus: at(te.caret),
         });
+    }
+    true
+}
+
+/// A text edit: a multi-line field whose text label part is its one text run, with the main
+/// caret's selection.
+fn text_area(world: &World, e: Entity, n: &mut Node) -> bool {
+    let (Some(_), Some(te)) = (
+        world.get::<text_edit::UiTextArea>(e),
+        world.get::<line_edit::UiTextEdit>(e),
+    ) else {
+        return false;
+    };
+    n.set_role(Role::MultilineTextInput);
+    n.set_value(text_of(world, e));
+    if !te.editable {
+        n.set_read_only();
+    }
+    actions(
+        n,
+        &[
+            Action::SetTextSelection,
+            Action::ReplaceSelectedText,
+            Action::SetValue,
+        ],
+    );
+    if te.context_menu {
+        n.add_action(Action::ShowContextMenu);
+    }
+    leaf(n);
+    if let Some(run) = run_of(world, e) {
+        n.push_child(node_id(run));
+        let at = |i: usize| TextPosition {
+            node: node_id(run),
+            character_index: i,
+        };
+        if let Some((anchor, focus)) = text_edit::a11y_selection(world, e) {
+            n.set_text_selection(TextSelection {
+                anchor: at(anchor),
+                focus: at(focus),
+            });
+        }
     }
     true
 }
@@ -646,13 +759,7 @@ fn color_rect(world: &World, e: Entity, n: &mut Node) -> bool {
     let Some(c) = world.get::<UiColorRect>(e) else {
         return false;
     };
-    let [r, g, b, a] = c.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-    n.set_color_value(luna_platform::accesskit::Color {
-        red: r,
-        green: g,
-        blue: b,
-        alpha: a,
-    });
+    n.set_color_value(rgba8(c.color));
     true
 }
 
@@ -665,4 +772,252 @@ fn host(world: &World, e: Entity, n: &mut Node) -> bool {
         n.push_child(node_id(r));
     }
     true
+}
+
+/// A colour as AccessKit's 8-bit colour.
+fn rgba8(c: [f32; 4]) -> luna_platform::accesskit::Color {
+    let [red, green, blue, alpha] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    luna_platform::accesskit::Color {
+        red,
+        green,
+        blue,
+        alpha,
+    }
+}
+
+fn color_name(c: [f32; 4]) -> String {
+    format!("Color #{}", color::to_html(c, c[3] < 1.0))
+}
+
+fn swatch(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(s) = world.get::<UiColorSwatch>(e) else {
+        return false;
+    };
+    button(world, e, n);
+    n.set_label(color_name(s.color));
+    n.set_color_value(rgba8(s.color));
+    true
+}
+
+fn color_button(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(b) = world.get::<UiColorPickerButton>(e) else {
+        return false;
+    };
+    button(world, e, n);
+    if n.label().is_none() {
+        n.set_label(color_name(b.color));
+    }
+    n.set_has_popup(HasPopup::Dialog);
+    n.set_color_value(rgba8(b.color));
+    true
+}
+
+fn picker(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(p) = world.get::<UiColorPicker>(e) else {
+        return false;
+    };
+    n.set_role(Role::ColorWell);
+    n.set_color_value(rgba8(p.color));
+    true
+}
+
+/// Per picker shape: the main control's name and the components it sets, and the bar's name
+/// and component (0..3 HSV, 3..6 OKHSL; `usize::MAX` none).
+type Shape = (&'static str, &'static [usize], &'static str, usize);
+const SHAPES: [Shape; 7] = [
+    ("Saturation and value", &[1, 2], "Hue", 0),
+    ("Hue, saturation and value", &[0, 1, 2], "", usize::MAX),
+    ("Hue and saturation", &[0, 1], "Value", 2),
+    ("Hue and saturation", &[3, 4], "Lightness", 5),
+    ("", &[], "", usize::MAX),
+    ("Hue and saturation", &[3, 4], "Lightness", 5),
+    ("Hue and lightness", &[3, 5], "Saturation", 4),
+];
+const COMPONENTS: [&str; 6] = [
+    "hue",
+    "saturation",
+    "value",
+    "hue",
+    "saturation",
+    "lightness",
+];
+
+/// Component `i` in its unit (hue in degrees, the others in percent) and its maximum.
+fn component(st: &UiColorPickerState, i: usize) -> (f64, f64) {
+    let v = if i < 3 { st.hsv[i] } else { st.okhsl[i - 3] } as f64;
+    let max = if i.is_multiple_of(3) { 360.0 } else { 100.0 };
+    ((v * max).round(), max)
+}
+
+/// A colour picker's shape controls: the main one a two-dimensional slider (a group telling
+/// its values), the bar a slider.
+fn color_shape(world: &World, e: Entity, n: &mut Node) -> bool {
+    // The shape box sits three levels below its picker.
+    let up = std::iter::successors(tree::parent(world, e), |&a| tree::parent(world, a));
+    let Some(p) = up.take(4).find(|&a| has::<UiColorPicker>(world, a)) else {
+        return false;
+    };
+    let (Some(x), Some(cp), Some(st)) = (
+        world.get::<UiColorPickerParts>(p),
+        world.get::<UiColorPicker>(p),
+        world.get::<UiColorPickerState>(p),
+    ) else {
+        return false;
+    };
+    let Some(&(main_name, main, bar_name, bar)) = SHAPES.get(cp.shape as usize) else {
+        return false;
+    };
+    if x.main == Some(e) {
+        n.set_role(Role::Group);
+        n.set_label(main_name);
+        let parts: Vec<String> = main
+            .iter()
+            .map(|&i| {
+                let (v, max) = component(st, i);
+                let unit = if max == 360.0 { " degrees" } else { "%" };
+                format!("{} {v}{unit}", COMPONENTS[i])
+            })
+            .collect();
+        n.set_value(parts.join(", "));
+        return true;
+    }
+    if x.bar == Some(e) && bar != usize::MAX {
+        let (v, max) = component(st, bar);
+        n.set_role(Role::Slider);
+        n.set_label(bar_name);
+        n.set_orientation(Orientation::Vertical);
+        n.set_numeric_value(v);
+        n.set_min_numeric_value(0.0);
+        n.set_max_numeric_value(max);
+        return true;
+    }
+    false
+}
+
+fn file_dialog(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(d) = world.get::<file_dialog::UiFileDialog>(e) else {
+        return false;
+    };
+    window(world, e, n, Role::Dialog);
+    if n.label().is_none() {
+        let title = file_dialog::TITLES.get(d.file_mode as usize);
+        n.set_label(*title.unwrap_or(&""));
+    }
+    true
+}
+
+fn file_entry(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(f) = world.get::<file_dialog::UiFileEntry>(e) else {
+        return false;
+    };
+    list_item(world, e, n);
+    n.set_description(if f.dir { "folder" } else { "file" });
+    true
+}
+
+fn player(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(v) = world.get::<video::UiVideo>(e) else {
+        return false;
+    };
+    n.set_role(Role::Video);
+    n.set_value(match (v.playing, v.paused) {
+        (_, true) => "paused",
+        (true, false) => "playing",
+        (false, false) => "stopped",
+    });
+    true
+}
+
+/// Graph element `e` as a group: its title and whether it is selected.
+fn element(world: &World, e: Entity, n: &mut Node) {
+    n.set_role(Role::Group);
+    label_from_text(world, e, n);
+    if let Some(el) = world.get::<UiGraphElement>(e) {
+        n.set_selected(el.selected);
+    }
+}
+
+/// The graph node actions a reader runs on the selected slot, by id: connect its input or
+/// output port (start or end a keyboard connection there), follow its input or output.
+pub(crate) const SLOT_ACTIONS: [&str; 4] = [
+    "Edit Input Port Connection",
+    "Edit Output Port Connection",
+    "Follow Input Port Connection",
+    "Follow Output Port Connection",
+];
+
+fn graph_node(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(node) = world.get::<UiGraphNode>(e) else {
+        return false;
+    };
+    element(world, e, n);
+    if let Some(g) = tree::parent(world, e) {
+        let mut fed: Vec<Entity> = graph_connect::graph_connections(world, g)
+            .into_iter()
+            .filter(|c| c.from == e)
+            .map(|c| c.to)
+            .collect();
+        fed.dedup();
+        for t in fed {
+            n.push_flow_to(node_id(t));
+        }
+    }
+    if let Ok(i) = usize::try_from(node.selected_slot) {
+        n.set_description(slot_text(world, e, i, true));
+    }
+    for (id, name) in SLOT_ACTIONS.iter().enumerate() {
+        n.push_custom_action(CustomAction {
+            id: id as i32,
+            description: (*name).into(),
+        });
+    }
+    n.add_action(Action::CustomAction);
+    true
+}
+
+fn graph_frame(world: &World, e: Entity, n: &mut Node) -> bool {
+    if !has::<UiGraphFrame>(world, e) {
+        return false;
+    }
+    element(world, e, n);
+    true
+}
+
+/// Slot `i` of graph node `node`: its place, its ports' types and, with `links`, the nodes
+/// its ports are connected to.
+fn slot_text(world: &World, node: Entity, i: usize, links: bool) -> String {
+    let count = graph_node::slot_children(world, node).len();
+    let mut out = format!("slot {} of {count}", i + 1);
+    let Some(slot) = graph_node::graph_slot(world, node, i as i32) else {
+        return out;
+    };
+    let g = tree::parent(world, node);
+    let connections = g.map_or(vec![], |g| graph_connect::graph_connections(world, g));
+    for (output, on, kind) in [
+        (false, slot.enable_left, slot.type_left),
+        (true, slot.enable_right, slot.type_right),
+    ] {
+        if !on {
+            continue;
+        }
+        let side = if output { "output" } else { "input" };
+        let name = g.and_then(|g| graph_connect::graph_type_name(world, g, kind));
+        out += &format!(", {side} port {}", name.unwrap_or_else(|| kind.to_string()));
+        let ports = graph_node::graph_ports(world, node, output);
+        let Some(port) = ports.iter().position(|p| p.slot == i as i32) else {
+            continue;
+        };
+        let others: Vec<String> = connections
+            .iter()
+            .filter_map(|c| match output {
+                true => (c.from == node && c.from_port == port as i32).then_some(c.to),
+                false => (c.to == node && c.to_port == port as i32).then_some(c.from),
+            })
+            .map(|o| text_of(world, o))
+            .collect();
+        if links && !others.is_empty() {
+            out += &format!(" connected to {}", others.join(", "));
+        }
+    }
+    out
 }

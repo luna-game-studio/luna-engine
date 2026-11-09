@@ -1,7 +1,7 @@
 {
   "api": {
     "name": "luna.ui.text_edit.v1",
-    "minor": 0
+    "minor": 1
   },
   "functions": [
     {
@@ -101,6 +101,97 @@
       },
       "status": ["OK", "NOT_FOUND", "INVALID"],
       "doc": "Runs editing action `action` on text edit `node` with every caret, as Godot's method of that name: 0 undo, 1 redo (both nothing while not editable), 2 clear the undo history, 3 tag the saved version, 4 select all, 5 deselect, 6 delete the selections, 7 select the word under each caret, 8 add a selection for the next occurrence, 9 skip to the next occurrence, 10 add a caret below each caret, 11 above, 12 remove the secondary carets, 13 clear the text. Emits what the action does (`lines_edited_from`, `text_set`; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another action."
+    },
+    {
+      "name": "add_gutter",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TextEditGutterAt",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "at", "offset": 8, "kind": "i32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TextEditGutterIndex",
+        "size": 4,
+        "align": 4,
+        "fields": [
+          { "name": "index", "offset": 0, "kind": "i32", "count": 1 }
+        ]
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`): a drawn string gutter 24 units wide whose lines show nothing, the cells of later gutters moving right with theirs. Returns its `index` and emits `gutter_added`, cause api. Its name, type, width and flags are the `luna-ui::gutters` blob. `NOT_FOUND` if `node` is no text edit."
+    },
+    {
+      "name": "remove_gutter",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TextEditGutter",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "gutter", "offset": 8, "kind": "i32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TextEditDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs. Emits `gutter_removed`, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no gutter `gutter`."
+    },
+    {
+      "name": "merge_gutters",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TextEditLines",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "from_line", "offset": 8, "kind": "i32", "count": 1 },
+          { "name": "to_line", "offset": 12, "kind": "i32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TextEditDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`): text and colour, icon and colour, metadata, and clickable when set. Nothing when the lines are the same or one is past the end. `NOT_FOUND` if `node` is no text edit, `INVALID` for a negative line."
+    },
+    {
+      "name": "clipboard",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TextEditClipboard",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "op", "offset": 8, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TextEditDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would: 0 cut and 1 copy the selections (whole lines without one while `empty_selection_clipboard`), 2 paste the clipboard, 3 paste the primary selection at the pointer (one caret) or at every caret and take the focus. Cutting and pasting do nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another operation."
     }
   ]
 }

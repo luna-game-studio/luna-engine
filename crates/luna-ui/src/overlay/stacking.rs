@@ -334,6 +334,8 @@ fn hide(world: &mut World, w: Entity, cause: u32) {
     let mut s = window_state(world, w);
     s.shown = false;
     s.closing = false;
+    // Handing the focus back below must not read as the hiding popup losing it.
+    s.popped_up = false;
     s.pending = 0;
     s.safe_rect = [0.0; 4];
     set_window_state(world, w, s);

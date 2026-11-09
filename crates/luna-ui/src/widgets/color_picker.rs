@@ -476,6 +476,8 @@ fn ensure_parts(world: &mut World, p: Entity) {
     x.sample_row = Some(row);
     x.sample = Some(sample);
     x.shape_button = Some(shape_button);
+    a11y::set_name(world, x.pick.unwrap(), "Pick a color from the screen");
+    a11y::set_name(world, shape_button, "Picker shape");
 
     let row = child(world, column, "hbox");
     let group = world.spawn((button::UiButtonGroup::default(),));
@@ -512,6 +514,7 @@ fn ensure_parts(world: &mut World, p: Entity) {
     c.unwrap();
     x.mode_row = Some(row);
     x.mode_button = Some(mode_button);
+    a11y::set_name(world, mode_button, "Picker mode");
 
     let grid = child(world, column, "grid");
     world.get_mut::<UiGrid>(grid).unwrap().columns = 3;
@@ -530,6 +533,9 @@ fn ensure_parts(world: &mut World, p: Entity) {
         sb.select_all_on_focus = true;
         sb.alignment = text::ALIGN_RIGHT;
         range::share(world, s, v).expect("both are ranges");
+        for e in [s, v] {
+            a11y::set_relations(world, e, &[(a11y::REL_LABELLED_BY, l)]);
+        }
         x.labels[i] = Some(l);
         x.slider[i] = Some(s);
         x.spin[i] = Some(v);
@@ -564,6 +570,7 @@ fn ensure_parts(world: &mut World, p: Entity) {
     let ph = world.register_blob(line_edit::PLACEHOLDER_BLOB);
     world.set_blob(h, ph, b"Hex code or named color".to_vec());
     x.hex_copy = Some(icon_button(world, p, row, "color_copy"));
+    a11y::set_relations(world, h, &[(a11y::REL_LABELLED_BY, l)]);
     x.hex_row = Some(row);
     x.hex_label = Some(l);
     x.hex_type = Some(t);
@@ -587,6 +594,8 @@ fn ensure_parts(world: &mut World, p: Entity) {
     x.presets_toggle = Some(toggle);
     x.presets = Some(grid);
     x.add_preset = Some(add);
+    a11y::set_name(world, add, "Add the color to the swatches");
+    a11y::set_name(world, x.hex_copy.unwrap(), "Copy the color code");
     x.recent_toggle = Some(recent);
     x.recents = Some(recents);
     x.margin = Some(margin);
