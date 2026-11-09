@@ -674,7 +674,10 @@ impl Module for RendererModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![("crates/luna-renderer/docs/renderer.toml", include_str!("../docs/renderer.toml"))]
+        vec![(
+            "crates/luna-renderer/docs/renderer.toml",
+            include_str!("../docs/renderer.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

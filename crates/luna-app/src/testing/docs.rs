@@ -9,7 +9,11 @@ use crate::{App, CORE, DocEntry, reflect};
 
 /// What `module` registered that needs a doc entry, as `(kind, id)`.
 fn registered(app: &App, module: &str) -> Vec<(&'static str, String)> {
-    let rec = app.modules.iter().find(|r| r.manifest.name == module).unwrap();
+    let rec = app
+        .modules
+        .iter()
+        .find(|r| r.manifest.name == module)
+        .unwrap();
     let mut out: Vec<(&'static str, String)> = Vec::new();
     let caps = app.capabilities.of_module(module);
     out.extend(caps.map(|d| ("capability", d.id.clone())));
@@ -98,8 +102,10 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         if !entries.iter().any(|e| e.id == *id && e.kind == *kind) {
             problem(format!("{kind} `{id}` has no doc entry"));
             let descriptor = descriptor(&app, kind, id);
-            drafts.push(json!({ "module": module, "files": files, "kind": kind, "id": id,
-                                "descriptor": descriptor }));
+            drafts.push(
+                json!({ "module": module, "files": files, "kind": kind, "id": id,
+                                "descriptor": descriptor }),
+            );
         }
     }
     let mut seen = BTreeSet::new();
@@ -122,7 +128,9 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
             }
         }
         let checked = ["capability", "component", "channel", "singleton", "api"];
-        if checked.contains(&e.kind.as_str()) && !needed.iter().any(|(k, id)| *k == e.kind && *id == e.id) {
+        if checked.contains(&e.kind.as_str())
+            && !needed.iter().any(|(k, id)| *k == e.kind && *id == e.id)
+        {
             bad(format!(
                 "no {} `{}` is registered by the module",
                 e.kind, e.id
@@ -131,7 +139,12 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         if e.kind == "operation" && (e.goal.is_empty() || e.steps.is_empty()) {
             bad("an operation needs a goal and steps".into());
         }
-        for (n, ex) in e.examples.iter().enumerate().filter(|(_, x)| x.lang == "invoke") {
+        for (n, ex) in e
+            .examples
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.lang == "invoke")
+        {
             if let Err(p) = run_invoke(&make_app, &ex.code) {
                 bad(format!("example {}: {p}", n + 1));
             }
@@ -141,7 +154,11 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         && !drafts.is_empty()
     {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
         drafts.iter().for_each(|d| writeln!(f, "{d}").unwrap());
     }
     if problems.is_empty() {
@@ -158,7 +175,8 @@ fn run_invoke(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
     for c in calls {
         let id = c["id"].as_str().ok_or("a call without `id`")?;
         let args = c.get("args").cloned().unwrap_or(json!({}));
-        app.invoke(id, args).map_err(|e| format!("`{id}` failed: {e}"))?;
+        app.invoke(id, args)
+            .map_err(|e| format!("`{id}` failed: {e}"))?;
     }
     Ok(())
 }

@@ -393,7 +393,10 @@ pub unsafe extern "C" fn luna_docs_get(
     guard(|| {
         let app = self::app(app)?;
         let id = text(id, id_len, "id")?;
-        put_json(out, &app.invoke("docs.get", serde_json::json!({ "id": id }))?)
+        put_json(
+            out,
+            &app.invoke("docs.get", serde_json::json!({ "id": id }))?,
+        )
     })
 }
 

@@ -29,3 +29,201 @@ steps = [
   "Read and write the clipboard with `platform.clipboard.get` and `platform.clipboard.set`.",
 ]
 refs = ["platform.ime.set", "platform.ime.get", "platform.virtual_keyboard.set", "platform.clipboard.get", "platform.clipboard.set"]
+
+[[entry]]
+id = "platform.actions.list"
+kind = "capability"
+summary = "Named input actions with bindings, deadzone and current state."
+
+[[entry]]
+id = "platform.actions.set"
+kind = "capability"
+summary = "Adds, replaces or removes input actions, or resets to the default ui and gameplay sets."
+
+[[entry]]
+id = "platform.clipboard.get"
+kind = "capability"
+summary = "The clipboard's text (or the Linux primary selection), and its picture."
+
+[[entry]]
+id = "platform.clipboard.set"
+kind = "capability"
+summary = "Puts text (or a picture) on the clipboard, or text on the Linux primary selection."
+
+[[entry]]
+id = "platform.copy_text.set"
+kind = "capability"
+summary = "Sets the text the next Copy or Cut takes (the focused selection), or null for none."
+
+[[entry]]
+id = "platform.drop_files"
+kind = "capability"
+summary = "Drops files with given contents onto the window, as a user dragging them in."
+
+[[entry]]
+id = "platform.exit"
+kind = "capability"
+summary = "Stops the platform loop after the current frame."
+
+[[entry]]
+id = "platform.ime.get"
+kind = "capability"
+summary = "Whether the IME is on, its purpose and caret area, the open composition, the virtual keyboard."
+
+[[entry]]
+id = "platform.ime.set"
+kind = "capability"
+summary = "Turns the IME on (with purpose, caret area and surrounding text) or off, as a text field does on focus."
+
+[[entry]]
+id = "platform.info"
+kind = "capability"
+summary = "Frame counter, last frame time, the main window's title, size and cursor."
+
+[[entry]]
+id = "platform.input"
+kind = "capability"
+summary = "Held keys, buttons and actions, modifiers, cursor, wheel, typed text, gestures, dropped files, touches, gamepads."
+
+[[entry]]
+id = "platform.input.simulate"
+kind = "capability"
+summary = "Queues key, text, IME, pointer, touch and gamepad events for the next frame."
+
+[[entry]]
+id = "platform.open_uri"
+kind = "capability"
+summary = "Opens a link with the system's handler (a new tab in the browser)."
+
+[[entry]]
+id = "platform.set_cursor"
+kind = "capability"
+summary = "Shows a cursor shape or an RGBA picture over the window."
+
+[[entry]]
+id = "platform.set_cursor_image"
+kind = "capability"
+summary = "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
+
+[[entry]]
+id = "platform.set_title"
+kind = "capability"
+summary = "Renames the main window (the page title in the browser)."
+
+[[entry]]
+id = "platform.virtual_keyboard.set"
+kind = "capability"
+summary = "Shows the on-screen keyboard for a purpose (number, email, ...) or hides it."
+
+[[entry]]
+id = "luna-platform-module::Window"
+kind = "component"
+summary = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one)."
+fields = [
+  { name = "width", type = "f32" },
+  { name = "height", type = "f32" },
+  { name = "scale", type = "f32" },
+]
+
+[[entry]]
+id = "luna-platform-module::KeyboardState"
+kind = "component"
+summary = "Held physical keys on the `luna.platform` singleton: `keys[..count]` are key code symbols (`KeyW`, `Space`) in symbol order; `modifiers` the `MOD_*` bits."
+fields = [
+  { name = "modifiers", type = "u32" },
+  { name = "count", type = "u32" },
+  { name = "keys", type = "u32[14]" },
+]
+
+[[entry]]
+id = "luna-platform-module::PointerState"
+kind = "component"
+summary = "The pointer on the `luna.platform` singleton, in physical pixels: position, movement and scroll (lines) this frame, held mouse buttons (bit 0 left, 1 right, 2…"
+fields = [
+  { name = "x", type = "f32" },
+  { name = "y", type = "f32" },
+  { name = "dx", type = "f32" },
+  { name = "dy", type = "f32" },
+  { name = "wheel_x", type = "f32" },
+  { name = "wheel_y", type = "f32" },
+  { name = "buttons", type = "u32" },
+  { name = "inside", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::GamepadState"
+kind = "component"
+summary = "Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons per pad (bit `GamepadButton as u32`), and six axes per pad at `pad * 6…"
+fields = [
+  { name = "connected", type = "u32" },
+  { name = "buttons", type = "u32[4]" },
+  { name = "axes", type = "f32[24]" },
+]
+
+[[entry]]
+id = "luna-platform-module::PointerCursor"
+kind = "component"
+summary = "The cursor shape to show over the window, on the `luna.platform` singleton: an index into `CursorShape::ALL` (0 arrow, 8 forbidden; Godot's `CursorShape`…"
+fields = [
+  { name = "shape", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::ActionSet"
+kind = "component"
+summary = "A group of actions, its children."
+fields = [
+  { name = "name", type = "u32" },
+  { name = "enabled", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::Action"
+kind = "component"
+summary = "A named input action, driven by the bindings in its `BINDINGS` blob and updated in `First`."
+fields = [
+  { name = "name", type = "u32" },
+  { name = "deadzone", type = "f32" },
+  { name = "pressed", type = "u32" },
+  { name = "just_pressed", type = "u32" },
+  { name = "just_released", type = "u32" },
+  { name = "strength", type = "f32" },
+  { name = "presses", type = "u32" },
+  { name = "releases", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::StepInput"
+kind = "component"
+summary = "An action's input for the current fixed step, written in `Fixed` before `fixed.gameplay`: held state, and the presses and releases since the last step, so…"
+fields = [
+  { name = "pressed", type = "u32" },
+  { name = "strength", type = "f32" },
+  { name = "presses", type = "u32" },
+  { name = "releases", type = "u32" },
+  { name = "seen_presses", type = "u32" },
+  { name = "seen_releases", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::InputEvent"
+kind = "channel"
+summary = "A record of the `luna-platform-module::InputEvent` channel, sent in `First` in the order the input happened."
+fields = [
+  { name = "kind", type = "u32" },
+  { name = "code", type = "u32" },
+  { name = "key", type = "u32" },
+  { name = "flags", type = "u32" },
+  { name = "cause", type = "u32" },
+  { name = "buttons", type = "u32" },
+  { name = "id", type = "u64" },
+  { name = "x", type = "f32" },
+  { name = "y", type = "f32" },
+  { name = "dx", type = "f32" },
+  { name = "dy", type = "f32" },
+]
+
+[[entry]]
+id = "luna.platform"
+kind = "singleton"
+summary = "The `luna.platform` singleton."

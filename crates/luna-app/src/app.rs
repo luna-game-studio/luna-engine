@@ -482,7 +482,12 @@ impl App {
         let rec = &self.modules[i];
         let files: Vec<Text> = match (&rec.manifest.docs, rec.manifest.build) {
             (Some(dir), Build::Native | Build::Wasm) => crate::docs::dir_files(Path::new(dir)),
-            _ => rec.module.docs().into_iter().map(|(p, t)| Text::Embedded(p, t)).collect(),
+            _ => rec
+                .module
+                .docs()
+                .into_iter()
+                .map(|(p, t)| Text::Embedded(p, t))
+                .collect(),
         };
         self.docs.insert(&rec.manifest.name, files);
         self.modules[i].state = ModuleState::Enabled;

@@ -181,5 +181,8 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
     assert!(text.contains("`module.reload` (capability)"), "{text}");
 
     let described = call("luna_describe", json!({"id": "agent_link.status"}));
-    assert_eq!(described.structured_content.unwrap()["module"], "luna.agent_link");
+    assert_eq!(
+        described.structured_content.unwrap()["module"],
+        "luna.agent_link"
+    );
 }

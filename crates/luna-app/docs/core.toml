@@ -64,7 +64,7 @@ refs = ["ecs.components", "ecs.spawn", "ecs.query", "ecs.get", "ecs.set", "ecs.d
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "ecs.components", "args": {}}, {"id": "ecs.query", "args": {"with": ["luna-app::Catalog"]}}]'
+code = '[{"id": "ecs.components", "args": {}}, {"id": "ecs.query", "args": {"components": ["luna-app::Catalog"]}}]'
 
 [[entry]]
 id = "op.ecs.save_restore"
@@ -95,3 +95,138 @@ steps = [
   "Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless App.",
 ]
 refs = ["module.list", "schedule.list", "docs.get"]
+
+[[entry]]
+id = "luna-app::Catalog"
+kind = "component"
+summary = "On the `luna.core` singleton: the capability catalog's version as of the frame's start."
+fields = [
+  { name = "version", type = "u64" },
+]
+
+[[entry]]
+id = "luna-app::InvokeRequest"
+kind = "channel"
+summary = "A queued invocation; `ticket` is its sequence number in the channel."
+fields = [
+  { name = "ticket", type = "u64" },
+]
+
+[[entry]]
+id = "luna-app::InvokeResult"
+kind = "channel"
+summary = "The result of the invocation with `ticket`: `status` from the status table."
+fields = [
+  { name = "ticket", type = "u64" },
+  { name = "status", type = "i32" },
+]
+
+[[entry]]
+id = "docs.get"
+kind = "capability"
+summary = "Returns one doc entry; a capability's comes with its descriptor, an operation's with the entries it uses."
+
+[[entry]]
+id = "docs.search"
+kind = "capability"
+summary = "Finds doc entries of the loaded modules by keywords: capabilities, components, functions and operation guides."
+
+[[entry]]
+id = "ecs.attach"
+kind = "capability"
+summary = "Makes an entity a child of another, in front of a sibling or last."
+
+[[entry]]
+id = "ecs.child.list"
+kind = "capability"
+summary = "Lists an entity's children in order, and its parent."
+
+[[entry]]
+id = "ecs.components"
+kind = "capability"
+summary = "Lists registered component types with their size, alignment and fields."
+
+[[entry]]
+id = "ecs.despawn"
+kind = "capability"
+summary = "Despawns an entity and all its components, with its children."
+
+[[entry]]
+id = "ecs.detach"
+kind = "capability"
+summary = "Takes an entity, with its children, out of its parent."
+
+[[entry]]
+id = "ecs.events"
+kind = "capability"
+summary = "Reads the events of a channel after a sequence number, records decoded by field."
+
+[[entry]]
+id = "ecs.get"
+kind = "capability"
+summary = "Reads all components and blobs of an entity as JSON."
+
+[[entry]]
+id = "ecs.query"
+kind = "capability"
+summary = "Finds entities that have all the given components."
+
+[[entry]]
+id = "ecs.set"
+kind = "capability"
+summary = "Writes field values into components of an existing entity, adding components it lacks."
+
+[[entry]]
+id = "ecs.singleton.get"
+kind = "capability"
+summary = "Reads a singleton entity, found by name, with all its components and blobs."
+
+[[entry]]
+id = "ecs.snapshot.restore"
+kind = "capability"
+summary = "Replaces the World with a snapshot, or loads its entities as new ones."
+
+[[entry]]
+id = "ecs.snapshot.save"
+kind = "capability"
+summary = "Saves the whole World as snapshot bytes."
+
+[[entry]]
+id = "ecs.spawn"
+kind = "capability"
+summary = "Spawns an entity with components given by name and JSON field values, and optional blobs."
+
+[[entry]]
+id = "ecs.symbol.list"
+kind = "capability"
+summary = "Lists the World's interned symbols: names whose index is their id."
+
+[[entry]]
+id = "module.disable"
+kind = "capability"
+summary = "Disables a module: removes its systems and capabilities, keeps its World data."
+
+[[entry]]
+id = "module.enable"
+kind = "capability"
+summary = "Enables a disabled module, registering its systems and capabilities again."
+
+[[entry]]
+id = "module.list"
+kind = "capability"
+summary = "Lists every registered module with its manifest, plugin, state and what it owns."
+
+[[entry]]
+id = "module.load_hot"
+kind = "capability"
+summary = "Loads a hot module from a native library or .wasm file and enables it."
+
+[[entry]]
+id = "module.reload"
+kind = "capability"
+summary = "Disables and re-enables a module; a hot module picks up the new code from its file."
+
+[[entry]]
+id = "schedule.list"
+kind = "capability"
+summary = "Lists every stage's systems in run order with module, labels, constraints, declared access and parallel switch."

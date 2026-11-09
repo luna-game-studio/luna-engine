@@ -1,1 +1,23 @@
 # Structured docs of the module in crates/luna-renderer/src/import.rs.
+
+[[entry]]
+id = "luna.render_import.mesh.v1.import"
+kind = "api"
+summary = "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`, builds it into a virtual geometry mesh and gives `asset` the component…"
+details = "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`, builds it into a virtual geometry mesh and gives `asset` the component `luna-renderer::Mesh` and the mesh as blob `luna-renderer::mesh`. `INVALID` for text that is not an OBJ mesh; `FAILED` in the browser, which has no mesh builder."
+params = [
+  { name = "asset", type = "entity" },
+  { name = "source", type = "entity" },
+]
+returns = "luna-scene::Empty"
+
+[[entry]]
+id = "luna.render_import.image.v1.import"
+kind = "api"
+summary = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8 and gives `asset` the component `luna-renderer::Texture { width, height }` and the…"
+details = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8 and gives `asset` the component `luna-renderer::Texture { width, height }` and the texels as blob `luna-renderer::pixels`. `INVALID` for bytes that are not a PNG image."
+params = [
+  { name = "asset", type = "entity" },
+  { name = "source", type = "entity" },
+]
+returns = "luna-scene::Empty"

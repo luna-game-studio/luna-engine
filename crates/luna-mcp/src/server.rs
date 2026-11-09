@@ -190,7 +190,9 @@ impl Bridge {
             .iter()
             .map(|h| {
                 let (id, kind) = match h["kind"].as_str() {
-                    Some("capability") => (h["id"].as_str().unwrap_or("").to_string(), "capability"),
+                    Some("capability") => {
+                        (h["id"].as_str().unwrap_or("").to_string(), "capability")
+                    }
                     _ => (format!("doc:{}", h["id"].as_str().unwrap_or("")), "doc"),
                 };
                 json!({"id": id, "kind": kind, "title": h["title"], "summary": h["summary"],
@@ -202,7 +204,13 @@ impl Bridge {
             .iter()
             .map(|h| {
                 let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
-                format!("{} [{}] {} — {}\n", s("id"), s("kind"), s("title"), s("summary"))
+                format!(
+                    "{} [{}] {} — {}\n",
+                    s("id"),
+                    s("kind"),
+                    s("title"),
+                    s("summary")
+                )
             })
             .collect();
         text.push_str(&format!("({} of {total} matches)", hits.len()));
@@ -290,7 +298,11 @@ fn markdown(got: &Value) -> String {
     );
     for (key, title) in [("details", ""), ("goal", "Goal")] {
         if !s(&e[key]).is_empty() {
-            let head = if title.is_empty() { String::new() } else { format!("## {title}\n\n") };
+            let head = if title.is_empty() {
+                String::new()
+            } else {
+                format!("## {title}\n\n")
+            };
             out.push_str(&format!("\n{head}{}\n", s(&e[key])));
         }
     }
@@ -306,10 +318,22 @@ fn markdown(got: &Value) -> String {
         if !fields.is_empty() {
             out.push_str(&format!("\n## {title}\n\n"));
             for f in fields {
-                let ty = [s(&f["type"]), s(&f["unit"])].into_iter().filter(|t| !t.is_empty());
+                let ty = [s(&f["type"]), s(&f["unit"])]
+                    .into_iter()
+                    .filter(|t| !t.is_empty());
                 let ty = ty.collect::<Vec<_>>().join(", ");
-                let ty = if ty.is_empty() { ty } else { format!(" ({ty})") };
-                out.push_str(&format!("- `{}`{ty}: {}\n", s(&f["name"]), s(&f["summary"])));
+                let ty = if ty.is_empty() {
+                    ty
+                } else {
+                    format!(" ({ty})")
+                };
+                let summary = s(&f["summary"]);
+                let summary = if summary.is_empty() {
+                    summary
+                } else {
+                    format!(": {summary}")
+                };
+                out.push_str(&format!("- `{}`{ty}{summary}\n", s(&f["name"])));
             }
         }
     }
@@ -327,7 +351,12 @@ fn markdown(got: &Value) -> String {
     if !examples.is_empty() {
         out.push_str("\n## Examples\n");
         for x in examples {
-            out.push_str(&format!("\n{}\n```{}\n{}\n```\n", s(&x["title"]), s(&x["lang"]), s(&x["code"])));
+            out.push_str(&format!(
+                "\n{}\n```{}\n{}\n```\n",
+                s(&x["title"]),
+                s(&x["lang"]),
+                s(&x["code"])
+            ));
         }
     }
     let mut notes = Vec::new();
@@ -337,12 +366,18 @@ fn markdown(got: &Value) -> String {
     if !s(&e["deprecated"]).is_empty() {
         notes.push(format!("Deprecated: {}", s(&e["deprecated"])));
     }
-    let see: Vec<String> = list(&e["see_also"]).iter().map(|v| format!("`{}`", s(v))).collect();
+    let see: Vec<String> = list(&e["see_also"])
+        .iter()
+        .map(|v| format!("`{}`", s(v)))
+        .collect();
     if !see.is_empty() {
         notes.push(format!("See also {}.", see.join(", ")));
     }
     if got.get("capability").is_some() {
-        notes.push(format!("Call luna_describe with `{}` for its input schema.", s(&e["id"])));
+        notes.push(format!(
+            "Call luna_describe with `{}` for its input schema.",
+            s(&e["id"])
+        ));
     }
     if !notes.is_empty() {
         out.push_str(&format!("\n{}\n", notes.join(" ")));
@@ -351,7 +386,12 @@ fn markdown(got: &Value) -> String {
     if !refs.is_empty() {
         out.push_str("\n## Uses\n");
         for r in refs {
-            out.push_str(&format!("\n- `{}` ({}): {}\n", s(&r["id"]), s(&r["kind"]), s(&r["summary"])));
+            out.push_str(&format!(
+                "\n- `{}` ({}): {}\n",
+                s(&r["id"]),
+                s(&r["kind"]),
+                s(&r["summary"])
+            ));
         }
     }
     out

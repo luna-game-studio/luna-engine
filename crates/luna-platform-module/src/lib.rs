@@ -530,7 +530,10 @@ impl Module for PlatformModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![("crates/luna-platform-module/docs/platform.toml", include_str!("../docs/platform.toml"))]
+        vec![(
+            "crates/luna-platform-module/docs/platform.toml",
+            include_str!("../docs/platform.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

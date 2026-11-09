@@ -1,1 +1,436 @@
 # Host functions hot modules import, as described in abi.json.
+
+[[entry]]
+id = "log"
+kind = "host_function"
+summary = "Logs a UTF-8 message at `level` (0 error, 1 warn, 2 info, 3 debug)."
+params = [
+  { name = "level", type = "uint32_t", summary = "0 error, 1 warn, 2 info, 3 debug." },
+  { name = "ptr", type = "const uint8_t*", summary = "The bytes." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "void"
+since = "2.0"
+
+[[entry]]
+id = "register_component"
+kind = "host_function"
+summary = "Registers a component from its layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}` during load."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "register_system"
+kind = "host_function"
+summary = "Registers a system from its `SystemDesc` JSON during load; its chunks come back through `luna_module_run_chunk`."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "system", type = "uint32_t", summary = "The module's own system number, passed back to `luna_module_run_chunk`." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "register_capability"
+kind = "host_function"
+summary = "Registers a capability from its descriptor JSON during load; calls come back through `luna_module_invoke`."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "capability", type = "uint32_t", summary = "The module's own capability number, passed back to `luna_module_invoke`." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "spawn"
+kind = "host_function"
+summary = "Deferred spawn; `data` holds the components' bytes back to back in `ids` order."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "ids", type = "const uint32_t*", summary = "Component ids." },
+  { name = "data", type = "const uint8_t*", summary = "The bytes." },
+  { name = "count", type = "uint32_t", summary = "How many items the arrays hold." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "despawn"
+kind = "host_function"
+summary = "Records despawning an entity; applied after the call."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "insert"
+kind = "host_function"
+summary = "Deferred insert of one component."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "component", type = "uint32_t", summary = "The component id." },
+  { name = "ptr", type = "const uint8_t*", summary = "The bytes." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "remove"
+kind = "host_function"
+summary = "Deferred removal of one component."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "component", type = "uint32_t", summary = "The component id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "get"
+kind = "host_function"
+summary = "Copies a component out of the World."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "component", type = "uint32_t", summary = "The component id." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "int32_t"
+since = "2.0"
+deprecated = "use read_component"
+
+[[entry]]
+id = "component_id"
+kind = "host_function"
+summary = "A component by name; also during load."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "set_result"
+kind = "host_function"
+summary = "The capability's JSON result, or its error message on failure."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "query"
+kind = "host_function"
+summary = "Runs the query `{terms, with, without}` now and calls `luna_module_run_chunk(system, ..)` for each matching chunk, one after another."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "system", type = "uint32_t", summary = "The module's own system number, passed back to `luna_module_run_chunk`." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "register_channel"
+kind = "host_function"
+summary = "`{record: <layout descriptor>, capacity, payload_bytes}`; registering the same record layout again returns the existing channel."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "channel_id"
+kind = "host_function"
+summary = "A channel by its record's name; also during load."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "events_send"
+kind = "host_function"
+summary = "Records sending an event on a channel; the events of one system land in chunk order."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "record", type = "const uint8_t*", summary = "The event record's bytes." },
+  { name = "record_len", type = "uint32_t", summary = "Length of `record` in bytes." },
+  { name = "payload", type = "const uint8_t*", summary = "The event payload's bytes." },
+  { name = "payload_len", type = "uint32_t", summary = "Length of `payload` in bytes." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "events_read"
+kind = "host_function"
+summary = "Packs the events from sequence number `since` on (from the oldest kept event if older ones were dropped) and returns the packed size."
+details = "Packs the events from sequence number `since` on (from the oldest kept event if older ones were dropped) and returns the packed size. Copies them to `dst` and writes the next unread sequence number to `out_next` only if the packed size fits in `cap`."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "since", type = "uint64_t", summary = "The first sequence number to read." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "cap", type = "uint32_t", summary = "Capacity of `dst` in bytes." },
+  { name = "out_next", type = "uint64_t*", summary = "Receives the next unread sequence number." },
+]
+returns = "int32_t"
+since = "2.0"
+deprecated = "use read_events"
+
+[[entry]]
+id = "blob_id"
+kind = "host_function"
+summary = "Registers a blob name, or finds it; also during load."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "blob_get"
+kind = "host_function"
+summary = "Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "blob", type = "uint32_t", summary = "The blob id." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "cap", type = "uint32_t", summary = "Capacity of `dst` in bytes." },
+]
+returns = "int32_t"
+since = "2.0"
+deprecated = "use read_blob"
+
+[[entry]]
+id = "blob_set"
+kind = "host_function"
+summary = "Deferred like `insert`."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "blob", type = "uint32_t", summary = "The blob id." },
+  { name = "ptr", type = "const uint8_t*", summary = "The bytes." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "int32_t"
+since = "2.0"
+
+[[entry]]
+id = "singleton"
+kind = "host_function"
+summary = "Finds the singleton entity named `name`, creating it if there is none."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_entity", type = "uint64_t*", summary = "Receives the entity id." },
+]
+returns = "int32_t"
+since = "2.1"
+
+[[entry]]
+id = "symbol_intern"
+kind = "host_function"
+summary = "The symbol id of `name`, interned if it is new."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_id", type = "uint32_t*", summary = "Receives the id." },
+]
+returns = "int32_t"
+since = "2.1"
+
+[[entry]]
+id = "symbol_name"
+kind = "host_function"
+summary = "Returns the length of the symbol's name and copies it to `dst` if it fits in `cap`; `NOT_FOUND` for an unknown id."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "symbol", type = "uint32_t", summary = "The symbol id." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "cap", type = "uint32_t", summary = "Capacity of `dst` in bytes." },
+]
+returns = "int32_t"
+since = "2.1"
+
+[[entry]]
+id = "attach"
+kind = "host_function"
+summary = "Deferred like `insert`: makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of `parent`), or last when `before` is 0."
+details = "Deferred like `insert`: makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of `parent`), or last when `before` is 0. An edit that would put an entity under itself or names a `before` that is not a child of `parent` fails when applied; an entity despawned by then is skipped."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "child", type = "uint64_t", summary = "The child entity." },
+  { name = "parent", type = "uint64_t", summary = "The parent entity." },
+  { name = "before", type = "uint64_t", summary = "The sibling to insert before, or 0 for last." },
+]
+returns = "int32_t"
+since = "2.2"
+
+[[entry]]
+id = "detach"
+kind = "host_function"
+summary = "Deferred like `insert`: takes `entity`, with its subtree, out of its parent."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+]
+returns = "int32_t"
+since = "2.2"
+
+[[entry]]
+id = "read_component"
+kind = "host_function"
+summary = "Copies a component of any entity to `dst` (`len` must be the component's size); `NOT_FOUND` if the entity lacks it."
+details = "Copies a component of any entity to `dst` (`len` must be the component's size); `NOT_FOUND` if the entity lacks it. Inside `run_chunk` only a component the system reads (a read term, `reads` or `writes`, singleton components included) and its query does not write, else `DENIED`; in `invoke` any component."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "component", type = "uint32_t", summary = "The component id." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "int32_t"
+since = "2.3"
+
+[[entry]]
+id = "read_blob"
+kind = "host_function"
+summary = "Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob."
+details = "Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob. Inside `run_chunk` only a blob the system declares (`blob_reads` or `blob_writes`), else `DENIED`."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "blob", type = "uint32_t", summary = "The blob id." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "cap", type = "uint32_t", summary = "Capacity of `dst` in bytes." },
+]
+returns = "int32_t"
+since = "2.3"
+
+[[entry]]
+id = "read_events"
+kind = "host_function"
+summary = "Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags:…"
+details = "Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags: u32` (bit 0: sent while resimulating), 4 zero bytes. Inside `run_chunk` only a channel the system declares in `reads_events`, else `DENIED`."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "since", type = "uint64_t", summary = "The first sequence number to read." },
+  { name = "dst", type = "uint8_t*", summary = "Where the bytes are copied." },
+  { name = "cap", type = "uint32_t", summary = "Capacity of `dst` in bytes." },
+  { name = "out_next", type = "uint64_t*", summary = "Receives the next unread sequence number." },
+]
+returns = "int32_t"
+since = "2.3"
+
+[[entry]]
+id = "find_singleton"
+kind = "host_function"
+summary = "The singleton entity named `name`; `NOT_FOUND` if there is none (never creates one)."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out_entity", type = "uint64_t*", summary = "Receives the entity id." },
+]
+returns = "int32_t"
+since = "2.3"
+
+[[entry]]
+id = "mark_changed"
+kind = "host_function"
+summary = "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a…"
+details = "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a change-log entry. `INVALID` for a row outside the chunk; does nothing for a query without `write_marked` terms."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "row", type = "uint32_t", summary = "The row of the chunk." },
+]
+returns = "int32_t"
+since = "2.3"
+
+[[entry]]
+id = "provide_api"
+kind = "host_function"
+summary = "Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout…"
+details = "Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout descriptors; an entry's index is its id); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `INVALID` for a bad description, `CONFLICT` if an enabled module already provides the name."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "json", type = "const uint8_t*", summary = "JSON text." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "api", type = "uint32_t", summary = "The API table (name or handle)." },
+]
+returns = "int32_t"
+since = "2.4"
+
+[[entry]]
+id = "use_api"
+kind = "host_function"
+summary = "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while…"
+details = "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while it is disabled. `NOT_FOUND` if no enabled module provides it."
+params = [
+  { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
+  { name = "name", type = "const uint8_t*", summary = "UTF-8 name." },
+  { name = "len", type = "uint32_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "minor", type = "uint32_t", summary = "The minor version needed at least." },
+  { name = "out_api", type = "uint32_t*", summary = "Receives the API handle." },
+]
+returns = "int32_t"
+since = "2.4"
+
+[[entry]]
+id = "api_call"
+kind = "host_function"
+summary = "Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else…"
+details = "Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry."
+params = [
+  { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
+  { name = "api", type = "uint32_t", summary = "The API table (name or handle)." },
+  { name = "entry", type = "uint32_t", summary = "The entry's index in the table." },
+  { name = "input", type = "const uint8_t*", summary = "The entry's input bytes." },
+  { name = "input_len", type = "uint32_t", summary = "Length of `input`: exactly the entry's input size." },
+  { name = "output", type = "uint8_t*", summary = "Where the entry's output is written." },
+  { name = "output_cap", type = "uint32_t", summary = "Capacity of `output`: at least the entry's output size." },
+]
+returns = "int32_t"
+since = "2.4"

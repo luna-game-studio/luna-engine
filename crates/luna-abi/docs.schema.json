@@ -60,7 +60,7 @@
     "field": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "summary"],
+      "required": ["name"],
       "properties": {
         "name": { "type": "string" },
         "type": { "type": "string" },

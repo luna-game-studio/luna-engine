@@ -41,3 +41,171 @@ refs = ["render.add_mesh_sphere", "render.add_checker_texture", "render.set_mate
 [[entry.examples]]
 lang = "invoke"
 code = '[{"id": "render.add_mesh_sphere", "args": {}}, {"id": "render.add_checker_texture", "args": {}}]'
+
+[[entry]]
+id = "render.add_checker_texture"
+kind = "capability"
+summary = "Spawns a texture entity holding a procedural checkerboard; returns the entity."
+
+[[entry]]
+id = "render.add_mesh_sphere"
+kind = "capability"
+summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity."
+
+[[entry]]
+id = "render.describe_frame"
+kind = "capability"
+summary = "The last frame's render graph: passes, resource uses, barriers and lifetimes."
+
+[[entry]]
+id = "render.screenshot"
+kind = "capability"
+summary = "Writes the last frame as a PNG file and returns its path (native only)."
+
+[[entry]]
+id = "render.set_backface_culling"
+kind = "capability"
+summary = "Turns culling of back-facing clusters and triangles on or off (default on)."
+
+[[entry]]
+id = "render.set_debug_view"
+kind = "capability"
+summary = "Shows the lit image, albedo, normals, cluster ids or LOD level."
+
+[[entry]]
+id = "render.set_lod_threshold"
+kind = "capability"
+summary = "Sets the screen-space error, in pixels, below which a coarser cluster is drawn."
+
+[[entry]]
+id = "render.set_material"
+kind = "capability"
+summary = "Changes fields of a material entity, or spawns one; returns the entity."
+
+[[entry]]
+id = "render.set_occlusion"
+kind = "capability"
+summary = "Turns two-pass HZB occlusion culling on or off (default on)."
+
+[[entry]]
+id = "render.stats"
+kind = "capability"
+summary = "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles."
+
+[[entry]]
+id = "luna-renderer::MeshInstance"
+kind = "component"
+summary = "Draws mesh entity `mesh` with material entity `material` (none: the default material) at the entity's `luna-scene` pose (`RenderTransform`, else…"
+fields = [
+  { name = "mesh", type = "entity" },
+  { name = "material", type = "entity" },
+]
+
+[[entry]]
+id = "luna-renderer::DirectionalLight"
+kind = "component"
+summary = "Light arriving from infinitely far along `direction` (the way it travels)."
+fields = [
+  { name = "direction", type = "f32[3]" },
+  { name = "color", type = "f32[3]" },
+  { name = "illuminance", type = "f32" },
+]
+
+[[entry]]
+id = "luna-renderer::PointLight"
+kind = "component"
+summary = "Light emitted from the entity's `GlobalTransform` position, fading out at `range`."
+fields = [
+  { name = "color", type = "f32[3]" },
+  { name = "intensity", type = "f32" },
+  { name = "range", type = "f32" },
+]
+
+[[entry]]
+id = "luna-renderer::Mesh"
+kind = "component"
+summary = "A mesh asset; its geometry is the entity's `luna-renderer::mesh` blob (LVGM). Despawning it frees the mesh on the GPU."
+
+[[entry]]
+id = "luna-renderer::Material"
+kind = "component"
+summary = "Surface parameters and textures (Texture entities) for clusters drawn with this material entity."
+fields = [
+  { name = "base_color", type = "f32[4]" },
+  { name = "metallic", type = "f32" },
+  { name = "roughness", type = "f32" },
+  { name = "emissive", type = "f32[3]" },
+  { name = "base_color_tex", type = "entity" },
+  { name = "normal_tex", type = "entity" },
+  { name = "metal_rough_tex", type = "entity" },
+]
+
+[[entry]]
+id = "luna-renderer::Texture"
+kind = "component"
+summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
+fields = [
+  { name = "width", type = "u32" },
+  { name = "height", type = "u32" },
+]
+
+[[entry]]
+id = "luna-renderer::RenderSettings"
+kind = "component"
+summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
+fields = [
+  { name = "debug_view", type = "u32" },
+  { name = "lod_threshold_px", type = "f32" },
+  { name = "occlusion", type = "bool" },
+  { name = "backface_culling", type = "bool" },
+]
+
+[[entry]]
+id = "luna-renderer::GpuBuffer"
+kind = "component"
+summary = "A buffer the renderer keeps across frames."
+fields = [
+  { name = "size", type = "u32" },
+  { name = "usage", type = "u32" },
+]
+
+[[entry]]
+id = "luna-renderer::GpuTexture"
+kind = "component"
+summary = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`: `GpuTexture::SAMPLED`, `GpuTexture::STORAGE` and…"
+fields = [
+  { name = "width", type = "u32" },
+  { name = "height", type = "u32" },
+  { name = "format", type = "u32" },
+  { name = "usage", type = "u32" },
+]
+
+[[entry]]
+id = "luna-renderer::GpuReadback"
+kind = "component"
+summary = "Copies `size` bytes (a multiple of 4) from byte `offset` of `GpuBuffer` entity `source` back every frame, after the frame's passes ran."
+fields = [
+  { name = "source", type = "entity" },
+  { name = "offset", type = "u32" },
+  { name = "size", type = "u32" },
+]
+
+[[entry]]
+id = "luna-renderer::RenderPass"
+kind = "component"
+summary = "GPU work recorded every frame at slot `slot` (the symbol of a `Slot` name), in `order` among the slot's passes (then by entity)."
+fields = [
+  { name = "shader", type = "entity" },
+  { name = "args", type = "entity" },
+  { name = "target", type = "entity" },
+  { name = "slot", type = "u32" },
+  { name = "kind", type = "u32" },
+  { name = "order", type = "i32" },
+  { name = "groups", type = "u32[3]" },
+  { name = "args_offset", type = "u32" },
+]
+
+[[entry]]
+id = "luna.renderer"
+kind = "singleton"
+summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`."

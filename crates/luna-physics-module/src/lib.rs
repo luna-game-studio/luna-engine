@@ -1981,7 +1981,10 @@ impl Module for PhysicsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![("crates/luna-physics-module/docs/physics.toml", include_str!("../docs/physics.toml"))]
+        vec![(
+            "crates/luna-physics-module/docs/physics.toml",
+            include_str!("../docs/physics.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

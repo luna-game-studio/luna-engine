@@ -338,7 +338,9 @@ fn search(app: &mut App, query: &str, kind: Option<&str>) -> Vec<String> {
     }
     let found = app.invoke("docs.search", args).unwrap();
     let hits = found["hits"].as_array().unwrap();
-    hits.iter().map(|h| h["id"].as_str().unwrap().to_string()).collect()
+    hits.iter()
+        .map(|h| h["id"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -354,5 +356,8 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
     let deferred = search(&mut app, "延迟渲染", None);
     assert_eq!(deferred[0], "op.render.deferred", "{deferred:?}");
     let drop = search(&mut app, "drop a rigid body", Some("capability"));
-    assert!(drop[..3].contains(&"physics.create_body".into()), "{drop:?}");
+    assert!(
+        drop[..3].contains(&"physics.create_body".into()),
+        "{drop:?}"
+    );
 }

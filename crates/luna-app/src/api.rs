@@ -262,7 +262,10 @@ impl ApiBroker {
         let tables = tables.filter(|p| p.module == module);
         let ids = tables.flat_map(|p| {
             let table = &p.desc.name;
-            p.desc.entries.iter().map(move |e| format!("{table}.{}", e.name))
+            p.desc
+                .entries
+                .iter()
+                .map(move |e| format!("{table}.{}", e.name))
         });
         ids.collect()
     }

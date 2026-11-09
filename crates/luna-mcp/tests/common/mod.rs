@@ -19,7 +19,11 @@ impl luna_app::Module for RendererStub {
     }
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
         let caps = catalog_json();
-        let view = caps.as_array().unwrap().iter().find(|c| c["id"] == "render.set_debug_view");
+        let view = caps
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "render.set_debug_view");
         let mut desc = CapabilityDesc::from_json(view.unwrap()).unwrap();
         desc.aliases = vec!["render.debug_view".into()];
         ctx.capability(desc, |_, _| Ok(json!({})))
@@ -158,7 +162,9 @@ impl FakeEngine {
                         d if d.starts_with("docs.") => {
                             let args = req["params"]["args"].clone();
                             match docs.lock().unwrap().invoke(d, args) {
-                                Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": {"value": v}}),
+                                Ok(v) => {
+                                    json!({"jsonrpc": "2.0", "id": id, "result": {"value": v}})
+                                }
                                 Err(e) => json!({"jsonrpc": "2.0", "id": id,
                                     "error": {"code": -32000, "message": e.to_string()}}),
                             }

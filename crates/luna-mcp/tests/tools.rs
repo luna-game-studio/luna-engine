@@ -85,7 +85,12 @@ async fn search_is_answered_by_the_engine_s_doc_store() {
 #[tokio::test]
 async fn doc_hits_carry_the_doc_prefix() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_search", json!({"query": "hierarchy", "kind": "doc"})).await;
+    let r = call(
+        &b,
+        "luna_search",
+        json!({"query": "hierarchy", "kind": "doc"}),
+    )
+    .await;
     let s = r.structured_content.unwrap();
     let hits = s["hits"].as_array().unwrap();
     assert_eq!(hits[0]["id"], "doc:luna-ecs::Hierarchy");
@@ -95,7 +100,12 @@ async fn doc_hits_carry_the_doc_prefix() {
 #[tokio::test]
 async fn search_by_module_name_finds_that_modules_entries() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_search", json!({"query": "view", "module": "luna.renderer"})).await;
+    let r = call(
+        &b,
+        "luna_search",
+        json!({"query": "view", "module": "luna.renderer"}),
+    )
+    .await;
     let s = r.structured_content.unwrap();
     assert_eq!(s["hits"][0]["id"], "render.set_debug_view");
     assert_eq!(s["total"], 1);
@@ -214,10 +224,18 @@ async fn invoke_timeout_is_an_error_result() {
 #[tokio::test]
 async fn read_doc_returns_an_entry_as_markdown() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_read_doc", json!({"id": "doc:luna-ecs::Hierarchy"})).await;
+    let r = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:luna-ecs::Hierarchy"}),
+    )
+    .await;
     assert!(!is_error(&r), "{}", text(&r));
     let t = text(&r);
-    assert!(t.starts_with("# luna-ecs::Hierarchy (component, module luna.core)"), "{t}");
+    assert!(
+        t.starts_with("# luna-ecs::Hierarchy (component, module luna.core)"),
+        "{t}"
+    );
     assert!(t.contains("## Fields"), "{t}");
 }
 
@@ -227,7 +245,10 @@ async fn read_doc_of_an_operation_lists_the_entries_it_uses() {
     let r = call(&b, "luna_read_doc", json!({"id": "op.module.hot_reload"})).await;
     let t = text(&r);
     assert!(t.contains("## Steps\n\n1. "), "{t}");
-    assert!(t.contains("## Uses\n\n- `module.reload` (capability)"), "{t}");
+    assert!(
+        t.contains("## Uses\n\n- `module.reload` (capability)"),
+        "{t}"
+    );
 }
 
 #[tokio::test]
@@ -242,7 +263,12 @@ async fn read_doc_pages_long_text_with_a_continue_hint() {
     assert!(hint.contains("offset=100"), "{hint}");
     assert_eq!(page1.chars().count(), 100);
 
-    let second = call(&b, "luna_read_doc", json!({"id": id, "offset": 100, "max_chars": 100})).await;
+    let second = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": id, "offset": 100, "max_chars": 100}),
+    )
+    .await;
     let second = text(&second);
     let page2 = second
         .split_once("\n\n[truncated")
@@ -254,7 +280,12 @@ async fn read_doc_pages_long_text_with_a_continue_hint() {
 #[tokio::test]
 async fn read_doc_of_an_unknown_id_suggests_entries() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_read_doc", json!({"id": "doc:luna-ecs::Hierarchi"})).await;
+    let r = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:luna-ecs::Hierarchi"}),
+    )
+    .await;
     assert!(is_error(&r));
     assert!(text(&r).contains("luna-ecs::Hierarchy"), "{}", text(&r));
 }

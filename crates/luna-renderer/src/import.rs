@@ -33,7 +33,10 @@ impl Module for RenderImportModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![("crates/luna-renderer/docs/import.toml", include_str!("../docs/import.toml"))]
+        vec![(
+            "crates/luna-renderer/docs/import.toml",
+            include_str!("../docs/import.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

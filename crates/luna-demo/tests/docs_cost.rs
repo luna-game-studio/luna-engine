@@ -28,7 +28,7 @@ impl Module for AllDocs {
             Box::new(RenderImportModule),
             Box::new(PhysicsModule),
             Box::new(PhysicsHairModule),
-            Box::new(luna::luna_ui::UiModule::new(0)),
+            Box::new(luna::luna_ui::UiModule::default()),
             Box::new(luna::luna_logic::LogicModule),
             Box::new(AgentLink { port: 1 }),
             Box::new(luna_demo::SceneModule),
@@ -49,11 +49,15 @@ fn loading_every_module_s_docs_stays_within_budget() {
         let start = Instant::now();
         let mut app = App::new();
         app.add_module(AllDocs).unwrap();
-        let found = app.invoke("docs.search", json!({ "query": "entity" })).unwrap();
+        let found = app
+            .invoke("docs.search", json!({ "query": "entity" }))
+            .unwrap();
         best = best.min(start.elapsed().as_secs_f64() * 1e3);
         entries = found["total"].as_u64().unwrap();
     }
-    println!("docs: App with every module's docs and its first search in {best:.2} ms ({entries} hits for `entity`)");
+    println!(
+        "docs: App with every module's docs and its first search in {best:.2} ms ({entries} hits for `entity`)"
+    );
     if !cfg!(debug_assertions) {
         assert!(best <= 5.0, "loading docs took {best:.2} ms, over 5 ms");
     }

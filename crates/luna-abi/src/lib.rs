@@ -836,6 +836,12 @@ macro_rules! luna_module {
 
 /// The doc files of the host functions and the C API, by path under the docs root.
 pub const DOCS: &[(&str, &str)] = &[
-    ("crates/luna-abi/docs/host.toml", include_str!("../docs/host.toml")),
-    ("crates/luna-abi/docs/capi.toml", include_str!("../docs/capi.toml")),
+    (
+        "crates/luna-abi/docs/host.toml",
+        include_str!("../docs/host.toml"),
+    ),
+    (
+        "crates/luna-abi/docs/capi.toml",
+        include_str!("../docs/capi.toml"),
+    ),
 ];

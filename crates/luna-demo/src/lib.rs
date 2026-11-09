@@ -74,7 +74,10 @@ impl Module for SceneModule {
     }
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
-        vec![("crates/luna-demo/docs/demo.toml", include_str!("../docs/demo.toml"))]
+        vec![(
+            "crates/luna-demo/docs/demo.toml",
+            include_str!("../docs/demo.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

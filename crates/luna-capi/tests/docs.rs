@@ -26,7 +26,7 @@ fn docs_get(app: &App, id: &str) -> Result<Value, LunaStatus> {
     }
     let bytes = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };
     let v = serde_json::from_slice(bytes).unwrap();
-    unsafe { luna_buf_free(out) };
+    unsafe { luna_buf_free(&mut out) };
     Ok(v)
 }
 
@@ -36,5 +36,8 @@ fn c_reads_a_doc_entry_of_a_c_function() {
     let got = docs_get(&app, "luna_docs_get").unwrap();
     assert_eq!(got["entry"]["kind"], "c_function");
     assert_eq!(got["module"], "luna.core");
-    assert_eq!(docs_get(&app, "luna_no_such_thing"), Err(LUNA_ERR_NOT_FOUND));
+    assert_eq!(
+        docs_get(&app, "luna_no_such_thing"),
+        Err(LUNA_ERR_NOT_FOUND)
+    );
 }

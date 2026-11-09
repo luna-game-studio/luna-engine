@@ -69,6 +69,7 @@ pub struct DocField {
     /// The unit of a number: `m`, `s`, `rad`, `px`, ...
     #[serde(skip_serializing_if = "String::is_empty")]
     pub unit: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub summary: String,
 }
 
@@ -173,7 +174,8 @@ impl DocStore {
     pub(crate) fn errors(&mut self, module: &str) -> Vec<String> {
         let _ = self.modules().count();
         let m = self.modules.iter().find(|m| m.module == module);
-        m.and_then(|m| m.parsed.as_ref()).map_or(Vec::new(), |p| p.1.clone())
+        m.and_then(|m| m.parsed.as_ref())
+            .map_or(Vec::new(), |p| p.1.clone())
     }
 
     fn index(&mut self, caps: &CapabilityRegistry) -> &Index {
@@ -193,7 +195,10 @@ impl DocStore {
             let e = entries.iter().find(|e| e.id == id)?;
             Some((m.to_string(), e.clone()))
         });
-        found.or_else(|| caps.get(id).map(|d| (d.module.clone(), capability_entry(d))))
+        found.or_else(|| {
+            caps.get(id)
+                .map(|d| (d.module.clone(), capability_entry(d)))
+        })
     }
 }
 
@@ -213,9 +218,15 @@ fn parse_files(files: &[Text], root: Option<&Path>) -> (Vec<DocEntry>, Vec<Strin
         let (name, text): (Cow<str>, Option<Cow<str>>) = match f {
             Text::Embedded(path, text) => {
                 let on_disk = root.and_then(|r| read(&r.join(path)));
-                (Cow::Borrowed(*path), Some(on_disk.map_or(Cow::Borrowed(*text), Cow::Owned)))
+                (
+                    Cow::Borrowed(*path),
+                    Some(on_disk.map_or(Cow::Borrowed(*text), Cow::Owned)),
+                )
             }
-            Text::File(path) => (path.display().to_string().into(), read(path).map(Cow::Owned)),
+            Text::File(path) => (
+                path.display().to_string().into(),
+                read(path).map(Cow::Owned),
+            ),
         };
         let parsed = text.ok_or_else(|| "cannot be read".to_string());
         match parsed.and_then(|t| parse_doc_file(&t)) {
@@ -283,14 +294,23 @@ pub(crate) fn search(
         Some(Value::String(k)) => vec![k],
         Some(k) => serde_json::from_value(k).map_err(|e| CapError::InvalidArgs(e.to_string()))?,
     };
-    if let Some(k) = kinds.iter().find(|k| !luna_abi::docs::KINDS.contains(&k.as_str())) {
+    if let Some(k) = kinds
+        .iter()
+        .find(|k| !luna_abi::docs::KINDS.contains(&k.as_str()))
+    {
         let all = luna_abi::docs::KINDS.join(", ");
-        return Err(CapError::InvalidArgs(format!("unknown kind `{k}`; kinds: {all}")));
+        return Err(CapError::InvalidArgs(format!(
+            "unknown kind `{k}`; kinds: {all}"
+        )));
     }
     let hits = store.index(caps).search(&a.query, |e| {
         (kinds.is_empty() || kinds.contains(&e.kind))
-            && a.module.as_ref().is_none_or(|m| e.module == *m || e.area() == m)
-            && a.since.as_ref().is_none_or(|s| !e.since.is_empty() && !older(&e.since, s))
+            && a.module
+                .as_ref()
+                .is_none_or(|m| e.module == *m || e.area() == m)
+            && a.since
+                .as_ref()
+                .is_none_or(|s| !e.since.is_empty() && !older(&e.since, s))
     });
     let total = hits.len();
     let limit = a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -506,7 +526,10 @@ impl Index {
             .map(|e| (crate::capability::edit_distance(id, &e.id), e.id.as_str()))
             .collect();
         ids.sort();
-        ids.into_iter().take(n).map(|(_, id)| id.to_string()).collect()
+        ids.into_iter()
+            .take(n)
+            .map(|(_, id)| id.to_string())
+            .collect()
     }
 }
 

@@ -199,7 +199,16 @@ fn the_tokenizer_splits_identifiers_and_makes_cjk_bigrams() {
     );
     assert_eq!(
         tokenize("setDebugView HTTPServer luna-ecs::Hierarchy"),
-        ["set", "debug", "view", "http", "server", "luna", "ecs", "hierarchy"]
+        [
+            "set",
+            "debug",
+            "view",
+            "http",
+            "server",
+            "luna",
+            "ecs",
+            "hierarchy"
+        ]
     );
     assert_eq!(
         tokenize("R5.2 延迟渲染，G-Buffer"),

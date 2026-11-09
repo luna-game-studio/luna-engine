@@ -51,7 +51,10 @@ fn the_doc_schema_lists_what_the_parser_reads() {
     };
     let entry = &schema["$defs"]["entry"]["properties"];
     assert_eq!(keys(entry), keys(&json!(full)));
-    assert_eq!(keys(&schema["$defs"]["field"]["properties"]), keys(&json!(field)));
+    assert_eq!(
+        keys(&schema["$defs"]["field"]["properties"]),
+        keys(&json!(field))
+    );
     assert_eq!(entry["kind"]["enum"], json!(luna_abi::docs::KINDS));
     let errors: Vec<&str> = luna_abi::status::ALL[1..].iter().map(|s| s.1).collect();
     assert_eq!(
@@ -81,6 +84,12 @@ fn every_host_and_c_function_has_a_doc_entry_and_every_entry_a_function() {
     }
     let missing: Vec<_> = wanted.difference(&documented).collect();
     let unknown: Vec<_> = documented.difference(&wanted).collect();
-    assert!(missing.is_empty(), "functions without a doc entry: {missing:?}");
-    assert!(unknown.is_empty(), "doc entries naming no function: {unknown:?}");
+    assert!(
+        missing.is_empty(),
+        "functions without a doc entry: {missing:?}"
+    );
+    assert!(
+        unknown.is_empty(),
+        "doc entries naming no function: {unknown:?}"
+    );
 }

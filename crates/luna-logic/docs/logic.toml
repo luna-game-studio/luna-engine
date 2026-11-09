@@ -1,1 +1,139 @@
-# Structured docs of the module in crates/luna-logic/src/lib.rs.
+# luna.logic: timers, state machines, app states, tags and randomness as POD data.
+
+[[entry]]
+id = "op.logic.timer"
+kind = "operation"
+summary = "Run something on a timer: spawn a `Timer` and read its `TimerFired` events."
+keywords = ["timer", "delay", "cooldown", "repeat", "every n seconds", "计时器"]
+goal = "A gameplay system reacts every period, on the same fixed steps in every run."
+steps = [
+  "Spawn an entity with `luna-logic::Timer` through `ecs.spawn`: `remaining`, `period` and `flags` (1 repeat, 2 paused, 4 count in steps instead of seconds).",
+  "Let fixed steps run; `luna.logic.timers` ticks every timer before `fixed.gameplay`.",
+  "Read the `luna-logic::TimerFired` channel with `ecs.events`: one record per firing with the entity and how often it fired.",
+]
+refs = ["luna-logic::Timer", "luna-logic::TimerFired", "ecs.spawn", "ecs.events"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "ecs.spawn", "args": {"components": {"luna-logic::Timer": {"remaining": 2, "period": 2, "flags": 5}}}}, {"id": "ecs.events", "args": {"channel": "luna-logic::TimerFired"}}]'
+
+[[entry]]
+id = "op.logic.state_machine"
+kind = "operation"
+summary = "Drive an entity through states with a data-defined state machine and read its changes."
+keywords = ["state machine", "fsm", "states", "transition", "状态机"]
+goal = "An entity's state changes by rules held in components, and every change is an event."
+steps = [
+  "Spawn a `luna-logic::StateMachineDef` entity and its `luna-logic::Transition` children (from, to, condition).",
+  "Give the entity a `luna-logic::StateMachine` naming the definition and its start state.",
+  "Read `luna-logic::StateChanged` with `ecs.events`; entities with `luna-logic::StateScoped` are despawned when the app leaves their state.",
+]
+refs = ["luna-logic::StateMachineDef", "luna-logic::Transition", "luna-logic::StateMachine", "luna-logic::StateChanged"]
+
+[[entry]]
+id = "luna-logic::Timer"
+kind = "component"
+summary = "A countdown ticked once per fixed step by `luna.logic.timers` with `FixedTime.dt` (or by one with `TIMER_STEPS`)."
+fields = [
+  { name = "remaining", type = "f32" },
+  { name = "period", type = "f32" },
+  { name = "flags", type = "u32" },
+  { name = "fired", type = "u32" },
+]
+
+[[entry]]
+id = "luna-logic::StateMachine"
+kind = "component"
+summary = "A state machine instance."
+fields = [
+  { name = "def", type = "entity" },
+  { name = "entered_step", type = "u64" },
+  { name = "state", type = "u32" },
+  { name = "previous", type = "u32" },
+  { name = "next", type = "u32" },
+]
+
+[[entry]]
+id = "luna-logic::StateMachineDef"
+kind = "component"
+summary = "A state machine definition: the initial state symbol."
+fields = [
+  { name = "initial", type = "u32" },
+]
+
+[[entry]]
+id = "luna-logic::Transition"
+kind = "component"
+summary = "One transition of a definition, on a child of the definition entity: from `from` (or any state for `NONE`) to `to` when the condition `on` holds (`ON_TIMER`,…"
+fields = [
+  { name = "from", type = "u32" },
+  { name = "to", type = "u32" },
+  { name = "on", type = "u32" },
+  { name = "channel", type = "u32" },
+  { name = "priority", type = "i32" },
+]
+
+[[entry]]
+id = "luna-logic::StateScoped"
+kind = "component"
+summary = "Despawned (with its subtree) when the app state `state` is left."
+fields = [
+  { name = "state", type = "u32" },
+]
+
+[[entry]]
+id = "luna-logic::Tags"
+kind = "component"
+summary = "An entity's tags: symbols with dotted names (`status.burning`), the first `count` of `ids`, sorted."
+fields = [
+  { name = "count", type = "u32" },
+  { name = "ids", type = "u32[15]" },
+]
+
+[[entry]]
+id = "luna-logic::Rng"
+kind = "component"
+summary = "A xoshiro128** generator."
+fields = [
+  { name = "state", type = "u32[4]" },
+]
+
+[[entry]]
+id = "luna-ecs::FixedTime"
+kind = "component"
+summary = "The fixed-step clock on the `luna.core` singleton."
+fields = [
+  { name = "dt", type = "f64" },
+  { name = "step", type = "u64" },
+  { name = "accumulator", type = "f64" },
+  { name = "alpha", type = "f64" },
+  { name = "max_steps_per_frame", type = "u32" },
+  { name = "dropped", type = "u64" },
+  { name = "resimulating", type = "bool" },
+  { name = "paused", type = "bool" },
+]
+
+[[entry]]
+id = "luna-logic::TimerFired"
+kind = "channel"
+summary = "Sent to the `luna-logic::TimerFired` channel when `entity`'s timer fires: `count` periods ended in this step, `fired` is the timer's total after it."
+fields = [
+  { name = "entity", type = "entity" },
+  { name = "count", type = "u32" },
+  { name = "fired", type = "u32" },
+]
+
+[[entry]]
+id = "luna-logic::StateChanged"
+kind = "channel"
+summary = "Sent to the `luna-logic::StateChanged` channel when `entity`'s machine leaves `from` (`NONE` when it had no state) for `to`."
+fields = [
+  { name = "entity", type = "entity" },
+  { name = "from", type = "u32" },
+  { name = "to", type = "u32" },
+]
+
+[[entry]]
+id = "luna.logic"
+kind = "singleton"
+summary = "The `luna.logic` singleton: holds `luna-logic::StateMachine`, `luna-logic::Rng`."
