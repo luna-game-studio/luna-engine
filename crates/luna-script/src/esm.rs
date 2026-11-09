@@ -54,7 +54,10 @@ pub(crate) fn function_module(
         return Err(format!("{name}: {}", e.message));
     }
     let program = parsed.program;
-    let semantic = SemanticBuilder::new().build(&program).semantic;
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&program)
+        .semantic;
     let declarations = || {
         program
             .body

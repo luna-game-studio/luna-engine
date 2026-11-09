@@ -322,12 +322,10 @@ pub fn luna_script_raw(
             Kind::Num => Arg::Num(a[k]),
             Kind::Text => Arg::Text(String::from_utf8_lossy(bytes(k)).into_owned()),
             Kind::Bytes => Arg::Bytes(bytes(k)),
-            Kind::Ids => Arg::Ids(
-                bytes(k)
-                    .chunks_exact(4)
-                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                    .collect(),
-            ),
+            Kind::Ids => {
+                let (ids, _) = bytes(k).as_chunks::<4>();
+                Arg::Ids(ids.iter().map(|b| u32::from_le_bytes(*b)).collect())
+            }
         })
         .collect();
     let kept = match shared.raw(f.raw, &mut args) {

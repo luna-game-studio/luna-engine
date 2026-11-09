@@ -64,6 +64,31 @@ fn the_example_counter_counts_scales_and_sends() {
 }
 
 #[test]
+fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflows() {
+    let mut app = counter_app();
+    app.invoke("counter_js.spawn", json!({ "count": 1 }))
+        .unwrap();
+    app.invoke("counter_js.gain.set", json!({ "gain": 1u64 << 31 }))
+        .unwrap();
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(
+        state(&app, "example.counter_js"),
+        Some(ModuleState::Faulted)
+    );
+    let ts = include_str!("../examples/counter/counter.ts");
+    let line = ts
+        .lines()
+        .position(|l| l.contains("throw new RangeError"))
+        .unwrap()
+        + 1;
+    let error = listed(&mut app, "example.counter_js")["error"].to_string();
+    assert!(error.contains("overflows u32"), "{error}");
+    assert!(error.contains(&format!("counter.ts:{line}:")), "{error}");
+}
+
+#[test]
 fn reload_keeps_world_state_and_drops_module_variables() {
     let mut app = app();
     script(

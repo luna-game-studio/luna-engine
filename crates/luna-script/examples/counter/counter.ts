@@ -1,7 +1,8 @@
 // An example script module: counters that an update system increments, sending a
 // `example.counter_js::Stepped` event per counter, and a fixed-step system that keeps each
 // counter's `Scaled` value at the counter times the gain on the module's singleton, marking
-// only the rows whose value changed. Capabilities spawn counters and read and set the gain.
+// only the rows whose value changed (a value past u32 faults the module). Capabilities spawn
+// counters and read and set the gain.
 //
 // Module-level variables are a cache rebuilt by `load`; counters, gain and events live in
 // the World, so a reload keeps them.
@@ -41,6 +42,7 @@ export function load(): void {
       const c = chunk.read(Counter), s = chunk.write(Scaled);
       for (let i = 0; i < chunk.len; i++) {
         const v = c.value(i) * gain;
+        if (v > 0xffffffff) throw new RangeError(`counter ${chunk.entity(i)} times ${gain} overflows u32`);
         if (s.value(i) !== v) s.setValue(i, v);
       }
     },
