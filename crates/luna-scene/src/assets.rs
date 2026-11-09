@@ -86,10 +86,18 @@ impl Default for AssetsModule {
 impl Module for AssetsModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
             .contract_components(&[Asset::NAME])
             .contract_blobs(&[SOURCE_BLOB])
             .provides_api(importer_api::NAME, 0)
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-scene/docs/assets.toml",
+            include_str!("../docs/assets.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

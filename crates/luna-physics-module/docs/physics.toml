@@ -1,0 +1,759 @@
+# luna.physics: rigid bodies, queries, joints, characters, vehicles, soft bodies and ragdolls.
+
+[[entry]]
+id = "op.physics.drop_body"
+kind = "operation"
+summary = "Drop a rigid body into the scene, step the simulation and read where it went."
+keywords = ["rigid body", "drop", "fall", "gravity", "simulate", "刚体", "物理"]
+goal = "A dynamic body falls under gravity and its pose can be read back."
+steps = [
+  "Create a static ground with `physics.create_body` (`motion_type: \"static\"`, a box shape).",
+  "Create a dynamic body above it with `physics.create_body`; the result is its entity.",
+  "Advance the fixed step with `physics.step` (or let frames run), then read the pose and velocity with `physics.get_body`.",
+  "Check the world's counters with `physics.stats`.",
+]
+refs = ["physics.create_body", "physics.step", "physics.get_body", "physics.stats"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '''[{"id": "physics.create_body", "args": {"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}},
+ {"id": "physics.create_body", "args": {"shape": {"kind": "sphere", "radius": 0.5}, "position": [0.0, 4.0, 0.0]}},
+ {"id": "physics.step", "args": {"steps": 30}},
+ {"id": "physics.stats", "args": {}}]'''
+
+[[entry]]
+id = "op.physics.query"
+kind = "operation"
+summary = "Ask the physics world what is where: ray casts, shape casts and overlaps."
+keywords = ["raycast", "line of sight", "hit test", "overlap", "sweep", "射线"]
+goal = "Find the bodies a ray, a moving shape or a volume touches."
+steps = [
+  "Cast a ray with `physics.raycast` (origin, direction, max distance); the hit names the body and the point.",
+  "Sweep a shape with `physics.shape_cast` to find the first body it would touch.",
+  "List the bodies inside a volume with `physics.overlap`.",
+  "Restrict queries with collision layers (`physics.layer.set`).",
+]
+refs = ["physics.raycast", "physics.shape_cast", "physics.overlap", "physics.layer.set"]
+
+[[entry]]
+id = "op.physics.save_restore"
+kind = "operation"
+summary = "Save the physics state and restore it later to replay the same simulation."
+keywords = ["save", "restore", "rollback", "replay", "determinism"]
+goal = "The simulation continues exactly from a saved state."
+steps = [
+  "Call `physics.save_state` with a name to keep the current state.",
+  "Run the simulation, then call `physics.restore_state` with the same name to go back.",
+  "Pause and step precisely with `physics.pause` and `physics.step`.",
+]
+refs = ["physics.save_state", "physics.restore_state", "physics.pause", "physics.step"]
+
+[[entry]]
+id = "op.physics.objects"
+kind = "operation"
+summary = "Build jointed and controlled objects: constraints, characters, vehicles, soft bodies and ragdolls."
+keywords = ["joint", "constraint", "character controller", "car", "vehicle", "cloth", "soft body", "ragdoll"]
+goal = "Pick the capability that creates the physics object you need, and the one that drives it."
+steps = [
+  "Joints between two bodies (or a body and the world): `physics.constraint.create`, then `physics.constraint.set_motor` or `physics.constraint.set_enabled`.",
+  "A walking character: `physics.character.create`, moved each frame with `physics.character.move`.",
+  "A wheeled vehicle: `physics.vehicle.create`, driven with `physics.vehicle.drive`.",
+  "Cloth and soft bodies: `physics.soft.create`, pinned with `physics.soft.pin`.",
+  "Ragdolls: `physics.ragdoll.create`, posed with `physics.ragdoll.set_pose` and let go with `physics.ragdoll.activate`.",
+]
+refs = ["physics.constraint.create", "physics.character.create", "physics.vehicle.create", "physics.soft.create", "physics.ragdoll.create"]
+
+[[entry]]
+id = "physics.apply_impulse"
+kind = "capability"
+summary = "Push a dynamic body with an impulse, waking it; returns its new velocity."
+
+[[entry]]
+id = "physics.character.create"
+kind = "capability"
+summary = "Spawn a walking character (Jolt CharacterVirtual or rigid Character) and return its entity."
+
+[[entry]]
+id = "physics.character.get"
+kind = "capability"
+summary = "A character's position, velocity, ground state (on_ground, on_steep_ground, not_supported, in_air), ground and contacts."
+
+[[entry]]
+id = "physics.character.move"
+kind = "capability"
+summary = "Set a character's desired velocity and optionally make it jump."
+
+[[entry]]
+id = "physics.character.remove"
+kind = "capability"
+summary = "Remove a character and despawn its entity."
+
+[[entry]]
+id = "physics.constraint.create"
+kind = "capability"
+summary = "Join two bodies (or a body and the world) with a joint of any Jolt type and return its entity."
+
+[[entry]]
+id = "physics.constraint.get"
+kind = "capability"
+summary = "A joint's type, bodies, enabled flag, status, total lambdas, motor and current angle or position."
+
+[[entry]]
+id = "physics.constraint.list"
+kind = "capability"
+summary = "Every joint with its type, bodies, enabled flag and status."
+
+[[entry]]
+id = "physics.constraint.remove"
+kind = "capability"
+summary = "Remove a joint and despawn its entity; the bodies stay."
+
+[[entry]]
+id = "physics.constraint.set_enabled"
+kind = "capability"
+summary = "Turn a joint on or off without removing it; wakes its bodies."
+
+[[entry]]
+id = "physics.constraint.set_motor"
+kind = "capability"
+summary = "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint."
+
+[[entry]]
+id = "physics.create_body"
+kind = "capability"
+summary = "Spawn an entity with a rigid body (box, sphere, capsule, cylinder) and return its id."
+
+[[entry]]
+id = "physics.debug_draw"
+kind = "capability"
+summary = "Draw bodies, constraints, contacts and the broadphase over the scene."
+
+[[entry]]
+id = "physics.get_body"
+kind = "capability"
+summary = "The live state of an entity's body: pose, velocities, mass, material, layer, sleep state."
+
+[[entry]]
+id = "physics.group_filter.create"
+kind = "capability"
+summary = "Register a collision group filter table and return its handle for physics.create_body `group_filter`."
+
+[[entry]]
+id = "physics.layer.get"
+kind = "capability"
+summary = "The object layers (broadphase layer, static only) and the pairs of layers that collide."
+
+[[entry]]
+id = "physics.layer.set"
+kind = "capability"
+summary = "Change the object layers and which layer pairs collide; the world is rebuilt with every body kept."
+
+[[entry]]
+id = "physics.overlap"
+kind = "capability"
+summary = "Entities whose bodies contain a point or touch a shape placed in the world."
+
+[[entry]]
+id = "physics.pause"
+kind = "capability"
+summary = "Pause or resume the simulation; physics.step still advances it while paused."
+
+[[entry]]
+id = "physics.ragdoll.activate"
+kind = "capability"
+summary = "Wake every body of a ragdoll."
+
+[[entry]]
+id = "physics.ragdoll.create"
+kind = "capability"
+summary = "Spawn a ragdoll (Jolt's human or your parts and joints) and return its entity and part entities."
+
+[[entry]]
+id = "physics.ragdoll.get"
+kind = "capability"
+summary = "A ragdoll's root pose, bounds, awake state, drive mode and every part's entity, joint name and position."
+
+[[entry]]
+id = "physics.ragdoll.remove"
+kind = "capability"
+summary = "Remove a ragdoll, its bodies and joints, and despawn its entities."
+
+[[entry]]
+id = "physics.ragdoll.set_pose"
+kind = "capability"
+summary = "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving."
+
+[[entry]]
+id = "physics.raycast"
+kind = "capability"
+summary = "First body hit by a ray: entity, distance, hit point and surface normal."
+
+[[entry]]
+id = "physics.remove_body"
+kind = "capability"
+summary = "Remove an entity's rigid body and despawn the entity."
+
+[[entry]]
+id = "physics.restore_state"
+kind = "capability"
+summary = "Roll the simulation back to a state saved by physics.save_state."
+
+[[entry]]
+id = "physics.save_state"
+kind = "capability"
+summary = "Save the simulation state under a name, for physics.restore_state."
+
+[[entry]]
+id = "physics.set_gravity"
+kind = "capability"
+summary = "Set the world's gravity vector."
+
+[[entry]]
+id = "physics.set_settings"
+kind = "capability"
+summary = "Read or change the fixed timestep, sub-steps, solver iterations and sleep settings."
+
+[[entry]]
+id = "physics.set_velocity"
+kind = "capability"
+summary = "Set the linear and/or angular velocity of a kinematic or dynamic body."
+
+[[entry]]
+id = "physics.shape_cast"
+kind = "capability"
+summary = "Sweep a shape along a direction and report the first body it touches."
+
+[[entry]]
+id = "physics.soft.create"
+kind = "capability"
+summary = "Spawn a cloth, rope, pressurized sphere, soft cube or custom triangle mesh soft body."
+
+[[entry]]
+id = "physics.soft.get"
+kind = "capability"
+summary = "A soft body's vertex, face, edge and pin counts, center, lowest point, volume, bounds and sleep state."
+
+[[entry]]
+id = "physics.soft.pin"
+kind = "capability"
+summary = "Pin vertices of a soft body in place, or unpin them so they move again."
+
+[[entry]]
+id = "physics.soft.remove"
+kind = "capability"
+summary = "Remove a soft body and despawn its entity."
+
+[[entry]]
+id = "physics.stats"
+kind = "capability"
+summary = "Body, awake body, island and contact counts, and the last step's time."
+
+[[entry]]
+id = "physics.step"
+kind = "capability"
+summary = "Run whole fixed steps now, paused or not, and write the results to the entities."
+
+[[entry]]
+id = "physics.vehicle.create"
+kind = "capability"
+summary = "Spawn a wheeled car, motorcycle or tank from Jolt's presets and return its chassis entity."
+
+[[entry]]
+id = "physics.vehicle.drive"
+kind = "capability"
+summary = "Set a vehicle's throttle, steering, brake and hand brake."
+
+[[entry]]
+id = "physics.vehicle.get"
+kind = "capability"
+summary = "A vehicle's pose, engine RPM, gear, forward speed and per wheel contact."
+
+[[entry]]
+id = "physics.vehicle.remove"
+kind = "capability"
+summary = "Remove a vehicle with its chassis body and despawn the entity."
+
+[[entry]]
+id = "luna-physics-module::RigidBody"
+kind = "component"
+summary = "A body simulated by `luna.physics`."
+details = "A body simulated by `luna.physics`. It starts at the entity's `Transform` (scale is ignored) with the entity's `Velocity`, if any. `shape` is an entity holding the `SHAPE_BLOB` blob (a body naming none gets no body); editing that blob reshapes every body naming it at the next sync-in. `motion_type` is 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast (continuous collision), `layer` an object layer of `PhysicsLayerTable` (`LAYER_NON_MOVING` or `LAYER_MOVING` by default). A `mass` of 0 takes the mass from the shape (density 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2 translation along X, Y, Z, bits 3-5 rotation around X, Y, Z (63 = all, 0x23 = a body in the XY plane). `group_filter` is the `PhysicsGroupFilters` handle of the filter that decides which `group_id`/`sub_group_id` pairs collide (`NO_GROUP_FILTER` and `u32::MAX` for none). `num_velocity_steps_override`/`num_position_steps_override` set the solver iterations of an island this body has a contact in (0 uses the settings; an island runs the most any of its contact bodies and constraints ask for). `events` holds `RigidBody::CONTACTS` for a body whose contacts are sent as `ContactEvent`s; a sensor sends `TriggerEvent`s unless it holds `RigidBody::NO_TRIGGERS`. A pair reports when either body does. Changes after the body exists are applied to it at the next sync-in (a change the body cannot take is logged and ignored); removing `PhysicsBody` rebuilds the body from scratch."
+fields = [
+  { name = "shape", type = "entity" },
+  { name = "motion_type", type = "u32" },
+  { name = "motion_quality", type = "u32" },
+  { name = "layer", type = "u32" },
+  { name = "mass", type = "f32" },
+  { name = "friction", type = "f32" },
+  { name = "restitution", type = "f32" },
+  { name = "linear_damping", type = "f32" },
+  { name = "angular_damping", type = "f32" },
+  { name = "gravity_factor", type = "f32" },
+  { name = "sensor", type = "bool" },
+  { name = "allow_sleeping", type = "bool" },
+  { name = "allowed_dofs", type = "u32" },
+  { name = "group_filter", type = "u32" },
+  { name = "group_id", type = "u32" },
+  { name = "sub_group_id", type = "u32" },
+  { name = "num_velocity_steps_override", type = "u32" },
+  { name = "num_position_steps_override", type = "u32" },
+  { name = "events", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::PhysicsBody"
+kind = "component"
+summary = "The body of a `RigidBody` entity, written by the module (`BodyId` bits)."
+details = "The body of a `RigidBody` entity, written by the module (`BodyId` bits). 0 means the body could not be created (unknown shape, bad layer or motion type, or a full world)."
+fields = [
+  { name = "id", type = "u64" },
+]
+
+[[entry]]
+id = "luna-physics-module::Velocity"
+kind = "component"
+summary = "Linear (m/s) and angular (rad/s) velocity of a body."
+details = "Linear (m/s) and angular (rad/s) velocity of a body. Written by the module every frame the body is awake; a value set by a game or agent is applied to the body."
+fields = [
+  { name = "linear", type = "f32[3]" },
+  { name = "angular", type = "f32[3]" },
+]
+
+[[entry]]
+id = "luna-physics-module::PhysicsJoint"
+kind = "component"
+summary = "A joint of `luna.physics` between the bodies of `body1` (none: the world) and `body2`."
+details = "A joint of `luna.physics` between the bodies of `body1` (none: the world) and `body2`. Its kind is the settings component next to it (`HingeJoint`, `SliderJoint`, ...); exactly one. `space` 0 reads the settings' points and axes in world space when the constraint is made (again after an edit or a lost body), 1 relative to each body's center of mass. `priority` orders the solve within an island; the step overrides raise the island's solver iterations (0 uses the settings). Turning `enabled` off keeps the constraint but stops solving it. Despawning the entity or removing this component removes the constraint; losing a body detaches it (see `JointState`) until both bodies exist."
+fields = [
+  { name = "body1", type = "entity" },
+  { name = "body2", type = "entity" },
+  { name = "space", type = "u32" },
+  { name = "priority", type = "u32" },
+  { name = "num_velocity_steps_override", type = "u32" },
+  { name = "num_position_steps_override", type = "u32" },
+  { name = "enabled", type = "bool" },
+]
+
+[[entry]]
+id = "luna-physics-module::JointState"
+kind = "component"
+summary = "Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`)."
+details = "Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`), waits for a body or a coupled joint (`Self::DETACHED`) or cannot be made from its components (`Self::INVALID`; the reason is logged)."
+fields = [
+  { name = "status", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::PointJoint"
+kind = "component"
+summary = "Settings of a point joint: `point1` on body 1 and `point2` on body 2 stay together."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+]
+
+[[entry]]
+id = "luna-physics-module::DistanceJoint"
+kind = "component"
+summary = "Settings of a distance joint (a rod or rope between `point1` and `point2`)."
+details = "Settings of a distance joint (a rod or rope between `point1` and `point2`). A spring mode is 0 frequency and damping, 1 stiffness and damping, 2 mass-normalized; `limits_spring` holds [frequency or stiffness, damping] (frequency 0: hard limits)."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+  { name = "min_distance", type = "f32" },
+  { name = "max_distance", type = "f32" },
+  { name = "limits_spring_mode", type = "u32" },
+  { name = "limits_spring", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-physics-module::FixedJoint"
+kind = "component"
+summary = "Settings of a fixed joint: the frames (point, X and Y axes) of both bodies stay together."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "axis_x1", type = "f32[3]" },
+  { name = "axis_y1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+  { name = "axis_x2", type = "f32[3]" },
+  { name = "axis_y2", type = "f32[3]" },
+  { name = "auto_detect_point", type = "bool" },
+]
+
+[[entry]]
+id = "luna-physics-module::HingeJoint"
+kind = "component"
+summary = "Settings of a hinge joint."
+details = "Settings of a hinge joint. A motor has a spring (mode, [frequency or stiffness, damping]) for position targets and [min, max] force and torque limits. Inputs applied without making the constraint again: `motor_state` (0 off, 1 velocity, 2 position, 3 both), `target_angular_velocity` (rad/s) and `target_angle` (rad)."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "hinge_axis1", type = "f32[3]" },
+  { name = "normal_axis1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+  { name = "hinge_axis2", type = "f32[3]" },
+  { name = "normal_axis2", type = "f32[3]" },
+  { name = "limits_min", type = "f32" },
+  { name = "limits_max", type = "f32" },
+  { name = "limits_spring_mode", type = "u32" },
+  { name = "limits_spring", type = "f32[2]" },
+  { name = "max_friction_torque", type = "f32" },
+  { name = "motor_spring_mode", type = "u32" },
+  { name = "motor_spring", type = "f32[2]" },
+  { name = "motor_force_limits", type = "f32[2]" },
+  { name = "motor_torque_limits", type = "f32[2]" },
+  { name = "motor_state", type = "u32" },
+  { name = "target_angular_velocity", type = "f32" },
+  { name = "target_angle", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::SliderJoint"
+kind = "component"
+summary = "Settings of a slider joint; motor fields as `HingeJoint`'s."
+details = "Settings of a slider joint; motor fields as `HingeJoint`'s. Inputs: `motor_state`, `target_velocity` (m/s) and `target_position` (m)."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "slider_axis1", type = "f32[3]" },
+  { name = "normal_axis1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+  { name = "slider_axis2", type = "f32[3]" },
+  { name = "normal_axis2", type = "f32[3]" },
+  { name = "limits_min", type = "f32" },
+  { name = "limits_max", type = "f32" },
+  { name = "limits_spring_mode", type = "u32" },
+  { name = "limits_spring", type = "f32[2]" },
+  { name = "max_friction_force", type = "f32" },
+  { name = "motor_spring_mode", type = "u32" },
+  { name = "motor_spring", type = "f32[2]" },
+  { name = "motor_force_limits", type = "f32[2]" },
+  { name = "motor_torque_limits", type = "f32[2]" },
+  { name = "motor_state", type = "u32" },
+  { name = "target_velocity", type = "f32" },
+  { name = "target_position", type = "f32" },
+  { name = "auto_detect_point", type = "bool" },
+]
+
+[[entry]]
+id = "luna-physics-module::ConeJoint"
+kind = "component"
+summary = "Settings of a cone joint: a point joint whose twist axes stay within `half_cone_angle`."
+fields = [
+  { name = "point1", type = "f32[3]" },
+  { name = "twist_axis1", type = "f32[3]" },
+  { name = "point2", type = "f32[3]" },
+  { name = "twist_axis2", type = "f32[3]" },
+  { name = "half_cone_angle", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::SwingTwistJoint"
+kind = "component"
+summary = "Settings of a swing twist joint (a shoulder); `swing_type` 0 cone, 1 pyramid; motor fields as `HingeJoint`'s."
+details = "Settings of a swing twist joint (a shoulder); `swing_type` 0 cone, 1 pyramid; motor fields as `HingeJoint`'s. Inputs: `swing_motor_state`, `twist_motor_state`, `target_angular_velocity` and `target_orientation` ([x, y, z, w]) in constraint space."
+fields = [
+  { name = "position1", type = "f32[3]" },
+  { name = "twist_axis1", type = "f32[3]" },
+  { name = "plane_axis1", type = "f32[3]" },
+  { name = "position2", type = "f32[3]" },
+  { name = "twist_axis2", type = "f32[3]" },
+  { name = "plane_axis2", type = "f32[3]" },
+  { name = "swing_type", type = "u32" },
+  { name = "normal_half_cone_angle", type = "f32" },
+  { name = "plane_half_cone_angle", type = "f32" },
+  { name = "twist_min_angle", type = "f32" },
+  { name = "twist_max_angle", type = "f32" },
+  { name = "max_friction_torque", type = "f32" },
+  { name = "swing_motor_spring_mode", type = "u32" },
+  { name = "swing_motor_spring", type = "f32[2]" },
+  { name = "swing_motor_force_limits", type = "f32[2]" },
+  { name = "swing_motor_torque_limits", type = "f32[2]" },
+  { name = "twist_motor_spring_mode", type = "u32" },
+  { name = "twist_motor_spring", type = "f32[2]" },
+  { name = "twist_motor_force_limits", type = "f32[2]" },
+  { name = "twist_motor_torque_limits", type = "f32[2]" },
+  { name = "swing_motor_state", type = "u32" },
+  { name = "twist_motor_state", type = "u32" },
+  { name = "target_angular_velocity", type = "f32[3]" },
+  { name = "target_orientation", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-physics-module::SixDofJoint"
+kind = "component"
+summary = "Settings of a six DOF joint."
+details = "Settings of a six DOF joint. Per-axis arrays run translation X, Y, Z, rotation X, Y, Z; a limit min above its max fixes the axis, `-f32::MAX..f32::MAX` frees it. Springs and motors are pairs per axis (translation limit springs for X, Y, Z only). Inputs: `motor_state` per axis and the targets in constraint space."
+fields = [
+  { name = "position1", type = "f32[3]" },
+  { name = "axis_x1", type = "f32[3]" },
+  { name = "axis_y1", type = "f32[3]" },
+  { name = "position2", type = "f32[3]" },
+  { name = "axis_x2", type = "f32[3]" },
+  { name = "axis_y2", type = "f32[3]" },
+  { name = "max_friction", type = "f32[6]" },
+  { name = "swing_type", type = "u32" },
+  { name = "limit_min", type = "f32[6]" },
+  { name = "limit_max", type = "f32[6]" },
+  { name = "limits_spring_mode", type = "u32[3]" },
+  { name = "limits_spring", type = "f32[6]" },
+  { name = "motor_spring_mode", type = "u32[6]" },
+  { name = "motor_spring", type = "f32[12]" },
+  { name = "motor_force_limits", type = "f32[12]" },
+  { name = "motor_torque_limits", type = "f32[12]" },
+  { name = "motor_state", type = "u32[6]" },
+  { name = "target_velocity", type = "f32[3]" },
+  { name = "target_angular_velocity", type = "f32[3]" },
+  { name = "target_position", type = "f32[3]" },
+  { name = "target_orientation", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-physics-module::PathJoint"
+kind = "component"
+summary = "Settings of a path joint: body 2 follows the path in the entity's `PATH_BLOB`, placed at `path_position` / `path_rotation` relative to body 1."
+details = "Settings of a path joint: body 2 follows the path in the entity's `PATH_BLOB`, placed at `path_position` / `path_rotation` relative to body 1. `rotation_constraint_type` 0 free, 1 around the tangent, 2 around the normal, 3 around the binormal, 4 to the path, 5 fully constrained. Inputs: `motor_state`, `target_velocity` and `target_path_fraction`."
+fields = [
+  { name = "path_position", type = "f32[3]" },
+  { name = "path_rotation", type = "f32[4]" },
+  { name = "path_fraction", type = "f32" },
+  { name = "max_friction_force", type = "f32" },
+  { name = "rotation_constraint_type", type = "u32" },
+  { name = "motor_spring_mode", type = "u32" },
+  { name = "motor_spring", type = "f32[2]" },
+  { name = "motor_force_limits", type = "f32[2]" },
+  { name = "motor_torque_limits", type = "f32[2]" },
+  { name = "motor_state", type = "u32" },
+  { name = "target_velocity", type = "f32" },
+  { name = "target_path_fraction", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::GearJoint"
+kind = "component"
+summary = "Settings of a gear joint between two bodies turning around their hinge axes."
+details = "Settings of a gear joint between two bodies turning around their hinge axes. `hinge1` and `hinge2` name the hinge joint entities of both gears (both or neither), which keeps the gears from drifting apart."
+fields = [
+  { name = "hinge1", type = "entity" },
+  { name = "hinge2", type = "entity" },
+  { name = "hinge_axis1", type = "f32[3]" },
+  { name = "hinge_axis2", type = "f32[3]" },
+  { name = "ratio", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RackAndPinionJoint"
+kind = "component"
+summary = "Settings of a rack and pinion joint; `hinge` and `slider` name the joint entities of the pinion and the rack (both or neither)."
+fields = [
+  { name = "hinge", type = "entity" },
+  { name = "slider", type = "entity" },
+  { name = "hinge_axis", type = "f32[3]" },
+  { name = "slider_axis", type = "f32[3]" },
+  { name = "ratio", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::PulleyJoint"
+kind = "component"
+summary = "Settings of a pulley joint: a rope from `body_point1` over `fixed_point1` and `fixed_point2` to `body_point2`."
+fields = [
+  { name = "body_point1", type = "f32[3]" },
+  { name = "fixed_point1", type = "f32[3]" },
+  { name = "body_point2", type = "f32[3]" },
+  { name = "fixed_point2", type = "f32[3]" },
+  { name = "ratio", type = "f32" },
+  { name = "min_length", type = "f32" },
+  { name = "max_length", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::Character"
+kind = "component"
+summary = "A character of `luna.physics`: `kind` is `CHARACTER_VIRTUAL` or `CHARACTER_RIGID`, `shape` its shape entity (a child of the character's)."
+details = "A character of `luna.physics`: `kind` is `CHARACTER_VIRTUAL` or `CHARACTER_RIGID`, `shape` its shape entity (a child of the character's), `layer` the object layer it collides as. The entity's `Transform` follows the character; moving the `Transform` teleports it. Despawning the entity removes the character."
+fields = [
+  { name = "kind", type = "u32" },
+  { name = "shape", type = "entity" },
+  { name = "layer", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::CharacterInput"
+kind = "component"
+summary = "What the character should do: `velocity` is the desired horizontal velocity (m/s, the component along up is ignored)."
+details = "What the character should do: `velocity` is the desired horizontal velocity (m/s, the component along up is ignored), `jump` a jump speed (m/s) used up at the next step the character stands on the ground."
+fields = [
+  { name = "velocity", type = "f32[3]" },
+  { name = "jump", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::CharacterState"
+kind = "component"
+summary = "The character after the last fixed step, written by the module."
+details = "The character after the last fixed step, written by the module. `ground_state` 0 on ground, 1 on steep ground, 2 touching something that does not support it, 3 in the air; `ground_entity` the entity it stands on (0 none); `contacts` its active contacts (virtual characters)."
+fields = [
+  { name = "ground_state", type = "u32" },
+  { name = "ground_entity", type = "u64" },
+  { name = "ground_normal", type = "f32[3]" },
+  { name = "ground_velocity", type = "f32[3]" },
+  { name = "velocity", type = "f32[3]" },
+  { name = "contacts", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::Vehicle"
+kind = "component"
+summary = "A vehicle of `luna.physics` on this entity's `RigidBody` (its chassis); `kind` indexes `VEHICLE_KINDS`."
+details = "A vehicle of `luna.physics` on this entity's `RigidBody` (its chassis); `kind` indexes `VEHICLE_KINDS`. Despawning the entity removes the vehicle with its body."
+fields = [
+  { name = "kind", type = "u32" },
+  { name = "wheels", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::VehicleInput"
+kind = "component"
+summary = "The driver: `forward` -1..1 (negative reverses), `right` -1..1 steering, `brake` and `hand_brake` 0..1."
+details = "The driver: `forward` -1..1 (negative reverses), `right` -1..1 steering, `brake` and `hand_brake` 0..1. A tank turns on the spot with `right` alone."
+fields = [
+  { name = "forward", type = "f32" },
+  { name = "right", type = "f32" },
+  { name = "brake", type = "f32" },
+  { name = "hand_brake", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::VehicleState"
+kind = "component"
+summary = "The vehicle after the last frame: engine RPM, gear (negative reverse, 0 neutral), speed along its forward axis (m/s) and how many wheels touch the ground."
+fields = [
+  { name = "engine_rpm", type = "f32" },
+  { name = "gear", type = "i32" },
+  { name = "speed", type = "f32" },
+  { name = "wheels_in_contact", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::SoftBody"
+kind = "component"
+summary = "A soft body of `luna.physics`: `preset` indexes `SOFT_PRESETS`."
+details = "A soft body of `luna.physics`: `preset` indexes `SOFT_PRESETS`. The entity's `Transform` follows the body (the center of its vertices); vertices are relative to it. Despawning the entity removes the soft body."
+fields = [
+  { name = "preset", type = "u32" },
+  { name = "vertices", type = "u32" },
+  { name = "faces", type = "u32" },
+  { name = "pinned", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::Ragdoll"
+kind = "component"
+summary = "A ragdoll of `luna.physics`; its parts are entities with `RagdollPart`."
+details = "A ragdoll of `luna.physics`; its parts are entities with `RagdollPart`. The entity's `Transform` follows the root part. Despawning it, or any part, removes the whole ragdoll."
+fields = [
+  { name = "parts", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RagdollPart"
+kind = "component"
+summary = "One body of a ragdoll: `ragdoll` is the ragdoll entity, `joint` the skeleton joint index, `shape` its shape entity (a child of the part's)."
+details = "One body of a ragdoll: `ragdoll` is the ragdoll entity, `joint` the skeleton joint index, `shape` its shape entity (a child of the part's). The `Transform` follows the body."
+fields = [
+  { name = "ragdoll", type = "u64" },
+  { name = "joint", type = "u32" },
+  { name = "shape", type = "entity" },
+]
+
+[[entry]]
+id = "luna-physics-module::PhysicsLayerTable"
+kind = "component"
+summary = "The object layers and which of them collide, on the `luna.physics` singleton."
+details = "The object layers and which of them collide, on the `luna.physics` singleton. Layers `0..count` exist; layer `i` puts its bodies into broadphase layer `broad_phase[i]` (one tree each), takes only static bodies when bit `i` of `static_only` is set (a moving body there would pass through the static bodies it should rest on), and collides with layer `j` when bit `j` of `collides[i]` or bit `i` of `collides[j]` is set. A change rebuilds the world at the next sync-in with every body kept (and woken). A table that is invalid or would leave a body in a layer that no longer exists or allows its motion type is logged and replaced by the layers the world runs with."
+fields = [
+  { name = "count", type = "u32" },
+  { name = "static_only", type = "u32" },
+  { name = "collides", type = "u32[32]" },
+  { name = "broad_phase", type = "u8[32]" },
+]
+
+[[entry]]
+id = "luna-physics-module::ContactEvent"
+kind = "channel"
+summary = "Two bodies' sub shapes began or ended touching in fixed step `step`."
+details = "Two bodies' sub shapes began or ended touching in fixed step `step`. `entity1 < entity2`; `point` (world space) and `normal` (pointing from entity1 to entity2) are those of the contact when it began, `relative_speed` the speed (m/s) at which the bodies approached along the normal; all three are zero in an `ENDED` record."
+fields = [
+  { name = "step", type = "u64" },
+  { name = "entity1", type = "entity" },
+  { name = "entity2", type = "entity" },
+  { name = "sub_shape1", type = "u32" },
+  { name = "sub_shape2", type = "u32" },
+  { name = "kind", type = "u32" },
+  { name = "point", type = "f32[3]" },
+  { name = "normal", type = "f32[3]" },
+  { name = "relative_speed", type = "f32" },
+]
+
+[[entry]]
+id = "luna-physics-module::TriggerEvent"
+kind = "channel"
+summary = "A body's sub shape `sub_shape_other` entered or left a sensor in fixed step `step`."
+fields = [
+  { name = "step", type = "u64" },
+  { name = "sensor", type = "entity" },
+  { name = "other", type = "entity" },
+  { name = "sub_shape_other", type = "u32" },
+  { name = "kind", type = "u32" },
+]
+
+[[entry]]
+id = "luna.physics"
+kind = "singleton"
+summary = "The `luna.physics` singleton: holds `luna-physics-module::PhysicsLayerTable`."
+
+[[entry]]
+id = "luna.physics.codec.v1.decode"
+kind = "api"
+summary = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there."
+details = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.create_body` does (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
+params = [
+  { name = "entity", type = "entity" },
+  { name = "blob", type = "u32" },
+]
+returns = "luna-scene::Empty"
+
+[[entry]]
+id = "luna.physics.codec.v1.encode"
+kind = "api"
+summary = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads."
+details = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads; a shape that is not a primitive is written as its bytes (a JSON array, which scene files read without the codec). `INVALID` for bytes the blob cannot hold, `NOT_FOUND` for another blob."
+params = [
+  { name = "entity", type = "entity" },
+  { name = "blob", type = "u32" },
+]
+returns = "luna-scene::Empty"
+
+[[entry]]
+id = "luna-physics-module::SoftBodyState"
+kind = "component"
+summary = "Written by `luna.physics`: whether the entity's `SoftBody` exists (`LIVE`) or could not be made (`INVALID`, reason logged)."
+fields = [
+  { name = "status", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RagdollInput"
+kind = "component"
+summary = "How a ragdoll follows the pose in its `RAGDOLL_POSE_BLOB`: off, teleported once, kinematic every step, or by joint motors."
+details = "How a ragdoll is driven to the pose in its `RAGDOLL_POSE_BLOB`: `drive` is `RagdollInput::OFF` (motors off), `RagdollInput::TELEPORT` (put the bodies there once per write), `RagdollInput::KINEMATIC` (move them there every step) or `RagdollInput::MOTORS` (drive the joint motors to it). Each write applies it again."
+fields = [
+  { name = "drive", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RagdollState"
+kind = "component"
+summary = "Written by `luna.physics`: whether the entity's `Ragdoll` exists (`LIVE`) or could not be made (`INVALID`, reason logged)."
+fields = [
+  { name = "status", type = "u32" },
+]

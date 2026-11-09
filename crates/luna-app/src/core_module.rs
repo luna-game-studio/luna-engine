@@ -427,7 +427,14 @@ fn state_schema() -> Value {
 
 impl Module for CoreModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"))
+        ModuleManifest {
+            docs: Some("crates/luna-app/docs".into()),
+            ..ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"))
+        }
+    }
+
+    fn docs(&self) -> Vec<crate::DocFile> {
+        [luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat()
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -764,8 +771,84 @@ impl Module for CoreModule {
             schedule_list,
         )?;
         hierarchy_capabilities(ctx)?;
-        snapshot_capabilities(ctx)
+        snapshot_capabilities(ctx)?;
+        docs_capabilities(ctx)
     }
+}
+
+/// The core's doc files: modules, capabilities, the invoke boundary and docs themselves.
+pub(crate) const DOCS: &[crate::DocFile] = &[(
+    "crates/luna-app/docs/core.toml",
+    include_str!("../docs/core.toml"),
+)];
+
+fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    let kinds = luna_abi::docs::KINDS;
+    ctx.capability(
+        CapabilityDesc {
+            title: "Search docs".into(),
+            summary: "Finds doc entries of the loaded modules by keywords: capabilities, components, \
+                      functions and operation guides."
+                .into(),
+            description: "BM25 over the structured docs every enabled module ships, plus capabilities that have no \
+                          entry. Hits are `{id, kind, module, title, summary, score}`, best first; an exact id or \
+                          title match ranks first. `total` counts matches before `limit`. Read a hit with docs.get."
+                .into(),
+            keywords: strings(&["docs", "help", "search", "find", "reference", "guide", "manual", "api"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Keywords or a short phrase" },
+                    "module": { "type": "string", "description": "Only entries of this module, or capabilities of this area" },
+                    "kind": {
+                        "oneOf": [
+                            { "enum": kinds },
+                            { "type": "array", "items": { "enum": kinds } },
+                        ],
+                        "description": "Only entries of this kind or these kinds",
+                    },
+                    "since": { "type": "string", "description": "Only entries added in this version or later" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 8 },
+                },
+                "required": ["query"],
+            }),
+            output_schema: Some(json!({ "type": "object", "properties": {
+                "hits": { "type": "array" }, "total": { "type": "integer" } } })),
+            idempotent: true,
+            examples: vec![
+                Example::new(json!({ "query": "spawn entity" }), "find how to create entities"),
+                Example::new(json!({ "query": "load", "kind": "operation" }), "guides about loading"),
+            ],
+            ..CapabilityDesc::new("docs.search", Effects::ReadOnly)
+        },
+        |app, args| crate::docs::search(&mut app.docs, &app.capabilities, args),
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            title: "Get doc entry".into(),
+            summary: "Returns one doc entry; a capability's comes with its descriptor, an operation's with the \
+                      entries it uses."
+                .into(),
+            description: "`{entry, module, capability?, refs?}`. `entry` has `id`, `kind`, `summary` and whatever \
+                          else it documents: `details`, `params`, `fields`, `returns`, `errors`, `examples`, \
+                          `since`, `deprecated`, `see_also`; an operation also `goal`, `steps` and `refs`. A \
+                          capability alias reaches its capability. NOT_FOUND names the closest ids."
+                .into(),
+            keywords: strings(&["docs", "help", "describe", "reference", "guide", "manual"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "id": { "type": "string", "description": "Entry id from docs.search" } },
+                "required": ["id"],
+            }),
+            output_schema: Some(json!({ "type": "object", "properties": {
+                "entry": { "type": "object" }, "module": { "type": "string" },
+                "capability": { "type": "object" }, "refs": { "type": "array" } } })),
+            idempotent: true,
+            examples: vec![Example::new(json!({ "id": "ecs.spawn" }), "how ecs.spawn works")],
+            ..CapabilityDesc::new("docs.get", Effects::ReadOnly)
+        },
+        |app, args| crate::docs::get(&mut app.docs, &app.capabilities, args),
+    )
 }
 
 // ---- hierarchy ----

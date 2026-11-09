@@ -579,3 +579,40 @@ fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
     app.update();
     assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
 }
+
+#[test]
+fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
+    let path = install("docs", Target::Wasm, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let got = app
+        .invoke("docs.get", json!({ "id": "counter::Counter" }))
+        .unwrap();
+    assert_eq!(got["module"], "counter");
+
+    app.unload_module("counter").unwrap();
+    let gone = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert!(gone.is_err(), "{gone:?}");
+    let found = app.invoke(
+        "docs.search",
+        json!({ "query": "counter", "module": "counter" }),
+    );
+    assert_eq!(found.unwrap()["total"], 0);
+
+    app.reload_module("counter").unwrap();
+    assert!(
+        app.invoke("docs.get", json!({ "id": "counter::Counter" }))
+            .is_ok()
+    );
+}
+
+#[test]
+fn the_counter_module_documents_everything_it_registers() {
+    let path = install("docs_check", Target::Wasm, "");
+    let make_app = || {
+        let mut app = App::new();
+        app.load_hot_module(&path).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make_app, "counter").unwrap();
+}

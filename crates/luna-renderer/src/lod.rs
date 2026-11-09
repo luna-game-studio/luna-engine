@@ -61,8 +61,9 @@ pub(crate) fn perspective(fov_y: f32, width: u32, height: u32, near: f32) -> (Ma
 }
 
 /// The world-space ray (origin, unit direction) through point `pixel` (pixels from the top
-/// left) of a `size` view of the main camera (the first `Camera` with nonzero `active`, at its
-/// `luna-scene` pose), projected as the renderer draws it. `None` without a main camera.
+/// left) of a `size` view of the main camera (in entity order, the first `Camera` with nonzero
+/// `active` and no `target`, at its `luna-scene` pose), projected as the renderer draws it.
+/// `None` without a main camera.
 pub fn camera_ray(
     world: &mut luna_ecs::World,
     pixel: [f32; 2],
@@ -76,7 +77,8 @@ pub fn camera_ray(
             &crate::Camera,
         )>()
         .for_each(world, |(e, t, c)| {
-            if main.is_none() && c.active != 0 {
+            let first = main.is_none_or(|(m, ..): (luna_ecs::Entity, _, _)| e < m);
+            if first && c.active != 0 && c.target.is_none() {
                 main = Some((e, *t, *c));
             }
         });

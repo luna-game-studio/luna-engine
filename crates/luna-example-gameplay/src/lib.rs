@@ -13,7 +13,7 @@
 //! The hot module `luna-example-hot-gameplay` and the C program `gameplay.c` of `luna-capi`
 //! register the same names and systems.
 
-use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{DocFile, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
     ChannelDesc, Component, Entity, EventCursor, QueryState, Stage, SystemDesc, World, component,
 };
@@ -89,6 +89,14 @@ impl Module for CombatModule {
             .requires("luna.logic", "^0.1")
             .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
             .contract_channels(&[HitEvent::NAME])
+            .docs_dir("crates/luna-example-gameplay/docs")
+    }
+
+    fn docs(&self) -> Vec<DocFile> {
+        vec![(
+            "crates/luna-example-gameplay/docs/combat.toml",
+            include_str!("../docs/combat.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -1,0 +1,1246 @@
+# luna.ui: retained UI nodes as entities, layout, styles, text, events and drawing.
+
+[[entry]]
+id = "op.ui.build"
+kind = "operation"
+summary = "Build a UI from nodes: spawn widgets under the screen root, set their props and check the layout."
+keywords = ["ui", "widget", "button", "label", "layout", "界面", "控件"]
+goal = "A laid-out UI tree an agent can inspect and click."
+steps = [
+  "Spawn nodes with `ui.spawn` (kind, parent, props); every node is an entity with `luna-ui::*` components.",
+  "Change props with `ui.set`, move nodes with `ecs.attach` / `ecs.detach`.",
+  "Read the tree and the laid-out rects with `ui.tree` and `ui.get`; `ui.layout.explain` says why a node got its size.",
+  "Click with `ui.input.click` and read the resulting events with `ui.events`.",
+]
+refs = ["ui.spawn", "ui.set", "ui.tree", "ui.get", "ui.layout.explain", "ui.input.click", "ui.events"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "ui.tree", "args": {}}, {"id": "ui.stats", "args": {}}]'
+
+[[entry]]
+id = "ui.events"
+kind = "capability"
+summary = "Reads the UI event log (pressed, toggled, resized, ...) after a cursor."
+
+[[entry]]
+id = "ui.get"
+kind = "capability"
+summary = "Reads a UI node's components (placement, transform, rect, ...) as JSON."
+
+[[entry]]
+id = "ui.input.click"
+kind = "capability"
+summary = "Queues a pointer move and a button press and release over a node or a point."
+
+[[entry]]
+id = "ui.layout.explain"
+kind = "capability"
+summary = "Explains why a UI node has its rect: placement, measure, arranger slot and rounding."
+
+[[entry]]
+id = "ui.reparent"
+kind = "capability"
+summary = "Moves a UI node with its subtree under another parent or to another position."
+
+[[entry]]
+id = "ui.screenshot"
+kind = "capability"
+summary = "Writes the last frame cropped to a node's rect as a PNG file (native only)."
+
+[[entry]]
+id = "ui.set"
+kind = "capability"
+summary = "Changes fields of a UI node's components; the next frame lays it out again."
+
+[[entry]]
+id = "ui.spawn"
+kind = "capability"
+summary = "Creates a widget of a kind under a parent node and returns its entity."
+
+[[entry]]
+id = "ui.stats"
+kind = "capability"
+summary = "Reports how much UI work the last frame did: nodes measured, arranged and painted, primitives, batches, draws, uploaded bytes, time."
+
+[[entry]]
+id = "ui.tree"
+kind = "capability"
+summary = "Lists UI nodes in tree order with kind, rect, visibility and child count."
+
+[[entry]]
+id = "luna-ui::UiNode"
+kind = "component"
+summary = "Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`."
+fields = [
+  { name = "flags", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiPart"
+kind = "component"
+summary = "An internal part of `owner` (a scroll bar of a scroll container), named `part`."
+fields = [
+  { name = "owner", type = "entity" },
+  { name = "part", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiRoot"
+kind = "component"
+summary = "A tree root: the screen, an embedded window, an offscreen target or a world panel."
+details = "A tree root: the screen, an embedded window, an offscreen target or a world panel. `size` is logical; `luna.ui` writes it for the screen."
+fields = [
+  { name = "target", type = "entity" },
+  { name = "size", type = "f32[2]" },
+  { name = "scale", type = "f32" },
+  { name = "layer", type = "i32" },
+  { name = "flags", type = "u32" },
+  { name = "kind", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiPlace"
+kind = "component"
+summary = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags."
+details = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags, custom minimum and maximum (-1 = none)."
+fields = [
+  { name = "anchors", type = "f32[4]" },
+  { name = "offsets", type = "f32[4]" },
+  { name = "min_size", type = "f32[2]" },
+  { name = "max_size", type = "f32[2]" },
+  { name = "stretch_ratio", type = "f32" },
+  { name = "grow", type = "u8[2]" },
+  { name = "size_flags", type = "u8[2]" },
+  { name = "propagate_max", type = "bool" },
+  { name = "layout_dir", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiTransform"
+kind = "component"
+summary = "Rotation (radians), scale and pivot applied after layout; never changes the rect."
+fields = [
+  { name = "rotation", type = "f32" },
+  { name = "scale", type = "f32[2]" },
+  { name = "pivot", type = "f32[2]" },
+  { name = "pivot_ratio", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiOffsetTransform"
+kind = "component"
+summary = "An extra transform around a pivot; `visual_only` keeps it out of hit testing."
+fields = [
+  { name = "position", type = "f32[2]" },
+  { name = "position_ratio", type = "f32[2]" },
+  { name = "scale", type = "f32[2]" },
+  { name = "pivot", type = "f32[2]" },
+  { name = "pivot_ratio", type = "f32[2]" },
+  { name = "rotation", type = "f32" },
+  { name = "visual_only", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiCanvas"
+kind = "component"
+summary = "Drawing flags."
+fields = [
+  { name = "material", type = "entity" },
+  { name = "z_index", type = "i32" },
+  { name = "visible", type = "bool" },
+  { name = "clip_contents", type = "bool" },
+  { name = "clip_children", type = "u8" },
+  { name = "show_behind_parent", type = "bool" },
+  { name = "z_relative", type = "bool" },
+  { name = "texture_filter", type = "u8" },
+  { name = "texture_repeat", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiModulate"
+kind = "component"
+summary = "`color` multiplies the node and its children, `self_color` only the node."
+fields = [
+  { name = "color", type = "f32[4]" },
+  { name = "self_color", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UiMouse"
+kind = "component"
+summary = "Mouse filter (0 stop, 1 pass, 2 ignore) and cursor shape."
+fields = [
+  { name = "filter", type = "u8" },
+  { name = "force_pass_scroll", type = "bool" },
+  { name = "behavior_recursive", type = "u8" },
+  { name = "cursor", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiFocus"
+kind = "component"
+summary = "Focus mode (0 none, 1 click, 2 all, 3 accessibility) and focus neighbours."
+fields = [
+  { name = "next", type = "entity" },
+  { name = "prev", type = "entity" },
+  { name = "neighbors", type = "entity[4]" },
+  { name = "shortcut_context", type = "entity" },
+  { name = "mode", type = "u8" },
+  { name = "behavior_recursive", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiStyle"
+kind = "component"
+summary = "Theme type and variation (interned names) and the node's own theme."
+fields = [
+  { name = "theme", type = "entity" },
+  { name = "type_name", type = "u32" },
+  { name = "variation", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiKind"
+kind = "component"
+summary = "The widget kind (an interned name)."
+fields = [
+  { name = "kind", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiA11y"
+kind = "component"
+summary = "Accessibility overrides; 0 role is the kind's default."
+fields = [
+  { name = "role", type = "u32" },
+  { name = "live", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiMeasure"
+kind = "component"
+summary = "Written by `luna.ui`: combined minimum, desired and maximum size (-1 = none)."
+fields = [
+  { name = "min", type = "f32[2]" },
+  { name = "desired", type = "f32[2]" },
+  { name = "max", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiRect"
+kind = "component"
+summary = "Written by `luna.ui`: the rect in the parent's space (before the node's transform)."
+fields = [
+  { name = "position", type = "f32[2]" },
+  { name = "size", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiGlobal"
+kind = "component"
+summary = "Written by `luna.ui`: root-space affine `xform` (x axis, y axis, origin), accumulated modulate, z and `GLOBAL_*` flags."
+fields = [
+  { name = "xform", type = "f32[6]" },
+  { name = "modulate", type = "f32[4]" },
+  { name = "z", type = "i32" },
+  { name = "clip", type = "u32" },
+  { name = "flags", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiState"
+kind = "component"
+summary = "Written by `luna.ui`: `STATE_*` flags."
+fields = [
+  { name = "flags", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiSettings"
+kind = "component"
+summary = "UI settings, on one entity spawned by `luna.ui`."
+details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name."
+fields = [
+  { name = "project_theme", type = "entity" },
+  { name = "default_font", type = "entity" },
+  { name = "tooltip_offset", type = "f32[2]" },
+  { name = "tooltip_delay", type = "f32" },
+  { name = "drag_threshold", type = "f32" },
+  { name = "theme_scale", type = "f32" },
+  { name = "locale", type = "u32" },
+  { name = "snap_controls_to_pixels", type = "bool" },
+  { name = "show_focus_on_pointer", type = "u8" },
+  { name = "root_layout_direction", type = "u8" },
+  { name = "emulate_mouse_from_touch", type = "bool" },
+  { name = "emulate_touch_from_mouse", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiBox"
+kind = "component"
+summary = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`)."
+details = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`). `alignment` (`ALIGN_*`) places them when none expands."
+fields = [
+  { name = "separation", type = "i32" },
+  { name = "vertical", type = "bool" },
+  { name = "alignment", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiCenter"
+kind = "component"
+summary = "Centres each child at its minimum size; with `use_top_left` centres it on the top-left corner (the top-right one under RTL) and measures as zero."
+fields = [
+  { name = "use_top_left", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiPanelBox"
+kind = "component"
+summary = "Lays every child over the node inside its `panel` style box's content margins and draws the box."
+
+[[entry]]
+id = "luna-ui::UiPanel"
+kind = "component"
+summary = "Draws the theme's `panel` style box over the node."
+
+[[entry]]
+id = "luna-ui::UiColorRect"
+kind = "component"
+summary = "Fills the node with `color`."
+fields = [
+  { name = "color", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UiReferenceRect"
+kind = "component"
+summary = "Outlines the node with `border_color`, `border_width` wide (below 0 draws as 0), unless `editor_only`."
+fields = [
+  { name = "border_color", type = "f32[4]" },
+  { name = "border_width", type = "f32" },
+  { name = "editor_only", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiSeparator"
+kind = "component"
+summary = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size."
+details = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size; `separation` is the minimum thickness."
+fields = [
+  { name = "vertical", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiNinePatch"
+kind = "component"
+summary = "A nine-patch of texture entity `texture`: `region` in texels, `patch_margins` drawn unscaled, the centre stretched or tiled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `patch_margins` (left, top, right, bottom) drawn unscaled and making the minimum size, the middle bands stretched or tiled per axis (`style::AXIS_*`, horizontal then vertical). Change the texture with `set_nine_patch_texture` to emit `texture_changed`."
+fields = [
+  { name = "texture", type = "entity" },
+  { name = "region", type = "f32[4]" },
+  { name = "patch_margins", type = "i32[4]" },
+  { name = "axis_stretch", type = "u8[2]" },
+  { name = "draw_center", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTextureRect"
+kind = "component"
+summary = "Draws texture entity `texture`: `expand_mode` (`EXPAND_*`) sets the minimum size, `stretch_mode` (`STRETCH_*`) the drawn rect; flips mirror it in place."
+fields = [
+  { name = "texture", type = "entity" },
+  { name = "expand_mode", type = "u8" },
+  { name = "stretch_mode", type = "u8" },
+  { name = "flip_h", type = "bool" },
+  { name = "flip_v", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMargin"
+kind = "component"
+summary = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom`."
+details = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom` (not mirrored under RTL; negative values enlarge)."
+
+[[entry]]
+id = "luna-ui::UiAspect"
+kind = "component"
+summary = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum."
+details = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum, aligned in the node by `align_h` and `align_v` (`ALIGN_*`; horizontally mirrored under RTL)."
+fields = [
+  { name = "ratio", type = "f32" },
+  { name = "stretch", type = "u8" },
+  { name = "align_h", type = "u8" },
+  { name = "align_v", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiGrid"
+kind = "component"
+summary = "Lays children out in a grid of `columns` (at least 1), filled row by row, the theme's `h_separation` and `v_separation` apart."
+fields = [
+  { name = "columns", type = "i32" },
+]
+
+[[entry]]
+id = "luna-ui::UiFlow"
+kind = "component"
+summary = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart."
+details = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart. `alignment` (`ALIGN_*`) places each line's children, `last_wrap_alignment` (`LAST_WRAP_*`) lines the last line up with the one above, and `reverse_fill` stacks the lines from the bottom (the right when vertical)."
+fields = [
+  { name = "vertical", type = "bool" },
+  { name = "alignment", type = "u8" },
+  { name = "last_wrap_alignment", type = "u8" },
+  { name = "reverse_fill", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiInputLog"
+kind = "component"
+summary = "Tag: the node's routed input is appended to the event log as `input` events."
+details = "Tag: the node's routed input is appended to the event log as `input` events (`i0` the `INPUT_*` kind, `i1` the record's sequence number in the `InputEvent` channel, `f0`, `f1` the pointer in the node's rect space, payload the `InputEvent` record bytes)."
+
+[[entry]]
+id = "luna-ui::UiWindowFocus"
+kind = "component"
+summary = "On a root: the node holding its keyboard focus, and whether its focus style is hidden."
+details = "On a root: the node holding its keyboard focus, and whether its focus style is hidden (focus taken by a click hides it unless `UiSettings::show_focus_on_pointer` is always)."
+fields = [
+  { name = "owner", type = "entity" },
+  { name = "hidden", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTexture"
+kind = "component"
+summary = "A texture resource entity; its pixels are the `pixels` blob (`width * height * 4` bytes)."
+fields = [
+  { name = "width", type = "u32" },
+  { name = "height", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiMaterial"
+kind = "component"
+summary = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`)."
+details = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`). Its `wgsl` blob, when it has one, is a custom fragment function."
+fields = [
+  { name = "blend", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiStyleBoxEmpty"
+kind = "component"
+summary = "A style box that draws nothing."
+fields = [
+  { name = "content_margins", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UiStyleBoxFlat"
+kind = "component"
+summary = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow."
+details = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow. `corner_detail` (1..20) is the number of segments per corner arc; `aa_size` (0.01..10) the width of the anti-aliased edge in physical pixels. Sharp unskewed boxes are never anti-aliased."
+fields = [
+  { name = "bg_color", type = "f32[4]" },
+  { name = "border_color", type = "f32[4]" },
+  { name = "shadow_color", type = "f32[4]" },
+  { name = "content_margins", type = "f32[4]" },
+  { name = "expand_margins", type = "f32[4]" },
+  { name = "border_widths", type = "i32[4]" },
+  { name = "corner_radii", type = "i32[4]" },
+  { name = "skew", type = "f32[2]" },
+  { name = "shadow_offset", type = "f32[2]" },
+  { name = "aa_size", type = "f32" },
+  { name = "corner_detail", type = "i32" },
+  { name = "shadow_size", type = "i32" },
+  { name = "draw_center", type = "bool" },
+  { name = "border_blend", type = "bool" },
+  { name = "anti_aliasing", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiStyleBoxTexture"
+kind = "component"
+summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled, the centre bands stretched or tiled per axis (`AXIS_*`, horizontal then vertical)."
+fields = [
+  { name = "texture", type = "entity" },
+  { name = "modulate", type = "f32[4]" },
+  { name = "content_margins", type = "f32[4]" },
+  { name = "texture_margins", type = "f32[4]" },
+  { name = "expand_margins", type = "f32[4]" },
+  { name = "region", type = "f32[4]" },
+  { name = "axis_stretch", type = "u8[2]" },
+  { name = "draw_center", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiStyleBoxLine"
+kind = "component"
+summary = "A solid bar `thickness` thick along the top (or, `vertical`, the left) edge of the rect, extended by `grow_begin` and `grow_end` past its ends."
+fields = [
+  { name = "color", type = "f32[4]" },
+  { name = "content_margins", type = "f32[4]" },
+  { name = "grow_begin", type = "f32" },
+  { name = "grow_end", type = "f32" },
+  { name = "thickness", type = "i32" },
+  { name = "vertical", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTheme"
+kind = "component"
+summary = "A theme resource entity."
+details = "A theme resource entity. `default_font` answers every font a non-variation type looks up in this theme; `default_font_size` (when > 0) every font size; `default_base_scale` (when > 0) is the scale the theme was made for."
+fields = [
+  { name = "default_font", type = "entity" },
+  { name = "default_font_size", type = "i32" },
+  { name = "default_base_scale", type = "f32" },
+]
+
+[[entry]]
+id = "luna-ui::UiThemeFallbacks"
+kind = "component"
+summary = "What any theme answers for a missing icon or style box; held by the default theme."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "stylebox", type = "entity" },
+]
+
+[[entry]]
+id = "luna-ui::UiFont"
+kind = "component"
+summary = "A font resource entity (Godot's FontFile and FontVariation)."
+details = "A font resource entity (Godot's FontFile and FontVariation). Its faces come from the `font_data` blob, or from `base` (another font entity) with these settings on top."
+fields = [
+  { name = "base", type = "entity" },
+  { name = "face", type = "u32" },
+  { name = "oversampling", type = "f32" },
+  { name = "embolden", type = "f32" },
+  { name = "transform", type = "f32[4]" },
+  { name = "spacing", type = "f32[4]" },
+  { name = "baseline_offset", type = "f32" },
+  { name = "msdf_pixel_range", type = "u32" },
+  { name = "msdf_size", type = "u32" },
+  { name = "antialiasing", type = "u8" },
+  { name = "hinting", type = "u8" },
+  { name = "subpixel", type = "u8" },
+  { name = "msdf", type = "bool" },
+  { name = "force_autohinter", type = "bool" },
+  { name = "embedded_bitmaps", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiLabel"
+kind = "component"
+summary = "A label: its text is the `text` blob."
+fields = [
+  { name = "settings", type = "entity" },
+  { name = "h_align", type = "u8" },
+  { name = "autowrap", type = "u8" },
+  { name = "overrun", type = "u8" },
+  { name = "text_direction", type = "u8" },
+  { name = "clip_text", type = "bool" },
+  { name = "auto_translate", type = "bool" },
+  { name = "v_align", type = "u8" },
+  { name = "uppercase", type = "bool" },
+  { name = "justification", type = "u16" },
+  { name = "trim_flags", type = "u16" },
+  { name = "lines_skipped", type = "i32" },
+  { name = "max_lines_visible", type = "i32" },
+  { name = "visible_characters", type = "i32" },
+  { name = "visible_ratio", type = "f32" },
+  { name = "visible_behavior", type = "u8" },
+  { name = "ellipsis_char", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiLabelSettings"
+kind = "component"
+summary = "Label settings resource entity (Godot's LabelSettings)."
+fields = [
+  { name = "font", type = "entity" },
+  { name = "font_color", type = "f32[4]" },
+  { name = "font_size", type = "f32" },
+  { name = "line_spacing", type = "f32" },
+  { name = "paragraph_spacing", type = "f32" },
+  { name = "outline_size", type = "f32" },
+  { name = "outline_color", type = "f32[4]" },
+  { name = "shadow_size", type = "f32" },
+  { name = "shadow_color", type = "f32[4]" },
+  { name = "shadow_offset", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiTranslation"
+kind = "component"
+summary = "A translation catalog for one locale (an interned name); its pairs are the `translations` blob."
+fields = [
+  { name = "locale", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiKindDef"
+kind = "component"
+summary = "A widget kind named `name` (a symbol)."
+details = "A widget kind named `name` (a symbol). The entity's other components are the kind's defaults: a new node gets a copy of each, then `UiBase` for what is still missing."
+fields = [
+  { name = "name", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiEvent"
+kind = "channel"
+summary = "One UI event."
+details = "One UI event. `kind` is an interned name (`pressed`, `resized`, ...), `source` the node that emits it; `item`, `other`, `i` and `f` carry the kind's arguments. Strings and lists travel as the event's payload."
+fields = [
+  { name = "seq", type = "u64" },
+  { name = "frame", type = "u64" },
+  { name = "kind", type = "u32" },
+  { name = "cause", type = "u32" },
+  { name = "source", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "other", type = "entity" },
+  { name = "i", type = "i64[2]" },
+  { name = "f", type = "f64[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UnhandledInput"
+kind = "channel"
+summary = "Input records no UI node handled, copied here for the game."
+fields = [
+  { name = "kind", type = "u32" },
+  { name = "code", type = "u32" },
+  { name = "key", type = "u32" },
+  { name = "flags", type = "u32" },
+  { name = "cause", type = "u32" },
+  { name = "buttons", type = "u32" },
+  { name = "id", type = "u64" },
+  { name = "x", type = "f32" },
+  { name = "y", type = "f32" },
+  { name = "dx", type = "f32" },
+  { name = "dy", type = "f32" },
+]
+
+[[entry]]
+id = "luna.ui"
+kind = "singleton"
+summary = "The `luna.ui` singleton: holds `luna-ui::UiSettings`."
+
+[[entry]]
+id = "luna.ui.default_theme"
+kind = "singleton"
+summary = "The `luna.ui.default_theme` singleton: holds `luna-ecs::Hierarchy`, `luna-ui::UiTheme`, `luna-ui::UiThemeFallbacks`."
+
+[[entry]]
+id = "luna-ui::UiSplit"
+kind = "component"
+summary = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two."
+details = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two. Bar `i` sits at its default position plus offset `i` of the `split_offsets` blob, clamped to the panes' minimum and maximum sizes; `collapsed` puts every bar at its default and stops dragging. `dragger_visibility` (`DRAGGER_*`) hides the grabber or the gap. The drag area of a bar is inset by the margins across the axis and shifted by `drag_area_offset` along it."
+fields = [
+  { name = "drag_area_margin_begin", type = "i32" },
+  { name = "drag_area_margin_end", type = "i32" },
+  { name = "drag_area_offset", type = "i32" },
+  { name = "vertical", type = "bool" },
+  { name = "collapsed", type = "bool" },
+  { name = "dragging_enabled", type = "bool" },
+  { name = "dragger_visibility", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiSplitDragger"
+kind = "component"
+summary = "The drag area of bar `index` of the split it is a part of."
+details = "The drag area of bar `index` of the split it is a part of. While `dragging`, `start_offset` is the bar's offset at the press and `from` the press along the axis in the split."
+fields = [
+  { name = "index", type = "u32" },
+  { name = "start_offset", type = "i32" },
+  { name = "from", type = "i32" },
+  { name = "dragging", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiShortcutDef"
+kind = "component"
+summary = "Tag of a shortcut entity; its inputs are the `SHORTCUT_EVENTS` blob."
+
+[[entry]]
+id = "luna-ui::UiShortcut"
+kind = "component"
+summary = "On a node: the shortcut entity that triggers it."
+details = "On a node: the shortcut entity that triggers it. A press of one of the shortcut's inputs that nothing else handled, while the node is visible, emits `shortcut` (source the node, `item` the shortcut) and is handled. With `UiFocus::shortcut_context` set the node fires only while the focus owner is that node or inside it, and before nodes without a context; otherwise later nodes in tree order come first."
+fields = [
+  { name = "shortcut", type = "entity" },
+]
+
+[[entry]]
+id = "luna-ui::UiDragSource"
+kind = "component"
+summary = "A node a left-button drag can start from."
+details = "A node a left-button drag can start from. The payload is of `kind` (a symbol) with the node's `DRAG_DATA` blob as its bytes."
+fields = [
+  { name = "preview", type = "entity" },
+  { name = "kind", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiDropTarget"
+kind = "component"
+summary = "A node that takes dropped payloads of one of `kinds` where the pointer lies in `area`."
+details = "A node that takes dropped payloads whose kind is one of `kinds` (symbols; 0 names nothing) where the pointer lies in `area` (x, y, width, height in the node's rect space; a zero width or height means the whole rect)."
+fields = [
+  { name = "kinds", type = "u32[4]" },
+  { name = "area", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UiDrag"
+kind = "component"
+summary = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it."
+details = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it; `successful` tells whether the last drag ended in a drop."
+fields = [
+  { name = "source", type = "entity" },
+  { name = "preview", type = "entity" },
+  { name = "target", type = "entity" },
+  { name = "kind", type = "u32" },
+  { name = "dragging", type = "bool" },
+  { name = "successful", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiHandledInput"
+kind = "channel"
+summary = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it."
+details = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it, so the UI only keeps the hover and the held buttons up to date and leaves it out of `UnhandledInput`. Send it in `First`, after `luna.platform` sent the record and before `luna.ui.route`."
+fields = [
+  { name = "seq", type = "u64" },
+]
+
+[[entry]]
+id = "luna.ui.api.v1.drag_force"
+kind = "api"
+summary = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`."
+details = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`, shown under the pointer by `preview` unless it is 0; the next left press drops it on the pressed node. `NOT_FOUND` if `source` is not a UI node, `CONFLICT` while another drag is in progress, `INVALID` if `preview` cannot be shown (it holds `source`)."
+params = [
+  { name = "source", type = "entity" },
+  { name = "preview", type = "entity" },
+  { name = "kind", type = "u32" },
+]
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.api.v1.drag_cancel"
+kind = "api"
+summary = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful."
+details = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.focus.v1.grab"
+kind = "api"
+summary = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`."
+details = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`, the root `focus_changed`, `node` `focus_entered` (cause api). `NOT_FOUND` if `node` is not in a UI root's tree, `FAILED` if its focus mode (with `behavior_recursive` applied) is none."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::FocusDone"
+
+[[entry]]
+id = "luna.ui.focus.v1.release"
+kind = "api"
+summary = "Takes the keyboard focus from `node` if it holds it; `node` gets `focus_exited`."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::FocusDone"
+
+[[entry]]
+id = "luna-ui::UiJoystick"
+kind = "component"
+summary = "A virtual joystick's configuration (Godot's `VirtualJoystick`)."
+details = "A virtual joystick's configuration (Godot's `VirtualJoystick`). The actions are symbols naming `luna.platform` actions (`ui_left`, `ui_right`, `ui_up`, `ui_down` by default). `joystick_size` and `tip_size` are the base's and the tip's diameters; the clamp zone's radius is `joystick_size / 2 × clampzone_ratio`, the dead zone's `deadzone_ratio` of it."
+fields = [
+  { name = "action_left", type = "u32" },
+  { name = "action_right", type = "u32" },
+  { name = "action_up", type = "u32" },
+  { name = "action_down", type = "u32" },
+  { name = "initial_offset_ratio", type = "f32[2]" },
+  { name = "joystick_size", type = "f32" },
+  { name = "tip_size", type = "f32" },
+  { name = "deadzone_ratio", type = "f32" },
+  { name = "clampzone_ratio", type = "f32" },
+  { name = "mode", type = "u8" },
+  { name = "visibility", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiJoystickState"
+kind = "component"
+summary = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space)."
+details = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space), the input vector (scaled past the dead zone, length up to 1) and the raw one (the tip's offset over the clamp radius), and whether it is pressed, gives input, has moved since the press and went back into the dead zone after giving input."
+fields = [
+  { name = "touch", type = "u64" },
+  { name = "base", type = "f32[2]" },
+  { name = "tip", type = "f32[2]" },
+  { name = "rest", type = "f32[2]" },
+  { name = "input", type = "f32[2]" },
+  { name = "raw", type = "f32[2]" },
+  { name = "pressed", type = "bool" },
+  { name = "has_input", type = "bool" },
+  { name = "has_moved", type = "bool" },
+  { name = "flick_canceled", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiViewPanner"
+kind = "component"
+summary = "A view panner's configuration and state."
+details = "A view panner's configuration and state. `shortcut` is the `UiShortcutDef` entity of the hold-to-pan key (none: Space). `scroll_speed` is the pan per wheel line, below 1 counting as 1; `scroll_zoom_factor` the zoom per wheel step, at most 1 counting as 1.1. `enable_rmb` lets the right button drag, `force_drag` the left one; with `simple_panning` the pan key alone pans. Written by the interpreter: `drag` (`PAN_DRAG_*`), `pan_key` (held), `zoom_origin` (a drag zoom's fixed point), `last` (the pointer as last seen), `finger` (the touch driving a pan, its id + 1; 0 none) and `finger_at` (where it was)."
+fields = [
+  { name = "shortcut", type = "entity" },
+  { name = "finger", type = "u64" },
+  { name = "zoom_origin", type = "f32[2]" },
+  { name = "last", type = "f32[2]" },
+  { name = "finger_at", type = "f32[2]" },
+  { name = "scroll_speed", type = "i32" },
+  { name = "scroll_zoom_factor", type = "f32" },
+  { name = "scheme", type = "u8" },
+  { name = "pan_axis", type = "u8" },
+  { name = "zoom_style", type = "u8" },
+  { name = "enable_rmb", type = "bool" },
+  { name = "simple_panning", type = "bool" },
+  { name = "force_drag", type = "bool" },
+  { name = "drag", type = "u8" },
+  { name = "pan_key", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiRange"
+kind = "component"
+summary = "A value between `min` and `max` with step, page and rounding, shared by sliders, scroll bars and progress bars."
+details = "A value between `min` and `max` (Godot's Range). Setting the value snaps it to whole `step`s from `min` (when `step` > 0, in decimal), rounds it when `rounded`, then clamps it to `max - page` and to `min` unless `allow_greater` / `allow_lesser`. A range whose `share` names another range joins that range's group: one model (every field but `share` and `rounded`) that `luna.ui` mirrors into each member."
+fields = [
+  { name = "share", type = "entity" },
+  { name = "min", type = "f64" },
+  { name = "max", type = "f64" },
+  { name = "step", type = "f64" },
+  { name = "page", type = "f64" },
+  { name = "value", type = "f64" },
+  { name = "exp_ratio", type = "bool" },
+  { name = "rounded", type = "bool" },
+  { name = "allow_greater", type = "bool" },
+  { name = "allow_lesser", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiSlider"
+kind = "component"
+summary = "A slider over the node's `UiRange`; the minimum is at the left, or at the bottom when `vertical`."
+details = "A slider over the node's `UiRange` (Godot's Slider; the minimum is at the left, or at the bottom when `vertical`). While `editable`: a left press jumps the value under the pointer and drags it (`drag_started`, `value_changed` even when the value stays, then `value_changed` per move, `drag_ended` with `i0` 1 when the value moved), the wheel steps it while `scrollable`, and the focused slider steps it with `ui_left` / `ui_right` (or `ui_up` / `ui_down`) by `custom_step` (the range's step while below 0) and jumps to the ends with `ui_home` / `ui_end`; it consumes those actions. `tick_count` ticks (2 or more) are drawn at `ticks_position` (`TICK_POSITION_*`), the end ones only with `ticks_on_borders`. `luna.ui` writes `dragging`, `grab_pos`, `grab_ratio`, `ratio_before` and `held`."
+fields = [
+  { name = "custom_step", type = "f64" },
+  { name = "grab_ratio", type = "f64" },
+  { name = "ratio_before", type = "f64" },
+  { name = "grab_pos", type = "f32" },
+  { name = "tick_count", type = "i32" },
+  { name = "vertical", type = "bool" },
+  { name = "editable", type = "bool" },
+  { name = "scrollable", type = "bool" },
+  { name = "ticks_on_borders", type = "bool" },
+  { name = "ticks_position", type = "u8" },
+  { name = "dragging", type = "bool" },
+  { name = "held", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiScrollBar"
+kind = "component"
+summary = "A scroll bar over the node's `UiRange`; the grabber is as long as the page."
+details = "A scroll bar over the node's `UiRange` (Godot's ScrollBar; the minimum is at the left, or the top when `vertical`); the grabber is as long as the page. A left press on the `decrement` / `increment` buttons steps by `custom_step` (the range's step while below 0), before or after the grabber pages (smoothly at 500 units a second with `smooth_scroll`), on the grabber drags it; the wheel scrolls an eighth of the page (a sixteenth of the range without one) per line; the focused bar steps with its arrows and jumps with `ui_home` / `ui_end` without consuming them. Each change from these emits `scrolling` after `value_changed`. `luna.ui` writes `target`, `drag_ratio`, `drag_from`, `dragging`, `scrolling`, `incr_active`, `decr_active`, `highlight` and `held`."
+fields = [
+  { name = "custom_step", type = "f64" },
+  { name = "target", type = "f64" },
+  { name = "drag_ratio", type = "f64" },
+  { name = "drag_from", type = "f32" },
+  { name = "vertical", type = "bool" },
+  { name = "smooth_scroll", type = "bool" },
+  { name = "dragging", type = "bool" },
+  { name = "scrolling", type = "bool" },
+  { name = "incr_active", type = "bool" },
+  { name = "decr_active", type = "bool" },
+  { name = "highlight", type = "u8" },
+  { name = "held", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiProgress"
+kind = "component"
+summary = "A progress bar over the node's `UiRange`: a fill as far as the value, an optional percentage, or an indeterminate sweep."
+details = "A progress bar over the node's `UiRange` (Godot's ProgressBar): the theme's `background` box, then its `fill` box as far as the value (`FILL_BEGIN_TO_END`, `_END_TO_BEGIN`, `_TOP_TO_BOTTOM`, `_BOTTOM_TO_TOP`), and the rounded percentage in the part label `percentage` while `show_percentage`. While `indeterminate` a fill twice the bar's thickness sweeps along it at least 200 units a second instead; `offset` is how far (written by `luna.ui`)."
+fields = [
+  { name = "offset", type = "f32" },
+  { name = "fill_mode", type = "u8" },
+  { name = "show_percentage", type = "bool" },
+  { name = "indeterminate", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTextureProgress"
+kind = "component"
+summary = "A progress bar drawn from textures over the node's `UiRange`: `under`, `progress` filled to the value by `fill_mode`, then `over`."
+details = "A texture progress bar over the node's `UiRange` (Godot's TextureProgressBar): texture entity `under` at the origin, `progress` filled to the value by `fill_mode` (`FILL_*`, from `progress_offset`; the radial modes sweep `radial_fill_degrees` from `radial_initial_angle`, clockwise from the top, around the texture's centre moved by `radial_center_offset`), then `over`, each tinted. With `nine_patch_stretch` the textures stretch over the node keeping `stretch_margins` (left, top, right, bottom) unscaled. Set the angles with `set_radial_initial_angle` and `set_fill_degrees`."
+fields = [
+  { name = "under", type = "entity" },
+  { name = "progress", type = "entity" },
+  { name = "over", type = "entity" },
+  { name = "tint_under", type = "f32[4]" },
+  { name = "tint_progress", type = "f32[4]" },
+  { name = "tint_over", type = "f32[4]" },
+  { name = "progress_offset", type = "f32[2]" },
+  { name = "radial_center_offset", type = "f32[2]" },
+  { name = "radial_initial_angle", type = "f32" },
+  { name = "radial_fill_degrees", type = "f32" },
+  { name = "stretch_margins", type = "i32[4]" },
+  { name = "fill_mode", type = "u8" },
+  { name = "nine_patch_stretch", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiPressable"
+kind = "component"
+summary = "Press and toggle behaviour of a button: `pressed` is the toggle state, `group` a `UiButtonGroup`; the rest is written by `luna.ui`."
+details = "Press and toggle behaviour (Godot's BaseButton). `pressed` is the toggle state; `group` a `UiButtonGroup` entity whose toggle members are exclusive. Written by `luna.ui`: `press_attempt` (a press is held), `pressing_inside` (the pointer is over the button while held), `down` (a `button_down` awaits its `button_up`), `touch` (the finger holding the press, its id + 1; 0 none) and `feedback_until` (`Time::elapsed` until which a shortcut press shows; 0 none)."
+fields = [
+  { name = "group", type = "entity" },
+  { name = "feedback_until", type = "f64" },
+  { name = "touch", type = "u64" },
+  { name = "button_mask", type = "u32" },
+  { name = "action_mode", type = "u8" },
+  { name = "toggle_mode", type = "bool" },
+  { name = "pressed", type = "bool" },
+  { name = "disabled", type = "bool" },
+  { name = "keep_pressed_outside", type = "bool" },
+  { name = "shortcut_feedback", type = "bool" },
+  { name = "press_attempt", type = "bool" },
+  { name = "pressing_inside", type = "bool" },
+  { name = "down", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiButtonGroup"
+kind = "component"
+summary = "A group of toggle buttons (those naming it in `UiPressable::group`) of which at most one is on."
+details = "A button group (Godot's ButtonGroup): at most one of the toggle buttons naming it in `UiPressable::group` is on; with `allow_unpress` that one may be turned off."
+fields = [
+  { name = "allow_unpress", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiButton"
+kind = "component"
+summary = "A themed button with text and an icon."
+details = "A themed button with text and an icon (Godot's Button). Its text is the `text` blob laid out by its `UiLabel` (`h_align` is Godot's `alignment`; autowrap, overrun, clipping, trim flags and direction as a label's). `icon` is a texture entity (none: the theme's `icon`, if any); `icon_align` and `v_icon_align` take the label's `ALIGN_*` and `VALIGN_*` values; `expand_icon` fits the icon to the room the text leaves."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "flat", type = "bool" },
+  { name = "icon_align", type = "u8" },
+  { name = "v_icon_align", type = "u8" },
+  { name = "expand_icon", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiCheck"
+kind = "component"
+summary = "A check indicator beside a button's text (`CHECK_*`): a box before it (a radio button while the button is in a group) or a switch after it."
+fields = [
+  { name = "style", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiLink"
+kind = "component"
+summary = "A link button: its text underlined by `underline` (`UNDERLINE_*`); pressing it opens the URI in its `URI_BLOB`."
+fields = [
+  { name = "underline", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiTextureButton"
+kind = "component"
+summary = "A button drawn from one texture per state, with an optional `UiBitMap` click mask."
+details = "A button drawn from textures (Godot's TextureButton): one per state (none falls back as Godot's do), `focused` drawn over it while the focus shows; `click_mask` a `UiBitMap` whose set bits are the only places the button is hit; `stretch_mode` takes the texture rect's `STRETCH_*` values."
+fields = [
+  { name = "normal", type = "entity" },
+  { name = "pressed", type = "entity" },
+  { name = "hover", type = "entity" },
+  { name = "disabled", type = "entity" },
+  { name = "focused", type = "entity" },
+  { name = "click_mask", type = "entity" },
+  { name = "stretch_mode", type = "u8" },
+  { name = "ignore_texture_size", type = "bool" },
+  { name = "flip_h", type = "bool" },
+  { name = "flip_v", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiBitMap"
+kind = "component"
+summary = "A `width` x `height` bit map in its `BITS_BLOB`, used as a texture button's click mask."
+fields = [
+  { name = "width", type = "u32" },
+  { name = "height", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiFoldable"
+kind = "component"
+summary = "A foldable container: its content shows while it is not `folded`."
+details = "A foldable container: its content shows while it is not `folded`. `group` is a `UiFoldableGroup` entity it belongs to. The title bar is at `title_position` (`TITLE_*`); the title text has `title_alignment` (`text::ALIGN_LEFT`, `_H_CENTER`, `_RIGHT`), `title_text_direction` (`text::TEXT_DIR_*`) and `title_overrun` (`text::OVERRUN_*`). `hovered` (written by `luna.ui`) is whether the pointer is over the title bar."
+fields = [
+  { name = "group", type = "entity" },
+  { name = "folded", type = "bool" },
+  { name = "title_position", type = "u8" },
+  { name = "title_alignment", type = "u8" },
+  { name = "title_text_direction", type = "u8" },
+  { name = "title_overrun", type = "u8" },
+  { name = "hovered", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiFoldableGroup"
+kind = "component"
+summary = "A foldable group: of the foldable containers whose `group` is this entity, at most one is expanded, and one always is unless `allow_folding_all`."
+fields = [
+  { name = "allow_folding_all", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiWorldPanel"
+kind = "component"
+summary = "Shows UI root `root` on this entity's quad and routes the pointer to it."
+details = "Shows UI root `root` on this entity's quad and routes the pointer to it. The quad is `size` (local units) centred on the entity's origin in its local XY plane, +Y up: the root's top-left corner is at local `(-size.x / 2, size.y / 2)`, its bottom-right at `(size.x / 2, -size.y / 2)`, so a quad mesh with texture coordinates (0, 0) at the top left whose material samples the root's target texture shows the root as it is routed. The pose is the entity's `luna-scene` one; the root is normally an offscreen root."
+fields = [
+  { name = "root", type = "entity" },
+  { name = "size", type = "f32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiWindow"
+kind = "component"
+summary = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags."
+details = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags. `owner` is the node it belongs to: the window holding `owner` is its parent window (none: the screen). A window is shown while its root's `UiCanvas::visible` is set. `luna.ui` writes `position` and `size` when it places, fits, moves or resizes the window."
+fields = [
+  { name = "owner", type = "entity" },
+  { name = "position", type = "f32[2]" },
+  { name = "size", type = "f32[2]" },
+  { name = "min_size", type = "f32[2]" },
+  { name = "max_size", type = "f32[2]" },
+  { name = "flags", type = "u32" },
+  { name = "initial_position", type = "u8" },
+  { name = "exclusive", type = "bool" },
+  { name = "wrap_controls", type = "bool" },
+  { name = "clamp_to_embedder", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiContentScale"
+kind = "component"
+summary = "How a root's content is scaled into its size: the stretch settings of a screen root or a window."
+fields = [
+  { name = "size", type = "f32[2]" },
+  { name = "factor", type = "f32" },
+  { name = "mode", type = "u8" },
+  { name = "aspect", type = "u8" },
+  { name = "stretch", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiPopup"
+kind = "component"
+summary = "Tag: the window is a popup; it closes when a parent window takes the window focus, on `ui_cancel` and on a close request."
+details = "Tag: the window is a popup (Godot's `Popup`): it closes when one of its parent windows takes the window focus, on `ui_cancel` and on a close request, and reports `popup_hidden`."
+
+[[entry]]
+id = "luna-ui::UiWindowState"
+kind = "component"
+summary = "Written by `luna.ui` on each window root: the popup safe rect, pending placement, whether it is shown and its popup state."
+details = "Written by `luna.ui` on each window root: the popup safe rect (empty while hidden), a placement waiting for layout, whether the window is shown (registered with the manager), a popup's state (popped up, closing at the end of the frame, why it hid) and whether a press on its close button is held there."
+fields = [
+  { name = "safe_rect", type = "f32[4]" },
+  { name = "request", type = "f32[4]" },
+  { name = "shown", type = "bool" },
+  { name = "popped_up", type = "bool" },
+  { name = "closing", type = "bool" },
+  { name = "close_pressed", type = "bool" },
+  { name = "pending", type = "u8" },
+  { name = "hide_reason", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiOverlays"
+kind = "component"
+summary = "On the `luna.ui` singleton: the window holding the window focus (keys go to its focus owner); none while the screen holds it."
+fields = [
+  { name = "focused", type = "entity" },
+]
+
+[[entry]]
+id = "luna.ui.api.v1.range_set"
+kind = "api"
+summary = "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says."
+details = "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says. Unless `silent`, a change emits `value_changed` (`f0` the value) from each of them. `NOT_FOUND` if `node` is not a UI node with a range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "value", type = "f64" },
+  { name = "silent", type = "bool" },
+]
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.api.v1.button_press"
+kind = "api"
+summary = "Presses button `node` as an accessibility click does."
+details = "Presses button `node` as an accessibility click does: a toggle button flips (turning on, it unpresses the rest of its group, which emits `pressed` with `item` the button) and emits `toggled`, then the button emits `pressed`; no `button_down` or `button_up`. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`, `FAILED` if it is disabled."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.api.v1.button_set_pressed"
+kind = "api"
+summary = "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode."
+details = "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode. Unless `silent` is 1, a change emits `toggled`, and turning on first unpresses the rest of its group, whose `pressed` names the button. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "pressed", type = "u32" },
+  { name = "silent", type = "u32" },
+]
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.foldable.v1.set_folded"
+kind = "api"
+summary = "Folds foldable container `node` (`folded` 1) or expands it (0) with its group's rules."
+details = "Folds foldable container `node` (`folded` 1) or expands it (0) with its group's rules: expanding folds the group's other members (silently) after the group emits `expanded` (`item` the container); folding the group's expanded container does nothing unless the group allows folding all. With `report` 1 the container then emits `folding_changed` (`i0` 1 folded) with the state it is in, even when nothing changed (Godot's `fold` and `expand`); with 0 it emits nothing (Godot's `set_folded`). Cause api. `NOT_FOUND` if `node` is no foldable container."
+params = [
+  { name = "node", type = "entity" },
+  { name = "folded", type = "u32" },
+  { name = "report", type = "u32" },
+]
+returns = "luna-ui::FoldableDone"
+
+[[entry]]
+id = "luna.ui.foldable.v1.set_group"
+kind = "api"
+summary = "Moves foldable container `node` into the `luna-ui::UiFoldableGroup` entity `group` (0: out of any group)."
+details = "Moves foldable container `node` into the `luna-ui::UiFoldableGroup` entity `group` (0: out of any group). Joining folded where nothing is expanded and folding all is not allowed expands it; joining expanded where a member is expanded folds it. Emits nothing. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `group` is no foldable group."
+params = [
+  { name = "node", type = "entity" },
+  { name = "group", type = "entity" },
+]
+returns = "luna-ui::FoldableDone"
+
+[[entry]]
+id = "luna.ui.foldable.v1.set_allow_folding_all"
+kind = "api"
+summary = "Sets whether every member of foldable group `group` may be folded (`allow` 1)."
+details = "Sets whether every member of foldable group `group` may be folded (`allow` 1). Disallowing it while every member is folded expands the first member (lowest entity index), with the group's `expanded`. `NOT_FOUND` if `group` is no foldable group."
+params = [
+  { name = "group", type = "entity" },
+  { name = "allow", type = "u32" },
+]
+returns = "luna-ui::FoldableDone"
+
+[[entry]]
+id = "luna.ui.foldable.v1.title_bar_control"
+kind = "api"
+summary = "With `add` 1 moves UI node `control` into the title bar of foldable container `node`, after its other title-bar controls (a part `title_bar` of `node`)."
+details = "With `add` 1 moves UI node `control` into the title bar of foldable container `node`, after its other title-bar controls (a part `title_bar` of `node`); with 0 takes it out, leaving it without a parent. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `control` cannot be added (not a UI node, or it holds `node`) or removed (not in the title bar)."
+params = [
+  { name = "node", type = "entity" },
+  { name = "control", type = "entity" },
+  { name = "add", type = "u32" },
+]
+returns = "luna-ui::FoldableDone"
+
+[[entry]]
+id = "luna.ui.window.v1.popup"
+kind = "api"
+summary = "Shows window root `window` at `rect` (an empty rect keeps its rect), taking the window focus unless it has `WINDOW_NO_FOCUS`."
+details = "Shows window root `window` at `rect` (x, y, width, height in the screen's logical units; an empty rect keeps its rect): `about_to_popup`, then the window shows (taking the window focus unless it has `WINDOW_NO_FOCUS`) and emits `visibility_changed`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `NOT_FOUND` if `window` is not a window root."
+params = [
+  { name = "window", type = "entity" },
+  { name = "rect", type = "f32[4]" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.popup_centered"
+kind = "api"
+summary = "Shows window root `window` centred in the screen, at least `size` big (zero: its own size), as `popup`."
+details = "Shows window root `window` centred in the screen, at least `size` big (zero: its own size), as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `ratio` is unused. `NOT_FOUND` if `window` is not a window root."
+params = [
+  { name = "window", type = "entity" },
+  { name = "size", type = "f32[2]" },
+  { name = "ratio", type = "f32" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.popup_centered_ratio"
+kind = "api"
+summary = "Shows window root `window` centred in the screen at `ratio` of the screen's size, as `popup`."
+details = "Shows window root `window` centred in the screen at `ratio` of the screen's size, as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `size` is unused. `NOT_FOUND` if `window` is not a window root, `INVALID` unless 0 < `ratio` <= 1."
+params = [
+  { name = "window", type = "entity" },
+  { name = "size", type = "f32[2]" },
+  { name = "ratio", type = "f32" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.popup_centered_clamped"
+kind = "api"
+summary = "Shows window root `window` centred in the screen at `size` (zero: its own size) but at most `ratio` of the screen, as `popup`."
+details = "Shows window root `window` centred in the screen at `size` (zero: its own size) but at most `ratio` of the screen, as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `NOT_FOUND` if `window` is not a window root."
+params = [
+  { name = "window", type = "entity" },
+  { name = "size", type = "f32[2]" },
+  { name = "ratio", type = "f32" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.hide"
+kind = "api"
+summary = "Hides window root `window` at once: a held window focus goes to its parent window (or the screen), a popup emits `popup_hidden`."
+details = "Hides window root `window` at once: a held window focus goes to its parent window (or the screen), a popup emits `popup_hidden`, then the window `visibility_changed`. `NOT_FOUND` if `window` is not a window root."
+params = [
+  { name = "window", type = "entity" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.grab_focus"
+kind = "api"
+summary = "Gives window root `window` the window focus, which `luna-ui::UiOverlays` on the `luna.ui` singleton shows, and raises it."
+details = "Gives window root `window` the window focus, which `luna-ui::UiOverlays` on the `luna.ui` singleton shows, and raises it: the window losing it emits `window_focus_exited`, `window` `window_focus_entered`, and popups below `window` close at the end of the frame. A window with `WINDOW_NO_FOCUS` is only raised and the focused window loses the focus. `NOT_FOUND` if `window` is not a window root."
+params = [
+  { name = "window", type = "entity" },
+]
+returns = "luna-ui::WindowDone"
+
+[[entry]]
+id = "luna.ui.window.v1.set_popup_safe_rect"
+kind = "api"
+summary = "Sets the popup safe rect of shown window root `window`, read from `safe_rect` of `luna-ui::UiWindowState` on the root."
+details = "Sets the popup safe rect of shown window root `window`, read from `safe_rect` of `luna-ui::UiWindowState` on the root; it reads empty again once the window hides. `NOT_FOUND` if `window` is not a window root, `FAILED` if it is not shown."
+params = [
+  { name = "window", type = "entity" },
+  { name = "rect", type = "f32[4]" },
+]
+returns = "luna-ui::WindowDone"

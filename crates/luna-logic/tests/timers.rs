@@ -112,3 +112,8 @@ fn a_paused_timer_does_not_tick_and_a_one_shot_timer_fires_once() {
     assert_eq!(app.world.get::<Timer>(paused).unwrap().fired, 0);
     assert_ne!(app.world.get::<Timer>(once).unwrap().flags & TIMER_DONE, 0);
 }
+
+#[test]
+fn the_logic_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(app, LOGIC).unwrap();
+}

@@ -1,0 +1,30 @@
+# luna.assets: importing source files into the World through importer API tables.
+
+[[entry]]
+id = "asset.import"
+kind = "capability"
+summary = "Imports a source file into an asset entity, unless it is up to date."
+
+[[entry]]
+id = "luna-scene::Asset"
+kind = "component"
+summary = "An imported asset."
+details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `Guid` is a hash of its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`."
+fields = [
+  { name = "importer", type = "u32" },
+  { name = "version", type = "u32" },
+  { name = "hash", type = "u32[4]" },
+  { name = "state", type = "u32" },
+]
+
+[[entry]]
+id = "luna.assets.importer.v1.register"
+kind = "api"
+summary = "Makes the API table named by symbol `importer` the importer of source files whose extension (lowercase, without the dot) is symbol `extension`."
+details = "Makes the API table named by symbol `importer` the importer of source files whose extension (lowercase, without the dot) is symbol `extension`, at importer version `version`. The importer table's entry 0 (`import`, `exclusive`, input `luna-scene::Import { asset, source }`, output `luna-scene::Empty`) reads the source bytes in blob `luna-scene::source` of `source` and writes the imported form (components and blobs) onto `asset`; an error status fails the import. A later registration for the same extension replaces the importer; a higher version makes assets imported with a lower one import again. `NOT_FOUND` if a symbol is not interned."
+params = [
+  { name = "extension", type = "u32" },
+  { name = "importer", type = "u32" },
+  { name = "version", type = "u32" },
+]
+returns = "luna-scene::Empty"

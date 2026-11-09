@@ -158,6 +158,37 @@ pub fn buffer_round_trip(device: &mut Device) {
 
 /// Many host writes between submits that are never waited on, several megabytes in all, plus one
 /// write of several megabytes: each submit's copy sees the bytes written before it.
+/// Host writes land in order: a range written twice before a submit holds the second bytes,
+/// and a write after a submit that copies from the buffer does not reach that copy.
+pub fn rewrites_land_in_order_with_earlier_submits(device: &mut Device) {
+    let usage = BufferUsage::COPY_SRC | BufferUsage::COPY_DST;
+    let (a, b, c) = (
+        buffer(device, 256, usage),
+        buffer(device, 256, usage),
+        buffer(device, 256, usage),
+    );
+    let copy = |device: &mut Device, dst| {
+        let mut list = CommandList::new();
+        list.push(Command::CopyBufferToBuffer {
+            src: a,
+            src_offset: 0,
+            dst,
+            dst_offset: 0,
+            size: 256,
+        });
+        device.submit(&list).unwrap();
+    };
+    device.write_buffer(a, 0, &[1; 256]).unwrap();
+    device.write_buffer(a, 64, &[2; 128]).unwrap();
+    copy(device, b);
+    device.write_buffer(a, 0, &[3; 256]).unwrap();
+    copy(device, c);
+    let mut first = vec![1u8; 256];
+    first[64..192].fill(2);
+    assert_eq!(device.read_buffer(b, 0, 256).unwrap(), first);
+    assert_eq!(device.read_buffer(c, 0, 256).unwrap(), vec![3u8; 256]);
+}
+
 pub fn host_writes_land_intact_while_earlier_submits_run(device: &mut Device) {
     const PIECES: [u64; 4] = [4, 1020, 65_548, 200_000];
     const FRAMES: u64 = 20;

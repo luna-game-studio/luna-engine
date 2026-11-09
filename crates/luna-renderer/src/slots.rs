@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use luna_ecs::{BlobId, Entity, QueryState, Symbol, World, component};
 use luna_platform::log;
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::assets::Logs;
@@ -162,6 +162,18 @@ impl Slot {
             Slot::PostProcess => "post_process",
             Slot::Overlay => "overlay",
             Slot::Ui => "ui",
+        }
+    }
+
+    /// The start of the names of this slot's passes, which end in the pass entity's bits.
+    fn prefix(self) -> &'static str {
+        match self {
+            Slot::Simulate => "simulate.",
+            Slot::AfterGbuffer => "after_gbuffer.",
+            Slot::AfterLighting => "after_lighting.",
+            Slot::PostProcess => "post_process.",
+            Slot::Overlay => "overlay.",
+            Slot::Ui => "ui.",
         }
     }
 
@@ -366,7 +378,7 @@ enum Work {
 /// One pass as one frame records it.
 #[derive(Clone)]
 struct FramePass {
-    name: String,
+    name: Name,
     slot: Slot,
     pipe: Pipe,
     layout: BindGroupLayoutHandle,
@@ -887,7 +899,7 @@ impl Slots {
         }
 
         Ok(FramePass {
-            name: format!("{}.{}", slot.name(), e.to_bits()),
+            name: Name::indexed(slot.prefix(), e.to_bits()),
             slot,
             pipe,
             layout,
@@ -1172,7 +1184,7 @@ impl Imports {
     pub fn buffer(
         &mut self,
         g: &mut RenderGraph<'static>,
-        name: &str,
+        name: &'static str,
         handle: BufferHandle,
         desc: BufferDesc,
         state: ResourceState,
@@ -1287,7 +1299,7 @@ impl SlotFrame {
                 Pipe::Compute(_) => PassKind::Compute,
                 Pipe::Render(_) => PassKind::Render,
             };
-            let mut pass = g.add_pass(&p.name, kind);
+            let mut pass = g.add_pass(p.name, kind);
             for (i, a) in ids.iter().filter_map(|i| i.as_ref().ok()) {
                 pass = match *i {
                     Id::Buffer(b) => pass.buffer(b, *a),

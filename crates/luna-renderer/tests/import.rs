@@ -142,3 +142,8 @@ fn a_scene_references_an_imported_mesh_by_guid() {
     let field = &saved["entities"][0]["components"]["luna-renderer::MeshInstance"]["mesh"];
     assert_eq!(field, &imported["guid"]);
 }
+
+#[test]
+fn the_import_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(|| app("contract").0, RENDER_IMPORT).unwrap();
+}

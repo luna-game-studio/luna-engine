@@ -3,6 +3,7 @@
 name = "game.combat"
 version = "0.1.0"
 abi = "2.5"
+docs = "docs"
 
 [[requires]]
 name = "luna.physics"
