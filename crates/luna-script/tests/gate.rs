@@ -16,6 +16,10 @@
 //!
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
+//!
+//! The parallel gates run the system gate's system with `parallel` on over 1M rows on pools
+//! of 1, 8 and 12 threads (one replica per thread), and the large-scale study's frame of eight
+//! systems over 1M entities on 12 threads; run them one at a time (`--test-threads=1`).
 
 #![cfg_attr(not(feature = "v8"), allow(dead_code))]
 
@@ -70,18 +74,24 @@ export function load() {
 }
 "#;
 
-/// The script's integrate system in Rust: `P += V * dt` over the query's chunks.
-fn integrate(w: &mut World, q: &mut QueryState) {
-    q.for_each_chunk_raw(w, |c| {
-        // SAFETY: the query's columns, `len` rows each: V read, then P written, three f32s.
-        let v = unsafe { std::slice::from_raw_parts(c.columns[0] as *const [f32; 3], c.len) };
-        let p = unsafe { std::slice::from_raw_parts_mut(c.columns[1] as *mut [f32; 3], c.len) };
-        for (p, v) in p.iter_mut().zip(v) {
-            for k in 0..3 {
-                p[k] += v[k] * 0.016;
-            }
+/// The script's integrate system in Rust: `P += V * dt` over a chunk.
+fn integrate_chunk(c: luna_ecs::RawChunk) {
+    // SAFETY: the query's columns, `len` rows each: V read, then P written, three f32s.
+    let v = unsafe { std::slice::from_raw_parts(c.columns[0] as *const [f32; 3], c.len) };
+    let p = unsafe { std::slice::from_raw_parts_mut(c.columns[1] as *mut [f32; 3], c.len) };
+    for (p, v) in p.iter_mut().zip(v) {
+        for k in 0..3 {
+            p[k] += v[k] * 0.016;
         }
-    });
+    }
+}
+
+fn integrate(w: &mut World, q: &mut QueryState) {
+    q.for_each_chunk_raw(w, integrate_chunk);
+}
+
+fn integrate_par(w: &mut World, q: &mut QueryState) {
+    q.par_for_each_chunk_raw(w, integrate_chunk);
 }
 
 /// The Rust body of a system.
@@ -551,4 +561,261 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     let median = times[times.len() / 2];
     println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
     assert!(median <= 5.0, "{median:.3} ms");
+}
+
+/// Runs `f` on a pool of `threads` threads.
+fn on_threads<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
+    pool.install(f)
+}
+
+/// Runs 50 frames on V8 first: each replica's JIT warms up on its own share of the chunks, a
+/// twelfth of what one context gets.
+fn warm(app: &mut App, backend: Backend) {
+    if backend == Backend::V8 {
+        for _ in 0..50 {
+            app.update();
+        }
+    }
+}
+
+/// The integrate system with `parallel` on: its frame time on `backend` over `rows` rows with
+/// `threads` threads.
+fn parallel_integrate_on(backend: Backend, threads: usize, rows: usize) -> f64 {
+    on_threads(threads, || {
+        let mut app = app();
+        let js = INTEGRATE.replace("query:", "parallel: true, query:");
+        with_backend(backend, || script(&mut app, "t.gate", "", &js).unwrap());
+        integrate_world(&mut app, rows, 1);
+        warm(&mut app, backend);
+        let ms = frame_ms(&mut app, 10);
+        assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
+        ms
+    })
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn a_1m_row_parallel_system_on_8_threads_is_at_least_4x_faster_than_on_1_on_quickjs() {
+    let one = parallel_integrate_on(Backend::QuickJs, 1, 1_000_000);
+    let eight = parallel_integrate_on(Backend::QuickJs, 8, 1_000_000);
+    let twelve = parallel_integrate_on(Backend::QuickJs, 12, 1_000_000);
+    let speedup = one / eight;
+    println!(
+        "1M rows, parallel, on QuickJS-NG: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
+         ({speedup:.2}x), {twelve:.2} ms on 12"
+    );
+    assert!(speedup >= 4.0, "{speedup:.2}x");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+#[cfg(feature = "v8")]
+fn a_1m_row_parallel_system_on_v8_replicas() {
+    let one = parallel_integrate_on(Backend::V8, 1, 1_000_000);
+    let twelve = parallel_integrate_on(Backend::V8, 12, 1_000_000);
+    let rust = on_threads(12, || {
+        let mut app = App::new();
+        let system = json!({ "name": "t.rust.integrate", "parallel": true, "terms": [
+            { "access": "read", "component": "t.gate::V" },
+            { "access": "write", "component": "t.gate::P" }] });
+        app.add_module(Rust::new(&[P, V], system, integrate_par))
+            .unwrap();
+        integrate_world(&mut app, 1_000_000, 1);
+        frame_ms(&mut app, 10)
+    });
+    println!(
+        "1M rows, parallel, on V8: {one:.3} ms on 1 thread, {twelve:.3} ms on 12 ({:.2}x; \
+         Rust on 12 threads {rust:.3} ms, {:.2}x)",
+        one / twelve,
+        twelve / rust
+    );
+}
+
+/// The large-scale study's frame of eight systems (steer, flock, move, bounds, cull, regen,
+/// cooldown, count) as a script module; every system but the counting one is parallel.
+const FRAME: &str = r#"
+import { component, entity, f32, singleton, system, u32 } from "luna";
+const DT = Math.fround(1 / 60);
+const STEER = Math.fround(2 * DT), COHESION = Math.fround(0.5 * DT), BOUND = 120, VIEW_R2 = 3600;
+const Pos = component("t.frame::Pos", { x: f32, y: f32, z: f32 });
+const Vel = component("t.frame::Vel", { x: f32, y: f32, z: f32 });
+const Health = component("t.frame::Health", { hp: f32, max: f32, regen: f32 });
+const Cooldown = component("t.frame::Cooldown", { t: f32, period: f32 });
+const Target = component("t.frame::Target", { e: entity });
+const Flags = component("t.frame::Flags", { visible: u32, spare: u32 });
+const Anchors = component("t.frame::Anchors", { a0: entity, a1: entity, a2: entity,
+  a3: entity, a4: entity, a5: entity, a6: entity, a7: entity });
+let counted = 0;
+export function load() {
+  const anchors = singleton("t.frame.anchors");
+  system({ name: "t.frame.steer", parallel: true, query: { read: [Target, Pos], write: [Vel] },
+    run(chunk) {
+      const t = chunk.read(Target), p = chunk.read(Pos), v = chunk.write(Vel);
+      for (let i = 0; i < chunk.len; i++) {
+        const o = chunk.get(t.e(i), Pos);
+        if (o === undefined) continue;
+        const dx = o.x - p.x(i), dy = o.y - p.y(i), dz = o.z - p.z(i);
+        const s = STEER / Math.sqrt(dx * dx + dy * dy + dz * dz + 1);
+        v.setX(i, v.x(i) + dx * s);
+        v.setY(i, v.y(i) + dy * s);
+        v.setZ(i, v.z(i) + dz * s);
+      }
+    }});
+  system({ name: "t.frame.flock", after: ["t.frame.steer"], parallel: true,
+    query: { read: [Pos], write: [Vel] }, reads: [Anchors], run(chunk) {
+      const a = chunk.get(anchors, Anchors), ax = new Float32Array(24);
+      const ids = [a.a0, a.a1, a.a2, a.a3, a.a4, a.a5, a.a6, a.a7];
+      for (let k = 0; k < 8; k++) {
+        const q = chunk.get(ids[k], Pos);
+        ax[3 * k] = q.x; ax[3 * k + 1] = q.y; ax[3 * k + 2] = q.z;
+      }
+      const p = chunk.read(Pos), v = chunk.write(Vel);
+      for (let i = 0; i < chunk.len; i++) {
+        const x = p.x(i), y = p.y(i), z = p.z(i);
+        let best = Infinity, bi = 0;
+        for (let k = 0; k < 8; k++) {
+          const dx = ax[3 * k] - x, dy = ax[3 * k + 1] - y, dz = ax[3 * k + 2] - z;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < best) { best = d2; bi = k; }
+        }
+        v.setX(i, v.x(i) + (ax[3 * bi] - x) * COHESION);
+        v.setY(i, v.y(i) + (ax[3 * bi + 1] - y) * COHESION);
+        v.setZ(i, v.z(i) + (ax[3 * bi + 2] - z) * COHESION);
+      }
+    }});
+  system({ name: "t.frame.move", after: ["t.frame.flock"], parallel: true,
+    query: { read: [Vel], write: [Pos] }, run(chunk) {
+      const p = chunk.write(Pos), v = chunk.read(Vel);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, p.x(i) + v.x(i) * DT);
+        p.setY(i, p.y(i) + v.y(i) * DT);
+        p.setZ(i, p.z(i) + v.z(i) * DT);
+      }
+    }});
+  system({ name: "t.frame.bounds", after: ["t.frame.move"], parallel: true,
+    query: { write: [Pos, Vel] }, run(chunk) {
+      const p = chunk.write(Pos), v = chunk.write(Vel);
+      for (let i = 0; i < chunk.len; i++) {
+        const x = p.x(i), y = p.y(i), z = p.z(i);
+        if (x > BOUND) { p.setX(i, BOUND); v.setX(i, -v.x(i)); }
+        else if (x < -BOUND) { p.setX(i, -BOUND); v.setX(i, -v.x(i)); }
+        if (y > BOUND) { p.setY(i, BOUND); v.setY(i, -v.y(i)); }
+        else if (y < -BOUND) { p.setY(i, -BOUND); v.setY(i, -v.y(i)); }
+        if (z > BOUND) { p.setZ(i, BOUND); v.setZ(i, -v.z(i)); }
+        else if (z < -BOUND) { p.setZ(i, -BOUND); v.setZ(i, -v.z(i)); }
+      }
+    }});
+  system({ name: "t.frame.cull", after: ["t.frame.bounds"], parallel: true,
+    query: { read: [Pos], write: [Flags] }, run(chunk) {
+      const p = chunk.read(Pos), f = chunk.write(Flags);
+      for (let i = 0; i < chunk.len; i++) {
+        const x = p.x(i), y = p.y(i), z = p.z(i);
+        f.setVisible(i, x * x + y * y + z * z < VIEW_R2 ? 1 : 0);
+      }
+    }});
+  system({ name: "t.frame.regen", parallel: true, query: { write: [Health] }, run(chunk) {
+    const h = chunk.write(Health);
+    for (let i = 0; i < chunk.len; i++) {
+      const hp = h.hp(i) + h.regen(i) * DT, max = h.max(i);
+      h.setHp(i, hp < 0 ? 0 : hp > max ? max : hp);
+    }
+  }});
+  system({ name: "t.frame.cooldown", parallel: true, query: { write: [Cooldown] }, run(chunk) {
+    const c = chunk.write(Cooldown);
+    for (let i = 0; i < chunk.len; i++) {
+      let t = c.t(i) - DT;
+      if (t <= 0) t += c.period(i);
+      c.setT(i, t);
+    }
+  }});
+  system({ name: "t.frame.count", after: ["t.frame.cull", "t.frame.regen"],
+    query: { read: [Health, Flags] }, run(chunk) {
+      const h = chunk.read(Health), f = chunk.read(Flags);
+      let k = 0;
+      for (let i = 0; i < chunk.len; i++) {
+        if (f.visible(i) !== 0 && h.hp(i) < 0.5 * h.max(i)) k++;
+      }
+      counted += k;
+    }});
+}
+"#;
+
+/// The study's frame World: `n` entities with `Pos`, `Vel`, `Health`, `Cooldown` and `Flags`,
+/// every tenth also with a `Target` (another entity), initial values from a hash of the index;
+/// the first eight are the flock's anchors.
+fn frame_world(app: &mut App, n: u32) {
+    let hash = |i: u32, k: u32| {
+        let mut h = i.wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        (h ^ (h >> 12)) as f32 / u32::MAX as f32
+    };
+    let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
+    let mut ids = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let r = |k| hash(i, k);
+        let pos = f32s(&[
+            r(0) * 200.0 - 100.0,
+            r(1) * 200.0 - 100.0,
+            r(2) * 200.0 - 100.0,
+        ]);
+        let vel = f32s(&[r(3) * 2.0 - 1.0, r(4) * 2.0 - 1.0, r(5) * 2.0 - 1.0]);
+        let health = f32s(&[r(6) * 100.0, 100.0, r(7) * 4.0 - 1.0]);
+        let cooldown = f32s(&[r(8), 0.5 + r(9)]);
+        let mut parts: Vec<(&str, Vec<u8>)> = vec![
+            ("t.frame::Pos", pos),
+            ("t.frame::Vel", vel),
+            ("t.frame::Health", health),
+            ("t.frame::Cooldown", cooldown),
+            ("t.frame::Flags", vec![0; 8]),
+        ];
+        if i % 10 == 0 && i > 0 {
+            let target: luna_ecs::Entity = ids[(r(10) * i as f32) as usize % ids.len()];
+            parts.push(("t.frame::Target", target.to_bits().to_ne_bytes().to_vec()));
+        }
+        let parts: Vec<(&str, &[u8])> = parts.iter().map(|(c, b)| (*c, &b[..])).collect();
+        ids.push(spawn(app, &parts));
+    }
+    let anchors: Vec<u8> = ids[..8]
+        .iter()
+        .flat_map(|e| e.to_bits().to_ne_bytes())
+        .collect();
+    let e = app.world.find_singleton("t.frame.anchors").unwrap();
+    let c = id(app, "t.frame::Anchors");
+    app.world.insert_raw(e, &[(c, &anchors)]).unwrap();
+}
+
+/// The frame of eight systems over 1M entities on `backend` with `threads` threads.
+fn frame_on(backend: Backend, threads: usize, frames: usize) -> f64 {
+    on_threads(threads, || {
+        let mut app = app();
+        with_backend(backend, || script(&mut app, "t.frame", "", FRAME).unwrap());
+        frame_world(&mut app, 1_000_000);
+        warm(&mut app, backend);
+        let ms = frame_ms(&mut app, frames);
+        assert_eq!(state(&app, "t.frame"), Some(ModuleState::Enabled));
+        ms
+    })
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
+    let quickjs = frame_on(Backend::QuickJs, 12, 5);
+    println!(
+        "8 systems over 1M entities on 12 threads: QuickJS-NG {quickjs:.1} ms per frame \
+         (the study's quickjs-par 249 ms, rust-par 3.58 ms)"
+    );
+    #[cfg(feature = "v8")]
+    {
+        let v8 = frame_on(Backend::V8, 12, 20);
+        println!(
+            "8 systems over 1M entities on 12 threads: V8 {v8:.2} ms per frame \
+             (the study's v8-par 9.34 ms, rust-par 3.58 ms)"
+        );
+    }
 }

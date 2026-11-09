@@ -2846,6 +2846,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span",
  "oxc_transformer",
+ "rayon",
  "rquickjs",
  "serde_json",
  "v8",

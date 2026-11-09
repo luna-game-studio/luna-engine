@@ -99,6 +99,7 @@ pub(crate) struct V8 {
     heap: Box<Heap>,
     /// The raw functions' data, which their callbacks point at.
     _bound: Box<[Bound]>,
+    program: Arc<Program>,
 }
 
 /// How a call into the script ended.
@@ -597,7 +598,7 @@ impl V8 {
             .collect();
         isolate.set_slot(Slot {
             _shared: shared,
-            program,
+            program: program.clone(),
             modules: HashMap::new(),
             names: HashMap::new(),
         });
@@ -615,6 +616,7 @@ impl V8 {
             isolate,
             heap,
             _bound: bound,
+            program,
         })
     }
 
@@ -781,5 +783,10 @@ impl Engine for V8 {
             let _ = o.detach(None);
             r.map(|_| ())
         })
+    }
+
+    fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
+        let r = V8::new(self.program.clone(), shared);
+        Some(r.map(|e| Box::new(e) as Box<dyn Engine>))
     }
 }

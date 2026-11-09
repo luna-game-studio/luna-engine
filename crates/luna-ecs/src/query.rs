@@ -949,14 +949,24 @@ impl<Q: QueryData> QueryState<Q> {
         world: &mut World,
         f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
     ) {
+        let buffers = self.par_chunk_commands(world, f);
+        Commands::apply_all(buffers, world);
+    }
+
+    /// Like `par_for_each_chunk_with_commands`, returning the per-range buffers in row order
+    /// instead of applying them, so a caller whose run failed can drop them.
+    pub fn par_chunk_commands(
+        &mut self,
+        world: &mut World,
+        f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
+    ) -> Vec<Commands> {
         let access = self.desc.terms.clone();
-        let buffers = self.par_run(world, |p, s, e, run, terms| {
+        self.par_run(world, |p, s, e, run, terms| {
             let mut cmds = Commands::new(None);
             let mut bufs = ChunkBufs::default();
             unsafe { p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c)) };
             cmds
-        });
-        Commands::apply_all(buffers, world);
+        })
     }
 }
 

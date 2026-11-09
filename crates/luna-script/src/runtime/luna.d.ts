@@ -228,6 +228,9 @@ export interface SystemDesc {
   blobWrites?: BlobHandle[];
   sends?: ChannelHandle[];
   readsEvents?: ChannelHandle[];
+  /** Natively, chunks run on the job pool when there are enough rows, each worker thread on its
+   *  own replica of the module, with its own module-level variables: a parallel `run` writes
+   *  nothing at module level. Serial on the web. */
   parallel?: boolean;
   run(chunk: Chunk): void;
 }

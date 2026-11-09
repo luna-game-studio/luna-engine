@@ -29,6 +29,12 @@ pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// How many replicas of script modules named `module` are alive in this process: one per pool
+/// thread once a parallel system of the module ran on the pool, none after it unloads.
+pub fn replicas(module: &str) -> usize {
+    crate::replica::live(module)
+}
+
 /// Runs `check_module`, `check_docs` and, if the module registers capabilities,
 /// `check_capabilities` on script module `module` in the Apps `make_app` builds, once on every
 /// backend of [`backends`]. Each problem names its backend.

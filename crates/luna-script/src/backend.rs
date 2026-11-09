@@ -179,6 +179,13 @@ pub(crate) trait Engine: Send + Sync {
     }
     /// Refills a sandboxed module's fuel; engines without fuel ignore it.
     fn refuel(&self) {}
+    /// A fresh context of the same module on the same engine, with the same limits and the
+    /// same fuel, for a replica whose raw functions act on `shared`; `None` for an engine that
+    /// runs parallel systems serially.
+    fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
+        let _ = shared;
+        None
+    }
 }
 
 /// Makes the engine `backend` for a script module.

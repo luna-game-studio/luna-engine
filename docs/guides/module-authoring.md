@@ -234,6 +234,7 @@ luna_module_end(app);
 
 - A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module.
 - A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
+- A script system with `parallel: true` runs its chunks on the job pool natively, each worker thread on its own replica of the script module: its own context with its own module-level variables. So a parallel `run` writes nothing at module level (a counter or cache there would differ per thread and per thread count); what it keeps goes into components. A replica runs the module's `load` again and must register the same things in the same order, so `load` depends on nothing but its own source. On the web, parallel systems run serially.
 
 ## 6. API tables
 
