@@ -163,11 +163,16 @@ impl DocStore {
 
     /// `(module, entries)` of every loaded module, parsing what was not parsed yet.
     pub(crate) fn modules(&mut self) -> impl Iterator<Item = (&str, &[DocEntry])> {
-        for m in &mut self.modules {
-            if m.parsed.is_none() {
-                m.parsed = Some(parse_files(&m.files, self.root.as_deref()));
-            }
-        }
+        let todo: Vec<&mut ModuleDocs> = self
+            .modules
+            .iter_mut()
+            .filter(|m| m.parsed.is_none())
+            .collect();
+        let root = self.root.as_deref();
+        let parsed = par_map(&todo, |m| parse_files(&m.files, root));
+        todo.into_iter()
+            .zip(parsed)
+            .for_each(|(m, p)| m.parsed = Some(p));
         let modules = self.modules.iter();
         modules.map(|m| (m.module.as_str(), &m.parsed.as_ref().unwrap().0[..]))
     }
@@ -320,6 +325,19 @@ pub(crate) fn search(
     Ok(json!({ "hits": hits, "total": total }))
 }
 
+/// `items` mapped by `f`, in order, on rayon's pool where there are threads: parsing and
+/// indexing every module's docs is the first search's cost.
+#[cfg(not(target_arch = "wasm32"))]
+fn par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync + Send) -> Vec<U> {
+    use rayon::prelude::*;
+    items.par_iter().map(f).collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn par_map<T, U>(items: &[T], f: impl Fn(&T) -> U) -> Vec<U> {
+    items.iter().map(f).collect()
+}
+
 /// Whether version `a` comes before `b`, comparing dot-separated numbers.
 fn older(a: &str, b: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
@@ -465,17 +483,18 @@ impl Index {
         modules: impl Iterator<Item = (&'a str, &'a [DocEntry])>,
         caps: &CapabilityRegistry,
     ) -> Self {
-        let mut entries: Vec<Indexed> = Vec::new();
+        let mut work: Vec<(&str, Cow<DocEntry>, Option<&CapabilityDesc>)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (module, list) in modules {
-            for e in list.iter().filter(|e| seen.insert(e.id.clone())) {
+            for e in list.iter().filter(|e| seen.insert(e.id.as_str())) {
                 let cap = (e.kind == "capability").then(|| caps.get(&e.id)).flatten();
-                entries.push(indexed(module, e, cap));
+                work.push((module, Cow::Borrowed(e), cap));
             }
         }
-        for (module, d) in caps.iter().filter(|(_, d)| !seen.contains(&d.id)) {
-            entries.push(indexed(module, &capability_entry(d), Some(d)));
+        for (module, d) in caps.iter().filter(|(_, d)| !seen.contains(d.id.as_str())) {
+            work.push((module, Cow::Owned(capability_entry(d)), Some(d)));
         }
+        let entries = par_map(&work, |(module, e, cap)| indexed(module, e, *cap));
         let mut df = HashMap::new();
         for e in &entries {
             for term in e.tf.keys() {
