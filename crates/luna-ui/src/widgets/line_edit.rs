@@ -366,15 +366,22 @@ impl Follow {
         for c in &mut self.every {
             every |= world.read_changes(c).is_none_or(|l| !l.is_empty());
         }
-        for (logs, to) in [(&mut self.own, &mut out), (&mut self.placed, &mut placed)] {
-            for c in logs {
-                match world.read_changes(c) {
-                    Some(l) => to.extend(l),
-                    None => every = true,
-                }
+        for c in &mut self.own {
+            match world.read_changes(c) {
+                Some(l) => out.extend(l),
+                None => every = true,
             }
         }
-        placed.retain(|e| !out.contains(e));
+        // Every node's rect changes on a resize: only the fields' matter. A field is synced in
+        // full first, which keeps its buffer.
+        let kept = FIELDS.read(world);
+        let field = |e: &&Entity| kept.as_ref().is_some_and(|f| f.buffers.contains_key(*e));
+        for c in &mut self.placed {
+            match world.read_changes(c) {
+                Some(l) => placed.extend(l.iter().filter(field).filter(|e| !out.contains(*e))),
+                None => every = true,
+            }
+        }
         (!every).then_some((out, placed))
     }
 }

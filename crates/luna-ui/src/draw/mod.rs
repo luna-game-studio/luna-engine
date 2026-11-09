@@ -586,12 +586,19 @@ impl Draw {
         let mut relocate = vec![];
         // A full repaint paints every node anyway.
         if !full {
-            for e in sized {
-                let r = self.relocs.get(&e);
-                let only_rect = !all_labels && !moved.contains(&e) && !labels.contains(&e);
-                match r.filter(|_| only_rect) {
-                    Some(r) if r.geometry != glyphs::geometry(world, e) => relocate.push(e),
-                    Some(_) => {}
+            // Worked out in parallel: what each resized node needs.
+            let (relocs, kept) = (&self.relocs, &moved);
+            let needs = layout::par_map(&sized, |e| {
+                let only_rect = !all_labels && !kept.contains(&e) && !labels.contains(&e);
+                match relocs.get(&e).filter(|_| only_rect) {
+                    Some(r) => Some(r.geometry != glyphs::geometry(world, e)),
+                    None => None,
+                }
+            });
+            for (e, need) in sized.into_iter().zip(needs) {
+                match need {
+                    Some(true) => relocate.push(e),
+                    Some(false) => {}
                     None => {
                         moved.insert(e);
                     }
@@ -599,36 +606,46 @@ impl Draw {
             }
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
-            let panel = |e: &Entity| {
-                world.get::<UiPanelBox>(*e).is_some()
-                    || widgets::visuals::draws(world, *e)
-                    || widgets::joystick::draws(world, *e)
-                    || widgets::range::draws(world, *e)
-                    || widgets::button::draws(world, *e)
-                    || widgets::foldable::draws(world, *e)
-                    || widgets::line_edit::draws(world, *e)
-                    || widgets::spin_box::draws(world, *e)
-                    || widgets::menu::draws(world, *e)
-                    || widgets::scroll::draws(world, *e)
-                    || widgets::item_list::draws(world, *e)
-                    || widgets::subviewport::draws(world, *e)
-                    || widgets::video::draws(world, *e)
-                    || widgets::text_edit::draw::draws(world, *e)
-                    || widgets::rich_text::draws(world, *e)
-                    || widgets::graph::draws(world, *e)
+            let panel = |e: Entity| {
+                world.get::<UiPanelBox>(e).is_some()
+                    || widgets::visuals::draws(world, e)
+                    || widgets::joystick::draws(world, e)
+                    || widgets::range::draws(world, e)
+                    || widgets::button::draws(world, e)
+                    || widgets::foldable::draws(world, e)
+                    || widgets::line_edit::draws(world, e)
+                    || widgets::spin_box::draws(world, e)
+                    || widgets::menu::draws(world, e)
+                    || widgets::scroll::draws(world, e)
+                    || widgets::item_list::draws(world, e)
+                    || widgets::subviewport::draws(world, e)
+                    || widgets::video::draws(world, e)
+                    || widgets::text_edit::draw::draws(world, e)
+                    || widgets::rich_text::draws(world, e)
+                    || widgets::graph::draws(world, e)
             };
-            drawn.extend(moved.iter().copied().filter(panel));
-            // A graph node draws its ports where its children are.
-            drawn.extend(
-                moved
-                    .iter()
-                    .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
-            );
             let label = |e: Entity| {
                 world.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(world, e)
             };
-            let moved = moved.into_iter();
-            labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
+            let moved: Vec<Entity> = moved.into_iter().collect();
+            let glyphs = &self.glyphs;
+            let needs = layout::par_map(&moved, |e| {
+                (
+                    panel(e),
+                    // A graph node draws its ports where its children are.
+                    widgets::graph_node::slot_owner(world, e),
+                    label(e) && glyphs.reshaped(world, e),
+                )
+            });
+            for (e, (panel, owner, label)) in moved.into_iter().zip(needs) {
+                if panel {
+                    drawn.insert(e);
+                }
+                drawn.extend(owner);
+                if label {
+                    labels.insert(e);
+                }
+            }
         }
         if full || all_labels {
             labels = text_nodes(world);
@@ -1550,8 +1567,8 @@ struct Placing {
 }
 
 impl Placing {
-    /// Writes node `e`'s transform entries for its global `g` (in the root's list space): its
-    /// own, then one per custom transform; the entries that changed go to `dirty`.
+    /// Writes node `e`'s transform entries for its global `g` (in the root's list space); the
+    /// entries that changed go to `dirty`.
     #[allow(clippy::too_many_arguments)]
     fn entries(
         &self,
@@ -1564,6 +1581,22 @@ impl Placing {
         clip: u32,
         dirty: &mut Vec<u32>,
     ) {
+        let values = self.values(world, run, e, g, flags, clip);
+        write_entries(pool, run.xforms, values, dirty);
+    }
+
+    /// Node `e`'s transform entries for its global `g`: its own, then one per custom
+    /// transform.
+    #[allow(clippy::too_many_arguments)]
+    fn values(
+        &self,
+        world: &World,
+        run: &Run,
+        e: Entity,
+        g: &UiGlobal,
+        flags: u32,
+        clip: u32,
+    ) -> Vec<UiXform> {
         let mut x = g.xform;
         if self.snap && x[1] == 0.0 && x[2] == 0.0 {
             x[4] = (x[4] * self.scale).round() / self.scale;
@@ -1572,26 +1605,39 @@ impl Placing {
         let own = world
             .get::<UiModulate>(e)
             .map_or([1.0; 4], |m| m.self_color);
-        for k in 0..=run.customs.len() {
-            let m = if k == 0 {
-                x
-            } else {
-                layout::mul(&x, &run.customs[k - 1])
-            };
-            let entry = UiXform {
-                axes: [m[0], m[1], m[2], m[3]],
-                origin: [m[4], m[5]],
-                flags,
-                clip,
-                modulate: std::array::from_fn(|i| g.modulate[i] * own[i]),
-            };
-            let at = (run.xforms + k as u32) as usize;
-            if pool.xforms[at] != entry {
-                pool.xforms[at] = entry;
-                dirty.push(at as u32);
-            }
+        let entry = |m: [f32; 6]| UiXform {
+            axes: [m[0], m[1], m[2], m[3]],
+            origin: [m[4], m[5]],
+            flags,
+            clip,
+            modulate: std::array::from_fn(|i| g.modulate[i] * own[i]),
+        };
+        let customs = run.customs.iter().map(|c| entry(layout::mul(&x, c)));
+        std::iter::once(entry(x)).chain(customs).collect()
+    }
+}
+
+/// Writes transform entries from `at` on; the ones that changed go to `dirty`.
+fn write_entries(pool: &mut Pool, at: u32, values: Vec<UiXform>, dirty: &mut Vec<u32>) {
+    for (k, entry) in values.into_iter().enumerate() {
+        let at = at as usize + k;
+        if pool.xforms[at] != entry {
+            pool.xforms[at] = entry;
+            dirty.push(at as u32);
         }
     }
+}
+
+/// What a moved node asks of [`Draw::moves`].
+enum Move {
+    /// Nothing: it was not drawn.
+    Hidden,
+    /// Its clip left nothing of it; check that it still does.
+    Clipped,
+    /// A walk: it changed its z, turned transparent or started or stopped clipping.
+    Walk,
+    /// Its new transform entries (from the given entry on) and whether it clips.
+    Entries(Option<(u32, Vec<UiXform>)>, bool),
 }
 
 /// Whether the walk left `s` out because its clip left nothing of it.
@@ -1659,33 +1705,47 @@ impl Draw {
             let mut ks: Vec<u32> = nodes.iter().filter_map(|e| at.get(e).copied()).collect();
             ks.sort_unstable();
             ks.dedup();
-            let mut clipping = vec![];
-            for &k in &ks {
-                let s = pool.seen[k as usize];
+            let placing = Placing { snap, scale };
+            let (seen, runs) = (&pool.seen, &self.runs);
+            let moved = layout::par_map(&ks, |k| {
+                let s = seen[k as usize];
                 if s.hidden {
-                    continue;
+                    return Move::Hidden;
+                }
+                if s.culled {
+                    return Move::Clipped;
                 }
                 let g = global(s.e);
-                if s.culled {
-                    // Clipped away: it may only stay so.
-                    clipping.push(k);
-                    continue;
-                }
                 if g.z.clamp(-Z_RANGE, Z_RANGE) != s.z || g.modulate[3] < MIN_ALPHA {
-                    return false;
+                    return Move::Walk;
                 }
                 // A label that starts or stops clipping its text.
                 let clip_text = world.get::<text::UiLabel>(s.e).is_some_and(|l| l.clip_text);
                 let clip_contents = world.get::<UiCanvas>(s.e).is_some_and(|c| c.clip_contents);
                 if (clip_text || clip_contents) != (s.own_clip != NO_CLIP) {
-                    return false;
+                    return Move::Walk;
                 }
-                if s.own_clip != NO_CLIP {
-                    let clips = |j: &u32| {
-                        let s = pool.seen[*j as usize];
-                        s.own_clip != NO_CLIP || clipped_away(&s)
-                    };
-                    clipping.extend((k..s.end).filter(clips));
+                let run = runs.get(&s.e).filter(|r| r.count > 0 && r.root == root);
+                let entries = run.map(|run| {
+                    let values = placing.values(world, run, s.e, &g, s.flags, s.clip);
+                    (run.xforms, values)
+                });
+                Move::Entries(entries, s.own_clip != NO_CLIP)
+            });
+            let mut clipping = vec![];
+            for (&k, m) in ks.iter().zip(&moved) {
+                match m {
+                    Move::Walk => return false,
+                    Move::Clipped => clipping.push(k),
+                    Move::Entries(_, true) => {
+                        let s = pool.seen[k as usize];
+                        let clips = |j: &u32| {
+                            let s = pool.seen[*j as usize];
+                            s.own_clip != NO_CLIP || clipped_away(&s)
+                        };
+                        clipping.extend((k..s.end).filter(clips));
+                    }
+                    _ => {}
                 }
             }
             let culled: HashSet<u32> = (clipping.iter().copied())
@@ -1719,22 +1779,11 @@ impl Draw {
                 pool.change(ui_buffer::CLIPS, 0..clips.len() as u32);
                 (pool.clips, pool.aabbs) = (clips, aabbs);
             }
-            let placing = Placing { snap, scale };
             let mut dirty = vec![];
-            for k in ks {
-                let s = pool.seen[k as usize];
-                if s.hidden {
-                    continue;
+            for m in moved {
+                if let Move::Entries(Some((at, values)), _) = m {
+                    write_entries(pool, at, values, &mut dirty);
                 }
-                let Some(run) = self
-                    .runs
-                    .get(&s.e)
-                    .filter(|r| r.count > 0 && r.root == root)
-                else {
-                    continue;
-                };
-                let g = global(s.e);
-                placing.entries(world, pool, run, s.e, &g, s.flags, s.clip, &mut dirty);
             }
             for r in ranges(dirty) {
                 pool.change(ui_buffer::XFORMS, r);
