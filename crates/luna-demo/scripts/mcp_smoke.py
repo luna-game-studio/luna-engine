@@ -189,9 +189,9 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     if err or doll["bounds_max"][1] > 1.2:
         raise RuntimeError(f"the ragdoll is still standing: {doll}")
     # The first ask starts reading the strands back from the GPU; they arrive frames later.
-    bridge.invoke("physics.hair.get", {"entity": named["head"]})
+    bridge.invoke("physics_hair.get", {"entity": named["head"]})
     time.sleep(1)
-    err, hair = bridge.invoke("physics.hair.get", {"entity": named["head"]})
+    err, hair = bridge.invoke("physics_hair.get", {"entity": named["head"]})
     found["hair"] = {k: hair.get(k) for k in ("simulated", "frames", "lowest_tip", "reason")}
     if err or (gpu_hair and not (hair.get("simulated") and hair.get("lowest_tip", 9) < 1.6)):
         raise RuntimeError(f"the hair does not hang: {hair}")
@@ -298,17 +298,17 @@ def check_platform_services(bridge):
         report["primary" if primary else "clipboard"] = got
     image = {"width": 2, "height": 2, "rgba": [255, 0, 0, 255] * 4, "hotspot": [0, 0]}
     for cursor in ({"shape": "ibeam"}, {"image": image}, {"shape": "arrow"}):
-        invoke("platform.set_cursor", cursor)
+        invoke("platform.cursor.set", cursor)
         time.sleep(0.1)
     # A shape's own picture on the window.
-    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": image})
-    invoke("platform.set_cursor", {"shape": "ibeam"})
+    invoke("platform.cursor_image.set", {"shape": "ibeam", "image": image})
+    invoke("platform.cursor.set", {"shape": "ibeam"})
     time.sleep(0.1)
-    shown = invoke("platform.info")["shown_cursor"]
+    shown = invoke("platform.get")["shown_cursor"]
     if "image" not in shown:
         raise RuntimeError(f"the ibeam's picture is not shown: {shown}")
-    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": None})
-    invoke("platform.set_cursor", {"shape": "arrow"})
+    invoke("platform.cursor_image.set", {"shape": "ibeam", "image": None})
+    invoke("platform.cursor.set", {"shape": "arrow"})
     report["shape_picture"] = "shown and cleared"
 
     picture = {"width": 2, "height": 1, "rgba": [255, 0, 0, 255, 0, 0, 255, 255]}
@@ -332,24 +332,24 @@ def check_platform_services(bridge):
         {"type": "magnify_gesture", "x": 10, "y": 10, "factor": 1.25},
         {"type": "pan_gesture", "x": 10, "y": 10, "dx": 4, "dy": 0},
     ]})
-    invoke("platform.drop_files", {"files": [{"name": "smoke.txt", "text": "dropped"}]})
+    invoke("platform.drop.simulate", {"files": [{"name": "smoke.txt", "text": "dropped"}]})
 
     def arrived():
-        kinds = {e["type"] for e in invoke("platform.input", {"recent": True})["recent"]}
+        kinds = {e["type"] for e in invoke("platform.input.get", {"recent": True})["recent"]}
         want = {"magnify_gesture", "pan_gesture", "files_dropped"}
         return want <= kinds, kinds
 
     report["recent_input"] = sorted(wait_until("gestures and the drop in the recent input", 5, arrived))
 
     # A scheme nothing handles: the opener runs and opens nothing.
-    invoke("platform.open_uri", {"uri": "luna-smoke-no-handler:check"})
-    err, body = bridge.invoke("platform.open_uri", {"uri": "not a uri"})
+    invoke("platform.uri.open", {"uri": "luna-smoke-no-handler:check"})
+    err, body = bridge.invoke("platform.uri.open", {"uri": "not a uri"})
     if not err:
-        raise RuntimeError(f"platform.open_uri took text that is no URI: {body}")
+        raise RuntimeError(f"platform.uri.open took text that is no URI: {body}")
     report["open_uri"] = "launched; non-URIs rejected"
 
     def held():
-        return "KeyQ" in invoke("platform.input")["keys"]
+        return "KeyQ" in invoke("platform.input.get")["keys"]
 
     invoke("platform.input.simulate", {"events": [{"type": "key", "key": "q", "code": "KeyQ", "pressed": True}]})
     deadline = time.time() + 5

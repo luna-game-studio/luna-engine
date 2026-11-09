@@ -15,14 +15,14 @@ output. Modules add GPU work as `RenderPass` entities in render slots."""
 steps = [
   "Spawn `Camera`, `DirectionalLight` / `PointLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
   "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
-  "Switch what the output shows with `render.set_debug_view` (`albedo`, `normal`, `clusters`, `lod`), and tune culling with `render.set_lod_threshold`, `render.set_occlusion` and `render.set_backface_culling`.",
-  "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.describe_frame`.",
+  "Switch what the output shows with `render.debug_view.set` (`albedo`, `normal`, `clusters`, `lod`), and tune culling with `render.lod_threshold.set`, `render.occlusion.set` and `render.backface_culling.set`.",
+  "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.frame.describe`.",
 ]
-refs = ["render.stats", "render.set_debug_view", "render.set_lod_threshold", "render.set_occlusion", "render.screenshot", "render.describe_frame"]
+refs = ["render.stats", "render.debug_view.set", "render.lod_threshold.set", "render.occlusion.set", "render.screenshot", "render.frame.describe"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "render.set_debug_view", "args": {"view": "normal"}}, {"id": "render.stats", "args": {}}]'
+code = '[{"id": "render.debug_view.set", "args": {"view": "normal"}}, {"id": "render.stats", "args": {}}]'
 
 [[entry]]
 id = "op.render.scene"
@@ -31,29 +31,29 @@ summary = "Build a small lit scene for the renderer from data: a mesh, a materia
 keywords = ["scene", "mesh", "material", "camera", "light", "draw something"]
 goal = "Something visible on screen, built only from capabilities and entity edits."
 steps = [
-  "Create a mesh with `render.add_mesh_sphere` and a texture with `render.add_checker_texture`.",
-  "Create a material with `render.set_material`, naming the texture entity.",
+  "Create a mesh with `render.mesh_sphere.create` and a texture with `render.checker_texture.create`.",
+  "Create a material with `render.material.set`, naming the texture entity.",
   "Spawn an entity with `luna-renderer::MeshInstance` (mesh, material) and `luna-scene::Transform` through `ecs.spawn`.",
   "Make sure a `luna-renderer::Camera` and a `luna-renderer::DirectionalLight` exist, then check `render.stats` for visible instances.",
 ]
-refs = ["render.add_mesh_sphere", "render.add_checker_texture", "render.set_material", "ecs.spawn", "render.stats"]
+refs = ["render.mesh_sphere.create", "render.checker_texture.create", "render.material.set", "ecs.spawn", "render.stats"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "render.add_mesh_sphere", "args": {}}, {"id": "render.add_checker_texture", "args": {}}]'
+code = '[{"id": "render.mesh_sphere.create", "args": {}}, {"id": "render.checker_texture.create", "args": {}}]'
 
 [[entry]]
-id = "render.add_checker_texture"
+id = "render.checker_texture.create"
 kind = "capability"
 summary = "Spawns a texture entity holding a procedural checkerboard; returns the entity."
 
 [[entry]]
-id = "render.add_mesh_sphere"
+id = "render.mesh_sphere.create"
 kind = "capability"
 summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity."
 
 [[entry]]
-id = "render.describe_frame"
+id = "render.frame.describe"
 kind = "capability"
 summary = "The last frame's render graph: passes, resource uses, barriers and lifetimes."
 
@@ -63,27 +63,27 @@ kind = "capability"
 summary = "Writes the last frame as a PNG file and returns its path (native only)."
 
 [[entry]]
-id = "render.set_backface_culling"
+id = "render.backface_culling.set"
 kind = "capability"
 summary = "Turns culling of back-facing clusters and triangles on or off (default on)."
 
 [[entry]]
-id = "render.set_debug_view"
+id = "render.debug_view.set"
 kind = "capability"
 summary = "Shows the lit image, albedo, normals, cluster ids or LOD level."
 
 [[entry]]
-id = "render.set_lod_threshold"
+id = "render.lod_threshold.set"
 kind = "capability"
 summary = "Sets the screen-space error, in pixels, below which a coarser cluster is drawn."
 
 [[entry]]
-id = "render.set_material"
+id = "render.material.set"
 kind = "capability"
 summary = "Changes fields of a material entity, or spawns one; returns the entity."
 
 [[entry]]
-id = "render.set_occlusion"
+id = "render.occlusion.set"
 kind = "capability"
 summary = "Turns two-pass HZB occlusion culling on or off (default on)."
 

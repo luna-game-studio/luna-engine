@@ -999,7 +999,7 @@ fn posed(physics: &Physics, r: &RagdollObject, turns: &[(usize, Vec3A, f32)]) ->
     pose
 }
 
-/// Poses a ragdoll from JSON (see `physics.ragdoll.set_pose`) by writing its target pose blob and
+/// Poses a ragdoll from JSON (see `physics.ragdoll_pose.set`) by writing its target pose blob and
 /// `RagdollInput`. Returns the drive mode set.
 pub fn set_ragdoll_pose(
     world: &mut World,

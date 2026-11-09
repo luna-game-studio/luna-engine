@@ -300,7 +300,7 @@ fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
     );
     assert_eq!(set(r#"{"enabled": false, "glow": true}"#), LUNA_ERR_INVALID);
     assert_eq!(set("not json"), LUNA_ERR_INVALID);
-    let id = "physics.debug_draw";
+    let id = "physics.debug_draw.set";
     let mut out = LunaBuf::default();
     let status = unsafe {
         luna_capability_invoke(

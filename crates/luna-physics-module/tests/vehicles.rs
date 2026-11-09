@@ -17,7 +17,7 @@ fn app() -> App {
     app.add_module(PhysicsModule).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [200.0, 1.0, 200.0]}, "motion_type": "static", "position": [0.0, -1.0, 0.0]}),
     );
     app
@@ -62,7 +62,7 @@ fn a_car_settles_on_its_wheels_accelerates_through_gears_and_brakes() {
     assert!(f(&s["speed"]).abs() < 0.05);
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "forward": 1.0}),
     );
     run(&mut app, 240);
@@ -81,7 +81,7 @@ fn a_car_settles_on_its_wheels_accelerates_through_gears_and_brakes() {
 
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "brake": 1.0}),
     );
     run(&mut app, 240);
@@ -95,11 +95,11 @@ fn steering_right_turns_the_car_clockwise_seen_from_above() {
     run(&mut app, 60);
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "forward": 0.5, "right": 1.0}),
     );
     run(&mut app, 180);
-    let b = invoke(&mut app, "physics.get_body", json!({"entity": car}));
+    let b = invoke(&mut app, "physics.body.get", json!({"entity": car}));
     assert!(f(&b["angular_velocity"][1]) < -0.3, "{b}");
     let s = get(&mut app, car);
     // Heading +z and turning right goes towards -x.
@@ -113,7 +113,7 @@ fn a_motorcycle_stays_upright_while_it_drives() {
     run(&mut app, 120);
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": bike, "forward": 1.0}),
     );
     run(&mut app, 180);
@@ -134,11 +134,11 @@ fn a_tank_turns_on_the_spot() {
     let start = get(&mut app, tank)["position"].clone();
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": tank, "right": -1.0}),
     );
     run(&mut app, 180);
-    let b = invoke(&mut app, "physics.get_body", json!({"entity": tank}));
+    let b = invoke(&mut app, "physics.body.get", json!({"entity": tank}));
     assert!(f(&b["angular_velocity"][1]) > 1.0, "turns left: {b}");
     let p = get(&mut app, tank)["position"].clone();
     let moved = (f(&p[0]) - f(&start[0])).hypot(f(&p[2]) - f(&start[2]));
@@ -151,7 +151,7 @@ fn removing_a_vehicle_takes_its_body_and_bad_input_is_rejected() {
     let car = vehicle(&mut app, "car");
     let e = app
         .invoke(
-            "physics.vehicle.drive",
+            "physics.vehicle_input.set",
             json!({"entity": car, "forward": 3.0}),
         )
         .unwrap_err()
@@ -273,7 +273,7 @@ fn a_car_that_loses_its_chassis_body_waits_detached_until_the_body_returns() {
     assert_eq!(state(&app, car).status, VehicleState::LIVE);
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "forward": 1.0}),
     );
     run(&mut app, 120);
@@ -313,7 +313,7 @@ fn a_parked_car_is_not_written_once_asleep() {
     let mut app = app();
     let car = vehicle(&mut app, "car");
     run(&mut app, 600);
-    let b = invoke(&mut app, "physics.get_body", json!({"entity": car}));
+    let b = invoke(&mut app, "physics.body.get", json!({"entity": car}));
     assert_eq!(b["active"], false, "{b}");
     let wheel = app
         .world

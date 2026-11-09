@@ -161,7 +161,7 @@ fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
     step(&mut app, vec![], &time(0.016));
     let created = app
         .invoke(
-            "physics.create_body",
+            "physics.body.create",
             json!({"shape": {"kind": "box", "half_extents": [0.4, 0.4, 0.4]}, "position": [10.0, 3.0, 8.0]}),
         )
         .unwrap();
@@ -292,7 +292,7 @@ fn the_move_actions_fly_the_camera_whatever_key_they_are_bound_to() {
 fn the_platform_capabilities_are_available() {
     let mut app = demo();
     step(&mut app, vec![], &time(0.016));
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["frame"], 1);
 }
 
@@ -424,7 +424,7 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
         assert_eq!(drawn_children(&app, w).len(), 1, "wheel {w:?} is drawn");
     }
     let hair = app
-        .invoke("physics.hair.get", json!({"entity": named["head"]}))
+        .invoke("physics_hair.get", json!({"entity": named["head"]}))
         .unwrap();
     assert_eq!(hair["strands"], 128);
 }
@@ -454,7 +454,7 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
     assert_eq!(search(&mut app, "spawn entity", None)[0], "ecs.spawn");
     assert_eq!(
         search(&mut app, "debug view", Some("capability"))[0],
-        "render.set_debug_view"
+        "render.debug_view.set"
     );
     let hot = search(&mut app, "hot reload module", None);
     assert!(hot.contains(&"op.module.hot_reload".into()), "{hot:?}");

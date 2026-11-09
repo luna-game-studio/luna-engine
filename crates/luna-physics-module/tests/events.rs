@@ -57,10 +57,13 @@ fn run(app: &mut App, frames: u32) {
     }
 }
 
-/// The records of `channel` as `ecs.events` reports them.
+/// The records of `channel` as `ecs.event.read` reports them.
 fn records(app: &mut App, channel: &str) -> Vec<Value> {
     let out = app
-        .invoke("ecs.events", json!({ "channel": channel, "limit": 100000 }))
+        .invoke(
+            "ecs.event.read",
+            json!({ "channel": channel, "limit": 100000 }),
+        )
         .unwrap();
     out["events"]
         .as_array()
@@ -258,7 +261,7 @@ fn records_carry_the_fixed_step_they_were_sent_in() {
         .unwrap();
     run(&mut app, 30);
     let out = app
-        .invoke("ecs.events", json!({ "channel": CONTACTS }))
+        .invoke("ecs.event.read", json!({ "channel": CONTACTS }))
         .unwrap();
     let e = &out["events"][0];
     assert_eq!(e["record"]["kind"], ContactEvent::BEGAN);

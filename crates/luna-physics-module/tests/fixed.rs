@@ -159,7 +159,7 @@ fn set_settings_reads_and_writes_the_fixed_clock() {
     let (mut app, _) = app();
     let out = invoke(
         &mut app,
-        "physics.set_settings",
+        "physics.settings.set",
         json!({"fixed_dt": 0.01, "max_steps_per_frame": 2}),
     );
     assert_eq!(out["fixed_dt"], 0.01);

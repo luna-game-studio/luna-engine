@@ -68,7 +68,7 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     assert_eq!(health(&untagged), 100.0);
     assert_eq!(health(&outside), 100.0);
 
-    let events = invoke("ecs.events", json!({ "channel": HITS }));
+    let events = invoke("ecs.event.read", json!({ "channel": HITS }));
     let hits: Vec<&Value> = events["events"]
         .as_array()
         .unwrap()
@@ -305,7 +305,7 @@ fn an_agent_with_the_hot_module_passes_the_damage_zone_behaviour() {
     agent.wait_for_engine(&mut pump);
     let module = install_hot(Target::Wasm, "agent");
     let path = module.to_str().unwrap();
-    let loaded = agent.invoke("module.load_hot", json!({ "path": path }), &mut pump);
+    let loaded = agent.invoke("module.load", json!({ "path": path }), &mut pump);
     assert_eq!(loaded["state"], "enabled", "{loaded}");
     damage_zone_behaviour(&mut |id, args| agent.invoke(id, args, &mut pump));
 }

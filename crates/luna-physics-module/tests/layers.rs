@@ -10,7 +10,7 @@ fn app() -> App {
     app.add_module(PhysicsModule).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     app
@@ -28,7 +28,7 @@ fn run(app: &mut App, frames: u32) {
 }
 
 fn height(app: &mut App, e: &Value) -> f64 {
-    invoke(app, "physics.get_body", json!({"entity": e}))["position"][1]
+    invoke(app, "physics.body.get", json!({"entity": e}))["position"][1]
         .as_f64()
         .unwrap()
 }
@@ -38,7 +38,7 @@ fn ball(app: &mut App, args: Value) -> Value {
     a.as_object_mut()
         .unwrap()
         .extend(args.as_object().unwrap().clone());
-    invoke(app, "physics.create_body", a)["entity"].clone()
+    invoke(app, "physics.body.create", a)["entity"].clone()
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn a_new_layer_that_skips_the_ground_lets_its_balls_fall_through_while_others_re
     let mut app = app();
     let resting = ball(&mut app, json!({}));
     run(&mut app, 60);
-    let before = invoke(&mut app, "physics.get_body", json!({"entity": resting}));
+    let before = invoke(&mut app, "physics.body.get", json!({"entity": resting}));
     let set = invoke(
         &mut app,
         "physics.layer.set",
@@ -54,7 +54,7 @@ fn a_new_layer_that_skips_the_ground_lets_its_balls_fall_through_while_others_re
     );
     assert_eq!(set["layers"].as_array().unwrap().len(), 3);
     // The rebuild keeps the resting ball where it was, with its id.
-    let after = invoke(&mut app, "physics.get_body", json!({"entity": resting}));
+    let after = invoke(&mut app, "physics.body.get", json!({"entity": resting}));
     assert_eq!(before["position"], after["position"]);
     let ghost = ball(&mut app, json!({"layer": 2, "position": [3.0, 1.0, 0.0]}));
     run(&mut app, 60);

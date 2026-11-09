@@ -106,13 +106,13 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 | Id | Effects | Args | Returns |
 |---|---|---|---|
-| `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays), `default` (field values) when it has one and `flags` when it has any |
+| `ecs.component.list` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays), `default` (field values) when it has one and `flags` when it has any |
 | `ecs.spawn` | mutating | `components`: component name → field values (missing fields take the component's default); `blobs`: registered blob name → string or byte array | `entity` |
 | `ecs.set` | mutating | `entity`, `components`: component name → field values (fields not given keep their value; a component the entity lacks is added from its default) | `entity`; `DENIED` for an output or managed component (nothing is written), `NOT_FOUND` for a missing entity |
 | `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist); its children and their subtrees are despawned too |
 | `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values, `blobs`: name → string if UTF-8, else byte array; fails if it does not exist |
 | `ecs.query` | read-only | `components` (names, all required; empty matches every entity), `limit` (default 100) | `entities` (up to `limit`), `total` |
-| `ecs.events` | read-only | `channel` (record name), `since` (default 0), `limit` (default 100) | `events`: `{seq, step, resimulating, record: field values, payload: string or byte array}`, `next` (pass as `since`), `missed` (events dropped before `since` was read) |
+| `ecs.event.read` | read-only | `channel` (record name), `since` (default 0), `limit` (default 100) | `events`: `{seq, step, resimulating, record: field values, payload: string or byte array}`, `next` (pass as `since`), `missed` (events dropped before `since` was read) |
 
 | `ecs.attach` | mutating | `entity`, `parent`, `before` (optional, a child of `parent`) | `entity`, `parent`; `INVALID` for a cycle or a bad `before`, `NOT_FOUND` for a missing entity |
 | `ecs.detach` | mutating | `entity` | `entity`; `NOT_FOUND` for a missing entity |

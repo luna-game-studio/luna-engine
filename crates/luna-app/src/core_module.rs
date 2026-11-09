@@ -142,7 +142,7 @@ fn entity_arg(args: &Value) -> Result<Entity, CapError> {
 fn component_by_name(world: &World, name: &str) -> Result<ComponentId, CapError> {
     world.component_id_by_name(name).ok_or_else(|| {
         invalid(format!(
-            "no component named `{name}`; ecs.components lists them"
+            "no component named `{name}`; ecs.component.list lists them"
         ))
     })
 }
@@ -505,7 +505,7 @@ impl Module for CoreModule {
                 }),
                 output_schema: Some(state_schema()),
                 examples: vec![Example::new(json!({ "path": "modules/counter.wasm" }), "load the counter module")],
-                ..CapabilityDesc::new("module.load_hot", Effects::Mutating)
+                ..CapabilityDesc::new("module.load", Effects::Mutating)
             },
             |app, args| {
                 let path = str_arg(&args, "path")?.to_string();
@@ -549,7 +549,7 @@ impl Module for CoreModule {
                 output_schema: Some(json!({ "type": "object", "properties": { "components": { "type": "array" } } })),
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "list all component types")],
-                ..CapabilityDesc::new("ecs.components", Effects::ReadOnly)
+                ..CapabilityDesc::new("ecs.component.list", Effects::ReadOnly)
             },
             ecs_components,
         )?;
@@ -557,8 +557,8 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Spawn entity".into(),
                 summary: "Spawns an entity with components given by name and JSON field values, and optional blobs.".into(),
-                description: "`components` maps a component name (see ecs.components) to an object of field values. \
-                              Missing fields take the component's default (see ecs.components; zero without one). \
+                description: "`components` maps a component name (see ecs.component.list) to an object of field values. \
+                              Missing fields take the component's default (see ecs.component.list; zero without one). \
                               Arrays are JSON arrays; entity fields are entity ids. \
                               `blobs` maps a registered blob name to its bytes: a string (stored as UTF-8) or an array of byte values."
                     .into(),
@@ -588,7 +588,7 @@ impl Module for CoreModule {
                 summary: "Writes field values into components of an existing entity, adding components it lacks.".into(),
                 description: "`components` maps a component name to an object of field values. Fields not given keep \
                               their value; a component the entity lacks is added with its default for the fields not \
-                              given. Output and managed components (see `flags` in ecs.components) are written by their \
+                              given. Output and managed components (see `flags` in ecs.component.list) are written by their \
                               owner only and are refused with DENIED; nothing is written then. Fails with NOT_FOUND if \
                               the entity does not exist."
                     .into(),
@@ -743,7 +743,7 @@ impl Module for CoreModule {
                     json!({ "channel": "game::Hit", "since": 0, "limit": 20 }),
                     "the first 20 hit events still kept",
                 )],
-                ..CapabilityDesc::new("ecs.events", Effects::ReadOnly)
+                ..CapabilityDesc::new("ecs.event.read", Effects::ReadOnly)
             },
             ecs_events,
         )?;

@@ -153,7 +153,7 @@ impl HotModule for Spin {
 luna_module!(Spin);
 ```
 
-- Load with `app.load_hot_module("spin.wasm")` or `module.load_hot`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name (R11-19).
+- Load with `app.load_hot_module("spin.wasm")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name (R11-19).
 - Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data (R11-15). Writes beyond the query go through deferred commands.
 - A panic, trap, negative status or exhausted fuel faults the module; the engine keeps running and its dependents are suspended (R11-26).
 
@@ -205,7 +205,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 - Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
 - Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
-- Plain data edits need no capability: `ecs.get`, `ecs.set`, `ecs.spawn`, `ecs.events` reach every reflected item. Add capabilities for verbs and for every mutating API entry.
+- Plain data edits need no capability: `ecs.get`, `ecs.set`, `ecs.spawn`, `ecs.event.read` reach every reflected item. Add capabilities for verbs and for every mutating API entry.
 - Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
 
 ## 8. Extension points

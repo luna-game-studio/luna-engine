@@ -23,7 +23,7 @@ impl luna_app::Module for RendererStub {
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["id"] == "render.set_debug_view");
+            .find(|c| c["id"] == "render.debug_view.set");
         let mut desc = CapabilityDesc::from_json(view.unwrap()).unwrap();
         desc.aliases = vec!["render.debug_view".into()];
         ctx.capability(desc, |_, _| Ok(json!({})))
@@ -78,7 +78,7 @@ pub fn catalog_json() -> Value {
             "module": "luna.core"
         },
         {
-            "id": "render.set_debug_view",
+            "id": "render.debug_view.set",
             "title": "Set debug view",
             "summary": "Show one G-Buffer channel or the cluster LOD overlay instead of the lit image.",
             "description": "Switches the renderer's final output.",
@@ -109,7 +109,7 @@ pub fn catalog() -> Vec<CapabilityDesc> {
 /// An engine stand-in that speaks the engine-link protocol over a real WebSocket.
 /// `ecs.spawn` answers `{"entity": 42}`, `ecs.despawn` fails with invalid params,
 /// and `test.hang` never answers. `docs.*` run on a real App with the core and a
-/// `luna.renderer` stub registering `render.set_debug_view`.
+/// `luna.renderer` stub registering `render.debug_view.set`.
 pub struct FakeEngine {
     notify: mpsc::UnboundedSender<Value>,
     catalog: Arc<Mutex<Value>>,

@@ -91,7 +91,7 @@ pub const GAMEPADS: usize = 4;
 const CHANNEL_CAPACITY: u32 = 4096;
 /// Payload bytes the `InputEvent` channel keeps.
 const CHANNEL_PAYLOAD: u32 = 1 << 16;
-/// How many input events `platform.input` keeps for agents that poll after the frame passed.
+/// How many input events `platform.input.get` keeps for agents that poll after the frame passed.
 const RECENT_INPUT: usize = 64;
 
 component! {

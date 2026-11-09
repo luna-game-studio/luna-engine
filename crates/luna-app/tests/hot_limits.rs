@@ -46,7 +46,7 @@ fn a_looping_wasm_module_runs_out_of_fuel_faults_and_the_frame_ends() {
     assert_eq!(TICKS.get(), 2);
 
     app.enable_module("counter").unwrap();
-    let r = app.invoke("counter.total", json!({}));
+    let r = app.invoke("counter.total.get", json!({}));
     assert!(matches!(r, Err(CapError::Limit(_))), "{r:?}");
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
 }
@@ -61,7 +61,7 @@ fn a_wasm_module_growing_its_memory_past_its_cap_faults_with_limit() {
     for _ in 0..400_000 {
         spawn_counter(&mut app, 1);
     }
-    let r = app.invoke("counter.total", json!({}));
+    let r = app.invoke("counter.total.get", json!({}));
     assert!(matches!(r, Err(CapError::Limit(_))), "{r:?}");
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
 }

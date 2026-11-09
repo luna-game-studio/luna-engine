@@ -1,4 +1,4 @@
-//! The `physics.hair.*` capabilities of `luna.physics_hair`.
+//! The `physics_hair.*` capabilities of `luna.physics_hair`.
 
 use luna_app::{CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use serde_json::json;
@@ -12,7 +12,7 @@ const FIXTURE_HEAD: u64 = (1 << 32) | 2;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let groom =
-        || json!({"type": "integer", "description": "Entity with hair, from physics.hair.create."});
+        || json!({"type": "integer", "description": "Entity with hair, from physics_hair.create."});
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({
@@ -32,7 +32,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"entity": FIXTURE_HEAD, "strands": 200, "length": 0.5}), "longer, thicker hair on entity 1"),
             ],
             ..desc(
-                "physics.hair.create",
+                "physics_hair.create",
                 Effects::Mutating,
                 "Create hair",
                 "Grow GPU simulated hair strands on a sphere around an entity (or a new head) that the hair follows.",
@@ -61,7 +61,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "is entity 1's hair simulated, how low it hangs")],
             ..desc(
-                "physics.hair.get",
+                "physics_hair.get",
                 Effects::ReadOnly,
                 "Get hair",
                 "Strand and vertex counts, whether the hair runs on the GPU (and why not), frames simulated, bounds and lowest tip.",
@@ -82,7 +82,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": groom()}}),
             examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "shave entity 1")],
             ..desc(
-                "physics.hair.remove",
+                "physics_hair.remove",
                 Effects::Destructive,
                 "Remove hair",
                 "Remove an entity's hair (the entity stays).",

@@ -4,7 +4,7 @@
 //! that began and did not end, then `PhysicsWorld::save_state` and the characters' states.
 //!
 //! The module leaves its state as the blob [`STATE_BLOB`] on the `luna.physics` singleton when it
-//! unloads and on `physics.save_state` (until the next step); loading it, or finding the World
+//! unloads and on `physics.state.save` (until the next step); loading it, or finding the World
 //! restored with that blob, makes the cache again from the components and restores the state:
 //! the simulation continues bit for bit. Without the blob the cache is made from the components
 //! alone (cold). Named states are child entities of the singleton.
@@ -26,13 +26,13 @@ use crate::{
 };
 
 /// The blob holding a state: on the `luna.physics` singleton while the module is unloaded (and
-/// after `physics.save_state` until the next step), and on each named state's entity.
+/// after `physics.state.save` until the next step), and on each named state's entity.
 pub const STATE_BLOB: &str = "luna-physics-module::state";
 
 const FORMAT: u32 = 1;
 
 component! {
-    /// A state saved by `physics.save_state` under a name: a child entity of the `luna.physics`
+    /// A state saved by `physics.state.save` under a name: a child entity of the `luna.physics`
     /// singleton holding the state as the blob [`STATE_BLOB`]. `name` is the name's symbol.
     pub struct PhysicsSavedState {
         pub name: u32,

@@ -113,7 +113,7 @@ fn an_agent_builds_a_tree_reads_its_rects_and_edits_placement() {
     );
     app.update();
 
-    let tree = invoke(&mut app, "ui.tree", json!({}));
+    let tree = invoke(&mut app, "ui.tree.get", json!({}));
     let nodes = tree["nodes"].as_array().unwrap();
     let ids: Vec<&Value> = nodes.iter().map(|n| &n["entity"]).collect();
     assert_eq!(ids, [&json!(root.to_bits()), &panel, &child, &other]);
@@ -132,12 +132,12 @@ fn an_agent_builds_a_tree_reads_its_rects_and_edits_placement() {
 
     invoke(
         &mut app,
-        "ui.reparent",
+        "ui.parent.set",
         json!({"entity": other, "parent": panel, "before": child}),
     );
     let page = invoke(
         &mut app,
-        "ui.tree",
+        "ui.tree.get",
         json!({"entity": panel, "offset": 1, "limit": 1}),
     );
     assert_eq!(page["total"], 3);
@@ -163,7 +163,7 @@ fn an_agent_reads_the_event_log_and_pages_through_it() {
 
     let got = invoke(
         &mut app,
-        "ui.events",
+        "ui.event.read",
         json!({"kinds": ["minimum_size_changed"]}),
     );
     let evs = got["events"].as_array().unwrap();
@@ -175,20 +175,20 @@ fn an_agent_reads_the_event_log_and_pages_through_it() {
 
     let resized = invoke(
         &mut app,
-        "ui.events",
+        "ui.event.read",
         json!({"kinds": ["resized"], "source": c}),
     );
     assert_eq!(resized["events"][0]["f"], json!([100.0, 20.0, 0.0, 0.0]));
 
-    let first = invoke(&mut app, "ui.events", json!({"limit": 1}));
+    let first = invoke(&mut app, "ui.event.read", json!({"limit": 1}));
     assert_eq!(first["events"].as_array().unwrap().len(), 1);
-    let rest = invoke(&mut app, "ui.events", json!({"since": first["next"]}));
-    let all = invoke(&mut app, "ui.events", json!({}));
+    let rest = invoke(&mut app, "ui.event.read", json!({"since": first["next"]}));
+    let all = invoke(&mut app, "ui.event.read", json!({}));
     assert_eq!(
         rest["events"].as_array().unwrap().len() + 1,
         all["events"].as_array().unwrap().len()
     );
-    let after = invoke(&mut app, "ui.events", json!({"since": all["next"]}));
+    let after = invoke(&mut app, "ui.event.read", json!({"since": all["next"]}));
     assert_eq!(after["events"], json!([]));
     assert_eq!(after["next"], all["next"]);
 }

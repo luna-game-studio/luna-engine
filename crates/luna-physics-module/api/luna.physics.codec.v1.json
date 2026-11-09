@@ -24,7 +24,7 @@
         "fields": []
       },
       "status": ["OK", "INVALID", "NOT_FOUND"],
-      "doc": "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.create_body` does (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
+      "doc": "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.body.create` does (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
     },
     {
       "name": "encode",

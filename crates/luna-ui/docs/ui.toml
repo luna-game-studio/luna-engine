@@ -9,17 +9,17 @@ goal = "A laid-out UI tree an agent can inspect and click."
 steps = [
   "Spawn nodes with `ui.spawn` (kind, parent, props); every node is an entity with `luna-ui::*` components.",
   "Change props with `ui.set`, move nodes with `ecs.attach` / `ecs.detach`.",
-  "Read the tree and the laid-out rects with `ui.tree` and `ui.get`; `ui.layout.explain` says why a node got its size.",
-  "Click with `ui.input.click` and read the resulting events with `ui.events`.",
+  "Read the tree and the laid-out rects with `ui.tree.get` and `ui.get`; `ui.layout.explain` says why a node got its size.",
+  "Click with `ui.input.click` and read the resulting events with `ui.event.read`.",
 ]
-refs = ["ui.spawn", "ui.set", "ui.tree", "ui.get", "ui.layout.explain", "ui.input.click", "ui.events"]
+refs = ["ui.spawn", "ui.set", "ui.tree.get", "ui.get", "ui.layout.explain", "ui.input.click", "ui.event.read"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "ui.tree", "args": {}}, {"id": "ui.stats", "args": {}}]'
+code = '[{"id": "ui.tree.get", "args": {}}, {"id": "ui.stats", "args": {}}]'
 
 [[entry]]
-id = "ui.events"
+id = "ui.event.read"
 kind = "capability"
 summary = "Reads the UI event log (pressed, toggled, resized, ...) after a cursor."
 
@@ -39,7 +39,7 @@ kind = "capability"
 summary = "Explains why a UI node has its rect: placement, measure, arranger slot and rounding."
 
 [[entry]]
-id = "ui.reparent"
+id = "ui.parent.set"
 kind = "capability"
 summary = "Moves a UI node with its subtree under another parent or to another position."
 
@@ -64,7 +64,7 @@ kind = "capability"
 summary = "Reports how much UI work the last frame did: nodes measured, arranged and painted, primitives, batches, draws, uploaded bytes, time."
 
 [[entry]]
-id = "ui.tree"
+id = "ui.tree.get"
 kind = "capability"
 summary = "Lists UI nodes in tree order with kind, rect, visibility and child count."
 

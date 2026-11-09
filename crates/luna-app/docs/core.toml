@@ -25,11 +25,11 @@ keywords = ["hot reload", "hot module", "plugin", "wasm", "dll", "热重载", "�
 goal = "New module code runs in the engine without restarting it, and the World keeps its data."
 steps = [
   "Put the module's manifest `<stem>.toml` (and its `docs/` directory) beside the built file.",
-  "Call `module.load_hot` with the file's path; the result names the module.",
+  "Call `module.load` with the file's path; the result names the module.",
   "Rebuild the file, then call `module.reload` with the module's name. Its components keep their rows; a changed layout of its own components migrates by field name.",
   "Check the module's state with `module.list`: `faulted` means its code failed and was unloaded.",
 ]
-refs = ["module.load_hot", "module.reload", "module.list"]
+refs = ["module.load", "module.reload", "module.list"]
 
 [[entry]]
 id = "op.module.disable_enable"
@@ -55,16 +55,16 @@ summary = "Create, read, change and remove entities and their components by name
 keywords = ["entity", "component", "edit", "data", "reflection"]
 goal = "Any reflected component of any module can be read and written by name."
 steps = [
-  "List the component types and their fields with `ecs.components`.",
+  "List the component types and their fields with `ecs.component.list`.",
   "Spawn an entity with `ecs.spawn`, giving components by name with field values; missing fields take the component's defaults.",
   "Find entities with `ecs.query`, read one with `ecs.get` and change fields with `ecs.set`.",
   "Remove it with `ecs.despawn`; its children go with it.",
 ]
-refs = ["ecs.components", "ecs.spawn", "ecs.query", "ecs.get", "ecs.set", "ecs.despawn"]
+refs = ["ecs.component.list", "ecs.spawn", "ecs.query", "ecs.get", "ecs.set", "ecs.despawn"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "ecs.components", "args": {}}, {"id": "ecs.query", "args": {"components": ["luna-app::Catalog"]}}]'
+code = '[{"id": "ecs.component.list", "args": {}}, {"id": "ecs.query", "args": {"components": ["luna-app::Catalog"]}}]'
 
 [[entry]]
 id = "op.ecs.save_restore"
@@ -144,7 +144,7 @@ kind = "capability"
 summary = "Lists an entity's children in order, and its parent."
 
 [[entry]]
-id = "ecs.components"
+id = "ecs.component.list"
 kind = "capability"
 summary = "Lists registered component types with their size, alignment and fields."
 
@@ -159,7 +159,7 @@ kind = "capability"
 summary = "Takes an entity, with its children, out of its parent."
 
 [[entry]]
-id = "ecs.events"
+id = "ecs.event.read"
 kind = "capability"
 summary = "Reads the events of a channel after a sequence number, records decoded by field."
 
@@ -219,7 +219,7 @@ kind = "capability"
 summary = "Lists every registered module with its manifest, plugin, state and what it owns."
 
 [[entry]]
-id = "module.load_hot"
+id = "module.load"
 kind = "capability"
 summary = "Loads a hot module from a native library or .wasm file and enables it."
 

@@ -595,12 +595,12 @@ fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive()
     let b = ball(&mut app, [3.0, 2.0, 0.0]);
     run(&mut app, 5);
     app.invoke(
-        "physics.set_settings",
+        "physics.settings.set",
         serde_json::json!({"num_velocity_steps": 17}),
     )
     .unwrap();
     app.invoke(
-        "physics.set_gravity",
+        "physics.gravity.set",
         serde_json::json!({"gravity": [0.0, -3.0, 0.0]}),
     )
     .unwrap();
@@ -610,7 +610,7 @@ fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive()
     app.update();
     assert_eq!(stat(&mut app, "bodies"), 2);
     let settings = app
-        .invoke("physics.set_settings", serde_json::json!({}))
+        .invoke("physics.settings.set", serde_json::json!({}))
         .unwrap();
     assert_eq!(settings["num_velocity_steps"], 17);
     assert_eq!(settings["gravity"], serde_json::json!([0.0, -3.0, 0.0]));
