@@ -64,11 +64,18 @@ impl Pad {
         [x + 2.0, y]
     }
 
+    /// A press long after the last one (never a double click).
     fn press(&mut self, p: [f32; 2], m: Modifiers) {
         if self.held {
             // Godot's tests press again without releasing; release where the pointer is.
             self.release(self.last);
         }
+        self.ui.advance(1.0);
+        self.press_now(p, m);
+    }
+
+    /// A press right after the last one.
+    fn press_now(&mut self, p: [f32; 2], m: Modifiers) {
         self.ui.input(vec![InputEvent::Modifiers(m)]);
         self.ui.mouse_button(p, MouseButton::Left, true);
         self.ui.input(vec![InputEvent::Modifiers(NONE)]);
@@ -88,11 +95,9 @@ impl Pad {
 
     /// Godot's `SEND_GUI_DOUBLE_CLICK`: a click, then the second press.
     fn double(&mut self, p: [f32; 2], m: Modifiers) {
-        // Far from any earlier press in time, so the first press is a single click.
-        self.ui.advance(1.0);
         self.press(p, m);
         self.release(p);
-        self.press(p, m);
+        self.press_now(p, m);
     }
 
     fn b(&mut self) -> MultilineBuffer {
@@ -399,7 +404,7 @@ fn a_triple_click_selects_lines_and_dragging_grows_by_lines() {
         p.double(c, m);
         let c = p.at(line, col);
         p.release(c);
-        p.press(c, m);
+        p.press_now(c, m);
     };
 
     triple(&mut p, 1, 2, false, NONE);
@@ -598,4 +603,390 @@ fn shift_click_selects_from_the_caret() {
     assert_eq!(b.selection_mode, SelectionMode::Pointer);
     assert_eq!(b.selected_text(None), "is is");
     assert_eq!(sel(&b, 0), (0, 7, 0, 2));
+}
+
+const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+
+impl Pad {
+    fn hold(&mut self, m: Modifiers) {
+        self.ui.input(vec![InputEvent::Modifiers(m)]);
+    }
+
+    fn dnd(&mut self) -> bool {
+        input::dragging(self.ui.world())
+    }
+
+    /// The payload of the drag in progress.
+    fn drag_data(&mut self) -> String {
+        let w = self.ui.world();
+        let ui = w.find_singleton(UI).unwrap();
+        let blob = w.register_blob(input::DRAG_DATA);
+        String::from_utf8_lossy(w.blob(ui, blob).unwrap_or_default()).into_owned()
+    }
+
+    fn over_selection(&mut self) -> bool {
+        let p = self.last;
+        let at = text_edit_line_column_at(self.ui.world(), self.e, p, true, true).unwrap();
+        self.b()
+            .selection_at_line_column(at.0, at.1, true, true)
+            .is_some()
+    }
+
+    /// A second 200 × 200 text edit 400 units right.
+    fn other(&mut self) -> Entity {
+        let t = self.ui.spawn("text_edit", self.ui.root);
+        self.ui.place(t).offsets = [400.0, 0.0, 600.0, 200.0];
+        self.ui.step();
+        t
+    }
+
+    /// 2 units right of the centre of (`line`, `col`) on the text edit 400 units right.
+    fn past_on(&mut self, t: Entity, line: usize, col: usize) -> [f32; 2] {
+        let r = text_edit_rect_at(self.ui.world(), t, line, col);
+        [
+            400.0 + r[0] + (r[2] / 2.0).floor() + 2.0,
+            r[1] + (r[3] / 2.0).floor(),
+        ]
+    }
+}
+
+fn buffer(p: &mut Pad, e: Entity) -> MultilineBuffer {
+    text_edit_buffer(p.ui.world(), e).unwrap()
+}
+
+#[test]
+fn the_selection_drags_and_drops_inside_the_text() {
+    let mut p = Pad::new("drag test\ndrop here ''");
+
+    // Drag and drop the selected text at the pointer.
+    p.edit(|t| t.select((0, 0), (0, 4), 0));
+    let c = p.past(0, 2);
+    p.press(c, NONE);
+    assert!(p.over_selection());
+    let m = p.past(0, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "drag");
+    assert_eq!(sel(&p.b(), 0), (0, 0, 0, 4));
+    let m = p.past(1, 11);
+    p.motion(m);
+    p.release(m);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), " test\ndrop here 'drag'");
+    assert_eq!(sel(&b, 0), (1, 11, 1, 15));
+
+    // Undo and redo.
+    p.edit(|t| t.undo());
+    let b = p.b();
+    assert_eq!(b.text(), "drag test\ndrop here ''");
+    assert!(b.has_selection(None));
+    assert_eq!(sel(&b, 0), (0, 0, 0, 4));
+    p.edit(|t| t.redo());
+    let b = p.b();
+    assert_eq!(b.text(), " test\ndrop here 'drag'");
+    assert_eq!(sel(&b, 0), (1, 11, 1, 15));
+
+    // Ctrl held when dropping keeps the dragged text.
+    p.edit(|t| t.select((1, 10), (1, 16), 0));
+    let c = p.past(1, 12);
+    p.press(c, NONE);
+    assert!(p.over_selection());
+    let m = p.past(1, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "'drag'");
+    let m = p.at(0, 0);
+    p.motion(m);
+    p.hold(CTRL);
+    p.release(m);
+    p.hold(NONE);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' test\ndrop here 'drag'");
+    assert_eq!(sel(&b, 0), (0, 0, 0, 6));
+
+    // With several carets every selection is dragged.
+    p.edit(|t| {
+        t.select((0, 11), (0, 7), 0);
+        t.add_caret(1, 2);
+        t.select((1, 2), (1, 4), 1);
+        t.add_caret(1, 12);
+    });
+    let c = p.past(1, 3);
+    p.press(c, NONE);
+    let m = p.past(1, 12);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "test\nop");
+    // Carets go when dropping, not when dragging.
+    let b = p.b();
+    assert_eq!(b.caret_count(), 3);
+    assert_eq!(sel(&b, 0), (0, 11, 0, 7));
+    assert_eq!(sel(&b, 1), (1, 2, 1, 4));
+    assert!(!b.has_selection(Some(2)));
+    assert_eq!(caret(&b, 2), (1, 12));
+    let m = p.past(1, 9);
+    p.motion(m);
+    p.release(m);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' \ndr heretest\nop 'drag'");
+    assert_eq!(b.caret_count(), 1);
+    assert_eq!(sel(&b, 0), (1, 7, 2, 2));
+
+    // A drop onto the dragged selection does nothing.
+    p.edit(|t| t.select((1, 3), (1, 7), 0));
+    let c = p.past(1, 6);
+    p.press(c, NONE);
+    let m = p.past(0, 1);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "here");
+    let m = p.past(1, 7);
+    p.motion(m);
+    p.release(m);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' \ndr heretest\nop 'drag'");
+    assert_eq!(b.caret_count(), 1);
+    assert_eq!(sel(&b, 0), (1, 3, 1, 7));
+
+    // Without drag and drop selection a drag selects.
+    p.ui.get_mut::<UiTextEdit>(p.e).drag_and_drop = false;
+    p.edit(|t| t.select((0, 1), (0, 5), 0));
+    let c = p.past(0, 2);
+    p.press(c, NONE);
+    assert!(!p.over_selection());
+    let m = p.past(1, 7);
+    p.motion(m);
+    assert!(!p.dnd());
+    p.release(m);
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' \ndr heretest\nop 'drag'");
+    assert_eq!(sel(&b, 0), (0, 2, 1, 7));
+    p.ui.get_mut::<UiTextEdit>(p.e).drag_and_drop = true;
+
+    // Escape cancels the drag.
+    p.edit(|t| t.select((0, 1), (0, 5), 0));
+    let c = p.past(0, 3);
+    p.press(c, NONE);
+    let m = p.past(0, 1);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "drag");
+    p.ui.key("Escape", true);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' \ndr heretest\nop 'drag'");
+    assert_eq!(sel(&b, 0), (0, 1, 0, 5));
+}
+
+#[test]
+#[ignore = "needs typing"]
+fn keys_cancel_a_drag_of_the_selection() {
+    let mut p = Pad::new("'drag' \ndr heretest\nop 'drag'");
+
+    // A caret move cancels the drag.
+    p.edit(|t| t.select((0, 1), (0, 5), 0));
+    let c = p.past(0, 3);
+    p.press(c, NONE);
+    let m = p.past(0, 1);
+    p.motion(m);
+    assert!(p.dnd());
+    p.ui.action("ui_text_caret_right");
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'drag' \ndr heretest\nop 'drag'");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 5));
+
+    // So does typing.
+    p.edit(|t| t.select((0, 1), (0, 5), 0));
+    let c = p.past(0, 3);
+    p.press(c, NONE);
+    let m = p.past(0, 1);
+    p.motion(m);
+    assert!(p.dnd());
+    p.ui.text("A");
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "'A' \ndr heretest\nop 'drag'");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 2));
+}
+
+#[test]
+fn the_selection_drags_to_another_text_edit() {
+    let mut p = Pad::new("drag me");
+    let t = p.other();
+    p.edit(|t| t.select_all());
+    assert_eq!(sel(&p.b(), 0), (0, 0, 0, 7));
+
+    // Drag text between text edits.
+    let c = p.at(0, 0);
+    p.press(c, NONE);
+    assert!(p.over_selection());
+    let m = p.at(0, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "drag me");
+    assert_eq!(sel(&p.b(), 0), (0, 0, 0, 7));
+    let lh = text_edit_line_height(p.ui.world(), t);
+    let line0 = [401.0, (lh / 2.0).floor()];
+    p.motion(line0);
+    assert!(p.dnd());
+    p.release(line0);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 0));
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "drag me");
+    assert_eq!(sel(&bt, 0), (0, 0, 0, 7));
+
+    // Each text edit undoes and redoes on its own.
+    p.edit(|t| t.undo());
+    assert_eq!(p.b().text(), "drag me");
+    assert_eq!(sel(&p.b(), 0), (0, 0, 0, 7));
+    assert_eq!(buffer(&mut p, t).text(), "drag me");
+    text_edit(p.ui.world(), t, |t| t.undo());
+    assert_eq!(buffer(&mut p, t).text(), "");
+    assert!(!buffer(&mut p, t).has_selection(None));
+    p.edit(|t| t.redo());
+    assert_eq!(p.b().text(), "");
+    assert_eq!(buffer(&mut p, t).text(), "");
+    text_edit(p.ui.world(), t, |t| t.redo());
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "drag me");
+    assert_eq!(sel(&bt, 0), (0, 0, 0, 7));
+
+    // Ctrl held keeps the dragged text.
+    p.text("drag test\ndrop test");
+    text_edit(p.ui.world(), t, |t| {
+        t.select((0, 0), (0, 3), 0);
+        t.add_caret(0, 5);
+    });
+    p.edit(|t| {
+        t.select((0, 5), (0, 7), 0);
+        t.add_caret(0, 1);
+        t.select((0, 1), (0, 0), 1);
+    });
+    let c = p.past(0, 5);
+    p.press(c, NONE);
+    let m = p.at(1, 6);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "d\nte");
+    p.hold(CTRL);
+    let to = p.past_on(t, 0, 6);
+    p.motion(to);
+    p.release(to);
+    p.hold(NONE);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "drag test\ndrop test");
+    assert_eq!(b.caret_count(), 2);
+    assert!(!b.has_selection(None));
+    assert_eq!((caret(&b, 0), caret(&b, 1)), ((0, 7), (0, 0)));
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "drag md\ntee");
+    assert_eq!(bt.caret_count(), 1);
+    assert_eq!(sel(&bt, 0), (0, 6, 1, 2));
+
+    // A drop onto a selection deletes it first.
+    p.ui.get_mut::<UiTextEdit>(p.e).deselect_on_focus_loss = false;
+    p.ui.get_mut::<UiTextEdit>(t).deselect_on_focus_loss = false;
+    p.ui.step();
+    p.edit(|t| {
+        t.remove_secondary_carets();
+        t.select((0, 5), (0, 9), 0);
+    });
+    text_edit(p.ui.world(), t, |t| t.select((0, 6), (0, 8), 0));
+    let c = p.past(0, 6);
+    p.press(c, NONE);
+    let m = p.at(1, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "test");
+    let to = p.past_on(t, 0, 7);
+    p.motion(to);
+    p.release(to);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "drag \ndrop test");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 5));
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "drag mdtest\ntee");
+    assert_eq!(bt.caret_count(), 1);
+    assert_eq!(sel(&bt, 0), (0, 7, 0, 11));
+    p.ui.get_mut::<UiTextEdit>(p.e).deselect_on_focus_loss = true;
+    p.ui.get_mut::<UiTextEdit>(t).deselect_on_focus_loss = true;
+
+    // A target without drag and drop selection still takes drops.
+    p.ui.get_mut::<UiTextEdit>(t).drag_and_drop = false;
+    p.ui.step();
+    p.edit(|t| t.select((0, 4), (0, 5), 0));
+    text_edit(p.ui.world(), t, |t| t.deselect(None));
+    let c = p.past(0, 4);
+    p.press(c, NONE);
+    let m = p.past(1, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), " ");
+    let to = p.past_on(t, 0, 7);
+    p.motion(to);
+    p.release(to);
+    assert!(!p.dnd());
+    assert_eq!(p.b().text(), "drag\ndrop test");
+    assert_eq!(caret(&p.b(), 0), (0, 4));
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "drag md test\ntee");
+    assert_eq!(sel(&bt, 0), (0, 7, 0, 8));
+    p.ui.get_mut::<UiTextEdit>(t).drag_and_drop = true;
+
+    // A read-only target takes nothing.
+    p.ui.get_mut::<UiTextEdit>(t).editable = false;
+    p.ui.step();
+    p.edit(|t| t.select((0, 1), (0, 4), 0));
+    text_edit(p.ui.world(), t, |t| t.deselect(None));
+    let c = p.past(0, 2);
+    p.press(c, NONE);
+    let m = p.past(1, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "rag");
+    let to = p.past_on(t, 0, 2);
+    p.motion(to);
+    p.release(to);
+    assert!(!p.dnd());
+    assert_eq!(p.b().text(), "drag\ndrop test");
+    assert_eq!(buffer(&mut p, t).text(), "drag md test\ntee");
+    assert!(p.b().has_selection(None));
+    assert!(!buffer(&mut p, t).has_selection(None));
+    p.ui.get_mut::<UiTextEdit>(t).editable = true;
+
+    // A read-only source drags without losing its text.
+    p.ui.get_mut::<UiTextEdit>(p.e).editable = false;
+    p.ui.step();
+    p.edit(|t| t.select((0, 0), (0, 4), 0));
+    let c = p.past(0, 2);
+    p.press(c, NONE);
+    let m = p.past(1, 7);
+    p.motion(m);
+    assert!(p.dnd());
+    assert_eq!(p.drag_data(), "drag");
+    let to = p.past_on(t, 0, 4);
+    p.motion(to);
+    p.release(to);
+    assert!(!p.dnd());
+    let b = p.b();
+    assert_eq!(b.text(), "drag\ndrop test");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 4));
+    let bt = buffer(&mut p, t);
+    assert_eq!(bt.text(), "dragdrag md test\ntee");
+    assert_eq!(sel(&bt, 0), (0, 4, 0, 8));
 }
