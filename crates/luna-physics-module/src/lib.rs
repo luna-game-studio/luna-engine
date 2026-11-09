@@ -489,6 +489,9 @@ pub struct Physics {
     /// Where sync-in stopped reading the change log of the shape blob; `None` until the first
     /// sync-in.
     shape_cursor: Option<ChangeCursor>,
+    /// Shapes `spawn_body` made since the last sync-in with the bytes it wrote to their blobs;
+    /// sync-in caches those whose blob still holds them, so it does not read them back.
+    primed: HashMap<Entity, (ShapeRef, Box<[u8]>)>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -556,6 +559,7 @@ impl Physics {
             layer_cursor: None,
             shapes: HashMap::new(),
             shape_cursor: None,
+            primed: HashMap::new(),
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -1064,7 +1068,7 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
 pub fn spawn_body(
     world: &mut World,
     shape: ShapeDesc,
-    mut body: RigidBody,
+    body: RigidBody,
     transform: Transform,
     velocity: Velocity,
 ) -> Result<Entity, String> {
@@ -1072,18 +1076,7 @@ pub fn spawn_body(
         .resource::<Physics>()
         .ok_or("luna.physics is not running")?;
     let shape = shape.create()?;
-    let inputs = BodyInputs::new(world, physics);
-    let placeholder = Entity::from_bits(1 << 32).expect("a valid id");
-    if creation_settings(
-        &body,
-        Some(shape.clone()),
-        &inputs,
-        &transform,
-        &velocity,
-        placeholder,
-    )
-    .is_none()
-    {
+    if !valid(&body, &BodyInputs::new(world, physics)) {
         return Err(format!(
             "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
              layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} \
@@ -1091,9 +1084,17 @@ pub fn spawn_body(
              handle or {NO_GROUP_FILTER} and the step overrides 0..=255"
         ));
     }
-    let e = world.spawn((transform, velocity));
-    body.shape = Some(spawn_owned_shape(world, &shape, e));
-    world.insert(e, (body,));
+    let e = world.spawn((transform, velocity, body));
+    let s = world.spawn_empty();
+    let blob = world.register_blob(SHAPE_BLOB);
+    let bytes = shape_bytes(&shape);
+    world.set_blob(s, blob, bytes.clone());
+    world
+        .attach(s, e, None)
+        .expect("a new entity attaches under a live one");
+    world.get_mut::<RigidBody>(e).unwrap().shape = Some(s);
+    let physics = world.resource_mut::<Physics>().unwrap();
+    physics.primed.insert(s, (shape, bytes.into()));
     Ok(e)
 }
 
@@ -1105,10 +1106,11 @@ pub fn entity_body(world: &World, entity: Entity) -> Result<BodyId, String> {
     }
 }
 
-/// Despawns `entity`, which has a body; the next sync-in removes the body.
+/// Removes the body of `entity` and despawns the entity.
 pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
     entity_body(world, entity)?;
     world.despawn(entity);
+    sync_in(world);
     Ok(())
 }
 
@@ -1329,8 +1331,22 @@ impl<'a> BodyInputs<'a> {
     }
 }
 
-/// The settings `rb` makes with `shape`, or `None` when it has no shape, names a missing filter
-/// or layer or holds an out-of-range value.
+/// Whether `rb` names a motion type its layer allows, a known motion quality and group filter,
+/// and holds in-range degrees of freedom and step overrides.
+fn valid(rb: &RigidBody, inputs: &BodyInputs) -> bool {
+    rb.motion()
+        .is_some_and(|m| inputs.layers.allows(rb.layer, m))
+        && rb.motion_quality <= 1
+        && (1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
+        && rb.num_velocity_steps_override <= 255
+        && rb.num_position_steps_override <= 255
+        && (rb.group_filter == NO_GROUP_FILTER
+            || inputs
+                .filters
+                .is_some_and(|f| f.get(rb.group_filter).is_some()))
+}
+
+/// The settings `rb` makes with `shape`, or `None` when it has no shape or is not [`valid`].
 fn creation_settings(
     rb: &RigidBody,
     shape: Option<ShapeRef>,
@@ -1341,11 +1357,7 @@ fn creation_settings(
 ) -> Option<BodyCreationSettings> {
     let motion = rb.motion()?;
     let shape = shape?;
-    if !inputs.layers.allows(rb.layer, motion)
-        || !(1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
-        || rb.num_velocity_steps_override > 255
-        || rb.num_position_steps_override > 255
-    {
+    if !valid(rb, inputs) {
         return None;
     }
     let group_filter = match rb.group_filter {
@@ -1520,6 +1532,11 @@ fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
     edited.dedup();
     for e in &edited {
         physics.shapes.remove(e);
+    }
+    for (e, (shape, bytes)) in std::mem::take(&mut physics.primed) {
+        if world.blob(e, blob) == Some(&bytes[..]) {
+            physics.shapes.insert(e, shape);
+        }
     }
     edited
 }
@@ -2004,6 +2021,10 @@ impl Module for PhysicsModule {
         world.register::<vehicle::Vehicle>();
         world.register::<vehicle::VehicleInput>();
         world.register::<vehicle::VehicleState>();
+        world.register::<vehicle::VehicleEngine>();
+        world.register::<vehicle::VehicleTransmission>();
+        world.register::<vehicle::VehicleWheel>();
+        world.register::<vehicle::WheelState>();
         world.register::<soft::SoftBody>();
         world.register::<soft::SoftBodyState>();
         world.register::<ragdoll::Ragdoll>();
@@ -2016,6 +2037,7 @@ impl Module for PhysicsModule {
             soft::VERTICES_BLOB,
             ragdoll::RAGDOLL_SETTINGS_BLOB,
             ragdoll::RAGDOLL_POSE_BLOB,
+            vehicle::CURVES_BLOB,
         ] {
             world.register_blob(blob);
         }

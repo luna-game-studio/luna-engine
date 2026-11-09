@@ -134,6 +134,21 @@ static int physics(void) {
     CHECK(hit.hit == 1 && hit.entity == ball_e);
     CHECK(hit.point[1] > 0.95f && hit.point[1] < 1.05f);
 
+    /* The same ray through the query table, limited to layer 0 (the floor's): it passes the
+       ball on layer 1. */
+    struct {
+        float origin[3], max_distance, direction[3];
+        uint32_t layers, flags;
+    } ray = {{0, 10, 0}, 100, {0, -1, 0}, 1u << 0, 0};
+    struct {
+        uint64_t entity;
+        float fraction, distance, point[3], normal[3], penetration_depth;
+        uint32_t sub_shape;
+    } query_hit;
+    CHECK(luna_api_call(app, STR("luna.physics.query.v1"), 0, (const uint8_t *)&ray, sizeof ray,
+                        (uint8_t *)&query_hit, sizeof query_hit) == LUNA_OK);
+    CHECK(query_hit.entity == floor_e && query_hit.distance > 9.95f && query_hit.distance < 10.05f);
+
     /* A small sphere swept down from above lands on the ball, which rests asleep. */
     LunaPhysicsShapeCast cast = {
         .shape = LUNA_SHAPE_SPHERE, .size = {0.25f}, .position = {0, 10, 0},

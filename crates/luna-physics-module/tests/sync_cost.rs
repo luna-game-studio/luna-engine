@@ -191,6 +191,8 @@ fn creating_10k_bodies_one_call_at_a_time_is_linear() {
     app.world.insert_resource(physics);
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
+    // A running app: sync-in has run before and follows the change logs.
+    sync_in(&mut app.world);
     let side = (n as f32).sqrt().ceil() as u32;
     let args: Vec<_> = (0..n)
         .map(|i| {
