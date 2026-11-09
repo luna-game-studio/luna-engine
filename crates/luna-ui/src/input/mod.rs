@@ -235,6 +235,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, ev.at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
         // Gestures are not pointer events: a stopping node never consumes them.
         let gesture = matches!(ev.record.kind, INPUT_PAN | INPUT_MAGNIFY);
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);

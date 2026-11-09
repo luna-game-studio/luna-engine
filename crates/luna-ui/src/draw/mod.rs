@@ -356,6 +356,8 @@ impl Draw {
                 changed::<widgets::menu::UiMenuItem>(world),
                 changed::<widgets::menu::UiMenuRow>(world),
                 changed::<widgets::menu_button::UiOptionButton>(world),
+                changed::<widgets::item_list::UiItemList>(world),
+                changed::<widgets::item_list::UiListItem>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -430,6 +432,7 @@ impl Draw {
                     || widgets::spin_box::draws(world, *e)
                     || widgets::menu::draws(world, *e)
                     || widgets::scroll::draws(world, *e)
+                    || widgets::item_list::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -469,6 +472,7 @@ impl Draw {
                     || widgets::spin_box::draws(world, e)
                     || widgets::menu::draws(world, e)
                     || widgets::scroll::draws(world, e)
+                    || widgets::item_list::draws(world, e)
             }));
             textures.clear();
         }
@@ -566,6 +570,7 @@ impl Draw {
             widgets::spin_box::drawing(world, e),
             widgets::menu::drawing(world, e),
             widgets::scroll::drawing(world, e),
+            widgets::item_list::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
