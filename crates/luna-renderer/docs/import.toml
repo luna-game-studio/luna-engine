@@ -21,3 +21,14 @@ params = [
   { name = "source", type = "entity" },
 ]
 returns = "luna-scene::Empty"
+
+[[entry]]
+id = "luna.render_import.lvgm.v1.import"
+kind = "api"
+summary = "Takes the cooked LVGM mesh in blob `luna-scene::source` of `source` as it is and makes `asset` a `luna-renderer::Mesh`."
+details = "Reads the cooked virtual geometry mesh (LVGM bytes, as the luna-vgeo builder writes them) in blob `luna-scene::source` of `source` and gives `asset` the component `luna-renderer::Mesh` and those bytes as blob `luna-renderer::mesh`. Works in the browser too, since nothing is built. `INVALID` for bytes that are not a valid LVGM mesh."
+params = [
+  { name = "asset", type = "entity" },
+  { name = "source", type = "entity" },
+]
+returns = "luna-scene::Empty"

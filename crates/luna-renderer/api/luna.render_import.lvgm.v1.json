@@ -1,0 +1,30 @@
+{
+  "api": {
+    "name": "luna.render_import.lvgm.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "import",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-scene::Import",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "asset", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "source", "offset": 8, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-scene::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "INVALID"],
+      "doc": "Reads the cooked virtual geometry mesh (LVGM bytes, as the luna-vgeo builder writes them) in blob `luna-scene::source` of `source` and gives `asset` the component `luna-renderer::Mesh` and those bytes as blob `luna-renderer::mesh`. Works in the browser too, since nothing is built. `INVALID` for bytes that are not a valid LVGM mesh."
+    }
+  ]
+}

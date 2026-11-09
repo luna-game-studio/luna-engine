@@ -188,3 +188,20 @@ fn a_rigid_body_under_a_parent_gets_no_body() {
     assert_eq!(id.map(|b| b.id), Some(0));
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 1);
 }
+
+#[test]
+fn a_rigid_body_under_a_parent_without_a_transform_gets_a_body() {
+    let (mut app, ball) = app();
+    // A grouping node, as the root of a loaded scene: its children's poses are their own.
+    let group = app.world.spawn_empty();
+    let s = app.world.get::<RigidBody>(ball).unwrap().shape;
+    let child = app.world.spawn((
+        Transform::from_translation([5.0, 3.0, 0.0]),
+        RigidBody::new(s, MotionType::Dynamic),
+    ));
+    app.world.attach(child, group, None).unwrap();
+    app.update();
+    assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 2);
+    let y = app.world.get::<Transform>(child).unwrap().translation[1];
+    assert!(y < 3.0, "it falls ({y})");
+}

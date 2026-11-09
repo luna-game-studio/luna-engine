@@ -116,8 +116,10 @@ impl Module for AssetsModule {
                 title: "Import asset".into(),
                 summary: "Imports a source file into an asset entity, unless it is up to date.".into(),
                 description: "Runs the importer registered for the extension of `path` (relative to \
-                              the asset root) on the file's bytes, or on `bytes` when given, and \
-                              returns `{asset, guid, cached}`. The asset entity is the same for the \
+                              the asset root) on the file's bytes, on `bytes` when given, \
+                              or on blob `luna-scene::source` of entity `source` when given (large \
+                              sources, without a JSON byte array), and returns `{asset, guid, \
+                              cached}`. The asset entity is the same for the \
                               same path in every session (its GUID hashes the path), so scene files \
                               name it by `guid`. When the asset already holds this source's import by \
                               the importer's current version, nothing runs and `cached` is true. \
@@ -133,6 +135,7 @@ impl Module for AssetsModule {
                     "properties": {
                         "path": { "type": "string" },
                         "bytes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
+                        "source": { "type": "integer" },
                     },
                     "required": ["path"],
                 }),
@@ -173,14 +176,29 @@ impl Module for AssetsModule {
                     })
                 };
                 let (table, version) = found?;
-                let bytes = match &args["bytes"] {
-                    Value::Null => read(&root, &path)?,
-                    Value::Array(a) => a
+                let held = |v: &Value| {
+                    let e = v.as_u64().and_then(Entity::from_bits).ok_or_else(|| {
+                        CapError::InvalidArgs("`source` is an entity".into())
+                    })?;
+                    let blob = app.world.blob_id(SOURCE_BLOB);
+                    let bytes = blob.and_then(|b| app.world.blob(e, b)).ok_or_else(|| {
+                        CapError::NotFound(format!("entity {v} holds no `{SOURCE_BLOB}` blob"))
+                    })?;
+                    Ok::<_, CapError>(bytes.to_vec())
+                };
+                let bytes = match (&args["bytes"], &args["source"]) {
+                    (Value::Null, Value::Null) => read(&root, &path)?,
+                    (Value::Null, source) => held(source)?,
+                    (Value::Array(a), Value::Null) => a
                         .iter()
                         .map(|b| b.as_u64().filter(|&b| b < 256).map(|b| b as u8))
                         .collect::<Option<Vec<u8>>>()
                         .ok_or_else(|| CapError::InvalidArgs("`bytes` is a byte array".into()))?,
-                    _ => return Err(CapError::InvalidArgs("`bytes` is a byte array".into())),
+                    _ => {
+                        return Err(CapError::InvalidArgs(
+                            "give `bytes` (a byte array) or `source`, not both".into(),
+                        ));
+                    }
                 };
                 let api = app.api(&table).ok_or_else(|| {
                     CapError::NotFound(format!("the importer `{table}` is not provided"))

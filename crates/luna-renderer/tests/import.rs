@@ -67,6 +67,23 @@ fn an_obj_file_imports_as_a_virtual_geometry_mesh_once() {
 }
 
 #[test]
+fn a_cooked_lvgm_file_imports_as_the_mesh_it_holds() {
+    let (mut app, root) = app("lvgm");
+    let cooked = luna_vgeo::builder::build(&luna_vgeo::obj::parse(QUAD).unwrap()).to_bytes();
+    std::fs::write(root.join("quad.LVGM"), &cooked).unwrap();
+    let mesh = entity(&import(&mut app, "quad.LVGM")["asset"]);
+    assert!(app.world.get::<Mesh>(mesh).is_some());
+    let blob = app.world.blob_id(MESH_BLOB).unwrap();
+    assert_eq!(app.world.blob(mesh, blob).unwrap(), cooked.as_slice());
+
+    std::fs::write(root.join("bad.lvgm"), "not cooked").unwrap();
+    let err = app
+        .invoke("asset.import", json!({ "path": "bad.lvgm" }))
+        .unwrap_err();
+    assert!(matches!(err, CapError::InvalidArgs(_)), "{err}");
+}
+
+#[test]
 fn a_png_file_imports_as_an_rgba_texture() {
     let (mut app, root) = app("png");
     let mut file = Vec::new();
