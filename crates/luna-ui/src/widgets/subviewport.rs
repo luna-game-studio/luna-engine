@@ -8,6 +8,8 @@
 //! holds both, and the pointer reaches the root's nodes through the host's transform (divided by
 //! `shrink` when stretched). The cursor over a host is the root's to choose.
 
+use std::collections::HashMap;
+
 use luna_ecs::{Entity, World, component};
 use luna_renderer::GpuTexture;
 
@@ -94,18 +96,29 @@ pub(crate) fn hosted(world: &World, h: Entity) -> Option<Entity> {
     None
 }
 
+/// Shown root → the host showing it (the first found), a World resource rebuilt before routing
+/// and layout.
+#[derive(Default)]
+struct Hosts(HashMap<Entity, Entity>);
+
+/// Rebuilds the index of which host shows which root.
+pub(crate) fn index(world: &mut World) {
+    let mut map = HashMap::new();
+    for (e, h) in all::<UiSubViewportHost>(world) {
+        if let Some(r) = h.root
+            && world.get::<UiNode>(e).is_some()
+        {
+            map.entry(r).or_insert(e);
+        }
+    }
+    world.insert_resource(Hosts(map));
+}
+
 /// The host routing into UI root `root`.
 pub(crate) fn host_of(world: &World, root: Entity) -> Option<Entity> {
     world.get::<UiRoot>(root)?;
-    let mut found = None;
-    world
-        .query::<(Entity, &UiSubViewportHost)>()
-        .for_each(world, |(e, h)| {
-            if found.is_none() && h.root == Some(root) && world.get::<UiNode>(e).is_some() {
-                found = Some(e);
-            }
-        });
-    found
+    let h = *world.resource::<Hosts>()?.0.get(&root)?;
+    (world.get::<UiSubViewportHost>(h)?.root == Some(root)).then_some(h)
 }
 
 /// The top of the outermost tree above `e`, through the hosts showing the roots on the way.
@@ -247,8 +260,15 @@ fn measure(world: &World, e: Entity, _width: f32) -> [f32; 2] {
 
 /// Before layout: a host whose shown size changed since it was measured is measured again.
 pub(crate) fn sync(world: &mut World) {
+    index(world);
     for (e, h) in all::<UiSubViewportHost>(world) {
-        if !h.stretch && layout::content_min(world, e) != measure(world, e, 0.0) {
+        let (Some(m), Some(p)) = (world.get::<UiMeasure>(e), world.get::<UiPlace>(e)) else {
+            continue;
+        };
+        let size = measure(world, e, 0.0);
+        let min = [size[0].max(p.min_size[0]), size[1].max(p.min_size[1])];
+        // shortcut: a host with a maximum below its root's size is measured every frame.
+        if !h.stretch && m.min != min {
             world.get_mut::<UiSubViewportHost>(e);
         }
     }

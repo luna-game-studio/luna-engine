@@ -99,6 +99,7 @@ fn the_pointer_reaches_the_hosted_root_through_the_host_and_its_shrink() {
     let inside = add(&mut ui, root, [10.0, 10.0], [10.0, 10.0]);
     ui.world().insert(inside, (UiInputLog {},));
     ui.step();
+    ui.mouse_motion([215.0, 65.0]);
     ui.events();
     ui.click([215.0, 65.0]);
     assert_eq!(find_control(ui.world(), [215.0, 65.0]), Some(inside));
@@ -109,6 +110,7 @@ fn the_pointer_reaches_the_hosted_root_through_the_host_and_its_shrink() {
     let host = ui.get_mut::<UiSubViewportHost>(h);
     (host.stretch, host.shrink) = (true, 2);
     ui.step();
+    ui.mouse_motion([230.0, 80.0]);
     ui.events();
     // (230, 80) is (30, 30) in the host, (15, 15) in the root.
     ui.click([230.0, 80.0]);
@@ -126,6 +128,7 @@ fn input_no_node_in_the_root_stops_goes_on_to_the_host() {
     ui.world().insert(inside, (UiInputLog {},));
     ui.world().insert(h, (UiInputLog {},));
     ui.step();
+    ui.mouse_motion([10.0, 10.0]);
     ui.events();
     ui.mouse_button([10.0, 10.0], Left, true);
     let sources: Vec<Entity> = take(&mut ui, "input").iter().map(|e| e.0).collect();
@@ -296,7 +299,7 @@ fn a_click_focuses_the_node_in_the_root_and_the_host_which_hands_it_keys_first()
     assert_eq!(focus_owner(ui.world(), root), Some(inside));
     assert_eq!(focus_owner(ui.world(), screen), Some(h));
     ui.events();
-    ui.key("KeyA", true);
+    ui.key("code:KeyA", true);
     let sources: Vec<Entity> = take(&mut ui, "input").iter().map(|e| e.0).collect();
     assert_eq!(
         sources,
@@ -320,7 +323,7 @@ fn keys_nobody_on_the_screen_handles_reach_an_unfocused_hosts_root() {
     grab_focus(ui.world(), inside).unwrap();
     grab_focus(ui.world(), other).unwrap();
     ui.events();
-    ui.key("KeyA", true);
+    ui.key("code:KeyA", true);
     let sources: Vec<Entity> = take(&mut ui, "input").iter().map(|e| e.0).collect();
     assert_eq!(sources, [other, inside]);
 }

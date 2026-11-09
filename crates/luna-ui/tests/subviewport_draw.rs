@@ -35,6 +35,16 @@ fn passes(app: &mut App) -> Vec<Value> {
         .collect()
 }
 
+/// The render targets the UI draws as textures: id, size and the `GpuTexture`.
+fn shown(app: &mut App) -> Vec<(u32, u32, u32, Option<luna_ecs::Entity>)> {
+    let mut out = vec![];
+    let mut q = app.world.query::<(&UiDrawTexture, &UiDrawTarget)>();
+    q.for_each(&mut app.world, |(t, s)| {
+        out.push((t.id, t.width, t.height, s.texture))
+    });
+    out
+}
+
 #[test]
 fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() {
     let mut app = app();
@@ -57,13 +67,7 @@ fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() 
     let ui = UiDrawData::read(&app.world, screen);
     assert_eq!(ui.prims.len(), 1, "the host's image");
     let id = ui.batches[0].textures[0];
-    let mut shown = vec![];
-    app.world
-        .query::<(&UiDrawTexture, &UiDrawTarget)>()
-        .for_each(&app.world, |(t, s)| {
-            shown.push((t.id, t.width, t.height, s.texture))
-        });
-    assert_eq!(shown, [(id, 32, 16, Some(texture))]);
+    assert_eq!(shown(&mut app), [(id, 32, 16, Some(texture))]);
 
     let passes = passes(&mut app);
     let names: Vec<&str> = passes.iter().map(|p| p["name"].as_str().unwrap()).collect();
@@ -82,9 +86,6 @@ fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() 
     set_size(&mut app.world, host, [40.0, 20.0], false).unwrap();
     app.update();
     assert_eq!(app.world.get::<UiRoot>(root).unwrap().size, [20.0, 10.0]);
-    let mut shown = vec![];
-    app.world
-        .query::<(&UiDrawTexture, &UiDrawTarget)>()
-        .for_each(&app.world, |(t, _)| shown.push((t.width, t.height)));
-    assert_eq!(shown, [(20, 10)]);
+    let s = shown(&mut app);
+    assert_eq!((s.len(), s[0].1, s[0].2), (1, 20, 10));
 }
