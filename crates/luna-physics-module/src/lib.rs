@@ -507,8 +507,10 @@ pub struct Physics {
     /// Records of the fixed steps run since `luna.physics.events` last sent them.
     contact_events: Vec<ContactEvent>,
     trigger_events: Vec<TriggerEvent>,
-    /// While a saved state is restored: the body ids each object had.
+    /// While a saved state is restored: the body ids each object had, and the lowest slot
+    /// above them that may be free, for objects the state does not know.
     plan: BTreeMap<Entity, Vec<BodyId>>,
+    spare: u32,
     /// While a saved state is restored: the states of each joint's bodies when it was made.
     made_at: BTreeMap<Entity, Vec<u8>>,
     /// The singleton holds the state `physics.save_state` wrote; the next step takes it off.
@@ -577,6 +579,7 @@ impl Physics {
             contact_events: Vec::new(),
             trigger_events: Vec::new(),
             plan: BTreeMap::new(),
+            spare: 0,
             made_at: BTreeMap::new(),
             shown: false,
         })

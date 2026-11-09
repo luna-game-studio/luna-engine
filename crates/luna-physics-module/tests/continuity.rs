@@ -157,6 +157,37 @@ fn every_object_carries_on_exactly_across_disabling_the_module() {
     }
 }
 
+/// A ball falling far from everything else.
+fn far_ball(app: &mut App) {
+    use luna_physics_module::{MotionType, RigidBody, ShapeDesc, Velocity};
+    let s = ShapeDesc::Sphere { radius: 0.5 }
+        .spawn(&mut app.world)
+        .unwrap();
+    app.world.spawn((
+        Transform::from_translation([100.0, 5.0, 100.0]),
+        RigidBody::new(s, MotionType::Dynamic),
+        Velocity::default(),
+    ));
+}
+
+#[test]
+fn a_body_spawned_while_disabled_leaves_the_others_exact() {
+    let (mut straight, cloth, chars) = scene();
+    run(&mut straight, 30);
+    far_ball(&mut straight);
+    run(&mut straight, 30);
+    let (mut paused, _, _) = scene();
+    run(&mut paused, 30);
+    paused.disable_module("luna.physics").unwrap();
+    far_ball(&mut paused);
+    paused.enable_module("luna.physics").unwrap();
+    run(&mut paused, 30);
+    assert_same(
+        &observe(&mut straight, cloth, &chars),
+        &observe(&mut paused, cloth, &chars),
+    );
+}
+
 #[test]
 fn restore_state_rewinds_characters_vehicles_and_ragdolls_too() {
     let (mut app, cloth, chars) = scene();

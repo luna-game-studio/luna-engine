@@ -308,12 +308,25 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
     Ok(())
 }
 
-/// Before an object creates its bodies: during a rebuild, they take the ids they had.
+/// Ids planned for an object the state does not know, more than any object creates.
+const SPARE: u32 = 64;
+
+/// Before an object creates its bodies: during a rebuild, they take the ids they had, and the
+/// bodies of objects the state does not know take slots above every saved one, so they cannot
+/// take a slot an object made after them needs.
 pub(crate) fn plan(physics: &mut Physics, e: Entity) {
-    if !physics.plan.is_empty() {
-        let ids = physics.plan.remove(&e).unwrap_or_default();
-        physics.world.plan_body_ids(&ids);
+    if physics.plan.is_empty() {
+        return;
     }
+    let ids = physics.plan.remove(&e).unwrap_or_else(|| {
+        let bodies = physics.world.bodies();
+        while bodies.get_by_index(physics.spare).is_some() {
+            physics.spare += 1;
+        }
+        let spare = physics.spare;
+        (spare..spare + SPARE).map(|i| BodyId::new(i, 1)).collect()
+    });
+    physics.world.plan_body_ids(&ids);
 }
 
 /// The states of joint `e`'s bodies (`BodyId::INVALID` for the world) as it is made, kept so a
@@ -419,6 +432,13 @@ pub(crate) fn rebuild(world: &mut World) {
     };
     let physics = world.resource_mut::<Physics>().unwrap();
     physics.plan = std::mem::take(&mut saved.ids);
+    let top = physics
+        .plan
+        .values()
+        .flatten()
+        .map(|id| id.index() + 1)
+        .max();
+    physics.spare = top.unwrap_or(0);
     physics.made_at = std::mem::take(&mut saved.made_at);
     sync_in(world);
     let physics = world.resource_mut::<Physics>().unwrap();
