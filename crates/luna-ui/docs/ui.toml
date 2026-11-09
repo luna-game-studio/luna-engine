@@ -1725,3 +1725,72 @@ params = [
   { name = "item", type = "entity" },
 ]
 returns = "luna-ui::ItemListDone"
+
+[[entry]]
+id = "luna-ui::UiTextArea"
+kind = "component"
+summary = "A text edit's own options (tab size, multiple carets, word separators) and the version and undo state luna.ui writes."
+keywords = ["text edit", "multi-line", "editor", "undo", "多行文本", "编辑器"]
+details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected). `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, and whether there is something to undo or redo."
+fields = [
+  { name = "version", type = "u32" },
+  { name = "saved_version", type = "u32" },
+  { name = "tab_size", type = "u32" },
+  { name = "caret_multiple", type = "bool" },
+  { name = "use_default_word_separators", type = "bool" },
+  { name = "use_custom_word_separators", type = "bool" },
+  { name = "has_undo", type = "bool" },
+  { name = "has_redo", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.text_edit.v1.select"
+kind = "api"
+summary = "Selects from an origin to a caret position with one caret of a text edit (clamped to the text; nothing when they meet)."
+details = "Selects from (`origin_line`, `origin_column`) to (`caret_line`, `caret_column`) with caret `caret` of text edit `node` (Godot's `select`; lines and columns in characters, clamped to the text), moving the caret there; nothing is selected when the two meet or selecting is off. Emits `caret_changed` at the end of the frame when the caret moved, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no caret `caret`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "origin_line", type = "i32" },
+  { name = "origin_column", type = "i32" },
+  { name = "caret_line", type = "i32" },
+  { name = "caret_column", type = "i32" },
+  { name = "caret", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.add_caret"
+kind = "api"
+summary = "Adds a caret to a text edit at a line and column and returns its index (-1 where a caret or selection already is)."
+details = "Adds a caret to text edit `node` at (`line`, `column`), clamped to the text, and returns its `index`; -1 while multiple carets are off or where a caret or selection already is. Emits `caret_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "line", type = "i32" },
+  { name = "column", type = "i32" },
+]
+returns = "luna-ui::TextEditCaretIndex"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.remove_text"
+kind = "api"
+summary = "Removes a range of a text edit's text as one undoable step; carets inside go to its start, carets after it move back."
+details = "Removes the text of text edit `node` from (`from_line`, `from_column`) to (`to_line`, `to_column`) as one undoable step, also while not editable (Godot's `remove_text`): carets inside go to its start, carets after it move back. Emits `lines_edited_from` (`i0` `to_line`, `i1` `from_line`) at once and `text_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for a position outside the text or an end before the start."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from_line", type = "i32" },
+  { name = "from_column", type = "i32" },
+  { name = "to_line", type = "i32" },
+  { name = "to_column", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.action"
+kind = "api"
+summary = "Runs an editing action on a text edit: undo, redo, history, selection, next occurrence, carets above or below, clear."
+details = "Runs editing action `action` on text edit `node` with every caret, as Godot's method of that name: 0 undo, 1 redo (both nothing while not editable), 2 clear the undo history, 3 tag the saved version, 4 select all, 5 deselect, 6 delete the selections, 7 select the word under each caret, 8 add a selection for the next occurrence, 9 skip to the next occurrence, 10 add a caret below each caret, 11 above, 12 remove the secondary carets, 13 clear the text. Emits what the action does (`lines_edited_from`, `text_set`; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another action."
+params = [
+  { name = "node", type = "entity" },
+  { name = "action", type = "u32" },
+]
+returns = "luna-ui::TextEditDone"

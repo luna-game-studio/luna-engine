@@ -38,11 +38,7 @@ impl Rng {
 
 /// One random edit.
 fn step(r: &mut Rng, e: &mut MultilineEdit) {
-    let op = r.below(22);
-    if std::env::var("FUZZ_TRACE").is_ok() {
-        eprintln!("op {op} on {:?} carets {:?}", e.text(), e.carets());
-    }
-    match op {
+    match r.below(22) {
         0 => {
             let t = r.text();
             e.insert_text_at_caret(&t, None)

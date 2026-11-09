@@ -1,0 +1,511 @@
+//! Text edits (`text_edit`, Godot's TextEdit): multi-line text with carets, selections, undo
+//! and search.
+//!
+//! The text is the node's `luna-ui::text` blob and its carets the `luna-ui::carets` blob; the
+//! editing model is a `luna_text::MultilineBuffer` kept per node in the World resource
+//! [`UiTextAreas`] with its undo history. Code edits through [`text_edit`], which hands it the
+//! buffer measured in the node's theme font and turns what the edit did into events:
+//! `lines_edited_from` (`i0` from, `i1` to) and `text_set` at once, `text_changed` and
+//! `caret_changed` once at the end of the frame. A text or carets blob written from outside is
+//! applied before the next edit and layout without events: the text as Godot's `set_text`
+//! (undoable), the carets clamped to the text.
+
+use std::collections::HashMap;
+
+use luna_ecs::{Entity, World, component};
+use luna_text::{
+    Caret, ColumnMetrics, LineCache, LineMetrics, MultilineBuffer, MultilineEdit, ShapedMetrics,
+    TextEvent, TextStyle,
+};
+
+use super::line_edit::{CURSOR_IBEAM, UiTextEdit};
+use crate::events::{CAUSE_API, Pending, emit, event};
+use crate::text::TEXT_BLOB;
+use crate::*;
+
+/// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection
+/// origin line, origin column, 1 while it has a selection), the main caret first.
+pub const CARETS_BLOB: &str = "luna-ui::carets";
+/// Blob of a text edit's own word separators (UTF-8), used with `use_custom_word_separators`.
+pub const WORD_SEPARATORS_BLOB: &str = "luna-ui::word_separators";
+
+/// [`TextEditAction`] actions.
+pub const ACTION_UNDO: u32 = 0;
+pub const ACTION_REDO: u32 = 1;
+pub const ACTION_CLEAR_UNDO_HISTORY: u32 = 2;
+pub const ACTION_TAG_SAVED_VERSION: u32 = 3;
+pub const ACTION_SELECT_ALL: u32 = 4;
+pub const ACTION_DESELECT: u32 = 5;
+pub const ACTION_DELETE_SELECTION: u32 = 6;
+pub const ACTION_SELECT_WORD_UNDER_CARET: u32 = 7;
+pub const ACTION_ADD_SELECTION_FOR_NEXT_OCCURRENCE: u32 = 8;
+pub const ACTION_SKIP_SELECTION_FOR_NEXT_OCCURRENCE: u32 = 9;
+pub const ACTION_ADD_CARET_BELOW: u32 = 10;
+pub const ACTION_ADD_CARET_ABOVE: u32 = 11;
+pub const ACTION_REMOVE_SECONDARY_CARETS: u32 = 12;
+pub const ACTION_CLEAR: u32 = 13;
+
+component! {
+    /// A text edit's own options (Godot's TextEdit properties beyond the shared
+    /// [`UiTextEdit`]): columns per tab (`tab_size`, 0 counts as 4), several carets
+    /// (`caret_multiple`), and which chars end words besides whitespace (Godot's default
+    /// separators, the `luna-ui::word_separators` blob). `luna.ui` writes the rest: the
+    /// `version` of the last edit, the version tagged as saved, and whether there is something
+    /// to undo or redo.
+    pub struct UiTextArea {
+        pub version: u32,
+        pub saved_version: u32,
+        pub tab_size: u32,
+        pub caret_multiple: bool,
+        pub use_default_word_separators: bool,
+        pub use_custom_word_separators: bool,
+        pub has_undo: bool,
+        pub has_redo: bool,
+    }
+}
+
+impl Default for UiTextArea {
+    fn default() -> Self {
+        UiTextArea {
+            version: 0,
+            saved_version: 0,
+            tab_size: 4,
+            caret_multiple: true,
+            use_default_word_separators: true,
+            use_custom_word_separators: false,
+            has_undo: false,
+            has_redo: false,
+        }
+    }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `select`.
+    #[derive(Default)]
+    pub struct TextEditSelect {
+        pub node: Option<Entity>,
+        pub origin_line: i32,
+        pub origin_column: i32,
+        pub caret_line: i32,
+        pub caret_column: i32,
+        pub caret: i32,
+    }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `add_caret`.
+    #[derive(Default)]
+    pub struct TextEditAddCaret { pub node: Option<Entity>, pub line: i32, pub column: i32 }
+}
+
+component! {
+    /// Output of `luna.ui.text_edit.v1` `add_caret`: the new caret's index, -1 when none was
+    /// added.
+    #[derive(Default)]
+    pub struct TextEditCaretIndex { pub index: i32 }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `remove_text`.
+    #[derive(Default)]
+    pub struct TextEditRange {
+        pub node: Option<Entity>,
+        pub from_line: i32,
+        pub from_column: i32,
+        pub to_line: i32,
+        pub to_column: i32,
+    }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `action`.
+    #[derive(Default)]
+    pub struct TextEditAction { pub node: Option<Entity>, pub action: u32 }
+}
+
+component! {
+    /// Output of the `luna.ui.text_edit.v1` entries that return nothing.
+    #[derive(Default)]
+    pub struct TextEditDone {}
+}
+
+luna_app::api_facade! {
+    /// Typed calls into `luna.ui.text_edit.v1`: selections, carets, removing text and the
+    /// editing actions from any module.
+    pub mod text_edit_api = "luna.ui.text_edit.v1" {
+        0 => fn select(TextEditSelect) -> TextEditDone;
+        1 => fn add_caret(TextEditAddCaret) -> TextEditCaretIndex;
+        2 => fn remove_text(TextEditRange) -> TextEditDone;
+        3 => fn action(TextEditAction) -> TextEditDone;
+    }
+}
+
+/// Provides `luna.ui.text_edit.v1`.
+pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+    ctx.provide_api(include_str!("../../api/luna.ui.text_edit.v1.json"), entry)
+}
+
+fn entry(call: &mut luna_app::ApiCall) -> i32 {
+    use luna_abi::status::{INVALID, NOT_FOUND, WRONG_PHASE};
+    let node = |w: &World, e: Option<Entity>| {
+        e.filter(|&e| w.contains(e) && w.get::<UiTextArea>(e).is_some())
+    };
+    macro_rules! input {
+        ($t:ty) => {{
+            let Ok(i) = call.input::<$t>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(e) = node(w, i.node) else {
+                return NOT_FOUND;
+            };
+            (i, w, e)
+        }};
+    }
+    match call.entry {
+        0 => {
+            let (i, w, e) = input!(TextEditSelect);
+            let o = (i.origin_line as i64, i.origin_column as i64);
+            let c = (i.caret_line as i64, i.caret_column as i64);
+            let ok = text_edit(w, e, |t| {
+                let valid = (0..t.caret_count() as i32).contains(&i.caret);
+                if valid {
+                    t.select(o, c, i.caret as usize);
+                }
+                valid
+            });
+            if ok != Some(true) {
+                return INVALID;
+            }
+        }
+        1 => {
+            let (i, w, e) = input!(TextEditAddCaret);
+            let added = text_edit(w, e, |t| t.add_caret(i.line as i64, i.column as i64));
+            let index = added.flatten().map_or(-1, |i| i as i32);
+            return call.output(&TextEditCaretIndex { index });
+        }
+        2 => {
+            let (i, w, e) = input!(TextEditRange);
+            let pos = |l: i32, c: i32| (l.max(0) as usize, c.max(0) as usize);
+            let negative = [i.from_line, i.from_column, i.to_line, i.to_column]
+                .iter()
+                .any(|&v| v < 0);
+            let (from, to) = (pos(i.from_line, i.from_column), pos(i.to_line, i.to_column));
+            let done = text_edit(w, e, |t| t.remove_text(from, to));
+            if negative || done.is_none_or(|r| r.is_err()) {
+                return INVALID;
+            }
+        }
+        _ => {
+            let (i, w, e) = input!(TextEditAction);
+            if i.action > ACTION_CLEAR {
+                return INVALID;
+            }
+            text_edit(w, e, |t| act(t, i.action));
+        }
+    }
+    call.output(&TextEditDone {})
+}
+
+/// Runs action `action` (`ACTION_*`).
+fn act(t: &mut MultilineEdit, action: u32) {
+    match action {
+        ACTION_UNDO => t.undo(),
+        ACTION_REDO => t.redo(),
+        ACTION_CLEAR_UNDO_HISTORY => t.clear_undo_history(),
+        ACTION_TAG_SAVED_VERSION => t.tag_saved_version(),
+        ACTION_SELECT_ALL => t.select_all(),
+        ACTION_DESELECT => t.deselect(None),
+        ACTION_DELETE_SELECTION => t.delete_selection(None),
+        ACTION_SELECT_WORD_UNDER_CARET => t.select_word_under_caret(None),
+        ACTION_ADD_SELECTION_FOR_NEXT_OCCURRENCE => t.add_selection_for_next_occurrence(),
+        ACTION_SKIP_SELECTION_FOR_NEXT_OCCURRENCE => t.skip_selection_for_next_occurrence(),
+        ACTION_ADD_CARET_BELOW => t.add_caret_at_carets(true),
+        ACTION_ADD_CARET_ABOVE => t.add_caret_at_carets(false),
+        ACTION_REMOVE_SECONDARY_CARETS => t.remove_secondary_carets(),
+        _ => t.clear(),
+    }
+}
+
+/// One text edit's model and what `luna.ui` last wrote and saw.
+#[derive(Default)]
+struct Area {
+    buffer: MultilineBuffer,
+    cache: LineCache,
+    text: Vec<u8>,
+    carets: Vec<u8>,
+    deselect_on_focus_loss: bool,
+}
+
+/// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
+/// the blobs when missing), and the coalesced events waiting for the end of the frame.
+#[derive(Default)]
+pub struct UiTextAreas {
+    areas: HashMap<Entity, Area>,
+    pending: Vec<(Entity, &'static str)>,
+}
+
+pub(crate) fn register(world: &mut World) {
+    world.register::<UiTextArea>();
+    world.register_blob(CARETS_BLOB);
+    world.register_blob(WORD_SEPARATORS_BLOB);
+}
+
+/// Defines the kind `text_edit` when it is missing.
+pub(crate) fn define_kinds(world: &mut World) {
+    if let Some(e) = kinds::define(world, "text_edit", "TextEdit") {
+        let mouse = UiMouse {
+            filter: MOUSE_STOP,
+            cursor: CURSOR_IBEAM,
+            ..UiMouse::default()
+        };
+        let focus = UiFocus {
+            mode: FOCUS_ALL,
+            ..UiFocus::default()
+        };
+        world.insert(
+            e,
+            (UiTextEdit::default(), UiTextArea::default(), mouse, focus),
+        );
+    }
+}
+
+fn carets_bytes(carets: &[Caret]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(carets.len() * 20);
+    for c in carets {
+        let fields = [c.line, c.column, c.origin_line, c.origin_column];
+        for v in fields
+            .into_iter()
+            .map(|v| v as u32)
+            .chain([c.selected as u32])
+        {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// The carets a carets blob holds: (caret, origin, selected).
+fn carets_from(bytes: &[u8]) -> Vec<((i64, i64), (i64, i64), bool)> {
+    let word = |r: &[u8], i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
+    (bytes.chunks_exact(20))
+        .map(|r| {
+            let caret = (word(r, 0) as i64, word(r, 1) as i64);
+            let origin = (word(r, 2) as i64, word(r, 3) as i64);
+            (caret, origin, word(r, 4) != 0)
+        })
+        .collect()
+}
+
+fn blob(world: &mut World, e: Entity, name: &str) -> Vec<u8> {
+    let id = world.register_blob(name);
+    world.blob(e, id).unwrap_or_default().to_vec()
+}
+
+/// Runs `f` on `area` with `e`'s theme font measuring its lines (one unit per char without the
+/// text cache).
+fn run<R>(world: &World, e: Entity, area: &mut Area, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
+    let tab = area.buffer.tab_size();
+    match text::theme_font(world, e) {
+        Some((t, font, size)) => {
+            let db = t.db();
+            let style = TextStyle::new(font, size);
+            let mut m = ShapedMetrics::new(&db, style, tab, &mut area.cache);
+            f(&mut area.buffer.edit(&mut m))
+        }
+        None => f(&mut area.buffer.edit(&mut ColumnMetrics as &mut dyn LineMetrics)),
+    }
+}
+
+/// Text edit `e`'s model, in step with its components and blobs (applied silently).
+fn load(world: &mut World, e: Entity) -> Option<Area> {
+    let (&te, &ta) = (world.get::<UiTextEdit>(e)?, world.get::<UiTextArea>(e)?);
+    let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+    let mut area = areas.areas.remove(&e).unwrap_or_else(|| Area {
+        deselect_on_focus_loss: te.deselect_on_focus_loss,
+        ..Area::default()
+    });
+    world.insert_resource(areas);
+    let (text, carets) = (blob(world, e, TEXT_BLOB), blob(world, e, CARETS_BLOB));
+    let separators = blob(world, e, WORD_SEPARATORS_BLOB);
+    let b = &mut area.buffer;
+    b.editable = te.editable;
+    b.mid_grapheme = te.caret_mid_grapheme;
+    b.backspace_composite = te.backspace_composite;
+    let _ = b.set_tab_size(if ta.tab_size == 0 {
+        4
+    } else {
+        ta.tab_size as usize
+    });
+    let custom = String::from_utf8_lossy(&separators);
+    let custom = ta.use_custom_word_separators.then_some(custom.as_ref());
+    b.set_word_separators(ta.use_default_word_separators, custom);
+    let focused = world
+        .get::<UiState>(e)
+        .is_some_and(|s| s.flags & STATE_FOCUSED != 0);
+    let deselect = te.deselect_on_focus_loss && !area.deselect_on_focus_loss && !focused;
+    area.deselect_on_focus_loss = te.deselect_on_focus_loss;
+    run(world, e, &mut area, |t| {
+        t.set_selecting_enabled(te.selecting);
+        t.set_multiple_carets_enabled(ta.caret_multiple);
+        if deselect {
+            // Turning it on while unfocused drops the selection, as Godot's setter.
+            t.deselect(None);
+        }
+    });
+    if text != area.text {
+        let s = String::from_utf8_lossy(&text).into_owned();
+        run(world, e, &mut area, |t| t.set_text(&s));
+    }
+    if carets != area.carets {
+        let wanted = carets_from(&carets);
+        run(world, e, &mut area, |t| {
+            t.remove_secondary_carets();
+            for (i, &(caret, origin, selected)) in wanted.iter().enumerate() {
+                let index = if i == 0 {
+                    Some(0)
+                } else {
+                    t.add_caret(caret.0, caret.1)
+                };
+                if let Some(index) = index {
+                    t.deselect(Some(index));
+                    t.set_caret_line(caret.0, -1, index);
+                    t.set_caret_column(caret.1, index);
+                    if selected {
+                        t.select(origin, caret, index);
+                    }
+                }
+            }
+            t.merge_overlapping_carets();
+        });
+    }
+    // Raw writes emit nothing.
+    area.buffer.take_events();
+    Some(area)
+}
+
+/// Writes `area` back: the blobs and `UiTextArea`'s outputs.
+fn store(world: &mut World, e: Entity, mut area: Area) {
+    let b = &area.buffer;
+    area.text = b.text().into_bytes();
+    area.carets = carets_bytes(b.carets());
+    for (name, bytes) in [(TEXT_BLOB, &area.text), (CARETS_BLOB, &area.carets)] {
+        let id = world.register_blob(name);
+        if world.blob(e, id) != Some(bytes.as_slice()) {
+            world.set_blob(e, id, bytes.clone());
+        }
+    }
+    if let Some(&ta) = world.get::<UiTextArea>(e) {
+        let new = UiTextArea {
+            version: b.version(),
+            saved_version: b.saved_version(),
+            has_undo: b.has_undo(),
+            has_redo: b.has_redo(),
+            ..ta
+        };
+        if new != ta {
+            world.insert(e, (new,));
+        }
+    }
+    let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+    areas.areas.insert(e, area);
+    world.insert_resource(areas);
+}
+
+/// Edits text edit `e` (Godot's TextEdit API on a `MultilineEdit`) and reports what the edit
+/// did: `lines_edited_from` and `text_set` at once, `text_changed` and `caret_changed` at the
+/// end of the frame, all with cause `api`. `None` if `e` is no text edit.
+pub fn text_edit<R>(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(&mut MultilineEdit) -> R,
+) -> Option<R> {
+    let mut area = load(world, e)?;
+    let r = run(world, e, &mut area, f);
+    let happened = area.buffer.take_events();
+    store(world, e, area);
+    report(world, e, happened, CAUSE_API);
+    Some(r)
+}
+
+/// Text edit `e`'s model, to read (Godot's TextEdit getters). `None` if `e` is no text edit.
+pub fn text_edit_buffer(world: &mut World, e: Entity) -> Option<MultilineBuffer> {
+    let area = load(world, e)?;
+    let b = area.buffer.clone();
+    store(world, e, area);
+    Some(b)
+}
+
+fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
+    for ev in happened {
+        match ev {
+            TextEvent::LinesEdited(from, to) => {
+                let mut r = event(world, "lines_edited_from", cause, e);
+                r.i = [from as i64, to as i64];
+                emit(world, r, &[]);
+            }
+            TextEvent::TextSet => {
+                let r = event(world, "text_set", cause, e);
+                emit(world, r, &[]);
+            }
+            TextEvent::TextChanged | TextEvent::CaretChanged => {
+                let kind = if ev == TextEvent::TextChanged {
+                    "text_changed"
+                } else {
+                    "caret_changed"
+                };
+                let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+                if !areas.pending.contains(&(e, kind)) {
+                    areas.pending.push((e, kind));
+                }
+                world.insert_resource(areas);
+            }
+        }
+    }
+}
+
+/// Before layout: applies text and carets written from outside, and forgets text edits that
+/// are gone.
+pub(crate) fn sync(world: &mut World) {
+    // shortcut: every text edit is visited each frame; follow change logs when they are many.
+    for (e, _) in all::<UiTextArea>(world) {
+        if let Some(area) = load(world, e) {
+            store(world, e, area);
+        }
+    }
+    let gone: Vec<Entity> = (world.resource::<UiTextAreas>())
+        .map(|a| a.areas.keys().copied().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&e| !world.contains(e) || world.get::<UiTextArea>(e).is_none())
+        .collect();
+    if let Some(areas) = world.resource_mut::<UiTextAreas>() {
+        for e in gone {
+            areas.areas.remove(&e);
+        }
+    }
+}
+
+/// At the end of the frame: queues the text edits' coalesced events.
+pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
+    let Some(areas) = world.resource_mut::<UiTextAreas>() else {
+        return;
+    };
+    let queued = std::mem::take(&mut areas.pending);
+    for (e, kind) in queued {
+        pending.queue(world, kind, CAUSE_API, e);
+    }
+}
+
+/// Focus left text edit `e`: its selection goes unless `deselect_on_focus_loss` is off.
+pub(crate) fn focus_exited(world: &mut World, e: Entity) {
+    if world
+        .get::<UiTextEdit>(e)
+        .is_some_and(|t| t.deselect_on_focus_loss)
+        && world.get::<UiTextArea>(e).is_some()
+    {
+        text_edit(world, e, |t| t.deselect(None));
+    }
+}

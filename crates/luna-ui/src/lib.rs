@@ -108,6 +108,11 @@ pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
 };
+pub use widgets::text_edit::{
+    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditDone, TextEditRange,
+    TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
+    text_edit_buffer,
+};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -170,6 +175,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::text_edit::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -208,6 +214,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -245,7 +252,9 @@ impl Module for UiModule {
             }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            events::flush(w, &mut cache.lock().unwrap().events)
+            let mut c = cache.lock().unwrap();
+            widgets::text_edit::flush(w, &mut c.events);
+            events::flush(w, &mut c.events)
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
@@ -257,6 +266,7 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::text_edit::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

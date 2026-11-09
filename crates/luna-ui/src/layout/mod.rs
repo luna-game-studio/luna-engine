@@ -392,6 +392,7 @@ impl Cache {
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
+        widgets::text_edit::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);

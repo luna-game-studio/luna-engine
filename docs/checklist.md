@@ -192,7 +192,7 @@
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [ ] U24 TabBar 与 TabContainer — #93
-- [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
+- [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
 - [ ] U34 Tree I：模型、视图、选择 — #103
 - [ ] U37 GraphEdit II：连线、选择、框架 — #106
