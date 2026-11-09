@@ -571,6 +571,18 @@ impl UiText {
     pub fn db(&self) -> std::sync::RwLockReadGuard<'_, FontDb> {
         self.db.read().unwrap()
     }
+
+    /// The face of font entity `f` when it is loaded, else the default font's.
+    pub(crate) fn face(&self, f: Option<Entity>) -> FontId {
+        let loaded = |f: &Entity| self.fonts.contains_key(f);
+        let entity = f.filter(loaded).or(self.default_entity.filter(loaded));
+        entity.map_or(self.default_font, |e| self.fonts[&e])
+    }
+
+    /// The locale's language.
+    pub(crate) fn language(&self) -> &str {
+        &self.language
+    }
 }
 
 /// Brings the text cache up to date with the World's font and translation entities. Layout
@@ -884,6 +896,29 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
             })
             .collect(),
         ..base
+    }
+}
+
+/// How glyphs of font entity `font` rasterize (its oversampling, antialiasing and MSDF); the
+/// glyphs carry their own faces, sizes and colours.
+pub(crate) fn raster_style(world: &World, t: &UiText, font: Option<Entity>) -> LabelStyle {
+    let f = font.and_then(|e| world.get::<UiFont>(e).copied());
+    LabelStyle {
+        font: t.face(font),
+        size: DEFAULT_FONT_SIZE,
+        color: [1.0; 4],
+        line_spacing: 0.0,
+        paragraph_spacing: 0.0,
+        oversampling: f.map_or(0.0, |f| f.oversampling),
+        antialiasing: f.map_or(AA_GRAY, |f| f.antialiasing),
+        msdf: f.is_some_and(|f| f.msdf),
+        outline_size: 0.0,
+        outline_color: [0.0; 4],
+        shadow_color: [0.0; 4],
+        shadow_offset: [0.0; 2],
+        shadow_outline_size: 0.0,
+        stacked_outlines: vec![],
+        stacked_shadows: vec![],
     }
 }
 

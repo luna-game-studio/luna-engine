@@ -78,6 +78,7 @@ impl Styles {
             track::<crate::widgets::scroll::UiScroll>(world, Scope::Node),
             track::<crate::widgets::item_list::UiItemList>(world, Scope::Node),
             track::<crate::widgets::item_list::UiListItem>(world, Scope::Node),
+            track::<crate::widgets::rich_text::UiRichText>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),

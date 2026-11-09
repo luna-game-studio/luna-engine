@@ -10,6 +10,8 @@ use luna_text::FontDb;
 use luna_text::rich::{BbcodeEnv, ItemKind, LayoutEnv, RichDoc, RichLayout};
 
 const FONT: &[u8] = include_bytes!("../../tests/fonts/Inter_Regular.woff2");
+// Decoding the font once keeps runs fast.
+static FONTS: std::sync::OnceLock<(FontDb, luna_text::FontId)> = std::sync::OnceLock::new();
 
 fn check(d: &RichDoc) {
     let items = d.items();
@@ -49,15 +51,19 @@ fuzz_target!(|data: &[u8]| {
     check(&d);
     d.append_text(&text[cut..], &env);
     check(&d);
-    let mut db = FontDb::new();
-    let font = db.load(FONT.to_vec()).unwrap()[0];
+    let (db, font) = FONTS.get_or_init(|| {
+        let mut db = FontDb::new();
+        let font = db.load(FONT.to_vec()).unwrap()[0];
+        (db, font)
+    });
+    let font = *font;
     let mut l = RichLayout::default();
-    l.update(&mut d, &db, &LayoutEnv::new(font, 16.0), 120.0);
+    l.update(&mut d, db, &LayoutEnv::new(font, 16.0), 120.0);
     assert_eq!(l.paras.len(), d.paragraph_count());
     if let Some(&b) = data.first() {
         d.remove_paragraph(b as usize % d.paragraph_count());
         check(&d);
-        l.update(&mut d, &db, &LayoutEnv::new(font, 16.0), 80.0);
+        l.update(&mut d, db, &LayoutEnv::new(font, 16.0), 80.0);
         assert_eq!(l.paras.len(), d.paragraph_count());
     }
 });

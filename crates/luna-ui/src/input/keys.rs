@@ -189,6 +189,9 @@ fn deliver(
             return true;
         }
     }
+    if widgets::rich_text::key(world, owner, r, &mut matches) {
+        return true;
+    }
     if widgets::tabs::key(world, owner, r, &mut matches) {
         return true;
     }
