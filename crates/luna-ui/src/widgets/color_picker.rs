@@ -145,7 +145,10 @@ component! {
 }
 
 component! {
-    /// The parts of a picker, made by `luna.ui`.
+    /// The controls a colour picker is built from, made by `luna.ui` before its first layout:
+    /// the shape's `main` control and side `bar`, the rows and their buttons, the slider grid
+    /// (`labels`, `slider`, `spin` per row: three of the mode, intensity, alpha), the hex field, the
+    /// swatch lists, the open eyedropper popup and the empty `track` box of colorized sliders.
     #[derive(Default)]
     pub struct UiColorPickerParts {
         pub margin: Option<Entity>,
@@ -171,6 +174,7 @@ component! {
         pub recent_toggle: Option<Entity>,
         pub recents: Option<Entity>,
         pub eyedropper: Option<Entity>,
+        pub track: Option<Entity>,
         pub modes: [Option<Entity>; 3],
         pub labels: [Option<Entity>; 5],
         pub slider: [Option<Entity>; 5],
@@ -1217,7 +1221,7 @@ fn style_sliders(world: &mut World, p: Entity, x: &UiColorPickerParts, colorize:
     let arrow = icon(world, p, "bar_arrow", "");
     let center = constant(world, p, "center_slider_grabbers") as i32;
     let offset = (8.0 * base_scale(world)) as i32;
-    let empty = empty_box(world);
+    let empty = empty_box(world, p);
     for s in [0, 1, 2, 4].map(|i| x.slider[i]).into_iter().flatten() {
         style::set_override(world, s, "grabber", ThemeValue::Icon(arrow)).unwrap();
         style::set_override(world, s, "grabber_highlight", ThemeValue::Icon(arrow)).unwrap();
@@ -1245,24 +1249,29 @@ fn edit<T: luna_ecs::Component + PartialEq + Copy>(
     }
 }
 
-/// The empty style box colorized sliders draw their track with (one per World).
-fn empty_box(world: &mut World) -> Entity {
-    let found = all::<style::UiStyleBoxEmpty>(world)
-        .into_iter()
-        .find(|(e, _)| world.get::<ColorPickerEmptyBox>(*e).is_some());
-    if let Some((e, _)) = found {
-        return e;
+/// The empty style box picker `p`'s colorized sliders draw their track with: an entity under
+/// the picker, so it goes with it.
+fn empty_box(world: &mut World, p: Entity) -> Entity {
+    let mut x = parts(world, p);
+    if let Some(t) = x.track.filter(|&t| world.contains(t)) {
+        return t;
     }
-    world.spawn((style::UiStyleBoxEmpty::default(), ColorPickerEmptyBox {}))
-}
-
-component! {
-    /// Tag: the empty style box colorized slider tracks use.
-    pub struct ColorPickerEmptyBox {}
+    let t = world.spawn((style::UiStyleBoxEmpty::default(),));
+    world.attach(t, p, None).expect("a picker is a node");
+    x.track = Some(t);
+    world.insert(p, (x,));
+    t
 }
 
 // ---------------------------------------------------------------------------------------------
 // Events.
+
+/// The UI nodes with a `T` (kind definitions hold one too).
+fn nodes<T: luna_ecs::Component>(world: &mut World) -> Vec<(Entity, T)> {
+    let mut v = all::<T>(world);
+    v.retain(|(e, _)| world.get::<UiNode>(*e).is_some());
+    v
+}
 
 /// The events cursor of the colour widgets: events from their parts since the last step.
 struct ColorEvents(EventCursor);
@@ -1278,16 +1287,16 @@ pub(crate) fn step(world: &mut World) {
         log::warn!("colour pickers missed {} UI events", missed.lost);
         vec![]
     });
-    let busy =
-        !all::<UiColorPicker>(world).is_empty() || !all::<UiColorPickerButton>(world).is_empty();
+    let busy = !nodes::<UiColorPicker>(world).is_empty()
+        || !nodes::<UiColorPickerButton>(world).is_empty();
     if busy {
         for ev in read {
             handle(world, ev);
         }
-        for (b, _) in all::<UiColorPickerButton>(world) {
+        for (b, _) in nodes::<UiColorPickerButton>(world) {
             sync_button(world, b);
         }
-        for (p, _) in all::<UiColorPicker>(world) {
+        for (p, _) in nodes::<UiColorPicker>(world) {
             if world.get::<UiNode>(p).is_some() {
                 sync_picker(world, p);
             }
@@ -2131,8 +2140,8 @@ fn drop_orphans(world: &mut World) {
 /// After layout: places opening popups below their buttons, keeps the shape controls' consumed
 /// keys and writes the drawing of shapes, sliders, sample, swatches and buttons.
 pub(crate) fn after_layout(world: &mut World) {
-    let buttons = all::<UiColorPickerButton>(world);
-    let pickers = all::<UiColorPicker>(world);
+    let buttons = nodes::<UiColorPickerButton>(world);
+    let pickers = nodes::<UiColorPicker>(world);
     if buttons.is_empty() && pickers.is_empty() {
         return;
     }

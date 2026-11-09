@@ -1725,3 +1725,178 @@ params = [
   { name = "item", type = "entity" },
 ]
 returns = "luna-ui::ItemListDone"
+
+[[entry]]
+id = "luna-ui::UiColorPicker"
+kind = "component"
+summary = "A colour picker: its colour (may be overbright), the old colour shown beside it with `display_old_color`, the slider mode (`MODE_*`) and shape (`SHAPE_*`)."
+details = "A colour picker: its colour (may be overbright), the old colour shown beside it with `display_old_color`, the slider mode (`MODE_*`) and shape (`SHAPE_*`), and Godot's toggles."
+fields = [
+  { name = "color", type = "f32[4]" },
+  { name = "old_color", type = "f32[4]" },
+  { name = "mode", type = "u8" },
+  { name = "shape", type = "u8" },
+  { name = "edit_alpha", type = "bool" },
+  { name = "edit_intensity", type = "bool" },
+  { name = "deferred_mode", type = "bool" },
+  { name = "can_add_swatches", type = "bool" },
+  { name = "sampler_visible", type = "bool" },
+  { name = "color_modes_visible", type = "bool" },
+  { name = "sliders_visible", type = "bool" },
+  { name = "hex_visible", type = "bool" },
+  { name = "presets_visible", type = "bool" },
+  { name = "colorize_sliders", type = "bool" },
+  { name = "display_old_color", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiColorPickerState"
+kind = "component"
+summary = "Written by `luna.ui`: the colour the controls show (`shown`; a different `UiColorPicker::color` was written from outside)."
+details = "Written by `luna.ui`: the colour the controls show (`shown`; a different `UiColorPicker::color` was written from outside), its normalised part and intensity in stops, the HSV and OKHSL kept so hue survives grey, the hue and saturation each mode keeps (HSV, OKHSL), the colour before the eyedropper, the key repeat factor, which shape control is dragged (1 main, 2 bar), and the mode and shape the parts were built for."
+fields = [
+  { name = "shown", type = "f32[4]" },
+  { name = "normalized", type = "f32[4]" },
+  { name = "pre_pick", type = "f32[4]" },
+  { name = "hsv", type = "f32[3]" },
+  { name = "okhsl", type = "f32[3]" },
+  { name = "cached", type = "f32[4]" },
+  { name = "intensity", type = "f32" },
+  { name = "echo", type = "f32" },
+  { name = "dragging", type = "u8" },
+  { name = "built_mode", type = "u8" },
+  { name = "built_shape", type = "u8" },
+  { name = "spinning", type = "bool" },
+  { name = "slider_drag", type = "bool" },
+  { name = "cursor_editing", type = "bool" },
+  { name = "wheel_square", type = "bool" },
+  { name = "picking", type = "bool" },
+  { name = "text_changed", type = "bool" },
+  { name = "built", type = "bool" },
+  { name = "styled", type = "bool" },
+  { name = "colorized", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiColorPickerParts"
+kind = "component"
+summary = "The controls a colour picker is built from, made by `luna.ui` before its first layout."
+details = "The controls a colour picker is built from, made by `luna.ui` before its first layout: the shape's `main` control and side `bar`, the rows and their buttons, the slider grid (`labels`, `slider`, `spin` per row: three of the mode, intensity, alpha), the hex field, the swatch lists, the open eyedropper popup and the empty `track` box of colorized sliders. They are plain children of the picker, laid out by their containers."
+fields = [
+  { name = "margin", type = "entity" },
+  { name = "shape_box", type = "entity" },
+  { name = "main", type = "entity" },
+  { name = "bar", type = "entity" },
+  { name = "sample_row", type = "entity" },
+  { name = "pick", type = "entity" },
+  { name = "sample", type = "entity" },
+  { name = "shape_button", type = "entity" },
+  { name = "mode_row", type = "entity" },
+  { name = "mode_button", type = "entity" },
+  { name = "sliders", type = "entity" },
+  { name = "hex_row", type = "entity" },
+  { name = "hex_label", type = "entity" },
+  { name = "hex_type", type = "entity" },
+  { name = "hex", type = "entity" },
+  { name = "hex_copy", type = "entity" },
+  { name = "swatches", type = "entity" },
+  { name = "presets_toggle", type = "entity" },
+  { name = "presets", type = "entity" },
+  { name = "add_preset", type = "entity" },
+  { name = "recent_toggle", type = "entity" },
+  { name = "recents", type = "entity" },
+  { name = "eyedropper", type = "entity" },
+  { name = "track", type = "entity" },
+  { name = "modes", type = "entity[3]" },
+  { name = "labels", type = "entity[5]" },
+  { name = "slider", type = "entity[5]" },
+  { name = "spin", type = "entity[5]" },
+]
+
+[[entry]]
+id = "luna-ui::UiColorSwatch"
+kind = "component"
+summary = "A swatch button of a picker's swatches (or, `recent`, its recent colours): pressing it picks `color`."
+fields = [
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+  { name = "recent", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiColorEyedropper"
+kind = "component"
+summary = "The eyedropper's full-screen node: it samples `CAPTURE_BLOB` (`size` pixels) for `picker` under the pointer."
+fields = [
+  { name = "picker", type = "entity" },
+  { name = "size", type = "u32[2]" },
+]
+
+[[entry]]
+id = "luna-ui::UiColorPickerButton"
+kind = "component"
+summary = "A colour picker button: its colour, the picker's alpha and intensity toggles, and its popup and picker once made (on the first press)."
+details = "A colour picker button: its colour, the picker's alpha and intensity toggles, and its popup and picker once made (on the first press). `luna.ui` writes `shown` (the colour the picker was last given) and `placing` (the popup waits for its rect)."
+fields = [
+  { name = "popup", type = "entity" },
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+  { name = "shown", type = "f32[4]" },
+  { name = "edit_alpha", type = "bool" },
+  { name = "edit_intensity", type = "bool" },
+  { name = "placing", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.color_picker.v1.add_preset"
+kind = "api"
+summary = "Adds swatch `color` to colour picker `picker`, or moves it to the end of the swatches when it is there (Godot's `add_preset`)."
+details = "Adds swatch `color` to colour picker `picker`, or moves it to the end of the swatches when it is there (Godot's `add_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+]
+returns = "luna-ui::ColorPickerDone"
+
+[[entry]]
+id = "luna.ui.color_picker.v1.erase_preset"
+kind = "api"
+summary = "Removes swatch `color` from colour picker `picker` (Godot's `erase_preset`)."
+details = "Removes swatch `color` from colour picker `picker` (Godot's `erase_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+]
+returns = "luna-ui::ColorPickerDone"
+
+[[entry]]
+id = "luna.ui.color_picker.v1.add_recent_preset"
+kind = "api"
+summary = "Adds `color` to the recent colours of colour picker `picker`, dropping the oldest past nine; a colour already there stays (Godot's `add_recent_preset`)."
+details = "Adds `color` to the recent colours of colour picker `picker`, dropping the oldest past nine; a colour already there stays (Godot's `add_recent_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+]
+returns = "luna-ui::ColorPickerDone"
+
+[[entry]]
+id = "luna.ui.color_picker.v1.erase_recent_preset"
+kind = "api"
+summary = "Removes `color` from the recent colours of colour picker `picker` (Godot's `erase_recent_preset`)."
+details = "Removes `color` from the recent colours of colour picker `picker` (Godot's `erase_recent_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [
+  { name = "picker", type = "entity" },
+  { name = "color", type = "f32[4]" },
+]
+returns = "luna-ui::ColorPickerDone"
+
+[[entry]]
+id = "luna.ui.color_picker.v1.button_picker"
+kind = "api"
+summary = "The colour picker and popup of colour picker button `node`."
+details = "The colour picker and popup of colour picker button `node`, made on first use with the button's colour and toggles (Godot's `get_picker` and `get_popup`; making them emits `picker_created`). `NOT_FOUND` if `node` is no colour picker button."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::ColorPickerOf"
