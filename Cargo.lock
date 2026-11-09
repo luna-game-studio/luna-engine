@@ -2513,6 +2513,8 @@ version = "0.1.0"
 dependencies = [
  "luna-app",
  "luna-ecs",
+ "luna-example-hot-counter",
+ "luna-example-hot-jump",
  "luna-platform",
  "serde",
  "serde_json",
