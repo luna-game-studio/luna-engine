@@ -1556,8 +1556,9 @@ fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
         );
         textured(app, [0.0, 40.0, 24.0, 24.0], STRETCH_TILE, false);
     }) {
+        // GPUs round 0.5 to 127 or 128.
         let at = |x, y, want, what: &str| {
-            near(image.pixel(x, y), want, 0, &format!("{b:?}: {what}"));
+            near(image.pixel(x, y), want, 1, &format!("{b:?}: {what}"));
         };
         let p = image.pixel(60, 60);
         let clear = [p[0], p[1], p[2]];
