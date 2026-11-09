@@ -512,7 +512,7 @@ impl MultilineBuffer {
     }
 
     /// The first pair whose open key ends at `column` of line `l`.
-    fn brace_open_at(&self, l: usize, column: usize) -> Option<usize> {
+    pub(super) fn brace_open_at(&self, l: usize, column: usize) -> Option<usize> {
         let line = chars_of(self.line(l));
         let col = column.min(line.len());
         (self.brace_pairs().iter()).position(|(open, _)| {
@@ -522,7 +522,7 @@ impl MultilineBuffer {
     }
 
     /// The first pair whose close key starts at `column` of line `l`.
-    fn brace_close_at(&self, l: usize, column: usize) -> Option<usize> {
+    pub(super) fn brace_close_at(&self, l: usize, column: usize) -> Option<usize> {
         let line = chars_of(self.line(l));
         (self.brace_pairs().iter()).position(|(_, close)| {
             let key = chars_of(close);

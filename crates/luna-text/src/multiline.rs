@@ -15,10 +15,12 @@ use crate::shape::{Paragraph, ShapedText, TextStyle};
 use crate::unicode::{character_breaks, is_whitespace};
 
 mod code;
+mod completion;
 mod input;
 mod select;
 
 pub use code::{CodeOptions, Delimiter, DelimiterKind, NEW_CODE_REGION};
+pub use completion::*;
 
 /// [`MultilineBuffer::search`] flags (Godot's `SearchFlags`).
 pub const SEARCH_MATCH_CASE: u32 = 1;
