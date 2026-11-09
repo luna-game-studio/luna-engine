@@ -1525,3 +1525,286 @@ params = [
 ]
 returns = "LunaStatus"
 since = "2.5"
+
+[[entry]]
+id = "luna_platform_clipboard_get"
+kind = "c_function"
+summary = "Writes the clipboard's text (`primary` 1: the Linux primary selection) to `out`."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "primary", type = "uint32_t", summary = "1 for the Linux primary selection, 0 for the clipboard." },
+  { name = "out", type = "LunaBuf*", summary = "Receives the result." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_clipboard_set"
+kind = "c_function"
+summary = "Puts UTF-8 text on the clipboard (`primary` 1: the Linux primary selection)."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "primary", type = "uint32_t", summary = "1 for the Linux primary selection, 0 for the clipboard." },
+  { name = "text", type = "const char*", summary = "UTF-8 text." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_cursor_set_shape"
+kind = "c_function"
+summary = "Shows a `LUNA_CURSOR_*` shape over the window."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "shape", type = "uint32_t", summary = "The `shape` argument." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_cursor_set_image"
+kind = "c_function"
+summary = "Shows a `width` x `height` RGBA8 picture as the cursor, pointing with pixel (`hotspot_x`, `hotspot_y`)."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "rgba", type = "const uint8_t*", summary = "RGBA8 pixels, row by row." },
+  { name = "width", type = "uint32_t", summary = "Width in pixels." },
+  { name = "height", type = "uint32_t", summary = "Height in pixels." },
+  { name = "hotspot_x", type = "uint32_t", summary = "Hotspot x in pixels." },
+  { name = "hotspot_y", type = "uint32_t", summary = "Hotspot y in pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_cursor_set_shape_image"
+kind = "c_function"
+summary = "Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for, pointing with pixel (`hotspot_x`, `hotspot_y`)."
+details = "Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for, pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "shape", type = "uint32_t", summary = "The `shape` argument." },
+  { name = "rgba", type = "const uint8_t*", summary = "RGBA8 pixels, row by row." },
+  { name = "width", type = "uint32_t", summary = "Width in pixels." },
+  { name = "height", type = "uint32_t", summary = "Height in pixels." },
+  { name = "hotspot_x", type = "uint32_t", summary = "Hotspot x in pixels." },
+  { name = "hotspot_y", type = "uint32_t", summary = "Hotspot y in pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_clipboard_get_image"
+kind = "c_function"
+summary = "Writes the clipboard's RGBA8 picture to `out` and its size to `width` and `height`; all empty and 0 when the clipboard holds no picture."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "out", type = "LunaBuf*", summary = "Receives the result." },
+  { name = "width", type = "uint32_t*", summary = "Width in pixels." },
+  { name = "height", type = "uint32_t*", summary = "Height in pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_clipboard_set_image"
+kind = "c_function"
+summary = "Puts a `width` x `height` RGBA8 picture on the clipboard, replacing its text."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "rgba", type = "const uint8_t*", summary = "RGBA8 pixels, row by row." },
+  { name = "width", type = "uint32_t", summary = "Width in pixels." },
+  { name = "height", type = "uint32_t", summary = "Height in pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_open_uri"
+kind = "c_function"
+summary = "Opens a URI (`https:`, `mailto:`, `file:` ...) with the system's handler."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "uri", type = "const char*", summary = "The URI to open." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_dropped_file_read"
+kind = "c_function"
+summary = "Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to `out`."
+details = "Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "path", type = "const char*", summary = "UTF-8 path." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out", type = "LunaBuf*", summary = "Receives the result." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_ime_set_surrounding"
+kind = "c_function"
+summary = "Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte `anchor` to byte `cursor` (equal for a caret)."
+details = "Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte `anchor` to byte `cursor` (equal for a caret). Fails while the IME is off."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "text", type = "const char*", summary = "UTF-8 text." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "cursor", type = "size_t", summary = "The read position; moved past the events read." },
+  { name = "anchor", type = "size_t", summary = "The `anchor` argument." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_ime_enable"
+kind = "c_function"
+summary = "A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "purpose", type = "uint32_t", summary = "One of `LUNA_TEXT_PURPOSE_*`." },
+  { name = "area", type = "const LunaRect*", summary = "The caret rectangle in physical pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_ime_update"
+kind = "c_function"
+summary = "The caret moved to `area`."
+details = "The caret moved to `area`. Fails while the IME is off."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "area", type = "const LunaRect*", summary = "The caret rectangle in physical pixels." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_ime_disable"
+kind = "c_function"
+summary = "The text field lost focus: turns the IME off."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_virtual_keyboard_show"
+kind = "c_function"
+summary = "Shows the on-screen keyboard for a `LUNA_TEXT_PURPOSE_*` (mobile browsers; elsewhere nothing)."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "purpose", type = "uint32_t", summary = "One of `LUNA_TEXT_PURPOSE_*`." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_virtual_keyboard_hide"
+kind = "c_function"
+summary = "Hides the on-screen keyboard."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_input_simulate"
+kind = "c_function"
+summary = "Queues input events for the next frame; `json` is `{\"events\": [...]}` as for the `platform.input.simulate` capability."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "json", type = "const char*", summary = "JSON text." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_actions_set"
+kind = "c_function"
+summary = "Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "json", type = "const char*", summary = "JSON text." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_platform_action_state"
+kind = "c_function"
+summary = "Writes the state of the named input action this frame to `out` (all zero for unknown names)."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "name", type = "const char*", summary = "UTF-8 name." },
+  { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
+  { name = "out", type = "LunaActionState*", summary = "Receives the result." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_system_register"
+kind = "c_function"
+summary = "Adds a declared system to the open C module."
+details = "Adds a declared system to the open C module. `desc` is the declaration as JSON, the same as hot modules register: `{name, stage, labels, before, after, terms: [{access: \"entity\" | \"read\" | \"write\" | \"write_marked\", component}], with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events, parallel}`, every key but `name` optional (`stage` is a stage name such as `update` or `fixed`, by default `update`); components, blobs and channels (by record name) are named. Each update it runs `callback` over the chunks the query matches; their commands may write only the declared components. A non-zero callback status faults the module. Writes an id for `luna_system_remove` to `out_id`."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "desc", type = "const char*", summary = "The descriptor." },
+  { name = "desc_len", type = "size_t", summary = "Length of `desc` in bytes." },
+  { name = "callback", type = "LunaChunkFn", summary = "Called for each chunk or invocation." },
+  { name = "user_data", type = "void*", summary = "Passed to the callback unchanged." },
+  { name = "out_id", type = "uint64_t*", summary = "Receives the id." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_events_read2"
+kind = "c_function"
+summary = "As `luna_events_read`, with a `LunaEventHeader2` before each event, which also carries the fixed step it was sent in and whether it was sent while resimulating."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "cursor", type = "uint64_t*", summary = "The read position; moved past the events read." },
+  { name = "out", type = "LunaBuf*", summary = "Receives the result." },
+  { name = "out_count", type = "size_t*", summary = "Receives the count." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_module_begin_manifest"
+kind = "c_function"
+summary = "Opens the C module the manifest JSON describes, creating and enabling it if it does not exist."
+details = "Opens the C module the manifest JSON describes, creating and enabling it if it does not exist: the manifest has the shape of a hot module's `<stem>.toml` sidecar (`name`, `version`, `requires`, `provides`, `uses`, `contract`, `grants`, ...; unknown keys are invalid) and is resolved like any other module's, so a missing required module fails. A module created earlier is reopened and keeps its first manifest. Otherwise as `luna_module_begin`."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "manifest", type = "const char*", summary = "The `manifest` argument." },
+  { name = "manifest_len", type = "size_t", summary = "The `manifest_len` argument." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_app_add_module"
+kind = "c_function"
+summary = "Adds and enables a module linked into the library by its name, or enables it again if it was disabled: `luna.scene`, `luna.logic`, `luna.platform`."
+details = "Adds and enables a module linked into the library by its name, or enables it again if it was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name."
+params = [
+  { name = "app", type = "LunaApp*", summary = "The App." },
+  { name = "name", type = "const char*", summary = "UTF-8 name." },
+  { name = "name_len", type = "size_t", summary = "Length of `name` in bytes." },
+]
+returns = "LunaStatus"
+since = "2.5"
