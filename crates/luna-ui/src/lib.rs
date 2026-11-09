@@ -62,6 +62,11 @@ pub use widgets::joystick::{
     JOYSTICK_DYNAMIC, JOYSTICK_FIXED, JOYSTICK_FOLLOWING, UiJoystick, UiJoystickState,
     VISIBILITY_ALWAYS, VISIBILITY_WHEN_TOUCHED,
 };
+pub use widgets::panner::{
+    PAN_AXIS_BOTH, PAN_AXIS_HORIZONTAL, PAN_AXIS_VERTICAL, PAN_DRAG_NONE, PAN_DRAG_PAN,
+    PAN_DRAG_ZOOM, PanContext, PanInput, PanOut, SCROLL_PANS, SCROLL_ZOOMS, UiViewPanner,
+    ZOOM_HORIZONTAL, ZOOM_VERTICAL,
+};
 pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
@@ -117,6 +122,7 @@ pub fn init(world: &mut World) {
     widgets::visuals::register(world);
     widgets::split::register(world);
     widgets::joystick::register(world);
+    widgets::panner::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
