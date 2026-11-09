@@ -404,7 +404,7 @@ fn draw_bar(world: &World, e: Entity, p: &UiProgress, l: &mut DrawList) {
     if filled <= 0 {
         return;
     }
-    let rest = ((1.0 - r) * (size[a] - mp as f32)).round() as f32;
+    let rest = ((1.0 - r) * (size[a] - mp as f32)).round();
     let from_end = if vertical {
         p.fill_mode == FILL_BOTTOM_TO_TOP
     } else {

@@ -196,9 +196,8 @@ pub(super) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
             let size = size_of(world, e);
             let max = (size[a] - grab[a]) as f64;
             let v = (pos as f64 - grab[a] as f64 / 2.0) / max;
-            let jump = if s.vertical {
-                1.0 - v
-            } else if is_rtl(world, e) {
+            // Vertical sliders grow upward, right-to-left ones leftward.
+            let jump = if s.vertical || is_rtl(world, e) {
                 1.0 - v
             } else {
                 v
