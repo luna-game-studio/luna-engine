@@ -303,3 +303,42 @@ fn an_agent_with_the_hot_module_passes_the_damage_zone_behaviour() {
     assert_eq!(loaded["state"], "enabled", "{loaded}");
     damage_zone_behaviour(&mut |id, args| agent.invoke(id, args, &mut pump));
 }
+
+#[test]
+fn the_static_module_keeps_the_module_contract() {
+    let make = || {
+        let mut app = engine();
+        app.add_module(luna_example_gameplay::CombatModule).unwrap();
+        app
+    };
+    luna_app::testing::check_module(make, "game.combat").unwrap();
+}
+
+#[test]
+fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
+    let read = |p: &str| std::fs::read_to_string(workspace().join(p)).unwrap();
+    let sources = [
+        "crates/luna-example-gameplay/src/lib.rs",
+        "crates/luna-example-gameplay/tests/behaviour.rs",
+        "crates/luna-example-gameplay/damage_zone.json",
+        "crates/luna-example-hot-gameplay/src/lib.rs",
+        "crates/luna-example-hot-gameplay/combat.toml",
+        "crates/luna-capi/tests/c/gameplay.c",
+    ]
+    .map(read);
+    let guide = read("docs/guides/gameplay.md");
+    let fence = "`".repeat(3);
+    let mut checked = 0;
+    for block in guide.split(&fence).skip(1).step_by(2) {
+        let (lang, code) = block.split_once('\n').unwrap();
+        if lang == "text" {
+            continue;
+        }
+        assert!(
+            sources.iter().any(|s| s.contains(code.trim_end())),
+            "a {lang} block of the guide is not in the examples:\n{code}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 10, "only {checked} code blocks found");
+}
