@@ -790,6 +790,8 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 | `ui.settings.get`, `.set` (not built: `UiSettings` is on the `luna.ui` singleton, which `ecs.*` reaches) | read-only / mutating | `UiSettings` |
 | per family (not built) | — | delivered by widget tickets: `ui.button.press`, `ui.range.set`, `ui.list.select`, `ui.tree.select`, `ui.tree.edit`, `ui.menu.activate`, `ui.tab.select`, `ui.text_edit.caret`, `ui.text_edit.undo`, `ui.rich.append`, `ui.graph.connect`, `ui.color.set`, `ui.file_dialog.navigate`, … |
 
+**As built (S9), the move to `script.eval`.** `ui.tree.get`, `ui.get`, `ui.set`, `ui.spawn`, `ui.parent.set` and `ui.event.read` are deprecated: eval reads and writes the node's components with `luna.world`, walks the tree through `luna-ecs::Hierarchy` from `query(UiRoot, UiNode)`, reads `UiEvent` with `luna.world.events`, and spawns a node as an entity with `UiKind` (the kind's symbol) attached under its parent, which becomes a node of that kind at the next frame. `ui.screenshot`, `ui.input.click`, `ui.layout.explain` and `ui.stats` stay (`docs/design/scripting.md` §8.5).
+
 ### 11.2 C API
 
 - Generic: `luna_blob_register`, `luna_blob_get` (pointer and length, so no `luna_blob_len`), `luna_blob_set`, `luna_events_register`, `luna_events_channel`, `luna_events_describe`, `luna_events_read`, `luna_events_send`.

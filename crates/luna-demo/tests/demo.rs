@@ -457,17 +457,12 @@ fn search(app: &mut App, query: &str, kind: Option<&str>) -> Vec<String> {
 fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
     let mut app = demo();
     assert_eq!(search(&mut app, "spawn entity", None)[0], "ecs.spawn");
-    assert_eq!(
-        search(&mut app, "debug view", Some("capability"))[0],
-        "render.debug_view.set"
-    );
+    let debug = search(&mut app, "debug view", None);
+    assert_eq!(debug[0], "luna-renderer::RenderSettings", "{debug:?}");
     let hot = search(&mut app, "hot reload module", None);
     assert!(hot.contains(&"op.module.hot_reload".into()), "{hot:?}");
     let deferred = search(&mut app, "延迟渲染", None);
     assert_eq!(deferred[0], "op.render.deferred", "{deferred:?}");
-    let drop = search(&mut app, "drop a rigid body", Some("capability"));
-    assert!(
-        drop[..3].contains(&"physics.body.create".into()),
-        "{drop:?}"
-    );
+    let drop = search(&mut app, "drop a rigid body", None);
+    assert_eq!(drop[0], "op.physics.drop_body", "{drop:?}");
 }

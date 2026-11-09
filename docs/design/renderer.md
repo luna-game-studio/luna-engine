@@ -106,6 +106,8 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 | `render.checker_texture.create` | mutating | spawn a `Texture` entity holding a procedural checkerboard; returns `texture` (the entity) |
 | `render.material.set` | mutating | write a `Material` on `material` (an entity), or spawn one without it; texture fields take `Texture` entities or null |
 
+**As built (S9), the move to `script.eval`.** `render.debug_view.set`, `render.lod_threshold.set`, `render.occlusion.set` and `render.backface_culling.set` are deprecated for setting `RenderSettings` on the `luna.renderer` singleton, `render.material.set` for spawning or setting `Material`, and `render.mesh_sphere.create` and `render.checker_texture.create` for the entries `sphere` (`SphereMesh { subdivisions }` → `MadeMesh { mesh, triangles, clusters, levels }`) and `checker` (`CheckerTexture { size, cells, color_a, color_b }` → `MadeTexture { texture }`) of `luna.renderer.procedural.v1`, which `luna.renderer` provides (`crates/luna-renderer/api/`, facade `procedural_api`; zero sizes and colors take the capabilities' defaults). Each capability's doc entry holds the eval code. `render.stats`, `render.frame.describe` and `render.screenshot` stay: they read the GPU and the last frame, not the World (`docs/design/scripting.md` §8.5).
+
 ## Implementation (v1: phase 1, HZB occlusion, BVH traversal, GPU instance culling, bindless)
 
 `crates/luna-renderer`. What the code does where it differs from or adds to the plan above:

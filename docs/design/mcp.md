@@ -156,6 +156,10 @@ The tools stay four; scripting is two capabilities of `luna.script` that `luna_i
 
 `script.eval` is refused until the App sets `luna-script::ScriptSettings.eval` to 1; the demo does. The server instructions point agents at this loop. `crates/luna-mcp/tests/tools.rs` runs `script.eval` through the bridge; `mcp_smoke.py` and `browser_smoke.py` spawn a body with one eval and read its position with another.
 
+### The catalog moves to eval (S9)
+
+Capabilities whose work eval does through `luna.world` or an API table are deprecated: their `deprecated` text names the eval code and their doc entry holds it as a `lang = "eval"` example, which `crates/luna-demo/tests/catalog.rs` runs on the demo App. 56 of the demo App's capabilities are deprecated (the core's `ecs` data capabilities, the renderer's settings, material and builders, `scene.instantiate`, thirty `physics.*`, six `ui.*` and the two `platform.actions.*`); the rest stay, and eval reaches them through `luna.invoke` (the list and the reasons: `docs/design/scripting.md` §8.5). They still work; S10 removes the deprecated ones. The four tools are unchanged.
+
 ### No engine connected
 
 The message is: `no engine connected; open the game page or start the native engine (bridge listening on ws://127.0.0.1:<port>)`.
@@ -166,9 +170,9 @@ Under 1,000 characters: search first, describe before the first invoke of an id,
 
 ## Docs
 
-The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first. An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
+The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first; a deprecated entry (its entry's or its capability's `deprecated` set) ranks after every other hit, so what replaces it comes first (S9). An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
 
-Golden queries (`crates/luna-demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `ecs.spawn`; `debug view` (capabilities) → `render.debug_view.set`; `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` (capabilities) → `physics.body.create` in the top three. `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
+Golden queries (`crates/luna-demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `ecs.spawn`; `debug view` → `luna-renderer::RenderSettings` (S9: before it was `render.debug_view.set` among capabilities, now deprecated); `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` → `op.physics.drop_body` (S9: before it was `physics.body.create` in the top three capabilities). `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
 
 ## Deferred
 
