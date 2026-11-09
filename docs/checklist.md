@@ -200,7 +200,7 @@
 - [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
 - [ ] U29 TextEdit II：输入、视口、绘制 — #98
 - [ ] U35 Tree II：编辑与拖放 — #104
-- [ ] U39 FileDialog — #108
+- [x] U39 FileDialog — #108
 - [ ] U30 CodeEdit I — #99
 - [ ] U31 CodeEdit II — #100
 - [x] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向 — #110

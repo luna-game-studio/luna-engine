@@ -1073,7 +1073,7 @@ fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileD
     if world.get::<UiItemList>(files) != Some(&l) {
         world.insert(files, (l,));
     }
-    if let Some(s) = item_list::item_list_scroll_bars(world, files).ok() {
+    if let Ok(s) = item_list::item_list_scroll_bars(world, files) {
         let _ = range::set_value_silent(world, s[0], 0.0);
     }
 
@@ -1104,7 +1104,7 @@ fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileD
 
     let mut dirs: Vec<_> = entries.iter().filter(|e| e.dir && keep(&e.name)).collect();
     if by_time {
-        dirs.sort_by(|a, b| b.modified.cmp(&a.modified));
+        dirs.sort_by_key(|e| std::cmp::Reverse(e.modified));
     } else {
         dirs.sort_by(|a, b| file_cmp(&a.name, &b.name));
     }
@@ -1135,7 +1135,7 @@ fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileD
             found.sort_by(|a, b| file_cmp(&type_key(&a.0.name), &type_key(&b.0.name)))
         }
         SORT_MODIFIED | SORT_MODIFIED_REVERSE => {
-            found.sort_by(|a, b| b.0.modified.cmp(&a.0.modified))
+            found.sort_by_key(|e| std::cmp::Reverse(e.0.modified))
         }
         _ => found.sort_by(|a, b| file_cmp(&a.0.name, &b.0.name)),
     }
@@ -1667,8 +1667,8 @@ fn set_disabled(world: &mut World, e: Option<Entity>, on: bool) {
 /// and in the history, lists again what changed and keeps the tools in line with the state.
 pub(crate) fn sync(world: &mut World) {
     react(world);
+    let file_dialog_child = world.intern("file_dialog_child").0;
     for (c, _) in all::<dialog::UiDialog>(world) {
-        let file_dialog_child = world.intern("file_dialog_child").0;
         let owner = world
             .get::<UiPart>(c)
             .filter(|p| p.part == file_dialog_child)
@@ -1693,11 +1693,14 @@ pub(crate) fn sync(world: &mut World) {
 /// Keeps file dialog `d`'s folder, history, lists and tools in line with its state.
 fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
     let fd = *world.get::<UiFileDialog>(d).unwrap();
-    // The folder: a missing one, or one outside the root, falls back.
+    // The folder, when it changed or is listed again: a missing one, or one outside the
+    // root, falls back.
     let mut dir = current_dir(world, d);
     let r = root(world, d);
+    let st = state(world, d);
+    let fresh = st.dir != key(&dir) || st.listed == 0;
     let outside = !r.is_empty() && !std::path::Path::new(&dir).starts_with(&r);
-    if !fs::is_dir(&dir) || outside {
+    if fresh && (!fs::is_dir(&dir) || outside) {
         let h = history(world, d);
         let pos = state(world, d).history_pos;
         dir = h

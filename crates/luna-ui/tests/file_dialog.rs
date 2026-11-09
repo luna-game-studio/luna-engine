@@ -548,7 +548,7 @@ fn recent_folders_come_first_once_and_missing_ones_are_dropped() {
     set_current_dir(ui.world(), d, "a").unwrap();
     ui.step();
     confirm(&mut ui, d);
-    assert_eq!(recent_dirs(ui.world()), [a.clone()]);
+    assert_eq!(recent_dirs(ui.world()), std::slice::from_ref(&a));
     popup_centered(ui.world(), d, [0.0; 2]).unwrap();
     ui.step();
     set_current_dir(ui.world(), d, "../b").unwrap();
