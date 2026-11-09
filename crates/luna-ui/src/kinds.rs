@@ -343,10 +343,9 @@ fn def_of(world: &mut World, kind: &str) -> Result<Entity, String> {
 /// `e` lacks, then `UiBase` and the outputs for what is still missing. What `e` has stays.
 fn complete(world: &mut World, e: Entity, def: Entity) {
     let skip = [world.register::<UiKindDef>(), world.register::<Hierarchy>()];
-    let ids: Vec<ComponentId> = world.components().map(|(id, _)| id).collect();
     let mut copies: Vec<(ComponentId, Vec<u8>)> = Vec::new();
-    for id in ids {
-        if skip.contains(&id) || !world.has(def, id) || world.has(e, id) {
+    for &id in world.component_ids(def) {
+        if skip.contains(&id) || world.has(e, id) {
             continue;
         }
         let size = world.component_desc(id).unwrap().size as usize;
@@ -354,28 +353,40 @@ fn complete(world: &mut World, e: Entity, def: Entity) {
         // SAFETY: `p` points at the definition's `size` bytes of this component.
         copies.push((id, unsafe { std::slice::from_raw_parts(p, size) }.to_vec()));
     }
+    let name = world.get::<UiKindDef>(def).unwrap().name;
+    fill(world, e, &mut copies, UiKind { kind: name });
+    fill(world, e, &mut copies, UiNode::default());
+    fill(world, e, &mut copies, UiPlace::default());
+    fill(world, e, &mut copies, UiCanvas::default());
+    fill(world, e, &mut copies, UiMouse::default());
+    fill(world, e, &mut copies, UiFocus::default());
+    fill(world, e, &mut copies, UiStyle::default());
+    fill(world, e, &mut copies, UiMeasure::default());
+    fill(world, e, &mut copies, UiRect::default());
+    fill(world, e, &mut copies, UiGlobal::default());
+    fill(world, e, &mut copies, UiState { flags: 0 });
+    // One insert moves the entity once.
     let parts: Vec<(ComponentId, &[u8])> = copies.iter().map(|(id, b)| (*id, &b[..])).collect();
     world
         .insert_raw(e, &parts)
         .expect("copied with their own sizes");
-    let name = world.get::<UiKindDef>(def).unwrap().name;
-    fill(world, e, UiKind { kind: name });
-    fill(world, e, UiNode::default());
-    fill(world, e, UiPlace::default());
-    fill(world, e, UiCanvas::default());
-    fill(world, e, UiMouse::default());
-    fill(world, e, UiFocus::default());
-    fill(world, e, UiStyle::default());
-    fill(world, e, UiMeasure::default());
-    fill(world, e, UiRect::default());
-    fill(world, e, UiGlobal::default());
-    fill(world, e, UiState { flags: 0 });
 }
 
-fn fill<C: Component>(world: &mut World, e: Entity, c: C) {
-    if world.get::<C>(e).is_none() {
-        world.insert(e, (c,));
+/// Adds `c` to `copies` unless `e` has it or `copies` holds it already.
+fn fill<C: Component>(
+    world: &mut World,
+    e: Entity,
+    copies: &mut Vec<(ComponentId, Vec<u8>)>,
+    c: C,
+) {
+    let id = world.register::<C>();
+    if world.has(e, id) || copies.iter().any(|(k, _)| *k == id) {
+        return;
     }
+    // SAFETY: `c` is a live value of `size_of::<C>()` bytes, the size `C` is registered with.
+    let bytes =
+        unsafe { std::slice::from_raw_parts((&c as *const C).cast::<u8>(), size_of::<C>()) };
+    copies.push((id, bytes.to_vec()));
 }
 
 /// Makes the entities that were given a `UiKind` but are no nodes yet nodes of that kind, from

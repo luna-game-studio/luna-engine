@@ -6,7 +6,7 @@
 use luna_ecs::{Entity, World, component};
 
 use super::button::{self, *};
-use super::label::{GlyphDraw, Inset, Lines, draws_with};
+use super::label::{GlyphDraw, Inset, Lines, draws_lines};
 use crate::draw::{DrawList, UiTexture};
 use crate::style::{self, *};
 use crate::text::{self, LabelStyle, UiLabel};
@@ -382,6 +382,8 @@ struct Layout {
     /// The text's size as laid out (0 without text).
     text_size: [f32; 2],
     font_h: f32,
+    /// The text's lines at its box width.
+    lines: Option<Lines>,
 }
 
 fn lines(world: &World, e: Entity, width: f32) -> Option<Lines> {
@@ -486,6 +488,7 @@ fn layout(world: &World, e: Entity, size: [f32; 2]) -> Layout {
         text,
         text_size: ts,
         font_h,
+        lines: shaped,
     }
 }
 
@@ -623,15 +626,17 @@ pub(crate) fn text_draws(
     e: Entity,
     size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let (at, area) = if world.get::<UiLink>(e).is_some() {
+    let (at, area, l) = if world.get::<UiLink>(e).is_some() {
         let l = lines(world, e, size[0].max(1.0))?;
-        ([0.0; 2], [size[0].max(1.0), text_size(&l)[1]])
+        let area = [size[0].max(1.0), text_size(&l)[1]];
+        ([0.0; 2], area, l)
     } else {
         let lay = layout(world, e, size);
         let (at, width) = lay.text?;
-        (at, [width, lay.text_size[1]])
+        // The layout's lines are broken at the text's box width.
+        (at, [width, lay.text_size[1]], lay.lines?)
     };
-    let (style, mut glyphs) = draws_with(world, e, area, Inset::default())?;
+    let (style, mut glyphs) = draws_lines(world, e, area, l)?;
     for g in &mut glyphs {
         g.at = [g.at[0] + at[0], g.at[1] + at[1]];
     }
@@ -664,7 +669,9 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if let Some(f) = focus {
         l.style_box(f, full);
     }
-    if let Some((t, rect)) = layout(world, e, size).icon {
+    // Laying out the text only to place the icon is wasted without one.
+    let icon = icon_of(world, e).and_then(|_| layout(world, e, size).icon);
+    if let Some((t, rect)) = icon {
         l.texture_rect(t, rect, false, icon_color(world, e), false);
     }
     if let Some(ind) = indicator(world, e) {

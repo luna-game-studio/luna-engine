@@ -715,6 +715,13 @@ impl World {
 
     // ---- access ----
 
+    /// The components `e` has, in ascending id order; none for a dead entity.
+    pub fn component_ids(&self, e: Entity) -> &[ComponentId] {
+        self.entities
+            .location(e)
+            .map_or(&[], |l| &self.tables[l.table as usize].ids)
+    }
+
     pub fn has(&self, e: Entity, id: ComponentId) -> bool {
         self.entities
             .location(e)

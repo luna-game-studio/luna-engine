@@ -70,20 +70,26 @@ impl UiEvent {
 /// The coalesced events waiting for the end of the frame (part of the module cache):
 /// (node, kind, cause), each pair once, in queue order.
 #[derive(Default)]
-pub(crate) struct Pending(Vec<(Entity, u32, u32)>);
+pub(crate) struct Pending {
+    list: Vec<(Entity, u32, u32)>,
+    queued: std::collections::HashSet<(Entity, u32)>,
+}
 
 impl Pending {
     /// Marks a coalesced event of `kind` from `source`, appended once at the end of the frame.
     pub fn queue(&mut self, world: &mut World, kind: &str, cause: u32, source: Entity) {
         let kind = world.intern(kind).0;
-        if !self.0.iter().any(|p| p.0 == source && p.1 == kind) {
-            self.0.push((source, kind, cause));
+        if self.queued.insert((source, kind)) {
+            self.list.push((source, kind, cause));
         }
     }
 }
 
 /// The `UiEvent` channel (8192 events, 1 MiB of payloads), registered on first use.
 pub fn channel(world: &mut World) -> ChannelId {
+    if let Some(id) = world.channel_id(UiEvent::NAME) {
+        return id;
+    }
     world
         .register_channel(ChannelDesc {
             record: UiEvent::descriptor(),
@@ -115,7 +121,8 @@ pub fn emit(world: &mut World, mut ev: UiEvent, payload: &[u8]) -> u64 {
 /// Appends the coalesced events in tree order (roots, then parents before children). Nodes
 /// outside any root come last.
 pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
-    let mut pending = std::mem::take(&mut pending.0);
+    pending.queued.clear();
+    let mut pending = std::mem::take(&mut pending.list);
     let roots = layout::roots(world);
     // Each parent's children by sibling position, indexed once.
     let mut positions: std::collections::HashMap<Entity, std::collections::HashMap<Entity, u32>> =

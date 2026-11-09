@@ -17,7 +17,7 @@ mod svg;
 mod target;
 mod tess;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
@@ -438,8 +438,17 @@ impl Draw {
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
+        let mut moved: HashSet<Entity> = HashSet::new();
         for c in &mut self.geometry_logs {
-            let moved = read(world, c);
+            moved.extend(read(world, c));
+        }
+        let mut all_labels = false;
+        for c in &mut self.text_logs {
+            all_labels |= !read(world, c).is_empty();
+        }
+        let full = !self.ready || missed;
+        // A full repaint paints every node anyway.
+        if !full {
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
             let panel = |e: &Entity| {
@@ -473,11 +482,6 @@ impl Draw {
             let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
         }
-        let mut all_labels = false;
-        for c in &mut self.text_logs {
-            all_labels |= !read(world, c).is_empty();
-        }
-        let full = !self.ready || missed;
         if full || all_labels {
             labels = text_nodes(world);
         }
@@ -537,9 +541,7 @@ impl Draw {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
         let mut before = patch::before(self, &drawn, full || walk);
-        let __t = web_time::Instant::now(); // PROF-TEMP
         self.paint_all(world, &drawn);
-        crate::prof("draw.paint", __t); // PROF-TEMP
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
             before = None;
@@ -957,6 +959,7 @@ fn drawing(world: &World, e: Entity, draw: BlobId) -> Drawing {
         widgets::graph::drawing(world, e),
     ]
     .concat();
+    let text = glyphs::text(world, e);
     // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
     // text label's underlines and `[fgcolor]` boxes go over its glyphs.
     let own = [
@@ -967,7 +970,7 @@ fn drawing(world: &World, e: Entity, draw: BlobId) -> Drawing {
     .concat();
     Drawing {
         behind,
-        text: glyphs::text(world, e),
+        text,
         own: (own, blob.to_vec()),
         root: top(world, e),
     }

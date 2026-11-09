@@ -242,3 +242,31 @@ fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
     assert_eq!(ui.position(leaf), [0.0, 0.0]);
     assert_eq!(stats(&ui).nodes, 105);
 }
+
+#[test]
+fn only_labels_and_buttons_whose_text_wraps_are_measured_again_at_their_new_width() {
+    let mut ui = UiTestApp::new();
+    let b = ui.spawn("vbox", ui.root);
+    set_size(ui.world(), b, [400.0, 300.0], false).unwrap();
+    let mut nodes = vec![];
+    for kind in ["label", "button"] {
+        let e = ui.spawn(kind, b);
+        text::set_text(ui.world(), e, "some words to show");
+        nodes.push(e);
+    }
+    ui.step();
+    set_size(ui.world(), b, [300.0, 300.0], false).unwrap();
+    ui.step();
+    assert_eq!(stats(&ui).rounds, 1, "no text wraps");
+
+    for (i, &e) in nodes.iter().enumerate() {
+        ui.get_mut::<text::UiLabel>(e).autowrap = text::AUTOWRAP_WORD;
+        ui.step();
+        let width = 280.0 - 20.0 * i as f32;
+        set_size(ui.world(), b, [width, 300.0], false).unwrap();
+        ui.step();
+        assert_eq!(stats(&ui).rounds, 2, "a wrapping text follows its width");
+        ui.get_mut::<text::UiLabel>(e).autowrap = text::AUTOWRAP_OFF;
+        ui.step();
+    }
+}

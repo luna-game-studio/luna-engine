@@ -538,9 +538,13 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> 
     } else {
         return None;
     };
+    // A text button's minimum follows its width only when its text wraps.
+    let wraps = world
+        .get::<crate::text::UiLabel>(e)
+        .is_some_and(|l| l.autowrap != crate::text::AUTOWRAP_OFF);
     Some(layout::MeasureFn {
         min,
-        height_for_width: true,
+        height_for_width: wraps || world.get::<UiTextureButton>(e).is_some(),
     })
 }
 

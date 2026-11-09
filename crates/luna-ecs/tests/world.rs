@@ -125,3 +125,16 @@ fn moving_back_and_forth_between_the_same_tables_keeps_every_value() {
         assert_eq!(world.get::<Velocity>(e), None);
     }
 }
+
+#[test]
+fn an_entity_lists_the_components_it_has_in_id_order() {
+    let mut world = World::new();
+    let position = world.register::<Position>();
+    let velocity = world.register::<Velocity>();
+    let e = world.spawn((Velocity { x: 0.0, y: 0.0 }, Position { x: 0.0, y: 0.0 }));
+    let mut both = vec![position, velocity];
+    both.sort();
+    assert_eq!(world.component_ids(e), &both[..]);
+    world.despawn(e);
+    assert!(world.component_ids(e).is_empty(), "a dead entity has none");
+}

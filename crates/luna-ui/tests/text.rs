@@ -194,3 +194,14 @@ fn a_font_pack_serves_its_script_until_it_is_despawned() {
     ui.step();
     assert_eq!(ui.size(e)[0], boxes);
 }
+
+#[test]
+fn labels_showing_the_same_text_shape_it_once() {
+    let mut ui = UiTestApp::new();
+    for _ in 0..3 {
+        label(&mut ui, "the same words");
+    }
+    label(&mut ui, "other words");
+    ui.step();
+    assert_eq!(shaped(&ui), 2);
+}

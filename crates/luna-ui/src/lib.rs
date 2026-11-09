@@ -525,34 +525,3 @@ pub fn set_screen_size(world: &mut World, size: [f32; 2], scale: f32) {
         }
     }
 }
-
-// PROF-TEMP-BLOCK
-pub static PROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) fn prof(name: &str, t0: web_time::Instant) {
-    if PROF.load(std::sync::atomic::Ordering::Relaxed) {
-        let ms = t0.elapsed().as_secs_f64() * 1e3;
-        if ms > 0.05 {
-            eprintln!("prof {name} {ms:.2}");
-        }
-    }
-}
-
-// PROF-TEMP-BLOCK
-pub static ACC: [std::sync::atomic::AtomicU64; 48] = [const { std::sync::atomic::AtomicU64::new(0) }; 48];
-pub static ACC_N: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-pub(crate) fn acc(name: &'static str, t0: web_time::Instant) {
-    let ns = t0.elapsed().as_nanos() as u64;
-    let mut n = ACC_N.lock().unwrap();
-    let i = match n.iter().position(|x| *x == name) { Some(i) => i, None => { n.push(name); n.len() - 1 } };
-    ACC[i].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
-    CNT[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-}
-pub static CNT: [std::sync::atomic::AtomicU64; 48] = [const { std::sync::atomic::AtomicU64::new(0) }; 48];
-pub fn acc_dump() {
-    let n = ACC_N.lock().unwrap();
-    for (i, name) in n.iter().enumerate() {
-        let v = ACC[i].swap(0, std::sync::atomic::Ordering::Relaxed);
-        let c = CNT[i].swap(0, std::sync::atomic::Ordering::Relaxed);
-        if v > 50_000 { eprintln!("acc {name} {:.2} ms, {c} calls", v as f64 / 1e6); }
-    }
-}

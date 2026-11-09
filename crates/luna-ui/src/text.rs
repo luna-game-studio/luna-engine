@@ -467,6 +467,30 @@ struct NodeText {
 /// built from the World, and each node's shaped paragraphs.
 pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
 
+const NODE_SHARDS: usize = 64;
+/// Shared paragraphs a shard holds before it starts over.
+const SHARED_PER_SHARD: usize = 256;
+
+/// A paragraph's text and what it is shaped with.
+type SharedKey = (
+    FontId,
+    u32,
+    String,
+    std::mem::Discriminant<Direction>,
+    String,
+);
+
+fn shared_key(style: &Style, text: &str) -> SharedKey {
+    let d = std::mem::discriminant(&style.direction);
+    (
+        style.font,
+        style.size.to_bits(),
+        style.language.clone(),
+        d,
+        text.to_string(),
+    )
+}
+
 pub struct UiText {
     db: RwLock<FontDb>,
     default_font: FontId,
@@ -482,7 +506,11 @@ pub struct UiText {
     language: String,
     default_entity: Option<Entity>,
     ready: bool,
-    nodes: Mutex<HashMap<Entity, NodeText>>,
+    /// By entity, in shards so nodes shaping in parallel rarely wait for each other.
+    nodes: Vec<Mutex<HashMap<Entity, NodeText>>>,
+    /// Shaped paragraphs by style and text, shared by the nodes that show the same text; in
+    /// shards by key.
+    shared: Vec<Mutex<HashMap<SharedKey, Paragraph>>>,
     /// Paragraphs shaped since the last [`UiText::take_shaped`].
     shaped: AtomicU32,
     font_logs: Vec<ChangeCursor>,
@@ -545,7 +573,8 @@ impl UiText {
             language: String::new(),
             default_entity: None,
             ready: false,
-            nodes: Mutex::new(HashMap::new()),
+            nodes: (0..NODE_SHARDS).map(|_| Mutex::default()).collect(),
+            shared: (0..NODE_SHARDS).map(|_| Mutex::default()).collect(),
             shaped: AtomicU32::new(0),
             font_logs: vec![
                 track::<UiFont>(world),
@@ -567,6 +596,33 @@ impl UiText {
     /// Paragraphs shaped since the last call.
     pub fn take_shaped(&self) -> u32 {
         self.shaped.swap(0, Ordering::Relaxed)
+    }
+
+    fn shared_shard(&self, key: &SharedKey) -> &Mutex<HashMap<SharedKey, Paragraph>> {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let h = BuildHasherDefault::<DefaultHasher>::default().hash_one(key);
+        &self.shared[h as usize % NODE_SHARDS]
+    }
+
+    /// A paragraph shaped for another node with the same text and style.
+    fn shared(&self, style: &Style, text: &str) -> Option<Paragraph> {
+        let key = shared_key(style, text);
+        self.shared_shard(&key).lock().unwrap().get(&key).cloned()
+    }
+
+    fn share(&self, style: &Style, text: &str, p: &Paragraph) {
+        let key = shared_key(style, text);
+        let mut shard = self.shared_shard(&key).lock().unwrap();
+        // shortcut: a full shard starts over; keep the most used paragraphs if texts churn.
+        if shard.len() >= SHARED_PER_SHARD {
+            shard.clear();
+        }
+        shard.insert(key, p.clone());
+    }
+
+    fn node_shard(&self, e: Entity) -> &Mutex<HashMap<Entity, NodeText>> {
+        let h = e.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58;
+        &self.nodes[h as usize % NODE_SHARDS]
     }
 
     /// The font database, for reading.
@@ -612,13 +668,15 @@ pub fn sync(world: &mut World) {
     let mut labels = Vec::new();
     read(world, &mut t.label_log, &mut labels);
     {
-        let mut nodes = t.nodes.lock().unwrap();
         if missed {
-            nodes.retain(|&e, _| world.get::<UiLabel>(e).is_some());
+            for shard in &t.nodes {
+                let mut nodes = shard.lock().unwrap();
+                nodes.retain(|&e, _| world.get::<UiLabel>(e).is_some());
+            }
         }
         for e in labels {
             if world.get::<UiLabel>(e).is_none() {
-                nodes.remove(&e);
+                t.node_shard(e).lock().unwrap().remove(&e);
             }
         }
     }
@@ -940,9 +998,13 @@ pub(crate) fn raster_style(world: &World, t: &UiText, font: Option<Entity>) -> L
 pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]> {
     let (t, font, size) = theme_font(world, e)?;
     let db = t.db();
+    let height = db.metrics(font, size).height;
+    if s.is_empty() {
+        return Some([0.0, height]);
+    }
     let mut p = Paragraph::new();
     p.add_text(s, TextStyle::new(font, size));
-    Some([p.shape(&db).width, db.metrics(font, size).height])
+    Some([p.shape(&db).width, height])
 }
 
 /// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
@@ -1043,18 +1105,21 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     };
     let db = t.db();
     // Take the node's paragraphs out so other nodes shape in parallel meanwhile.
-    let old = t.nodes.lock().unwrap().remove(&e);
+    let old = t.node_shard(e).lock().unwrap().remove(&e);
     let mut old = old.filter(|o| o.style == key).map_or(vec![], |o| o.paras);
     let paras: Vec<Para> = text
         .split('\n')
         .map(|s| match old.iter().position(|p| p.text == s) {
             Some(i) => old.swap_remove(i),
             None => {
-                let mut paragraph = Paragraph::new();
-                let mut ts = TextStyle::new(key.font, key.size);
-                ts.language = Some(key.language.clone()).filter(|l| !l.is_empty());
-                paragraph.add_text(s, ts);
-                paragraph.set_direction(key.direction);
+                let paragraph = t.shared(&key, s).unwrap_or_else(|| {
+                    let mut paragraph = Paragraph::new();
+                    let mut ts = TextStyle::new(key.font, key.size);
+                    ts.language = Some(key.language.clone()).filter(|l| !l.is_empty());
+                    paragraph.add_text(s, ts);
+                    paragraph.set_direction(key.direction);
+                    paragraph
+                });
                 Para {
                     text: s.to_string(),
                     paragraph,
@@ -1068,12 +1133,14 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     for p in &mut node.paras {
         if p.paragraph.is_stale(&db) {
             t.shaped.fetch_add(1, Ordering::Relaxed);
+            p.paragraph.shape(&db);
+            t.share(&node.style, &p.text, &p.paragraph);
         }
         out.push((start, p.paragraph.shape(&db).clone()));
         start += p.text.chars().count() as u32 + 1;
     }
     drop(db);
-    t.nodes.lock().unwrap().insert(e, node);
+    t.node_shard(e).lock().unwrap().insert(e, node);
     Some(Shaped {
         label,
         style,
