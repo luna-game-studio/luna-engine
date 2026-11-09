@@ -138,6 +138,10 @@ impl Contacts {
     /// Reads what [`save_open`](Self::save_open) wrote; `None` when it is cut off or names no
     /// entity.
     pub(crate) fn read_open(inp: &mut dyn StreamIn) -> Option<Open> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "only looked up by key; saving sorts the pairs"
+        )]
         let mut open = Open::new();
         for _ in 0..inp.read_value::<u32>() {
             let key = SubShapeIdPair {

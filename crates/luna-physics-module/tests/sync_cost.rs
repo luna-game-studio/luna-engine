@@ -8,6 +8,8 @@
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
+#![allow(clippy::disallowed_methods, reason = "a timing gate reads the clock")]
+
 use std::time::Instant;
 
 use luna_app::App;
@@ -113,7 +115,7 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     for frame in 0..FRAMES + 3 {
         let t_in = ms(|| sync_in(world));
         let t_step = ms(|| {
-            luna_physics_module::physics_of_mut(&world)
+            luna_physics_module::physics_of_mut(world)
                 .unwrap()
                 .run_step(1.0 / 60.0, 1)
         });
@@ -124,7 +126,7 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
             sout.push(t_out);
         }
     }
-    let awake = luna_physics_module::physics_of(&world)
+    let awake = luna_physics_module::physics_of(world)
         .unwrap()
         .stats()
         .active_bodies;

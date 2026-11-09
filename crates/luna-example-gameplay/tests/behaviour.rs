@@ -206,6 +206,7 @@ impl Agent {
         self.bridge.link().local_addr().port()
     }
 
+    #[allow(clippy::disallowed_methods, reason = "a timeout on a socket wait")]
     fn wait_for_engine(&self, pump: &mut dyn FnMut()) {
         let start = Instant::now();
         while self.bridge.link().catalog().is_none() {
@@ -215,6 +216,7 @@ impl Agent {
     }
 
     /// Calls MCP tool `luna_invoke` and returns the capability's result.
+    #[allow(clippy::disallowed_methods, reason = "a timeout on a socket wait")]
     fn invoke(&self, id: &str, args: Value, pump: &mut dyn FnMut()) -> Value {
         let bridge = self.bridge.clone();
         let call = json!({ "id": id, "args": args });

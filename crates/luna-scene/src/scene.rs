@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the JSON
 /// text in an entity's [`JSON_BLOB`] into the named blob and entry 1 encodes the other way, both
 /// taking a [`BlobRef`].
-pub type Codecs = HashMap<String, Api>;
+pub type Codecs = BTreeMap<String, Api>;
 
 /// The blob through which codecs exchange JSON text.
 pub const JSON_BLOB: &str = "luna-scene::json";

@@ -5,6 +5,8 @@
 //!
 //! Run with `cargo test --release -p luna-physics-module --test character_cost -- --ignored --nocapture`.
 
+#![allow(clippy::disallowed_methods, reason = "a timing gate reads the clock")]
+
 use std::time::Instant;
 
 use luna_app::App;
