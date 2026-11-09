@@ -1,16 +1,17 @@
-//! Drawing on the null backend: what `luna.ui` publishes in `RenderUi`, what the renderer
-//! uploads and records.
+//! Drawing on the null backend: what `luna.ui` publishes on its root entities, what the
+//! renderer uploads and records.
 
 use std::mem::discriminant;
 
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{
-    Backend, RenderUi, RendererConfig, RendererHandle, RendererModule, Target, UiBlend,
-    unpack_color,
+    Backend, RendererConfig, RendererHandle, RendererModule, Target, UI_BATCHES_BLOB, UiBlend,
+    UiDrawData, UiDrawList, unpack_color,
 };
 use luna_ui::draw::*;
 use luna_ui::*;
+use serde_json::{Value, json};
 
 fn app() -> App {
     let mut app = App::new();
@@ -41,16 +42,33 @@ fn rect(color: [f32; 4]) -> DrawList {
     l
 }
 
-fn ui(app: &App) -> &RenderUi {
-    app.world.resource::<RenderUi>().unwrap()
+/// The screen root's published draw list.
+fn ui(app: &mut App) -> UiDrawData {
+    let root = screen_root(&mut app.world).unwrap();
+    UiDrawData::read(&app.world, root)
 }
 
 fn stats(app: &App) -> UiDrawStats {
     *app.world.resource::<UiDrawStats>().unwrap()
 }
 
+fn render_stats(app: &App) -> Value {
+    let r = app.world.resource::<RendererHandle>().unwrap();
+    r.with(|r| r.stats()).unwrap()
+}
+
+/// Bytes of UI draw data the renderer uploaded in the last frame.
+fn uploaded(app: &App) -> u64 {
+    render_stats(app)["ui_uploaded_bytes"].as_u64().unwrap()
+}
+
+/// Draws the last frame's `ui` pass recorded.
+fn draws(app: &App) -> u64 {
+    render_stats(app)["ui_draws"].as_u64().unwrap()
+}
+
 /// The fill colours of the drawn primitives, back to front, as their red channel.
-fn reds(app: &App) -> Vec<f32> {
+fn reds(app: &mut App) -> Vec<f32> {
     let ui = ui(app);
     ui.order
         .iter()
@@ -87,13 +105,13 @@ fn an_unchanged_frame_paints_nothing_and_uploads_nothing() {
         node(&mut app, None, &rect([1.0; 4]));
     }
     app.update();
-    let first = ui(&app).stats.uploaded_bytes;
+    let first = uploaded(&app);
     assert!(first > 0);
     assert_eq!(stats(&app).painted_nodes, 3);
     app.update();
-    assert_eq!(ui(&app).stats.uploaded_bytes, 0);
+    assert_eq!(uploaded(&app), 0);
     assert_eq!(stats(&app).painted_nodes, 0);
-    assert_eq!(ui(&app).stats.draws, 1, "still drawn");
+    assert_eq!(draws(&app), 1, "still drawn");
 }
 
 #[test]
@@ -106,7 +124,7 @@ fn changing_one_node_uploads_only_its_primitives() {
     set_draw(&mut app.world, nodes[40], &rect([0.5, 0.5, 0.5, 1.0]));
     app.update();
     assert_eq!(stats(&app).painted_nodes, 1);
-    assert_eq!(ui(&app).stats.uploaded_bytes, 96, "one primitive");
+    assert_eq!(uploaded(&app), 96, "one primitive");
 }
 
 #[test]
@@ -121,7 +139,7 @@ fn nodes_draw_in_tree_order_children_after_parents_and_behind_children_before() 
         .show_behind_parent = true;
     node(&mut app, None, &rect([0.4, 0.0, 0.0, 1.0]));
     app.update();
-    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    let r: Vec<f32> = reds(&mut app).iter().map(|x| (x * 10.0).round()).collect();
     assert_eq!(r, [3.0, 1.0, 2.0, 4.0]);
 }
 
@@ -133,7 +151,7 @@ fn moving_a_node_before_its_sibling_redraws_in_the_new_order() {
     app.update();
     app.world.move_before(b, a).unwrap();
     app.update();
-    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    let r: Vec<f32> = reds(&mut app).iter().map(|x| (x * 10.0).round()).collect();
     assert_eq!(r, [2.0, 1.0]);
 }
 
@@ -150,7 +168,7 @@ fn z_index_sorts_into_buckets_and_relative_z_adds_the_parents() {
     (c.z_index, c.z_relative) = (-5, false);
     let _ = b;
     app.update();
-    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    let r: Vec<f32> = reds(&mut app).iter().map(|x| (x * 10.0).round()).collect();
     assert_eq!(r, [4.0, 3.0, 2.0, 1.0]);
 }
 
@@ -171,7 +189,7 @@ fn hidden_nodes_and_nearly_transparent_subtrees_are_not_drawn() {
     );
     node(&mut app, None, &rect([0.5, 0.0, 0.0, 1.0]));
     app.update();
-    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    let r: Vec<f32> = reds(&mut app).iter().map(|x| (x * 10.0).round()).collect();
     assert_eq!(r, [5.0]);
 }
 
@@ -186,15 +204,13 @@ fn batches_break_on_blend_mode_changes_not_per_node() {
     app.world.get_mut::<UiCanvas>(added).unwrap().material = Some(add);
     node(&mut app, None, &rect([1.0; 4]));
     app.update();
-    let blends: Vec<(UiBlend, u32)> = ui(&app)
+    let blends: Vec<(u32, u32)> = ui(&mut app)
         .batches
         .iter()
         .map(|b| (b.blend, b.count))
         .collect();
-    assert_eq!(
-        blends,
-        [(UiBlend::Mix, 3), (UiBlend::Add, 1), (UiBlend::Mix, 1)]
-    );
+    let (mix, add) = (UiBlend::Mix as u32, UiBlend::Add as u32);
+    assert_eq!(blends, [(mix, 3), (add, 1), (mix, 1)]);
 }
 
 #[test]
@@ -212,7 +228,7 @@ fn a_ninth_loose_texture_starts_a_new_batch_but_atlas_images_share_one() {
     }
     node(&mut app, None, &l);
     app.update();
-    let counts: Vec<u32> = ui(&app).batches.iter().map(|b| b.count).collect();
+    let counts: Vec<u32> = ui(&mut app).batches.iter().map(|b| b.count).collect();
     assert_eq!(
         counts,
         [8, 21],
@@ -237,7 +253,7 @@ fn nested_axis_aligned_clips_merge_into_one_entry() {
         app.world.get_mut::<UiCanvas>(e).unwrap().clip_contents = true;
     }
     app.update();
-    let ui = ui(&app);
+    let ui = ui(&mut app);
     let x = ui.xforms[ui.prims[ui.order[0] as usize].xform as usize];
     let clip = ui.clips[x.clip as usize];
     // Outer covers (10, 10)..(50, 50); inner (30, 5)..(70, 30) in root space.
@@ -254,7 +270,7 @@ fn snapping_rounds_node_origins_to_physical_pixels() {
     let e = node(&mut app, None, &rect([1.0; 4]));
     app.world.get_mut::<UiPlace>(e).unwrap().offsets = [10.4, 3.6, 20.0, 20.0];
     app.update();
-    let ui = ui(&app);
+    let ui = ui(&mut app);
     assert_eq!(ui.xforms[0].origin, [10.0, 4.0]);
 }
 
@@ -271,7 +287,7 @@ fn modulate_multiplies_the_nodes_entry_and_self_modulate_only_its_own() {
         },),
     );
     app.update();
-    let ui = ui(&app);
+    let ui = ui(&mut app);
     let m = |i: usize| ui.xforms[ui.prims[ui.order[i] as usize].xform as usize].modulate;
     assert_eq!((m(0), m(1)), ([0.5, 0.5, 1.0, 1.0], [0.5, 1.0, 1.0, 1.0]));
     let _ = child;
@@ -298,7 +314,7 @@ fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users()
         2,
         "the despawned node and the texture's user"
     );
-    let ui = ui(&app);
+    let ui = ui(&mut app);
     assert_eq!(ui.prims[ui.order[0] as usize].p1[2], 1.0, "the new width");
     let _ = user;
 }
@@ -327,20 +343,16 @@ fn changing_a_labels_text_repaints_only_that_label_and_uploads_only_new_glyphs()
 
     app.update();
     assert_eq!(stats(&app).painted_nodes, 0);
-    assert_eq!(ui(&app).stats.uploaded_bytes, 0);
+    assert_eq!(uploaded(&app), 0);
 
     set_text(&mut app.world, labels[0], "aab");
     app.update();
     assert_eq!(stats(&app).painted_nodes, 1);
-    assert_eq!(
-        ui(&app).stats.uploaded_bytes,
-        3 * 96,
-        "glyphs already in the atlas"
-    );
+    assert_eq!(uploaded(&app), 3 * 96, "glyphs already in the atlas");
 
     set_text(&mut app.world, labels[0], "aac");
     app.update();
-    let bytes = ui(&app).stats.uploaded_bytes;
+    let bytes = uploaded(&app);
     assert!(
         bytes > 3 * 96 && bytes < 3 * 96 + 4 * 40 * 40,
         "{bytes}: one new glyph"
@@ -395,17 +407,61 @@ fn batches_split_only_around_custom_material_changes() {
         app.world.get_mut::<UiCanvas>(e).unwrap().material = m;
     }
     app.update();
-    let batches: Vec<(Option<u64>, u32)> = ui(&app)
+    let batches: Vec<(u64, u32)> = ui(&mut app)
         .batches
         .iter()
         .map(|b| (b.material, b.count))
         .collect();
-    let red_id = Some(red.to_bits());
-    assert_eq!(batches, [(None, 2), (red_id, 2), (None, 1)]);
+    assert_eq!(batches, [(0, 2), (red.to_bits(), 2), (0, 1)]);
+}
+
+#[test]
+fn a_roots_draw_list_is_world_data_and_ecs_get_shows_its_batches() {
+    let mut app = app();
+    node(&mut app, None, &rect([1.0; 4]));
+    node(&mut app, None, &rect([1.0; 4]));
+    app.update();
+    let root = screen_root(&mut app.world).unwrap();
+    let got = app
+        .invoke("ecs.get", json!({ "entity": root.to_bits() }))
+        .unwrap();
+    let list = &got["components"]["luna-renderer::UiDrawList"];
+    assert_eq!(list["version"], 1);
+    let bytes: Vec<u8> = serde_json::from_value(got["blobs"][UI_BATCHES_BLOB].clone()).unwrap();
+    assert_eq!(bytes.len(), 72, "one batch");
+    let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    assert_eq!(count, 2, "of both nodes");
+
+    app.update();
+    let list = *app.world.get::<UiDrawList>(root).unwrap();
+    assert_eq!(list.version, 1, "an unchanged frame publishes nothing");
+}
+
+#[test]
+fn a_node_moved_to_another_root_is_drawn_from_that_roots_list() {
+    let mut app = app();
+    let window = spawn_root(&mut app.world, ROOT_WINDOW, [64.0; 2]);
+    app.world.get_mut::<UiRoot>(window).unwrap().layer = 1;
+    let e = node(&mut app, None, &rect([0.5, 0.0, 0.0, 1.0]));
+    node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
+    app.update();
+    assert_eq!(reds(&mut app).len(), 2);
+
+    app.world.attach(e, window, None).unwrap();
+    app.update();
+    let r: Vec<f32> = reds(&mut app).iter().map(|x| (x * 10.0).round()).collect();
+    assert_eq!(r, [1.0], "the screen keeps the other node");
+    let moved = UiDrawData::read(&app.world, window);
+    let red = |i: u32| unpack_color(moved.prims[i as usize].c0)[0];
     assert_eq!(
-        ui(&app).materials.get(&red.to_bits()).map(String::as_str),
-        Some(RED)
+        moved.order.iter().map(|&i| red(i)).collect::<Vec<_>>(),
+        [0.5]
     );
+    assert_eq!(draws(&app), 2, "one batch per root");
+
+    app.world.despawn(window);
+    app.update();
+    assert_eq!(draws(&app), 1);
 }
 
 #[test]
@@ -418,7 +474,7 @@ fn a_material_that_does_not_compile_gets_its_error_until_it_is_fixed() {
     app.update();
     let error = material_error(&app, m).unwrap();
     assert!(error.contains("colour"), "{error}");
-    assert_eq!(ui(&app).stats.draws, 1, "drawn with the default material");
+    assert_eq!(draws(&app), 1, "drawn with the default material");
 
     set_wgsl(&mut app.world, m, RED);
     app.update();

@@ -1,6 +1,6 @@
 //! SVG textures rasterised with resvg.
 
-use luna_renderer::UiImage;
+use super::UiImage;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 

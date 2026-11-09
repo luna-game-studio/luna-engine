@@ -11,7 +11,7 @@ use super::tess::{self, Tri};
 type V2 = [f32; 2];
 type V4 = [f32; 4];
 
-/// Where a texture's pixels are: a texture id of `RenderUi` and the image's rect in it (x, y,
+/// Where a texture's pixels are: a published texture id and the image's rect in it (x, y,
 /// width, height in texels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TexRef {

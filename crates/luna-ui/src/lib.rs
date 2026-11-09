@@ -8,7 +8,7 @@
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
-//!   primitives and publishes them in the renderer's `RenderUi`.
+//!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
 //!
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
@@ -172,7 +172,7 @@ impl Module for UiModule {
     }
 
     fn unload(&mut self, world: &mut World) {
-        world.remove_resource::<luna_renderer::RenderUi>();
+        draw::unpublish(world);
         world.remove_resource::<draw::UiDrawStats>();
         world.remove_resource::<text::UiText>();
     }
