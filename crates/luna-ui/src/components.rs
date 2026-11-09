@@ -219,6 +219,8 @@ component! {
 
 component! {
     /// UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name.
+    /// `embed_subwindows` off shows every window as its own OS window where the platform opens
+    /// them.
     pub struct UiSettings {
         pub project_theme: Option<Entity>,
         pub default_font: Option<Entity>,
