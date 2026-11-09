@@ -71,6 +71,70 @@ pub struct LunaCommands<'a> {
     sizes: &'a [u32],
     /// Per component id: whether these commands may insert or remove it.
     writable: &'a [bool],
+    /// What a declared system may read and send beyond its rows; `None` elsewhere.
+    reach: Option<&'a Reach>,
+}
+
+/// What the chunk callbacks of a declared system may read and send beyond their rows.
+pub(crate) struct Reach {
+    /// Only read while the query runs: no structural change happens then, and `readable` never
+    /// holds a component the query writes, whose other rows may be written meanwhile.
+    world: *const World,
+    /// By component id: declared read (query read terms, `reads`, `writes`), not written by the
+    /// query.
+    readable: Vec<bool>,
+    /// By channel id: declared in `reads_events`, and in `sends`.
+    reads_events: Vec<bool>,
+    sends: Vec<bool>,
+}
+
+// SAFETY: `world` is only read, while the system's query runs and nothing writes what it reads.
+unsafe impl Send for Reach {}
+unsafe impl Sync for Reach {}
+
+impl Reach {
+    fn new(world: &World, desc: &SystemDesc) -> Reach {
+        let written = declared_writes(desc);
+        let query_reads = desc.query.terms.iter().filter_map(|t| match *t {
+            Access::Read(id) => Some(id),
+            _ => None,
+        });
+        let declared: Vec<ComponentId> = query_reads.chain(desc.reads.iter().copied()).collect();
+        let readable = world
+            .components()
+            .map(|(id, _)| {
+                let query_writes = desc.query.terms.iter().any(|t| {
+                    matches!(*t, Access::Write(w) | Access::WriteMarked(w) if w == id)
+                });
+                (declared.contains(&id) || written.contains(&id)) && !query_writes
+            })
+            .collect();
+        let channels = |ids: &[luna_ecs::ChannelId]| {
+            (0..)
+                .map_while(|i| world.channel_desc(luna_ecs::ChannelId(i)).map(|_| i))
+                .map(|i| ids.contains(&luna_ecs::ChannelId(i)))
+                .collect()
+        };
+        Reach {
+            world,
+            readable,
+            reads_events: channels(&desc.reads_events),
+            sends: channels(&desc.sends),
+        }
+    }
+
+    /// The World, if `allowed` says the declaration covers the access.
+    fn world(&self, allowed: &[bool], id: u32, what: &str) -> Res<&World> {
+        match allowed.get(id as usize) {
+            // SAFETY: see `Reach::world`.
+            Some(true) => Ok(unsafe { &*self.world }),
+            Some(false) => err(
+                LUNA_ERR_DENIED,
+                format!("{what} {id} is not declared by the system, or its query writes it"),
+            ),
+            None => err(LUNA_ERR_NOT_FOUND, format!("{what} {id} is not registered")),
+        }
+    }
 }
 
 impl LunaCommands<'_> {
@@ -96,6 +160,19 @@ impl LunaCommands<'_> {
             }
         }
         Ok(())
+    }
+
+    fn reach(&self) -> Res<&Reach> {
+        self.reach.map_or_else(
+            || {
+                err(
+                    LUNA_ERR_DENIED,
+                    "only systems registered with `luna_system_register` read and send beyond \
+                     their rows",
+                )
+            },
+            Ok,
+        )
     }
 }
 
@@ -260,10 +337,11 @@ pub(crate) fn run_chunks(
     cb: ChunkFn,
     user: UserData,
     parallel: bool,
-    declared: Option<&[ComponentId]>,
+    declared: Option<&SystemDesc>,
 ) -> LunaStatus {
     let sizes = sizes(world);
-    let writable = writable(world, declared);
+    let writable = writable(world, declared.map(declared_writes).as_deref());
+    let reach = declared.map(|d| Reach::new(world, d));
     let status = AtomicI32::new(LUNA_OK);
     let call = |cmds: &mut Commands, c: RawChunk<'_>| {
         if status.load(Ordering::Relaxed) != LUNA_OK {
@@ -279,6 +357,7 @@ pub(crate) fn run_chunks(
             cmds,
             sizes: &sizes,
             writable: &writable,
+            reach: reach.as_ref(),
         };
         // SAFETY: chunk and commands outlive the call; the query validated the column access.
         let s = unsafe { cb(user.ptr(), &chunk, &mut lc) };
@@ -865,6 +944,89 @@ pub unsafe extern "C" fn luna_commands_remove(
         let c = non_null(commands, "commands")?;
         c.check(&[component])?;
         c.cmds.remove_raw(e, ComponentId(component));
+        Ok(())
+    })
+}
+
+/// Points `out_ptr` at a component of any entity (`out_len` is its size), from the chunk callback
+/// of a system registered with `luna_system_register` that declares reading it (a read term,
+/// `reads` or `writes`) and whose query does not write it. The pointer stays valid during the
+/// callback. `LUNA_ERR_DENIED` for other components, `LUNA_ERR_NOT_FOUND` if the entity lacks it.
+///
+/// # Safety
+/// `commands` must be the pointer passed to the running chunk callback; `out_ptr` and `out_len`
+/// must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_commands_get(
+    commands: *mut LunaCommands,
+    entity: u64,
+    component: u32,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> LunaStatus {
+    guard(|| {
+        let reach = non_null(commands, "commands")?.reach()?;
+        let world = reach.world(&reach.readable, component, "component")?;
+        let b = get_bytes(world, entity, component)?;
+        put(out_len, b.len(), "out_len")?;
+        put(out_ptr, b.as_ptr(), "out_ptr")
+    })
+}
+
+/// As `luna_events_read2`, from the chunk callback of a system registered with
+/// `luna_system_register` that declares the channel in `reads_events`; `LUNA_ERR_DENIED` for
+/// other channels.
+///
+/// # Safety
+/// `commands` must be the pointer passed to the running chunk callback; `cursor`, `out` and
+/// `out_count` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_commands_read_events(
+    commands: *mut LunaCommands,
+    channel: u32,
+    cursor: *mut u64,
+    out: *mut LunaBuf,
+    out_count: *mut usize,
+) -> LunaStatus {
+    guard(|| {
+        let reach = non_null(commands, "commands")?.reach()?;
+        let world = reach.world(&reach.reads_events, channel, "event channel")?;
+        crate::events::read2(world, channel, cursor, out, out_count)
+    })
+}
+
+/// Records sending an event (as `luna_events_send`), from the chunk callback of a system
+/// registered with `luna_system_register` that declares the channel in `sends`; events sent
+/// by a chunk land in row order when the commands apply. `LUNA_ERR_DENIED` for other channels.
+///
+/// # Safety
+/// `commands` must be the pointer passed to the running chunk callback; `record` and `payload`
+/// must point to their lengths in bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_commands_send_event(
+    commands: *mut LunaCommands,
+    channel: u32,
+    record: *const u8,
+    record_len: usize,
+    payload: *const u8,
+    payload_len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let c = non_null(commands, "commands")?;
+        let reach = c.reach()?;
+        let desc = crate::events::channel(reach.world(&reach.sends, channel, "event channel")?, channel)?;
+        let record = bytes(record, record_len, "record")?;
+        let payload = bytes(payload, payload_len, "payload")?;
+        if record.len() != desc.record.size as usize || payload.len() > desc.payload_bytes as usize {
+            return err(
+                LUNA_ERR_INVALID,
+                format!(
+                    "channel {channel} takes {}-byte records and payloads up to {} bytes",
+                    desc.record.size, desc.payload_bytes
+                ),
+            );
+        }
+        c.cmds.send_event(luna_ecs::ChannelId(channel), record, payload);
         Ok(())
     })
 }

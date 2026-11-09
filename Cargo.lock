@@ -1962,7 +1962,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-example-gameplay"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-logic",
+ "luna-physics-module",
+ "luna-scene",
+ "serde_json",
+]
+
+[[package]]
 name = "luna-example-hot-counter"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
+name = "luna-example-hot-gameplay"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
