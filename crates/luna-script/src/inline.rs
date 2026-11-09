@@ -729,6 +729,7 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
         let Expression::CallExpression(call) = it.take_in(&self.ast) else {
             unreachable!()
         };
+        let span = call.span;
         let mut args = call
             .unbox()
             .arguments
@@ -737,7 +738,7 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
         let row = args.next().expect("the row");
         let index = self.index(&f, row, args.next());
         let object = self.identifier(column);
-        *it = Expression::new_computed_member_expression(SPAN, object, index, false, &self.ast);
+        *it = Expression::new_computed_member_expression(span, object, index, false, &self.ast);
         self.changed = true;
     }
 
