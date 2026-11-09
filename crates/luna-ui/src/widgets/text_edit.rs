@@ -345,6 +345,9 @@ pub(crate) struct Area {
     text: Vec<u8>,
     carets: Vec<u8>,
     deselect_on_focus_loss: bool,
+    /// The `luna-ui::line_gutters` and `luna-ui::line_backgrounds` bytes last seen.
+    line_gutters: Vec<u8>,
+    line_backgrounds: Vec<u8>,
     pub(crate) state: AreaState,
 }
 
@@ -375,6 +378,8 @@ pub(crate) fn register(world: &mut World) {
     world.register_blob(CARETS_BLOB);
     world.register_blob(WORD_SEPARATORS_BLOB);
     world.register_blob(gutters::GUTTERS_BLOB);
+    world.register_blob(gutters::LINE_GUTTERS_BLOB);
+    world.register_blob(gutters::LINE_BACKGROUNDS_BLOB);
     world.register_blob(SEARCH_TEXT_BLOB);
     world.register_blob(HIGHLIGHTS_BLOB);
     world.register::<draw::UiTextEditPaint>();
@@ -496,6 +501,16 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
     world.insert_resource(areas);
     let (text, carets) = (blob(world, e, TEXT_BLOB), blob(world, e, CARETS_BLOB));
     let separators = blob(world, e, WORD_SEPARATORS_BLOB);
+    let cells = blob(world, e, gutters::LINE_GUTTERS_BLOB);
+    if cells != area.line_gutters {
+        area.state.gutters.cells = gutters::cells_from(&cells);
+        area.line_gutters = cells;
+    }
+    let backgrounds = blob(world, e, gutters::LINE_BACKGROUNDS_BLOB);
+    if backgrounds != area.line_backgrounds {
+        area.state.gutters.backgrounds = gutters::backgrounds_from(&backgrounds);
+        area.line_backgrounds = backgrounds;
+    }
     let b = &mut area.buffer;
     b.editable = te.editable;
     b.mid_grapheme = te.caret_mid_grapheme;
@@ -568,9 +583,16 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
     let b = &area.buffer;
     area.text = b.text().into_bytes();
     area.carets = carets_bytes(b.carets());
-    for (name, bytes) in [(TEXT_BLOB, &area.text), (CARETS_BLOB, &area.carets)] {
+    area.line_gutters = gutters::cells_bytes(&area.state.gutters.cells);
+    area.line_backgrounds = gutters::backgrounds_bytes(&area.state.gutters.backgrounds);
+    for (name, bytes) in [
+        (TEXT_BLOB, &area.text),
+        (CARETS_BLOB, &area.carets),
+        (gutters::LINE_GUTTERS_BLOB, &area.line_gutters),
+        (gutters::LINE_BACKGROUNDS_BLOB, &area.line_backgrounds),
+    ] {
         let id = world.register_blob(name);
-        if world.blob(e, id) != Some(bytes.as_slice()) {
+        if world.blob(e, id).unwrap_or_default() != bytes.as_slice() {
             world.set_blob(e, id, bytes.clone());
         }
     }

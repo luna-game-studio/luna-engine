@@ -171,6 +171,64 @@ fn line_background_colours_stay_on_their_lines() {
         .unwrap();
     assert_eq!(text_edit_line_background(w, e, 2), red);
     assert_eq!(text_edit_line_background(w, e, 1), [0.0; 4]);
+
+    // The colours are the node's blob: what it holds is what shows.
+    let id = w.register_blob(LINE_BACKGROUNDS_BLOB);
+    let floats = |b: &[u8]| -> Vec<f32> {
+        (b.as_chunks::<4>().0.iter())
+            .map(|c| f32::from_le_bytes(*c))
+            .collect()
+    };
+    let mut expected = vec![0.0; 8];
+    expected.extend(red);
+    assert_eq!(floats(w.blob(e, id).unwrap()), expected);
+    let green = [0.0f32, 1.0, 0.0, 1.0];
+    w.set_blob(
+        e,
+        id,
+        green
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+    );
+    assert_eq!(text_edit_line_background(w, e, 0), green);
+    assert_eq!(text_edit_line_background(w, e, 2), [0.0; 4]);
+}
+
+#[test]
+fn gutter_cells_are_the_nodes_blob_and_follow_their_gutters() {
+    let mut ui = UiTestApp::new();
+    let e = text_edit_node(&mut ui);
+    let w = ui.world();
+    text_edit(w, e, |t| t.set_text("a\nb\nc"));
+    text_edit_add_gutter(w, e, -1);
+    text_edit_add_gutter(w, e, -1);
+    set_text_edit_line_gutter(w, e, 2, 1, |c| {
+        c.text = "!".into();
+        c.metadata = -5;
+    });
+    let id = w.register_blob(LINE_GUTTERS_BLOB);
+    let bytes = w.blob(e, id).unwrap().to_vec();
+    // One record: line 2, gutter 1, no icon, white, metadata -5, not clickable, "!" padded.
+    assert_eq!(bytes.len(), 52);
+    assert_eq!(&bytes[..8], &[2, 0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(&bytes[44..49], &[1, 0, 0, 0, b'!']);
+
+    // A gutter added before it moves the cell right; removing it moves it back.
+    text_edit_add_gutter(w, e, 0);
+    assert_eq!(text_edit_line_gutter(w, e, 2, 2).text, "!");
+    text_edit_remove_gutter(w, e, 0);
+    assert_eq!(text_edit_line_gutter(w, e, 2, 1).metadata, -5);
+    // Removing the line above moves it up.
+    text_edit(w, e, |t| t.remove_text((0, 0), (1, 0)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(text_edit_line_gutter(w, e, 1, 1).text, "!");
+
+    // Written from outside, the blob is what the lines show.
+    w.set_blob(e, id, bytes);
+    assert_eq!(text_edit_line_gutter(w, e, 2, 1).text, "!");
+    assert_eq!(text_edit_line_gutter(w, e, 1, 1), GutterCell::default());
 }
 
 #[test]

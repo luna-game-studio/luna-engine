@@ -2,9 +2,10 @@
 //!
 //! The gutters are the node's `luna-ui::gutters` blob, 16 bytes each in order from the left:
 //! name (a symbol, 0 for none), type (`GUTTER_TYPE_*`), width and flags (`GUTTER_*`). What a
-//! line shows in each gutter (text, icon, colour, metadata, whether it is clickable) and the
-//! line's background colour are module memory that follows the lines as they are inserted and
-//! removed; [`set_line_gutter_text`] and the other setters write them.
+//! line shows in each gutter (text, icon, colour, metadata, whether it is clickable) is the
+//! `luna-ui::line_gutters` blob and each line's background colour the
+//! `luna-ui::line_backgrounds` blob; `luna.ui` moves both with their lines as lines are
+//! inserted and removed, and with their gutters as gutters are added and removed.
 
 use luna_ecs::{Entity, World};
 use luna_text::TextEvent;
@@ -14,6 +15,14 @@ use crate::events::{CAUSE_API, emit, event};
 
 /// Blob of a text edit's gutters.
 pub const GUTTERS_BLOB: &str = "luna-ui::gutters";
+/// Blob of what a text edit's lines show in its gutters: per cell that is not empty, in order
+/// of line then gutter, little-endian: line (`u32`), gutter (`u32`), icon (entity bits, 0 for
+/// none), colour (four `f32`s), metadata (`i64`), clickable (`u32`), the text's length in
+/// bytes (`u32`) and the UTF-8 text, padded with zeros to four bytes.
+pub const LINE_GUTTERS_BLOB: &str = "luna-ui::line_gutters";
+/// Blob of a text edit's line background colours: four little-endian `f32`s (RGBA) per line
+/// from the first; lines past its end are transparent.
+pub const LINE_BACKGROUNDS_BLOB: &str = "luna-ui::line_backgrounds";
 
 /// Gutter types (Godot's `GutterType`).
 pub const GUTTER_TYPE_STRING: u32 = 0;
@@ -241,13 +250,11 @@ fn line_count(world: &mut World, e: Entity) -> usize {
 /// What line `line` shows in gutter `gutter` of text edit `e` (empty when either is out of
 /// range).
 pub fn text_edit_line_gutter(world: &World, e: Entity, line: usize, gutter: usize) -> GutterCell {
-    state(world, e, |s| {
-        (s.gutters.cells.get(line))
-            .and_then(|c| c.get(gutter))
-            .cloned()
-    })
-    .flatten()
-    .unwrap_or_default()
+    let bytes = world
+        .blob_id(LINE_GUTTERS_BLOB)
+        .and_then(|id| world.blob(e, id));
+    let cells = cells_from(bytes.unwrap_or_default());
+    (cells.get(line).and_then(|c| c.get(gutter)).cloned()).unwrap_or_default()
 }
 
 /// Changes what line `line` shows in gutter `gutter` of text edit `e`; false (and nothing) when
@@ -305,9 +312,13 @@ pub fn text_edit_merge_gutters(world: &mut World, e: Entity, from: usize, to: us
 
 /// Line `line`'s background colour on text edit `e` (transparent when unset).
 pub fn text_edit_line_background(world: &World, e: Entity, line: usize) -> [f32; 4] {
-    state(world, e, |s| s.gutters.backgrounds.get(line).copied())
-        .flatten()
-        .unwrap_or_default()
+    let bytes = world
+        .blob_id(LINE_BACKGROUNDS_BLOB)
+        .and_then(|id| world.blob(e, id));
+    (backgrounds_from(bytes.unwrap_or_default())
+        .get(line)
+        .copied())
+    .unwrap_or_default()
 }
 
 /// Godot's `set_line_background_color`; false when there is no line `line`.
@@ -328,4 +339,80 @@ pub fn set_text_edit_line_background(
         b[line] = color;
     })
     .is_some()
+}
+
+/// The `luna-ui::line_gutters` bytes of `cells`.
+pub(crate) fn cells_bytes(cells: &[Vec<GutterCell>]) -> Vec<u8> {
+    let empty = GutterCell::default();
+    let mut out = Vec::new();
+    for (line, row) in cells.iter().enumerate() {
+        for (gutter, c) in row.iter().enumerate() {
+            if *c == empty {
+                continue;
+            }
+            out.extend((line as u32).to_le_bytes());
+            out.extend((gutter as u32).to_le_bytes());
+            out.extend(c.icon.map_or(0, Entity::to_bits).to_le_bytes());
+            for v in c.color {
+                out.extend(v.to_le_bytes());
+            }
+            out.extend(c.metadata.to_le_bytes());
+            out.extend((c.clickable as u32).to_le_bytes());
+            out.extend((c.text.len() as u32).to_le_bytes());
+            out.extend(c.text.as_bytes());
+            out.resize(out.len().next_multiple_of(4), 0);
+        }
+    }
+    out
+}
+
+/// The cells `luna-ui::line_gutters` bytes describe; a cut-off record ends them.
+pub(crate) fn cells_from(bytes: &[u8]) -> Vec<Vec<GutterCell>> {
+    let mut cells: Vec<Vec<GutterCell>> = Vec::new();
+    let mut at = 0;
+    let u32_at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let u64_at = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+    while at + 48 <= bytes.len() {
+        let (line, gutter) = (u32_at(at) as usize, u32_at(at + 4) as usize);
+        let len = u32_at(at + 44) as usize;
+        if at + 48 + len > bytes.len() {
+            break;
+        }
+        let cell = GutterCell {
+            icon: Entity::from_bits(u64_at(at + 8)),
+            color: [0, 1, 2, 3].map(|k| f32::from_bits(u32_at(at + 16 + 4 * k))),
+            metadata: u64_at(at + 32) as i64,
+            clickable: u32_at(at + 40) != 0,
+            text: String::from_utf8_lossy(&bytes[at + 48..at + 48 + len]).into_owned(),
+        };
+        if cells.len() <= line {
+            cells.resize_with(line + 1, Vec::new);
+        }
+        if cells[line].len() <= gutter {
+            cells[line].resize_with(gutter + 1, GutterCell::default);
+        }
+        cells[line][gutter] = cell;
+        at = (at + 48 + len).next_multiple_of(4);
+    }
+    cells
+}
+
+/// The `luna-ui::line_backgrounds` bytes of `colors`, without the transparent tail.
+pub(crate) fn backgrounds_bytes(colors: &[[f32; 4]]) -> Vec<u8> {
+    let n = colors
+        .iter()
+        .rposition(|c| *c != [0.0; 4])
+        .map_or(0, |i| i + 1);
+    colors[..n]
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+}
+
+/// The colours `luna-ui::line_backgrounds` bytes describe.
+pub(crate) fn backgrounds_from(bytes: &[u8]) -> Vec<[f32; 4]> {
+    (bytes.as_chunks::<16>().0.iter())
+        .map(|c| [0, 1, 2, 3].map(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap())))
+        .collect()
 }
