@@ -783,19 +783,16 @@ const COMPONENTS: [&str; 6] = [
 /// Component `i` in its unit (hue in degrees, the others in percent) and its maximum.
 fn component(st: &UiColorPickerState, i: usize) -> (f64, f64) {
     let v = if i < 3 { st.hsv[i] } else { st.okhsl[i - 3] } as f64;
-    let max = if i % 3 == 0 { 360.0 } else { 100.0 };
+    let max = if i.is_multiple_of(3) { 360.0 } else { 100.0 };
     ((v * max).round(), max)
 }
 
 /// A colour picker's shape controls: the main one a two-dimensional slider (a group telling
 /// its values), the bar a slider.
 fn color_shape(world: &World, e: Entity, n: &mut Node) -> bool {
-    let mut up = std::iter::successors(tree::parent(world, e), |&a| tree::parent(world, a));
-    let Some(p) = up
-        .by_ref()
-        .take(4)
-        .find(|&a| has::<UiColorPicker>(world, a))
-    else {
+    // The shape box sits three levels below its picker.
+    let up = std::iter::successors(tree::parent(world, e), |&a| tree::parent(world, a));
+    let Some(p) = up.take(4).find(|&a| has::<UiColorPicker>(world, a)) else {
         return false;
     };
     let (Some(x), Some(cp), Some(st)) = (
