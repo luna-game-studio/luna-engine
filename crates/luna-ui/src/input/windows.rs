@@ -246,7 +246,7 @@ impl Router {
                 self.drag_window(world, d, at);
             } else if left && !pressed {
                 self.wm.drag = None;
-                if d.mode == Mode::Close {
+                if d.mode == Mode::Close && world.contains(d.window) {
                     set_close_pressed(world, d.window, false);
                     if has(
                         decor_of(world, d.window).close_in(rect_of(world, d.window)),

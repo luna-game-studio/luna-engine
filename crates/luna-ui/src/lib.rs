@@ -3,9 +3,12 @@
 //! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
 //! subtree.
 //!
+//! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
+//! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
+//!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
