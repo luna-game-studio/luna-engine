@@ -1,0 +1,38 @@
+# Structured docs of the script host, `luna.script`.
+
+[[entry]]
+id = "luna.script"
+kind = "singleton"
+summary = "The script host's singleton: holds `luna-script::ScriptSettings` and the `luna-script::scripts` blob."
+details = "The script host's singleton. `luna-script::ScriptSettings` is its policy; the blob `luna-script::scripts` is a JSON object by script module name with each module's entry file, backend, trust and last error, which `script.list` shows."
+
+[[entry]]
+id = "luna-script::ScriptSettings"
+kind = "component"
+summary = "How `luna.script` runs script modules: `trust` 0 (trusted) or 1 (every script module sandboxed), `eval` 0 (off) or 1."
+details = "On the `luna.script` singleton. `trust` is read when a script module is added: 0 runs it without limits, as a game's own scripts; 1 sandboxes it, so its manifest's `[limits]` apply (`fuel_per_frame` interpreter checkpoints per frame and per capability call, `memory_mb` of heap, a 512 KiB stack) and it gets neither the `modules` nor the `io_write` grant. Running out of any limit faults the module with `LIMIT`."
+fields = [
+  { name = "trust", type = "u32" },
+  { name = "eval", type = "u32" },
+]
+
+[[entry]]
+id = "script.load"
+kind = "capability"
+summary = "Adds the script module whose manifest is `path` and enables it."
+details = "`path` is the module's `.toml` manifest (the module manifest's TOML form); the entry file is its stem with `.js` beside it, and imports are `luna` and relative paths inside the module's directory. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column."
+errors = [
+  { status = "NOT_FOUND", when = "`luna.script` is not enabled" },
+  { status = "FAILED", when = "the files do not read or the module fails to load" },
+]
+see_also = ["script.list", "module.reload"]
+examples = [
+  { title = "Load the example counter", lang = "invoke", code = '[{"id": "script.load", "args": {"path": "examples/counter/counter.toml"}}]' },
+]
+
+[[entry]]
+id = "script.list"
+kind = "capability"
+summary = "Lists the script modules with their state, backend, trust, entry file and last error."
+details = "Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`), `trust` (`own` or `none`) and `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null."
+see_also = ["script.load", "module.list"]

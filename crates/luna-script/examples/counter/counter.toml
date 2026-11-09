@@ -1,0 +1,14 @@
+# The example counter script module's manifest, read before any of its code runs. Its entry
+# file is `counter.js` beside it.
+name = "example.counter"
+version = "0.1.0"
+docs = "docs"
+
+[contract]
+components = ["example.counter::Counter", "example.counter::Scaled", "example.counter::Gain"]
+channels = ["example.counter::Stepped"]
+
+# Applied when luna.script sandboxes its script modules.
+[limits]
+fuel_per_frame = 10_000_000
+memory_mb = 16

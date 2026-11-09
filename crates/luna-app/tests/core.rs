@@ -56,6 +56,7 @@ fn modules_are_listed_and_toggled_through_capabilities() {
                 "uses": { "apis": [] }, "contract": null,
                 "grants": { "world_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
+                "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
                 "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
     );
     assert_eq!(
@@ -158,8 +159,8 @@ fn ecs_components_lists_registered_component_descriptors() {
             { "name": "y", "offset": 4, "kind": "f32", "count": 1 },
         ]})
     );
-    // The hierarchy, the two core tags, the core's catalog version and `Position`.
-    assert_eq!(got["components"].as_array().unwrap().len(), 5);
+    // The hierarchy, the two core tags, the core's catalog version and clocks, and `Position`.
+    assert_eq!(got["components"].as_array().unwrap().len(), 7);
 }
 
 #[test]

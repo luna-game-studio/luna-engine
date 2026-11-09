@@ -1,0 +1,196 @@
+//! Script systems over chunks: views over the columns, marking, sends and commands.
+
+mod common;
+
+use common::*;
+use luna_ecs::{ChannelId, EventCursor};
+
+#[test]
+fn a_chunk_callback_reads_and_writes_columns_in_place() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.move",
+        "",
+        r#"
+        import { array, bool, component, entity, f32, system, u64 } from "luna";
+        const P = component("t.move::P", { x: f32, v: array(f32, 3), big: u64, other: entity, on: bool });
+        export function load() {
+          system({ name: "t.move.step", query: { write: [P] }, run(chunk) {
+            const p = chunk.write(P);
+            for (let i = 0; i < chunk.len; i++) {
+              p.setX(i, p.x(i) + p.v(i, 0) + p.v(i, 1) + p.v(i, 2));
+              p.setV(i, 2, 10);
+              p.setBig(i, p.big(i) + 1n);
+              p.setOther(i, chunk.entity(i));
+              p.setOn(i, !p.on(i));
+            }
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    // x @0, v @4..16, big @16, other @24, on @32; 40 bytes.
+    let mut bytes = vec![0u8; 40];
+    bytes[0..4].copy_from_slice(&1.5f32.to_ne_bytes());
+    for (k, v) in [1.0f32, 2.0, 3.0].iter().enumerate() {
+        bytes[4 + 4 * k..8 + 4 * k].copy_from_slice(&v.to_ne_bytes());
+    }
+    bytes[16..24].copy_from_slice(&(u64::MAX - 1).to_ne_bytes());
+    let e = spawn(&mut app, &[("t.move::P", &bytes)]);
+
+    app.update();
+
+    let got = read(&app, e, "t.move::P").unwrap();
+    let f = |at: usize| f32::from_ne_bytes(got[at..at + 4].try_into().unwrap());
+    assert_eq!((f(0), f(4), f(8), f(12)), (7.5, 1.0, 2.0, 10.0));
+    assert_eq!(
+        u64::from_ne_bytes(got[16..24].try_into().unwrap()),
+        u64::MAX
+    );
+    assert_eq!(
+        u64::from_ne_bytes(got[24..32].try_into().unwrap()),
+        e.to_bits()
+    );
+    assert_eq!(got[32], 1);
+}
+
+#[test]
+fn write_marked_marks_only_rows_that_were_set() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.mark",
+        "",
+        r#"
+        import { component, system, u32 } from "luna";
+        const A = component("t.mark::A", { value: u32 });
+        const B = component("t.mark::B", { value: u32 });
+        export function load() {
+          system({ name: "t.mark.copy", query: { read: [A], writeMarked: [B] }, run(chunk) {
+            const a = chunk.read(A), b = chunk.write(B);
+            for (let i = 0; i < chunk.len; i++) if (a.value(i) % 2 === 1) b.setValue(i, a.value(i));
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    let rows: Vec<_> = (0u32..4)
+        .map(|v| {
+            spawn(
+                &mut app,
+                &[("t.mark::A", &v.to_ne_bytes()), ("t.mark::B", &[0; 4])],
+            )
+        })
+        .collect();
+    let b = id(&app, "t.mark::B");
+    let before: Vec<_> = rows
+        .iter()
+        .map(|&e| app.world.changed_tick(e, b).unwrap())
+        .collect();
+
+    app.update();
+
+    for (v, &e) in rows.iter().enumerate() {
+        let moved = app.world.changed_tick(e, b).unwrap() != before[v];
+        assert_eq!(moved, v % 2 == 1, "row {v}");
+        let want = if v % 2 == 1 { v as u32 } else { 0 };
+        assert_eq!(u32_of(&app, e, "t.mark::B"), Some(want));
+    }
+}
+
+#[test]
+fn sends_land_in_chunk_order() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.send",
+        "",
+        r#"
+        import { channel, component, system, u32 } from "luna";
+        const A = component("t.send::A", { value: u32 });
+        const Seen = channel("t.send::Seen", { value: u32 }, { capacity: 10000 });
+        export function load() {
+          system({ name: "t.send.each", query: { read: [A] }, sends: [Seen], run(chunk) {
+            const a = chunk.read(A);
+            for (let i = 0; i < chunk.len; i++) chunk.send(Seen, { value: a.value(i) });
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    // More rows than one call takes, so the table arrives in several chunks.
+    for v in 0u32..5000 {
+        spawn(&mut app, &[("t.send::A", &v.to_ne_bytes())]);
+    }
+    let ch = app.world.channel_id("t.send::Seen").unwrap();
+    let mut cursor = EventCursor {
+        channel: ch,
+        next: 0,
+    };
+
+    app.update();
+
+    let got: Vec<u32> = app
+        .world
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|e| u32::from_ne_bytes(e.record[..4].try_into().unwrap()))
+        .collect();
+    assert_eq!(got, (0..5000).collect::<Vec<_>>());
+    assert_ne!(ch, ChannelId(0));
+}
+
+#[test]
+fn commands_spawn_insert_remove_despawn() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.cmd",
+        "",
+        r#"
+        import { component, entity, system, u32 } from "luna";
+        const Role = component("t.cmd::Role", { value: u32 });
+        const C = component("t.cmd::C", { value: u32 }, { default: { value: 5 } });
+        const D = component("t.cmd::D", { value: u32 });
+        const Made = component("t.cmd::Made", { e: entity });
+        export function load() {
+          system({ name: "t.cmd.act", query: { read: [Role] }, writes: [C, D, Made], run(chunk) {
+            const r = chunk.read(Role);
+            for (let i = 0; i < chunk.len; i++) {
+              const e = chunk.entity(i);
+              switch (r.value(i)) {
+                case 0: chunk.commands.despawn(e); break;
+                case 1: chunk.commands.insert(e, C, { value: 7 }); break;
+                case 2: chunk.commands.remove(e, D); break;
+                case 3: {
+                  const made = chunk.commands.spawn([[C, {}], [D, { value: 9 }]]);
+                  chunk.commands.insert(e, Made, { e: made });
+                }
+              }
+            }
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    let e: Vec<_> = (0u32..4)
+        .map(|v| {
+            spawn(
+                &mut app,
+                &[("t.cmd::Role", &v.to_ne_bytes()), ("t.cmd::D", &[0; 4])],
+            )
+        })
+        .collect();
+
+    app.update();
+
+    assert!(!app.world.contains(e[0]));
+    assert_eq!(u32_of(&app, e[1], "t.cmd::C"), Some(7));
+    assert_eq!(u32_of(&app, e[2], "t.cmd::D"), None);
+    let made = read(&app, e[3], "t.cmd::Made").unwrap();
+    let made = luna_ecs::Entity::from_bits(u64::from_ne_bytes(made[..8].try_into().unwrap()));
+    let made = made.expect("the spawned entity");
+    assert_eq!(u32_of(&app, made, "t.cmd::C"), Some(5));
+    assert_eq!(u32_of(&app, made, "t.cmd::D"), Some(9));
+}

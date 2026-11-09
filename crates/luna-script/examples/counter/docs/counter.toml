@@ -1,0 +1,54 @@
+# Structured docs of the example counter script module.
+
+[[entry]]
+id = "example.counter"
+kind = "singleton"
+summary = "The example counter's singleton: holds the `example.counter::Gain` the scale system multiplies by."
+
+[[entry]]
+id = "example.counter::Counter"
+kind = "component"
+summary = "A counter the `example.counter.increment` system adds 1 to every update."
+fields = [
+  { name = "value", type = "u32" },
+]
+
+[[entry]]
+id = "example.counter::Scaled"
+kind = "component"
+summary = "The counter times the gain, kept by the fixed-step `example.counter.scale` system; a row is marked changed only when its value changes."
+fields = [
+  { name = "value", type = "u32" },
+]
+
+[[entry]]
+id = "example.counter::Gain"
+kind = "component"
+summary = "The factor the scale system multiplies by, on the `example.counter` singleton; 1 by default."
+fields = [
+  { name = "value", type = "u32" },
+]
+
+[[entry]]
+id = "example.counter::Stepped"
+kind = "channel"
+summary = "Sent for every counter the increment system steps, with its new value."
+fields = [
+  { name = "counter", type = "entity" },
+  { name = "value", type = "u32" },
+]
+
+[[entry]]
+id = "counter.spawn"
+kind = "capability"
+summary = "Spawns `count` counters starting at 0; returns their entities."
+
+[[entry]]
+id = "counter.gain.set"
+kind = "capability"
+summary = "Sets the gain on the `example.counter` singleton that the scale system multiplies by."
+
+[[entry]]
+id = "counter.gain.get"
+kind = "capability"
+summary = "Reads the gain on the `example.counter` singleton (1 until it is set)."
