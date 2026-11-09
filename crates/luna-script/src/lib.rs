@@ -12,12 +12,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use luna_app::{
-    App, Build, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
-    ModuleManifest, ModuleState, Requirement,
-};
+use luna_app::{App, Build, ModuleError, ModuleManifest, Requirement};
+#[cfg(feature = "module")]
+use luna_app::{CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleState};
 use luna_ecs::World;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "module")]
+use serde_json::json;
 
 pub use module::ScriptModule;
 use source::Source;
@@ -212,6 +213,7 @@ pub(crate) fn record(world: &mut World, module: &str, status: Value) {
     world.set_blob(host, blob, bytes);
 }
 
+#[cfg(feature = "module")]
 fn list(app: &App) -> Vec<Value> {
     let w = &app.world;
     let known = w.find_singleton(MODULE).zip(w.blob_id(SCRIPTS));
