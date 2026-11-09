@@ -2059,3 +2059,155 @@ params = [
   { name = "dialog", type = "entity" },
 ]
 returns = "luna-ui::FileDialogDone"
+
+[[entry]]
+id = "luna-ui::UiGraphEdit"
+kind = "component"
+summary = "A graph edit: a pannable, zoomable canvas whose elements sit at `position_offset × zoom − scroll_offset`, scaled by `zoom`, over a grid they snap to."
+details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`."
+fields = [
+  { name = "scroll_offset", type = "f32[2]" },
+  { name = "drag_accum", type = "f32[2]" },
+  { name = "drag_last", type = "f32[2]" },
+  { name = "zoom", type = "f32" },
+  { name = "zoom_min", type = "f32" },
+  { name = "zoom_max", type = "f32" },
+  { name = "zoom_step", type = "f32" },
+  { name = "snapping_distance", type = "i32" },
+  { name = "snapping_enabled", type = "bool" },
+  { name = "show_grid", type = "bool" },
+  { name = "grid_pattern", type = "u8" },
+  { name = "minimap_enabled", type = "bool" },
+  { name = "show_menu", type = "bool" },
+  { name = "show_zoom_label", type = "bool" },
+  { name = "show_zoom_buttons", type = "bool" },
+  { name = "show_grid_buttons", type = "bool" },
+  { name = "show_minimap_button", type = "bool" },
+  { name = "show_arrange_button", type = "bool" },
+  { name = "dragging", type = "bool" },
+  { name = "moving", type = "bool" },
+  { name = "just_selected", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiGraphElement"
+kind = "component"
+summary = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum)."
+details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then)."
+fields = [
+  { name = "position_offset", type = "f32[2]" },
+  { name = "size", type = "f32[2]" },
+  { name = "drag_from", type = "f32[2]" },
+  { name = "resize_from", type = "f32[2]" },
+  { name = "resize_size", type = "f32[2]" },
+  { name = "selected", type = "bool" },
+  { name = "selectable", type = "bool" },
+  { name = "draggable", type = "bool" },
+  { name = "resizable", type = "bool" },
+  { name = "resizing", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiGraphNode"
+kind = "component"
+summary = "Tag: a graph element that is a graph node (its slots, ports, title bar and drawing)."
+
+[[entry]]
+id = "luna.ui.graph.v1.set_zoom"
+kind = "api"
+summary = "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`."
+details = "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`, keeping the graph point under `center` (its rect space; with `custom` 0 its centre) where it is while the graph edit shows (Godot's `set_zoom_custom` and `set_zoom`). A change emits `scroll_offset_changed` (`f0`, `f1` the scroll offset), cause api. `NOT_FOUND` if `node` is no graph edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "center", type = "f32[2]" },
+  { name = "zoom", type = "f32" },
+  { name = "custom", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_scroll_offset"
+kind = "api"
+summary = "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`)."
+details = "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`). Emits nothing. `NOT_FOUND` if `node` is no graph edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "f32[2]" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_position_offset"
+kind = "api"
+summary = "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api."
+details = "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api. `NOT_FOUND` if `node` is no graph element."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "f32[2]" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_selected"
+kind = "api"
+summary = "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`)."
+details = "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`): a change emits `node_selected` or `node_deselected` from it, then the same from its graph edit with `item` the element, cause api. `NOT_FOUND` if `node` is no graph element."
+params = [
+  { name = "node", type = "entity" },
+  { name = "selected", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.select_only"
+kind = "api"
+summary = "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first."
+details = "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first, with the events of `set_selected` (Godot's `GraphEdit.set_selected`). `NOT_FOUND` if `node` is no graph edit, `INVALID` if `element` is no graph element."
+params = [
+  { name = "node", type = "entity" },
+  { name = "element", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_slot"
+kind = "api"
+summary = "Sets slot `index` of graph node `node` (Godot's `set_slot`): its ports' enabling, types, colours and icons and whether its `slot` box is drawn."
+details = "Sets slot `index` of graph node `node` (Godot's `set_slot`): its left (input) and right (output) ports' enabling, type, colour and icon (0: the theme's `port`) and whether the `slot` box is drawn. It emits `slot_updated` (`i0` the index), cause api; a blank slot (both ports off, types 0, white, no icons) is erased instead, silently. `NOT_FOUND` if `node` is no graph node, `INVALID` for a negative index."
+params = [
+  { name = "node", type = "entity" },
+  { name = "icon_left", type = "entity" },
+  { name = "icon_right", type = "entity" },
+  { name = "color_left", type = "f32[4]" },
+  { name = "color_right", type = "f32[4]" },
+  { name = "index", type = "i32" },
+  { name = "type_left", type = "i32" },
+  { name = "type_right", type = "i32" },
+  { name = "enable_left", type = "u32" },
+  { name = "enable_right", type = "u32" },
+  { name = "draw_stylebox", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.clear_slot"
+kind = "api"
+summary = "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`)."
+details = "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`). Emits nothing. `NOT_FOUND` if `node` is no graph node."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.port"
+kind = "api"
+summary = "Input port (`output` 0) or output port `index` of graph node `node` as last laid out: its position, slot, type and colour."
+details = "Port `index` of graph node `node` as last laid out: an input port (`output` 0) or an output port, numbered among the enabled ports of that side over its visible children (Godot's `get_input_port_*` and `get_output_port_*`). Returns its `position` in the node's space (unscaled, whole pixels), the `slot` it belongs to, its `kind` (the slot's type) and `color`. `NOT_FOUND` if `node` is no graph node, `INVALID` if it has no such port."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "u32" },
+  { name = "output", type = "u32" },
+]
+returns = "luna-ui::GraphPort"

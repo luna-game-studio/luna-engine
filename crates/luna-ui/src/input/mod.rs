@@ -230,6 +230,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::graph::pointer(world, n, ev.record, at) {
+            return true;
+        }
         if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, at) {
             return true;
         }

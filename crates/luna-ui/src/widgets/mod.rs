@@ -5,6 +5,8 @@ mod button_look;
 pub mod dialog;
 pub mod file_dialog;
 pub mod foldable;
+pub mod graph;
+pub mod graph_node;
 pub mod item_list;
 pub mod joystick;
 pub(crate) mod label;

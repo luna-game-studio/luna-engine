@@ -188,7 +188,7 @@
 - [x] U25 ItemList — #94
 - [x] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
-- [ ] U36 GraphEdit I：画布、节点、端口 — #105
+- [x] U36 GraphEdit I：画布、节点、端口 — #105
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [x] U24 TabBar 与 TabContainer — #93
