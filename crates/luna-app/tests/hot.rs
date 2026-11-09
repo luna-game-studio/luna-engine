@@ -40,13 +40,13 @@ fn lifecycle(test: &str, target: Target) {
     }
     assert_eq!((counter(&app, a), counter(&app, b)), (3, 13));
     assert_eq!(
-        app.invoke("counter.total", json!({})).unwrap(),
+        app.invoke("counter.total.get", json!({})).unwrap(),
         json!({ "total": 16 })
     );
 
     app.unload_module("counter").unwrap();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Disabled));
-    assert!(app.invoke("counter.total", json!({})).is_err());
+    assert!(app.invoke("counter.total.get", json!({})).is_err());
     app.update();
     assert_eq!((counter(&app, a), counter(&app, b)), (3, 13));
 
@@ -55,7 +55,7 @@ fn lifecycle(test: &str, target: Target) {
     app.update();
     assert_eq!((counter(&app, a), counter(&app, b)), (5, 15));
     assert_eq!(
-        app.invoke("counter.total", json!({})).unwrap(),
+        app.invoke("counter.total.get", json!({})).unwrap(),
         json!({ "total": 20 })
     );
 }
@@ -97,7 +97,7 @@ fn panic_in_run_chunk(test: &str, target: Target) {
     let e = spawn_counter(&mut app, u32::MAX);
     app.update();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
-    assert!(app.invoke("counter.total", json!({})).is_err());
+    assert!(app.invoke("counter.total.get", json!({})).is_err());
     app.update();
     assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
     assert_eq!(counter(&app, e), u32::MAX);
@@ -234,26 +234,33 @@ fn events_and_blobs(test: &str, target: Target) {
 
     let ev = |seq: u64, counter: u64, value: u32, payload: &str| json!({ "seq": seq, "counter": counter, "value": value, "payload": payload });
     assert_eq!(
-        app.invoke("counter.events", json!({ "since": 0 })).unwrap(),
+        app.invoke("counter.event.read", json!({ "since": 0 }))
+            .unwrap(),
         json!({ "events": [ev(0, a, 1, ""), ev(1, b, 11, ""), ev(2, a, 2, ""), ev(3, b, 12, ""),
                            ev(4, b, 99, "note")],
                 "next": 5 })
     );
     assert_eq!(
-        app.invoke("counter.events", json!({ "since": 4 })).unwrap(),
+        app.invoke("counter.event.read", json!({ "since": 4 }))
+            .unwrap(),
         json!({ "events": [ev(4, b, 99, "note")], "next": 5 })
     );
 
     assert_eq!(
-        app.invoke("counter.label", json!({ "entity": a })).unwrap(),
+        app.invoke("counter.label.set", json!({ "entity": a }))
+            .unwrap(),
         json!({ "label": "first" })
     );
     assert_eq!(
-        app.invoke("counter.label", json!({ "entity": b })).unwrap(),
+        app.invoke("counter.label.set", json!({ "entity": b }))
+            .unwrap(),
         json!({ "label": null })
     );
-    app.invoke("counter.label", json!({ "entity": b, "label": "second" }))
-        .unwrap();
+    app.invoke(
+        "counter.label.set",
+        json!({ "entity": b, "label": "second" }),
+    )
+    .unwrap();
     let label = app.world.blob_id("counter::label").unwrap();
     let b = Entity::from_bits(b).unwrap();
     assert_eq!(app.world.blob(b, label), Some(&b"second"[..]));

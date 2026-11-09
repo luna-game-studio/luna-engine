@@ -49,7 +49,7 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
     run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
-    assert!(has_capability(&link, "agent_link.status"));
+    assert!(has_capability(&link, "agent_link.get"));
 
     let bridge = link.clone();
     let call = rt.spawn(async move {
@@ -109,7 +109,7 @@ fn link_connects_once_the_bridge_starts_listening() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
-        app.invoke("agent_link.status", json!({})).unwrap()["connected"],
+        app.invoke("agent_link.get", json!({})).unwrap()["connected"],
         false
     );
 
@@ -118,7 +118,7 @@ fn link_connects_once_the_bridge_starts_listening() {
     run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
-    let status: Value = app.invoke("agent_link.status", json!({})).unwrap();
+    let status: Value = app.invoke("agent_link.get", json!({})).unwrap();
     assert_eq!(status["connected"], true);
     assert_eq!(status["url"], format!("ws://127.0.0.1:{port}"));
 }
@@ -180,7 +180,7 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
     let text = read.content[0].as_text().unwrap().text.clone();
     assert!(text.contains("`module.reload` (capability)"), "{text}");
 
-    let described = call("luna_describe", json!({"id": "agent_link.status"}));
+    let described = call("luna_describe", json!({"id": "agent_link.get"}));
     assert_eq!(
         described.structured_content.unwrap()["module"],
         "luna.agent_link"

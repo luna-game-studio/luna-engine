@@ -57,11 +57,11 @@ summary = "Build jointed and controlled objects: constraints, characters, vehicl
 keywords = ["joint", "constraint", "character controller", "car", "vehicle", "cloth", "soft body", "ragdoll"]
 goal = "Pick the capability that creates the physics object you need, and the one that drives it."
 steps = [
-  "Joints between two bodies (or a body and the world): `physics.constraint.create`, then `physics.constraint.set_motor` or `physics.constraint.set_enabled`.",
+  "Joints between two bodies (or a body and the world): `physics.constraint.create`, then `physics.constraint_motor.set` or `physics.constraint.set`.",
   "A walking character: `physics.character.create`, moved each frame with `physics.character.move`.",
-  "A wheeled vehicle: `physics.vehicle.create`, driven with `physics.vehicle.drive`.",
-  "Cloth and soft bodies: `physics.soft.create`, pinned with `physics.soft.pin`.",
-  "Ragdolls: `physics.ragdoll.create`, posed with `physics.ragdoll.set_pose` and let go with `physics.ragdoll.activate`.",
+  "A wheeled vehicle: `physics.vehicle.create`, driven with `physics.vehicle_input.set`.",
+  "Cloth and soft bodies: `physics.soft.create`, pinned with `physics.soft_pin.set`.",
+  "Ragdolls: `physics.ragdoll.create`, posed with `physics.ragdoll_pose.set` and let go with `physics.ragdoll.enable`.",
 ]
 refs = ["physics.constraint.create", "physics.character.create", "physics.vehicle.create", "physics.soft.create", "physics.ragdoll.create"]
 
@@ -111,12 +111,12 @@ kind = "capability"
 summary = "Remove a joint and despawn its entity; the bodies stay."
 
 [[entry]]
-id = "physics.constraint.set_enabled"
+id = "physics.constraint.set"
 kind = "capability"
 summary = "Turn a joint on or off without removing it; wakes its bodies."
 
 [[entry]]
-id = "physics.constraint.set_motor"
+id = "physics.constraint_motor.set"
 kind = "capability"
 summary = "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint."
 
@@ -161,7 +161,7 @@ kind = "capability"
 summary = "Pause or resume the simulation; physics.step still advances it while paused."
 
 [[entry]]
-id = "physics.ragdoll.activate"
+id = "physics.ragdoll.enable"
 kind = "capability"
 summary = "Wake every body of a ragdoll."
 
@@ -181,7 +181,7 @@ kind = "capability"
 summary = "Remove a ragdoll, its bodies and joints, and despawn its entities."
 
 [[entry]]
-id = "physics.ragdoll.set_pose"
+id = "physics.ragdoll_pose.set"
 kind = "capability"
 summary = "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving."
 
@@ -198,12 +198,12 @@ summary = "Remove an entity's rigid body and despawn the entity."
 [[entry]]
 id = "physics.state.restore"
 kind = "capability"
-summary = "Roll the simulation back to a state saved by physics.save_state."
+summary = "Roll the simulation back to a state saved by physics.state.save."
 
 [[entry]]
 id = "physics.state.save"
 kind = "capability"
-summary = "Save the simulation state under a name, for physics.restore_state."
+summary = "Save the simulation state under a name, for physics.state.restore."
 
 [[entry]]
 id = "physics.gravity.set"
@@ -236,7 +236,7 @@ kind = "capability"
 summary = "A soft body's vertex, face, edge and pin counts, center, lowest point, volume, bounds and sleep state."
 
 [[entry]]
-id = "physics.soft.pin"
+id = "physics.soft_pin.set"
 kind = "capability"
 summary = "Pin vertices of a soft body in place, or unpin them so they move again."
 
@@ -261,7 +261,7 @@ kind = "capability"
 summary = "Spawn a wheeled car, motorcycle or tank from Jolt's presets and return its chassis entity."
 
 [[entry]]
-id = "physics.vehicle.drive"
+id = "physics.vehicle_input.set"
 kind = "capability"
 summary = "Set a vehicle's throttle, steering, brake and hand brake."
 
@@ -961,8 +961,8 @@ returns = "luna-physics-module::Velocity"
 [[entry]]
 id = "luna-physics-module::PhysicsSavedState"
 kind = "component"
-summary = "A state saved by `physics.save_state` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `STATE_BLOB`."
-details = "A state saved by `physics.save_state` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `luna-physics-module::state` (and, with grooms, their states as `luna-physics-module::hair_state`). `name` is the name's symbol. Saving again under a name replaces its blob; `physics.restore_state` rolls the simulation back to it. Being World data, named states survive disabling the module and travel in World snapshots; the same blob sits on the singleton while the module is disabled, and after `physics.save_state` until the next step, so a World snapshot taken then continues bit for bit once restored."
+summary = "A state saved by `physics.state.save` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `STATE_BLOB`."
+details = "A state saved by `physics.state.save` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `luna-physics-module::state` (and, with grooms, their states as `luna-physics-module::hair_state`). `name` is the name's symbol. Saving again under a name replaces its blob; `physics.state.restore` rolls the simulation back to it. Being World data, named states survive disabling the module and travel in World snapshots; the same blob sits on the singleton while the module is disabled, and after `physics.state.save` until the next step, so a World snapshot taken then continues bit for bit once restored."
 fields = [
   { name = "name", type = "u32" },
 ]

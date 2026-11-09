@@ -298,12 +298,12 @@ pub(crate) fn register(
                 Example::new(json!({ "view": "lit" }), "Back to the shaded image"),
             ],
             ..desc(
-                "render.set_debug_view",
+                "render.debug_view.set",
                 Effects::Mutating,
                 "Set debug view",
                 "Shows the lit image, albedo, normals, cluster ids or LOD level.",
                 "`lod` colors pixels by the DAG depth of their cluster; together with \
-                 `render.set_lod_threshold` it shows the cut changing.",
+                 `render.lod_threshold.set` it shows the cut changing.",
             )
         },
         set_debug_view,
@@ -318,7 +318,7 @@ pub(crate) fn register(
             idempotent: true,
             examples: vec![Example::new(json!({ "pixels": 4.0 }), "Coarser LODs")],
             ..desc(
-                "render.set_lod_threshold",
+                "render.lod_threshold.set",
                 Effects::Mutating,
                 "Set LOD threshold",
                 "Sets the screen-space error, in pixels, below which a coarser cluster is drawn.",
@@ -346,7 +346,7 @@ pub(crate) fn register(
                 ),
             ],
             ..desc(
-                "render.set_occlusion",
+                "render.occlusion.set",
                 Effects::Mutating,
                 "Set occlusion culling",
                 "Turns two-pass HZB occlusion culling on or off (default on).",
@@ -369,7 +369,7 @@ pub(crate) fn register(
                 "Draw back faces too, e.g. to compare cluster counts",
             )],
             ..desc(
-                "render.set_backface_culling",
+                "render.backface_culling.set",
                 Effects::Mutating,
                 "Set back-face culling",
                 "Turns culling of back-facing clusters and triangles on or off (default on).",
@@ -385,7 +385,7 @@ pub(crate) fn register(
             idempotent: true,
             examples: vec![Example::new(json!({}), "Passes of the last frame")],
             ..desc(
-                "render.describe_frame",
+                "render.frame.describe",
                 Effects::ReadOnly,
                 "Describe frame",
                 "The last frame's render graph: passes, resource uses, barriers and lifetimes.",
@@ -425,7 +425,7 @@ pub(crate) fn register(
             }),
             examples: vec![Example::new(json!({ "subdivisions": 8 }), "A 768-triangle sphere")],
             ..desc(
-                "render.add_mesh_sphere",
+                "render.mesh_sphere.create",
                 Effects::Mutating,
                 "Add sphere mesh",
                 "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity.",
@@ -437,7 +437,7 @@ pub(crate) fn register(
         add_mesh_sphere,
     )?;
     let color = |n: usize| json!({ "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": n, "maxItems": 4 });
-    let texture = json!({ "type": ["integer", "null"], "minimum": 0, "description": "Texture entity, e.g. from `render.add_checker_texture`; null for none" });
+    let texture = json!({ "type": ["integer", "null"], "minimum": 0, "description": "Texture entity, e.g. from `render.checker_texture.create`; null for none" });
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({
@@ -453,12 +453,12 @@ pub(crate) fn register(
                 "A red and white checkerboard",
             )],
             ..desc(
-                "render.add_checker_texture",
+                "render.checker_texture.create",
                 Effects::Mutating,
                 "Add checker texture",
                 "Spawns a texture entity holding a procedural checkerboard; returns the entity.",
-                "Put the entity on a material with `render.set_material` (`base_color_tex`). \
-                 Textures are mipmapped on upload. On a mesh from `render.add_mesh_sphere` each \
+                "Put the entity on a material with `render.material.set` (`base_color_tex`). \
+                 Textures are mipmapped on upload. On a mesh from `render.mesh_sphere.create` each \
                  cube face spans the texture once.",
             )
         },
@@ -484,7 +484,7 @@ pub(crate) fn register(
                 "Add a light grey material",
             )],
             ..desc(
-                "render.set_material",
+                "render.material.set",
                 Effects::Mutating,
                 "Set material",
                 "Changes fields of a material entity, or spawns one; returns the entity.",

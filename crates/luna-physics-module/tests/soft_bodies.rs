@@ -17,7 +17,7 @@ fn app() -> App {
     app.add_module(PhysicsModule).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     app
@@ -74,14 +74,14 @@ fn a_cloth_pinned_at_its_corners_sags_and_unpinned_falls_to_the_ground() {
     // A ray from above hits the cloth.
     let hit = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [0.05, 10.0, 0.05], "direction": [0.0, -1.0, 0.0]}),
     );
     assert_eq!(hit["entity"], cloth, "{hit}");
 
     let n = invoke(
         &mut app,
-        "physics.soft.pin",
+        "physics.soft_pin.set",
         json!({"entity": cloth, "vertices": [0, 9, 90, 99], "pinned": false}),
     );
     assert_eq!(n["pinned"], 0);

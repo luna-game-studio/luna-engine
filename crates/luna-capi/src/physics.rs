@@ -94,7 +94,7 @@ pub struct LunaPhysicsShapeCastHit {
     pub penetration_depth: f32,
 }
 
-/// The live state of a body, as the `physics.get_body` capability reports it. Flags are 0 or 1;
+/// The live state of a body, as the `physics.body.get` capability reports it. Flags are 0 or 1;
 /// `mass` is 0 for static and kinematic bodies.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -440,7 +440,7 @@ pub unsafe extern "C" fn luna_physics_set_gravity(
     })
 }
 
-/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw`
+/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set`
 /// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
 /// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
 /// which change nothing.

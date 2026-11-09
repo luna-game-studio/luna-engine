@@ -90,7 +90,7 @@ impl Bridge {
                 "Full contract of one capability: description, input_schema, output_schema, effects, \
                  idempotent, examples and related doc ids. Call before the first luna_invoke of an id.",
                 json!({"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
-                    "id": {"type": "string", "description": "Capability id from luna_search, e.g. 'render.set_debug_view'."}
+                    "id": {"type": "string", "description": "Capability id from luna_search, e.g. 'render.debug_view.set'."}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
             ),

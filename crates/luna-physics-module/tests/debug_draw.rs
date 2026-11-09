@@ -1,4 +1,4 @@
-//! `physics.debug_draw`: physics drawn into the renderer's debug overlay as line sets.
+//! `physics.debug_draw.set`: physics drawn into the renderer's debug overlay as line sets.
 
 use luna_app::App;
 use luna_physics_module::{PhysicsDebugDraw, PhysicsModule};
@@ -21,13 +21,13 @@ fn app() -> App {
         (json!({"kind": "sphere", "radius": 0.5}), "dynamic", 0.6),
     ] {
         let args = json!({"shape": shape, "motion_type": motion_type, "position": [0.0, y, 0.0]});
-        app.invoke("physics.create_body", args).unwrap();
+        app.invoke("physics.body.create", args).unwrap();
     }
     app
 }
 
 fn debug_draw(app: &mut App, args: Value) -> Value {
-    app.invoke("physics.debug_draw", args).unwrap()
+    app.invoke("physics.debug_draw.set", args).unwrap()
 }
 
 /// What the line sets hold: (lines, batch draws, shadow casters, sets).
@@ -211,7 +211,7 @@ fn bad_settings_are_rejected_and_change_nothing() {
         json!({"enabled": true, "shape_color": "rainbow"}),
     ] {
         assert!(
-            app.invoke("physics.debug_draw", args.clone()).is_err(),
+            app.invoke("physics.debug_draw.set", args.clone()).is_err(),
             "{args}"
         );
     }

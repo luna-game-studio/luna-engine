@@ -13,7 +13,7 @@
 //! counter from any chunk, `add` adds to it in exclusive code. `counter.gain.set` sets the
 //! `counter::Gain` of the `counter.input` singleton. Its manifest is `counter.toml`.
 //!
-//! Its statics are caches: ids looked up again at every load, and the sum one `counter.total`
+//! Its statics are caches: ids looked up again at every load, and the sum one `counter.total.get`
 //! gathers from its chunks. Counters, events and labels live in the World.
 //!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
@@ -88,7 +88,7 @@ const COUNTER_API: u32 = 0;
 const VALUE_FN: u32 = 0;
 const ADD_FN: u32 = 1;
 
-/// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
+/// Sum gathered by the `SUM` chunks of one `counter.total.get` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
 /// Ids looked up again at every load: the `counter::Stepped` channel, the `counter::Counter`
 /// and `counter::Gain` components and the `counter::label` blob.
@@ -322,7 +322,7 @@ impl HotModule for CounterModule {
         };
         host.register_system(&changes.to_json(), CHANGES_SYS)?;
         let total = Capability {
-            id: "counter.total",
+            id: "counter.total.get",
             title: "Sum counters",
             summary: "Returns the sum of all counter values.",
             description: "Every update adds a fixed step to each `counter::Counter`.",
@@ -348,7 +348,7 @@ impl HotModule for CounterModule {
         };
         host.register_capability(&spawn.to_json(), SPAWN)?;
         let events = Capability {
-            id: "counter.events",
+            id: "counter.event.read",
             title: "Counter steps",
             summary: "Lists the `counter::Stepped` events from sequence number `since` on.",
             description: "The increment system sends one event per counter it steps, in row order.",
@@ -363,7 +363,7 @@ impl HotModule for CounterModule {
         };
         host.register_capability(&events.to_json(), EVENTS)?;
         let label = Capability {
-            id: "counter.label",
+            id: "counter.label.set",
             title: "Counter label",
             summary: "Reads a counter's `counter::label` blob, or sets it when `label` is given.",
             description: "Returns the label as text, or null if the counter has none. Labels with quotes are not supported.",

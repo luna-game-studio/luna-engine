@@ -102,7 +102,7 @@ fn cursors_take_shapes_and_images_and_reject_bad_ones() {
         LUNA_OK
     );
     assert_eq!(
-        app.invoke("platform.info", json!({}))["cursor"],
+        app.invoke("platform.get", json!({}))["cursor"],
         json!({ "shape": "hsplit" })
     );
     assert_eq!(
@@ -115,7 +115,7 @@ fn cursors_take_shapes_and_images_and_reject_bad_ones() {
         LUNA_OK
     );
     assert_eq!(
-        app.invoke("platform.info", json!({}))["cursor"]["image"]["width"],
+        app.invoke("platform.get", json!({}))["cursor"]["image"]["width"],
         2
     );
     assert_eq!(
@@ -196,7 +196,7 @@ fn simulated_input_presses_actions_on_the_next_platform_step() {
         0,
         "the stick is still held"
     );
-    assert_eq!(app.invoke("platform.info", json!({}))["frame"], 2);
+    assert_eq!(app.invoke("platform.get", json!({}))["frame"], 2);
 
     let bad = r#"{"events":[{"type":"nope"}]}"#;
     let status = unsafe { luna_platform_input_simulate(app.0, bad.as_ptr().cast(), bad.len()) };
@@ -286,10 +286,10 @@ fn a_cursor_shape_takes_a_picture_and_null_restores_the_system_one() {
     };
     assert_eq!(set(rgba.as_ptr()), LUNA_OK);
     unsafe { luna_platform_cursor_set_shape(app.0, LUNA_CURSOR_IBEAM) };
-    let info = app.invoke("platform.info", json!({}));
+    let info = app.invoke("platform.get", json!({}));
     assert_eq!(info["shown_cursor"]["image"]["width"], 2);
     assert_eq!(set(ptr::null()), LUNA_OK);
-    let info = app.invoke("platform.info", json!({}));
+    let info = app.invoke("platform.get", json!({}));
     assert_eq!(info["shown_cursor"], json!({ "shape": "ibeam" }));
     let bad = unsafe { luna_platform_cursor_set_shape_image(app.0, 17, ptr::null(), 0, 0, 0, 0) };
     assert_eq!(bad, LUNA_ERR_INVALID);
@@ -307,7 +307,7 @@ fn open_uri_takes_uris_and_rejects_other_text() {
 fn dropped_files_are_read_back_by_name() {
     let app = App::with_platform();
     app.invoke(
-        "platform.drop_files",
+        "platform.drop.simulate",
         json!({ "files": [{ "name": "a.txt", "text": "alpha" }] }),
     );
     let read = |name: &str| {

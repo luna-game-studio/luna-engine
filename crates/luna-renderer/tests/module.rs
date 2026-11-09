@@ -45,9 +45,9 @@ fn scene() -> App {
     app
 }
 
-/// A mesh entity from `render.add_mesh_sphere` (4 subdivisions).
+/// A mesh entity from `render.mesh_sphere.create` (4 subdivisions).
 fn sphere(app: &mut App) -> luna_ecs::Entity {
-    let added = app.invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }));
+    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 4 }));
     luna_ecs::Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap()).unwrap()
 }
 
@@ -285,7 +285,7 @@ fn only_changed_instances_are_uploaded() {
 }
 
 fn live_passes(app: &mut App) -> Vec<String> {
-    let frame = app.invoke("render.describe_frame", json!({})).unwrap();
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
     frame["passes"]
         .as_array()
         .unwrap()
@@ -335,7 +335,7 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
 #[test]
 fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
     let mut app = scene();
-    app.invoke("render.set_occlusion", json!({ "enabled": false }))
+    app.invoke("render.occlusion.set", json!({ "enabled": false }))
         .unwrap();
     app.update();
     assert_eq!(
@@ -388,14 +388,14 @@ fn render_settings_are_a_component_on_the_renderer_singleton() {
 fn invalid_debug_views_and_thresholds_are_rejected() {
     let mut app = scene();
     assert!(
-        app.invoke("render.set_debug_view", json!({ "view": "wireframe" }))
+        app.invoke("render.debug_view.set", json!({ "view": "wireframe" }))
             .is_err()
     );
     assert!(
-        app.invoke("render.set_lod_threshold", json!({ "pixels": 0 }))
+        app.invoke("render.lod_threshold.set", json!({ "pixels": 0 }))
             .is_err()
     );
-    app.invoke("render.set_debug_view", json!({ "view": "lod" }))
+    app.invoke("render.debug_view.set", json!({ "view": "lod" }))
         .unwrap();
     assert_eq!(settings(&mut app).debug_view, DebugView::Lod as u32);
 }
@@ -404,7 +404,7 @@ fn invalid_debug_views_and_thresholds_are_rejected() {
 fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_world() {
     let mut app = scene();
     let entities = app.world.entity_count();
-    app.invoke("render.set_lod_threshold", json!({ "pixels": 3.0 }))
+    app.invoke("render.lod_threshold.set", json!({ "pixels": 3.0 }))
         .unwrap();
 
     app.disable_module(RENDERER).unwrap();
@@ -440,7 +440,7 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
     let mut app = scene();
     let added = app
         .invoke(
-            "render.add_checker_texture",
+            "render.checker_texture.create",
             json!({ "size": 32, "cells": 4, "colors": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]] }),
         )
         .unwrap();
@@ -448,13 +448,13 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
     // Without `material` a material is spawned; with one it is changed.
     let set = app
         .invoke(
-            "render.set_material",
+            "render.material.set",
             json!({ "base_color_tex": texture.to_bits(), "roughness": 0.3 }),
         )
         .unwrap();
     let material = entity(&set["material"]);
     app.invoke(
-        "render.set_material",
+        "render.material.set",
         json!({ "material": material.to_bits(), "metallic": 1.0, "emissive": [0.5, 0.5, 0.5] }),
     )
     .unwrap();
@@ -480,7 +480,7 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
         })
     );
     app.invoke(
-        "render.set_material",
+        "render.material.set",
         json!({ "material": material.to_bits(), "base_color_tex": null }),
     )
     .unwrap();
@@ -508,7 +508,7 @@ fn invalid_textures_and_materials_are_rejected() {
         json!({ "colors": [[1.0, 0.0, 0.0]] }),
         json!({ "colors": [[1.0, 0.0], [0.0, 0.0, 1.0]] }),
     ] {
-        let result = app.invoke("render.add_checker_texture", args.clone());
+        let result = app.invoke("render.checker_texture.create", args.clone());
         assert!(result.is_err(), "{args}");
     }
     let mesh = mesh_of(&mut app).to_bits();
@@ -519,7 +519,7 @@ fn invalid_textures_and_materials_are_rejected() {
         json!({ "base_color": [1.0] }),
     ] {
         assert!(
-            app.invoke("render.set_material", args.clone()).is_err(),
+            app.invoke("render.material.set", args.clone()).is_err(),
             "{args}"
         );
     }

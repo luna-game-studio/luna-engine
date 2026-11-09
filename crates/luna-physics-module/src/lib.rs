@@ -513,7 +513,7 @@ pub struct Physics {
     spare: u32,
     /// While a saved state is restored: the states of each joint's bodies when it was made.
     made_at: BTreeMap<Entity, Vec<u8>>,
-    /// The singleton holds the state `physics.save_state` wrote; the next step takes it off.
+    /// The singleton holds the state `physics.state.save` wrote; the next step takes it off.
     shown: bool,
 }
 

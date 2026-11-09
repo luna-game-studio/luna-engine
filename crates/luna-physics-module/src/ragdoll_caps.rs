@@ -43,7 +43,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  settings blob; every part is a child entity with `RagdollPart`, `Transform` \
                  (relative to the ragdoll) and `PhysicsBody`. The ragdoll entity's `Transform` \
                  follows the root part. Parts are stabilized, adjacent parts do not collide. \
-                 Pose it with physics.ragdoll.set_pose.",
+                 Pose it with physics.ragdoll_pose.set.",
                 &["ragdoll", "skeleton", "human", "character", "limp"],
             )
         },
@@ -70,7 +70,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "kinematic"}), "hold ragdoll 14 in its rest pose"),
             ],
             ..desc(
-                "physics.ragdoll.set_pose",
+                "physics.ragdoll_pose.set",
                 Effects::Mutating,
                 "Set ragdoll pose",
                 "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving.",
@@ -92,7 +92,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "wake ragdoll 14")],
             ..desc(
-                "physics.ragdoll.activate",
+                "physics.ragdoll.enable",
                 Effects::Mutating,
                 "Activate ragdoll",
                 "Wake every body of a ragdoll.",

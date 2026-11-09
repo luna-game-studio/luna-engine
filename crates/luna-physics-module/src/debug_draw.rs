@@ -350,7 +350,7 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     }
 }
 
-/// Boolean settings by their name in `physics.debug_draw`.
+/// Boolean settings by their name in `physics.debug_draw.set`.
 type Flag = (&'static str, fn(&mut PhysicsDebugSettings) -> &mut bool);
 
 const FLAGS: &[Flag] = &[
@@ -500,12 +500,12 @@ fn constraint_color_names() -> Vec<&'static str> {
 }
 
 impl PhysicsDebugSettings {
-    /// The settings as `physics.debug_draw` reports them.
+    /// The settings as `physics.debug_draw.set` reports them.
     pub fn to_json(&self) -> Value {
         settings_json(self)
     }
 
-    /// These settings with the fields of a `physics.debug_draw` argument object applied; an
+    /// These settings with the fields of a `physics.debug_draw.set` argument object applied; an
     /// unknown field or a wrong value is an error.
     pub fn with_json(&self, args: &Value) -> Result<Self, String> {
         apply_settings(self, args)
@@ -616,7 +616,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 ),
                 Example::new(json!({"enabled": false}), "turn it off"),
             ],
-            aliases: vec!["physics.debug_draw".into()],
             ..CapabilityDesc::new("physics.debug_draw.set", Effects::Mutating)
         },
         set_debug_draw,

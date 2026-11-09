@@ -1,4 +1,4 @@
-//! `ui.events`.
+//! `ui.event.read`.
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::{Entity, EventCursor};
@@ -81,7 +81,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 ),
             ],
             ..desc(
-                "ui.events",
+                "ui.event.read",
                 Effects::ReadOnly,
                 "UI event log",
                 "Reads the UI event log (pressed, toggled, resized, ...) after a cursor.",

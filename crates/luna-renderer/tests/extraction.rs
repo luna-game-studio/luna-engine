@@ -34,7 +34,7 @@ fn uploaded(app: &mut App) -> u64 {
 /// and a camera.
 fn scene(instances: u32, lights: u32) -> (App, Scene) {
     let mut app = app();
-    let added = app.invoke("render.add_mesh_sphere", json!({ "subdivisions": 2 }));
+    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 2 }));
     let mesh = Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap());
     let materials: Vec<Entity> = (0..4)
         .map(|i| {

@@ -111,7 +111,7 @@ fn create_body_spawns_a_shape_entity_that_goes_with_the_body() {
     let mut app = app();
     let out = app
         .invoke(
-            "physics.create_body",
+            "physics.body.create",
             json!({"shape": {"kind": "sphere", "radius": 0.5}}),
         )
         .unwrap();
@@ -120,7 +120,7 @@ fn create_body_spawns_a_shape_entity_that_goes_with_the_body() {
     assert_eq!(app.world.get::<RigidBody>(body).unwrap().shape, Some(shape));
     let s = shape_of(&app.world, shape).unwrap();
     assert_eq!(s.downcast_ref::<SphereShape>().unwrap().radius(), 0.5);
-    app.invoke("physics.remove_body", json!({"entity": body.to_bits()}))
+    app.invoke("physics.body.remove", json!({"entity": body.to_bits()}))
         .unwrap();
     assert!(!app.world.contains(shape));
 }

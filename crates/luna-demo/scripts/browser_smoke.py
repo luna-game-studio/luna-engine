@@ -7,7 +7,7 @@ localhost port, starts the bridge, opens the page in headless Chrome through `ag
 the WebGPU backend, drops a box with `physics.body.create` and follows it down with
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), renames the page with
-`platform.set_title`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
+`platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
 with `physics.debug_draw.set` on, then opens the
@@ -113,7 +113,7 @@ def check_text_bridge(bridge, browser):
     """Drives the hidden text field the way an IME, a paste and a key press would, and checks the
     engine sees it: focus follows `platform.ime.set`, the virtual keyboard sets `inputmode`, a
     composition shows as preedit, a paste fills the clipboard, a key on the field is held, and
-    `platform.set_cursor` sets the canvas's CSS cursor."""
+    `platform.cursor.set` sets the canvas's CSS cursor."""
 
     def js(code):
         return browser.run("eval", code).strip().strip('"')
@@ -164,11 +164,11 @@ def check_text_bridge(bridge, browser):
 
     key = "{key: 'w', code: 'KeyW', bubbles: true, cancelable: true}"
     js(f"{field}.dispatchEvent(new KeyboardEvent('keydown', {key})) || 1")
-    wait_for("W held through the text field", 5, lambda: ("KeyW" in invoke("platform.input")["keys"], None))
+    wait_for("W held through the text field", 5, lambda: ("KeyW" in invoke("platform.input.get")["keys"], None))
     js(f"{field}.dispatchEvent(new KeyboardEvent('keyup', {key})) || 1")
-    wait_for("W released", 5, lambda: ("KeyW" not in invoke("platform.input")["keys"], None))
+    wait_for("W released", 5, lambda: ("KeyW" not in invoke("platform.input.get")["keys"], None))
 
-    invoke("platform.set_cursor", {"shape": "ibeam"})
+    invoke("platform.cursor.set", {"shape": "ibeam"})
     css = wait_for(
         "the text cursor on the canvas",
         5,
@@ -185,7 +185,7 @@ def check_text_bridge(bridge, browser):
         5,
         lambda: (js("document.activeElement && document.activeElement.id") == "luna-canvas", None),
     )
-    invoke("platform.set_cursor", {"shape": "arrow"})
+    invoke("platform.cursor.set", {"shape": "arrow"})
     return report
 
 
@@ -195,7 +195,7 @@ def check_bridge_ii(bridge, browser, js, invoke, field):
     `window.open` and a shape's own picture as the canvas cursor. Expects the IME enabled."""
 
     def recent(match):
-        return [e for e in invoke("platform.input", {"recent": True})["recent"] if match(e)]
+        return [e for e in invoke("platform.input.get", {"recent": True})["recent"] if match(e)]
 
     surrounding = {"text": "I tihnk", "cursor": 7, "anchor": 7}
     invoke("platform.ime.set", {"enabled": True, "surrounding": surrounding})
@@ -274,20 +274,20 @@ def check_bridge_ii(bridge, browser, js, invoke, field):
     invoke("platform.copy_text.set", {"text": None})
 
     js("(() => { window.lunaOpened = []; window.open = (u) => { window.lunaOpened.push(u); return null; }; return 1; })()")
-    invoke("platform.open_uri", {"uri": "https://example.com/luna"})
+    invoke("platform.uri.open", {"uri": "https://example.com/luna"})
     opened = js("window.lunaOpened.join(' ')")
     if opened != "https://example.com/luna":
         raise RuntimeError(f"window.open got {opened!r}")
 
     pixel = {"width": 2, "height": 2, "rgba": [0, 0, 255, 255] * 4, "hotspot": [0, 0]}
-    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": pixel})
-    invoke("platform.set_cursor", {"shape": "ibeam"})
+    invoke("platform.cursor_image.set", {"shape": "ibeam", "image": pixel})
+    invoke("platform.cursor.set", {"shape": "ibeam"})
     shape_css = wait_for(
         "the ibeam's picture as the canvas cursor",
         5,
         lambda: (lambda c: (c.startswith("url("), c))(js(f"getComputedStyle({canvas}).cursor")),
     )
-    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": None})
+    invoke("platform.cursor_image.set", {"shape": "ibeam", "image": None})
     return {
         "autocorrection": [edit, commit],
         "zoom": round(zoom["factor"], 3),
@@ -395,11 +395,11 @@ def main():
         if err or stats.get("error") or stats.get("backend") != "WebGpu":
             raise RuntimeError(f"render.stats: {stats}")
 
-        err, body = bridge.invoke("platform.set_title", {"title": TITLE})
+        err, body = bridge.invoke("platform.title.set", {"title": TITLE})
         title = browser.run("get", "title")
         report["title"] = title
         if err or title != TITLE:
-            raise RuntimeError(f"platform.set_title: {body}; document.title is {title!r}")
+            raise RuntimeError(f"platform.title.set: {body}; document.title is {title!r}")
         report["text_bridge"] = check_text_bridge(bridge, browser)
 
         browser.run("screenshot", str(shot))

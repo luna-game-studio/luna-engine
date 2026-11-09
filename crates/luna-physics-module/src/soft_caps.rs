@@ -55,7 +55,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Create soft body",
                 "Spawn a cloth, rope, pressurized sphere, soft cube or custom triangle mesh soft body.",
                 "Soft bodies collide with rigid bodies (not with each other) and are bodies: \
-                 physics.raycast hits their faces. The entity holds `SoftBody`, which names a \
+                 physics.ray.cast hits their faces. The entity holds `SoftBody`, which names a \
                  child entity holding the settings blob; its `Transform` follows the body's \
                  center and the `vertices` blob holds the vertices relative to it.",
                 &["soft body", "cloth", "rope", "deformable", "xpbd", "balloon"],
@@ -82,7 +82,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "let one corner of cloth 28 go",
             )],
             ..desc(
-                "physics.soft.pin",
+                "physics.soft_pin.set",
                 Effects::Mutating,
                 "Pin soft body vertices",
                 "Pin vertices of a soft body in place, or unpin them so they move again.",

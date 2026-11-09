@@ -217,7 +217,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::ReadOnly,
                 "Get collision layers",
                 "The object layers (broadphase layer, static only) and the pairs of layers that collide.",
-                "Bodies name their layer in `RigidBody::layer` (physics.create_body `layer`). \
+                "Bodies name their layer in `RigidBody::layer` (physics.body.create `layer`). \
                  The same table is the `PhysicsLayerTable` component of the `luna.physics` \
                  singleton (ecs.singleton.get), which ecs.set may write.",
                 &["layer", "collision", "filter", "broadphase"],
@@ -277,7 +277,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "physics.group_filter.create",
                 Effects::Mutating,
                 "Create group filter",
-                "Register a collision group filter table and return its handle for physics.create_body `group_filter`.",
+                "Register a collision group filter table and return its handle for physics.body.create `group_filter`.",
                 "Bodies with this filter and the same `group_id` collide unless their \
                  `sub_group_id`s are a disabled pair; different group ids always collide.",
                 &["collision group", "filter", "ignore", "sub group"],

@@ -1,4 +1,4 @@
-//! The UI tree on the World's hierarchy: edits, despawns, `ui.reparent` and hot-plug.
+//! The UI tree on the World's hierarchy: edits, despawns, `ui.parent.set` and hot-plug.
 
 use luna_app::App;
 use luna_ecs::{Entity, World};
@@ -93,7 +93,7 @@ fn ui_reparent_places_the_node_before_a_sibling_and_keeps_the_others_in_order() 
     let w = &mut app.world;
     let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
     let [d, e, f] = spawn_n(w, a, 3).try_into().unwrap();
-    let reparent = |app: &mut App, args: serde_json::Value| app.invoke("ui.reparent", args);
+    let reparent = |app: &mut App, args: serde_json::Value| app.invoke("ui.parent.set", args);
     reparent(
         &mut app,
         json!({"entity": a.to_bits(), "parent": c.to_bits()}),

@@ -107,7 +107,7 @@ async fn search_by_module_name_finds_that_modules_entries() {
     )
     .await;
     let s = r.structured_content.unwrap();
-    assert_eq!(s["hits"][0]["id"], "render.set_debug_view");
+    assert_eq!(s["hits"][0]["id"], "render.debug_view.set");
     assert_eq!(s["total"], 1);
 }
 
@@ -134,7 +134,7 @@ async fn describe_of_a_former_id_returns_the_renamed_capability() {
     let (b, _engine) = bridge_with_engine().await;
     let r = call(&b, "luna_describe", json!({"id": "render.debug_view"})).await;
     assert!(!is_error(&r), "{}", text(&r));
-    assert_eq!(r.structured_content.unwrap()["id"], "render.set_debug_view");
+    assert_eq!(r.structured_content.unwrap()["id"], "render.debug_view.set");
 }
 
 #[tokio::test]

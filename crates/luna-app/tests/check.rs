@@ -1,4 +1,4 @@
-use luna_app::testing::{check_capabilities, check_module};
+use luna_app::testing::{check_capabilities, check_capability_ids, check_module};
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
@@ -126,7 +126,7 @@ fn the_module_check_reports_every_broken_rule() {
 
 #[test]
 fn the_core_capabilities_pass_the_capability_check() {
-    // `module.load_hot`'s example loads `modules/counter.wasm` relative to the working directory.
+    // `module.load`'s example loads `modules/counter.wasm` relative to the working directory.
     let built = common::install("check", common::Target::Wasm, "");
     let root = built.parent().unwrap();
     std::fs::create_dir_all(root.join("modules")).unwrap();
@@ -273,4 +273,14 @@ fn a_module_may_own_an_area_named_other_than_itself() {
         app
     };
     check_capabilities(app, "luna.renderer").unwrap();
+}
+
+#[test]
+fn ids_registered_before_the_verb_rule_get_no_exemption() {
+    let problems = check_capability_ids(
+        "luna.platform",
+        ["platform.set_title", "platform.title.set"],
+    );
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(problems[0].contains("`platform.set_title`"));
 }

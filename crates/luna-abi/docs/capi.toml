@@ -780,7 +780,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_constraint_set_motor"
 kind = "c_function"
-summary = "Sets a constraint's motor state and targets from the JSON object of `physics.constraint.set_motor` (without `entity`)."
+summary = "Sets a constraint's motor state and targets from the JSON object of `physics.constraint_motor.set` (without `entity`)."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "entity", type = "uint64_t", summary = "The entity id." },
@@ -963,7 +963,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_ragdoll_set_pose"
 kind = "c_function"
-summary = "Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll.set_pose` without `entity` (`mode` teleport, kinematic, motors or off; `turns`)."
+summary = "Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll_pose.set` without `entity` (`mode` teleport, kinematic, motors or off; `turns`)."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "entity", type = "uint64_t", summary = "The entity id." },
@@ -1049,8 +1049,8 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_hair_create"
 kind = "c_function"
-summary = "Grows hair with the settings of `physics.hair.create`, given as JSON."
-details = "Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity."
+summary = "Grows hair with the settings of `physics_hair.create`, given as JSON."
+details = "Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "settings", type = "const char*", summary = "Settings JSON, the object of the matching capability." },

@@ -108,10 +108,10 @@ fn the_core_capabilities_are_in_the_catalog() {
             "docs.search",
             "ecs.attach",
             "ecs.child.list",
-            "ecs.components",
+            "ecs.component.list",
             "ecs.despawn",
             "ecs.detach",
-            "ecs.events",
+            "ecs.event.read",
             "ecs.get",
             "ecs.query",
             "ecs.set",
@@ -123,7 +123,7 @@ fn the_core_capabilities_are_in_the_catalog() {
             "module.disable",
             "module.enable",
             "module.list",
-            "module.load_hot",
+            "module.load",
             "module.reload",
             "schedule.list"
         ]
@@ -137,7 +137,7 @@ component! {
     pub struct Frozen {}
 }
 
-/// The descriptor named `name` in an `ecs.components` result.
+/// The descriptor named `name` in an `ecs.component.list` result.
 fn component(got: &Value, name: &str) -> Value {
     let all = got["components"].as_array().unwrap();
     all.iter().find(|c| c["name"] == name).unwrap().clone()
@@ -147,7 +147,7 @@ fn component(got: &Value, name: &str) -> Value {
 fn ecs_components_lists_registered_component_descriptors() {
     let mut app = App::new();
     app.world.register::<Position>();
-    let got = app.invoke("ecs.components", json!({})).unwrap();
+    let got = app.invoke("ecs.component.list", json!({})).unwrap();
     assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
     assert_eq!(got["components"][0]["flags"], json!(["managed"]));
     assert_eq!(got["components"][1]["name"], "luna-ecs::Prefab");
@@ -288,16 +288,16 @@ fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
     let path = common::install("core_capabilities", common::Target::Wasm, "");
     let mut app = App::new();
     let loaded = app
-        .invoke("module.load_hot", json!({ "path": path.to_str().unwrap() }))
+        .invoke("module.load", json!({ "path": path.to_str().unwrap() }))
         .unwrap();
     assert_eq!(loaded, json!({ "name": "counter", "state": "enabled" }));
-    assert!(app.capabilities().get("counter.total").is_some());
+    assert!(app.capabilities().get("counter.total.get").is_some());
     let reloaded = app
         .invoke("module.reload", json!({ "name": "counter" }))
         .unwrap();
     assert_eq!(reloaded, json!({ "name": "counter", "state": "enabled" }));
     let err = app
-        .invoke("module.load_hot", json!({ "path": "no/such/module.wasm" }))
+        .invoke("module.load", json!({ "path": "no/such/module.wasm" }))
         .unwrap_err();
     assert!(err.to_string().contains("no/such/module.wasm"), "{err}");
 }
@@ -362,7 +362,7 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
     let note = |value: i32| json!({ "from": from.to_bits(), "value": value, "pad": 0 });
 
     let got = app
-        .invoke("ecs.events", json!({ "channel": "luna-app::Note" }))
+        .invoke("ecs.event.read", json!({ "channel": "luna-app::Note" }))
         .unwrap();
     assert_eq!(
         got,
@@ -372,7 +372,7 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
     );
     let got = app
         .invoke(
-            "ecs.events",
+            "ecs.event.read",
             json!({ "channel": "luna-app::Note", "since": 1, "limit": 1 }),
         )
         .unwrap();
@@ -381,7 +381,7 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
         json!({ "events": [{ "seq": 1, "step": 0, "resimulating": false, "record": note(1), "payload": [0, 255] }], "next": 2, "missed": 0 })
     );
     assert!(matches!(
-        app.invoke("ecs.events", json!({ "channel": "nope::Event" })),
+        app.invoke("ecs.event.read", json!({ "channel": "nope::Event" })),
         Err(CapError::InvalidArgs(m)) if m.contains("nope::Event")
     ));
 }
@@ -513,7 +513,7 @@ fn ecs_components_shows_defaults_and_flags() {
     let mut app = App::new();
     app.world.register::<Mass>();
     app.world.register::<Rect>();
-    let got = app.invoke("ecs.components", json!({})).unwrap();
+    let got = app.invoke("ecs.component.list", json!({})).unwrap();
     assert_eq!(
         component(&got, "luna-app::Mass")["default"],
         json!({ "kg": 1.0, "fixed": true })

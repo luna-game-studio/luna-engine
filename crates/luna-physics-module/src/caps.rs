@@ -139,7 +139,7 @@ pub(crate) fn entity_arg(args: &Value) -> Result<Entity, CapError> {
     args.get("entity")
         .and_then(Value::as_u64)
         .and_then(Entity::from_bits)
-        .ok_or_else(|| invalid("`entity` must be an entity id (from physics.create_body)"))
+        .ok_or_else(|| invalid("`entity` must be an entity id (from physics.body.create)"))
 }
 
 /// `args.shape` as a shape entity id or a primitive description.
@@ -421,7 +421,7 @@ fn set_velocity(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(velocity_json(&new))
 }
 
-/// The settings `physics.set_settings` reads and writes, as JSON.
+/// The settings `physics.settings.set` reads and writes, as JSON.
 fn settings_json(p: &Physics, ft: &FixedTime) -> Value {
     let s = p.world.settings();
     json!({
@@ -457,7 +457,7 @@ fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
         .find(|k| *k == "gravity" || known.get(k.as_str()).is_none())
     {
         return Err(invalid(format!(
-            "unknown setting `{k}` (gravity is set with physics.set_gravity)"
+            "unknown setting `{k}` (gravity is set with physics.gravity.set)"
         )));
     }
     let int = |key: &str, now: u32, range: std::ops::RangeInclusive<u64>| match args.get(key) {
@@ -594,7 +594,7 @@ fn desc(
 }
 
 pub(crate) fn entity_schema() -> Value {
-    json!({"type": "integer", "description": "Entity id from physics.create_body or ecs.query."})
+    json!({"type": "integer", "description": "Entity id from physics.body.create or ecs.query."})
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -653,7 +653,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"shape": {"kind": "sphere", "radius": 0.3}, "position": [0.0, 1.0, 8.0], "linear_velocity": [0.0, 2.0, -15.0], "motion_quality": "linear_cast"}), "throw a fast ball"),
                 Example::new(json!({"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}), "a static floor"),
             ],
-            aliases: vec!["physics.create_body".into()],
             ..desc(
                 "physics.body.create",
                 Effects::Mutating,
@@ -684,7 +683,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             output_schema: Some(json!({"type": "object", "properties": {"hit": {"type": "boolean"}, "entity": {"type": "integer"}, "distance": {"type": "number"}, "point": {"type": "array"}, "normal": {"type": "array"}}})),
             idempotent: true,
             examples: vec![Example::new(json!({"origin": [0.0, 10.0, 0.0], "direction": [0.0, -1.0, 0.0]}), "what is below this point")],
-            aliases: vec!["physics.raycast".into()],
             ..desc(
                 "physics.ray.cast",
                 Effects::ReadOnly,
@@ -717,7 +715,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 json!({"shape": {"kind": "sphere", "radius": 0.25}, "position": [0.0, 10.0, 0.0], "direction": [0.0, -20.0, 0.0]}),
                 "sweep a ball shape down and see what it lands on",
             )],
-            aliases: vec!["physics.shape_cast".into()],
             ..desc(
                 "physics.shape.cast",
                 Effects::ReadOnly,
@@ -751,7 +748,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "bounds_min": {"type": "array"}, "bounds_max": {"type": "array"}}})),
             idempotent: true,
             examples: vec![Example::new(json!({"entity": 4294967297u64}), "inspect the body of entity 1 (generation 1)")],
-            aliases: vec!["physics.get_body".into()],
             ..desc(
                 "physics.body.get",
                 Effects::ReadOnly,
@@ -782,7 +778,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"point": [0.0, 0.5, 0.0]}), "what is at this point"),
                 Example::new(json!({"shape": {"kind": "sphere", "radius": 2.0}, "position": [0.0, 1.0, 0.0]}), "everything within 2 m"),
             ],
-            aliases: vec!["physics.overlap".into()],
             ..desc(
                 "physics.overlap.query",
                 Effects::ReadOnly,
@@ -799,7 +794,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": entity_schema()}}),
             examples: vec![Example::new(json!({"entity": 4294967297u64}), "remove entity 1 (generation 1) and its body")],
-            aliases: vec!["physics.remove_body".into()],
             ..desc(
                 "physics.body.remove",
                 Effects::Destructive,
@@ -818,7 +812,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"gravity": [0.0, -1.62, 0.0]}), "moon gravity"),
                 Example::new(json!({"gravity": [0.0, 0.0, 0.0]}), "zero g"),
             ],
-            aliases: vec!["physics.set_gravity".into()],
             ..desc(
                 "physics.gravity.set",
                 Effects::Mutating,
@@ -855,7 +848,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({}), "read the current settings"),
                 Example::new(json!({"num_velocity_steps": 20, "collision_steps": 2}), "a stiffer, more accurate solver"),
             ],
-            aliases: vec!["physics.set_settings".into()],
             ..desc(
                 "physics.settings.set",
                 Effects::Mutating,
@@ -880,7 +872,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             }),
             examples: vec![Example::new(json!({"entity": 4294967297u64, "impulse": [0.0, 500.0, 0.0]}), "kick entity 1 (generation 1) up")],
-            aliases: vec!["physics.apply_impulse".into()],
             ..desc(
                 "physics.impulse.apply",
                 Effects::Mutating,
@@ -907,7 +898,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 json!({"entity": 4294967297u64, "linear": [0.0, 5.0, 0.0]}),
                 "launch entity 1 (generation 1) upwards",
             )],
-            aliases: vec!["physics.set_velocity".into()],
             ..desc(
                 "physics.velocity.set",
                 Effects::Mutating,
@@ -948,7 +938,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Step physics",
                 "Run whole fixed steps now, paused or not, and write the results to the entities.",
                 "Runs the `fixed` stage `steps` times, so every module's fixed systems run with \
-                 physics. Each step is `fixed_dt` (see physics.set_settings). Use with \
+                 physics. Each step is `fixed_dt` (see physics.settings.set). Use with \
                  physics.pause to inspect a scene step by step.",
             )
         },
@@ -960,12 +950,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default", "description": "Slot to save into; an existing slot is replaced."}}}),
             output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}, "steps": {"type": "integer"}, "saved": {"type": "array", "items": {"type": "string"}}}})),
             examples: vec![Example::new(json!({"name": "before_throw"}), "checkpoint the simulation")],
-            aliases: vec!["physics.save_state".into()],
             ..desc(
                 "physics.state.save",
                 Effects::Mutating,
                 "Save physics state",
-                "Save the simulation state under a name, for physics.restore_state.",
+                "Save the simulation state under a name, for physics.state.restore.",
                 "Saves every body's pose, velocity and sleep state, the contact cache (so warm \
                  starting resumes exactly), constraints, characters and the gravity, but not the \
                  set of bodies. Each slot is a child entity of the `luna.physics` singleton with \
@@ -982,12 +971,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default"}}}),
             output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}}})),
             examples: vec![Example::new(json!({"name": "before_throw"}), "roll back to the checkpoint")],
-            aliases: vec!["physics.restore_state".into()],
             ..desc(
                 "physics.state.restore",
                 Effects::Mutating,
                 "Restore physics state",
-                "Roll the simulation back to a state saved by physics.save_state.",
+                "Roll the simulation back to a state saved by physics.state.save.",
                 "Bodies get their saved pose, velocity and sleep state, and the entities' \
                  `Transform` and `Velocity` follow; stepping again from there repeats the \
                  simulation bit for bit. Fails for an unknown name, or when a saved body was \

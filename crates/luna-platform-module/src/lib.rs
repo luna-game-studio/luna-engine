@@ -581,7 +581,7 @@ impl Module for PlatformModule {
                 input_schema: no_args(),
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "read frame timing")],
-                ..CapabilityDesc::new("platform.info", Effects::ReadOnly)
+                ..CapabilityDesc::new("platform.get", Effects::ReadOnly)
             },
             info,
         )?;
@@ -613,7 +613,7 @@ impl Module for PlatformModule {
                     Example::new(json!({}), "see what the player is pressing"),
                     Example::new(json!({ "recent": true }), "check simulated events arrived"),
                 ],
-                ..CapabilityDesc::new("platform.input", Effects::ReadOnly)
+                ..CapabilityDesc::new("platform.input.get", Effects::ReadOnly)
             },
             {
                 let cache = cache.clone();
@@ -801,7 +801,7 @@ impl Module for PlatformModule {
                         "a one-pixel red cursor",
                     ),
                 ],
-                ..CapabilityDesc::new("platform.set_cursor", Effects::Mutating)
+                ..CapabilityDesc::new("platform.cursor.set", Effects::Mutating)
             },
             set_cursor,
         )?;
@@ -892,7 +892,7 @@ impl Module for PlatformModule {
                 summary: "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
                     .into(),
                 description: "`image` is {width, height, rgba: [bytes], hotspot: [x, y]} or null \
-                    to restore the system cursor of `shape`. `platform.info` lists the shapes \
+                    to restore the system cursor of `shape`. `platform.get` lists the shapes \
                     with pictures and the cursor shown."
                     .into(),
                 keywords: vec!["custom cursor".into(), "mouse cursor".into(), "theme".into()],
@@ -909,7 +909,7 @@ impl Module for PlatformModule {
                     json!({ "shape": "arrow", "image": { "width": 1, "height": 1, "rgba": [255, 255, 255, 255], "hotspot": [0, 0] } }),
                     "a one-pixel white arrow",
                 )],
-                ..CapabilityDesc::new("platform.set_cursor_image", Effects::Mutating)
+                ..CapabilityDesc::new("platform.cursor_image.set", Effects::Mutating)
             },
             set_cursor_image,
         )?;
@@ -957,7 +957,7 @@ impl Module for PlatformModule {
                     json!({ "uri": "https://godotengine.org" }),
                     "open a web page",
                 )],
-                ..CapabilityDesc::new("platform.open_uri", Effects::Mutating)
+                ..CapabilityDesc::new("platform.uri.open", Effects::Mutating)
             },
             open_uri,
         )?;
@@ -981,7 +981,7 @@ impl Module for PlatformModule {
                     json!({ "files": [{ "name": "level.json", "text": "{}" }] }),
                     "drop a level file",
                 )],
-                ..CapabilityDesc::new("platform.drop_files", Effects::Mutating)
+                ..CapabilityDesc::new("platform.drop.simulate", Effects::Mutating)
             },
             drop_files,
         )?;
@@ -1000,7 +1000,7 @@ impl Module for PlatformModule {
                     json!({ "title": "luna demo" }),
                     "show the scene name in the title bar",
                 )],
-                ..CapabilityDesc::new("platform.set_title", Effects::Mutating)
+                ..CapabilityDesc::new("platform.title.set", Effects::Mutating)
             },
             set_title,
         )?;

@@ -214,7 +214,7 @@ fn docs_are_read_from_the_docs_root_when_one_is_set() {
 fn the_tokenizer_splits_identifiers_and_makes_cjk_bigrams() {
     use luna_app::tokenize;
     assert_eq!(
-        tokenize("render.set_debug_view"),
+        tokenize("render.debug_view.set"),
         ["render", "set", "debug", "view"]
     );
     assert_eq!(
