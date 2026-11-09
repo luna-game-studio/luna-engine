@@ -123,8 +123,10 @@ fn vorbis_decodes_to_the_reference_pcm() {
     );
     let bytes = include_bytes!("data/a420.pcm");
     let want: Vec<i16> = bytes
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b))
         .collect();
     let mut cursor = AudioCursor::new(audio);
     let mut got = Vec::new();
@@ -163,5 +165,41 @@ fn audio_read_after_a_seek_matches_the_straight_decode() {
             all[from as usize..to_clamped as usize],
             "{from}..{to}"
         );
+    }
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn damaged_files_fail_or_decode_without_panicking() {
+    let file = data("a420").0;
+    let play = |bytes: &[u8]| {
+        let Ok(media) = Media::parse(bytes) else {
+            return;
+        };
+        if let Some(video) = media.video {
+            let n = video.frames();
+            let mut cursor = VideoCursor::new(video).unwrap();
+            for f in 0..n {
+                let _ = cursor.seek(f).map(|d| d.rgba());
+            }
+        }
+        if let Some(audio) = media.audio {
+            AudioCursor::new(audio.clone()).read(0, audio.length);
+        }
+    };
+    for cut in (0..file.len()).step_by(997) {
+        play(&file[..cut]);
+    }
+    // Bytes flipped across the file, a different set each round.
+    let mut seed = 0x2545_f491_u32;
+    for _ in 0..40 {
+        let mut bytes = file.to_vec();
+        for _ in 0..20 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let at = seed as usize % bytes.len();
+            bytes[at] ^= (seed >> 24) as u8 | 1;
+        }
+        play(&bytes);
     }
 }

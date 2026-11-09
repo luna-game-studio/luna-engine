@@ -119,8 +119,10 @@ fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
         let bytes = ui.world().blob(p, pcm).unwrap();
         heard.extend(
             bytes
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]])),
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| i16::from_le_bytes(b)),
         );
     }
     let to = (ui.get::<UiVideo>(p).position * 11025.0).floor() as u64;

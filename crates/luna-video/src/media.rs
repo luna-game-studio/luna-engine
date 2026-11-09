@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lewton::audio::{PreviousWindowRight, get_decoded_sample_count, read_audio_packet_generic};
+use lewton::audio::{PreviousWindowRight, read_audio_packet_generic};
 use lewton::header::{IdentHeader, SetupHeader, read_header_ident, read_header_setup};
 use lewton::samples::InterleavedSamples;
 
@@ -22,7 +22,8 @@ pub struct VideoTrack {
     pub packets: Vec<Vec<u8>>,
 }
 
-/// A Vorbis stream: its headers, packets and the sample each packet's output ends at.
+/// A Vorbis stream: its headers, packets, and the packets that end a page with the sample their
+/// output ends at (the page's granule position).
 pub struct AudioTrack {
     pub rate: u32,
     pub channels: u32,
@@ -31,7 +32,7 @@ pub struct AudioTrack {
     ident: IdentHeader,
     setup: SetupHeader,
     packets: Vec<Vec<u8>>,
-    ends: Vec<u64>,
+    anchors: Vec<(usize, u64)>,
 }
 
 impl Media {
@@ -86,6 +87,9 @@ impl AudioTrack {
     fn new(s: ogg::Stream) -> Result<AudioTrack, Error> {
         let bad = |_| Error("bad Vorbis headers");
         let ident = read_header_ident(&s.packets[0]).map_err(bad)?;
+        if ident.audio_channels == 0 || ident.audio_sample_rate == 0 {
+            return Err(Error("bad Vorbis headers"));
+        }
         let setup = read_header_setup(
             &s.packets[2],
             ident.audio_channels,
@@ -93,18 +97,12 @@ impl AudioTrack {
         )
         .map_err(bad)?;
         let packets = s.packets[3..].to_vec();
-        // The first packet only primes the decoder; each later one ends its predecessor's window.
-        let mut ends = Vec::with_capacity(packets.len());
-        let mut end = 0u64;
-        for (i, p) in packets.iter().enumerate() {
-            if i > 0 {
-                end += get_decoded_sample_count(&ident, &setup, p).unwrap_or(0) as u64;
-            }
-            ends.push(end);
-        }
-        // The last page's granule position trims the final packet.
-        let last = s.granules.iter().rev().find(|&&g| g >= 0).copied();
-        let length = last.map_or(end, |g| end.min(g as u64));
+        let anchors: Vec<(usize, u64)> = (s.granules[3..].iter().enumerate())
+            .filter(|&(_, &g)| g >= 0)
+            .map(|(i, &g)| (i, g as u64))
+            .collect();
+        // The last page's granule position is the length; it trims the final packet.
+        let length = anchors.last().map_or(0, |a| a.1);
         Ok(AudioTrack {
             rate: ident.audio_sample_rate,
             channels: ident.audio_channels as u32,
@@ -112,7 +110,7 @@ impl AudioTrack {
             ident,
             setup,
             packets,
-            ends,
+            anchors,
         })
     }
 }
@@ -162,8 +160,8 @@ impl VideoCursor {
     }
 }
 
-/// Decodes an audio track at any sample: forward from where it is, or from the packet holding
-/// the target.
+/// Decodes an audio track at any sample: forward from where it is, or from the last page boundary
+/// before the target.
 pub struct AudioCursor {
     track: Arc<AudioTrack>,
     pwr: PreviousWindowRight,
@@ -194,13 +192,14 @@ impl AudioCursor {
         }
         let have = self.buf.len() as u64 / ch;
         if !(self.start <= from && from <= self.start + have) {
-            // The first packet ending after `from`, primed by the one before it.
-            let k = t.ends.partition_point(|&e| e <= from).max(1);
+            // From the last page boundary at or before `from`, primed by the packet ending there.
+            let a = t.anchors.partition_point(|&(_, end)| end <= from);
+            let (prime, start) = a.checked_sub(1).map_or((0, 0), |a| t.anchors[a]);
             self.pwr = PreviousWindowRight::new();
-            self.decode(k - 1);
-            self.next = k;
+            self.decode(prime);
+            self.next = prime + 1;
             self.buf.clear();
-            self.start = t.ends[k - 1];
+            self.start = start;
         }
         while self.start + self.buf.len() as u64 / ch < to && self.next < t.packets.len() {
             let samples = self.decode(self.next);
