@@ -80,6 +80,10 @@ pub use widgets::joystick::{
     JOYSTICK_DYNAMIC, JOYSTICK_FIXED, JOYSTICK_FOLLOWING, UiJoystick, UiJoystickState,
     VISIBILITY_ALWAYS, VISIBILITY_WHEN_TOUCHED,
 };
+pub use widgets::line_edit::{
+    LineEditDone, LineEditEdit, LineEditMenu, LineEditSelect, SpinBoxApply, UiLineEdit, UiTextEdit,
+    UiTextFields, line_edit_api,
+};
 pub use widgets::panner::{
     PAN_AXIS_BOTH, PAN_AXIS_HORIZONTAL, PAN_AXIS_VERTICAL, PAN_DRAG_NONE, PAN_DRAG_PAN,
     PAN_DRAG_ZOOM, PanContext, PanInput, PanOut, SCROLL_PANS, SCROLL_ZOOMS, UiViewPanner,
@@ -92,6 +96,7 @@ pub use widgets::scroll::{
     SCROLL_MODE_SHOW_ALWAYS, SCROLL_MODE_SHOW_NEVER, Scroll, UiScroll, V_SCROLL_PART,
     ensure_control_visible, scroll_api, scroll_bars, scroll_offset, set_scroll,
 };
+pub use widgets::spin_box::{UiSpinBox, spin_box_line_edit};
 pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
@@ -152,6 +157,8 @@ pub fn init(world: &mut World) {
     widgets::button::register(world);
     widgets::foldable::register(world);
     widgets::dialog::register(world);
+    widgets::line_edit::register(world);
+    widgets::spin_box::register(world);
     widgets::menu::register(world);
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
@@ -189,6 +196,7 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(widgets::dialog::dialog_api::NAME, 0)
+            .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
@@ -236,6 +244,7 @@ impl Module for UiModule {
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
         widgets::dialog::provide(ctx)?;
+        widgets::line_edit::provide(ctx)?;
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         overlay::provide(ctx)?;

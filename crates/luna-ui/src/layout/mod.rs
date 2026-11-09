@@ -153,6 +153,8 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         })
         .or_else(|| widgets::visuals::measure_fn(world, e))
         .or_else(|| widgets::range::measure_fn(world, e))
+        .or_else(|| widgets::line_edit::measure_fn(world, e))
+        .or_else(|| widgets::spin_box::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -312,6 +314,9 @@ impl Cache {
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
             track::<widgets::dialog::UiDialog>(world, Source::Arranger),
+            track::<widgets::line_edit::UiLineEdit>(world, Source::Kind),
+            track::<widgets::line_edit::UiTextEdit>(world, Source::Kind),
+            track::<widgets::spin_box::UiSpinBox>(world, Source::Kind),
             track::<widgets::menu::UiMenu>(world, Source::Arranger),
             track::<widgets::menu::UiMenuItem>(world, Source::Kind),
             track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
@@ -379,6 +384,8 @@ impl Cache {
         widgets::range::sync(world);
         widgets::foldable::sync(world);
         widgets::dialog::sync(world);
+        widgets::spin_box::sync(world);
+        widgets::line_edit::sync(world);
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);

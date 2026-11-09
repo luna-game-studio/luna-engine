@@ -184,7 +184,7 @@
 - [x] U18 后续：`UiMouse.force_pass_scroll` 默认开启，平移与缩放手势穿过 STOP 节点（同 Godot） — #171
 - [x] U19 SplitContainer — #88
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
-- [ ] U21 LineEdit 与 SpinBox — #90
+- [x] U21 LineEdit 与 SpinBox — #90
 - [ ] U25 ItemList — #94
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101

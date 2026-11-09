@@ -882,6 +882,7 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     }
 
     // SpinBox
+    b.variation("SpinBoxInnerLineEdit", "LineEdit");
     b.texture("updown", "SpinBox", empty_icon);
     for (dir, icon) in [("up", "value_up"), ("down", "value_down")] {
         for state in ["", "_hover", "_pressed", "_disabled"] {

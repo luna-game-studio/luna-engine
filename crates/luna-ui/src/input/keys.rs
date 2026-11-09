@@ -152,12 +152,16 @@ fn deliver(
     owner: Entity,
     seq: u64,
     r: &InputEvent,
+    payload: &[u8],
     ev: Option<&Device>,
 ) -> bool {
     if world.get::<UiInputLog>(owner).is_some() {
         let mut log = event(world, "input", key_cause(r), owner);
         log.i = [r.kind as i64, seq as i64];
         emit(world, log, record_bytes(r));
+    }
+    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple) {
+        return true;
     }
     let Some(ev) = ev else {
         return false;
@@ -194,11 +198,12 @@ impl Keys {
         root: Entity,
         seq: u64,
         r: &InputEvent,
+        payload: &[u8],
     ) -> bool {
         let owner = key_owner(world);
         let ev = device_event(world, r);
         if let Some((_, o)) = owner
-            && deliver(world, self, o, seq, r, ev.as_ref())
+            && deliver(world, self, o, seq, r, payload, ev.as_ref())
         {
             return true;
         }

@@ -1,7 +1,8 @@
-//! Fonts, shaping, segmentation, line layout and carets on luna's glyph model.
+//! Fonts, shaping, segmentation, line layout, carets and text editing on luna's glyph model.
 
 mod atlas;
 mod bmfont;
+mod buffer;
 mod caret;
 mod dictionary;
 mod fonts;
@@ -17,6 +18,7 @@ mod web;
 
 pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
+pub use buffer::TextBuffer;
 pub use caret::{CaretRect, Carets};
 pub use dictionary::{DictionaryPackError, load_dictionary_pack};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
