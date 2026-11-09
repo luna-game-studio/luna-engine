@@ -816,6 +816,23 @@ Queries over UI components (by name through reflection), tree edits (the core `a
 | pointer motion across buttons | ≤ 0.1 ms per event |
 | batches for the scene | ≤ 3 bindless, ≤ 8 portable; commands independent of widget count |
 
+**As built (U41).** The **bench** is `crates/luna-ui/benches/ui_bench.rs` (a `[[test]]` of luna-ui, `#[ignore]`; run `taskset -c 0-11 cargo test --release -p luna-ui --test ui_bench -- --ignored --nocapture`). Its scene is built in code, not a demo scene file: a 25-column grid of 1 000 expanding vboxes, each with 4 labels, 3 buttons, a line edit and an hslider (12 002 nodes with the line edits' parts), on the null renderer at 1920 × 1080, measured with bindless on and off. Measured in release on the build machine (12 threads):
+
+| Measure | Budget | Measured |
+|---|---|---|
+| cold build | ≤ 50 ms | ~275 ms (not met) |
+| steady frame | ≤ 0.2 ms, 0 bytes | 0.047 ms, 0 bytes, 0 nodes painted |
+| one label's text | ≤ 0.3 ms | 0.12 ms |
+| resize (pool / one thread) | ≤ 6 / 10 ms | ~110 / ~136 ms (not met) |
+| pointer motion | ≤ 0.1 ms | 0.05 ms |
+| batches, draws | ≤ 3 / ≤ 8 | 1 batch, 1 draw on both paths |
+
+The test asserts the met budgets at their values and the cold build and resize at regression bounds (400 ms; 160 ms, 200 ms on one thread). Where they go: cold is style resolution (~70 ms), layout (~43 ms), line edit sync (~22 ms) and the first paint (~100 ms); resize is the full repaint (~85 ms: glyph runs ~46 ms, widget drawings ~32 ms) and layout (~11 ms). Meeting them needs incremental style and layout and a repaint that moves unchanged drawings instead of rebuilding them. Changes made to reach the met budgets: line edits and ranges sync only fields whose components or blobs changed (change cursors per kind; an edited or dragged field is visited every frame); hit testing caches subtree bounds and per-root order until a rect, transform, canvas, node or hierarchy changes; a frame whose painted nodes are at most 16 and keep their primitive counts splices the new primitives into the published pools (`draw/patch.rs`) instead of walking the tree; a published pool of the same length is written by range (`World::write_blob_at`) so the renderer uploads only the changed range; event flushing caches sibling positions per parent (it was quadratic).
+
+The **demo panel** is the `demo.ui` module of luna-demo (`crates/luna-demo/src/ui.rs`): a panel container along the right edge with tabs (Controls, Lists, Text, Graph) built once on load, its widgets named by the `DemoUi` component of the `demo.ui` singleton so agents find them with `ecs.singleton.get`. The Text tab shows rich text with `[img]checker.png[/img]` and `[font=fonts/Inter_Regular.woff2]` from the demo's imported assets and a slot for the code editor. It is built by the module, not from a scene file, because scene JSON names no widget kinds. Native and web load it the same way; `tests/ui_panel.rs` drives it over MCP on the null backend.
+
+The **browser smoke** opens Chrome headed when the machine has a display (headless Chrome gets no hardware adapter there, only SwiftShader or none; `--headless` forces it) with `VulkanFromANGLE` (without it the WebGPU canvas composites black), reports the page's adapter (`webgpu_adapter`, e.g. "nvidia blackwell"), keeps one CDP connection with focus emulation open (a CDP screenshot otherwise leaves the headed page hidden, which stops its frames) and adds the UI checks above: the button's pixels differ with the panel shown and hidden, `ui.input.click` gives `pressed` with cause `agent`, CDP keys type into the line edit, `Input.imeSetComposition` shows as preedit and `Input.insertText` commits it, and a real Ctrl+V (CDP key events with the paste command, the system clipboard written first) pastes. A Null backend fails the smoke. The real Ctrl+V found that browsers report the letter as key text with Ctrl held; `luna-platform` no longer derives typed text from keys with Ctrl (without Alt, which is AltGr) or Meta.
+
 ## 13. Implementation tickets
 
 Slice ids follow INV §16, re-cut for luna: U2a, U3a, U3b, U3c, U8a, U8b and U41 are new; U8 is split into U8a / U8b; U40 moves forward as a foundation; each widget ticket delivers its own capabilities, C functions, accessibility rows and event-order tests (R6.4). Every ticket: TDD, its Godot tests ported, `cargo test --workspace`, clippy and fmt clean, wasm32 builds of the crates it touches, this document updated where it differs. U0 (platform services, #62) is in progress separately.
