@@ -94,6 +94,9 @@ fn builtin(world: &mut World) {
     widgets::range::define_kinds(world);
     widgets::button::define_kinds(world);
     widgets::foldable::define_kinds(world);
+    widgets::menu::define_kinds(world);
+    widgets::menu_button::define_kinds(world);
+    widgets::scroll::define_kinds(world);
     overlay::define_kinds(world);
 }
 
@@ -137,7 +140,9 @@ pub fn names(world: &mut World) -> Vec<String> {
 /// (data type, item name).
 pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static str)] {
     use crate::style::*;
-    if let Some(items) = widgets::button::theme_items(world, e) {
+    if let Some(items) = widgets::menu::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::button::theme_items(world, e) {
         items
     } else if world.get::<UiBox>(e).is_some() {
         &[(DATA_CONSTANT, "separation")]
@@ -167,6 +172,8 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
     } else if let Some(items) = widgets::range::theme_items(world, e) {
         items
     } else if let Some(items) = widgets::foldable::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::scroll::theme_items(world, e) {
         items
     } else if world.get::<UiMargin>(e).is_some() {
         &[

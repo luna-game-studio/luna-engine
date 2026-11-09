@@ -34,6 +34,10 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Foldable(f) => {
             json!({"foldable": {"folded": f.folded, "title": f.title, "panel": f.panel}})
         }
+        Arranger::Menu(m) => json!({"menu": {"panel": m.panel, "min": m.min}}),
+        Arranger::Scroll(s) => {
+            json!({"scroll": {"modes": s.modes, "margins": s.margins, "scroll": s.scroll}})
+        }
     }
 }
 

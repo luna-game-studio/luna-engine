@@ -7,17 +7,17 @@ summary = "Drop a rigid body into the scene, step the simulation and read where 
 keywords = ["rigid body", "drop", "fall", "gravity", "simulate", "刚体", "物理"]
 goal = "A dynamic body falls under gravity and its pose can be read back."
 steps = [
-  "Create a static ground with `physics.create_body` (`motion_type: \"static\"`, a box shape).",
-  "Create a dynamic body above it with `physics.create_body`; the result is its entity.",
-  "Advance the fixed step with `physics.step` (or let frames run), then read the pose and velocity with `physics.get_body`.",
+  "Create a static ground with `physics.body.create` (`motion_type: \"static\"`, a box shape).",
+  "Create a dynamic body above it with `physics.body.create`; the result is its entity.",
+  "Advance the fixed step with `physics.step` (or let frames run), then read the pose and velocity with `physics.body.get`.",
   "Check the world's counters with `physics.stats`.",
 ]
-refs = ["physics.create_body", "physics.step", "physics.get_body", "physics.stats"]
+refs = ["physics.body.create", "physics.step", "physics.body.get", "physics.stats"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '''[{"id": "physics.create_body", "args": {"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}},
- {"id": "physics.create_body", "args": {"shape": {"kind": "sphere", "radius": 0.5}, "position": [0.0, 4.0, 0.0]}},
+code = '''[{"id": "physics.body.create", "args": {"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}},
+ {"id": "physics.body.create", "args": {"shape": {"kind": "sphere", "radius": 0.5}, "position": [0.0, 4.0, 0.0]}},
  {"id": "physics.step", "args": {"steps": 30}},
  {"id": "physics.stats", "args": {}}]'''
 
@@ -28,12 +28,13 @@ summary = "Ask the physics world what is where: ray casts, shape casts and overl
 keywords = ["raycast", "line of sight", "hit test", "overlap", "sweep", "射线"]
 goal = "Find the bodies a ray, a moving shape or a volume touches."
 steps = [
-  "Cast a ray with `physics.raycast` (origin, direction, max distance); the hit names the body and the point.",
-  "Sweep a shape with `physics.shape_cast` to find the first body it would touch.",
-  "List the bodies inside a volume with `physics.overlap`.",
-  "Restrict queries with collision layers (`physics.layer.set`).",
+  "Cast a ray with `physics.ray.cast` (origin, direction, max distance); the hit names the body and the point.",
+  "Sweep a shape with `physics.shape.cast` to find the first body it would touch.",
+  "List the bodies inside a volume with `physics.overlap.query`.",
+  "Restrict queries to object layers with `layers` and leave sensors out with `ignore_sensors`; the layers themselves are set with `physics.layer.set`.",
+  "From a module's systems, even inside parallel chunks, call the same queries through the API table `luna.physics.query.v1` (`raycast`, `shape_cast`, `overlap_point`, `overlap_shape`, `contacts_of`, `get_body`); push bodies from exclusive code with `add_force`, `add_torque` and `apply_impulse`.",
 ]
-refs = ["physics.raycast", "physics.shape_cast", "physics.overlap", "physics.layer.set"]
+refs = ["physics.ray.cast", "physics.shape.cast", "physics.overlap.query", "physics.layer.set", "luna.physics.query.v1.raycast", "luna.physics.query.v1.contacts_of"]
 
 [[entry]]
 id = "op.physics.save_restore"
@@ -42,11 +43,11 @@ summary = "Save the physics state and restore it later to replay the same simula
 keywords = ["save", "restore", "rollback", "replay", "determinism"]
 goal = "The simulation continues exactly from a saved state."
 steps = [
-  "Call `physics.save_state` with a name to keep the current state.",
-  "Run the simulation, then call `physics.restore_state` with the same name to go back.",
+  "Call `physics.state.save` with a name to keep the current state.",
+  "Run the simulation, then call `physics.state.restore` with the same name to go back.",
   "Pause and step precisely with `physics.pause` and `physics.step`.",
 ]
-refs = ["physics.save_state", "physics.restore_state", "physics.pause", "physics.step"]
+refs = ["physics.state.save", "physics.state.restore", "physics.pause", "physics.step"]
 
 [[entry]]
 id = "op.physics.objects"
@@ -64,7 +65,7 @@ steps = [
 refs = ["physics.constraint.create", "physics.character.create", "physics.vehicle.create", "physics.soft.create", "physics.ragdoll.create"]
 
 [[entry]]
-id = "physics.apply_impulse"
+id = "physics.impulse.apply"
 kind = "capability"
 summary = "Push a dynamic body with an impulse, waking it; returns its new velocity."
 
@@ -119,24 +120,24 @@ kind = "capability"
 summary = "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint."
 
 [[entry]]
-id = "physics.create_body"
+id = "physics.body.create"
 kind = "capability"
 summary = "Spawn an entity with a rigid body (box, sphere, capsule, cylinder) and return its id."
 
 [[entry]]
-id = "physics.debug_draw"
+id = "physics.debug_draw.set"
 kind = "capability"
 summary = "Draw bodies, constraints, contacts and the broadphase over the scene."
 
 [[entry]]
-id = "physics.get_body"
+id = "physics.body.get"
 kind = "capability"
 summary = "The live state of an entity's body: pose, velocities, mass, material, layer, sleep state."
 
 [[entry]]
 id = "physics.group_filter.create"
 kind = "capability"
-summary = "Register a collision group filter table and return its handle for physics.create_body `group_filter`."
+summary = "Register a collision group filter table and return its handle for physics.body.create `group_filter`."
 
 [[entry]]
 id = "physics.layer.get"
@@ -149,7 +150,7 @@ kind = "capability"
 summary = "Change the object layers and which layer pairs collide; the world is rebuilt with every body kept."
 
 [[entry]]
-id = "physics.overlap"
+id = "physics.overlap.query"
 kind = "capability"
 summary = "Entities whose bodies contain a point or touch a shape placed in the world."
 
@@ -184,42 +185,42 @@ kind = "capability"
 summary = "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving."
 
 [[entry]]
-id = "physics.raycast"
+id = "physics.ray.cast"
 kind = "capability"
 summary = "First body hit by a ray: entity, distance, hit point and surface normal."
 
 [[entry]]
-id = "physics.remove_body"
+id = "physics.body.remove"
 kind = "capability"
 summary = "Remove an entity's rigid body and despawn the entity."
 
 [[entry]]
-id = "physics.restore_state"
+id = "physics.state.restore"
 kind = "capability"
 summary = "Roll the simulation back to a state saved by physics.save_state."
 
 [[entry]]
-id = "physics.save_state"
+id = "physics.state.save"
 kind = "capability"
 summary = "Save the simulation state under a name, for physics.restore_state."
 
 [[entry]]
-id = "physics.set_gravity"
+id = "physics.gravity.set"
 kind = "capability"
 summary = "Set the world's gravity vector."
 
 [[entry]]
-id = "physics.set_settings"
+id = "physics.settings.set"
 kind = "capability"
 summary = "Read or change the fixed timestep, sub-steps, solver iterations and sleep settings."
 
 [[entry]]
-id = "physics.set_velocity"
+id = "physics.velocity.set"
 kind = "capability"
 summary = "Set the linear and/or angular velocity of a kinematic or dynamic body."
 
 [[entry]]
-id = "physics.shape_cast"
+id = "physics.shape.cast"
 kind = "capability"
 summary = "Sweep a shape along a direction and report the first body it touches."
 
@@ -715,7 +716,7 @@ summary = "The `luna.physics` singleton: holds `luna-physics-module::PhysicsLaye
 id = "luna.physics.codec.v1.decode"
 kind = "api"
 summary = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there."
-details = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.create_body` does (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
+details = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.body.create` does (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
 params = [
   { name = "entity", type = "entity" },
   { name = "blob", type = "u32" },
@@ -819,3 +820,139 @@ fields = [
   { name = "anti_roll_bar", type = "u32" },
   { name = "driven", type = "bool" },
 ]
+
+[[entry]]
+id = "luna-physics-module::WheelState"
+kind = "component"
+summary = "A wheel after the last fixed step its vehicle was awake in: the entity it touches, its suspension length (m), its spin (rad/s)."
+details = "A wheel after the last fixed step its vehicle was awake in: the entity it touches, its suspension length (m), its spin (rad/s), how far it has turned around its axle and how far it is steered (rad). The wheel's `Transform` holds its pose relative to the chassis, with the axle along local Y."
+fields = [
+  { name = "contact_entity", type = "entity" },
+  { name = "suspension_length", type = "f32" },
+  { name = "angular_velocity", type = "f32" },
+  { name = "rotation_angle", type = "f32" },
+  { name = "steer_angle", type = "f32" },
+  { name = "contact", type = "bool" },
+]
+
+[[entry]]
+id = "luna.physics.query.v1.raycast"
+kind = "api"
+summary = "The first body a ray hits within `max_distance`, from any chunk; object layers and sensors can be filtered out."
+details = "The first body hit by the ray from `origin` along `direction` (its length does not matter) within `max_distance`: its entity (none when nothing was hit), `distance`, `fraction` of `max_distance`, the hit `point`, the surface `normal` and the `sub_shape` id. Solid convex shapes: a ray starting inside one hits it at distance 0. `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. `INVALID` for a zero or non-finite direction or a negative `max_distance`; `FAILED` while `luna.physics` holds no simulation."
+params = [
+  { name = "origin", type = "f32[3]" },
+  { name = "max_distance", type = "f32" },
+  { name = "direction", type = "f32[3]" },
+  { name = "layers", type = "u32" },
+  { name = "flags", type = "u32" },
+]
+returns = "luna-physics-module::QueryHit"
+
+[[entry]]
+id = "luna.physics.query.v1.shape_cast"
+kind = "api"
+summary = "Sweeps a shape from `position` with `rotation` (x, y, z, w; all zeros is no rotation) by `direction` (meters) and reports the first body it touches."
+details = "Sweeps a shape from `position` with `rotation` (x, y, z, w; all zeros is no rotation) by `direction` (meters) and reports the first body it touches: `fraction` of the sweep done at the hit, `distance`, `point` and `normal` on the body hit, `penetration_depth` when it starts inside (fraction 0). The shape is that of shape entity `shape`, or with none the primitive `kind` (0 box of half extents `size`, 1 sphere of radius `size[0]`, 2 capsule and 3 cylinder of half height `size[0]` and radius `size[1]`). `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. `NOT_FOUND` for an entity without a valid shape blob, `INVALID` for a bad primitive or a zero sweep."
+params = [
+  { name = "shape", type = "entity" },
+  { name = "position", type = "f32[3]" },
+  { name = "flags", type = "u32" },
+  { name = "rotation", type = "f32[4]" },
+  { name = "direction", type = "f32[3]" },
+  { name = "layers", type = "u32" },
+  { name = "kind", type = "u32" },
+  { name = "size", type = "f32[3]" },
+]
+returns = "luna-physics-module::QueryHit"
+
+[[entry]]
+id = "luna.physics.query.v1.overlap_point"
+kind = "api"
+summary = "Entities whose bodies contain `point`, in id order: the first `count` (at most 16) of `total`."
+details = "Entities whose bodies contain `point`, in id order: the first `count` (at most 16) of `total`. `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out."
+params = [
+  { name = "point", type = "f32[3]" },
+  { name = "layers", type = "u32" },
+  { name = "flags", type = "u32" },
+]
+returns = "luna-physics-module::Overlaps"
+
+[[entry]]
+id = "luna.physics.query.v1.overlap_shape"
+kind = "api"
+summary = "Entities whose bodies touch a shape placed at `position` with `rotation`, in id order: the first `count` (at most 16) of `total`."
+details = "Entities whose bodies touch a shape placed at `position` with `rotation`, in id order: the first `count` (at most 16) of `total`. The shape and the filter as in `shape_cast`; `direction` is ignored."
+params = [
+  { name = "shape", type = "entity" },
+  { name = "position", type = "f32[3]" },
+  { name = "flags", type = "u32" },
+  { name = "rotation", type = "f32[4]" },
+  { name = "direction", type = "f32[3]" },
+  { name = "layers", type = "u32" },
+  { name = "kind", type = "u32" },
+  { name = "size", type = "f32[3]" },
+]
+returns = "luna-physics-module::Overlaps"
+
+[[entry]]
+id = "luna.physics.query.v1.contacts_of"
+kind = "api"
+summary = "The contacts the body of `entity` was solved with in the last step: the other entities, points, normals and impulses."
+details = "The contacts the body of `entity` was solved with in the last step, in the order of the other entities' ids: the first `count` (at most 8) of `total`, each with the `other` entity, the mean contact `point`, the `normal` of the other body's surface (pointing at this body) and the `impulse` (N·s) applied along it. A sleeping body has none. `NOT_FOUND` when the entity has no body."
+params = [
+  { name = "entity", type = "entity" },
+]
+returns = "luna-physics-module::Contacts"
+
+[[entry]]
+id = "luna.physics.query.v1.get_body"
+kind = "api"
+summary = "The live state of the body of `entity`: pose, velocities, mass, material, layer and sleep state."
+details = "The live state of the body of `entity` and the settings it was made with: `body` id, `shape` entity, motion type (0 static, 1 kinematic, 2 dynamic) and quality, layer, `active` (awake), sensor, pose, velocities, mass (0 for static and kinematic bodies), material, damping, degrees of freedom, collision group, step overrides and world bounds. `NOT_FOUND` when the entity has no body."
+params = [
+  { name = "entity", type = "entity" },
+]
+returns = "luna-physics-module::BodyInfo"
+
+[[entry]]
+id = "luna.physics.query.v1.add_force"
+kind = "api"
+summary = "Adds a force (N) to the dynamic body of `entity` for its next step, at the world `point` when `at_point` is 1, else at the center of mass."
+details = "Adds a force (N) to the dynamic body of `entity` for its next step, at the world `point` when `at_point` is 1, else at the center of mass; it wakes a sleeping body unless `keep_asleep` is 1. Returns the body's velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+params = [
+  { name = "entity", type = "entity" },
+  { name = "vector", type = "f32[3]" },
+  { name = "point", type = "f32[3]" },
+  { name = "at_point", type = "u32" },
+  { name = "keep_asleep", type = "u32" },
+]
+returns = "luna-physics-module::Velocity"
+
+[[entry]]
+id = "luna.physics.query.v1.add_torque"
+kind = "api"
+summary = "Adds a torque (N·m) to the dynamic body of `entity` for its next step; `point` and `at_point` are ignored, `keep_asleep` as in `add_force`."
+details = "Adds a torque (N·m) to the dynamic body of `entity` for its next step; `point` and `at_point` are ignored, `keep_asleep` as in `add_force`. Returns the body's velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+params = [
+  { name = "entity", type = "entity" },
+  { name = "vector", type = "f32[3]" },
+  { name = "point", type = "f32[3]" },
+  { name = "at_point", type = "u32" },
+  { name = "keep_asleep", type = "u32" },
+]
+returns = "luna-physics-module::Velocity"
+
+[[entry]]
+id = "luna.physics.query.v1.apply_impulse"
+kind = "api"
+summary = "Applies an impulse (N·s) to the dynamic body of `entity` at once, at the world `point` when `at_point` is 1, else at the center of mass, waking it."
+details = "Applies an impulse (N·s) to the dynamic body of `entity` at once, at the world `point` when `at_point` is 1, else at the center of mass, waking it, and writes its new velocity to `Velocity`. Returns that velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+params = [
+  { name = "entity", type = "entity" },
+  { name = "vector", type = "f32[3]" },
+  { name = "point", type = "f32[3]" },
+  { name = "at_point", type = "u32" },
+  { name = "keep_asleep", type = "u32" },
+]
+returns = "luna-physics-module::Velocity"

@@ -180,7 +180,7 @@
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [x] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
-- [ ] U18 ScrollContainer — #87
+- [x] U18 ScrollContainer — #87
 - [x] U19 SplitContainer — #88
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
@@ -188,7 +188,7 @@
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
-- [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
+- [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [ ] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [ ] U24 TabBar 与 TabContainer — #93
 - [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
@@ -252,13 +252,13 @@
 - [x] R11-36 物理：声明式约束 — #157
 - [x] R11-37 物理：角色与载具声明式 — #158
 - [x] R11-38 物理：软体与布娃娃声明式 — #159
-- [ ] R11-39 物理查询 API 表，C 接口与能力改为写组件 — #160
+- [x] R11-39 物理查询 API 表，C 接口与能力改为写组件 — #160
 - [ ] R11-40 物理：头发声明式并走渲染槽位 — #161
 - [x] R11-41 演示改为范式（模块、场景文件、资源） — #162
 - [x] R11-42 gameplay 示例（Rust 模块、热模块、C、Agent） — #163
 - [ ] R11-43 物理：通过状态 blob 存档与恢复 — #164
 - [x] R11-45 结构化 API 与操作说明文档（按模块分开、随模块存放），引擎启动时读取并经接口提供（docs.search / docs.get，C，覆盖率测试）— #168
-- [ ] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169
+- [x] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169
 - [ ] R11-44 范式检查与收尾（移除类型化资源、范式测试、文档复核） — #165
 
 ## D. 遗留缺口

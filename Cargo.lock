@@ -1948,11 +1948,22 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
  "luna",
+ "luna-docs-http",
  "luna-physics-module",
  "luna-vgeo",
  "rayon",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "luna-docs-http"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-app",
+ "luna-ecs",
+ "serde_json",
 ]
 
 [[package]]
@@ -2001,6 +2012,13 @@ dependencies = [
 
 [[package]]
 name = "luna-example-hot-jump"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
+name = "luna-example-hot-raycast"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
@@ -2063,6 +2081,7 @@ name = "luna-physics-module"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-physics",

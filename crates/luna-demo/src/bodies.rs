@@ -1,5 +1,5 @@
 //! `demo.bodies`: draws the physics objects that come without a mesh of their own (what an
-//! agent's `physics.create_body` spawns, characters, ragdoll parts, vehicle wheels, soft
+//! agent's `physics.body.create` spawns, characters, ragdoll parts, vehicle wheels, soft
 //! bodies), found through change logs rather than by looking at every body each frame.
 
 use luna::luna_ecs::ChangeKind;
