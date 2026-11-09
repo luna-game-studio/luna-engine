@@ -54,3 +54,51 @@ fn tags_stay_sorted_without_duplicates_up_to_their_capacity() {
     assert!(tags.remove(names[3]) && !tags.has(names[3]) && !tags.remove(names[3]));
     assert!(tags.insert(names[TAGS_MAX]) && tags.has(names[TAGS_MAX]));
 }
+
+#[test]
+fn an_entity_holds_any_number_of_tags_and_world_aware_reads_see_them_all() {
+    let mut w = World::new();
+    let e = w.spawn_empty();
+    let names: Vec<_> = (0..TAGS_MAX + 5)
+        .map(|i| w.intern(&format!("t.n{i}")))
+        .collect();
+    for &s in &names {
+        assert!(add_tag(&mut w, e, s));
+    }
+    assert!(add_tag(&mut w, e, names[TAGS_MAX + 2]), "already there");
+    assert!(names.iter().all(|&s| has_tag(&w, e, s)));
+    let held = |w: &World| {
+        let mut v: Vec<_> = tags_of(w, e).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(held(&w), names);
+
+    let spilled = format!("t.n{}", TAGS_MAX + 2);
+    let q = TagQuery::new().all(&w, &spilled);
+    assert!(q.matches_entity(&w, e));
+    assert!(
+        !q.matches(w.get::<Tags>(e).unwrap()),
+        "`matches` sees inline tags only"
+    );
+    assert!(!TagQuery::new().none(&w, &spilled).matches_entity(&w, e));
+
+    assert!(remove_tag(&mut w, e, names[0]) && !remove_tag(&mut w, e, names[0]));
+    assert!(remove_tag(&mut w, e, names[TAGS_MAX + 2]));
+    let mut rest = names.clone();
+    rest.retain(|&s| s != names[0] && s != names[TAGS_MAX + 2]);
+    assert_eq!(held(&w), rest);
+
+    for &s in &rest {
+        assert!(remove_tag(&mut w, e, s));
+    }
+    assert_eq!(held(&w), []);
+    let blob = w.blob_id(TAGS_BLOB).unwrap();
+    assert_eq!(
+        w.blob(e, blob),
+        None,
+        "no spill blob once the tags fit inline"
+    );
+    w.despawn(e);
+    assert!(!add_tag(&mut w, e, names[0]), "a dead entity holds no tags");
+}

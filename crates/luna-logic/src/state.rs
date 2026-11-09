@@ -1,5 +1,6 @@
 use luna_ecs::{
-    ChannelId, Component, Entity, EventCursor, QueryState, ScalarKind, Symbol, World, component,
+    BlobId, ChangeCursor, ChannelId, Component, Entity, EventCursor, Hierarchy, QueryState,
+    ScalarKind, Symbol, World, component,
 };
 
 use crate::TimerFired;
@@ -14,6 +15,35 @@ pub const ON_TIMER: u32 = 0;
 /// last evaluation, and the record's first entity field is the machine's entity (or the record
 /// has no entity field, or it is empty).
 pub const ON_EVENT: u32 = 1;
+/// `Transition::on`: the machine's entity holds a tag in the subtree of `Transition::tag`.
+pub const ON_TAG: u32 = 2;
+/// `Transition::on`: the machine's entity holds no tag in the subtree of `Transition::tag`.
+pub const ON_NO_TAG: u32 = 3;
+/// `Transition::on`: the field `Transition::field` of the component `Transition::component` on
+/// the machine's entity compares to `Transition::value` by `Transition::op`. False without the
+/// component, or without a numeric scalar field of that name.
+pub const ON_FIELD: u32 = 4;
+
+/// `Transition::op`: the field equals the value.
+pub const CMP_EQ: u32 = 0;
+/// `Transition::op`: the field differs from the value.
+pub const CMP_NE: u32 = 1;
+/// `Transition::op`: the field is below the value.
+pub const CMP_LT: u32 = 2;
+/// `Transition::op`: the field is at most the value.
+pub const CMP_LE: u32 = 3;
+/// `Transition::op`: the field is above the value.
+pub const CMP_GT: u32 = 4;
+/// `Transition::op`: the field is at least the value.
+pub const CMP_GE: u32 = 5;
+
+/// The blob on the `luna.logic` singleton holding where `luna.logic.states` reads each channel.
+/// See [`APP_STATE_CURSORS_BLOB`] for the layout.
+pub const STATE_CURSORS_BLOB: &str = "luna-logic::state_cursors";
+/// The blob on the `luna.logic` singleton holding where `luna.logic.app_state` reads each
+/// channel: pairs of little-endian `u64`s, the symbol of the channel's record name and the
+/// sequence number of the next event to read. Being World data, a restored snapshot rewinds it.
+pub const APP_STATE_CURSORS_BLOB: &str = "luna-logic::app_state_cursors";
 
 component! {
     /// A state machine instance. `def` names the entity holding its [`StateMachineDef`];
@@ -41,15 +71,22 @@ component! {
 
 component! {
     /// One transition of a definition, on a child of the definition entity: from `from` (or any
-    /// state for [`NONE`]) to `to` when the condition `on` holds (`ON_TIMER`, `ON_EVENT` with
-    /// `channel` the symbol of the channel's record name). Among the transitions that hold, the
-    /// highest `priority` wins, then the first in sibling order.
+    /// state for [`NONE`]) to `to` when the condition `on` holds: `ON_TIMER`, `ON_EVENT` with
+    /// `channel` the symbol of the channel's record name, `ON_TAG` and `ON_NO_TAG` with `tag` a
+    /// tag symbol, `ON_FIELD` with `component` and `field` the symbols of a component's and a
+    /// field's name, `op` a `CMP_*` and `value` the constant. Among the transitions that hold,
+    /// the highest `priority` wins, then the first in sibling order.
     pub struct Transition {
         pub from: u32,
         pub to: u32,
         pub on: u32,
         pub channel: u32,
         pub priority: i32,
+        pub tag: u32,
+        pub component: u32,
+        pub field: u32,
+        pub op: u32,
+        pub value: f64,
     }
 }
 
@@ -90,6 +127,11 @@ impl Default for Transition {
             on: ON_TIMER,
             channel: NONE,
             priority: 0,
+            tag: NONE,
+            component: NONE,
+            field: NONE,
+            op: CMP_EQ,
+            value: 0.0,
         }
     }
 }
@@ -128,6 +170,37 @@ impl Transition {
         Transition {
             on: ON_EVENT,
             channel: world.intern(channel).0,
+            ..Transition::on_timer(world, from, to)
+        }
+    }
+
+    /// From state `from` to `to` while the machine's entity holds a tag in `tag`'s subtree
+    /// (`present`), or holds none (`!present`).
+    pub fn on_tag(world: &mut World, from: &str, to: &str, tag: &str, present: bool) -> Self {
+        Transition {
+            on: if present { ON_TAG } else { ON_NO_TAG },
+            tag: world.intern(tag).0,
+            ..Transition::on_timer(world, from, to)
+        }
+    }
+
+    /// From state `from` to `to` while `field` of the machine entity's `component` (a
+    /// registered name) compares to `value` by `op` (a `CMP_*`).
+    pub fn on_field(
+        world: &mut World,
+        from: &str,
+        to: &str,
+        component: &str,
+        field: &str,
+        op: u32,
+        value: f64,
+    ) -> Self {
+        Transition {
+            on: ON_FIELD,
+            component: world.intern(component).0,
+            field: world.intern(field).0,
+            op,
+            value,
             ..Transition::on_timer(world, from, to)
         }
     }
@@ -190,38 +263,83 @@ struct Def {
     entity: Entity,
     initial: u32,
     transitions: Vec<Transition>,
+    /// Some condition reads the machine's entity (tags, fields).
+    reads_entity: bool,
+}
+
+/// The cached definition of machine `m`.
+fn find<'a>(defs: &'a [Def], m: &StateMachine) -> Option<&'a Def> {
+    let at = defs.binary_search_by_key(&m.def?, |d| d.entity).ok()?;
+    Some(&defs[at])
 }
 
 /// What transitions can see in one evaluation.
-pub(crate) struct Seen {
+pub(crate) struct Seen<'a> {
     /// Sorted by entity.
-    defs: Vec<Def>,
+    defs: &'a [Def],
     /// Entities whose timer fired, sorted.
     fired: Vec<Entity>,
     /// (channel symbol, target or `None` for everyone), sorted.
     events: Vec<(u32, Option<Entity>)>,
+    /// (machine entity, index of a tag or field transition of its definition that holds),
+    /// sorted.
+    held: Vec<(Entity, usize)>,
 }
 
-impl Seen {
+impl Seen<'_> {
+    /// Whether machine `m` may take a tag or field transition now, which [`Seen::probe`] must
+    /// evaluate before [`Seen::choose`].
+    pub(crate) fn wants_probe(&self, m: &StateMachine) -> bool {
+        m.next == NONE && m.state != NONE && find(self.defs, m).is_some_and(|d| d.reads_entity)
+    }
+
+    /// Whether any definition has a tag or field condition.
+    pub(crate) fn reads_entities(&self) -> bool {
+        self.defs.iter().any(|d| d.reads_entity)
+    }
+
+    /// Evaluates the tag and field conditions of `machines` (those [`Seen::wants_probe`]) that
+    /// leave their current state.
+    pub(crate) fn probe(&mut self, world: &World, machines: &[(Entity, StateMachine)]) {
+        for (entity, m) in machines {
+            if !self.wants_probe(m) {
+                continue;
+            }
+            let def = find(self.defs, m).expect("wants_probe found it");
+            for (i, t) in def.transitions.iter().enumerate() {
+                let holds = (t.from == NONE || t.from == m.state)
+                    && match t.on {
+                        ON_TAG => tagged(world, *entity, t.tag),
+                        ON_NO_TAG => !tagged(world, *entity, t.tag),
+                        ON_FIELD => compare(world, *entity, t),
+                        _ => false,
+                    };
+                if holds {
+                    self.held.push((*entity, i));
+                }
+            }
+        }
+        self.held.sort_unstable();
+    }
+
     /// The state machine `m` of `entity` moves to: the requested `next`, else its initial state
     /// if it has none, else the target of the winning transition.
     pub(crate) fn choose(&self, entity: Entity, m: &StateMachine) -> Option<u32> {
         if m.next != NONE {
             return Some(m.next);
         }
-        let def = m.def?;
-        let def = &self.defs[self.defs.binary_search_by_key(&def, |d| d.entity).ok()?];
+        let def = find(self.defs, m)?;
         if m.state == NONE {
             return Some(def.initial);
         }
         let mut best: Option<&Transition> = None;
-        for t in &def.transitions {
+        for (i, t) in def.transitions.iter().enumerate() {
             let holds = match t.on {
                 ON_TIMER => self.fired.binary_search(&entity).is_ok(),
                 ON_EVENT => [Some(entity), None]
                     .iter()
                     .any(|&to| self.events.binary_search(&(t.channel, to)).is_ok()),
-                _ => false,
+                _ => self.held.binary_search(&(entity, i)).is_ok(),
             };
             if (t.from == NONE || t.from == m.state)
                 && holds
@@ -234,56 +352,127 @@ impl Seen {
     }
 }
 
-/// An evaluating system's view of the definitions and its cursors into the channels they read.
+/// Whether `e` holds a tag in `root`'s subtree, spilled tags included.
+fn tagged(world: &World, e: Entity, root: u32) -> bool {
+    crate::tags_of(world, e)
+        .any(|t| std::iter::successors(Some(t), |&s| world.symbol_parent(s)).any(|s| s.0 == root))
+}
+
+/// Whether the field compare of `t` holds on `e`.
+fn compare(world: &World, e: Entity, t: &Transition) -> bool {
+    let name = |s: u32| world.symbol_name(Symbol(s));
+    let Some(id) = name(t.component).and_then(|n| world.component_id_by_name(n)) else {
+        return false;
+    };
+    let desc = world.component_desc(id).expect("registered");
+    let field = name(t.field).and_then(|n| desc.fields.iter().find(|f| f.name == n));
+    let (Some(f), Some(p)) = (field.filter(|f| f.count == 1), world.get_raw(e, id)) else {
+        return false;
+    };
+    // SAFETY: a registered descriptor's fields lie inside the component's bytes.
+    let b = unsafe { std::slice::from_raw_parts(p.add(f.offset as usize), f.kind.size() as usize) };
+    let Some(v) = number(f.kind, b) else {
+        return false;
+    };
+    match t.op {
+        CMP_EQ => v == t.value,
+        CMP_NE => v != t.value,
+        CMP_LT => v < t.value,
+        CMP_LE => v <= t.value,
+        CMP_GT => v > t.value,
+        CMP_GE => v >= t.value,
+        _ => false,
+    }
+}
+
+/// A numeric scalar's value (64-bit integers rounded to the nearest `f64`); `None` for entities.
+fn number(kind: ScalarKind, b: &[u8]) -> Option<f64> {
+    use ScalarKind as K;
+    let n = |b: &[u8]| -> [u8; 8] {
+        let mut a = [0; 8];
+        a[..b.len()].copy_from_slice(b);
+        a
+    };
+    let [b0, b1, b2, b3, ..] = n(b);
+    Some(match kind {
+        K::U8 => b0 as f64,
+        K::I8 => b0 as i8 as f64,
+        K::Bool => (b0 != 0) as u8 as f64,
+        K::U16 => u16::from_ne_bytes([b0, b1]) as f64,
+        K::I16 => i16::from_ne_bytes([b0, b1]) as f64,
+        K::U32 => u32::from_ne_bytes([b0, b1, b2, b3]) as f64,
+        K::I32 => i32::from_ne_bytes([b0, b1, b2, b3]) as f64,
+        K::F32 => f32::from_ne_bytes([b0, b1, b2, b3]) as f64,
+        K::U64 => u64::from_ne_bytes(n(b)) as f64,
+        K::I64 => i64::from_ne_bytes(n(b)) as f64,
+        K::F64 => f64::from_ne_bytes(n(b)),
+        K::Entity => return None,
+    })
+}
+
+/// An evaluating system's cache of the definitions, synced from the change logs, and its
+/// cursors into the channels they read, whose positions live in a blob on the `luna.logic`
+/// singleton.
 pub(crate) struct Watch {
-    defs: QueryState<(Entity, &'static StateMachineDef)>,
-    timers: EventCursor,
-    /// (channel symbol, cursor, byte offset of the record's first entity field).
+    blob: BlobId,
+    all_defs: QueryState<(Entity, &'static StateMachineDef)>,
+    /// Change logs of `StateMachineDef`, `Transition` and `Hierarchy`.
+    logs: [ChangeCursor; 3],
+    /// Sorted by entity; made from a full pass while `synced` is false.
+    defs: Vec<Def>,
+    synced: bool,
+    /// (channel symbol, cursor, byte offset of the record's first entity field); the first is
+    /// `TimerFired`.
     channels: Vec<(u32, EventCursor, Option<usize>)>,
+    /// Symbols of channels named by `ON_EVENT` transitions but not registered yet.
+    pending: Vec<u32>,
 }
 
 impl Watch {
-    pub(crate) fn new(world: &mut World) -> Watch {
+    pub(crate) fn new(world: &mut World, blob: &str) -> Watch {
+        let ids = [
+            world.register::<StateMachineDef>(),
+            world.register::<Transition>(),
+            world.register::<Hierarchy>(),
+        ];
+        let timers = world.channel_cursor(crate::timer_channel(world));
         Watch {
-            defs: world.query(),
-            timers: world.channel_cursor(crate::timer_channel(world)),
-            channels: Vec::new(),
+            blob: world.register_blob(blob),
+            all_defs: world.query(),
+            logs: ids.map(|id| world.track_changes(id)),
+            defs: Vec::new(),
+            synced: false,
+            channels: vec![(world.intern(TimerFired::NAME).0, timers, None)],
+            pending: Vec::new(),
         }
     }
 
-    /// Reads the definitions and the events since the last call.
-    // shortcut: re-reads every definition each evaluation; cache them from the change logs
-    // once games hold many definitions.
-    pub(crate) fn gather(&mut self, world: &mut World) -> Seen {
-        let mut defs = Vec::new();
-        self.defs.for_each(world, |(entity, d)| {
-            defs.push(Def {
-                entity,
-                initial: d.initial,
-                transitions: Vec::new(),
-            })
-        });
-        defs.sort_by_key(|d| d.entity);
-        for d in &mut defs {
-            let ts = world
-                .children(d.entity)
-                .filter_map(|c| world.get::<Transition>(c));
-            d.transitions.extend(ts);
-            for t in &d.transitions {
-                if t.on == ON_EVENT && !self.channels.iter().any(|c| c.0 == t.channel) {
-                    self.watch(world, t.channel);
+    /// Syncs the definitions and reads the events since the last call.
+    pub(crate) fn gather(&mut self, world: &mut World) -> Seen<'_> {
+        self.sync(world);
+        for s in std::mem::take(&mut self.pending) {
+            self.watch(world, s);
+        }
+        let logic = world.find_singleton(crate::LOGIC);
+        if let Some(saved) = logic.and_then(|e| world.blob(e, self.blob)) {
+            for p in saved.chunks_exact(16) {
+                let word = |at: usize| u64::from_le_bytes(p[at..at + 8].try_into().unwrap());
+                let symbol = u32::try_from(word(0)).unwrap_or(NONE);
+                if let Some(c) = self.channels.iter_mut().find(|c| c.0 == symbol) {
+                    c.1.next = word(8);
                 }
             }
         }
 
-        let mut fired: Vec<Entity> = read(world, &mut self.timers)
+        let (timers, channels) = self.channels.split_first_mut().expect("TimerFired");
+        let mut fired: Vec<Entity> = read(world, &mut timers.1)
             .map(|ev| TimerFired::from_bytes(ev.record).entity)
             .collect();
         fired.sort();
         fired.dedup();
 
         let mut events = Vec::new();
-        for (channel, cursor, at) in &mut self.channels {
+        for (channel, cursor, at) in channels {
             events.extend(read(world, cursor).map(|ev| {
                 let target = at.and_then(|at| {
                     let bits = ev.record[at..at + 8]
@@ -296,19 +485,91 @@ impl Watch {
         }
         events.sort();
         events.dedup();
+
+        if let Some(logic) = logic {
+            let positions: Vec<u8> = (self.channels.iter())
+                .flat_map(|(s, c, _)| [*s as u64, c.next])
+                .flat_map(u64::to_le_bytes)
+                .collect();
+            if world.blob(logic, self.blob) != Some(&positions[..]) {
+                world.set_blob(logic, self.blob, positions);
+            }
+        }
         Seen {
-            defs,
+            defs: &self.defs,
             fired,
             events,
+            held: Vec::new(),
         }
     }
 
-    /// Starts reading the channel named by `symbol`, from its end, if it exists.
+    /// Brings the cached definitions up to date: the logged entities and their parents are
+    /// looked at again; after a missed log, every definition.
+    fn sync(&mut self, world: &mut World) {
+        let mut dirty = Vec::new();
+        let mut missed = !self.synced;
+        for log in &mut self.logs {
+            match world.read_changes(log) {
+                Some(es) => dirty.extend_from_slice(es),
+                None => missed = true,
+            }
+        }
+        if missed {
+            self.defs.clear();
+            dirty.clear();
+            self.all_defs.for_each(world, |(e, _)| dirty.push(e));
+        } else {
+            let parents: Vec<Entity> = dirty.iter().filter_map(|&e| world.parent(e)).collect();
+            dirty.extend(parents);
+        }
+        self.synced = true;
+        dirty.sort();
+        dirty.dedup();
+        for e in dirty {
+            self.refresh(world, e);
+        }
+    }
+
+    /// Caches the definition on `e` again, or drops it if `e` holds none.
+    fn refresh(&mut self, world: &World, e: Entity) {
+        let at = self.defs.binary_search_by_key(&e, |d| d.entity);
+        let Some(d) = world.get::<StateMachineDef>(e) else {
+            if let Ok(i) = at {
+                self.defs.remove(i);
+            }
+            return;
+        };
+        let transitions: Vec<Transition> = (world.children(e))
+            .filter_map(|c| world.get::<Transition>(c).copied())
+            .collect();
+        for t in &transitions {
+            if t.on == ON_EVENT && !self.channels.iter().any(|c| c.0 == t.channel) {
+                self.watch(world, t.channel);
+            }
+        }
+        let def = Def {
+            entity: e,
+            initial: d.initial,
+            reads_entity: (transitions.iter())
+                .any(|t| matches!(t.on, ON_TAG | ON_NO_TAG | ON_FIELD)),
+            transitions,
+        };
+        match at {
+            Ok(i) => self.defs[i] = def,
+            Err(i) => self.defs.insert(i, def),
+        }
+    }
+
+    /// Starts reading the channel named by `symbol` from its end, or remembers it until it is
+    /// registered.
     fn watch(&mut self, world: &World, symbol: u32) {
         let Some(id) = world
             .symbol_name(Symbol(symbol))
             .and_then(|n| world.channel_id(n))
         else {
+            if !self.pending.contains(&symbol) {
+                self.pending.push(symbol);
+            }
             return;
         };
         let record = &world.channel_desc(id).expect("registered").record;
