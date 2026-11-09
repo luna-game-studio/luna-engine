@@ -993,7 +993,6 @@ pub fn text_edit_line_column_at(
         if rows > rows_in(&mut t, first, row) as f32 {
             return clamp_line.then(|| (row, t.line_len(row)));
         }
-        drop(t);
         let shaped = m.shaped_rows(b.line(row));
         let (_, text, indent) = &shaped[wrap.min(shaped.len() - 1)];
         let mut colx = x - f.text_x() + f.h_scroll.trunc() as f32;
