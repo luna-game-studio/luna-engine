@@ -188,6 +188,9 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     found["ragdoll_top"] = round(doll["bounds_max"][1], 2)
     if err or doll["bounds_max"][1] > 1.2:
         raise RuntimeError(f"the ragdoll is still standing: {doll}")
+    # The first ask starts reading the strands back from the GPU; they arrive frames later.
+    bridge.invoke("physics.hair.get", {"entity": named["head"]})
+    time.sleep(1)
     err, hair = bridge.invoke("physics.hair.get", {"entity": named["head"]})
     found["hair"] = {k: hair.get(k) for k in ("simulated", "frames", "lowest_tip", "reason")}
     if err or (gpu_hair and not (hair.get("simulated") and hair.get("lowest_tip", 9) < 1.6)):
