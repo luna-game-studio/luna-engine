@@ -267,15 +267,15 @@ impl Players {
         if let (Some(track), Some(cursor)) = (&media.audio, pl.audio.as_mut()) {
             let to = (v.position * track.rate as f64).floor().max(0.0) as u64;
             let playing = v.playing && !v.paused && v.in_tree;
-            // Playback goes forward from where the last PCM ended; anything else is a seek.
+            // Playback goes forward from where the last PCM ended (up to the end, on the frame
+            // the player stops there); anything else is a seek.
             let from = match pl.heard {
-                Some(h) if playing && h <= to && to - h <= track.rate as u64 => h,
+                Some(h) if h <= to && to - h <= track.rate as u64 => h,
                 _ => to,
             };
-            let pcm = if playing {
-                cursor.read(from, to)
-            } else {
-                vec![]
+            let pcm = match pl.heard {
+                Some(_) => cursor.read(from, to),
+                None => vec![],
             };
             pl.heard = playing.then_some(to);
             if !pcm.is_empty() || pl.pcm {

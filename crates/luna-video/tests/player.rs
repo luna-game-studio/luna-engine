@@ -137,6 +137,20 @@ fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
         Some(&[][..]),
         "nothing while paused"
     );
+
+    // Played to the end, the last chunk reaches the last sample.
+    let v = ui.get_mut::<UiVideo>(p);
+    (v.paused, v.position) = (false, 2.9);
+    let mut end = 0;
+    for _ in 0..4 {
+        ui.advance(0.05);
+        let len = ui.world().blob(p, pcm).unwrap().len() as u64 / 2;
+        if len > 0 {
+            end = ui.get::<VideoAudio>(p).start + len;
+        }
+    }
+    assert!(!ui.get::<UiVideo>(p).playing, "finished");
+    assert_eq!(end, 33075);
 }
 
 #[test]
