@@ -1,8 +1,8 @@
-//! Timing gate, run in release and pinned:
+//! Timing gates, run in release and pinned:
 //! `taskset -c 0-11 cargo test --release -p luna-script --test gate -- --ignored --nocapture`.
 //!
-//! The system adds three f32 velocity fields times `dt` to three position fields per row: nine
-//! view accessor calls per row. QuickJS-NG interprets each call (about 25 ns), so the pass
+//! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
+//! nine view accessor calls per row. QuickJS-NG interprets each call (about 25 ns), so the pass
 //! takes about 2.5 times a loop over bare typed arrays.
 
 mod common;
@@ -58,4 +58,25 @@ fn a_100k_row_two_column_system_takes_at_most_50_ms_per_frame_on_quickjs() {
     println!("100k rows, two columns, 4096-row chunks on QuickJS-NG: {median:.2} ms per frame");
     assert_eq!(state(&app, "t.gate"), Some(luna_app::ModuleState::Enabled));
     assert!(median <= 50.0, "{median:.2} ms per frame");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn transforming_the_turret_script_takes_at_most_0_2_ms() {
+    let src = include_str!("../../../research/scripting-bench/scripts/turret.ts");
+    for _ in 0..50 {
+        luna_script::transform("turret.ts", src).unwrap();
+    }
+    let mut times: Vec<f64> = (0..500)
+        .map(|_| {
+            let t = Instant::now();
+            luna_script::transform("turret.ts", src).unwrap();
+            t.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let size = src.len();
+    println!("turret.ts ({size} bytes) to JavaScript with a source map: {median:.4} ms");
+    assert!(median <= 0.2, "{median:.4} ms");
 }
