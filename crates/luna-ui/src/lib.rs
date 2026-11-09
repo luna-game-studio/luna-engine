@@ -4,6 +4,7 @@
 //! subtree.
 //!
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
+//! - **native** (`PreUpdate`): native windows the OS resized take the new size (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
