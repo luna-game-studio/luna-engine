@@ -6,7 +6,7 @@ use luna_abi::status;
 use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, SystemDesc, World};
 
 use crate::module::Foreign;
-use crate::{ModuleContext, ModuleError};
+use crate::{App, Grants, ModuleContext, ModuleError};
 
 /// What a module may write and send to at call time (an invoke, an exclusive API call): it owns
 /// `owned` and is kept from what other modules own unless its grants open it.
@@ -49,6 +49,18 @@ impl Boundary {
     /// The components the module's registration created.
     pub fn owned(&self) -> &[ComponentId] {
         &self.owned
+    }
+}
+
+impl App {
+    /// What code that belongs to no module (an agent's `script.eval`) may write and send to at
+    /// call time with `grants`: it owns nothing, and every module's components and channels are
+    /// kept from it unless `grants` open them.
+    pub fn boundary(&self, grants: &Grants) -> Boundary {
+        Boundary {
+            owned: Vec::new(),
+            foreign: self.foreign_to(grants, None),
+        }
     }
 }
 

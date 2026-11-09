@@ -4,7 +4,8 @@
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
 bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
 `physics.body.create` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
-`render.screenshot`, `physics.debug_draw.set` with a second screenshot, then builds the advanced
+one step through `script.eval` (it spawns a body, the engine steps, a second eval reads the
+body's position), `render.screenshot`, `physics.debug_draw.set` with a second screenshot, then builds the advanced
 physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
 ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard
 (text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
@@ -268,6 +269,36 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
     return {**drawn, "screenshot": str(shot)}
 
 
+EVAL_SPAWN = """const { entity } = luna.invoke("physics.body.create",
+  { shape: { kind: "sphere", radius: 0.4 }, position: [-6, 10, -2] });
+console.log("spawned", entity);
+return entity;"""
+
+EVAL_READ = """import { Transform } from "luna.scene";
+return luna.world.get(%d, Transform).translation;"""
+
+
+def check_eval(bridge):
+    """One step through `script.eval`, as an agent scripts the engine: spawn a body, let the
+    engine step, read its position back."""
+    # Creating a body changes the engine: the eval asks for the physics area by name.
+    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN, "grants": {"invoke": ["physics"]}})
+    if err:
+        raise RuntimeError(f"script.eval: {out}")
+    body = out["value"]
+    if out["logs"] != [f"spawned {body}"]:
+        raise RuntimeError(f"script.eval logs: {out}")
+
+    def fallen():
+        err, out = bridge.invoke("script.eval", {"code": EVAL_READ % body})
+        if err:
+            raise RuntimeError(f"script.eval: {out}")
+        return out["value"][1] < 9.0, out["value"]
+
+    position = wait_until("the body script.eval spawned falling", 10, fallen)
+    return {"entity": body, "position": position}
+
+
 def wait_until(what, timeout, probe):
     """Calls `probe` until it returns `(True, value)`; returns the value."""
     deadline = time.time() + timeout
@@ -475,6 +506,7 @@ def main():
         report["physics"] = physics
         if err or physics.get("bodies", 0) < 58:
             raise RuntimeError(f"physics.stats: {physics}")
+        report["eval"] = check_eval(bridge)
         err, stats = bridge.invoke("render.stats")
         report["stats"] = stats
         if err or stats.get("error"):

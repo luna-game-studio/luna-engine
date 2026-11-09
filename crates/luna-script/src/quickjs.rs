@@ -473,6 +473,19 @@ impl Engine for QuickJs {
         )
     }
 
+    fn script_eval(&self, entry: &str) -> Result<Option<String>, Fail> {
+        let code = self.program.code(entry).unwrap_or_default();
+        self.call(
+            |ctx, raw| {
+                let (m, done) = Module::declare(ctx.clone(), entry, code)?.eval()?;
+                done.finish::<()>()?;
+                let f = m.namespace()?.get::<_, Function>("default")?;
+                raw.get::<_, Function>("script_eval")?.call((f,))
+            },
+            |_, v| v.as_string().and_then(|s| s.to_string().ok()),
+        )
+    }
+
     fn refuel(&self) {
         self.fuel.refill();
     }

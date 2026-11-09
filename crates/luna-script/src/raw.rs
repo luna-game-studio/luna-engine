@@ -86,7 +86,22 @@ pub(crate) enum Scope<'a, 'c> {
         app: *mut App,
         boundary: &'a Boundary,
         cmds: &'a mut Commands,
+        /// Set for `script.eval`'s code.
+        eval: Option<Eval>,
     },
+}
+
+/// What sets `script.eval`'s code apart from a capability: its commands apply at once, since
+/// nothing else runs at the invoke boundary; it takes any table the App has; what it may
+/// invoke is checked against its own grants; and it never changes the script host's
+/// singleton, which holds the policy.
+pub(crate) struct Eval {
+    /// The tables `luna.api` took, by handle.
+    pub(crate) apis: Vec<Api>,
+    pub(crate) host: Option<Entity>,
+    /// The capability areas its grants name, not through `*`: only these open mutating and
+    /// destructive capabilities.
+    pub(crate) named: Vec<String>,
 }
 
 /// The state the raw functions share with the host: the scope of the call in progress, why
@@ -127,7 +142,11 @@ impl Shared {
         // SAFETY: a non-null scope belongs to the call in progress, which is waiting for the
         // script and so does not touch it meanwhile.
         let r = match unsafe { p.as_mut() } {
-            Some(scope) => f(scope),
+            Some(scope) => {
+                let r = f(scope);
+                scope.flush();
+                r
+            }
             None => Err(phase("a host call outside a load, chunk or capability")),
         };
         r.map_err(|(s, why)| {
@@ -200,6 +219,39 @@ impl Scope<'_, '_> {
                 }
             }
             Scope::Load { .. } | Scope::Read { .. } => Err(phase("a command")),
+        }
+    }
+
+    /// Applies an eval's commands now.
+    fn flush(&mut self) {
+        if let Scope::Invoke {
+            world,
+            cmds,
+            eval: Some(_),
+            ..
+        } = self
+            && !cmds.is_empty()
+        {
+            // SAFETY: the invoke owns the World while the script runs.
+            let world = unsafe { &mut **world };
+            std::mem::replace(&mut **cmds, world.commands()).apply(world);
+        }
+    }
+
+    /// The entity a command changes; an eval's change to the script host's singleton is refused.
+    fn target(&self, bits: f64) -> Result<Entity, Fail> {
+        let e = entity(bits)?;
+        match self {
+            Scope::Invoke {
+                eval: Some(Eval { host, .. }),
+                ..
+            } if *host == Some(e) => Err((
+                status::DENIED,
+                "script.eval does not change the `luna.script` singleton, which holds the eval \
+                 policy"
+                    .into(),
+            )),
+            _ => Ok(e),
         }
     }
 
@@ -337,16 +389,32 @@ impl Scope<'_, '_> {
         Ok(text)
     }
 
-    /// A handle to table `name`, which the manifest's `uses` lists, and its description, as
-    /// `{handle, description}`.
+    /// A handle to table `name`, which the manifest's `uses` lists (an eval takes any table an
+    /// enabled module provides), and its description, as `{handle, description}`.
     fn use_api(&mut self, name: &str) -> Result<String, Fail> {
-        let Scope::Load { ctx, apis, .. } = self else {
-            return Err(phase("api.use()"));
+        let (api, apis) = match self {
+            Scope::Load { ctx, apis, .. } => {
+                let api = ctx.api(name).map_err(|e| match e {
+                    luna_app::ModuleError::MissingApi { .. } => (status::NOT_FOUND, e.to_string()),
+                    e => cap(e.into()),
+                })?;
+                (api, apis)
+            }
+            Scope::Invoke {
+                app,
+                eval: Some(eval),
+                ..
+            } => {
+                // SAFETY: an eval's App, which its call holds exclusively.
+                let app = unsafe { &**app };
+                let api = app.api(name).ok_or_else(|| {
+                    let why = format!("no enabled module provides the API table `{name}`");
+                    (status::NOT_FOUND, why)
+                })?;
+                (api, &mut eval.apis)
+            }
+            _ => return Err(phase("api.use()")),
         };
-        let api = ctx.api(name).map_err(|e| match e {
-            luna_app::ModuleError::MissingApi { .. } => (status::NOT_FOUND, e.to_string()),
-            e => cap(e.into()),
-        })?;
         let r = json!({ "handle": apis.len(), "description": api.description() });
         apis.push(api);
         Ok(r.to_string())
@@ -362,6 +430,14 @@ impl Scope<'_, '_> {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<f64, Fail> {
+        let taken;
+        let apis = match self {
+            Scope::Invoke { eval: Some(e), .. } => {
+                taken = e.apis.clone();
+                &taken[..]
+            }
+            _ => apis,
+        };
         let api = apis
             .get(api as usize)
             .ok_or_else(|| (status::NOT_FOUND, format!("no API handle {api}")))?;
@@ -393,10 +469,16 @@ impl Scope<'_, '_> {
         Err((s, why))
     }
 
-    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area;
-    /// returns its JSON result.
+    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area
+    /// (and, for an eval, its own grants allow the call); returns its JSON result.
     fn invoke(&mut self, areas: &[String], id: &str, args: &str) -> Result<String, Fail> {
-        let Scope::Invoke { app, .. } = self else {
+        let Scope::Invoke {
+            app,
+            eval,
+            boundary,
+            ..
+        } = self
+        else {
             return Err(phase("cx.invoke()"));
         };
         // SAFETY: a capability's App, which the script's call holds exclusively; the World
@@ -412,6 +494,9 @@ impl Scope<'_, '_> {
             ));
         }
         let args = parse(args)?;
+        if let Some(eval) = eval {
+            crate::eval::check_invoke(app, boundary, eval, id, &args)?;
+        }
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
 
@@ -554,8 +639,24 @@ impl Scope<'_, '_> {
         Ok(e.to_bits() as f64)
     }
 
+    /// The entities that have every component of `ids`, as entity bits.
+    fn query(&mut self, ids: &[u32]) -> Result<Vec<f64>, Fail> {
+        let world = self.world("luna.world.query()")?;
+        let with = ids.iter().map(|&id| ComponentId(id)).collect();
+        let desc = luna_ecs::QueryDesc {
+            with,
+            ..Default::default()
+        };
+        let mut q = world.query_dynamic(desc).map_err(ecs)?;
+        let mut out = Vec::new();
+        q.for_each_chunk_raw(world, |c| {
+            out.extend(c.entities[..c.len].iter().map(|e| e.to_bits() as f64))
+        });
+        Ok(out)
+    }
+
     fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
-        let e = entity(e)?;
+        let e = self.target(e)?;
         let size = self.writable(id);
         if self.checked(size)? != bytes.len() {
             return Err(invalid("insert: the bytes are not the component's size"));
@@ -566,7 +667,7 @@ impl Scope<'_, '_> {
     }
 
     fn remove(&mut self, e: f64, id: u32) -> Result<f64, Fail> {
-        let e = entity(e)?;
+        let e = self.target(e)?;
         let size = self.writable(id);
         self.checked(size)?;
         self.cmds("remove")?.remove_raw(e, ComponentId(id));
@@ -574,7 +675,7 @@ impl Scope<'_, '_> {
     }
 
     fn set_blob(&mut self, e: f64, blob: u32, bytes: &[u8]) -> Result<f64, Fail> {
-        let e = entity(e)?;
+        let e = self.target(e)?;
         let known = match self {
             Scope::Chunk { access, .. } => access.blob(blob, WRITE).map_err(|s| {
                 (
@@ -723,6 +824,7 @@ pub(crate) enum Raw {
     Spawn,
     Insert,
     Remove,
+    Query,
     Despawn,
     Attach,
     Detach,
@@ -787,6 +889,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("spawn", Raw::Spawn, &[Ids, Bytes]),
     f("insert", Raw::Insert, &[Num, Num, Bytes]),
     f("remove", Raw::Remove, &[Num, Num]),
+    f("query", Raw::Query, &[Ids]),
     f("despawn", Raw::Despawn, &[Num]),
     f("attach", Raw::Attach, &[Num, Num, Num]),
     f("detach", Raw::Detach, &[Num]),
@@ -873,20 +976,29 @@ impl Shared {
             }
             Raw::Insert => num(&|sc| sc.insert(a[0].num(), a[1].u32(), a[2].bytes())),
             Raw::Remove => num(&|sc| sc.remove(a[0].num(), a[1].u32())),
+            Raw::Query => {
+                let ids = match &a[0] {
+                    Arg::Ids(ids) => ids.as_slice(),
+                    _ => &[],
+                };
+                let bytes =
+                    |es: Vec<f64>| Ret::Bytes(es.iter().flat_map(|e| e.to_ne_bytes()).collect());
+                self.ret(|sc| sc.query(ids), bytes)
+            }
             Raw::Despawn => num(&|sc| {
-                let e = entity(a[0].num())?;
+                let e = sc.target(a[0].num())?;
                 sc.cmds("despawn")?.despawn(e);
                 Ok(0.0)
             }),
             Raw::Attach => num(&|sc| {
-                let (c, p) = (entity(a[0].num())?, entity(a[1].num())?);
+                let (c, p) = (sc.target(a[0].num())?, entity(a[1].num())?);
                 let b = a[2].num();
                 let before = if b == 0.0 { None } else { Some(entity(b)?) };
                 sc.cmds("attach")?.attach(c, p, before);
                 Ok(0.0)
             }),
             Raw::Detach => num(&|sc| {
-                let e = entity(a[0].num())?;
+                let e = sc.target(a[0].num())?;
                 sc.cmds("detach")?.detach(e);
                 Ok(0.0)
             }),

@@ -120,6 +120,12 @@ impl Host {
         r.map_err(|(code, why)| (code, self.program.remap(why)))
     }
 
+    /// Runs `script.eval`'s code, module `entry`, with `scope`; returns the JSON of
+    /// `{ value, logs }`.
+    pub(crate) fn eval(&self, scope: &mut Scope, entry: &str) -> Result<Option<String>, Fail> {
+        self.enter(Some(scope), |e| e.script_eval(entry))
+    }
+
     /// Evaluates the entry module and calls its `load()`.
     pub(crate) fn load(&self, scope: &mut Scope, entry: &str) -> Result<(), Fail> {
         self.refuel();
@@ -157,6 +163,7 @@ impl Host {
             app,
             boundary,
             cmds: &mut cmds,
+            eval: None,
         };
         // SAFETY: as above; the scope is done with the App once the call returned.
         let app = unsafe { &mut *app };
@@ -200,6 +207,7 @@ impl Host {
                 app: std::ptr::null_mut(),
                 boundary,
                 cmds: &mut cmds,
+                eval: None,
             },
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);

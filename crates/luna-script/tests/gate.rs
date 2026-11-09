@@ -12,6 +12,9 @@
 //! The V8 comparisons time a frame of a script system against the same system written in Rust
 //! over the same World: one where the rows are spread over 4,096 archetypes (chunks of about 24
 //! rows), and one that reads another entity's component per row with `chunk.get`.
+//!
+//! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
+//! the runtime, the code transformed, run and its result parsed.
 
 #![cfg_attr(not(feature = "v8"), allow(dead_code))]
 
@@ -375,4 +378,24 @@ fn transforming_the_turret_script_takes_at_most_0_2_ms() {
     let size = src.len();
     println!("turret.ts ({size} bytes) to JavaScript with a source map: {median:.4} ms");
     assert!(median <= 0.2, "{median:.4} ms");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
+    let mut app = eval_app();
+    let run = |app: &mut luna_app::App| {
+        let t = Instant::now();
+        let r = app.invoke("script.eval", serde_json::json!({ "code": "return 1" }));
+        assert_eq!(r.unwrap()["value"], 1);
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    for _ in 0..5 {
+        run(&mut app);
+    }
+    let mut times: Vec<f64> = (0..50).map(|_| run(&mut app)).collect();
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
+    assert!(median <= 5.0, "{median:.3} ms");
 }

@@ -20,6 +20,7 @@ luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 oxc_allocator = "0.158"
+oxc_ast = "0.158"
 oxc_codegen = { version = "0.158", features = ["sourcemap"] }
 oxc_diagnostics = "0.158"
 oxc_parser = "0.158"
@@ -36,4 +37,3 @@ v8 = { version = "152.2.0", optional = true }
 [dev-dependencies]
 luna-physics-module = { path = "../luna-physics-module" }
 luna-scene = { path = "../luna-scene" }
-oxc_ast = "0.158"

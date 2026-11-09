@@ -204,6 +204,8 @@ pub const VERBS: &[&str] = &[
     "open",
     // Stopping the whole program is not a pause or a disable: nothing resumes it.
     "exit",
+    // Running an agent's code against the engine is none of the verbs above.
+    "eval",
     "stats",
 ];
 

@@ -10,7 +10,7 @@ use crate::docs::{DocStore, Text};
 use crate::hot::{HotModule, Source};
 use crate::module::{Foreign, names_match};
 use crate::{
-    Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
+    Api, Build, CapError, CapabilityRegistry, Contract, Grants, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin,
 };
 
@@ -409,9 +409,14 @@ impl App {
 
     /// The components and channels of other modules that module `i`'s grants do not open.
     fn foreign(&self, i: usize) -> Foreign {
-        let grants = &self.modules[i].manifest.grants;
+        self.foreign_to(&self.modules[i].manifest.grants, Some(i))
+    }
+
+    /// The components and channels of every module but `except` that `grants` do not open.
+    pub(crate) fn foreign_to(&self, grants: &Grants, except: Option<usize>) -> Foreign {
         let mut f = Foreign::default();
-        for (_, rec) in self.modules.iter().enumerate().filter(|(j, _)| *j != i) {
+        let others = self.modules.iter().enumerate();
+        for (_, rec) in others.filter(|(j, _)| Some(*j) != except) {
             let owner = &rec.manifest.name;
             if !grants.world_write.contains(owner) {
                 let gpu = rec

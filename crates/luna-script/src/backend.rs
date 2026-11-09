@@ -154,6 +154,12 @@ pub(crate) trait Engine: Send + Sync {
         output: &mut [u8],
         exclusive: bool,
     ) -> Result<(), Fail>;
+    /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
+    /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. Only the sandbox runs it.
+    fn script_eval(&self, entry: &str) -> Result<Option<String>, Fail> {
+        let _ = entry;
+        Err((status::PANIC, "script.eval runs on QuickJS-NG only".into()))
+    }
     /// Refills a sandboxed module's fuel; engines without fuel ignore it.
     fn refuel(&self) {}
 }

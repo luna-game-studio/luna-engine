@@ -1,6 +1,11 @@
-//! The generated TypeScript declarations: `luna.d.ts` against the runtime.
+//! The generated TypeScript declarations: `luna.d.ts` against the runtime, and
+//! `script.describe`, which hands them to agents.
+
+mod common;
 
 use std::collections::BTreeSet;
+
+use serde_json::json;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Declaration, Statement};
@@ -45,4 +50,48 @@ fn luna_d_ts_matches_the_runtime() {
     let declared = value_exports("luna.d.ts", luna_script::LUNA_D_TS);
     assert!(runtime.contains("component") && runtime.contains("Status"));
     assert_eq!(runtime, declared);
+}
+
+#[test]
+fn describe_returns_the_declarations_of_luna_physics_query() {
+    let mut app = common::app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
+
+    let d = app
+        .invoke("script.describe", json!({ "api": "luna.physics.query.v1" }))
+        .unwrap();
+
+    let text = d["declarations"].as_str().unwrap();
+    assert!(
+        text.contains("import { query } from \"luna.physics\"")
+            && text.contains("export declare const query: ApiTable<{")
+            && text.contains("  raycast(input: { origin: [number, number, number];"),
+        "{text}"
+    );
+    let docs = d["docs"].as_array().unwrap();
+    let raycast = docs
+        .iter()
+        .find(|e| e["id"] == "luna.physics.query.v1.raycast")
+        .unwrap_or_else(|| panic!("{docs:?}"));
+    let summary = raycast["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("The first body a ray hits"),
+        "{summary}"
+    );
+
+    let runtime = app.invoke("script.describe", json!({})).unwrap();
+    assert_eq!(runtime["declarations"], luna_script::LUNA_D_TS);
+    let one = app.invoke(
+        "script.describe",
+        json!({ "component": "luna-scene::Transform" }),
+    );
+    let one = one.unwrap()["declarations"].as_str().unwrap().to_string();
+    assert!(
+        one.contains("export interface Transform {") && !one.contains("raycast"),
+        "{one}"
+    );
+    let none = app.invoke("script.describe", json!({ "channel": "t.none::X" }));
+    assert_eq!(none.unwrap_err().status(), luna_abi::status::NOT_FOUND);
 }

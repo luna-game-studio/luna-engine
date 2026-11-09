@@ -168,6 +168,23 @@ async fn invoke_returns_the_capability_output() {
 }
 
 #[tokio::test]
+async fn script_eval_over_the_link_returns_the_value_and_logs() {
+    let (b, _engine) = bridge_with_engine().await;
+    let code = "const n: number = 6;\nconsole.log(\"computing\", n);\nreturn n * 7;";
+    let r = call(
+        &b,
+        "luna_invoke",
+        json!({"id": "script.eval", "args": {"code": code}}),
+    )
+    .await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(
+        r.structured_content.unwrap(),
+        json!({"value": 42, "logs": ["computing 6"]})
+    );
+}
+
+#[tokio::test]
 async fn invoke_without_an_engine_tells_the_agent_how_to_connect_one() {
     let b = bridge().await;
     let r = b

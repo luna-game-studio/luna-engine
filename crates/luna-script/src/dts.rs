@@ -110,37 +110,45 @@ pub fn contract_declarations(app: &mut App, module: &str) -> Option<String> {
          \"luna\";\n"
     );
     for (name, _, desc) in &c.components {
-        let full = desc["name"].as_str().unwrap_or_default();
         s += "\n";
-        s += &doc(&summary(app, full), "");
-        s += &interface(name, desc);
-        s += &view(name, desc);
-        s += &format!("export declare const {name}: ComponentHandle<{name}, {name}View>;\n");
+        s += &data_declaration(app, name, desc, "ComponentHandle");
     }
     for (name, _, desc) in &c.channels {
-        let full = desc["name"].as_str().unwrap_or_default();
         s += "\n";
-        s += &doc(&summary(app, full), "");
-        s += &interface(name, desc);
-        s += &view(name, desc);
-        s += &format!("export declare const {name}: ChannelHandle<{name}, {name}View>;\n");
+        s += &data_declaration(app, name, desc, "ChannelHandle");
     }
     for (name, d) in &c.apis {
-        let table = d["api"]["name"].as_str().unwrap_or_default();
-        let minor = &d["api"]["minor"];
-        s += &format!("\n/** API table `{table}`, minor {minor}. */\n");
-        s += &format!("export declare const {name}: ApiTable<{{\n");
-        for f in d["functions"].as_array().into_iter().flatten() {
-            let thread = f["thread"].as_str().unwrap_or_default();
-            let text = f["doc"].as_str().unwrap_or_default();
-            s += &doc(&format!("{text} ({thread})"), "  ");
-            let entry = f["name"].as_str().unwrap_or_default();
-            let (i, o) = (record(&f["input"]), record(&f["output"]));
-            s += &format!("  {entry}(input: {i}): {o};\n");
-        }
-        s += "}>;\n";
+        s += "\n";
+        s += &api_declaration(name, d);
     }
     Some(s)
+}
+
+/// The declarations of a component or channel exported as `name`: its doc summary, records,
+/// view and the handle constant of type `handle`.
+pub(crate) fn data_declaration(app: &mut App, name: &str, desc: &Value, handle: &str) -> String {
+    let full = desc["name"].as_str().unwrap_or_default();
+    let mut s = doc(&summary(app, full), "");
+    s += &interface(name, desc);
+    s += &view(name, desc);
+    s + &format!("export declare const {name}: {handle}<{name}, {name}View>;\n")
+}
+
+/// The declaration of the API table described by `d`, exported as `name`.
+pub(crate) fn api_declaration(name: &str, d: &Value) -> String {
+    let table = d["api"]["name"].as_str().unwrap_or_default();
+    let minor = &d["api"]["minor"];
+    let mut s = format!("/** API table `{table}`, minor {minor}. */\n");
+    s += &format!("export declare const {name}: ApiTable<{{\n");
+    for f in d["functions"].as_array().into_iter().flatten() {
+        let thread = f["thread"].as_str().unwrap_or_default();
+        let text = f["doc"].as_str().unwrap_or_default();
+        s += &doc(&format!("{text} ({thread})"), "  ");
+        let entry = f["name"].as_str().unwrap_or_default();
+        let (i, o) = (record(&f["input"]), record(&f["output"]));
+        s += &format!("  {entry}(input: {i}): {o};\n");
+    }
+    s + "}>;\n"
 }
 
 /// `luna.d.ts` and `<module>.d.ts` for every enabled module of `app`, by file name.

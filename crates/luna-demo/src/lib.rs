@@ -103,6 +103,10 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
     let mut app = app(RendererConfig::default());
     app.add_module(agent_link()).expect("agent link module");
     load_example_script(&mut app);
+    // Agents drive the demo, so they may run code in it.
+    let host = app.world.find_singleton(luna::luna_script::MODULE);
+    let settings = host.and_then(|e| app.world.get_mut::<luna::luna_script::ScriptSettings>(e));
+    settings.expect("luna.script is loaded").eval = 1;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(docs) = luna_docs_http::DocsHttp::from_env() {
         app.add_module(docs).expect("docs server module");

@@ -293,3 +293,35 @@ export declare function capability(
   desc: CapabilityDesc,
   handler: (cx: CapabilityContext, args: any) => unknown,
 ): void;
+
+/** The World as `script.eval` code sees it: reads, and writes applied at once. */
+export interface EvalWorld extends Commands {
+  /** Component `h` of entity `e`, or undefined if it has none. */
+  get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
+  /** The entities that have every component of `handles`; none given, every entity. */
+  query(...handles: ComponentHandle[]): Entity[];
+  /** The events of a channel from cursor `since` on; keep `next` for the next read. */
+  events<W>(ch: ChannelHandle<any, W>, since?: number): Events<W>;
+  /** Entity `e`'s blob `b`, or undefined if it has none. */
+  blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
+  /** The singleton entity `name`, created if new. */
+  singleton(name: string): Entity;
+  symbol(name: string): number;
+  symbolName(id: number): string;
+  /** Sets the given fields of component `h`, which entity `e` must have. */
+  set<V>(e: Entity, h: ComponentHandle<V>, values: Partial<V>): void;
+  send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+}
+
+/** What `script.eval` code gets as `luna`. The code is the body of an async function and may
+ *  import `luna` and the contract module of any enabled module. */
+export interface EvalLuna {
+  readonly world: EvalWorld;
+  /** A wrapper over any API table an enabled module provides, exclusive entries included. */
+  api<E>(table: ApiTable<E>): E;
+  api(table: string): any;
+  /** Runs capability `id` now and returns its result: a read-only one of any area the eval's
+   *  grants open, a mutating or destructive one only when `grants.invoke` names its area. */
+  invoke(id: string, args?: object): any;
+  readonly Status: typeof Status;
+}
