@@ -205,10 +205,8 @@ pub(crate) fn touch(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) 
     if r.kind != INPUT_TOUCH {
         return false;
     }
-    let (Some(&j), Some(&state)) = (
-        world.get::<UiJoystick>(e),
-        world.get::<UiJoystickState>(e),
-    ) else {
+    let (Some(&j), Some(&state)) = (world.get::<UiJoystick>(e), world.get::<UiJoystickState>(e))
+    else {
         return false;
     };
     let Some(p) = input::local_point(world, e, at) else {
@@ -312,14 +310,10 @@ pub(crate) fn draws(world: &World, e: Entity) -> bool {
 /// The base's and the tip's style boxes, under the node's own drawing; nothing while
 /// `VISIBILITY_WHEN_TOUCHED` and not pressed.
 pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let (Some(j), Some(s)) = (
-        world.get::<UiJoystick>(e),
-        world.get::<UiJoystickState>(e),
-    ) else {
+    let (Some(j), Some(s)) = (world.get::<UiJoystick>(e), world.get::<UiJoystickState>(e)) else {
         return vec![];
     };
-    if world.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed
-    {
+    if world.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed {
         return vec![];
     }
     let mut l = DrawList::new();

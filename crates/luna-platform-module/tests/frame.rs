@@ -262,16 +262,28 @@ fn code_holds_an_action_pressed_across_frames_until_it_releases_it() {
     assert_eq!(a.strength, 0.4);
     frame(&mut app, vec![], 16);
     let a = state(&mut app, "jump");
-    assert_eq!((a.pressed, a.just_pressed, a.presses), (1, 0, 1), "still held");
+    assert_eq!(
+        (a.pressed, a.just_pressed, a.presses),
+        (1, 0, 1),
+        "still held"
+    );
     assert_eq!(a.strength, 0.4);
     frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
-    assert_eq!(state(&mut app, "jump").strength, 1.0, "the strongest input wins");
+    assert_eq!(
+        state(&mut app, "jump").strength,
+        1.0,
+        "the strongest input wins"
+    );
     frame(&mut app, vec![key(KeyCode::Space, "Space", false)], 16);
     assert_eq!(state(&mut app, "jump").presses, 1, "one press throughout");
 
     release_action(&mut app.world, jump, Some(owner));
     let a = state(&mut app, "jump");
-    assert_eq!((a.pressed, a.just_released, a.releases), (0, 1, 1), "at once");
+    assert_eq!(
+        (a.pressed, a.just_released, a.releases),
+        (0, 1, 1),
+        "at once"
+    );
     frame(&mut app, vec![], 16);
     let a = state(&mut app, "jump");
     assert_eq!((a.pressed, a.just_released, a.releases), (0, 0, 1));

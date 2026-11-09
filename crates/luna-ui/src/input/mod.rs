@@ -45,7 +45,6 @@ pub use focus::{
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
 pub(crate) use hit::local as local_point;
 pub(crate) use hit::shown_in;
-pub(crate) use shortcut::matches as matches_shortcut;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
@@ -54,6 +53,7 @@ pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
 };
+pub(crate) use shortcut::matches as matches_shortcut;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};

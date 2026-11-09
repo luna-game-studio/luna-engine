@@ -68,7 +68,11 @@ fn a_touch_without_moving_is_a_tap() {
     let (mut ui, _) = joystick(|_| {});
     touch(&mut ui, Started, [100.0, 100.0]);
     touch(&mut ui, Ended, [100.0, 100.0]);
-    let want = [("pressed", [0.0; 2]), ("released", [0.0; 2]), ("tapped", [0.0; 2])];
+    let want = [
+        ("pressed", [0.0; 2]),
+        ("released", [0.0; 2]),
+        ("tapped", [0.0; 2]),
+    ];
     assert_eq!(signals(&mut ui), named(&want));
 }
 
@@ -97,7 +101,11 @@ fn going_back_into_the_dead_zone_cancels_the_flick_once() {
     touch(&mut ui, Moved, [140.0, 100.0]);
     touch(&mut ui, Moved, [105.0, 100.0]);
     touch(&mut ui, Moved, [102.0, 100.0]);
-    assert_eq!(action(&mut ui, "ui_right").0, 0, "no input in the dead zone");
+    assert_eq!(
+        action(&mut ui, "ui_right").0,
+        0,
+        "no input in the dead zone"
+    );
     touch(&mut ui, Ended, [102.0, 100.0]);
     let want = [
         ("pressed", [0.0; 2]),
@@ -128,7 +136,11 @@ fn input_is_scaled_past_the_dead_zone_and_the_tip_stays_in_the_clamp_zone() {
         (s.tip, s.input, s.raw),
         ([100.0, 60.0], [0.0, -1.0], [0.0, -1.0])
     );
-    assert_eq!(action(&mut ui, "ui_left").0, 0, "the other axis' action is released");
+    assert_eq!(
+        action(&mut ui, "ui_left").0,
+        0,
+        "the other axis' action is released"
+    );
     assert_eq!(action(&mut ui, "ui_up"), (1, 1.0));
 }
 
@@ -139,16 +151,27 @@ fn a_fixed_joystick_takes_touches_on_its_base_only_and_a_dynamic_one_anywhere() 
     assert!(signals(&mut ui).is_empty(), "outside the base's square");
     touch(&mut ui, Ended, [20.0, 30.0]);
     touch(&mut ui, Started, [50.0, 149.0]);
-    assert_eq!(signals(&mut ui), named(&[("pressed", [0.0; 2])]), "its corner");
+    assert_eq!(
+        signals(&mut ui),
+        named(&[("pressed", [0.0; 2])]),
+        "its corner"
+    );
     assert_eq!(ui.get::<UiJoystickState>(j).base, [100.0; 2]);
 
     let (mut ui, j) = joystick(|j| j.mode = JOYSTICK_DYNAMIC);
     touch(&mut ui, Started, [20.0, 30.0]);
     assert_eq!(signals(&mut ui), named(&[("pressed", [0.0; 2])]));
     let s = ui.get::<UiJoystickState>(j);
-    assert_eq!((s.base, s.tip, s.input), ([20.0, 30.0], [20.0, 30.0], [0.0; 2]));
+    assert_eq!(
+        (s.base, s.tip, s.input),
+        ([20.0, 30.0], [20.0, 30.0], [0.0; 2])
+    );
     touch(&mut ui, Ended, [20.0, 30.0]);
-    assert_eq!(ui.get::<UiJoystickState>(j).base, [100.0; 2], "back to rest");
+    assert_eq!(
+        ui.get::<UiJoystickState>(j).base,
+        [100.0; 2],
+        "back to rest"
+    );
 }
 
 #[test]
@@ -163,7 +186,11 @@ fn a_following_joystick_drags_its_base_while_the_finger_is_inside() {
     );
     touch(&mut ui, Moved, [300.0, 100.0]);
     let s = ui.get::<UiJoystickState>(j);
-    assert_eq!((s.base, s.tip), ([140.0, 100.0], [190.0, 100.0]), "outside it stays");
+    assert_eq!(
+        (s.base, s.tip),
+        ([140.0, 100.0], [190.0, 100.0]),
+        "outside it stays"
+    );
 }
 
 #[test]
@@ -174,7 +201,10 @@ fn one_finger_drives_it_and_touches_outside_are_ignored() {
     ui.touch(2, Moved, [150.0, 100.0]);
     assert_eq!(ui.get::<UiJoystickState>(j).input, [0.0; 2]);
     ui.touch(2, Ended, [150.0, 100.0]);
-    assert!(ui.get::<UiJoystickState>(j).pressed, "the second finger does not end it");
+    assert!(
+        ui.get::<UiJoystickState>(j).pressed,
+        "the second finger does not end it"
+    );
     assert_eq!(signals(&mut ui), named(&[("pressed", [0.0; 2])]));
     ui.touch(1, Ended, [100.0, 100.0]);
     ui.touch(3, Started, [300.0, 100.0]);

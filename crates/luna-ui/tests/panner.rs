@@ -40,14 +40,25 @@ fn the_wheel_zooms_by_the_zoom_factor_and_pans_with_ctrl_by_default() {
     let shift = mods(false, true, false);
     // A wheel line up (`y` +1) is Godot's wheel up.
     assert_eq!(wheel(&mut p, [0.0, 1.0], NONE), (zoom(1.1), true));
-    assert_eq!(wheel(&mut p, [0.0, -3.0], NONE), (zoom(1.0 / 1.1), true), "one step");
+    assert_eq!(
+        wheel(&mut p, [0.0, -3.0], NONE),
+        (zoom(1.0 / 1.1), true),
+        "one step"
+    );
     let pan = |x, y| Some(PanOut::Pan([x, y]));
     assert_eq!(wheel(&mut p, [0.0, -1.0], ctrl), (pan(0.0, -32.0), true));
     assert_eq!(wheel(&mut p, [-1.0, 0.0], ctrl), (pan(-32.0, 0.0), true));
-    assert_eq!(wheel(&mut p, [0.0, 1.0], shift), (None, false), "shift alone");
+    assert_eq!(
+        wheel(&mut p, [0.0, 1.0], shift),
+        (None, false),
+        "shift alone"
+    );
     assert_eq!(wheel(&mut p, [1.0, 0.0], NONE), (None, false), "sideways");
     let ctrl_shift = mods(true, true, false);
-    assert_eq!(wheel(&mut p, [0.0, -1.0], ctrl_shift), (pan(-32.0, 0.0), true));
+    assert_eq!(
+        wheel(&mut p, [0.0, -1.0], ctrl_shift),
+        (pan(-32.0, 0.0), true)
+    );
 }
 
 #[test]
@@ -60,9 +71,16 @@ fn the_scroll_pans_scheme_pans_with_the_wheel_and_zooms_with_ctrl() {
     let ctrl = mods(true, false, false);
     let pan = |x, y| Some(PanOut::Pan([x, y]));
     assert_eq!(wheel(&mut p, [0.0, -2.0], NONE), (pan(0.0, -20.0), true));
-    assert_eq!(wheel(&mut p, [0.0, -1.0], mods(false, true, false)), (pan(-10.0, 0.0), true));
+    assert_eq!(
+        wheel(&mut p, [0.0, -1.0], mods(false, true, false)),
+        (pan(-10.0, 0.0), true)
+    );
     assert_eq!(wheel(&mut p, [0.0, -1.0], ctrl), (zoom(1.0 / 1.1), true));
-    assert_eq!(wheel(&mut p, [1.0, 0.0], ctrl), (None, false), "ctrl sideways");
+    assert_eq!(
+        wheel(&mut p, [1.0, 0.0], ctrl),
+        (None, false),
+        "ctrl sideways"
+    );
     p.pan_axis = PAN_AXIS_HORIZONTAL;
     assert_eq!(wheel(&mut p, [0.0, -1.0], NONE), (pan(-10.0, 0.0), true));
     p.pan_axis = PAN_AXIS_VERTICAL;
@@ -92,24 +110,40 @@ fn the_middle_button_drags_the_view_and_ctrl_middle_drags_a_zoom() {
     assert_eq!(motion(&mut p, [0.0, 0.0]), (None, false), "no drag");
     assert!(button(&mut p, MouseButton::Middle, true, NONE));
     assert!(p.is_panning());
-    assert_eq!(motion(&mut p, [15.0, 18.0]), (Some(PanOut::Pan([5.0, -2.0])), true));
+    assert_eq!(
+        motion(&mut p, [15.0, 18.0]),
+        (Some(PanOut::Pan([5.0, -2.0])), true)
+    );
     assert!(button(&mut p, MouseButton::Middle, false, NONE));
     assert!(!p.is_panning());
 
-    assert!(button(&mut p, MouseButton::Middle, true, mods(true, false, false)));
+    assert!(button(
+        &mut p,
+        MouseButton::Middle,
+        true,
+        mods(true, false, false)
+    ));
     let (out, used) = motion(&mut p, [15.0, 30.0]);
     assert!(used);
     let Some(PanOut::Zoom { factor, origin }) = out else {
         panic!("{out:?}")
     };
     assert_eq!(origin, AT, "at the press");
-    assert!((factor - (1.0 - 10.0 * 1.1 * 0.01)).abs() < 1e-6, "down zooms out");
+    assert!(
+        (factor - (1.0 - 10.0 * 1.1 * 0.01)).abs() < 1e-6,
+        "down zooms out"
+    );
     p.zoom_style = ZOOM_HORIZONTAL;
     let Some(PanOut::Zoom { factor, .. }) = motion(&mut p, [25.0, 30.0]).0 else {
         panic!()
     };
     assert!((factor - (1.0 + 10.0 * 1.1 * 0.01)).abs() < 1e-6);
-    assert!(button(&mut p, MouseButton::Middle, false, mods(true, false, false)));
+    assert!(button(
+        &mut p,
+        MouseButton::Middle,
+        false,
+        mods(true, false, false)
+    ));
     assert_eq!(motion(&mut p, [0.0, 0.0]), (None, false));
 }
 
@@ -124,8 +158,16 @@ fn other_buttons_drag_only_when_enabled_and_alt_ignores_buttons() {
     p.force_drag = true;
     assert!(button(&mut p, MouseButton::Left, true, NONE));
     assert!(p.is_panning());
-    assert!(!button(&mut p, MouseButton::Left, false, NONE), "a left release goes on");
-    assert!(!button(&mut p, MouseButton::Middle, true, mods(false, false, true)));
+    assert!(
+        !button(&mut p, MouseButton::Left, false, NONE),
+        "a left release goes on"
+    );
+    assert!(!button(
+        &mut p,
+        MouseButton::Middle,
+        true,
+        mods(false, false, true)
+    ));
     assert!(!p.is_panning());
 }
 
@@ -138,9 +180,16 @@ fn the_pan_key_pans_with_the_left_button_or_alone_with_simple_panning() {
     let mut p = UiViewPanner::default();
     assert!(key(&mut p, true, NONE));
     assert!(p.is_panning(), "the key held counts as panning");
-    assert_eq!(motion(&mut p, [20.0, 20.0]), (None, false), "but needs the button");
+    assert_eq!(
+        motion(&mut p, [20.0, 20.0]),
+        (None, false),
+        "but needs the button"
+    );
     assert!(button(&mut p, MouseButton::Left, true, NONE));
-    assert_eq!(motion(&mut p, [25.0, 20.0]), (Some(PanOut::Pan([15.0, 0.0])), true));
+    assert_eq!(
+        motion(&mut p, [25.0, 20.0]),
+        (Some(PanOut::Pan([15.0, 0.0])), true)
+    );
     assert!(!button(&mut p, MouseButton::Left, false, NONE));
     assert!(key(&mut p, false, NONE));
     assert!(!p.is_panning());
@@ -150,14 +199,23 @@ fn the_pan_key_pans_with_the_left_button_or_alone_with_simple_panning() {
         ..NONE
     };
     assert!(key(&mut p, true, left), "pressed while the button is held");
-    assert_eq!(motion(&mut p, [30.0, 20.0]), (Some(PanOut::Pan([20.0, 0.0])), true));
+    assert_eq!(
+        motion(&mut p, [30.0, 20.0]),
+        (Some(PanOut::Pan([20.0, 0.0])), true)
+    );
     assert!(key(&mut p, false, left));
     assert_eq!(motion(&mut p, [35.0, 20.0]), (None, false));
 
     p.simple_panning = true;
     assert!(key(&mut p, true, NONE));
-    assert_eq!(motion(&mut p, [40.0, 20.0]), (Some(PanOut::Pan([5.0, 0.0])), true));
-    assert!(!button(&mut p, MouseButton::Left, true, NONE), "the button is free");
+    assert_eq!(
+        motion(&mut p, [40.0, 20.0]),
+        (Some(PanOut::Pan([5.0, 0.0])), true)
+    );
+    assert!(
+        !button(&mut p, MouseButton::Left, true, NONE),
+        "the button is free"
+    );
     p.input(PanInput::PanKey { pressed: true }, NONE);
     p.release_pan_key();
     assert!(!p.is_panning());
@@ -198,7 +256,11 @@ fn a_finger_drags_the_view_unless_touch_drives_the_mouse() {
         p.input(touch(4, Moved, [2.0, 3.0]), own),
         (Some(PanOut::Pan([2.0, 3.0])), false)
     );
-    assert_eq!(p.input(touch(5, Moved, [0.0, 0.0]), own), (None, false), "one finger");
+    assert_eq!(
+        p.input(touch(5, Moved, [0.0, 0.0]), own),
+        (None, false),
+        "one finger"
+    );
     assert_eq!(p.input(touch(4, Ended, [2.0, 3.0]), own), (None, false));
     assert_eq!(p.input(touch(5, Moved, [1.0, 0.0]), own), (None, false));
     assert_eq!(p.input(touch(6, Started, [0.0, 0.0]), NONE), (None, false));

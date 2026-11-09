@@ -87,24 +87,37 @@ impl Default for UiViewPanner {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PanInput {
     /// Scroll in lines, `y` up and `x` left positive (the platform's wheel).
-    Wheel { lines: [f32; 2], at: [f32; 2] },
+    Wheel {
+        lines: [f32; 2],
+        at: [f32; 2],
+    },
     Button {
         button: MouseButton,
         pressed: bool,
         at: [f32; 2],
     },
-    Motion { at: [f32; 2] },
+    Motion {
+        at: [f32; 2],
+    },
     /// Pinch: above 1 zooms in.
-    Magnify { factor: f32, at: [f32; 2] },
+    Magnify {
+        factor: f32,
+        at: [f32; 2],
+    },
     /// Two fingers moved by `delta`.
-    PanGesture { delta: [f32; 2], at: [f32; 2] },
+    PanGesture {
+        delta: [f32; 2],
+        at: [f32; 2],
+    },
     Touch {
         id: u64,
         phase: TouchPhase,
         at: [f32; 2],
     },
     /// The pan key went down (repeats included) or up.
-    PanKey { pressed: bool },
+    PanKey {
+        pressed: bool,
+    },
 }
 
 /// What is held while an input arrives.
