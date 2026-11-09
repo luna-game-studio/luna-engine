@@ -2,18 +2,24 @@
 //! uploaded from the CPU each frame and rasterized straight into the G-buffer after the material
 //! resolve, so the lighting pass lights them like the rest of the scene. Both sides are lit.
 //!
-//! [`RenderDynamicMeshes`] is a World resource. Its meshes stay until their owner changes or
-//! removes them. Without meshes the frame has no dynamic mesh pass.
-
-use std::collections::BTreeMap;
+//! A [`DynamicMesh`] entity draws every frame until changed or despawned. Without dynamic meshes
+//! the frame has no dynamic mesh pass.
 
 use bytemuck::{Pod, Zeroable};
+use luna_ecs::{Entity, World, component};
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
+use crate::debug_draw::words;
 use crate::gpu::{GpuBuffer, Variants};
 use crate::shaders;
+
+/// Blob of a [`DynamicMesh`]: its vertices in world space, 24 bytes each (little-endian `f32`
+/// position x, y, z, then normal x, y, z), as [`DynamicVertex`] lays them out.
+pub const DYNAMIC_VERTICES_BLOB: &str = "luna-renderer::dynamic_vertices";
+/// Blob of a [`DynamicMesh`]: little-endian `u32` indices into its vertices, three per triangle.
+pub const DYNAMIC_INDICES_BLOB: &str = "luna-renderer::dynamic_indices";
 
 /// One vertex of a dynamic mesh, in world space.
 #[repr(C)]
@@ -24,21 +30,66 @@ pub struct DynamicVertex {
     pub normal: [f32; 3],
 }
 
-/// A triangle mesh drawn with a `Material` entity (none: the default material; its textures are
-/// not sampled: dynamic meshes have no texture coordinates).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DynamicMesh {
-    pub vertices: Vec<DynamicVertex>,
-    /// Three per triangle, into `vertices`. A mesh with an index past its vertices, or a count
-    /// that is not a multiple of three, is not drawn.
-    pub indices: Vec<u32>,
-    pub material: Option<luna_ecs::Entity>,
+component! {
+    /// A triangle mesh drawn every frame from the entity's [`DYNAMIC_VERTICES_BLOB`] and
+    /// [`DYNAMIC_INDICES_BLOB`] with `Material` entity `material` (none: the default material;
+    /// its textures are not sampled: dynamic meshes have no texture coordinates). A mesh with an
+    /// index past its vertices, or a count that is not a multiple of three, is not drawn.
+    pub struct DynamicMesh {
+        pub material: Option<Entity>,
+    }
 }
 
-/// The dynamic meshes every frame draws, by an id their owner picks (such as the bits of the
-/// entity they belong to). World data.
+/// Gives entity `e` the vertices and indices of a [`DynamicMesh`].
+pub fn set_dynamic_mesh(world: &mut World, e: Entity, vertices: &[DynamicVertex], indices: &[u32]) {
+    let (v, i) = (
+        world.register_blob(DYNAMIC_VERTICES_BLOB),
+        world.register_blob(DYNAMIC_INDICES_BLOB),
+    );
+    world.set_blob(e, v, bytemuck::cast_slice::<_, u8>(vertices));
+    world.set_blob(e, i, bytemuck::cast_slice::<_, u8>(indices));
+}
+
+/// Every drawable mesh of `meshes` packed into one vertex and one index array (indices rebased
+/// onto the packed vertices), with per mesh its first index, index count and material.
 #[derive(Default)]
-pub struct RenderDynamicMeshes(pub BTreeMap<u64, DynamicMesh>);
+pub(crate) struct Packed {
+    vertices: Vec<u8>,
+    indices: Vec<u32>,
+    draws: Vec<(u32, u32, Option<Entity>)>,
+}
+
+impl Packed {
+    pub fn new(world: &mut World, meshes: &[(Entity, DynamicMesh)]) -> Self {
+        let (vb, ib) = (
+            world.register_blob(DYNAMIC_VERTICES_BLOB),
+            world.register_blob(DYNAMIC_INDICES_BLOB),
+        );
+        let mut p = Packed::default();
+        for &(e, m) in meshes {
+            let vertices = world.blob(e, vb).unwrap_or_default();
+            let n = (vertices.len() / size_of::<DynamicVertex>()) as u32;
+            let indices = words(world.blob(e, ib).unwrap_or_default());
+            let drawable = !indices.is_empty()
+                && indices.len().is_multiple_of(3)
+                && indices.iter().all(|&i| i < n);
+            if !drawable {
+                continue;
+            }
+            let base = (p.vertices.len() / size_of::<DynamicVertex>()) as u32;
+            let first = p.indices.len() as u32;
+            p.draws.push((first, indices.len() as u32, m.material));
+            p.vertices
+                .extend_from_slice(&vertices[..n as usize * size_of::<DynamicVertex>()]);
+            p.indices.extend(indices.iter().map(|i| base + i));
+        }
+        p
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.draws.is_empty()
+    }
+}
 
 /// The dynamic mesh pass's pipeline (made on the first frame with dynamic meshes) and the
 /// buffers every mesh's vertices and indices are packed into each frame.
@@ -108,30 +159,20 @@ impl DynamicGpu {
         })
     }
 
-    /// Packs every drawable mesh into the vertex and index buffers (indices rebased onto the
-    /// packed vertices) and uploads them.
+    /// Uploads the packed meshes; `material` gives a material entity's index.
     pub fn prepare(
         &mut self,
         device: &mut Device,
-        meshes: &RenderDynamicMeshes,
-        material: impl Fn(Option<luna_ecs::Entity>) -> u32,
+        packed: Packed,
+        material: impl Fn(Option<Entity>) -> u32,
     ) -> Result<DynamicFrame> {
-        let mut vertices: Vec<DynamicVertex> = vec![];
-        let mut indices: Vec<u32> = vec![];
-        let mut draws = vec![];
-        for m in meshes.0.values().filter(|m| drawable(m)) {
-            let base = vertices.len() as u32;
-            draws.push([
-                indices.len() as u32,
-                m.indices.len() as u32,
-                material(m.material),
-            ]);
-            vertices.extend_from_slice(&m.vertices);
-            indices.extend(m.indices.iter().map(|i| base + i));
-        }
-        self.vertices
-            .write(device, bytemuck::cast_slice(&vertices))?;
-        self.indices.write(device, bytemuck::cast_slice(&indices))?;
+        let draws = packed.draws.iter();
+        let draws = draws
+            .map(|&(first, count, m)| [first, count, material(m)])
+            .collect();
+        self.vertices.write(device, &packed.vertices)?;
+        self.indices
+            .write(device, bytemuck::cast_slice(&packed.indices))?;
         Ok(DynamicFrame {
             layout: self.layout,
             pipeline: self.pipeline,
@@ -140,16 +181,6 @@ impl DynamicGpu {
             draws,
         })
     }
-}
-
-fn drawable(m: &DynamicMesh) -> bool {
-    let n = m.vertices.len() as u32;
-    !m.indices.is_empty() && m.indices.len().is_multiple_of(3) && m.indices.iter().all(|&i| i < n)
-}
-
-/// Whether any mesh would be drawn.
-pub(crate) fn any_drawable(meshes: &RenderDynamicMeshes) -> bool {
-    meshes.0.values().any(drawable)
 }
 
 impl DynamicFrame {
