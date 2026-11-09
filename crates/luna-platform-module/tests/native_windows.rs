@@ -7,7 +7,7 @@ use luna_platform::{InputEvent, Instant, MouseButton, Services, Time};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_CLOSE_REQUESTED, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED,
     INPUT_WINDOW, NATIVE_BORDERLESS, NATIVE_POPUP, NativeWindow, NativeWindows, PLATFORM,
-    PlatformFrame, PlatformModule, Window,
+    PlatformFrame, PlatformModule, ScreenReader, Window,
 };
 use serde_json::json;
 
@@ -138,4 +138,36 @@ fn without_native_windows_the_platform_says_so() {
     frame(&mut app, vec![]);
     let platform = app.world.find_singleton(PLATFORM).unwrap();
     assert!(app.world.get::<NativeWindows>(platform).is_none());
+}
+
+#[test]
+fn a_native_windows_screen_reader_shows_on_its_entity() {
+    let mut app = with_windows();
+    let e: Entity = app.world.spawn((NativeWindow {
+        present: None,
+        position: [0.0; 2],
+        size: [100.0, 50.0],
+        flags: 0,
+    },));
+    frame(&mut app, vec![]);
+    assert!(app.world.get::<ScreenReader>(e).is_none(), "no reader yet");
+    services(&app).activate_a11y_in(e.to_bits());
+    frame(&mut app, vec![]);
+    let r = *app.world.get::<ScreenReader>(e).unwrap();
+    assert_eq!((r.active, r.requests), (1, 1));
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    let main = *app.world.get::<ScreenReader>(platform).unwrap();
+    assert_eq!(main.active, 0, "the main window's reader is apart");
+
+    services(&app).deactivate_a11y_in(e.to_bits());
+    frame(&mut app, vec![]);
+    assert_eq!(app.world.get::<ScreenReader>(e).unwrap().active, 0);
+    services(&app).activate_a11y_in(e.to_bits());
+    app.world.remove::<NativeWindow>(e);
+    frame(&mut app, vec![]);
+    frame(&mut app, vec![]);
+    assert!(
+        app.world.get::<ScreenReader>(e).is_none(),
+        "a closed window has no reader"
+    );
 }
