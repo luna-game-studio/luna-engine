@@ -1,0 +1,9 @@
+[package]
+name = "ecs-rt-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ecs-host.workspace = true

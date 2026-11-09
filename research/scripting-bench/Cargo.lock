@@ -1461,6 +1461,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecs-host"
+version = "0.1.0"
+dependencies = [
+ "bench-core",
+ "luna-ecs",
+ "rayon",
+]
+
+[[package]]
+name = "ecs-rt-luau"
+version = "0.1.0"
+dependencies = [
+ "ecs-host",
+ "mlua",
+]
+
+[[package]]
+name = "ecs-rt-native"
+version = "0.1.0"
+dependencies = [
+ "ecs-host",
+]
+
+[[package]]
+name = "ecs-rt-quickjs"
+version = "0.1.0"
+dependencies = [
+ "ecs-host",
+ "rquickjs",
+]
+
+[[package]]
+name = "ecs-rt-v8"
+version = "0.1.0"
+dependencies = [
+ "ecs-host",
+ "v8",
+]
+
+[[package]]
+name = "ecs-web"
+version = "0.1.0"
+dependencies = [
+ "ecs-host",
+ "ecs-rt-quickjs",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2675,6 +2724,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ea012e8a8aaff2f7b6c788fad41a60630003b6a0932bcf045f7d14952c9bd31"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "luna-ecs"
+version = "0.1.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]
