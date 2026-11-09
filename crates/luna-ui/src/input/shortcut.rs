@@ -40,7 +40,7 @@ pub(crate) fn register(world: &mut World) {
 }
 
 /// Whether `ev` is one of the inputs of shortcut `s`.
-fn matches(world: &mut World, s: Entity, ev: &Device, apple: bool) -> bool {
+pub(crate) fn matches(world: &mut World, s: Entity, ev: &Device, apple: bool) -> bool {
     if world.get::<UiShortcutDef>(s).is_none() {
         return false;
     }

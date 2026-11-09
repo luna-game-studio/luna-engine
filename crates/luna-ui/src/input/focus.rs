@@ -164,6 +164,7 @@ fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
     world.insert(root, (UiWindowFocus::default(),));
     if world.contains(owner) {
         set_state(world, owner, STATE_FOCUSED | STATE_FOCUS_VISIBLE, false);
+        widgets::panner::focus_exited(world, owner);
         let exited = event(world, "focus_exited", cause, owner);
         emit(world, exited, &[]);
     }

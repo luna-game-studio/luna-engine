@@ -7,7 +7,8 @@ use luna_platform::{
 };
 use luna_platform_module::{
     Action, ActionSet, GamepadState, INPUT_KEY, INPUT_PRESSED, INPUT_TEXT, KeyboardState, PLATFORM,
-    PlatformFrame, PlatformModule, PointerState, StepInput, action, key_held,
+    PlatformFrame, PlatformModule, PointerState, StepInput, action, key_held, press_action,
+    release_action,
 };
 
 fn app() -> App {
@@ -248,6 +249,59 @@ fn a_disabled_action_set_presses_none_of_its_actions() {
         1,
         "the ui set still runs"
     );
+}
+
+#[test]
+fn code_holds_an_action_pressed_across_frames_until_it_releases_it() {
+    let mut app = app();
+    let jump = action(&mut app.world, "jump").unwrap();
+    let owner = app.world.spawn_empty();
+    press_action(&mut app.world, jump, 0.4, Some(owner));
+    let a = state(&mut app, "jump");
+    assert_eq!((a.pressed, a.just_pressed, a.presses), (1, 1, 1), "at once");
+    assert_eq!(a.strength, 0.4);
+    frame(&mut app, vec![], 16);
+    let a = state(&mut app, "jump");
+    assert_eq!(
+        (a.pressed, a.just_pressed, a.presses),
+        (1, 0, 1),
+        "still held"
+    );
+    assert_eq!(a.strength, 0.4);
+    frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
+    assert_eq!(
+        state(&mut app, "jump").strength,
+        1.0,
+        "the strongest input wins"
+    );
+    frame(&mut app, vec![key(KeyCode::Space, "Space", false)], 16);
+    assert_eq!(state(&mut app, "jump").presses, 1, "one press throughout");
+
+    release_action(&mut app.world, jump, Some(owner));
+    let a = state(&mut app, "jump");
+    assert_eq!(
+        (a.pressed, a.just_released, a.releases),
+        (0, 1, 1),
+        "at once"
+    );
+    frame(&mut app, vec![], 16);
+    let a = state(&mut app, "jump");
+    assert_eq!((a.pressed, a.just_released, a.releases), (0, 0, 1));
+}
+
+#[test]
+fn a_hold_ends_with_its_owner_and_only_its_owner_releases_it() {
+    let mut app = app();
+    let jump = action(&mut app.world, "jump").unwrap();
+    let (a, b) = (app.world.spawn_empty(), app.world.spawn_empty());
+    press_action(&mut app.world, jump, 1.0, Some(a));
+    release_action(&mut app.world, jump, Some(b));
+    frame(&mut app, vec![], 16);
+    assert_eq!(state(&mut app, "jump").pressed, 1, "b holds nothing");
+    app.world.despawn(a);
+    frame(&mut app, vec![], 16);
+    let s = state(&mut app, "jump");
+    assert_eq!((s.pressed, s.just_released), (0, 1));
 }
 
 /// The `StepInput` of `jump` seen by a gameplay system in each fixed step.
