@@ -132,6 +132,7 @@ fn hangs_and_follows(backend: Backend) {
     let Some(mut app) = app(backend) else {
         return;
     };
+    eprintln!("DEBUG backend {backend:?}");
     let head = invoke(
         &mut app,
         "physics.hair.create",
@@ -160,7 +161,8 @@ fn hangs_and_follows(backend: Backend) {
 /// The entities with component `T`.
 fn count<T: luna_ecs::Component>(app: &mut App) -> usize {
     let mut n = 0;
-    app.world.query::<&T>().for_each(&app.world, |_| n += 1);
+    let mut query = app.world.query::<&T>();
+    query.for_each(&mut app.world, |_| n += 1);
     n
 }
 
@@ -177,7 +179,10 @@ fn hair_runs_as_simulate_passes_and_reads_back_only_when_asked() {
         .iter()
         .filter_map(|p| p["name"].as_str())
         .collect();
-    assert!(names.iter().any(|n| n.starts_with("simulate.")), "{names:?}");
+    assert!(
+        names.iter().any(|n| n.starts_with("simulate.")),
+        "{names:?}"
+    );
     assert!(count::<RenderPass>(&mut app) > 0);
     // Nothing comes back from the GPU while no one asks.
     assert_eq!(count::<GpuReadback>(&mut app), 0);
@@ -282,6 +287,17 @@ fn restoring_a_saved_physics_state_rewinds_the_hair_bit_identically() {
     run(&mut app, 30);
     let again = hair_state(&mut app.world, head).unwrap();
     assert_eq!(frames(&mut app, head), 60.0);
+    let diff: Vec<usize> = (0..first.len().min(again.len()))
+        .filter(|&i| first[i] != again[i])
+        .collect();
+    eprintln!(
+        "DEBUG len {} {} diffs {} first {:?} last {:?}",
+        first.len(),
+        again.len(),
+        diff.len(),
+        diff.first(),
+        diff.last()
+    );
     assert!(first == again, "the rewound hair diverged");
 }
 
@@ -340,4 +356,27 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
     app.disable_module(PHYSICS_HAIR).unwrap();
     run(&mut app, 1);
     assert_eq!(f(&stats(&mut app)["strand_draws"]), 0.0);
+}
+
+#[test]
+fn debug_restore_probe() {
+    let _gpu = one_at_a_time();
+    let Some((mut app, head)) = hair_app(30) else {
+        return;
+    };
+    let s = luna_physics_module::hair::save_hair_bytes(&mut app.world).unwrap();
+    luna_physics_module::hair::restore_hair_bytes(&mut app.world, &s).unwrap();
+    run(&mut app, 1);
+    let t1 = hair_state(&mut app.world, head).unwrap();
+    let (mut b, _) = hair_app(31).unwrap();
+    let u = hair_state(&mut b.world, head).unwrap();
+    let diff = (0..t1.len()).filter(|&i| t1[i] != u[i]).count();
+    eprintln!("DEBUG immediate restore + 1: diffs {diff} frames {}", frames(&mut app, head));
+    // Restore after moving on
+    run(&mut app, 5);
+    luna_physics_module::hair::restore_hair_bytes(&mut app.world, &s).unwrap();
+    run(&mut app, 1);
+    let t2 = hair_state(&mut app.world, head).unwrap();
+    let diff = (0..t2.len()).filter(|&i| t2[i] != u[i]).count();
+    eprintln!("DEBUG later restore + 1: diffs {diff} frames {}", frames(&mut app, head));
 }

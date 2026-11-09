@@ -716,7 +716,8 @@ fn a_gpu_buffer_reads_back_what_it_holds_and_other_entities_do_not() {
     let mut app = scene();
     let buffer = storage(&mut app, 8);
     let data = app.world.register_blob(DATA_BLOB);
-    app.world.set_blob(buffer, data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    app.world
+        .set_blob(buffer, data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     app.update();
     assert_eq!(
         read_gpu_buffer(&app.world, buffer).unwrap(),

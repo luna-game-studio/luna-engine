@@ -858,6 +858,16 @@ impl VulkanBackend {
             return Ok(cb);
         }
         let cb = self.begin_commands()?;
+        // Uploads wait for work submitted before them that still reads or writes what they write.
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+        unsafe {
+            self.device
+                .cmd_pipeline_barrier2(cb, &vk::DependencyInfo::default().memory_barriers(&barrier))
+        };
         self.upload = Some(cb);
         Ok(cb)
     }

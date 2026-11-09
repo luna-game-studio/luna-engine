@@ -606,7 +606,13 @@ impl Slots {
                     usage,
                 };
                 let handle = device.create_buffer(&desc)?;
-                device.write_buffer(handle, 0, &vec![0; desc.size as usize])?;
+                // One write: two writes of one buffer may land in either order on some backends.
+                let mut initial = vec![0; desc.size as usize];
+                if let Some(data) = world.blob(e, b.data) {
+                    let len = data.len().min(initial.len()) & !3;
+                    initial[..len].copy_from_slice(&data[..len]);
+                }
+                device.write_buffer(handle, 0, &initial)?;
                 let usage = w.usage;
                 self.buffers.insert(
                     e,
@@ -616,6 +622,7 @@ impl Slots {
                         usage,
                     },
                 );
+                continue;
             }
             let (Some(buffer), Some(data)) = (self.buffers.get(&e), world.blob(e, b.data)) else {
                 continue;

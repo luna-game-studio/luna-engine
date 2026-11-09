@@ -72,7 +72,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         |app, args| {
             let e = entity(&args, "entity")?;
             let positions = boolean(&args, "positions", false)?;
-            hair_info(&app.world, e, positions).map_err(invalid)
+            hair_info(&mut app.world, e, positions).map_err(invalid)
         },
     )?;
     ctx.capability(
