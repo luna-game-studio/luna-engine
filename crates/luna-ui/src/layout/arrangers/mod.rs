@@ -81,6 +81,7 @@ pub enum Arranger {
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
     Menu(crate::widgets::menu::Menu),
+    Scroll(crate::widgets::scroll::Scroll),
 }
 
 impl Arranger {
@@ -117,6 +118,11 @@ impl Arranger {
             let f = crate::widgets::foldable::Foldable::of(world, e, f);
             return Some(Arranger::Foldable(f));
         }
+        if let Some(s) = world.get::<crate::widgets::scroll::UiScroll>(e) {
+            return Some(Arranger::Scroll(crate::widgets::scroll::Scroll::of(
+                world, e, s,
+            )));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -132,6 +138,7 @@ impl Arranger {
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
             Arranger::Menu(_) => "menu",
+            Arranger::Scroll(_) => "scroll",
         }
     }
 
@@ -187,6 +194,11 @@ impl Arranger {
                  and as tall as its height plus the separation, unrounded; the minimum height \
                  is ceiled"
             }
+            Arranger::Scroll(_) => {
+                "scroll: every child gets its minimum size (the view's along an expanding axis) at \
+                 the margins less the scroll position, floored; the room of the vertical bar is \
+                 truncated to whole pixels; the child is then fitted into that slot"
+            }
         }
     }
 
@@ -203,6 +215,7 @@ impl Arranger {
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
             Arranger::Menu(m) => m.measure(),
+            Arranger::Scroll(s) => s.measure(size, kids),
         }
     }
 
@@ -219,6 +232,7 @@ impl Arranger {
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
             Arranger::Menu(m) => m.slots(size, me, kids),
+            Arranger::Scroll(s) => s.slots(size, me, kids),
         }
     }
 
@@ -241,6 +255,7 @@ impl Arranger {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
             Arranger::Foldable(f) => f.inner_less(),
+            Arranger::Scroll(s) => s.inner_less(),
             // A grid passes its maximum in whole pixels.
             Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),
             _ => [0.0; 2],

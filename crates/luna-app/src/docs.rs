@@ -320,7 +320,11 @@ pub(crate) fn search(
                 .is_none_or(|s| !e.since.is_empty() && !older(&e.since, s))
     });
     let total = hits.len();
-    let limit = a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    // A listing (empty query) is never cut: the docs browser shows whole modules and kinds.
+    let limit = match a.query.trim() {
+        "" => total,
+        _ => a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT),
+    };
     let hits: Vec<Value> = hits.into_iter().take(limit).collect();
     Ok(json!({ "hits": hits, "total": total }))
 }
@@ -510,8 +514,9 @@ impl Index {
     }
 
     /// Matching entries that pass `keep`, best first, as hit JSON. An exact id or title match
-    /// (case-insensitive) always ranks first.
+    /// (case-insensitive) always ranks first. An empty query matches every entry, in id order.
     fn search(&self, query: &str, keep: impl Fn(&Indexed) -> bool) -> Vec<Value> {
+        let listing = query.trim().is_empty();
         let mut terms = tokenize(query);
         terms.sort();
         terms.dedup();
@@ -527,9 +532,12 @@ impl Index {
                 score += idf * tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * e.len / self.avg_len));
             }
             let is_exact = e.id.to_lowercase() == exact || e.title.to_lowercase() == exact;
-            if score > 0.0 || is_exact {
+            if score > 0.0 || is_exact || listing {
                 scored.push((is_exact, score, e));
             }
+        }
+        if listing {
+            scored.sort_by(|a, b| a.2.id.cmp(&b.2.id));
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
         let hit = |(_, score, e): (bool, f64, &Indexed)| {
