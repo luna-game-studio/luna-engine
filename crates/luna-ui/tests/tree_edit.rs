@@ -418,3 +418,37 @@ fn a_multi_line_cell_edits_in_a_text_edit_and_enter_commits() {
     assert_eq!(item_text(ui.world(), root, 0).unwrap(), "one\ntwo");
     assert_eq!(sent(&mut ui), vec![ev("item_edited", Some(root), 0, 0)]);
 }
+
+#[test]
+fn scrolling_or_hiding_the_tree_closes_the_editor_without_a_commit() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 120.0]);
+    let root = add(&mut ui, t, None, "root");
+    for i in 0..20 {
+        add(&mut ui, t, None, &format!("row {i}"));
+    }
+    editable(&mut ui, root, 0, CELL_MODE_STRING);
+    set_item_text(ui.world(), root, 0, "root").unwrap();
+    select_cell(ui.world(), root, 0).unwrap();
+    ui.step();
+    edit_selected(ui.world(), t).unwrap();
+    ui.step();
+    let w = tree_editor(ui.world(), t).unwrap();
+    assert!(shown(&mut ui, w));
+    ui.text("lost");
+    let [v, _] = tree_scroll_bars(ui.world(), t).unwrap();
+    widgets::range::set_value(ui.world(), v, 30.0).unwrap();
+    ui.step();
+    assert!(tree_scroll(ui.world(), t)[1] > 0.0);
+    assert!(!shown(&mut ui, w));
+    assert_eq!(item_text(ui.world(), root, 0).unwrap(), "root");
+    // Hiding the tree closes it too.
+    edit_selected(ui.world(), t).unwrap();
+    ui.step();
+    assert!(shown(&mut ui, w));
+    ui.get_mut::<UiCanvas>(t).visible = false;
+    ui.step();
+    ui.step();
+    assert!(!shown(&mut ui, w));
+    assert_eq!(item_text(ui.world(), root, 0).unwrap(), "root");
+}

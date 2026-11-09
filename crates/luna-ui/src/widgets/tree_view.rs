@@ -1298,6 +1298,14 @@ fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
         },
     );
     changed |= update_bars(world, t, &model, [v, h]);
+    // A scroll since the last pass (not one the tree applies below) closes the editor.
+    let moved = View::of(world, t, &model, [v, h]).offset.map(|o| o as i32) != c.scroll;
+    let hidden = world
+        .get::<UiGlobal>(t)
+        .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE == 0);
+    if moved || hidden {
+        super::tree_edit::hide(world, t);
+    }
     if settle {
         let view = View::of(world, t, &model, [v, h]);
         apply_scroll(world, t, &model, &view, [v, h]);

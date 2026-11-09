@@ -401,7 +401,8 @@ pub(crate) fn react(world: &mut World) {
                     commit(world, w, ev.cause);
                 }
             }
-            "popup_hidden" if world.get::<UiTreeEditor>(src).is_some() => {
+            // A popup shown again since is a new edit.
+            "popup_hidden" if world.get::<UiTreeEditor>(src).is_some() && !is_shown(world, src) => {
                 let reason = window_state(world, src).hide_reason;
                 if !menu::is_menu(world, src) && reason != HIDE_REASON_CANCELED {
                     commit(world, src, ev.cause);
