@@ -351,6 +351,8 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
         "crates/luna-example-gameplay/damage_zone.json",
         "crates/luna-example-hot-gameplay/src/lib.rs",
         "crates/luna-example-hot-gameplay/combat.toml",
+        "crates/luna-example-gameplay/scripts/combat/combat.toml",
+        "crates/luna-example-gameplay/scripts/combat/combat.ts",
         "crates/luna-capi/tests/c/gameplay.c",
     ]
     .map(read);

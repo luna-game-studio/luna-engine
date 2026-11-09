@@ -1,14 +1,14 @@
 # Gameplay guide
 
-How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written four ways: a Rust module, a native hot module, C, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
+How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written five ways: a Rust module, a native hot module, C, a TypeScript script module, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
 
-The feature is built and tested: the Rust module is `crates/luna-example-gameplay`, the hot module `crates/luna-example-hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, and `crates/luna-example-gameplay/tests/behaviour.rs` runs one behaviour test against all four (§10). Every code block below is an excerpt of those files, and a test fails when it no longer is.
+The feature is built and tested: the Rust module is `crates/luna-example-gameplay`, the hot module `crates/luna-example-hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, the script module `crates/luna-example-gameplay/scripts/combat/`, and `crates/luna-example-gameplay/tests/behaviour.rs` runs one behaviour test against all five (§11). Every code block below is an excerpt of those files, and a test fails when it no longer is.
 
 ## 1. The feature
 
-**A damage zone.** A zone is a sensor volume. Every entity tagged `combat.damageable` with a `Health` component that stands inside it loses `damage` health each time the zone's timer fires. Each hit sends a `HitEvent` intent for presentation to consume. Zones are data: anyone, an agent included, creates one by loading the zone's scene file (§7).
+**A damage zone.** A zone is a sensor volume. Every entity tagged `combat.damageable` with a `Health` component that stands inside it loses `damage` health each time the zone's timer fires. Each hit sends a `HitEvent` intent for presentation to consume. Zones are data: anyone, an agent included, creates one by loading the zone's scene file (§8).
 
-Data contract of module `game.combat` (component names carry the Rust crate's name; the hot module and the C program register the same names, so they are swappable implementations of one contract):
+Data contract of module `game.combat` (component names carry the Rust crate's name; the hot module, the C program and the script module register the same names, so they are swappable implementations of one contract):
 
 | Item | Kind | Fields |
 |---|---|---|
@@ -266,9 +266,80 @@ static LunaStatus track(void *user, const LunaChunk *chunk, LunaCommands *cmds) 
 }
 ```
 
-A script host does the same on behalf of a script: the script becomes the child module `game.combat` with the same manifest, and its functions are bound to these callbacks (paradigm §14).
+The script host does the same on behalf of a script module (§6): it adds the script as the child module `game.combat` through the same `App::add_module` path and runs its `run` functions as these callbacks (paradigm §14).
 
-## 6. By an agent
+## 6. As a TypeScript script module
+
+Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.toml`, is the hot module's with two differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
+
+```toml
+[[requires]]
+name = "luna.core"
+version = "*"
+```
+
+The contract is declared with the runtime's field types under the Rust names, and the systems take the other modules' handles from their contract modules:
+
+```ts
+import { array, channel, component, entity, f32, symbol, system, u32 } from "luna";
+import type { Chunk, Entity } from "luna";
+import { FixedTime } from "luna.core";
+import { Tags, TimerFired } from "luna.logic";
+import { TriggerEvent } from "luna.physics";
+
+export const Health = component("luna-example-gameplay::Health", {
+  current: f32, max: f32,
+}, { flags: ["rollback"] });
+
+export const DamageZone = component("luna-example-gameplay::DamageZone", { damage: f32 });
+
+export const Inside = component("luna-example-gameplay::Inside", {
+  count: u32, missed: u32, entities: array(entity, 8),
+}, { flags: ["output", "rollback"] });
+
+export const HitEvent = channel("luna-example-gameplay::HitEvent", {
+  target: entity, source: entity, amount: f32, health: f32,
+}, { capacity: 4096 });
+```
+
+As in the hot module, both systems run once per fixed step on the one row of the `FixedTime` query, read the step's records, look entities up with `chunk.get` and write through commands. The damage is computed in f32 (`Math.fround`), so the hits carry the Rust module's bits:
+
+```ts
+  // Damage on the zone's timer; hits are intents, the applied damage is data.
+  system({
+    name: "game.combat.apply_damage", stage: "fixed",
+    query: { read: [FixedTime] },
+    reads: [DamageZone, Inside, Health], writes: [Health],
+    readsEvents: [TimerFired], sends: [HitEvent],
+    run(chunk: Chunk) {
+      const ev = chunk.events(TimerFired, fired);
+      fired = ev.next;
+      // Each target hit this step, as it will be written when the system ends.
+      const hurt = new Map<Entity, { current: number; max: number }>();
+      for (let i = 0; i < ev.len; i++) {
+        if (ev.step(i) !== chunk.step) continue;
+        const source = ev.entity(i);
+        const zone = chunk.get(source, DamageZone), set = chunk.get(source, Inside);
+        if (!zone || !set) continue;
+        // f32 arithmetic, as the Rust module's.
+        const amount = Math.fround(zone.damage * ev.count(i));
+        for (const target of set.entities.slice(0, set.count)) {
+          const h = hurt.get(target) ?? chunk.get(target, Health);
+          if (!h) continue;
+          hurt.set(target, h);
+          h.current = Math.max(0, Math.fround(h.current - amount));
+          chunk.send(HitEvent, { target, source, amount, health: h.current });
+        }
+      }
+      for (const [target, h] of hurt) chunk.commands.insert(target, Health, h);
+    },
+  });
+```
+
+- The channel cursors are variables `load` closes over: caches, like the hot module's statics. A reload starts them at 0, and the step check keeps old records from counting again.
+- The module has its own tests, `combat.test.ts` (the damage zone, health stopping at zero), which `check_script_module` runs on every built backend and the browser smoke runs in Chrome; the behaviour test of §11 runs the module on every built backend too.
+
+## 7. By an agent
 
 An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the World with a few lines of TypeScript through `script.eval`; no combat-specific capability is needed:
 
@@ -283,7 +354,7 @@ luna_invoke {"id": "script.eval", "args": {"code": <read Health and the HitEvent
 
 The eval code imports the module's handles from its contract module (`import { Health, HitEvent } from "game.combat"`) and reads every reflected item through `luna.world` (`get`, `query`, `events`). To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`luna.world.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
 
-## 7. The zone as data
+## 8. The zone as data
 
 The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per load (mark the root `luna-ecs::Prefab` to keep it as a template for `luna.scene.v1` `instantiate`):
 
@@ -302,7 +373,7 @@ The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per l
 
 Entity references (`"shape": 2`) are scene-local ids, remapped when loaded. Missing fields are zero unless the component has defaults, so the body names its layer, degrees of freedom and group filter.
 
-## 8. State, time and randomness
+## 9. State, time and randomness
 
 - **State is World data.** `Health`, `Inside`, timers and tags are components; nothing lives in statics, closures or a module struct except caches the module rebuilds from the World. That is why a reload, a save game and a rollback all just work.
 - **Outputs are read-only to you.** Do not write `GlobalTransform`, `PhysicsBody`, `UiRect` or another module's outputs; write its inputs (`Transform`, `Velocity`, `UiPlace`).
@@ -311,7 +382,7 @@ Entity references (`"shape": 2`) are scene-local ids, remapped when loaded. Miss
 - **Input**: simulation reads `StepInput` (actions and press counters for this step); presentation may read `KeyboardState` and `PointerState`. Bind gameplay to actions, not raw keys (R11-27).
 - **Delays and sequences** are `Timer`s and `StateMachine`s, never coroutines or `await`.
 
-## 9. Determinism and prediction
+## 10. Determinism and prediction
 
 The short list (full rules in paradigm §13.4):
 
@@ -322,7 +393,7 @@ The short list (full rules in paradigm §13.4):
 5. Mark simulated components `rollback`; caches and presentation state `transient`.
 6. Do not predict authoritative effects (damage applied by a server).
 
-## 10. Testing a gameplay feature
+## 11. Testing a gameplay feature
 
 One behaviour test, written against capabilities only (`scene.load`, `physics.step` and `script.eval`), runs against every implementation:
 
@@ -378,7 +449,7 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
 }
 ```
 
-Each implementation only supplies `invoke`: the Rust module and the hot module through `App::invoke`, the C program and the agent through `luna_invoke` over the MCP bridge. Each App adds the script host with `script.eval` on (the C program with `luna_app_add_module(app, "luna.script")` and `ScriptSettings.eval` set to 1).
+Each implementation only supplies `invoke`: the Rust module, the hot module and the script module through `App::invoke`, the C program and the agent through `luna_invoke` over the MCP bridge. Each App adds the script host with `script.eval` on (the C program with `luna_app_add_module(app, "luna.script")` and `ScriptSettings.eval` set to 1).
 
 ```rust
 /// Runs the behaviour on a started App.
@@ -398,11 +469,22 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
 }
 ```
 
+The script module runs the same behaviour once per backend this build has (QuickJS-NG; V8 with `--features luna-script/v8`):
+
+```rust
+#[test]
+fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
+    for backend in luna_script::testing::backends() {
+        luna_script::testing::with_backend(backend, || through_app(script_app()));
+    }
+}
+```
+
 - Drive the real schedule with fixed steps; assert on components and channel records.
 - Replays: record `StepInput` for a play session, feed it back, compare snapshot hashes.
 - `check_module`, `check_capabilities` and `check_docs` run in the module's tests (module-authoring §10).
 
-## 11. Common mistakes
+## 12. Common mistakes
 
 | Mistake | Why it hurts | Instead |
 |---|---|---|

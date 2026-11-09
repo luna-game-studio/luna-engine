@@ -1,5 +1,6 @@
 //! The scripting guide: its example module works, and every code block of the guide is an
-//! excerpt of the example script modules or of this file.
+//! excerpt of the example script modules or of this file, and so is every TypeScript block of
+//! the module-authoring guide.
 
 mod common;
 
@@ -33,6 +34,18 @@ fn files(dir: &Path, into: &mut Vec<PathBuf>) {
     }
 }
 
+/// The code blocks of the guide at `path` whose language `check` accepts, as (language, code).
+fn blocks(root: &Path, path: &str, check: fn(&str) -> bool) -> Vec<(String, String)> {
+    let guide = std::fs::read_to_string(root.join(path)).unwrap();
+    let fence = "`".repeat(3);
+    let blocks = guide.split(&fence).skip(1).step_by(2);
+    blocks
+        .map(|b| b.split_once('\n').unwrap())
+        .filter(|(lang, _)| check(lang))
+        .map(|(lang, code)| (lang.to_string(), code.trim_end().to_string()))
+        .collect()
+}
+
 #[test]
 fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -44,19 +57,15 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
         .iter()
         .filter_map(|p| std::fs::read_to_string(p).ok())
         .collect();
-    let guide = std::fs::read_to_string(root.join("docs/guides/scripting.md")).unwrap();
-    let fence = "`".repeat(3);
-    let mut checked = 0;
-    for block in guide.split(&fence).skip(1).step_by(2) {
-        let (lang, code) = block.split_once('\n').unwrap();
-        if lang == "text" {
-            continue;
-        }
+    let guide = blocks(&root, "docs/guides/scripting.md", |lang| lang != "text");
+    // The module-authoring guide's other blocks are sketches in Rust, C and TOML.
+    let authoring = blocks(&root, "docs/guides/module-authoring.md", |lang| lang == "ts");
+    assert!(guide.len() >= 10, "only {} code blocks found", guide.len());
+    assert!(!authoring.is_empty(), "the module-authoring guide shows no TypeScript");
+    for (lang, code) in guide.iter().chain(&authoring) {
         assert!(
-            sources.iter().any(|s| s.contains(code.trim_end())),
-            "a {lang} block of the guide is not in the examples:\n{code}"
+            sources.iter().any(|s| s.contains(code.as_str())),
+            "a {lang} block of a guide is not in the examples:\n{code}"
         );
-        checked += 1;
     }
-    assert!(checked >= 10, "only {checked} code blocks found");
 }
