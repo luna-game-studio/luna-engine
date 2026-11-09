@@ -158,6 +158,12 @@ fn install_hot(target: Target, dir: &str) -> PathBuf {
     std::fs::copy(built, &module).unwrap();
     let manifest = workspace().join("crates/luna-example-hot-gameplay/combat.toml");
     std::fs::copy(manifest, module.with_extension("toml")).unwrap();
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    for f in std::fs::read_dir(workspace().join("crates/luna-example-hot-gameplay/docs")).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
+    }
     module
 }
 
@@ -191,7 +197,7 @@ impl Agent {
             ..LinkConfig::default()
         };
         let link = rt.block_on(EngineLink::bind(config)).unwrap();
-        let bridge = Arc::new(Bridge::new(Vec::new(), link));
+        let bridge = Arc::new(Bridge::new(link));
         Agent { rt, bridge }
     }
 
@@ -312,6 +318,27 @@ fn the_static_module_keeps_the_module_contract() {
         app
     };
     luna_app::testing::check_module(make, "game.combat").unwrap();
+}
+
+#[test]
+fn the_static_module_documents_everything_it_registers() {
+    let make = || {
+        let mut app = engine();
+        app.add_module(luna_example_gameplay::CombatModule).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make, "game.combat").unwrap();
+}
+
+#[test]
+fn the_hot_module_documents_everything_it_registers() {
+    let path = install_hot(Target::Native, "docs");
+    let make = || {
+        let mut app = engine();
+        app.load_hot_module(&path).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make, "game.combat").unwrap();
 }
 
 #[test]

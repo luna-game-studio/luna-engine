@@ -71,6 +71,14 @@ impl Module for CombatModule {
             .requires("luna.logic", "^0.1")
             .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
             .contract_channels(&[HitEvent::NAME])
+            .docs_dir("crates/luna-example-gameplay/docs")
+    }
+
+    fn docs(&self) -> Vec<DocFile> {
+        vec![(
+            "crates/luna-example-gameplay/docs/combat.toml",
+            include_str!("../docs/combat.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -147,6 +155,8 @@ impl Module for CombatModule {
 
 A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
+The module ships its docs in `docs/combat.toml`: an entry for each component and the channel, and an operation (`op.combat.damage_zone`) whose `invoke` example the docs check runs. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same entries beside its manifest.
+
 ## 4. As a hot module (native or wasm)
 
 Same data contract, same systems, built against `luna-abi` only. `combat.toml` sits next to `combat.wasm` (or `libcombat.so`):
@@ -157,6 +167,7 @@ Same data contract, same systems, built against `luna-abi` only. `combat.toml` s
 name = "game.combat"
 version = "0.1.0"
 abi = "2.5"
+docs = "docs"
 
 [[requires]]
 name = "luna.physics"
@@ -391,7 +402,7 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
 
 - Drive the real schedule with fixed steps; assert on components and channel records.
 - Replays: record `StepInput` for a play session, feed it back, compare snapshot hashes.
-- `check_module` and `check_capabilities` run in the module's tests (module-authoring §10).
+- `check_module`, `check_capabilities` and `check_docs` run in the module's tests (module-authoring §10).
 
 ## 11. Common mistakes
 

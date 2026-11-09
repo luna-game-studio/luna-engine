@@ -1999,10 +1999,18 @@ pub struct PhysicsModule;
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
         let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-physics-module/docs")
             .provides_api(codec::CODEC, 0)
             .provides_api(query::QUERY, 0)
             .uses_api(luna_scene::codec_api::NAME, 0);
         LABELS.into_iter().fold(m, |m, l| m.provides_label(l))
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-physics-module/docs/physics.toml",
+            include_str!("../docs/physics.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

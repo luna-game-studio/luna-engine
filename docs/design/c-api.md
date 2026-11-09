@@ -40,6 +40,7 @@ Resolves the map ticket "C API and scripting readiness". Requirements R7.1, R7.2
 | UI | `luna_ui_add_module` (adds or re-enables `luna.ui`), `luna_ui_spawn` (kind, parent or 0 for the screen root, props JSON as `ui.spawn` takes → entity), `luna_ui_attach` (node, parent, before or 0 for last) and `luna_ui_detach` (deprecated: the same as `luna_entity_attach` / `_detach` on UI nodes), `luna_ui_rect` (→ `LunaUiRect`: parent-space position and size, root-space affine as laid out by the last update). Everything else (`ui.tree`, `ui.get`, `ui.set`, `ui.reparent`) goes through `luna_capability_invoke` |
 | API tables | `luna_api_call(app, api, api_len, entry, input, input_len, output, output_cap)`: calls an entry of the API table named `api` with the whole World; `LUNA_ERR_NOT_FOUND` if no module provides it, `LUNA_ERR_INVALID` for sizes that do not fit the entry, otherwise the provider's status |
 | Capabilities | `luna_capability_invoke` (id, args JSON → result JSON), `luna_capability_catalog` (JSON), `luna_capability_register` (descriptor JSON + `LunaCapabilityFn` + user data), `luna_result_set` |
+| Docs | `luna_docs_get(app, id, id_len, out)` (ABI 2.5): the structured doc entry `id` of a loaded module as JSON, the same as the `docs.get` capability (`{entry, module, capability?, refs?}`); `LUNA_ERR_NOT_FOUND` for an id no loaded module documents. Searching goes through `luna_capability_invoke` of `docs.search` |
 
 Packed component bytes are back to back in `ids` order with no padding, each exactly the component's size.
 

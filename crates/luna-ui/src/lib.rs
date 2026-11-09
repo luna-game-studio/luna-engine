@@ -171,6 +171,14 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
+            .docs_dir("crates/luna-ui/docs")
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-ui/docs/ui.toml",
+            include_str!("../docs/ui.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

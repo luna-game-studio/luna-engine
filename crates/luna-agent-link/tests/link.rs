@@ -146,3 +146,43 @@ fn agent_link_describes_its_capabilities() {
 fn agent_link_follows_the_module_contract() {
     check_module(|| app_linked_to(1), "luna.agent_link").unwrap();
 }
+
+#[test]
+fn the_agent_link_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(|| app_linked_to(1), "luna.agent_link").unwrap();
+}
+
+#[test]
+fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "ecs.spawn")
+    });
+    let bridge = std::sync::Arc::new(luna_mcp::server::Bridge::new(link));
+    let mut call = |tool: &'static str, args: Value| {
+        let b = bridge.clone();
+        let task = rt.spawn(async move { b.call(tool, args).await.unwrap() });
+        run_until(&mut app, tool, |_| task.is_finished());
+        rt.block_on(task).unwrap()
+    };
+
+    let found = call("luna_search", json!({"query": "spawn entity"}));
+    let hits = &found.structured_content.unwrap()["hits"];
+    assert_eq!(hits[0]["id"], "ecs.spawn");
+
+    let found = call("luna_search", json!({"query": "hot reload", "kind": "doc"}));
+    let hits = &found.structured_content.unwrap()["hits"];
+    assert_eq!(hits[0]["id"], "doc:op.module.hot_reload");
+
+    let read = call("luna_read_doc", json!({"id": "doc:op.module.hot_reload"}));
+    let text = read.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("`module.reload` (capability)"), "{text}");
+
+    let described = call("luna_describe", json!({"id": "agent_link.status"}));
+    assert_eq!(
+        described.structured_content.unwrap()["module"],
+        "luna.agent_link"
+    );
+}

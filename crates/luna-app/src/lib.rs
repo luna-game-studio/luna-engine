@@ -4,6 +4,7 @@ mod api;
 mod app;
 mod capability;
 mod core_module;
+mod docs;
 mod hot;
 mod invoke;
 mod module;
@@ -16,6 +17,7 @@ pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
 };
 pub use core_module::CORE;
+pub use docs::{DocEntry, DocError, DocExample, DocField, DocFile, parse_doc_file, tokenize};
 pub use hot::parse_system;
 pub use invoke::{
     Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
