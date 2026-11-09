@@ -2,6 +2,9 @@
 //! module (native and wasm), a C program and an agent working through the MCP bridge all pass
 //! [`damage_zone_behaviour`], which only uses capabilities.
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
 use luna_app::App;
 use serde_json::{Value, json};
 
@@ -97,5 +100,65 @@ fn through_app(mut app: App) {
 fn the_static_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
     app.add_module(luna_example_gameplay::CombatModule).unwrap();
+    through_app(app);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Native,
+    Wasm,
+}
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Builds the hot combat module and installs it with its manifest as `combat.<ext>` in a
+/// directory of its own; returns the installed file.
+fn install_hot(target: Target) -> PathBuf {
+    let target_dir = workspace().join("target/hot-modules/gameplay");
+    let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cmd.current_dir(workspace())
+        .args(["build", "-q", "-p", "luna-example-hot-gameplay", "--target-dir"])
+        .arg(&target_dir);
+    if target == Target::Wasm {
+        cmd.args(["--target", "wasm32-unknown-unknown"]);
+    }
+    let built = cmd.status().expect("cargo runs");
+    assert!(built.success(), "building the hot module failed");
+    let (built, ext) = match target {
+        Target::Native => (
+            target_dir.join("debug").join(format!(
+                "{}luna_example_hot_gameplay{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            )),
+            std::env::consts::DLL_EXTENSION,
+        ),
+        Target::Wasm => (
+            target_dir.join("wasm32-unknown-unknown/debug/luna_example_hot_gameplay.wasm"),
+            "wasm",
+        ),
+    };
+    let dir = target_dir.join(format!("installed-{ext}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let module = dir.join(format!("combat.{ext}"));
+    std::fs::copy(built, &module).unwrap();
+    let manifest = workspace().join("crates/luna-example-hot-gameplay/combat.toml");
+    std::fs::copy(manifest, module.with_extension("toml")).unwrap();
+    module
+}
+
+#[test]
+fn the_native_hot_module_passes_the_damage_zone_behaviour() {
+    let mut app = engine();
+    app.load_hot_module(install_hot(Target::Native)).unwrap();
+    through_app(app);
+}
+
+#[test]
+fn the_wasm_hot_module_passes_the_damage_zone_behaviour() {
+    let mut app = engine();
+    app.load_hot_module(install_hot(Target::Wasm)).unwrap();
     through_app(app);
 }
