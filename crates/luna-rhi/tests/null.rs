@@ -667,3 +667,8 @@ fn the_device_counts_the_bytes_written_to_buffers_and_textures() {
     assert!(device.write_buffer(b, 60, &[0; 8]).is_err());
     assert_eq!(device.uploaded_bytes(), 40, "a failed write uploads nothing");
 }
+
+#[test]
+fn rewrites_land_in_order_with_earlier_submits() {
+    conformance::rewrites_land_in_order_with_earlier_submits(&mut Device::null());
+}

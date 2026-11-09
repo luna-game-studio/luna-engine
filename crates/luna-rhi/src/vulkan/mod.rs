@@ -271,6 +271,8 @@ pub struct VulkanBackend {
     submitted: u64,
     /// Host writes recorded since the last submission; they run first in the next one.
     upload: Option<vk::CommandBuffer>,
+    /// Buffer ranges the upload commands copied into since their last barrier.
+    upload_writes: Vec<(vk::Buffer, std::ops::Range<u64>)>,
     /// Created by the first host write.
     staging: Option<Staging>,
     /// Freed once the next submission completes.
@@ -624,6 +626,7 @@ impl VulkanBackend {
             timeline: vk::Semaphore::null(),
             submitted: 0,
             upload: None,
+            upload_writes: Vec::new(),
             staging: None,
             pending: Vec::new(),
             garbage: Vec::new(),
@@ -858,7 +861,20 @@ impl VulkanBackend {
             return Ok(cb);
         }
         let cb = self.begin_commands()?;
+        // Earlier submissions may still read or write what these copies overwrite.
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+        unsafe {
+            self.device.cmd_pipeline_barrier2(
+                cb,
+                &vk::DependencyInfo::default().memory_barriers(&barrier),
+            )
+        };
         self.upload = Some(cb);
+        self.upload_writes.clear();
         Ok(cb)
     }
 
@@ -1902,6 +1918,26 @@ impl Backend for VulkanBackend {
         }
         let (staging, at) = self.stage(data)?;
         let cb = self.upload_commands()?;
+        let range = offset..offset + data.len() as u64;
+        let overlaps = |(b, r): &(vk::Buffer, std::ops::Range<u64>)| {
+            *b == dst && r.start < range.end && range.start < r.end
+        };
+        if self.upload_writes.iter().any(overlaps) {
+            // A later write to the same bytes lands after the earlier one.
+            let barrier = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+            unsafe {
+                self.device.cmd_pipeline_barrier2(
+                    cb,
+                    &vk::DependencyInfo::default().memory_barriers(&barrier),
+                )
+            };
+            self.upload_writes.clear();
+        }
+        self.upload_writes.push((dst, range));
         unsafe {
             self.device.cmd_copy_buffer(
                 cb,
