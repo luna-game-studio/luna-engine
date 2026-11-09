@@ -378,15 +378,7 @@ pub(crate) fn spawn_batch_with(
         }
     });
     let parts: Vec<(ComponentId, &[u8])> = copies.iter().map(|(id, b)| (*id, &b[..])).collect();
-    let mut out = Vec::with_capacity(parents.len());
-    for &p in parents {
-        let e = world
-            .spawn_raw(&parts)
-            .expect("copied with their own sizes");
-        world.attach(e, p, None).map_err(|err| err.to_string())?;
-        out.push(e);
-    }
-    Ok(out)
+    (world.spawn_raw_under(&parts, parents)).map_err(|err| err.to_string())
 }
 
 /// The bytes of component `c`, to spawn with.

@@ -1300,9 +1300,8 @@ fn add_parts(world: &mut World, fields: &[Entity]) {
     for &e in &new {
         let label = part(world, e, TEXT_PART).expect("just spawned");
         let empty = blob_text_ref(world, e).is_empty();
-        for (name, v) in text_items(world, e, empty) {
-            style::set_override(world, label, name, v).expect("the text label is a node");
-        }
+        style::set_overrides(world, label, text_items(world, e, empty))
+            .expect("the text label is a node");
         labels.push(label);
     }
     style::resolve_new(world, &labels);
@@ -1398,9 +1397,8 @@ pub(crate) fn sync(world: &mut World) {
         let Some(b) = load(world, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
         let te = *world.get::<UiTextEdit>(e).unwrap();
-        for (name, v) in text_items(world, e, empty) {
-            style::set_override(world, label, name, v).expect("the text label is a node");
-        }
+        style::set_overrides(world, label, text_items(world, e, empty))
+            .expect("the text label is a node");
         store(world, e, b);
         let b = load(world, e).unwrap();
         let width = FIELDS

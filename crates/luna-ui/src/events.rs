@@ -72,7 +72,7 @@ impl UiEvent {
 #[derive(Default)]
 pub(crate) struct Pending {
     list: Vec<(Entity, u32, u32)>,
-    queued: std::collections::HashSet<(Entity, u32)>,
+    queued: std::collections::HashSet<(Entity, u32), luna_ecs::EntityState>,
 }
 
 impl Pending {

@@ -1,4 +1,6 @@
-use luna_ecs::{Access, ChangeKind, EcsError, Entity, Hierarchy, QueryDesc, World};
+use luna_ecs::{Access, ChangeKind, EcsError, Entity, Hierarchy, QueryDesc, World, component};
+
+component! { pub struct Score { pub v: u32 } }
 
 fn kids(world: &World, e: Entity) -> Vec<Entity> {
     world.children(e).collect()
@@ -197,4 +199,39 @@ fn commands_attach_and_detach_when_applied() {
     cmds.detach(b);
     cmds.apply(&mut world);
     assert_eq!(kids(&world, root), [a]);
+}
+
+#[test]
+fn entities_spawned_under_parents_are_linked_last_as_attach_links_them() {
+    let mut world = World::new();
+    let [root, a, a1, a2, _, b] = tree(&mut world);
+    let leaf = world.spawn_empty();
+    let id = world.register::<Score>();
+    let links = world.component_id::<Hierarchy>().unwrap();
+    let mut cursor = world.track_changes(links);
+    let bytes = 7u32.to_ne_bytes();
+    let spawned = world
+        .spawn_raw_under(&[(id, &bytes)], &[a, leaf, a])
+        .unwrap();
+    assert_eq!(kids(&world, a), [a1, a2, spawned[0], spawned[2]]);
+    assert_eq!(kids(&world, leaf), [spawned[1]]);
+    assert_eq!(kids(&world, root), [a, b]);
+    assert!(
+        spawned
+            .iter()
+            .all(|&e| world.get::<Score>(e).map(|s| s.v) == Some(7))
+    );
+    let changed = world.read_changes(&mut cursor).unwrap();
+    assert!(
+        spawned
+            .iter()
+            .chain([&a, &leaf])
+            .all(|e| changed.contains(e))
+    );
+    let dead = world.spawn_empty();
+    world.despawn(dead);
+    assert!(matches!(
+        world.spawn_raw_under(&[(id, &bytes)], &[dead]),
+        Err(EcsError::DeadEntity(_))
+    ));
 }

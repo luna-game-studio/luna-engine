@@ -617,20 +617,34 @@ pub fn set_override(
     name: &str,
     value: ThemeValue,
 ) -> Result<(), String> {
+    set_overrides(world, e, [(name, value)])
+}
+
+/// Sets several of node `e`'s own items at once, each as [`set_override`] sets it.
+pub fn set_overrides<'a>(
+    world: &mut World,
+    e: Entity,
+    values: impl IntoIterator<Item = (&'a str, ThemeValue)>,
+) -> Result<(), String> {
     tree::node(world, e)?;
-    check_item(name)?;
-    let name = world.intern(name).0;
-    let dt = value.data_type();
+    let mut named = vec![];
+    for (name, value) in values {
+        check_item(name)?;
+        named.push((world.intern(name).0, value));
+    }
     edit_items(world, e, OVERRIDES_BLOB, |items| {
-        items.retain(|i| i.key() != (0, name, dt));
-        if value.is_set() {
-            let value = value.to_bytes();
-            items.push(Item {
-                ty: 0,
-                name,
-                dt,
-                value,
-            });
+        for (name, value) in named {
+            let dt = value.data_type();
+            items.retain(|i| i.key() != (0, name, dt));
+            if value.is_set() {
+                let value = value.to_bytes();
+                items.push(Item {
+                    ty: 0,
+                    name,
+                    dt,
+                    value,
+                });
+            }
         }
         Ok(())
     })

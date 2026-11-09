@@ -101,6 +101,47 @@ impl World {
         }
     }
 
+    /// Spawns one entity from `parts` under each of `parents`, attached last, as
+    /// [`World::spawn_raw`] then [`World::attach`] would, but straight into its table.
+    pub fn spawn_raw_under(
+        &mut self,
+        parts: &[(ComponentId, &[u8])],
+        parents: &[Entity],
+    ) -> Result<Vec<Entity>, EcsError> {
+        self.check_raw(parts)?;
+        self.refuse_managed(parts)?;
+        for &p in parents {
+            self.live(p)?;
+        }
+        let unlinked = UNLINKED;
+        let ids: Vec<_> = (parts.iter().map(|p| p.0)).chain([HIERARCHY]).collect();
+        let ptrs: Vec<_> = (parts.iter().map(|p| p.1.as_ptr()))
+            .chain([(&unlinked as *const Hierarchy).cast()])
+            .collect();
+        Ok(self.one_tick(|w| {
+            (parents.iter())
+                .map(|&parent| {
+                    if !w.has(parent, HIERARCHY) {
+                        w.insert(parent, (UNLINKED,));
+                    }
+                    let child = w.spawn_empty();
+                    // SAFETY: sizes checked above; `Hierarchy`'s bytes come from a value.
+                    unsafe { w.insert_ptrs(child, &ids, &ptrs) };
+                    let prev = w.links(parent).last_child;
+                    match prev {
+                        Some(p) => w.links_mut(p).next_sibling = Some(child),
+                        None => w.links_mut(parent).first_child = Some(child),
+                    }
+                    w.links_mut(parent).last_child = Some(child);
+                    let n = w.links_mut(child);
+                    n.parent = Some(parent);
+                    n.prev_sibling = prev;
+                    child
+                })
+                .collect()
+        }))
+    }
+
     /// Makes `child` a child of `parent`, in front of `before` (another child of `parent`) or
     /// last. An entity that has a parent moves with its subtree.
     pub fn attach(

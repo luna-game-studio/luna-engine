@@ -539,7 +539,8 @@ impl Draw {
                 vec![]
             }
         };
-        let mut drawn: BTreeSet<Entity> = read(world, &mut self.draw_log).into_iter().collect();
+        // Gathered hashed, then sorted once for painting.
+        let mut drawn: luna_ecs::EntitySet = read(world, &mut self.draw_log).into_iter().collect();
         drawn.extend(read(world, &mut self.style_log));
         let mut textures: BTreeSet<Entity> =
             read(world, &mut self.pixels_log).into_iter().collect();
@@ -553,7 +554,7 @@ impl Draw {
         for c in &mut self.walk_logs {
             walk |= !read(world, c).is_empty();
         }
-        let mut labels: BTreeSet<Entity> = BTreeSet::new();
+        let mut labels = luna_ecs::EntitySet::default();
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
@@ -646,7 +647,7 @@ impl Draw {
             }
         }
         if full || all_labels {
-            labels = text_nodes(world);
+            labels = text_nodes(world).into_iter().collect();
         }
         // Former labels too: painting a node that is gone frees its primitives.
         drawn.extend(labels.into_iter().filter(|&e| {
@@ -703,6 +704,7 @@ impl Draw {
         for b in boxes {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
+        let mut drawn: BTreeSet<Entity> = drawn.into_iter().collect();
         relocate.retain(|e| !drawn.contains(e));
         self.relocate(world, relocate, &mut drawn);
         let moving = rooted || !geometry.is_empty();
@@ -711,7 +713,7 @@ impl Draw {
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
             before = None;
-            let labels = text_nodes(world);
+            let labels: BTreeSet<Entity> = text_nodes(world).into_iter().collect();
             self.paint_all(world, &labels);
             self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
@@ -847,12 +849,10 @@ impl Draw {
         });
         // The glyphs and textures not placed yet are placed once for all the nodes that draw
         // them, then those nodes are built again.
-        let (mut keys, mut seen, mut missing) = (vec![], HashSet::new(), BTreeSet::new());
-        let mut again = vec![];
+        let keys = missing_glyphs(&drawings);
+        let (mut missing, mut again) = (BTreeSet::new(), vec![]);
         for (k, (_, ready)) in drawings.iter_mut().enumerate() {
             if let Err(m) = ready {
-                // In the nodes' order, so the atlas packs the same way every time.
-                keys.extend(m.glyphs.drain(..).filter(|&g| seen.insert(g)));
                 missing.extend(m.textures.drain(..));
                 again.push(k);
             }
@@ -1247,6 +1247,40 @@ fn place_texture(
     }
 }
 
+/// The glyphs `drawings` miss, each once, in the order the nodes first miss them (so the atlas
+/// packs the same way every time); gathered in parallel.
+fn missing_glyphs(drawings: &[(Drawing, Result<Ready, Missing>)]) -> Vec<luna_text::GlyphKey> {
+    type Firsts = HashMap<luna_text::GlyphKey, (usize, usize)>;
+    // Where each glyph is first missed: its node and its place among that node's glyphs.
+    let add = |mut m: Firsts, (k, (_, r)): (usize, &(Drawing, Result<Ready, Missing>))| {
+        if let Err(miss) = r {
+            for (j, &g) in miss.glyphs.iter().enumerate() {
+                m.entry(g).or_insert((k, j));
+            }
+        }
+        m
+    };
+    let firsts = match drawings.len() {
+        #[cfg(not(target_arch = "wasm32"))]
+        64.. => {
+            use rayon::prelude::*;
+            let merge = |mut a: Firsts, b: Firsts| {
+                for (g, at) in b {
+                    let first = a.entry(g).or_insert(at);
+                    *first = (*first).min(at);
+                }
+                a
+            };
+            let each = drawings.par_iter().enumerate();
+            each.fold(Firsts::new, add).reduce(Firsts::new, merge)
+        }
+        _ => drawings.iter().enumerate().fold(Firsts::new(), add),
+    };
+    let mut keys: Vec<_> = firsts.into_iter().collect();
+    keys.sort_unstable_by_key(|&(_, at)| at);
+    keys.into_iter().map(|(g, _)| g).collect()
+}
+
 /// What a drawing reads that is not placed yet: glyphs and textures.
 #[derive(Default)]
 struct Missing {
@@ -1368,13 +1402,11 @@ fn cast<T: bytemuck::Pod>(items: &[T]) -> &[u8] {
 }
 
 /// Label nodes.
-fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
-    let mut out = BTreeSet::new();
+fn text_nodes(world: &mut World) -> Vec<Entity> {
+    let mut out = vec![];
     world
         .query::<(Entity, &text::UiLabel, &UiNode)>()
-        .for_each(world, |(e, _, _)| {
-            out.insert(e);
-        });
+        .for_each(world, |(e, _, _)| out.push(e));
     let rich = all::<widgets::rich_text::UiRichText>(world)
         .into_iter()
         .map(|(e, _)| e);

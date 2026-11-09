@@ -217,9 +217,9 @@ fn me_of(world: &World, e: Entity) -> Me {
 
 /// The maximum each child of `e` gets from it (none for top-level children). An arranger
 /// gives its children their sorted maximums, its other children its inner maximum.
-fn kid_maxes(world: &World, e: Entity) -> HashMap<Entity, [f32; 2]> {
+fn kid_maxes(world: &World, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
     let me = me_of(world, e);
-    let mut out: HashMap<Entity, [f32; 2]> = HashMap::new();
+    let mut out = luna_ecs::EntityMap::default();
     let inner = match Arranger::of(world, e) {
         Some(a) => {
             let kids = arranged(world, e);
@@ -664,28 +664,39 @@ impl Cache {
 
     fn max_pass(&mut self, world: &mut World) {
         for t in 0..self.trees.len() {
-            // The maximums each parent gives its children, computed once per parent.
-            let mut given: HashMap<u32, HashMap<Entity, [f32; 2]>> = HashMap::new();
             for d in 0..self.trees[t].o.levels() {
-                for i in self.dirty_at(t, d, MAX) {
-                    let (tu, e) = (t as u32, self.entity(t as u32, i));
-                    let parent_max = match self.trees[t].o.parent[i as usize] {
-                        u32::MAX => [-1.0; 2],
-                        p => given
-                            .entry(p)
-                            .or_insert_with(|| kid_maxes(world, self.entity(tu, p)))
-                            .get(&e)
-                            .copied()
-                            .unwrap_or([-1.0; 2]),
+                let idx = self.dirty_at(t, d, MAX);
+                if idx.is_empty() {
+                    continue;
+                }
+                let (tree, w) = (&self.trees[t], &*world);
+                // The maximums each parent gives its children, worked out once per parent; then
+                // each node's, all in parallel.
+                let parent = |i: u32| tree.o.parent[i as usize];
+                let mut parents: Vec<u32> = idx.iter().map(|&i| parent(i)).collect();
+                parents.retain(|&p| p != u32::MAX);
+                parents.sort_unstable();
+                parents.dedup();
+                let given = par_map(w, &parents, |p| kid_maxes(w, tree.o.entities[p as usize]));
+                let out = par_map(w, &idx, |i| {
+                    let e = tree.o.entities[i as usize];
+                    let parent_max = match parent(i) {
+                        u32::MAX => None,
+                        p => given[parents.binary_search(&p).unwrap()].get(&e).copied(),
                     };
-                    let max = min_max(place_of(world, e).max_size, parent_max);
-                    let m = measure_of(world, e);
-                    if m.max != max {
-                        write(world, e, UiMeasure { max, ..m });
-                        self.mark(tu, i, MEASURE | PLACE);
-                        self.mark_parent(tu, i, MEASURE | SORT);
-                        self.mark_children(tu, i, MAX);
-                    }
+                    let max = min_max(place_of(w, e).max_size, parent_max.unwrap_or([-1.0; 2]));
+                    let m = measure_of(w, e);
+                    (m.max != max).then_some(UiMeasure { max, ..m })
+                });
+                for (i, m) in idx.into_iter().zip(out) {
+                    let Some(m) = m else {
+                        continue;
+                    };
+                    let tu = t as u32;
+                    write(world, self.entity(tu, i), m);
+                    self.mark(tu, i, MEASURE | PLACE);
+                    self.mark_parent(tu, i, MEASURE | SORT);
+                    self.mark_children(tu, i, MAX);
                 }
             }
         }
@@ -863,6 +874,9 @@ pub(crate) fn par_map_from<I: Copy + Sync, T: Send>(
         let hold = || crate::text::hold(world);
         return idx.par_iter().map_init(hold, |_, &i| f(i)).collect();
     }
+    // One thread on wasm32: every item runs here.
+    #[cfg(target_arch = "wasm32")]
+    let _ = min;
     let _hold = crate::text::hold(world);
     idx.iter().map(|&i| f(i)).collect()
 }

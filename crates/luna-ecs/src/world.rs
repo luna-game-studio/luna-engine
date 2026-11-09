@@ -585,7 +585,7 @@ impl World {
         Ok(unsafe { self.insert_ptrs(e, &ids, &ptrs) })
     }
 
-    fn refuse_managed(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
+    pub(crate) fn refuse_managed(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
         for (id, _) in parts {
             if let Some(d) = self.components.get(id.0 as usize)
                 && d.flags.contains(ComponentFlags::MANAGED)
@@ -596,7 +596,7 @@ impl World {
         Ok(())
     }
 
-    fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
+    pub(crate) fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
         for (id, bytes) in parts {
             let desc = self
                 .components

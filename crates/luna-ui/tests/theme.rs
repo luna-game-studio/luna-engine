@@ -217,6 +217,32 @@ fn a_node_s_own_item_wins_only_for_its_own_type() {
 }
 
 #[test]
+fn own_items_set_together_are_those_set_one_by_one() {
+    let mut w = world();
+    let r = root(&mut w);
+    let (one, all) = (node(&mut w, "hbox", r), node(&mut w, "hbox", r));
+    let values = [
+        ("separation", ThemeValue::Constant(3)),
+        ("font_size", ThemeValue::FontSize(20)),
+        ("separation", ThemeValue::Constant(5)),
+    ];
+    for (name, v) in values {
+        set_override(&mut w, one, name, v).unwrap();
+    }
+    set_overrides(&mut w, all, values).unwrap();
+    let id = w.register_blob(OVERRIDES_BLOB);
+    assert_eq!(w.blob(one, id), w.blob(all, id));
+    assert_eq!(separation(&w, all, ""), 5);
+    // A bad name sets none of them.
+    let bad = [
+        ("font_size", ThemeValue::FontSize(9)),
+        ("no such", ThemeValue::Constant(1)),
+    ];
+    assert!(set_overrides(&mut w, all, bad).is_err());
+    assert_eq!(w.blob(one, id), w.blob(all, id));
+}
+
+#[test]
 fn a_declared_variation_is_searched_before_its_base() {
     let mut w = world();
     let r = root(&mut w);
