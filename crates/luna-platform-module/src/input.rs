@@ -178,6 +178,16 @@ component! {
 }
 
 component! {
+    /// On an action: code holds it pressed with `strength` (0 to 1) for `owner` (Godot's
+    /// `Input.action_press`), until the component is removed or `owner` is despawned. The
+    /// action's strength is the strongest of the hold and its bindings. See [`press_action`].
+    pub struct ActionHold {
+        pub owner: Option<Entity>,
+        pub strength: f32,
+    }
+}
+
+component! {
     /// An action's input for the current fixed step, written in `Fixed` before
     /// `fixed.gameplay`: held state, and the presses and releases since the last step, so each
     /// one reaches exactly one step however many steps a frame runs. `seen_*` are the action's
@@ -260,6 +270,57 @@ pub fn action(world: &mut World, name: &str) -> Option<Entity> {
     found
 }
 
+fn set_enabled(world: &World, e: Entity) -> bool {
+    world
+        .parent(e)
+        .and_then(|p| world.get::<ActionSet>(p))
+        .is_none_or(|s| s.enabled != 0)
+}
+
+/// Holds action `e` pressed with `strength` (clamped to 0..1) for `owner` until
+/// [`release_action`] or until `owner` is despawned (Godot's `Input.action_press`). The action
+/// shows it at once, so systems later in the frame see the press.
+pub fn press_action(world: &mut World, e: Entity, strength: f32, owner: Option<Entity>) {
+    let strength = strength.clamp(0.0, 1.0);
+    world.insert(e, (ActionHold { owner, strength },));
+    let Some(&a) = world.get::<Action>(e).filter(|_| set_enabled(world, e)) else {
+        return;
+    };
+    let new = (a.pressed == 0) as u32;
+    // shortcut: until the next frame the hold's strength stands alone, even when a binding is
+    // stronger.
+    let next = Action {
+        pressed: 1,
+        just_pressed: a.just_pressed | new,
+        presses: a.presses.wrapping_add(new),
+        strength,
+        ..a
+    };
+    if next != a {
+        *world.get_mut::<Action>(e).unwrap() = next;
+    }
+}
+
+/// Ends `owner`'s hold on action `e` (Godot's `Input.action_release`); the action is released
+/// at once. Holds of other owners stay. A binding that is still held presses it again at the
+/// next frame.
+pub fn release_action(world: &mut World, e: Entity, owner: Option<Entity>) {
+    if world.get::<ActionHold>(e).is_none_or(|h| h.owner != owner) {
+        return;
+    }
+    world.remove::<ActionHold>(e);
+    let Some(&a) = world.get::<Action>(e).filter(|a| a.pressed != 0) else {
+        return;
+    };
+    *world.get_mut::<Action>(e).unwrap() = Action {
+        pressed: 0,
+        just_released: 1,
+        releases: a.releases.wrapping_add(1),
+        strength: 0.0,
+        ..a
+    };
+}
+
 /// The default gameplay set, bound like most PC and console games.
 const GAMEPLAY: &[(&str, &[&str])] = &[
     ("move_forward", &["code:KeyW", "pad:left_y-"]),
@@ -325,6 +386,7 @@ pub(crate) fn register(world: &mut World) -> ChannelId {
     world.register::<ActionSet>();
     world.register::<Action>();
     world.register::<StepInput>();
+    world.register::<ActionHold>();
     world.register_blob(BINDINGS);
     world
         .register_channel(ChannelDesc {
@@ -494,16 +556,27 @@ impl Cache {
         let blob = world.register_blob(BINDINGS);
         let mut missing = Vec::new();
         for &(e, a) in &rows {
-            let enabled = world
-                .parent(e)
-                .and_then(|p| world.get::<ActionSet>(p))
-                .is_none_or(|s| s.enabled != 0);
+            let enabled = set_enabled(world, e);
             let was = a.pressed != 0;
+            let hold = world.get::<ActionHold>(e).copied();
+            if hold.is_some_and(|h| h.owner.is_some_and(|o| !world.contains(o))) {
+                world.remove::<ActionHold>(e);
+            }
+            let hold = hold.filter(|h| h.owner.is_none_or(|o| world.contains(o)));
             let s = if enabled {
                 let bytes = world.blob(e, blob).unwrap_or_default();
                 let action = bindings_of(&mut self.bindings, e, bytes);
                 action.deadzone = a.deadzone;
-                action.state(&self.input, self.apple, was)
+                let mut s = action.state(&self.input, self.apple, was);
+                if let Some(h) = hold {
+                    s = ActionState {
+                        pressed: true,
+                        just_pressed: !was,
+                        just_released: false,
+                        strength: s.strength.max(h.strength),
+                    };
+                }
+                s
             } else {
                 ActionState {
                     just_released: was,
