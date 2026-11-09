@@ -1,7 +1,14 @@
-//! `physics.soft.*`: cloth, rope, pressurized sphere, cube and mesh soft bodies.
+//! Soft bodies: `physics.soft.*` (cloth, rope, pressurized sphere, cube and mesh) and soft
+//! bodies spawned from their components.
 
 use luna_app::App;
+use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::luna_physics::soft_body::SoftBodySharedSettings;
+use luna_physics_module::soft::{
+    SOFT_PINS_BLOB, SOFT_SETTINGS_BLOB, SoftBody, SoftBodyState, VERTICES_BLOB,
+};
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 fn app() -> App {
@@ -210,4 +217,118 @@ fn a_soft_body_mesh_has_its_faces_with_vertex_normals_and_a_rope_becomes_a_tube(
             assert!((n - o / 0.02).abs() < 1e-3, "{i}: {v:?}");
         }
     }
+}
+
+/// An entity holding the settings of a soft cube of 3 x 3 x 3 vertices 0.2 m apart.
+fn cube_settings(app: &mut App) -> Entity {
+    let blob = app.world.register_blob(SOFT_SETTINGS_BLOB);
+    let settings = app.world.spawn_empty();
+    let bytes = SoftBodySharedSettings::create_cube(3, 0.2).save_binary_state();
+    app.world.set_blob(settings, blob, bytes);
+    settings
+}
+
+fn spawn_cube(app: &mut App, settings: Option<Entity>, at: [f32; 3]) -> Entity {
+    app.world.spawn((
+        Transform::from_translation(at),
+        SoftBody {
+            settings,
+            ..SoftBody::default()
+        },
+    ))
+}
+
+fn status(app: &App, e: Entity) -> Option<u32> {
+    app.world.get::<SoftBodyState>(e).map(|s| s.status)
+}
+
+/// The vertices blob of `e` as points.
+fn local_vertices(app: &App, e: Entity) -> Vec<[f32; 3]> {
+    let blob = app.world.blob_id(VERTICES_BLOB).unwrap();
+    let bytes = app.world.blob(e, blob).expect("a vertices blob");
+    bytes
+        .chunks(12)
+        .map(|v| [0, 4, 8].map(|k| f32::from_le_bytes(v[k..k + 4].try_into().unwrap())))
+        .collect()
+}
+
+#[test]
+fn soft_bodies_spawned_from_components_share_their_settings_and_write_their_vertices() {
+    let mut app = app();
+    let settings = cube_settings(&mut app);
+    let cubes = [0.0, 2.0].map(|x| spawn_cube(&mut app, Some(settings), [x, 1.0, 0.0]));
+    run(&mut app, 120);
+    for c in cubes {
+        assert_eq!(status(&app, c), Some(SoftBodyState::LIVE));
+        let s = get(&mut app, c.to_bits());
+        assert_eq!(s["vertices"], 27);
+        assert!(f(&s["lowest"]) > -0.05 && f(&s["lowest"]) < 0.1, "{s}");
+        // The blob holds the vertices relative to the entity's Transform.
+        let t = *app.world.get::<Transform>(c).unwrap();
+        let local = local_vertices(&app, c);
+        assert_eq!(local.len(), 27);
+        for (l, w) in local.iter().zip(s["positions"].as_array().unwrap()) {
+            for k in 0..3 {
+                assert!(
+                    (l[k] + t.translation[k] - f(&w[k]) as f32).abs() < 1.0e-4,
+                    "{l:?} at {t:?} is not {w}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sleeping_soft_body_is_not_written_and_a_pins_blob_holds_its_vertices() {
+    let mut app = app();
+    let settings = cube_settings(&mut app);
+    let resting = spawn_cube(&mut app, Some(settings), [0.0, 0.3, 0.0]);
+    let hanging = spawn_cube(&mut app, Some(settings), [2.0, 2.0, 0.0]);
+    let pins = app.world.register_blob(SOFT_PINS_BLOB);
+    app.world
+        .set_blob(hanging, pins, 0u32.to_le_bytes().to_vec());
+    run(&mut app, 1);
+    let pinned = get(&mut app, hanging.to_bits())["positions"][0].clone();
+    assert_eq!(get(&mut app, hanging.to_bits())["pinned"], 1);
+    let mut frames = 0;
+    while get(&mut app, resting.to_bits())["active"] == true {
+        run(&mut app, 10);
+        frames += 10;
+        assert!(frames < 600, "the cube does not fall asleep");
+    }
+    assert_eq!(get(&mut app, hanging.to_bits())["positions"][0], pinned);
+    let transform = app.world.component_id::<Transform>().unwrap();
+    let vertices = app.world.blob_id(VERTICES_BLOB).unwrap();
+    let mut log = app.world.track_blob_changes(vertices);
+    let tick = app.world.changed_tick(resting, transform);
+    run(&mut app, 10);
+    assert_eq!(app.world.changed_tick(resting, transform), tick);
+    let written = app.world.read_changes(&mut log).unwrap().to_vec();
+    assert!(!written.contains(&resting), "a sleeping body was written");
+    assert!(written.contains(&hanging), "an awake body was not written");
+}
+
+#[test]
+fn a_soft_body_without_valid_settings_is_invalid_and_removing_it_keeps_the_entity() {
+    let mut app = app();
+    let bodies = |app: &mut App| f(&invoke(app, "physics.stats", json!({}))["bodies"]);
+    let before = bodies(&mut app);
+    let c = spawn_cube(&mut app, None, [0.0, 1.0, 0.0]);
+    run(&mut app, 1);
+    assert_eq!(status(&app, c), Some(SoftBodyState::INVALID));
+    assert_eq!(bodies(&mut app), before);
+    let settings = cube_settings(&mut app);
+    app.world.get_mut::<SoftBody>(c).unwrap().settings = Some(settings);
+    run(&mut app, 1);
+    assert_eq!(status(&app, c), Some(SoftBodyState::LIVE));
+    assert_eq!(bodies(&mut app), before + 1.0);
+    app.world.remove::<SoftBody>(c);
+    run(&mut app, 1);
+    assert_eq!(bodies(&mut app), before);
+    assert!(app.world.contains(c), "the entity stays");
+    assert_eq!(status(&app, c), None);
+    assert!(
+        app.invoke("physics.soft.get", json!({"entity": c.to_bits()}))
+            .is_err()
+    );
 }

@@ -20,7 +20,9 @@ pub struct Objects {
     pub(crate) vehicles: BTreeMap<Entity, vehicle::VehicleObject>,
     pub(crate) vehicle_sync: vehicle::VehicleSync,
     pub(crate) ragdolls: BTreeMap<Entity, ragdoll::RagdollObject>,
+    pub(crate) ragdoll_sync: ragdoll::RagdollSync,
     pub(crate) soft_bodies: BTreeMap<Entity, soft::SoftObject>,
+    pub(crate) soft_sync: soft::SoftSync,
 }
 
 impl Objects {
@@ -75,16 +77,12 @@ pub(crate) fn prune(_world: &mut World, physics: &mut Physics) {
     vehicle::prune(physics);
 }
 
-/// Start of sync-in: removes objects of despawned entities and applies component inputs. Joints,
-/// characters and vehicles sync after the bodies ([`sync_after_bodies`]).
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
-    ragdoll::sync_in(world, physics);
-    soft::sync_in(world, physics);
-}
-
-/// After bodies were synced: joints, characters (`edited`: the shape entities whose blob changed,
-/// sorted) and vehicles.
+/// After bodies were synced: soft bodies, ragdolls (before the joints, which may join their
+/// parts), joints, characters (`edited`: the shape entities whose blob changed, sorted) and
+/// vehicles.
 pub(crate) fn sync_after_bodies(world: &mut World, physics: &mut Physics, edited: &[Entity]) {
+    soft::sync_in(world, physics);
+    ragdoll::sync_in(world, physics);
     joint::sync_in(world, physics);
     character::sync_in(world, physics, edited);
     vehicle::sync_in(world, physics);
@@ -96,6 +94,12 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     vehicle::sync_out(world, physics);
     ragdoll::sync_out(world, physics);
     soft::sync_out(world, physics);
+}
+
+/// Makes the next [`sync_out`] write every ragdoll and soft body, asleep or not.
+pub(crate) fn rewrite(physics: &mut Physics) {
+    ragdoll::rewrite(physics);
+    soft::rewrite(physics);
 }
 
 /// Before each fixed step.

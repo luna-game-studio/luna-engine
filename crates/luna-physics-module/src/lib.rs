@@ -761,8 +761,11 @@ impl Physics {
     }
 
     /// Copies the pose and velocity of `entity`'s body into its `Transform` and `Velocity`, so
-    /// direct changes to the body are kept.
+    /// direct changes to the body are kept. Ragdoll parts are written by their ragdoll.
     pub fn write_back(&mut self, world: &mut World, entity: Entity) {
+        if world.get::<ragdoll::RagdollPart>(entity).is_some() {
+            return;
+        }
         if let Some(id) = world.get::<PhysicsBody>(entity).map(|pb| body_id(pb.id)) {
             OutColumns::new(world).write(world, self, id, &[], &[]);
         }
@@ -1097,11 +1100,12 @@ pub fn apply_impulse(
         }
         physics.write_back(world, entity);
     }
+    let (_, (linear, angular)) = state_of(physics.world.body(id).unwrap());
     world.insert_resource(physics);
     if !dynamic {
         return Err(format!("entity {} is not a dynamic body", entity.to_bits()));
     }
-    Ok(*world.get::<Velocity>(entity).unwrap())
+    Ok(Velocity { linear, angular })
 }
 
 /// States saved by `physics.save_state`, by name. World data: it survives the module being
@@ -1159,6 +1163,7 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
     for e in entities {
         physics.write_back(world, e);
     }
+    objects::rewrite(&mut physics);
     objects::sync_out(world, &mut physics);
     physics.awake = physics.world.active_bodies().to_vec();
     world.insert_resource(physics);
@@ -1474,7 +1479,6 @@ pub fn sync_in(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
     };
-    objects::sync_in(world, &mut physics);
     let edited = edited_shapes(world, &mut physics);
     let mut changed = std::mem::take(&mut physics.pending);
     if read_logs(world, &mut physics, |_, log| changed.extend_from_slice(log)) {
@@ -1941,7 +1945,7 @@ pub fn sync_out(world: &mut World) {
     for &id in &asleep {
         mark(&mut todo, id);
     }
-    let mut left = asleep.len() + ids.len();
+    let mut left = asleep.len() + ids.len() - ragdoll::unmark(&physics, &mut todo);
     // With many bodies to write, one pass over the rows costs less than an entity lookup per body.
     if left * 4 >= physics.owners.len() {
         left -= write_rows(world, &mut physics, &mut todo, &moved, &spun);
@@ -1996,8 +2000,20 @@ impl Module for PhysicsModule {
         world.register::<vehicle::VehicleInput>();
         world.register::<vehicle::VehicleState>();
         world.register::<soft::SoftBody>();
+        world.register::<soft::SoftBodyState>();
         world.register::<ragdoll::Ragdoll>();
         world.register::<ragdoll::RagdollPart>();
+        world.register::<ragdoll::RagdollInput>();
+        world.register::<ragdoll::RagdollState>();
+        for blob in [
+            soft::SOFT_SETTINGS_BLOB,
+            soft::SOFT_PINS_BLOB,
+            soft::VERTICES_BLOB,
+            ragdoll::RAGDOLL_SETTINGS_BLOB,
+            ragdoll::RAGDOLL_POSE_BLOB,
+        ] {
+            world.register_blob(blob);
+        }
         events::register(world);
         world.register_blob(SHAPE_BLOB);
         if world.resource::<PhysicsSavedStates>().is_none() {
