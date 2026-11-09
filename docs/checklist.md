@@ -193,7 +193,7 @@
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [x] U24 TabBar 与 TabContainer — #93
 - [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
-- [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
+- [x] U33 RichTextLabel II：图片、表格、特效、交互 — #102
 - [x] U34 Tree I：模型、视图、选择 — #103
 - [x] U37 GraphEdit II：连线、选择、框架 — #106
 - [x] U38 ColorPicker 与 ColorPickerButton — #107
