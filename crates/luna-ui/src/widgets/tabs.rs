@@ -872,7 +872,8 @@ pub fn set_tab_count(world: &mut World, bar: Entity, count: i32) -> Result<(), S
         s.initialized = true;
         put(world, bar, b, s);
         if s.queued != QUEUED_NONE && s.queued != b.current {
-            set_current(world, bar, s.queued, events::CAUSE_API)?;
+            // A queued index past the tabs is dropped, as if set after.
+            let _ = set_current(world, bar, s.queued, events::CAUSE_API);
         }
     }
     Ok(())
