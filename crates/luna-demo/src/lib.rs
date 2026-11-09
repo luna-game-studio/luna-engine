@@ -62,6 +62,8 @@ pub fn app(renderer: RendererConfig) -> App {
     app.add_module(UiModule::default()).expect("luna.ui module");
     app.add_module(UiImportModule)
         .expect("luna.ui_import module");
+    app.add_module(luna::luna_video::VideoModule)
+        .expect("luna.video module");
     let demo = Plugin::new("demo").with(CameraModule).with(BodiesModule);
     app.add_plugin(demo.with(UiPanelModule))
         .expect("demo plugin");

@@ -105,7 +105,8 @@ fn fly_camera(world: &mut World, cameras: &mut QueryState<(&mut Transform, &Came
     let wheel = pointer.wheel_y;
 
     cameras.for_each_sys(world, |(mut t, c)| {
-        if c.active == 0 {
+        // Cameras drawing into a texture (the UI's sub-viewport) stay where they are.
+        if c.active == 0 || c.target.is_some() {
             return;
         }
         let mut rotation = Quat::from_array(t.rotation);
