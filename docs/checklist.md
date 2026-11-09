@@ -194,7 +194,7 @@
 - [x] U24 TabBar 与 TabContainer — #93
 - [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
-- [ ] U34 Tree I：模型、视图、选择 — #103
+- [x] U34 Tree I：模型、视图、选择 — #103
 - [ ] U37 GraphEdit II：连线、选择、框架 — #106
 - [ ] U38 ColorPicker 与 ColorPickerButton — #107
 - [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109

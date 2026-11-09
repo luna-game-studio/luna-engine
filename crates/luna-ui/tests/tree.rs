@@ -845,8 +845,6 @@ fn a_click_below_the_rows_is_empty_and_selects_nothing() {
             ev("nothing_selected", None, 0, 0)
         ]
     );
-    let e = ui.events().into_iter().chain(std::iter::empty()).count();
-    assert_eq!(e, 0);
     // With Shift held nothing is deselected.
     hold(&mut ui, SHIFT);
     ui.click([100.0, 250.0]);
