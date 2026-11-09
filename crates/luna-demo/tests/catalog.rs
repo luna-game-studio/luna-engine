@@ -62,9 +62,13 @@ const KEEP: &[&str] = &[
     "platform.uri.open",
     "platform.title.set",
     "platform.exit",
-    // Builders that make an object from a preset.
+    // Builders that make an object from a preset, and verbs that act on the simulation's
+    // copy of an object.
     "physics.soft.create",
     "physics.ragdoll.create",
+    "physics.vehicle.create",
+    "physics.ragdoll.enable",
+    "physics.ragdoll_pose.set",
     // Settings the physics module keeps outside the World.
     "physics.gravity.set",
     "physics.settings.set",
@@ -86,6 +90,15 @@ fn demo() -> App {
     let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
     let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
+    app
+}
+
+/// The demo after a frame and a fixed step, as agents find it: the UI laid out, the physics
+/// simulation holding the scene's bodies.
+fn running() -> App {
+    let mut app = demo();
+    app.update();
+    app.run_fixed(1);
     app
 }
 
@@ -129,7 +142,7 @@ fn every_deprecated_capability_has_a_running_eval_example() {
             problems.push(format!("{id} has no eval example"));
         }
         for code in evals {
-            if let Err(e) = demo().invoke("script.eval", json!({ "code": code })) {
+            if let Err(e) = running().invoke("script.eval", json!({ "code": code })) {
                 problems.push(format!("{id}: the eval example fails: {e}"));
             }
         }

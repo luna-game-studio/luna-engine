@@ -665,7 +665,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  bodies only with moving ones. Editing the entity's `RigidBody` later changes the \
                  body. In the demo the new entity is drawn as a box or sphere.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[Transform, {}], [RigidBody, { shape, motion_type: 2 }], [Velocity, {}]]) with a shape entity from luna.api(codec).decode"),
         create_body,
     )?;
     ctx.capability(
@@ -693,7 +694,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  bodies on those object layers; `ignore_sensors` skips sensors. Wraps \
                  `luna.physics.query.v1` `raycast`.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(query).raycast({ origin, direction, max_distance })"),
         raycast,
     )?;
     ctx.capability(
@@ -727,7 +729,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  way. `shape` is a primitive or a shape entity; `layers` and `ignore_sensors` \
                  filter as in physics.ray.cast. Wraps `luna.physics.query.v1` `shape_cast`.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(query).shape_cast({ kind: 1, size: [0.5, 0, 0], position, direction })"),
         shape_cast,
     )?;
     ctx.capability(
@@ -757,7 +760,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `mass` is 0 for static and kinematic bodies. Fails when the entity has no physics \
                  body.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(query).get_body({ entity })"),
         get_body,
     )?;
     ctx.capability(
@@ -787,7 +791,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `position` and `rotation`. Entities come back in id order, each once; `layers` \
                  and `ignore_sensors` filter as in physics.ray.cast.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(query).overlap_shape({ kind: 0, size, position }) or overlap_point({ point })"),
         overlap,
     )?;
     ctx.capability(
@@ -801,7 +806,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Remove an entity's rigid body and despawn the entity.",
                 "Fails when the entity has no physics body.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(entity)"),
         remove,
     )?;
     ctx.capability(
@@ -879,7 +885,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Push a dynamic body with an impulse, waking it; returns its new velocity.",
                 "Fails for entities without a dynamic body.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(query).apply_impulse({ entity, vector: [0, 5, 0] })"),
         impulse,
     )?;
     ctx.capability(
@@ -906,7 +913,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Writes the entity's `Velocity`, which the body takes over at the next sync-in. Static bodies \
                  ignore it.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(entity, Velocity, { linear: [0, 5, 0] })"),
         set_velocity,
     )?;
     ctx.capability(

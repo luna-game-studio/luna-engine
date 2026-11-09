@@ -90,7 +90,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  pinned now. Wakes the body.",
                 &["soft body", "cloth", "pin", "attach", "release"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.setBlob(soft, blob(\"luna-physics-module::soft_pins\"), new Uint32Array([0, 15]))"),
         |app, args| {
             let e = entity(&args, "entity")?;
             let list: Option<Vec<u32>> =
@@ -121,7 +122,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `vertices: true` also `positions` in world space.",
                 &["soft body", "cloth", "stats", "vertices"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(soft, SoftBodyState) and its vertices blob"),
         |app, args| {
             let e = entity(&args, "entity")?;
             let all = boolean(&args, "vertices", false)?;
@@ -140,7 +142,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Despawning the entity does the same.",
                 &["soft body", "despawn"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(soft)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             if app.world.get::<SoftBody>(e).is_none() {

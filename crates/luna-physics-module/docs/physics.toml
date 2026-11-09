@@ -70,60 +70,204 @@ id = "physics.impulse.apply"
 kind = "capability"
 summary = "Push a dynamic body with an impulse, waking it; returns its new velocity."
 
+[[entry.examples]]
+title = "Kick a dynamic body upwards; the new velocity comes back"
+lang = "eval"
+code = '''
+import { query, RigidBody } from "luna.physics";
+const body = luna.world.query(RigidBody).find((e) => luna.world.get(e, RigidBody).motion_type === 2);
+return luna.api(query).apply_impulse({ entity: body, vector: [0, 5, 0] });
+'''
+
 [[entry]]
 id = "physics.character.create"
 kind = "capability"
 summary = "Spawn a walking character (Jolt CharacterVirtual or rigid Character) and return its entity."
+
+[[entry.examples]]
+title = "A capsule character standing at z = 3: a shape entity and the Character component"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { codec, Character, CharacterInput } from "luna.physics";
+import { Transform } from "luna.scene";
+const shape = luna.world.spawn([]);
+const json = '{"kind": "capsule", "half_height": 0.5, "radius": 0.3}';
+luna.world.setBlob(shape, blob("luna-scene::json"), Uint8Array.from(json, (c) => c.charCodeAt(0)));
+luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
+const character = luna.world.spawn([
+  [Transform, { translation: [0, 1, 3] }],
+  [Character, { shape }],
+  [CharacterInput, {}],
+]);
+luna.world.attach(shape, character);
+return character;
+'''
 
 [[entry]]
 id = "physics.character.get"
 kind = "capability"
 summary = "A character's position, velocity, ground state (on_ground, on_steep_ground, not_supported, in_air), ground and contacts."
 
+[[entry.examples]]
+title = "Every character's ground state, velocity and contacts (CharacterState, written each step)"
+lang = "eval"
+code = '''
+import { Character, CharacterState } from "luna.physics";
+import { Transform } from "luna.scene";
+return luna.world.query(Character).map((e) => ({ entity: e, at: luna.world.get(e, Transform)?.translation, state: luna.world.get(e, CharacterState) }));
+'''
+
 [[entry]]
 id = "physics.character.move"
 kind = "capability"
 summary = "Set a character's desired velocity and optionally make it jump."
+
+[[entry.examples]]
+title = "Walk every character along +x at 2 m/s and jump at 4 m/s; the input stays until changed"
+lang = "eval"
+code = '''
+import { Character, CharacterInput } from "luna.physics";
+const moved = luna.world.query(Character);
+for (const e of moved) luna.world.insert(e, CharacterInput, { velocity: [2, 0, 0], jump: 4 });
+return moved;
+'''
 
 [[entry]]
 id = "physics.character.remove"
 kind = "capability"
 summary = "Remove a character and despawn its entity."
 
+[[entry.examples]]
+title = "Remove a character: despawn its entity"
+lang = "eval"
+code = '''
+import { Character } from "luna.physics";
+const character = luna.world.spawn([[Character, {}]]);
+luna.world.despawn(character);
+return luna.world.query(Character).includes(character);
+'''
+
 [[entry]]
 id = "physics.constraint.create"
 kind = "capability"
 summary = "Join two bodies (or a body and the world) with a joint of any Jolt type and return its entity."
+
+[[entry.examples]]
+title = "Join two dynamic bodies at a point: a joint entity with PhysicsJoint and a kind component"
+lang = "eval"
+code = '''
+import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
+import { Transform } from "luna.scene";
+const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
+const at = luna.world.get(a, Transform).translation;
+const joint = luna.world.spawn([
+  [PhysicsJoint, { body1: a, body2: b, enabled: true }],
+  [PointJoint, { point1: at, point2: at }],
+]);
+return joint;
+'''
 
 [[entry]]
 id = "physics.constraint.get"
 kind = "capability"
 summary = "A joint's type, bodies, enabled flag, status, total lambdas, motor and current angle or position."
 
+[[entry.examples]]
+title = "A joint's bodies, switch, settings and state"
+lang = "eval"
+code = '''
+import { HingeJoint, JointState, PhysicsJoint, RigidBody } from "luna.physics";
+const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
+const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
+return { joint: luna.world.get(joint, PhysicsJoint), hinge: luna.world.get(joint, HingeJoint), state: luna.world.get(joint, JointState) };
+'''
+
 [[entry]]
 id = "physics.constraint.list"
 kind = "capability"
 summary = "Every joint with its type, bodies, enabled flag and status."
+
+[[entry.examples]]
+title = "Every joint entity with the bodies it joins"
+lang = "eval"
+code = '''
+import { PhysicsJoint } from "luna.physics";
+return luna.world.query(PhysicsJoint).map((e) => ({ entity: e, ...luna.world.get(e, PhysicsJoint) }));
+'''
 
 [[entry]]
 id = "physics.constraint.remove"
 kind = "capability"
 summary = "Remove a joint and despawn its entity; the bodies stay."
 
+[[entry.examples]]
+title = "Remove a joint: despawn its entity"
+lang = "eval"
+code = '''
+import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
+const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
+const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
+luna.world.despawn(joint);
+return luna.world.query(PhysicsJoint).includes(joint);
+'''
+
 [[entry]]
 id = "physics.constraint.set"
 kind = "capability"
 summary = "Turn a joint on or off without removing it; wakes its bodies."
+
+[[entry.examples]]
+title = "Switch a joint off; the bodies move freely until it is on again"
+lang = "eval"
+code = '''
+import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
+const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
+const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
+luna.world.set(joint, PhysicsJoint, { enabled: false });
+return luna.world.get(joint, PhysicsJoint).enabled;
+'''
 
 [[entry]]
 id = "physics.constraint_motor.set"
 kind = "capability"
 summary = "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint."
 
+[[entry.examples]]
+title = "Drive a hinge's motor at 2 rad/s (motor_state 0 off, 1 velocity, 2 position)"
+lang = "eval"
+code = '''
+import { HingeJoint, PhysicsJoint, RigidBody } from "luna.physics";
+const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
+const hinge = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
+luna.world.set(hinge, HingeJoint, { motor_state: 1, target_angular_velocity: 2, motor_torque_limits: [-100, 100] });
+return luna.world.get(hinge, HingeJoint).motor_state;
+'''
+
 [[entry]]
 id = "physics.body.create"
 kind = "capability"
 summary = "Spawn an entity with a rigid body (box, sphere, capsule, cylinder) and return its id."
+
+[[entry.examples]]
+title = "Drop a 1 m box from 5 m: a shape entity decoded from the shape's JSON form, then the body's components"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { codec, RigidBody, Velocity } from "luna.physics";
+import { Transform } from "luna.scene";
+const shape = luna.world.spawn([]);
+const json = '{"kind": "box", "half_extents": [0.5, 0.5, 0.5]}';
+luna.world.setBlob(shape, blob("luna-scene::json"), Uint8Array.from(json, (c) => c.charCodeAt(0)));
+luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
+const box = luna.world.spawn([
+  [Transform, { translation: [0, 5, 0] }],
+  [RigidBody, { shape, motion_type: 2, mass: 1 }],
+  [Velocity, {}],
+]);
+luna.world.attach(shape, box);
+return box;
+'''
 
 [[entry]]
 id = "physics.debug_draw.set"
@@ -135,6 +279,16 @@ id = "physics.body.get"
 kind = "capability"
 summary = "The live state of an entity's body: pose, velocities, mass, material, layer, sleep state."
 
+[[entry.examples]]
+title = "The live body of an entity: pose, velocities, mass, layer, bounds"
+lang = "eval"
+code = '''
+import { query, RigidBody } from "luna.physics";
+const body = luna.world.query(RigidBody)[0];
+const b = luna.api(query).get_body({ entity: body });
+return { body, position: b.position, linear_velocity: b.linear_velocity, active: b.active, layer: b.layer };
+'''
+
 [[entry]]
 id = "physics.group_filter.create"
 kind = "capability"
@@ -145,15 +299,52 @@ id = "physics.layer.get"
 kind = "capability"
 summary = "The object layers (broadphase layer, static only) and the pairs of layers that collide."
 
+[[entry.examples]]
+title = "The object layer table on the luna.physics singleton: which layers collide"
+lang = "eval"
+code = '''
+import { PhysicsLayerTable } from "luna.physics";
+const t = luna.world.get(luna.world.singleton("luna.physics"), PhysicsLayerTable);
+const collide = [];
+for (let a = 0; a < t.count; a++) for (let b = a; b < t.count; b++) if (t.collides[a] & (1 << b)) collide.push([a, b]);
+return { layers: t.count, static_only: t.static_only, collide };
+'''
+
 [[entry]]
 id = "physics.layer.set"
 kind = "capability"
 summary = "Change the object layers and which layer pairs collide; the world is rebuilt with every body kept."
 
+[[entry.examples]]
+title = "Add layer 2, which collides with layer 1 and itself"
+lang = "eval"
+code = '''
+import { PhysicsLayerTable } from "luna.physics";
+const physics = luna.world.singleton("luna.physics");
+const t = luna.world.get(physics, PhysicsLayerTable);
+const collides = [...t.collides];
+collides[1] |= 1 << 2;
+collides[2] = (1 << 1) | (1 << 2);
+luna.world.set(physics, PhysicsLayerTable, { count: Math.max(t.count, 3), collides });
+return luna.world.get(physics, PhysicsLayerTable).count;
+'''
+
 [[entry]]
 id = "physics.overlap.query"
 kind = "capability"
 summary = "Entities whose bodies contain a point or touch a shape placed in the world."
+
+[[entry.examples]]
+title = "The bodies a 2 m box around the origin touches, and those containing a point"
+lang = "eval"
+code = '''
+import { query } from "luna.physics";
+const q = luna.api(query);
+const boxed = q.overlap_shape({ kind: 0, size: [2, 2, 2], position: [0, 0, 0] });
+const touching = boxed.entities.slice(0, boxed.count);
+const at = q.overlap_point({ point: [0, -0.5, 0] });
+return { touching, total: boxed.total, containing: at.entities.slice(0, at.count) };
+'''
 
 [[entry]]
 id = "physics.pause"
@@ -175,10 +366,37 @@ id = "physics.ragdoll.get"
 kind = "capability"
 summary = "A ragdoll's root pose, bounds, awake state, drive mode and every part's entity, joint name and position."
 
+[[entry.examples]]
+title = "Every ragdoll's state and the poses of its parts (child entities with RagdollPart)"
+lang = "eval"
+code = '''
+import { Ragdoll, RagdollPart, RagdollState } from "luna.physics";
+import { Transform } from "luna.scene";
+import { Hierarchy } from "luna.core";
+return luna.world.query(Ragdoll).map((e) => {
+  const parts = [];
+  for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+    const p = luna.world.get(c, RagdollPart);
+    if (p) parts.push({ entity: c, joint: p.joint, at: luna.world.get(c, Transform)?.translation });
+  }
+  return { entity: e, state: luna.world.get(e, RagdollState), parts };
+});
+'''
+
 [[entry]]
 id = "physics.ragdoll.remove"
 kind = "capability"
 summary = "Remove a ragdoll, its bodies and joints, and despawn its entities."
+
+[[entry.examples]]
+title = "Remove the ragdolls: despawn each root, its parts go with it"
+lang = "eval"
+code = '''
+import { Ragdoll } from "luna.physics";
+const gone = luna.world.query(Ragdoll);
+for (const e of gone) luna.world.despawn(e);
+return gone;
+'''
 
 [[entry]]
 id = "physics.ragdoll_pose.set"
@@ -190,10 +408,29 @@ id = "physics.ray.cast"
 kind = "capability"
 summary = "First body hit by a ray: entity, distance, hit point and surface normal."
 
+[[entry.examples]]
+title = "Cast a ray straight down from 20 m and report the first body hit"
+lang = "eval"
+code = '''
+import { query } from "luna.physics";
+const hit = luna.api(query).raycast({ origin: [0, 20, 0], direction: [0, -1, 0], max_distance: 100, layers: 0 });
+return hit.entity ? { entity: hit.entity, distance: hit.distance, point: hit.point, normal: hit.normal } : null;
+'''
+
 [[entry]]
 id = "physics.body.remove"
 kind = "capability"
 summary = "Remove an entity's rigid body and despawn the entity."
+
+[[entry.examples]]
+title = "Remove a body: despawn its entity (its shape, a child, goes with it)"
+lang = "eval"
+code = '''
+import { RigidBody } from "luna.physics";
+const body = luna.world.query(RigidBody)[0];
+luna.world.despawn(body);
+return luna.world.get(body, RigidBody) === undefined;
+'''
 
 [[entry]]
 id = "physics.state.restore"
@@ -220,10 +457,29 @@ id = "physics.velocity.set"
 kind = "capability"
 summary = "Set the linear and/or angular velocity of a kinematic or dynamic body."
 
+[[entry.examples]]
+title = "Set a body's velocity; the next fixed step takes it"
+lang = "eval"
+code = '''
+import { RigidBody, Velocity } from "luna.physics";
+const body = luna.world.query(RigidBody, Velocity).find((e) => luna.world.get(e, RigidBody).motion_type === 2);
+luna.world.set(body, Velocity, { linear: [0, 5, 0], angular: [0, 0, 0] });
+return luna.world.get(body, Velocity);
+'''
+
 [[entry]]
 id = "physics.shape.cast"
 kind = "capability"
 summary = "Sweep a shape along a direction and report the first body it touches."
+
+[[entry.examples]]
+title = "Sweep a 0.5 m sphere 40 m down from 20 m"
+lang = "eval"
+code = '''
+import { query } from "luna.physics";
+const hit = luna.api(query).shape_cast({ kind: 1, size: [0.5, 0, 0], position: [0, 20, 0], direction: [0, -40, 0] });
+return hit.entity ? { entity: hit.entity, fraction: hit.fraction, point: hit.point } : null;
+'''
 
 [[entry]]
 id = "physics.soft.create"
@@ -235,15 +491,50 @@ id = "physics.soft.get"
 kind = "capability"
 summary = "A soft body's vertex, face, edge and pin counts, center, lowest point, volume, bounds and sleep state."
 
+[[entry.examples]]
+title = "Every soft body's state and vertex count (the vertices blob holds x, y, z f32s per vertex)"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { SoftBody, SoftBodyState } from "luna.physics";
+const vertices = blob("luna-physics-module::vertices");
+return luna.world.query(SoftBody).map((e) => {
+  const bytes = luna.world.blob(e, vertices);
+  return { entity: e, state: luna.world.get(e, SoftBodyState), vertices: bytes ? bytes.length / 12 : 0 };
+});
+'''
+
 [[entry]]
 id = "physics.soft_pin.set"
 kind = "capability"
 summary = "Pin vertices of a soft body in place, or unpin them so they move again."
 
+[[entry.examples]]
+title = "Pin vertices 0 and 15 of every soft body: its pins blob lists every pinned vertex (u32s)"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { SoftBody } from "luna.physics";
+const pins = blob("luna-physics-module::soft_pins");
+const pinned = luna.world.query(SoftBody);
+for (const e of pinned) luna.world.setBlob(e, pins, new Uint32Array([0, 15]));
+return pinned;
+'''
+
 [[entry]]
 id = "physics.soft.remove"
 kind = "capability"
 summary = "Remove a soft body and despawn its entity."
+
+[[entry.examples]]
+title = "Remove the soft bodies: despawn their entities"
+lang = "eval"
+code = '''
+import { SoftBody } from "luna.physics";
+const gone = luna.world.query(SoftBody);
+for (const e of gone) luna.world.despawn(e);
+return gone;
+'''
 
 [[entry]]
 id = "physics.stats"
@@ -265,15 +556,51 @@ id = "physics.vehicle_input.set"
 kind = "capability"
 summary = "Set a vehicle's throttle, steering, brake and hand brake."
 
+[[entry.examples]]
+title = "Full throttle and a little right on every vehicle (forward and right in -1..1, brakes in 0..1)"
+lang = "eval"
+code = '''
+import { Vehicle, VehicleInput } from "luna.physics";
+const driven = luna.world.query(Vehicle);
+for (const e of driven) luna.world.insert(e, VehicleInput, { forward: 1, right: 0.2, brake: 0, hand_brake: 0 });
+return driven;
+'''
+
 [[entry]]
 id = "physics.vehicle.get"
 kind = "capability"
 summary = "A vehicle's pose, engine RPM, gear, forward speed and per wheel contact."
 
+[[entry.examples]]
+title = "Every vehicle's engine, gear and speed, and each wheel's state (its child entities)"
+lang = "eval"
+code = '''
+import { Vehicle, VehicleState, WheelState } from "luna.physics";
+import { Hierarchy } from "luna.core";
+return luna.world.query(Vehicle).map((e) => {
+  const wheels = [];
+  for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+    const w = luna.world.get(c, WheelState);
+    if (w) wheels.push(w);
+  }
+  return { entity: e, state: luna.world.get(e, VehicleState), wheels };
+});
+'''
+
 [[entry]]
 id = "physics.vehicle.remove"
 kind = "capability"
 summary = "Remove a vehicle with its chassis body and despawn the entity."
+
+[[entry.examples]]
+title = "Remove the vehicles: despawn each chassis, its wheels go with it"
+lang = "eval"
+code = '''
+import { Vehicle } from "luna.physics";
+const gone = luna.world.query(Vehicle);
+for (const e of gone) luna.world.despawn(e);
+return gone;
+'''
 
 [[entry]]
 id = "luna-physics-module::RigidBody"

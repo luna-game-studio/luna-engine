@@ -219,7 +219,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  singleton (ecs.singleton.get), which ecs.set may write.",
                 &["layer", "collision", "filter", "broadphase"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(luna.world.singleton(\"luna.physics\"), PhysicsLayerTable)"),
         |app, _| {
             crate::caps::physics(app)?;
             Ok(layers_json(&table(&mut app.world)))
@@ -250,7 +251,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  Bodies keep their ids and state and are woken.",
                 &["layer", "collision", "filter", "ignore", "pair"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.physics\"), PhysicsLayerTable, { count, collides })"),
         |app, args| {
             crate::caps::physics(app)?;
             let layers = layers_arg(&args, &table(&mut app.world)).map_err(invalid)?;

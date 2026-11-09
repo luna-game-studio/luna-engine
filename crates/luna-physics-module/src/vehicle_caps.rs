@@ -93,7 +93,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  fields are 0. Wakes the vehicle.",
                 &["vehicle", "car", "drive", "steer", "throttle", "brake"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.insert(vehicle, VehicleInput, { forward: 1, right: 0.2 })"),
         |app, args| {
             let e = entity(&args, "entity")?;
             let input = VehicleInput {
@@ -119,7 +120,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "`speed` is along the chassis forward axis (m/s); `gear` is negative in reverse.",
                 &["vehicle", "car", "rpm", "gear", "speed", "wheels"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(vehicle, VehicleState) and each wheel child's WheelState"),
         |app, args| {
             let e = entity(&args, "entity")?;
             vehicle_info(&app.world, e).map_err(invalid)
@@ -137,7 +139,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Despawning the entity does the same.",
                 &["vehicle", "despawn"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(vehicle)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             if app.world.get::<Vehicle>(e).is_none() {

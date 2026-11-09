@@ -47,7 +47,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  world's.",
                 &["character", "player", "walk", "controller", "capsule"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[Transform, {}], [Character, { shape }], [CharacterInput, {}]]) with a shape entity from luna.api(codec).decode"),
         |app, args| {
             let e = create_character(&mut app.world, &args).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
@@ -75,7 +76,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  keeps its vertical speed.",
                 &["character", "walk", "run", "jump", "input"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.insert(character, CharacterInput, { velocity: [2, 0, 0], jump: 4 })"),
         |app, args| {
             let e = entity(&args, "entity")?;
             let v = floats(&args, "velocity", [0.0; 3])?;
@@ -98,7 +100,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  virtual character touched in the last step.",
                 &["character", "ground", "contacts", "state"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(character, CharacterState)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             character_info(&app.world, e).map_err(invalid)
@@ -116,7 +119,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Despawning the entity does the same.",
                 &["character", "despawn"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(character)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             if app.world.get::<Character>(e).is_none() {

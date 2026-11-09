@@ -42,7 +42,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  hair exists but is not simulated. The `PhysicsHair` component holds the groom.",
                 &["hair", "strands", "fur", "groom", "gpu", "cosserat"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[Transform, {}], [PhysicsHair, { strands: 128, segments: 8, length: 0.3, radius: 0.1 }]])"),
         |app, args| {
             let e = create_hair(&mut app.world, &args).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
@@ -89,7 +90,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "",
                 &["hair", "remove"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.remove(entity, PhysicsHair)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             if !app.world.remove::<PhysicsHair>(e) {

@@ -119,7 +119,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "",
                 &["ragdoll", "parts", "pose", "state"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(ragdoll, RagdollState) and its RagdollPart children's Transform"),
         |app, args| {
             let e = entity(&args, "entity")?;
             ragdoll_info(&app.world, e).map_err(invalid)
@@ -137,7 +138,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Despawning the ragdoll entity does the same; removing `Ragdoll` removes the bodies and keeps the entities.",
                 &["ragdoll", "despawn"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(ragdoll)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             if app.world.get::<Ragdoll>(e).is_none() {

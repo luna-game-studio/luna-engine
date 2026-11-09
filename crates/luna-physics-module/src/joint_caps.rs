@@ -49,7 +49,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  (`JointState`) until the body is back. Unknown settings fields are an error.",
                 &["constraint", "joint", "hinge", "rope", "chain", "motor"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[PhysicsJoint, { body1, body2, enabled: true }], [PointJoint, { point1, point2 }]])"),
         |app, args| {
             let kind = args.get("type").and_then(Value::as_str).ok_or_else(|| {
                 invalid(format!("`type` must be one of {}", JOINT_TYPES.join(", ")))
@@ -76,7 +77,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Despawning the joint entity does the same.",
                 &["constraint", "joint", "break"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.despawn(joint)"),
         |app, args| {
             let e = entity(&args, "entity")?;
             remove_joint(&mut app.world, e).map_err(invalid)?;
@@ -96,7 +98,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Writes `PhysicsJoint::enabled`, which the module applies at once.",
                 &["constraint", "joint", "disable", "toggle"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(joint, PhysicsJoint, { enabled: false })"),
         |app, args| {
             let e = entity(&args, "entity")?;
             let on = args
@@ -138,7 +141,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  create settings. Wakes the bodies.",
                 &["constraint", "joint", "motor", "drive", "servo", "target"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(joint, HingeJoint, { motor_state: 1, target_angular_velocity: 2 })"),
         |app, args| {
             let e = entity(&args, "entity")?;
             set_joint_motor(&mut app.world, e, &args).map_err(invalid)
@@ -161,7 +165,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  constraint.",
                 &["constraint", "joint", "lambda", "force", "inspect"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(joint, PhysicsJoint), the kind component and JointState"),
         |app, args| {
             let e = entity(&args, "entity")?;
             joint_info(&mut app.world, e).map_err(invalid)
@@ -179,7 +184,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "In entity order.",
                 &["constraint", "joint", "list"],
             )
-        },
+        }
+        .replaced_by_eval("luna.world.query(PhysicsJoint)"),
         |app, _| {
             let joints = list_joints(&mut app.world).map_err(CapError::Failed)?;
             Ok(json!({"constraints": joints}))
