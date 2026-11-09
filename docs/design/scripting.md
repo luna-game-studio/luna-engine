@@ -331,7 +331,7 @@ The fault message carries the TypeScript file, line and column and the JS stack;
 
 `script.eval { code, lang?: "ts" | "js", fuel?, memory_mb?, grants? } -> { value, logs }`, `destructive`, refused (`DENIED`) unless `ScriptSettings.eval` is 1.
 
-- Runs at the invoke boundary in a fresh QuickJS-NG context on every target, so the sandbox is the same natively and on the web (context creation ≈ 0.7–0.8 ms, RES §8.3; transforming a 6 KB script 0.02 ms natively, 0.05 ms in the browser, §11.1).
+- Runs at the invoke boundary in a fresh QuickJS-NG context on every target, so the sandbox is the same natively and on the web (context creation ≈ 0.7–0.8 ms, RES §8.3; transforming a 3.5 KB script 0.02 ms natively, 0.05 ms in the browser, §11.1).
 - The code is the body of an async function: `return` gives the value, `await` is allowed within the call. It sees the `luna` runtime in its exclusive form: `luna.world` (read any reflected data: `get`, `query`, `events`, `blob`, `singleton`, `symbol`; write through `spawn`, `insert`, `set`, `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send`, applied at once, since nothing else runs at the boundary), every API table through `luna.api(name)` (exclusive class), the contract modules of every enabled module, and `luna.invoke(id, args)` for capabilities (not `script.eval` itself).
 - Grants: the requested `grants` intersected with the policy's eval grants (default: `world_write` on every module's inputs, `invoke` for every area except `module`, no `modules`, no `io_write`). Writes to outputs and managed components are `DENIED` as everywhere.
 - Limits: `fuel` (default 50,000,000 checkpoints), `memory_mb` (default 64); `LIMIT` ends the eval, writes already applied stay (as when a capability fails midway).
@@ -375,7 +375,7 @@ Same machine as the research (Ryzen 9 9950X; Chromium 157.0.8103.38; native runs
 
 ### 11.1 The TypeScript transformer and its size in the web module
 
-The sample is `scripts/turret.ts`, a 4.2 KB script module in the shape of §5.2 (component, channel, system, API table, capability, a class, generics). Both outputs were checked to keep the code and drop every type.
+The sample is `scripts/turret.ts`, a 3.5 KB script module in the shape of §5.2 (component, channel, system, API table, capability, a class, generics). Both outputs were checked to keep the code and drop every type.
 
 | Transformer | web module, added | added, gzipped | strip time, native | strip time, Chrome |
 |---|---|---|---|---|
