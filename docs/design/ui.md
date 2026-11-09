@@ -451,10 +451,10 @@ Payload notation: `item`, `other`, `i0`, `i1`, `f0..f3`, `text` (payload). Prog.
 | `First` | game systems that must see input before the UI (Godot `_input`) mark events handled |
 | `PreUpdate` | `luna.ui.screen` (screen roots sized from the `Window` singleton), `luna.ui.windows` (window roots), `luna.ui.native` (native windows' OS sizes), `luna.ui.route` (all queued input of the frame, in order) |
 | `Update` | game; reads `ui.*` events and unhandled input (Godot `unhandled_input`, `unhandled_key_input`) |
-| `PostUpdate` | `luna.ui.layout`, `luna.ui.overlay` (popup placement, stacking, content scale; lays out again when it moved something), `luna.ui.flush_events`, `luna.ui.draw` |
+| `PostUpdate` | `luna.ui.layout`, `luna.ui.overlay` (popup placement, stacking, content scale; lays out again when it moved something), `luna.ui.flush_events`, `luna.ui.a11y`, `luna.ui.draw` |
 | `Render` | renderer records the `ui` passes from the roots' `UiDrawList`s |
 
-Systems are registered as `luna.ui.<name>` (`luna.ui.layout`). Routing in `PreUpdate` hit-tests against last frame's layout, which is what the user saw. As built every system is exclusive (`ModuleContext::add_system`: no declared access, no labels) and runs in registration order (`luna.ui.tree` and `luna.ui.requests` are gone since R11-17); the labels `luna.ui.route`, `luna.ui.layout` and `luna.ui.paint` that game modules would order against are not exported yet. The UI uses no fixed stage: it is presentation, not simulation (paradigm §9.1).
+Systems are registered as `luna.ui.<name>` (`luna.ui.layout`). Routing in `PreUpdate` hit-tests against last frame's layout, which is what the user saw. As built every system is exclusive (no declared access) and runs in registration order (`luna.ui.tree` and `luna.ui.requests` are gone since R11-17); `luna.ui.layout` and `luna.ui.draw` carry labels of the same names (`luna_ui::LAYOUT`, `luna_ui::DRAW`) that other modules order against (`luna.video` runs between them); a `luna.ui.route` label is not exported yet. The UI uses no fixed stage: it is presentation, not simulation (paradigm §9.1).
 
 ### 5.2 Input queue and stages
 
