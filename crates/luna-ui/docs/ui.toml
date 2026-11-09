@@ -1725,3 +1725,49 @@ params = [
   { name = "item", type = "entity" },
 ]
 returns = "luna-ui::ItemListDone"
+
+[[entry]]
+id = "luna-ui::UiSubViewportHost"
+kind = "component"
+summary = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it."
+details = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it. With `stretch` the root is sized to the node's size divided by `shrink` (truncated, at least 1; a UI root's target texture follows at its scale) and drawn over the whole node, and pointer positions reach it divided by `shrink`; without it the root keeps its size, is drawn at that size from the node's top-left and gives the node its minimum size. With `mouse_target` drops during a drag land on the host instead of on the root's nodes."
+fields = [
+  { name = "root", type = "entity" },
+  { name = "shrink", type = "i32" },
+  { name = "stretch", type = "bool" },
+  { name = "mouse_target", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideo"
+kind = "component"
+summary = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at playback `position` (seconds)."
+details = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at `position` (seconds), at its texture's size or, with `expand`, over the whole node; without `expand` the texture's size is the node's minimum. `speed_scale` scales the advance. `volume_db`, `audio_track`, `buffering_msec` and `bus` (a symbol) are stored for an audio module. `luna.ui` writes `texture` for image sequences and `in_tree`, `ran` and `at` (its playback state). Playback is data: `playing` true plays from `position` (the first frame does not advance), false stops there; writing `position` seeks. At the end the player stops at the length and emits `finished`, or with `looping` starts over at 0. Leaving its tree stops and rewinds it; entering one with `autoplay` and a stream plays it."
+fields = [
+  { name = "stream", type = "entity" },
+  { name = "texture", type = "entity" },
+  { name = "position", type = "f64" },
+  { name = "at", type = "f64" },
+  { name = "speed_scale", type = "f32" },
+  { name = "volume_db", type = "f32" },
+  { name = "buffering_msec", type = "i32" },
+  { name = "audio_track", type = "i32" },
+  { name = "bus", type = "u32" },
+  { name = "playing", type = "bool" },
+  { name = "paused", type = "bool" },
+  { name = "autoplay", type = "bool" },
+  { name = "expand", type = "bool" },
+  { name = "looping", type = "bool" },
+  { name = "in_tree", type = "bool" },
+  { name = "ran", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideoStream"
+kind = "component"
+summary = "A video stream `length` seconds long; with the blob `luna-ui::frames` an image sequence of `fps` frames a second."
+details = "A video stream `length` seconds long. With the blob `luna-ui::frames` (texture entities as little-endian `u64` entity bits) it is an image sequence of `fps` frames a second: `luna.ui` writes its `length` and the frame each player shows. A decoder module writes `length` and the player's `texture` itself."
+fields = [
+  { name = "length", type = "f64" },
+  { name = "fps", type = "f32" },
+]
