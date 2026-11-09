@@ -212,15 +212,17 @@ pub fn script_gate() -> String {
     .to_string()
 }
 
-/// An example script module's name, manifest, entry file and files, its tests among them.
+/// An example script module's name, manifest, entry file, files (its tests among them), and
+/// whether it needs the engine modules `luna.scene`, `luna.logic` and `luna.physics`.
 type Example = (
     &'static str,
     &'static str,
     &'static str,
     [(&'static str, &'static str); 2],
+    bool,
 );
 
-const EXAMPLES: [Example; 2] = [
+const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
         include_str!("../../luna-script/examples/counter/counter.toml"),
@@ -235,6 +237,7 @@ const EXAMPLES: [Example; 2] = [
                 include_str!("../../luna-script/examples/counter/counter.test.ts"),
             ),
         ],
+        false,
     ),
     (
         "example.orbit",
@@ -250,20 +253,45 @@ const EXAMPLES: [Example; 2] = [
                 include_str!("../../luna-script/examples/orbit/orbit.test.ts"),
             ),
         ],
+        false,
+    ),
+    (
+        "game.combat",
+        include_str!("../../luna-example-gameplay/scripts/combat/combat.toml"),
+        "combat.ts",
+        [
+            (
+                "combat.ts",
+                include_str!("../../luna-example-gameplay/scripts/combat/combat.ts"),
+            ),
+            (
+                "combat.test.ts",
+                include_str!("../../luna-example-gameplay/scripts/combat/combat.test.ts"),
+            ),
+        ],
+        true,
     ),
 ];
 
 /// An App of its own with the script host and example `e`.
 fn example_app(e: &Example) -> luna::App {
     let mut app = luna::App::new();
+    if e.4 {
+        app.add_module(luna::luna_scene::SceneModule)
+            .expect("luna.scene module");
+        app.add_module(luna::luna_logic::LogicModule)
+            .expect("luna.logic module");
+        app.add_module(luna_physics_module::PhysicsModule::default())
+            .expect("physics module");
+    }
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
     luna::luna_script::load_files(&mut app, e.1, e.2, e.3).expect("the example script module");
     app
 }
 
-/// Runs the example script modules' tests on the browser backend and on QuickJS-NG in the
-/// engine module, and steps the `platform` orbit example 200 fixed steps with 300 bodies on
+/// Runs the example script modules' tests (the counter, the orbit and the TypeScript gameplay
+/// module `game.combat`) on the browser backend and on QuickJS-NG in the engine module, and steps the `platform` orbit example 200 fixed steps with 300 bodies on
 /// each, hashing the snapshot of its tree (FNV-1a). Returns the JSON of `ran`, `problems` and
 /// `orbit`, the hash by backend. The browser smoke calls it from the page.
 #[wasm_bindgen]

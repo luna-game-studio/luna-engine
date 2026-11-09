@@ -574,8 +574,9 @@ GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
-# The example counter's and orbit's two tests each, on the browser backend and on QuickJS-NG.
-SCRIPT_TESTS = 8
+# The example counter's, orbit's and TypeScript gameplay module's two tests each, on the browser
+# backend and on QuickJS-NG.
+SCRIPT_TESTS = 12
 
 
 def page_json(text):
@@ -593,8 +594,9 @@ def check_script(bridge, browser):
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
-    gate runs in the page, and the example script modules' tests run on the browser backend and
-    on QuickJS-NG in the engine module, where the `platform` orbit example's snapshot hash is the
+    gate runs in the page, and the example script modules' tests (the TypeScript gameplay module
+    `game.combat`'s damage zone among them) run on the browser backend and on QuickJS-NG in the
+    engine module, where the `platform` orbit example's snapshot hash is the
     same on both."""
 
     def invoke(capability, args=None):
@@ -680,8 +682,8 @@ def check_script(bridge, browser):
         raise RuntimeError(f"the browser backend's host calls: {paths}")
 
     # The example modules' own tests on the browser backend and on QuickJS-NG in the engine
-    # module (the orbit's checks the hash its bodies reach natively), and the `platform` orbit's
-    # snapshot hash the same on both.
+    # module (the gameplay module's damage zone; the orbit's checks the hash its bodies reach
+    # natively), and the `platform` orbit's snapshot hash the same on both.
     tests = page_json(js(TESTS))
     report["tests"] = tests
     orbit = tests.get("orbit") or {}
