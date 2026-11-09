@@ -178,7 +178,7 @@
 - [x] U14 Label：段落、换行与裁剪、对齐与两端对齐、溢出省略、可见字符与比例、最大行数与跳过行、制表位、大写、样式框最小尺寸、裁剪绘制、叠加描边与阴影、BMFont 字形、期望尺寸 — #83
 - [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar） — #85
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
-- [ ] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
+- [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [ ] U18 ScrollContainer — #87
 - [x] U19 SplitContainer — #88

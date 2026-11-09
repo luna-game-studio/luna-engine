@@ -158,6 +158,9 @@ fn deliver(
     let Some(ev) = ev else {
         return false;
     };
+    if widgets::panner::key(world, owner, r, ev, keys.apple) {
+        return true;
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

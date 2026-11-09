@@ -330,6 +330,8 @@ impl Draw {
                 changed::<widgets::visuals::UiSeparator>(world),
                 changed::<widgets::visuals::UiNinePatch>(world),
                 changed::<widgets::visuals::UiTextureRect>(world),
+                changed::<widgets::joystick::UiJoystick>(world),
+                changed::<widgets::joystick::UiJoystickState>(world),
             ],
             text_logs: {
                 let mut logs = vec![
@@ -393,7 +395,9 @@ impl Draw {
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
             let panel = |e: &Entity| {
-                world.get::<UiPanelBox>(*e).is_some() || widgets::visuals::draws(world, *e)
+                world.get::<UiPanelBox>(*e).is_some()
+                    || widgets::visuals::draws(world, *e)
+                    || widgets::joystick::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -425,6 +429,7 @@ impl Draw {
                 world.blob(e, self.draw).is_some()
                     || world.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(world, e)
+                    || widgets::joystick::draws(world, e)
             }));
             textures.clear();
         }
@@ -514,6 +519,7 @@ impl Draw {
         let behind = [
             layout::arrangers::panel::drawing(world, e),
             widgets::visuals::drawing(world, e),
+            widgets::joystick::drawing(world, e),
             widgets::label::drawing(world, e),
         ]
         .concat();
