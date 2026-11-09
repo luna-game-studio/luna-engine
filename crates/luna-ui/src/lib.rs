@@ -17,6 +17,9 @@
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 pub mod api;
 mod caps;
 mod components;
@@ -27,6 +30,7 @@ mod kinds;
 pub mod layout;
 pub mod overlay;
 pub mod style;
+#[cfg(feature = "testing")]
 pub mod testing;
 pub mod text;
 pub mod tree;
@@ -252,6 +256,7 @@ pub fn init(world: &mut World) {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))

@@ -10,6 +10,9 @@
 //! The crate also holds the `luna.assets` module ([`AssetsModule`]), whose assets scenes name by
 //! [`Guid`].
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 mod api;
 mod assets;
 mod scene;
@@ -213,6 +216,7 @@ struct State {
 
 type Interpolating = QueryState<(Entity, &'static GlobalTransform)>;
 
+#[cfg(feature = "module")]
 impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))

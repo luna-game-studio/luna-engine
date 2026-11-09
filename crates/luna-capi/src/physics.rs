@@ -139,7 +139,7 @@ pub struct LunaPhysicsStats {
     pub steps: u64,
 }
 
-fn physics(world: &mut World) -> Res<&mut Physics> {
+fn physics(world: &mut World) -> Res<luna_app::SlotMut<Physics>> {
     luna_physics_module::physics_of_mut(&world).map_or_else(
         || {
             err(

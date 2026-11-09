@@ -686,7 +686,6 @@ fn the_native_dialog_replaces_the_window_and_its_answer_is_the_result() {
     ui.step();
     assert!(!visible(&ui, Some(d)) && !is_shown(ui.world(), d));
     let services = luna_platform_module::services(ui.world()).unwrap();
-    let services = services.unwrap();
     let request = services.file_dialog().unwrap();
     assert_eq!((request.title.as_str(), request.mode), ("Open a File", 0));
     assert_eq!(request.dir, dir);

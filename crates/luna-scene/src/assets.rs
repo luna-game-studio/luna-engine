@@ -83,6 +83,7 @@ impl Default for AssetsModule {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for AssetsModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))

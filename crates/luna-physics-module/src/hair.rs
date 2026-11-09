@@ -802,6 +802,7 @@ pub struct PhysicsHairModule {
 
 crate::slot!(HAIRS: PhysicsHairs, pub hairs_of, hairs_of_mut, take_hairs, put_hairs);
 
+#[cfg(feature = "module")]
 impl Module for PhysicsHairModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))

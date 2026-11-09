@@ -21,9 +21,9 @@ use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
-    GpuTexture, PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE,
-    UI_LIST_BLOBS, UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList,
-    UiDrawTarget, UiDrawTexture, UiPrim, UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
+    GpuTexture, PrimKind, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE, UI_LIST_BLOBS,
+    UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTarget,
+    UiDrawTexture, UiPrim, UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};

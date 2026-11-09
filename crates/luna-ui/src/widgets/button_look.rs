@@ -9,7 +9,7 @@ use super::button::{self, *};
 use super::label::{GlyphDraw, Inset, Lines, draws_with};
 use crate::draw::{DrawList, UiTexture};
 use crate::style::{self, *};
-use crate::text::{self, LabelStyle, UiLabel, UiText};
+use crate::text::{self, LabelStyle, UiLabel};
 use crate::*;
 
 /// `UiCheck::style` values: Godot's CheckBox (a box, a radio in a group) and CheckButton (a

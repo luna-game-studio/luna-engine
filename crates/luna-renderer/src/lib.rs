@@ -10,6 +10,8 @@
 //! On devices with binding arrays (`Capabilities::bindless`) every pass reads its resources by
 //! slot from global binding arrays; elsewhere each pass gets its own bind group.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 // `render.stats` builds one large `json!` object.
 #![recursion_limit = "256"]
 
@@ -720,6 +722,7 @@ impl RendererModule {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))

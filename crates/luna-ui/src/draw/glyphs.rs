@@ -14,7 +14,7 @@ use luna_text::{
 };
 
 use crate::draw::DrawList;
-use crate::text::{self, AA_LCD, AA_NONE, UiLabel, UiText};
+use crate::text::{self, AA_LCD, AA_NONE, UiLabel};
 use crate::widgets::label;
 use crate::*;
 

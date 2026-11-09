@@ -14,7 +14,7 @@ use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
 use luna_physics_module::soft::{SoftBody, VERTICES_BLOB, soft_body_mesh};
 use luna_physics_module::vehicle::VehicleWheel;
-use luna_physics_module::{Physics, RigidBody, ShapeDesc, entity_body, shape_of};
+use luna_physics_module::{RigidBody, ShapeDesc, entity_body, shape_of};
 
 /// Radius of the tube a rope is drawn as.
 const ROPE_RADIUS: f32 = 0.03;

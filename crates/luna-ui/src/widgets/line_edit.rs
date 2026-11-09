@@ -2067,6 +2067,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     let fields = FIELDS.read(world);
     let (ime, [at, sel]) =
         fields
+            .as_ref()
             .and_then(|f| f.buffers.get(&e))
             .map_or((String::new(), [0; 2]), |b| {
                 let (t, s) = b.ime();

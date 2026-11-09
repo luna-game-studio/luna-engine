@@ -14,6 +14,9 @@
 //! Everything is POD components and channel records with descriptors, so C, hot modules and
 //! agents use it through the World.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 mod rng;
 mod state;
 mod tags;
@@ -38,6 +41,7 @@ const CHANNEL_CAPACITY: u32 = 1 << 16;
 
 pub struct LogicModule;
 
+#[cfg(feature = "module")]
 impl Module for LogicModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION")).docs_dir("crates/luna-logic/docs")

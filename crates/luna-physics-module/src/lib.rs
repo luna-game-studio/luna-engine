@@ -17,6 +17,9 @@
 //! - **events**: sends the step's contact and trigger records to the `ContactEvent` and
 //!   `TriggerEvent` channels.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 mod args;
 mod caps;
 pub mod character;
@@ -2029,6 +2032,7 @@ impl PhysicsModule {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
         let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))

@@ -2,11 +2,9 @@
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::World;
-use luna_renderer::RendererHandle;
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_at, entity_schema, invalid};
-use crate::draw::UiDrawStats;
 use crate::*;
 
 /// The physical pixel bounds (x0, y0, x1, y1) of `e`'s rect on its root's target.

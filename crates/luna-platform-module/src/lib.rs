@@ -1,6 +1,9 @@
 //! The `luna.platform` module: publishes the frame the runner hands over (input, time, window)
 //! as World data in `First`, and exposes the platform layer as capabilities.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -579,6 +582,7 @@ fn purpose_names() -> Vec<Value> {
     TextPurpose::ALL.iter().map(|p| json!(p)).collect()
 }
 
+#[cfg(feature = "module")]
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))

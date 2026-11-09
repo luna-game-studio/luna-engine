@@ -482,7 +482,7 @@ pub(crate) fn sync(world: &mut World) {
         .into_iter()
         .filter(|&e| !world.contains(e) || world.get::<UiTextArea>(e).is_none())
         .collect();
-    if let Some(areas) = AREAS.write(world) {
+    if let Some(mut areas) = AREAS.write(world) {
         for e in gone {
             areas.areas.remove(&e);
         }
@@ -491,10 +491,11 @@ pub(crate) fn sync(world: &mut World) {
 
 /// At the end of the frame: queues the text edits' coalesced events.
 pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
-    let Some(areas) = AREAS.write(world) else {
+    let Some(mut areas) = AREAS.write(world) else {
         return;
     };
     let queued = std::mem::take(&mut areas.pending);
+    drop(areas);
     for (e, kind) in queued {
         pending.queue(world, kind, CAUSE_API, e);
     }

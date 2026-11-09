@@ -901,7 +901,10 @@ pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]>
 
 /// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
 /// before the cache exists.
-pub(crate) fn theme_font(world: &World, e: Entity) -> Option<(&UiText, FontId, f32)> {
+pub(crate) fn theme_font(
+    world: &World,
+    e: Entity,
+) -> Option<(luna_app::SlotRef<UiText>, FontId, f32)> {
     let t = TEXT.read(world)?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (style::value(world, e, style::DATA_FONT, "font").entity())
@@ -950,8 +953,8 @@ pub(crate) struct Shaped {
 pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     let t = TEXT.read(world)?;
     let label = world.get::<UiLabel>(e).copied()?;
-    let style = label_style(world, t, e, &label);
-    let shown = shown_text(world, t, e, &label);
+    let style = label_style(world, &t, e, &label);
+    let shown = shown_text(world, &t, e, &label);
     let chars = shown.chars().count() as u32;
     // Characters win over the ratio; a ratio below 1 picks whole characters.
     let (visible, ratio) = if label.visible_characters >= 0 {

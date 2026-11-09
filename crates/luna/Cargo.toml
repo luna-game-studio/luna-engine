@@ -16,5 +16,12 @@ luna-renderer = { path = "../luna-renderer" }
 luna-scene = { path = "../luna-scene" }
 luna-ui = { path = "../luna-ui" }
 
+[dev-dependencies]
+luna-physics-module = { path = "../luna-physics-module" }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+luna-docs-http = { path = "../luna-docs-http" }
+
 [features]
 vulkan = ["luna-renderer/vulkan"]
