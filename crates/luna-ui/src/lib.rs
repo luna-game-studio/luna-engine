@@ -42,6 +42,9 @@ pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
 pub use layout::arrangers::{
+    DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, SPLIT_OFFSETS_BLOB, UiSplit,
+};
+pub use layout::arrangers::{
     LAST_WRAP_BEGIN, LAST_WRAP_CENTER, LAST_WRAP_END, LAST_WRAP_INHERIT, UiFlow, flow_lines,
 };
 pub use layout::arrangers::{
@@ -54,6 +57,10 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use widgets::split::{
+    SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
+    split_action, split_draggers, split_offsets, step_split_offset,
+};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -103,6 +110,7 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
     widgets::visuals::register(world);
+    widgets::split::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();

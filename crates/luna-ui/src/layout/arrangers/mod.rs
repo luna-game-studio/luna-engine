@@ -9,6 +9,7 @@ pub mod flow;
 pub mod grid;
 pub mod margin;
 pub mod panel;
+pub mod split;
 
 pub use aspect::{
     STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT,
@@ -22,6 +23,9 @@ pub use flow::{
 pub use grid::{Grid, UiGrid};
 pub use margin::{Margin, UiMargin};
 pub use panel::{Panel, UiPanelBox};
+pub use split::{
+    DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, SPLIT_OFFSETS_BLOB, Split, UiSplit,
+};
 
 use luna_ecs::{Entity, World};
 
@@ -65,7 +69,7 @@ pub(crate) fn min_max(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 }
 
 /// The arranger of a node.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Arranger {
     Box(UiBox),
     Center(UiCenter),
@@ -74,6 +78,7 @@ pub enum Arranger {
     Aspect(UiAspect),
     Grid(Grid),
     Flow(Flow),
+    Split(Split),
 }
 
 impl Arranger {
@@ -100,6 +105,9 @@ impl Arranger {
         if let Some(&a) = world.get::<UiAspect>(e) {
             return Some(Arranger::Aspect(a));
         }
+        if let Some(s) = world.get::<UiSplit>(e) {
+            return Some(Arranger::Split(Split::of(world, e, s)));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -112,6 +120,7 @@ impl Arranger {
             Arranger::Aspect(_) => "aspect",
             Arranger::Grid(_) => "grid",
             Arranger::Flow(_) => "flow",
+            Arranger::Split(_) => "split",
         }
     }
 
@@ -151,6 +160,13 @@ impl Arranger {
                  children share its free space by stretch ratio, truncated, with no remainder \
                  pass; the alignment offset is truncated; the child is then fitted into its slot"
             }
+            Arranger::Split(_) => {
+                "split: child minimums and the node's length are truncated to whole pixels; \
+                 expanding children share the free space by stretch ratio, truncated, with an \
+                 error accumulator adding a pixel once it reaches 1, to give each bar its default \
+                 position; the bar sits at default + offset clamped to whole-pixel ranges; the \
+                 child is then fitted between its bars"
+            }
         }
     }
 
@@ -164,6 +180,7 @@ impl Arranger {
             Arranger::Aspect(a) => a.measure(kids),
             Arranger::Grid(g) => g.measure(kids),
             Arranger::Flow(f) => f.measure(size, kids),
+            Arranger::Split(s) => s.measure(kids),
         }
     }
 
@@ -177,6 +194,7 @@ impl Arranger {
             Arranger::Aspect(a) => a.slots(size, me, kids),
             Arranger::Grid(g) => g.slots(size, me, kids),
             Arranger::Flow(f) => f.slots(size, me, kids),
+            Arranger::Split(s) => s.slots(size, me, kids),
         }
     }
 
