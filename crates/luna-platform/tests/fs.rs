@@ -19,10 +19,17 @@ fn a_folder_lists_its_files_and_folders_with_hidden_flags_and_times() {
     std::fs::create_dir(format!("{dir}/sub")).unwrap();
     let mut entries = fs::read_dir(&dir).unwrap();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let seen: Vec<_> = entries.iter().map(|e| (&e.name[..], e.dir, e.hidden)).collect();
+    let seen: Vec<_> = entries
+        .iter()
+        .map(|e| (&e.name[..], e.dir, e.hidden))
+        .collect();
     assert_eq!(
         seen,
-        [(".secret", false, true), ("b.txt", false, false), ("sub", true, false)]
+        [
+            (".secret", false, true),
+            ("b.txt", false, false),
+            ("sub", true, false)
+        ]
     );
     assert!(entries.iter().all(|e| e.modified > 0));
     assert!(fs::is_dir(&dir) && fs::is_file(&format!("{dir}/b.txt")));

@@ -11,6 +11,8 @@ mod gamepad;
 mod input;
 mod keys;
 mod logging;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_dialog;
 mod open;
 mod services;
 mod tasks;
@@ -29,8 +31,8 @@ pub use input::{
 pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
 pub use services::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding, RgbaImage,
-    Services, TextPurpose,
+    Cursor, CursorImage, CursorShape, FileDialogRequest, ImeArea, ImeRequest, ImeState,
+    ImeSurrounding, RgbaImage, Services, TextPurpose,
 };
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;
