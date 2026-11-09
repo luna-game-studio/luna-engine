@@ -518,7 +518,7 @@ pub unsafe extern "C" fn luna_platform_actions_set(
         let app = self::app(app)?;
         services(app)?;
         let args = json_arg(json, len, "json")?;
-        luna_platform_module::set_actions(&mut app.world, &args)?;
+        luna::luna_platform_module::set_actions(&mut app.world, &args)?;
         Ok(())
     })
 }
