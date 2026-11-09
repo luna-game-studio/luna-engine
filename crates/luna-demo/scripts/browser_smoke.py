@@ -549,8 +549,9 @@ def check_linked(bridge):
 
 
 def check_script(bridge):
-    """The example counter script module, which the page's App loads from its text, runs on
-    QuickJS-NG in the engine module: it spawns a counter, steps it and scales it by the gain."""
+    """The example counter script module, TypeScript that the page's App loads from its text and
+    transforms with oxc, runs on QuickJS-NG in the engine module: it spawns a counter, steps it
+    and scales it by the gain."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
