@@ -476,24 +476,15 @@ impl MultilineEdit<'_> {
         if !empty_selection_clipboard {
             return copied;
         }
-        self.begin_complex_operation();
-        self.begin_multicaret_edit();
-        let ranges = match caret {
-            None => self.b.line_ranges_from_carets(false, true),
-            Some(c) => vec![[self.b.carets[c].line as i64; 2]],
-        };
-        let mut offset = 0;
-        for [from, to] in ranges {
-            // The carets on the last line stay.
-            let _ = self.remove_line_at((to + offset) as usize, true);
-            if from != to {
-                let (a, b) = ((from + offset) as usize, (to + offset) as usize);
-                let _ = self.remove_text((a, 0), (b, 0));
+        // Whole lines go unfolded (Godot's CodeEdit `_cut_internal`).
+        match caret {
+            None => self.delete_lines(),
+            Some(c) => {
+                let l = self.b.carets[c].line;
+                self.unfold_line(l);
+                let _ = self.remove_line_at(l, true);
             }
-            offset += from - to - 1;
         }
-        self.end_multicaret_edit();
-        self.end_complex_operation();
         copied
     }
 

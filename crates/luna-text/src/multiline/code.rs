@@ -1274,6 +1274,117 @@ impl MultilineEdit<'_> {
         self.end_complex_operation();
     }
 
+    /// Godot's `move_lines_up`: the lines of each caret and selection swap with the line above
+    /// them, unfolding what they pass; a selection's last line ending at column 0 stays.
+    pub fn move_lines_up(&mut self) {
+        self.begin_complex_operation();
+        self.begin_multicaret_edit();
+        for [from, to] in self.b.line_ranges_from_carets(false, true) {
+            let (from, to) = (from as usize, to as usize);
+            if from == 0 {
+                continue;
+            }
+            self.unfold_line(from - 1);
+            for l in from..=to {
+                self.unfold_line(l);
+                let _ = self.swap_lines(l - 1, l);
+            }
+            self.fix_selection_end(to + 1, -1);
+        }
+        self.end_multicaret_edit();
+        self.end_complex_operation();
+    }
+
+    /// Godot's `move_lines_down`, [`Self::move_lines_up`] the other way.
+    pub fn move_lines_down(&mut self) {
+        self.begin_complex_operation();
+        self.begin_multicaret_edit();
+        // Bottom up, in case ranges are adjacent with the first ending at column 0.
+        for [from, to] in self
+            .b
+            .line_ranges_from_carets(false, true)
+            .into_iter()
+            .rev()
+        {
+            let (from, to) = (from as usize, to as usize);
+            let last = self.b.lines.len() - 1;
+            if to == last || !self.fix_selection_end(to + 1, 1) {
+                continue;
+            }
+            self.unfold_line(to + 1);
+            for l in (from..=to).rev() {
+                self.unfold_line(l);
+                let _ = self.swap_lines(l + 1, l);
+            }
+        }
+        self.end_multicaret_edit();
+        self.end_complex_operation();
+    }
+
+    /// Moves the end of the first selection ending at column 0 of line `line` (left out of
+    /// the moved lines) by `by` lines; false when that end is the last line, which stays.
+    fn fix_selection_end(&mut self, line: usize, by: i64) -> bool {
+        for i in 0..self.b.carets.len() {
+            let to = self.b.selection_to(i);
+            if !self.b.carets[i].selected || to != (line, 0) {
+                continue;
+            }
+            if by > 0 && line == self.b.lines.len() - 1 {
+                return false;
+            }
+            if self.b.is_caret_after_selection_origin(i) {
+                let l = self.b.carets[i].line as i64 + by;
+                self.set_caret_line(l, -1, i);
+            } else {
+                let l = self.b.carets[i].origin_line as i64 + by;
+                self.set_selection_origin_line(l, -1, i);
+            }
+            break;
+        }
+        true
+    }
+
+    /// Godot's `delete_lines`: removes the lines of each caret and selection (unfolding them)
+    /// and deselects; carets on a removed line move down.
+    pub fn delete_lines(&mut self) {
+        self.begin_complex_operation();
+        self.begin_multicaret_edit();
+        let mut offset = 0;
+        for [from, to] in self.b.line_ranges_from_carets(false, true) {
+            // The last line goes alone, so the carets keep their columns.
+            let (a, z) = ((from + offset) as usize, (to + offset) as usize);
+            self.unfold_line(z);
+            let _ = self.remove_line_at(z, true);
+            if from != to {
+                let _ = self.remove_text((a, 0), (z, 0));
+            }
+            offset += from - to - 1;
+        }
+        self.deselect(None);
+        self.end_multicaret_edit();
+        self.end_complex_operation();
+    }
+
+    /// Godot's `duplicate_lines`: each caret's or selection's lines again above themselves.
+    pub fn duplicate_lines(&mut self) {
+        self.begin_complex_operation();
+        self.begin_multicaret_edit();
+        let mut offset = 0;
+        for [from, to] in self.b.line_ranges_from_carets(false, false) {
+            let (a, z) = ((from + offset) as usize, (to + offset) as usize);
+            let mut text = String::new();
+            for l in a..=z {
+                text += self.b.line(l);
+                text.push('\n');
+                self.unfold_line(l);
+            }
+            let _ = self.insert_text(&text, a, 0, true, false);
+            offset += to - from + 1;
+        }
+        self.end_multicaret_edit();
+        self.end_complex_operation();
+    }
+
     // Folding.
 
     /// Turns line folding on, or off unfolding every line (Godot's `set_line_folding_enabled`).
