@@ -577,16 +577,13 @@ impl Renderer {
         })
     }
 
-    /// Lets `StrandSet` fields name `entity` for `buffer` (`size` bytes), a buffer made on this
-    /// renderer's device by code that records on it (GPU hair); `None` stops it. A `GpuBuffer`
-    /// of the same entity takes precedence. The buffer must rest in the state compute shaders
-    /// leave it in.
-    pub fn share_buffer(&mut self, entity: Entity, buffer: Option<(luna_rhi::BufferHandle, u64)>) {
-        let Some(gpu) = &mut self.gpu else { return };
-        match buffer {
-            Some(b) => gpu.shared.insert(entity, b),
-            None => gpu.shared.remove(&entity),
-        };
+    /// What `GpuBuffer` entity `e` holds on the GPU now, after the frames rendered so far.
+    /// Native only (blocking readback).
+    pub fn read_buffer(&mut self, e: Entity) -> Result<Vec<u8>, String> {
+        let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
+        gpu.read_buffer(e)
+            .ok_or_else(|| format!("entity {} is no storage GpuBuffer", e.to_bits()))?
+            .map_err(|e| e.to_string())
     }
 
     /// The commands the last frame recorded.
@@ -662,9 +659,26 @@ impl Renderer {
     }
 }
 
+/// The backend of the running renderer's device; `None` while `luna.renderer` is disabled or its
+/// device is not there yet.
+pub fn gpu_backend(world: &World) -> Option<BackendKind> {
+    world.resource::<RendererHandle>()?.with(|r| r.backend())?
+}
+
+/// What `GpuBuffer` entity `e` (with `STORAGE` usage) holds on the GPU after the frames
+/// rendered so far. Native only (blocking readback).
+pub fn read_gpu_buffer(world: &World, e: Entity) -> Result<Vec<u8>, String> {
+    let handle = world
+        .resource::<RendererHandle>()
+        .ok_or("luna.renderer is not running")?;
+    handle
+        .with(|r| r.read_buffer(e))
+        .unwrap_or_else(|| Err("luna.renderer is not running".into()))
+}
+
 /// Shared access to the renderer's cache. The module's system and capabilities hold one; while
-/// the module is enabled the World holds one as a resource for Rust code that still records on
-/// the renderer's device (GPU hair) or reads frames back (tests, UI screenshots).
+/// the module is enabled the World holds one as a resource for Rust code that reads frames or
+/// buffers back (tests, UI screenshots, [`read_gpu_buffer`]).
 #[derive(Clone, Default)]
 pub struct RendererHandle(Arc<Mutex<Option<Renderer>>>);
 

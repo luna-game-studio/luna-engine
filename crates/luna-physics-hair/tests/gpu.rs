@@ -10,9 +10,11 @@ use std::sync::Arc;
 use common::*;
 use glam::{Affine3A, Quat, Vec3};
 use luna_physics::body::{Activation, BodyCreationSettings, MotionType};
+use luna_physics::geometry::IndexedTriangle;
 use luna_physics::math::{RVec3, Vec3A};
 use luna_physics::shape::{
-    ScaledShapeSettings, ShapeSettings, SphereShapeSettings, StaticCompoundShapeSettings,
+    BoxShapeSettings, MeshShapeSettings, ScaledShapeSettings, ShapeSettings, SphereShapeSettings,
+    StaticCompoundShapeSettings,
 };
 use luna_physics_hair::{Gradient, Hair, HairDrawSettings, HairSettings, Material};
 use luna_rhi::{BufferDesc, BufferUsage};
@@ -221,7 +223,7 @@ fn the_grid_holds_the_mass_of_the_moving_vertices_and_the_simulation_stays_stabl
 }
 
 #[test]
-fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision() {
+fn hair_rests_on_every_body_shape_and_ignores_sensors_and_disabled_collision() {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Type {
         ConvexHull,
@@ -229,7 +231,9 @@ fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision
         CompoundWithSphere,
         Sensor,
         CollisionDisabled,
-        SphereOnly,
+        Box,
+        Mesh,
+        Sphere,
     }
 
     on_gpus(|device, shaders| {
@@ -239,7 +243,9 @@ fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision
             Type::CompoundWithSphere,
             Type::Sensor,
             Type::CollisionDisabled,
-            Type::SphereOnly,
+            Type::Box,
+            Type::Mesh,
+            Type::Sphere,
         ] {
             let m = Material {
                 hair_radius: Gradient::constant(0.01),
@@ -255,7 +261,7 @@ fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision
             const FLOOR_TOP: f32 = -0.05;
             let mut world = world();
             let hull = box_hull(Vec3A::new(0.5, 0.05, 0.5));
-            let floor_position = RVec3::new(0.5, FLOOR_TOP - 0.05, 0.0);
+            let mut floor_position = RVec3::new(0.5, FLOOR_TOP - 0.05, 0.0);
             let shape = match ty {
                 Type::ConvexHull | Type::CollisionDisabled | Type::Sensor => hull.clone(),
                 Type::InsideOutConvexHull => {
@@ -264,19 +270,40 @@ fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision
                         .unwrap()
                 }
                 Type::CompoundWithSphere => {
-                    // A sphere within the simulation bounds that doesn't touch the hair; it is not
-                    // a convex hull, so it is ignored
+                    // A small sphere within the simulation bounds, below the floor
                     let mut compound = StaticCompoundShapeSettings::new();
                     compound.add_shape(Vec3A::ZERO, Quat::IDENTITY, hull.clone(), 0);
                     compound.add_shape(
-                        Vec3A::ZERO,
+                        Vec3A::new(0.0, -0.3, 0.0),
                         Quat::IDENTITY,
-                        SphereShapeSettings::new(1.0),
+                        SphereShapeSettings::new(0.05),
                         0,
                     );
                     compound.create().unwrap()
                 }
-                Type::SphereOnly => SphereShapeSettings::new(1.0).create().unwrap(),
+                Type::Box => BoxShapeSettings::new(Vec3A::new(0.5, 0.05, 0.5))
+                    .create()
+                    .unwrap(),
+                Type::Mesh => {
+                    // Two triangles at the floor's top, facing up
+                    let y = 0.05;
+                    let vertices = vec![
+                        Vec3::new(-0.5, y, -0.5),
+                        Vec3::new(-0.5, y, 0.5),
+                        Vec3::new(0.5, y, 0.5),
+                        Vec3::new(0.5, y, -0.5),
+                    ];
+                    let triangles =
+                        vec![IndexedTriangle::new(0, 1, 2), IndexedTriangle::new(0, 2, 3)];
+                    MeshShapeSettings::new(vertices, triangles, vec![])
+                        .create()
+                        .unwrap()
+                }
+                Type::Sphere => {
+                    // A large sphere whose top is the floor's top
+                    floor_position = RVec3::new(0.5, FLOOR_TOP - 2.0, 0.0);
+                    SphereShapeSettings::new(2.0).create().unwrap()
+                }
             };
             let layer = if ty == Type::Sensor {
                 SENSOR
@@ -312,12 +339,15 @@ fn hair_rests_on_convex_hulls_and_ignores_sensors_spheres_and_disabled_collision
             let min_y = (strand.start_vtx..strand.end_vtx)
                 .map(|v| hair.positions()[v as usize].y)
                 .fold(f32::MAX, f32::min);
-            if matches!(
-                ty,
-                Type::Sensor | Type::CollisionDisabled | Type::SphereOnly
-            ) {
+            if matches!(ty, Type::Sensor | Type::CollisionDisabled) {
                 // Falls through the floor
                 assert!(min_y < FLOOR_TOP - 0.05, "{ty:?}: min y {min_y}");
+            } else if ty == Type::Sphere {
+                // On a hull through points of the sphere, a little below its top
+                assert!(
+                    min_y > FLOOR_TOP - 0.15 && min_y < FLOOR_TOP + 0.011,
+                    "{ty:?}: min y {min_y}"
+                );
             } else {
                 // Rests on the floor
                 assert_approx(min_y, FLOOR_TOP + 0.01, 1e-5);

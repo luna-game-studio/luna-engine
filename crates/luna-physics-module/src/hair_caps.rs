@@ -36,8 +36,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Create hair",
                 "Grow GPU simulated hair strands on a sphere around an entity (or a new head) that the hair follows.",
-                "Strands are Cosserat rods solved on the renderer's GPU device, pulled by gravity \
-                 and colliding with convex hull bodies (the head is one). Moving the entity's \
+                "Strands are Cosserat rods solved on the GPU in render passes, pulled by gravity \
+                 and colliding with bodies (the head is one). Moving the entity's \
                  `Transform` drags the roots. Needs a GPU renderer; with the null backend the \
                  hair exists but is not simulated. The `PhysicsHair` component holds the groom.",
                 &["hair", "strands", "fur", "groom", "gpu", "cosserat"],
@@ -65,14 +65,16 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::ReadOnly,
                 "Get hair",
                 "Strand and vertex counts, whether the hair runs on the GPU (and why not), frames simulated, bounds and lowest tip.",
-                "Positions come back from the GPU asynchronously, a frame or more behind.",
+                "Asking starts reading the strands back from the GPU; they arrive frames later and keep \
+                 coming until 120 frames after the last ask. Bounds and lowest tip are missing \
+                 until the first arrived.",
                 &["hair", "strands", "stats"],
             )
         },
         |app, args| {
             let e = entity(&args, "entity")?;
             let positions = boolean(&args, "positions", false)?;
-            hair_info(&app.world, e, positions).map_err(invalid)
+            hair_info(&mut app.world, e, positions).map_err(invalid)
         },
     )?;
     ctx.capability(

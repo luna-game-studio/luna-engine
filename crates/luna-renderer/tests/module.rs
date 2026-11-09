@@ -683,36 +683,49 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
 }
 
 #[test]
-fn a_strand_set_reads_a_buffer_shared_under_an_entity_and_skips_buffers_it_cannot_find() {
+fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
-    let shared = app.world.spawn_empty();
+    let positions = app.world.spawn_empty();
     let segments = storage(&mut app, 4 * 8);
     app.world.spawn((StrandSet {
-        positions: Some(shared),
+        positions: Some(positions),
         segments: Some(segments),
         ..StrandSet::default()
     },));
     app.update();
-    assert_eq!(stats(&mut app)["strand_draws"], 0, "nothing shared yet");
-    let handle = app.world.resource::<RendererHandle>().unwrap().clone();
-    handle.with(|r| {
-        let desc = luna_rhi::BufferDesc {
-            size: 12 * 9,
-            usage: luna_rhi::BufferUsage::STORAGE,
-        };
-        let buffer = r.device().unwrap().create_buffer(&desc).unwrap();
-        r.share_buffer(shared, Some((buffer, desc.size)));
-    });
+    assert_eq!(stats(&mut app)["strand_draws"], 0, "no positions yet");
+    let buffer = GpuBuffer {
+        size: 12 * 9,
+        usage: GpuBuffer::STORAGE,
+    };
+    app.world.insert(positions, (buffer,));
     app.update();
     let s = stats(&mut app);
     assert_eq!(
         (&s["strand_draws"], &s["strand_segments"]),
         (&json!(1), &json!(8))
     );
-    handle.with(|r| r.share_buffer(shared, None));
+    app.world.remove::<GpuBuffer>(positions);
     app.update();
     assert_eq!(stats(&mut app)["strand_draws"], 0);
+}
+
+#[test]
+fn a_gpu_buffer_reads_back_what_it_holds_and_other_entities_do_not() {
+    let mut app = scene();
+    let buffer = storage(&mut app, 8);
+    let data = app.world.register_blob(DATA_BLOB);
+    app.world
+        .set_blob(buffer, data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    app.update();
+    assert_eq!(
+        read_gpu_buffer(&app.world, buffer).unwrap(),
+        [1, 2, 3, 4, 5, 6, 7, 8]
+    );
+    let other = app.world.spawn_empty();
+    assert!(read_gpu_buffer(&app.world, other).is_err());
+    assert_eq!(gpu_backend(&app.world), Some(luna_rhi::BackendKind::Null));
 }
 
 /// A dynamic mesh of `n` triangles in a row, each with its own three vertices.

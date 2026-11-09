@@ -529,8 +529,16 @@ fn layers_and_group_filters_set_from_c_change_what_collides() {
     assert_eq!(take(buf)["layers"].as_array().unwrap().len(), 3);
 }
 
+/// Held by each test that adds the hair module (which takes the first GPU): GPU devices created
+/// and dropped on parallel threads crash the Vulkan loader.
+fn one_gpu_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn hair_from_c_hangs_on_its_head_on_a_gpu_or_says_why_not() {
+    let _gpu = one_gpu_at_a_time();
     let app = App::with_physics();
     assert_eq!(
         unsafe { luna_physics_hair_add_module(app.0) },
@@ -543,9 +551,17 @@ fn hair_from_c_hangs_on_its_head_on_a_gpu_or_says_why_not() {
         r#"{"strands": 8, "position": [0.0, 1.0, 0.0]}"#,
     );
     app.update(60);
-    let info = app.json(luna_physics_hair_get, head);
+    let mut info = app.json(luna_physics_hair_get, head);
     assert_eq!(info["strands"], 8);
     if info["simulated"] == true {
+        // Asking starts reading the positions back; they arrive frames later.
+        for _ in 0..30 {
+            app.update(1);
+            info = app.json(luna_physics_hair_get, head);
+            if info.get("lowest_tip").is_some() {
+                break;
+            }
+        }
         assert!(info["lowest_tip"].as_f64().unwrap() < 1.0, "{info}");
     } else {
         assert!(
@@ -567,6 +583,7 @@ fn saved(app: &App) -> Vec<u8> {
 
 #[test]
 fn a_state_saved_from_c_holds_the_hair_and_restoring_it_continues_the_hair_exactly() {
+    let _gpu = one_gpu_at_a_time();
     let app = App::with_physics();
     assert_eq!(unsafe { luna_physics_hair_add_module(app.0) }, LUNA_OK);
     let head = app.create(

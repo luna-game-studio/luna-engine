@@ -7,7 +7,8 @@ use luna_ecs::{CORE, Entity, Time};
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, hair_state};
 use luna_renderer::{
-    Backend, DirectionalLight, MeshInstance, RendererConfig, RendererModule, Target,
+    Backend, DirectionalLight, GpuReadback, MeshInstance, RenderPass, RendererConfig,
+    RendererModule, Target,
 };
 use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
@@ -103,9 +104,22 @@ fn without_a_gpu_the_hair_exists_but_says_why_it_is_not_simulated() {
     );
 }
 
+/// `physics.hair.get` of `head` once its positions came back: the first call asks for them,
+/// they arrive frames later.
+fn read_back(app: &mut App, head: &Value, positions: bool) -> Value {
+    let args = json!({"entity": head, "positions": positions});
+    for _ in 0..30 {
+        let info = invoke(app, "physics.hair.get", args.clone());
+        if info.get("lowest_tip").is_some() {
+            return info;
+        }
+        run(app, 1);
+    }
+    panic!("no positions came back");
+}
+
 /// On wgpu and, with `--features luna-renderer/vulkan`, Vulkan. `physics.hair.get` reads no GPU
-/// memory: it reports the render positions the module's asynchronous read back last delivered
-/// (polled each frame without waiting, then started again).
+/// memory: it reports the render positions a read back it asked for last delivered.
 #[test]
 fn hair_hangs_around_the_head_without_entering_it_and_follows_it() {
     let _gpu = one_at_a_time();
@@ -125,11 +139,7 @@ fn hangs_and_follows(backend: Backend) {
     )["entity"]
         .clone();
     run(&mut app, 120);
-    let info = invoke(
-        &mut app,
-        "physics.hair.get",
-        json!({"entity": head, "positions": true}),
-    );
+    let info = read_back(&mut app, &head, true);
     assert_eq!(info["simulated"], true, "{info}");
     assert!(f(&info["frames"]) >= 120.0);
     // Strands start outward; under gravity the tips fall below the head's center.
@@ -145,6 +155,71 @@ fn hangs_and_follows(backend: Backend) {
     run(&mut app, 60);
     let info = invoke(&mut app, "physics.hair.get", json!({"entity": head}));
     assert!(f(&info["bounds_min"][0]) > 2.0 - 0.5, "{info}");
+}
+
+/// The entities with component `T`.
+fn count<T: luna_ecs::Component>(app: &mut App) -> usize {
+    let mut n = 0;
+    let mut query = app.world.query::<&T>();
+    query.for_each(&mut app.world, |_| n += 1);
+    n
+}
+
+#[test]
+fn hair_runs_as_simulate_passes_and_reads_back_only_when_asked() {
+    let _gpu = one_at_a_time();
+    let Some((mut app, head)) = hair_app(10) else {
+        return;
+    };
+    let frame = invoke(&mut app, "render.describe_frame", json!({}));
+    let names: Vec<&str> = frame["passes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(
+        names.iter().any(|n| n.starts_with("simulate.")),
+        "{names:?}"
+    );
+    assert!(count::<RenderPass>(&mut app) > 0);
+    // Nothing comes back from the GPU while no one asks.
+    assert_eq!(count::<GpuReadback>(&mut app), 0);
+    run(&mut app, 10);
+    assert_eq!(count::<GpuReadback>(&mut app), 0);
+    let head = json!(head.to_bits());
+    read_back(&mut app, &head, false);
+    assert_eq!(count::<GpuReadback>(&mut app), 1);
+    // Reading stops a while after the last ask.
+    run(&mut app, 200);
+    assert_eq!(count::<GpuReadback>(&mut app), 0);
+    // Debug drawing reads the whole state back.
+    invoke(&mut app, "physics.debug_draw", json!({"enabled": true}));
+    run(&mut app, 2);
+    assert!(count::<GpuReadback>(&mut app) > 1);
+    invoke(&mut app, "physics.debug_draw", json!({"enabled": false}));
+    run(&mut app, 2);
+    assert_eq!(count::<GpuReadback>(&mut app), 0);
+}
+
+#[test]
+fn hair_rests_on_a_box_floor() {
+    let _gpu = one_at_a_time();
+    let Some(mut app) = app(Backend::WebGpu) else {
+        return;
+    };
+    let floor = json!({
+        "shape": {"kind": "box", "half_extents": [2.0, 0.5, 2.0]},
+        "motion_type": "static",
+        "position": [0.0, -0.5, 0.0],
+    });
+    invoke(&mut app, "physics.body.create", floor);
+    // Without the floor the tips would hang 0.2 m below its top.
+    let args = json!({"position": [0.0, 0.4, 0.0], "strands": 24, "length": 0.6});
+    let head = invoke(&mut app, "physics.hair.create", args)["entity"].clone();
+    run(&mut app, 120);
+    let info = read_back(&mut app, &head, false);
+    assert!(f(&info["lowest_tip"]) > -0.02, "{info}");
 }
 
 /// A GPU app with a 24 strand head that ran `frames` frames; `None` without an adapter.

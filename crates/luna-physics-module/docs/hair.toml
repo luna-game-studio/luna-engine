@@ -9,6 +9,7 @@ summary = "Grow GPU simulated hair strands on a sphere around an entity (or a ne
 id = "physics.hair.get"
 kind = "capability"
 summary = "Strand and vertex counts, whether the hair runs on the GPU (and why not), frames simulated, bounds and lowest tip."
+details = "Asking starts reading the strands back from the GPU; they arrive frames later and keep coming until 120 frames after the last ask. Bounds and lowest tip are missing until the first arrived."
 
 [[entry]]
 id = "physics.hair.remove"

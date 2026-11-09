@@ -1027,8 +1027,6 @@ pub(crate) struct Gpu {
     dynamic: Option<DynamicGpu>,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
     last_dynamic: Option<DynamicFrame>,
-    /// Buffers code recording on this device shares under an entity, with their size.
-    pub shared: HashMap<Entity, (BufferHandle, u64)>,
     /// The `ui` pass, made on the first frame with a `UiDrawList`.
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
@@ -1140,7 +1138,6 @@ impl Gpu {
             last_strands: None,
             dynamic: None,
             last_dynamic: None,
-            shared: HashMap::new(),
             ui: None,
             last_ui: None,
             slots,
@@ -2002,19 +1999,14 @@ impl Gpu {
 
         // No strands add no pass.
         let scene = self.scene.as_mut().unwrap();
-        let (slot_data, shared) = (&self.slots, &self.shared);
-        let buffer = |e: Option<Entity>| match slot_data.storage_buffer(e?) {
-            Some((handle, size)) => Some(StrandBuffer {
+        let slot_data = &self.slots;
+        let buffer = |e: Option<Entity>| {
+            let (handle, size) = slot_data.storage_buffer(e?)?;
+            Some(StrandBuffer {
                 handle,
                 size,
                 state: REST,
-            }),
-            // Compute shaders write shared strand buffers between frames and leave them there.
-            None => shared.get(&e?).map(|&(handle, size)| StrandBuffer {
-                handle,
-                size,
-                state: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
-            }),
+            })
         };
         let draws: Vec<StrandDraw> = sorted(world, &mut scene.strand_sets)
             .into_iter()
@@ -2233,6 +2225,13 @@ impl Gpu {
             visible_instances: c[18],
             backfacing_clusters: c[21],
         }
+    }
+
+    /// The contents of `GpuBuffer` entity `e` with `STORAGE` usage, `None` without one. Native
+    /// only (blocking readback).
+    pub fn read_buffer(&mut self, e: Entity) -> Option<Result<Vec<u8>>> {
+        let (handle, size) = self.slots.storage_buffer(e)?;
+        Some(self.device.read_buffer(handle, 0, size))
     }
 
     /// The last frame as tightly packed sRGB RGBA8 rows. Native only (blocking readback).
