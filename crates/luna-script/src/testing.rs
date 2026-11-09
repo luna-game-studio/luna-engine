@@ -7,10 +7,10 @@ use luna_app::testing::{check_capabilities, check_docs, check_module};
 pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 
-/// The backends this build runs trusted script modules on: QuickJS-NG, and V8 with the
-/// feature `v8`.
+/// The backends this build runs trusted script modules on: QuickJS-NG, V8 with the feature
+/// `v8`, and the browser's JS engine in the web build.
 pub fn backends() -> Vec<Backend> {
-    [Backend::QuickJs, Backend::V8]
+    [Backend::QuickJs, Backend::V8, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()

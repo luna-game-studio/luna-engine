@@ -10,7 +10,8 @@ the WebGPU backend, drops a box with `physics.body.create` and follows it down w
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
-QuickJS-NG in the page, performs one step through `script.eval` (spawns a body, lets the page
+the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
+the 100k-row timing gate), performs one step through `script.eval` (spawns a body, lets the page
 step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
@@ -549,10 +550,42 @@ def check_linked(bridge):
     return {"counter_total": total, "jump": jumps}
 
 
-def check_script(bridge):
+COUNTER_TS = ROOT / "crates" / "luna-script" / "examples" / "counter" / "counter.ts"
+
+REALM_GLOBALS = """(() => {
+  const f = document.querySelector('iframe[data-luna-script="example.counter_js"]');
+  if (!f) return "no script realm";
+  const w = f.contentWindow;
+  const gone = (read) => { try { read(); return false; } catch (e) { return e instanceof w.ReferenceError; } };
+  return JSON.stringify({
+    realm: { random: gone(() => w.Math.random), date: gone(() => w.Date) },
+    page: { random: typeof Math.random, date: typeof Date },
+  });
+})()"""
+
+# 100k rows, two columns, in Chrome: 0.195 ms measured for the bench's pass, with a 2x margin.
+GATE_MS = 0.4
+GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
+GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
+PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
+
+
+def page_json(text):
+    """The JSON a page script returned as a string, as `agent-browser` prints it (quoted)."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return json.loads(text.strip('"'))
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def check_script(bridge, browser):
     """The example counter script module, TypeScript that the page's App loads from its text and
-    transforms with oxc, runs on QuickJS-NG in the engine module: it spawns a counter, steps it
-    and scales it by the gain."""
+    transforms with oxc, runs on the browser backend in its script realm: it spawns a counter,
+    steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
+    page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
+    the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
+    gate runs in the page."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -560,22 +593,82 @@ def check_script(bridge):
             raise RuntimeError(f"{capability}: {body}")
         return body
 
+    def js(code):
+        return browser.run("eval", code).strip()
+
+    def state():
+        listed = {m["name"]: m for m in invoke("module.list")["modules"]}
+        return listed.get(name) or {}
+
+    def listed():
+        return ([s for s in invoke("script.list")["scripts"] if s["name"] == name] or [{}])[0]
+
     name = "example.counter_js"
-    listed = {m["name"]: m for m in invoke("module.list")["modules"]}
-    m = listed.get(name) or {}
+    m = state()
     if m.get("build") != "script" or m.get("state") != "enabled":
         raise RuntimeError(f"script module {name} in module.list: {m}")
     entity = invoke("counter_js.spawn", {"count": 1})["entities"][0]
     invoke("counter_js.gain.set", {"gain": 2})
-    value = wait_for(
+    report = {}
+    report["value"] = wait_for(
         "the script module stepping and scaling its counter",
         10,
         lambda: (lambda c: (c["scaled"] > 0 and c["scaled"] % 2 == 0, c))(counter_js(invoke, entity)),
     )
-    script = [s for s in invoke("script.list")["scripts"] if s["name"] == name]
-    if not script or script[0].get("error") or script[0].get("backend") != "quickjs":
+    script = listed()
+    if script.get("error") or script.get("backend") != "browser":
         raise RuntimeError(f"script.list: {script}")
-    return value
+
+    globals_ = page_json(js(REALM_GLOBALS))
+    report["globals"] = globals_
+    if globals_ != {"realm": {"random": True, "date": True}, "page": {"random": "function", "date": "function"}}:
+        raise RuntimeError(f"the script realm's globals: {globals_}")
+
+    before = counter_js(invoke, entity)["counter"]
+    invoke("module.reload", {"name": name})
+    after = wait_for(
+        "the reloaded module counting on from the World's counter",
+        10,
+        lambda: (lambda c: (c > before, c))(counter_js(invoke, entity)["counter"]),
+    )
+    report["reload"] = {"before": before, "after": after}
+
+    # Past u32 the scale system throws: the module faults with the throw's TypeScript position.
+    singleton = invoke("script.eval", {"code": f'return luna.world.singleton("{name}");'})["value"]
+    invoke("counter_js.gain.set", {"gain": 2**31})
+    wait_for("the module faulting", 10, lambda: (state().get("state") == "faulted", state()))
+    line = next(i for i, l in enumerate(COUNTER_TS.read_text().splitlines(), 1) if "throw new RangeError" in l)
+    error = listed().get("error") or ""
+    report["fault"] = error.splitlines()[:2]
+    if "overflows u32" not in error or f"counter.ts:{line}:" not in error:
+        raise RuntimeError(f"the fault does not name counter.ts:{line}: {error}")
+
+    invoke("ecs.set", {"entity": singleton, "components": {f"{name}::Gain": {"value": 1}}})
+    invoke("module.enable", {"name": name})
+    wait_for(
+        "the module enabled again and counting",
+        10,
+        lambda: (lambda c: (c > after, c))(counter_js(invoke, entity)["counter"]),
+    )
+
+    gate = page_json(js(GATE))
+    report["gate"] = gate
+    if gate.get("backend") != "browser" or not gate.get("x", 0) > 0 or gate["ms"] > GATE_MS:
+        raise RuntimeError(f"100k-row script system in Chrome (gate {GATE_MS} ms): {gate}")
+
+    # A host call that grows the engine's memory mid-chunk: the rows written after it land too.
+    grown = page_json(js(GROWTH))
+    report["memory_growth"] = grown
+    if grown != {"grew": True, "written": 1000}:
+        raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
+
+    # Another script module's API entry from a chunk, events, a blob and a symbol's name.
+    paths = page_json(js(PATHS))
+    report["paths"] = paths
+    want = {"doubled": 42, "blob": 5, "named": 1}
+    if any(paths.get(k) != v for k, v in want.items()) or not paths.get("events", 0) > 0 or paths["events"] % 7:
+        raise RuntimeError(f"the browser backend's host calls: {paths}")
+    return report
 
 
 EVAL_SPAWN = """const { entity } = luna.invoke("physics.body.create",
@@ -713,7 +806,7 @@ def main():
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")
         report["linked"] = check_linked(bridge)
-        report["script"] = check_script(bridge)
+        report["script"] = check_script(bridge, browser)
         report["eval"] = check_eval(bridge)
 
         err, stats = bridge.invoke("render.stats")

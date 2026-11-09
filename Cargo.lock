@@ -2849,6 +2849,7 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "v8",
+ "wasm-bindgen",
 ]
 
 [[package]]

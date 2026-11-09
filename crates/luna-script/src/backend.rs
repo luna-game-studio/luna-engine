@@ -55,6 +55,9 @@ pub enum Backend {
     QuickJs,
     /// V8: natively with the feature `v8`; trusted script modules only.
     V8,
+    /// The browser's JS engine, in a script realm of the page: the web build; trusted script
+    /// modules only.
+    Browser,
 }
 
 impl Backend {
@@ -63,6 +66,7 @@ impl Backend {
         match self {
             Backend::QuickJs => "quickjs",
             Backend::V8 => "v8",
+            Backend::Browser => "browser",
         }
     }
 
@@ -71,6 +75,7 @@ impl Backend {
         match self {
             Backend::QuickJs => true,
             Backend::V8 => cfg!(all(feature = "v8", not(target_arch = "wasm32"))),
+            Backend::Browser => cfg!(target_arch = "wasm32"),
         }
     }
 }
@@ -82,7 +87,8 @@ thread_local! {
 
 /// The backend a script module added now runs on. Sandboxed modules always run on QuickJS-NG;
 /// a trusted one runs on the backend `testing::with_backend` chose on this thread, else on
-/// `LUNA_SCRIPT_BACKEND` (`quickjs` or `v8`), else on V8 when it is built, else on QuickJS-NG.
+/// `LUNA_SCRIPT_BACKEND` (`quickjs`, `v8` or `browser`), else on the browser's engine in the web
+/// build, on V8 when it is built, else on QuickJS-NG.
 pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     if sandboxed {
         return Ok(Backend::QuickJs);
@@ -90,23 +96,30 @@ pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     let backend = match CHOSEN.get() {
         Some(b) => b,
         None => match std::env::var("LUNA_SCRIPT_BACKEND").ok().as_deref() {
-            None | Some("") => [Backend::V8, Backend::QuickJs]
+            None | Some("") => [Backend::Browser, Backend::V8, Backend::QuickJs]
                 .into_iter()
                 .find(|b| b.built())
                 .expect("QuickJS-NG is always built"),
             Some("quickjs") => Backend::QuickJs,
             Some("v8") => Backend::V8,
+            Some("browser") => Backend::Browser,
             Some(other) => {
                 return Err(ModuleError::Failed(format!(
-                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `quickjs` or `v8`"
+                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `quickjs`, `v8` or `browser`"
                 )));
             }
         },
     };
     if !backend.built() {
+        let how = match backend {
+            Backend::Browser => "it runs only in the web build (wasm32 in a browser)",
+            _ => {
+                "build luna-script with its feature `v8` (natively) to run trusted script \
+                  modules on V8"
+            }
+        };
         return Err(ModuleError::Failed(format!(
-            "the script backend `{}` is not built: build luna-script with its feature `v8` \
-             (natively) to run trusted script modules on V8",
+            "the script backend `{}` is not built: {how}",
             backend.name()
         )));
     }
@@ -183,6 +196,10 @@ pub(crate) fn engine(
         Backend::V8 => Ok(Box::new(crate::v8::V8::new(program, shared)?)),
         #[cfg(not(all(feature = "v8", not(target_arch = "wasm32"))))]
         Backend::V8 => Err("V8 is not built".into()),
+        #[cfg(target_arch = "wasm32")]
+        Backend::Browser => Ok(Box::new(crate::web::Browser::new(program, shared)?)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Backend::Browser => Err("the browser backend runs only in the web build".into()),
     }
 }
 

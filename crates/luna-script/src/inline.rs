@@ -4,9 +4,15 @@
 //! so the transform knows where each field sits: `p.x(i)` on a view `const p = chunk.write(P)`
 //! becomes `<p's f32 column>[i * 3 + 0]`, the element the accessor itself indexes, and an
 //! interpreter saves the call. The column arrays are taken once, right after the view's
-//! declaration, from the runtime (`view.__luna_column(slot, write)`): null while the view is not
-//! bound, so indexing throws a `TypeError` as the accessor does, and null for writing unless the
-//! view is a plain write term.
+//! declaration, from the runtime (`view.__luna_column(slot, write, rebind)`): null while the view
+//! is not bound, so indexing throws a `TypeError` as the accessor does, and null for writing
+//! unless the view is a plain write term. A host call can move the columns within the call (the
+//! browser backend's, when it grows the engine's memory), so in a function that may reach the
+//! host (it calls something other than view accessors and `chunk.read`/`chunk.write`, or uses
+//! `new` or a tagged template) they are `let`s the runtime sets again through `rebind`, and to
+//! null after the call. Elsewhere they are `const`s without `rebind`, which an engine keeps in
+//! registers; should their memory move anyway (through a getter or a conversion calling the
+//! host), the runtime throws rather than leave them on the old memory.
 //!
 //! In a `for` loop whose counter `i` starts at an integer and only counts up by one, `i` is an
 //! integer for the whole body, so each element index `i * stride + offset` the body uses is
@@ -120,6 +126,11 @@ struct Inline<'a, 's> {
     loops: Vec<Loop<'a>>,
     names: usize,
     changed: bool,
+    /// Frames with code that may reach the host (a call other than a view's or `chunk.read`
+    /// and `chunk.write`, `new`, a tagged template), in them or in functions nested in them.
+    calls: HashSet<usize>,
+    /// The frame of each column name.
+    columns: HashMap<&'a str, usize>,
 }
 
 /// Rewrites `program`'s view accessor calls; true if it changed anything. `text` is the
@@ -147,13 +158,47 @@ pub(crate) fn views<'a>(
         loops: Vec::new(),
         names: 0,
         changed: false,
+        calls: HashSet::new(),
+        columns: HashMap::new(),
     };
     inline.top_level(program);
     if inline.layouts.is_empty() {
         return false;
     }
     inline.visit_program(program);
+    let fixed = inline
+        .columns
+        .iter()
+        .filter(|(_, f)| !inline.calls.contains(f));
+    let fixed = fixed.map(|(name, _)| *name).collect();
+    Fixed { fixed }.visit_program(program);
     inline.changed
+}
+
+/// Makes the column `let`s of views in functions that cannot reach the host `const`s without
+/// the rebind callback: nothing can move their memory during the call, and an engine keeps a
+/// `const` in a register where it reloads a variable a closure may set.
+struct Fixed<'a> {
+    fixed: HashSet<&'a str>,
+}
+
+impl<'a> VisitMut<'a> for Fixed<'a> {
+    fn visit_variable_declaration(&mut self, it: &mut VariableDeclaration<'a>) {
+        walk_mut::walk_variable_declaration(self, it);
+        let column = |d: &VariableDeclarator| match &d.id {
+            BindingPattern::BindingIdentifier(id) => self.fixed.contains(id.name.as_str()),
+            _ => false,
+        };
+        if it.kind != VariableDeclarationKind::Let || !it.declarations.iter().all(column) {
+            return;
+        }
+        it.kind = VariableDeclarationKind::Const;
+        for d in &mut it.declarations {
+            if let Some(Expression::CallExpression(call)) = &mut d.init {
+                call.arguments.truncate(2);
+            }
+        }
+    }
 }
 
 /// The value of property `key` of an object literal, if it has it as a plain property.
@@ -434,12 +479,12 @@ impl<'a> Inline<'a, '_> {
         if let Some(&(_, _, name)) = found {
             return name;
         }
-        let name = self.name("i");
+        let name = self.name("at");
         self.loops[at].indices.push((stride, offset, name));
         name
     }
 
-    /// `name = view.__luna_column(slot, write)`.
+    /// `name = view.__luna_column(slot, write, (__luna_to) => name = __luna_to)`.
     fn column(
         &self,
         view: &'a str,
@@ -460,6 +505,31 @@ impl<'a> Inline<'a, '_> {
         args.push(Argument::from(Expression::new_boolean_literal(
             SPAN, write, ast,
         )));
+        // The runtime hands the column again through it when it rebinds the view in the call.
+        let to = "__luna_to";
+        let param = FormalParameter::new(
+            SPAN,
+            oxc_allocator::Vec::new_in(ast),
+            BindingPattern::new_binding_identifier(SPAN, to, ast),
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            ast,
+        );
+        let mut items = oxc_allocator::Vec::new_in(ast);
+        items.push(param);
+        let kind = FormalParameterKind::ArrowFormalParameters;
+        let params = FormalParameters::boxed(SPAN, kind, items, None, ast);
+        let target = AssignmentTarget::new_assignment_target_identifier(SPAN, name, ast);
+        let assign = AssignmentOperator::Assign;
+        let value = self.identifier(to);
+        let body = ArrowFunctionBody::new_assignment_expression(SPAN, assign, target, value, ast);
+        let rebind =
+            Expression::new_arrow_function_expression(SPAN, false, None, params, None, body, ast);
+        args.push(Argument::from(rebind));
         let init = Expression::new_call_expression(SPAN, callee, None, args, false, ast);
         let id = BindingPattern::new_binding_identifier(SPAN, name, ast);
         VariableDeclarator::new(SPAN, id, None, Some(init), false, ast)
@@ -593,6 +663,55 @@ impl<'a> Inline<'a, '_> {
         self.loops = loops;
     }
 
+    /// Whether `call` stays in the script: a call of a view's accessor, or `chunk.read` and
+    /// `chunk.write` of a `run`'s chunk.
+    fn stays(&self, call: &CallExpression<'a>) -> bool {
+        let Expression::StaticMemberExpression(m) = &call.callee else {
+            return false;
+        };
+        let Expression::Identifier(object) = &m.object else {
+            return false;
+        };
+        let Some(symbol) = self.symbol(object) else {
+            return false;
+        };
+        let term = matches!(m.property.name.as_str(), "read" | "write");
+        self.views.contains_key(&symbol) || (term && self.chunks.contains_key(&symbol))
+    }
+
+    /// Registers the views `declaration` declares and returns the `let` of their columns, which
+    /// follows it.
+    fn views_declared(&mut self, declaration: &VariableDeclaration<'a>) -> Option<Statement<'a>> {
+        let (frame, rewritable) = self.frame();
+        if declaration.kind != VariableDeclarationKind::Const || !rewritable {
+            return None;
+        }
+        let mut decls = oxc_allocator::Vec::new_in(&self.ast);
+        for d in &declaration.declarations {
+            let Some((symbol, layout, writes)) = self.declares(d) else {
+                continue;
+            };
+            let view: &'a str = self.allocator.alloc_str(self.scoping.symbol_name(symbol));
+            let mut columns = HashMap::new();
+            for slot in self.layouts[&layout].slots.clone() {
+                let name = self.name("col");
+                decls.push(self.column(view, name, slot, writes));
+                columns.insert(slot, name);
+                self.columns.insert(name, frame);
+            }
+            let view = View {
+                layout,
+                frame,
+                writes,
+                columns,
+            };
+            self.views.insert(symbol, view);
+        }
+        let kind = VariableDeclarationKind::Let;
+        (!decls.is_empty())
+            .then(|| Statement::new_variable_declaration(SPAN, kind, decls, false, &self.ast))
+    }
+
     /// `const <name> = counter * stride + offset, …` for the indices a loop's body uses.
     fn loop_indices(&self, counter: SymbolId, indices: Vec<(u32, u32, &'a str)>) -> Statement<'a> {
         let ast = &self.ast;
@@ -621,6 +740,13 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
             self.chunks.insert(chunk, terms);
         }
         walk_mut::walk_call_expression(self, it);
+    }
+
+    fn visit_chain_expression(&mut self, it: &mut ChainExpression<'a>) {
+        walk_mut::walk_chain_expression(self, it);
+        if matches!(it.expression, ChainElement::CallExpression(_)) {
+            self.calls.extend(self.frames.iter().map(|(f, _)| *f));
+        }
     }
 
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
@@ -680,45 +806,32 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
         }
     }
 
-    fn visit_variable_declaration(&mut self, it: &mut VariableDeclaration<'a>) {
-        walk_mut::walk_variable_declaration(self, it);
-        let (frame, rewritable) = self.frame();
-        if it.kind != VariableDeclarationKind::Const || !rewritable {
-            return;
-        }
-        let found: Vec<_> = it.declarations.iter().map(|d| self.declares(d)).collect();
-        if found.iter().all(Option::is_none) {
-            return;
-        }
-        let old = std::mem::replace(&mut it.declarations, oxc_allocator::Vec::new_in(&self.ast));
-        for (d, found) in old.into_iter().zip(found) {
-            let view_name = match &d.id {
-                BindingPattern::BindingIdentifier(id) => id.name.as_str(),
-                _ => "",
+    fn visit_statements(&mut self, it: &mut oxc_allocator::Vec<'a, Statement<'a>>) {
+        let mut k = 0;
+        while k < it.len() {
+            self.visit_statement(&mut it[k]);
+            let columns = match &it[k] {
+                Statement::VariableDeclaration(d) => self.views_declared(d),
+                _ => None,
             };
-            it.declarations.push(d);
-            let Some((symbol, layout, writes)) = found else {
-                continue;
-            };
-            let mut columns = HashMap::new();
-            for slot in self.layouts[&layout].slots.clone() {
-                let name = self.name("c");
-                it.declarations
-                    .push(self.column(view_name, name, slot, writes));
-                columns.insert(slot, name);
+            k += 1;
+            if let Some(columns) = columns {
+                it.insert(k, columns);
+                k += 1;
             }
-            let view = View {
-                layout,
-                frame,
-                writes,
-                columns,
-            };
-            self.views.insert(symbol, view);
         }
     }
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
+        let host = match &*it {
+            Expression::CallExpression(call) => !self.stays(call),
+            Expression::NewExpression(_) | Expression::TaggedTemplateExpression(_) => true,
+            _ => false,
+        };
+        if host {
+            self.calls.extend(self.frames.iter().map(|(f, _)| *f));
+        }
         let Expression::CallExpression(call) = it else {
             return;
         };

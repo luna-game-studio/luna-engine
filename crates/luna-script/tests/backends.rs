@@ -44,6 +44,19 @@ fn the_default_build_has_no_v8() {
 }
 
 #[test]
+fn the_browser_backend_runs_only_in_the_web_build() {
+    let mut app = app();
+
+    let r = with_backend(Backend::Browser, || {
+        script(&mut app, "t.page", "", "export function load() {}")
+    });
+
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("only in the web build"), "{why}");
+    assert!(!backends().contains(&Backend::Browser));
+}
+
+#[test]
 #[cfg(feature = "v8")]
 fn a_trusted_module_runs_on_v8_and_a_sandboxed_one_on_quickjs() {
     assert_eq!(backends(), [Backend::QuickJs, Backend::V8]);

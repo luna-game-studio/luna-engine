@@ -86,6 +86,11 @@ const HI = 4294967296;
 
 const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
 
+/** A typed array `T` over a column: an `ArrayBuffer`, or the bytes a typed array spans (the
+ *  browser backend hands columns as views on the engine module's memory). */
+const over = (T, b) =>
+  ArrayBuffer.isView(b) ? new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT) : new T(b);
+
 /** A view of a layout's rows in `mode`: `field(i)` and `setField(i, v)` per field (`(i, k)` and
  *  `(i, k, v)` for arrays), each one indexed load or store of a typed array over the column.
  *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
@@ -95,11 +100,19 @@ const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
 function makeView(desc, mode, what) {
   const view = {};
   const binders = [];
-  let marks = null, live = null;
+  let marks = null, live = null, rebinds = [], fixed = false;
   // The typed array of element slot `K` the transform's inlined accessors index: null while
   // the view is not bound, and for writing unless the view is a plain write term (a read
-  // term's setters deny, a marked term's mark). Set first, so a field of that name wins.
-  view.__luna_column = (K, write) => (live === null || (write && mode !== WRITE) ? null : live[K]);
+  // term's setters deny, a marked term's mark). `rebind(array)` gets the column again when
+  // the view is bound to other memory within the call, and null when it is unbound; a column
+  // taken without it cannot follow, so binding the view elsewhere within the call throws. Set
+  // first, so a field of that name wins.
+  view.__luna_column = (K, write, rebind) => {
+    if (live === null || (write && mode !== WRITE)) return null;
+    if (rebind) rebinds.push(K, rebind);
+    else fixed = true;
+    return live[K];
+  };
   const deny = () => {
     throw new Status("DENIED", `${what} is a read term; write it through chunk.write`);
   };
@@ -144,14 +157,20 @@ function makeView(desc, mode, what) {
   }
   let held = null, arrays = [];
   const bind = (buffer, m) => {
+    if (fixed && buffer && live !== null && buffer !== held) {
+      throw new Error(`a host call moved the columns of \`${what}\` under accessors inlined in a function the transform found could not reach the host`);
+    }
+    if (!buffer) fixed = false;
     if (buffer && buffer !== held) {
       held = buffer;
       arrays = [];
-      for (const [K] of binders) arrays[K] ??= new ARRAY[K](buffer);
+      for (const [K] of binders) arrays[K] ??= over(ARRAY[K], buffer);
     }
     for (const [K, to] of binders) to(buffer ? arrays[K] : null);
     live = buffer ? arrays : null;
     marks = m || null;
+    for (let j = 0; j < rebinds.length; j += 2) rebinds[j + 1](buffer ? arrays[rebinds[j]] : null);
+    if (!buffer) rebinds = [];
   };
   return [Object.freeze(view), bind];
 }
@@ -563,7 +582,7 @@ function chunkTerm(sys, h, write) {
 
 function makeChunk(sys) {
   let ents = null;
-  const entities = cached((b) => new Uint32Array(b));
+  const entities = cached((b) => over(Uint32Array, b));
   return {
     len: 0, dt: 0, step: 0,
     entity(i) { return ents[2 * i] + ents[2 * i + 1] * HI; },
@@ -578,7 +597,7 @@ function makeChunk(sys) {
   };
 }
 
-const marksOf = cached((b) => new Uint8Array(b));
+const marksOf = cached((b) => over(Uint8Array, b));
 
 // Entry points the host calls. `handle` makes the handles of contract modules.
 raw.handle = handle;
@@ -597,13 +616,20 @@ raw.unload = function (ns) {
   return typeof ns.unload === "function" ? ns.unload() : undefined;
 };
 
+// The system whose chunk call is in progress.
+let running = null;
+function bindChunk(sys, entities, columns, marks) {
+  sys.chunk._bind(entities);
+  const m = marks ? marksOf(marks) : null;
+  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? m : null);
+}
+
 raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
   const sys = systems[index];
   const chunk = sys.chunk;
   chunk.len = len; chunk.dt = dt; chunk.step = step;
-  chunk._bind(entities);
-  const m = marks ? marksOf(marks) : null;
-  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? m : null);
+  bindChunk(sys, entities, columns, marks);
+  running = sys;
   let done = false;
   try {
     const r = sys.run(chunk);
@@ -616,9 +642,15 @@ raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
     return r;
   } finally {
     if (!done) dropSends();
+    running = null;
     chunk._bind(null);
     for (const t of sys.views.values()) t.bind(null);
   }
+};
+// Binds the chunk call in progress to its columns again: the browser backend's columns are
+// views on the engine module's memory, whose buffer a host call that grows it replaces.
+raw.rebind = function (entities, columns, marks) {
+  if (running) bindChunk(running, entities, columns, marks);
 };
 
 const world = Object.freeze({ get });
