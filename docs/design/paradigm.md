@@ -8,7 +8,7 @@ Where this document says "today", it describes the code at the commit of the aud
 
 ## 0. The paradigm in twelve rules
 
-1. **A minimal core, and everything else is a module.** The core is the ECS, the schedule, the module host and the ABI. Renderer, physics, UI, platform, gameplay features and third-party extensions are all modules under one contract: one manifest, one ABI, one lifecycle, one set of rules. How a module is built (static Rust or a hot native library), what it is granted and when it needs a restart are properties of the module, not kinds of module (§2, ADR 0010).
+1. **A minimal core, and everything else is a module.** The core is the ECS, the schedule, the module host and the ABI. Renderer, physics, UI, platform, gameplay features and third-party extensions are all modules under one contract: one manifest, one ABI, one lifecycle, one set of rules. How a module is built (static Rust, a hot native library or a script), what it is granted and when it needs a restart are properties of the module, not kinds of module (§2, ADR 0010).
 2. **The World holds all observable state, and all of it is reflected.** Components, singleton entities, blobs, event channels, symbols and the hierarchy. Rust-only resources leave the World. A module may keep a private cache that it can rebuild from the World (§3, ADR 0011).
 3. **One handle: `Entity`.** Every reference that crosses a module boundary is an `Entity`, including shared resources (meshes, materials, textures, shapes, fonts, themes). Subsystem ids stay inside their module (§4, ADR 0012).
 4. **Private stores follow changes.** A module cache syncs in from change logs and out through its own active lists. No per-frame scan of every entity, no hidden copies (§3.3, §7, ADR 0013).
@@ -73,9 +73,9 @@ What differs between modules are three properties in the manifest:
 
 | Property | Values | Effect |
 |---|---|---|
-| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary as an `rlib`, how the web build runs it; `modules.md` "Linked modules"); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
+| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary as an `rlib`, how the web build runs it; `modules.md` "Linked modules"), `script` (TypeScript that the script host `luna.script` loads at runtime as a child module, on every target; §14); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table, script modules through the `luna` runtime, which the script host binds to the same checks |
 | `grants` | permissions (§10.4) | what the module may touch; checked at the host boundary for all |
-| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code, and so do `linked` ones; `native` modules reload code while running | when new code can take effect |
+| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code, and so do `linked` ones; `native` and `script` modules reload code while running | when new code can take effect |
 
 A **Plugin** stays what R3.4 says: a named bundle of modules enabled and disabled together (the engine's default plugin, a game's plugin, an "experience" that lists the modules of one game mode, GAME item 16).
 
@@ -302,13 +302,13 @@ parallel: bool, exclusive: bool
 
 ### 10.1 Manifest
 
-One manifest shape for every module. Static modules return it from `Module::manifest`; hot modules ship it as `<file stem>.toml` next to the file (`spin.toml` beside `libspin.so`), read before the code is loaded; C and script modules pass it as JSON to `luna_module_begin`.
+One manifest shape for every module. Static modules return it from `Module::manifest`; hot modules ship it as `<file stem>.toml` next to the file (`spin.toml` beside `libspin.so`), read before the code is loaded; C modules pass it as JSON to `luna_module_begin_manifest`; script modules ship it as `<stem>.toml` beside their entry file `<stem>.ts` (§14).
 
 ```toml
 name = "game.combat"            # unique; <owner>.<area>
 version = "0.3.1"               # semver
 abi = "2.4"                     # host ABI major.minor it needs (major must match, minor at least)
-build = "native"                # static | native | linked (filled in by the host)
+build = "native"                # static | native | linked | script (filled in by the host)
 determinism = "threads"         # none | threads | platform (§13.3)
 
 [[requires]]                    # modules that must be enabled first, with semver ranges
@@ -467,7 +467,7 @@ Gameplay is modules: a game is a plugin of game modules with components, systems
 - **Timers**: `Timer { remaining: f32, period: f32, flags (repeat, paused, in_steps), fired: u32 }`, ticked in `Fixed` before `fixed.gameplay` by `luna.logic.timers` with `FixedTime.dt` (or one per step with `in_steps`). A firing timer increments `fired` and sends `TimerFired { entity, count }` to `luna-logic::TimerFired`. No closures, so timers live through save, rollback and reload.
 - **State machines**: `StateMachine { def: entity, state: symbol, previous: symbol, entered_step: u64 }` on the entity and a definition entity `StateMachineDef` with a blob of transition records (from, to, condition: a timer fired, an event of a channel whose source is this entity, a tag present or absent, a field compare; priority). `luna.logic.states` evaluates every machine in `Fixed` after the timers and before `fixed.gameplay`, in row ranges, and sends `StateChanged { entity, from, to }` in chunk order. Writing `state` directly also produces a `StateChanged`, through the change log. Definitions are data assets that agents and tools write as JSON.
 - **App states**: the game's mode (menu, playing, paused) is a state machine on the `luna.logic` singleton, applied at the start of `PreUpdate`. Entities with `StateScoped { state }` are despawned when that state is left; entering and leaving are `StateChanged` records.
-- **No coroutines in simulation state.** A coroutine's stack cannot be saved, rolled back, inspected or kept across a reload. A script host may offer coroutines only if it stores their state in components or blobs (§14).
+- **No coroutines in simulation state.** A coroutine's stack cannot be saved, rolled back, inspected or kept across a reload. Script modules have none: a callback's promise is settled within its call, so nothing suspended outlives it, and a long-running behaviour stores its step in a component (§14).
 
 ### 12.3 Tags
 
@@ -536,15 +536,21 @@ Networking is not built. These rules are written now so simulation code is ready
 8. Authoritative effects (damage, inventory) are not predicted.
 9. Replays and regression tests feed a recorded `StepInput` log and compare snapshot hashes after N steps (`crates/luna-demo/tests/determinism.rs`).
 
-## 14. Scripting host on the C ABI
+## 14. Script modules
 
-The chosen design is `docs/design/scripting.md` (ADR 0023): TypeScript script modules run by the static module `luna.script`. There is no wasm script host, since wasm hot modules are removed (ADR 0024).
+TypeScript script modules run by the static module `luna.script` (`docs/design/scripting.md`, ADR 0023; how to write one: `docs/guides/scripting.md`). There is no wasm script host, since wasm hot modules are removed (ADR 0024).
 
-- A **script host is a module** (a static module) embedding a VM (a JavaScript engine). It loads script assets and registers **each script as a child module** with its own manifest (from a header in the script or a sidecar) through `module_begin` / `module_end`, so scripts follow the module contract: data contract, systems with declared access, capabilities, grants, faults and reload.
-- Script systems are VM functions bound to chunk callbacks over declared queries. Per-entity conveniences (`on_update(entity)`) are a layer the host builds over a system, never per-object virtual calls (ENG §12 "What does not fit" 12).
-- Script state lives in components and blobs the script declares; VM globals are a cache rebuilt on load. Coroutines are allowed only if the host serializes them into a blob.
-- The host speaks the same ABI as hot modules (§10.2) and calls the same API tables; a sandboxed script module runs with its grants, fuel, a memory cap and a stack limit (ADR 0023).
-- Code execution for agents (`script.eval`) is a `destructive` capability, off unless the App's policy grants it, and runs in the sandbox (EXT "Implications" 15).
+- **A script host is a module, and each script it loads is a module** (ADR 0022). `luna.script` (crate `luna-script`) is a static module that owns the JavaScript backends, the TypeScript transformer (oxc), the `luna` runtime, contract modules, generated declarations and the `script.*` capabilities. It adds each script module as a **child module**: `App::add_module` of a `ScriptModule` whose manifest is the sidecar `<stem>.toml` beside the entry file, with `build = "script"` and a requirement on `luna.script` added. The App resolves it like any module before its code runs; its `load` transforms and evaluates the files and calls the script's `load()`, which registers through the `ModuleContext` the App handed in, the path C takes with `luna_module_begin_manifest` / `luna_module_end`. Disabling or faulting `luna.script` suspends every script module; `module.reload`, `disable`, `enable` and `list` work on them unchanged. A game adds them with `luna_script::load(app, path)` (natively) or `load_files` (from text, the web build), agents with `script.load`.
+- **The host applies the hot host's checks, not its ABI.** Script modules do not speak the C ABI: the host calls `luna-app` and `luna-ecs` directly, as `luna-capi` does for C, and applies the three checks the hot host applies to hot modules, made public in `luna-app`: `ModuleContext::check_declaration` when a system registers, the module's `Boundary` for writes and sends from capabilities and exclusive API entries, and `SystemAccess` for every access of a chunk. So a script module has the same grants, ownership rules, declared access and faults as a hot module; there are no `module_begin` / `module_end` host functions.
+- **Script systems are chunk callbacks over declared queries.** `system({...})` declares a `SystemDesc` (stage, labels, `before`/`after`, query terms, `reads`, `writes`, blobs, channels, `parallel`) and `run(chunk)` is called once per chunk of up to 4,096 rows, never per entity; `chunk.read(C)` and `chunk.write(C)` are typed views over the columns in place. Per-entity conveniences are a layer a module may build over a system, never per-object virtual calls (ENG §12 "What does not fit" 12). A parallel system runs natively on the job pool through **replicas**, one context of the module per pool thread, each having run the module's `load` again in replay.
+- **API tables and capabilities.** `api.use(table)` returns a wrapper that calls `Api::call_raw` with the World of the call in progress; `api.provide(name, impl)` serves a table described in `api/<name>.json` beside the manifest, checked append-only like every table. `capability(desc, handler)` registers a capability at the invoke boundary.
+- **State lives in the World.** Module-level variables are a cache rebuilt by `load`; a reload drops the contexts and runs `load` again, and owned layouts migrate by field name (§10.7). A callback's promise is settled within its call (the browser backend cannot, so there one faults), so nothing suspended outlives a call: there are no coroutines in simulation state (§12.2).
+- **Backends, chosen by target and trust.** Trusted script modules (`ScriptSettings.trust` is `TRUST_OWN`, the default) run on the browser's JS engine on the web, in a hidden same-origin iframe per module (a script realm), and natively on V8 with `luna-script`'s feature `v8` (off by default) or else on QuickJS-NG. Sandboxed ones (`TRUST_NONE`) run on QuickJS-NG, natively and compiled into the web build, with `[limits]`: fuel per frame, a memory cap and a 512 KiB stack (§10.4). All three run the same `luna` runtime over one table of raw host functions.
+- **Determinism.** Before any script runs, every backend removes the globals that read time, randomness or the collector (`Date`, `Math.random`, `performance`, timers, `WeakRef`, `SharedArrayBuffer`, `eval`, `Function`, …). A module whose manifest says `determinism = "platform"` gets `luna.math` (the Rust `libm`, ported to JavaScript arithmetic) as its `Math` transcendentals, and its `**` operators fail its load, so its results have the same bits on every engine and target (§13.3).
+- **Agents.** `script.eval` is a `destructive` capability of `luna.script`, off unless `ScriptSettings.eval` is 1: TypeScript run at the invoke boundary in a fresh sandboxed QuickJS-NG context, with `luna.world` (reads, and writes checked by the eval's grants and applied at once), every API table through `luna.api` and capabilities through `luna.invoke`, under the policy's eval grants. `script.describe` returns the generated TypeScript declarations of a module, table or component (§15.1).
+- **Static declarations.** Contracts, system descriptors, API tables and capabilities are literal declarations, and callbacks touch data only through views and wrappers, so a module's shape is readable from its source (scripting design §5.10).
+
+**As built (S1–S13).** `crates/luna-script`, the slices of map #166 (`docs/design/scripting.md` §4.6–§8.6). Checks: `check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and a module's `*.test.ts` on every built backend; `browser_smoke.py` runs the example script modules' tests in Chrome; `crates/luna-example-gameplay/tests/behaviour.rs` runs the gameplay feature as a TypeScript script module on every built backend beside its Rust, hot, C and agent forms; the sandbox checks of §18.
 
 ## 15. Agents, C and errors
 

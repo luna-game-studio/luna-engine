@@ -116,7 +116,7 @@ A Module whose build is native: a shared library loaded from a file at runtime t
 _Avoid_: DLL plugin, mod
 
 **Host API**:
-The versioned, append-only function table through which a Hot Module, a script host or C reaches the Core.
+The versioned, append-only function table through which a Hot Module reaches the Core; the C API is generated from the same description. The Script Host does not use it: it calls the Core directly and applies the same checks.
 _Avoid_: Engine API (for the host table)
 
 **API Table**:
@@ -149,7 +149,7 @@ A Module written in TypeScript (or JavaScript): an entry file exporting `load`, 
 _Avoid_: Script (for a whole module), behaviour, mod
 
 **Script Host**:
-The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript engine.
+The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript engine: QuickJS-NG, V8, or the browser's.
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **Linked Module**:
@@ -179,6 +179,10 @@ _Avoid_: Sandbox (it is not one), iframe (for the concept)
 **Replica**:
 A second JavaScript context of a Script Module on another worker thread, for the chunks of its parallel Systems; it repeats the Module's registrations without registering anything.
 _Avoid_: Worker module, clone
+
+**Script Test**:
+A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the World and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
+_Avoid_: Unit test (for these)
 
 ## Scenes and gameplay
 

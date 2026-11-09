@@ -9,8 +9,9 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [Development paradigm](design/paradigm.md): the rules every line of engine, gameplay and extension code follows (a minimal core, everything else a module), how each subsystem maps onto them, and the refactor tickets.
 - [Architecture](design/architecture.md): the core, the modules, the libraries and their crates.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
-- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native module, or from C, with its API tables and capabilities.
-- [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C and by an agent.
+- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native module, from C or as a TypeScript script module, with its API tables and capabilities.
+- [Scripting guide](guides/scripting.md): how to write a script module in TypeScript: files and manifest, the `luna` API, views and systems, API tables, capabilities, state, determinism, reload, tests, editor setup, trust and performance per backend.
+- [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C, as a TypeScript script module and by an agent.
 
 ## Design (one document per subsystem)
 
