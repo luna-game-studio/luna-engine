@@ -63,8 +63,8 @@ pub struct LunaActionState {
 }
 
 fn services(app: &mut luna_app::App) -> Res<Services> {
-    match app.world.resource::<Services>() {
-        Some(s) => Ok(s.clone()),
+    match luna::luna_platform_module::services(&app.world) {
+        Some(s) => Ok(s),
         None => err(LUNA_ERR_FAILED, "luna.platform is not added"),
     }
 }
@@ -121,11 +121,13 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
         if !(dt.is_finite() && dt >= 0.0) {
             return err(LUNA_ERR_INVALID, "`dt` must be a non-negative number");
         }
-        let mut time = app
-            .world
-            .resource::<Time>()
-            .copied()
-            .unwrap_or_else(|| Time::new(Instant::now()));
+        // The clock continues from the last frame `luna.platform` published.
+        let mut time = Time::new(Instant::now());
+        let core = app.world.find_singleton(luna_app::CORE);
+        if let Some(c) = core.and_then(|c| app.world.get::<luna_ecs::Time>(c)) {
+            time.elapsed = Duration::from_secs_f64(c.elapsed);
+            time.frame = c.frame;
+        }
         time.delta = Duration::from_secs_f32(dt);
         time.elapsed += time.delta;
         time.frame += 1;

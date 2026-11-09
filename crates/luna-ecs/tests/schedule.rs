@@ -204,7 +204,11 @@ fn fixed_counter(s: &mut Schedule) -> Log {
 }
 
 fn fixed_runs(log: &Log) -> usize {
-    log.lock().unwrap().iter().filter(|n| **n == "fixed").count()
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter(|n| **n == "fixed")
+        .count()
 }
 
 fn fixed_time(world: &World) -> FixedTime {

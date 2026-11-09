@@ -164,7 +164,7 @@ fn scene_in(
 
 /// Runs `f` on the App's renderer.
 fn renderer<R>(app: &App, f: impl FnOnce(&mut Renderer) -> R) -> R {
-    let handle = app.world.resource::<RendererHandle>().unwrap();
+    let handle = luna_renderer::renderer_handle(&app.world).unwrap();
     handle.with(f).unwrap()
 }
 

@@ -408,7 +408,7 @@ fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_world() {
         .unwrap();
 
     app.disable_module(RENDERER).unwrap();
-    assert!(app.world.resource::<RendererHandle>().is_none());
+    assert!(luna_renderer::renderer_handle(&app.world).is_none());
     assert!(app.invoke("render.stats", json!({})).is_err());
     app.update();
     assert_eq!(app.world.entity_count(), entities);

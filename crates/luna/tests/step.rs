@@ -1,6 +1,8 @@
+use std::sync::{Arc, Mutex};
+
 use luna::{
-    App, AppExit, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame,
-    PlatformModule, Stage, Time, World, step,
+    App, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame, PlatformModule, Stage,
+    Time, World, step,
 };
 use luna_platform::Instant;
 
@@ -43,8 +45,11 @@ struct Seen {
 
 #[test]
 fn step_publishes_input_and_time_then_runs_the_schedule() {
-    let mut app = with_system(Stage::Update, |w| {
-        let delta = w.resource::<Time>().unwrap().delta_secs();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let shared = seen.clone();
+    let mut app = with_system(Stage::Update, move |w| {
+        let core = w.find_singleton(luna::luna_app::CORE).unwrap();
+        let delta = w.get::<luna::luna_ecs::Time>(core).unwrap().delta as f32;
         let platform = w
             .find_singleton(luna::luna_platform_module::PLATFORM)
             .unwrap();
@@ -52,24 +57,23 @@ fn step_publishes_input_and_time_then_runs_the_schedule() {
             w.get::<luna::luna_platform_module::PointerState>(platform)
                 .is_some()
         );
-        let seen = w.resource_mut::<Seen>().unwrap();
+        let mut seen = shared.lock().unwrap();
         seen.frames += 1;
         seen.last_delta = delta;
     });
-    app.world.insert_resource(Seen::default());
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(16));
     assert!(step(&mut app, frame(time)));
     assert!(step(&mut app, frame(time)));
-    let seen = app.world.resource::<Seen>().unwrap();
+    let seen = seen.lock().unwrap();
     assert_eq!(seen.frames, 2);
     assert!((seen.last_delta - 0.016).abs() < 1e-6);
 }
 
 #[test]
 fn step_reports_exit_once_a_system_requests_it() {
-    let mut app = with_system(Stage::Last, |w| w.insert_resource(AppExit));
+    let mut app = with_system(Stage::Last, |w| luna::luna_platform_module::request_exit(w));
     let time = Time::new(Instant::now());
     assert!(!step(&mut app, frame(time)));
 }

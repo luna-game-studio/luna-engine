@@ -3,7 +3,7 @@ use luna_app::testing::{check_capabilities, check_module};
 use luna_ecs::Component;
 use luna_platform::{Cursor, CursorShape, InputEvent, Instant, KeyCode, KeyInput, Services, Time};
 use luna_platform_module::{
-    Action, AppExit, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
+    Action, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
     INPUT_POINTER_MOVED, INPUT_TEXT, InputEvent as InputRecord, PlatformFrame, PlatformModule,
     PointerCursor, action,
 };
@@ -60,7 +60,7 @@ fn input_lists_held_keys() {
 fn exit_capability_stops_the_loop() {
     let mut app = app();
     app.invoke("platform.exit", json!({})).unwrap();
-    assert!(app.world.resource::<AppExit>().is_some());
+    assert!(luna_platform_module::exit_requested(&app.world));
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn set_title_renames_the_window_and_info_reports_it() {
 
 /// Hands the module one frame, as the runner does, and runs it.
 fn hand(app: &mut App, events: Vec<InputEvent>, time: Time) {
-    app.world.insert_resource(PlatformFrame { events, time });
+    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
     app.update();
 }
 
@@ -388,7 +388,7 @@ fn drop_files_drops_named_contents_and_input_lists_them() {
     frame(&mut app);
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["files_dropped"], json!(["notes.txt", "pixel.bin"]));
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.dropped_file("pixel.bin").unwrap(), [1, 2, 3]);
     let bad = json!({ "files": [{ "name": "x" }] });
     assert!(app.invoke("platform.drop_files", bad).is_err());
@@ -448,7 +448,7 @@ fn copy_text_set_offers_the_selection_to_the_next_copy() {
         app.invoke("platform.copy_text.set", set).unwrap()["copy_text"],
         "selected"
     );
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.copy_text().as_deref(), Some("selected"));
     app.invoke("platform.copy_text.set", json!({ "text": null }))
         .unwrap();
@@ -466,7 +466,7 @@ fn open_uri_opens_links_and_rejects_non_uris() {
         )
         .unwrap();
     assert_eq!(opened["opened"], "https://godotengine.org");
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.opened_uris(), ["https://godotengine.org"]);
     assert!(
         app.invoke("platform.open_uri", json!({ "uri": "rm -rf" }))
@@ -477,7 +477,7 @@ fn open_uri_opens_links_and_rejects_non_uris() {
 #[test]
 fn a_pointer_cursor_written_to_the_world_shows_on_the_window() {
     let mut app = app();
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     let platform = app.world.find_singleton("luna.platform").unwrap();
     let forbidden = CursorShape::ALL
         .iter()

@@ -244,7 +244,9 @@ pub unsafe extern "C" fn luna_app_destroy(app: *mut LunaApp) -> LunaStatus {
     guard(|| {
         if !app.is_null() {
             // SAFETY: created by `luna_app_create`.
-            drop(unsafe { Box::from_raw(app as *mut App) });
+            let app = unsafe { Box::from_raw(app as *mut App) };
+            module::drop_state(&app);
+            drop(app);
         }
         Ok(())
     })

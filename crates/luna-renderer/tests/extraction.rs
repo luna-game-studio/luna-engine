@@ -179,7 +179,7 @@ fn render_target(app: &mut App, width: u32, height: u32) -> Entity {
 }
 
 fn count(app: &App, pass: &str) -> usize {
-    let json = app.world.resource::<RendererHandle>().unwrap().clone();
+    let json = luna_renderer::renderer_handle(&app.world).unwrap();
     let frame = json.with(|r| r.describe_frame().unwrap()).unwrap();
     frame["passes"]
         .as_array()

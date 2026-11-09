@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use luna_ecs::{ChannelDesc, ChannelId, Component, Entity, QueryState, World, component};
-use luna_platform::{ActionState, Actions, Ime, Input, MouseButton, key_name, log};
+use luna_platform::{ActionState, Actions, Ime, Input, MouseButton, Services, key_name, log};
 use serde::Serialize;
 
 use crate::PLATFORM;
@@ -433,15 +433,13 @@ impl Cache {
     }
 
     /// Replays the frame's events, applies queued and simulated ones and publishes the result.
-    pub fn ingest(&mut self, world: &mut World, events: Vec<PlatformEvent>) {
+    pub fn ingest(&mut self, world: &mut World, events: Vec<PlatformEvent>, services: &Services) {
         self.input.end_frame();
         for e in events {
             self.input.record(e);
         }
-        if let Some(services) = world.resource::<luna_platform::Services>() {
-            for e in services.take_input() {
-                self.input.apply(e);
-            }
+        for e in services.take_input() {
+            self.input.apply(e);
         }
         let agent = self.input.events.len();
         for e in std::mem::take(&mut self.agent) {
@@ -453,18 +451,16 @@ impl Cache {
         self.publish_devices(world);
         self.send_events(world, agent);
         self.update_actions(world);
-        self.show_cursor(world);
+        self.show_cursor(world, services);
     }
 
-    fn show_cursor(&mut self, world: &mut World) {
+    fn show_cursor(&mut self, world: &mut World, services: &Services) {
         let platform = world.singleton(PLATFORM);
         let shape = world.get::<PointerCursor>(platform).map_or(0, |c| c.shape);
         let Some(&s) = luna_platform::CursorShape::ALL.get(shape as usize) else {
             return;
         };
-        if shape != self.cursor
-            && let Some(services) = world.resource::<luna_platform::Services>()
-        {
+        if shape != self.cursor {
             self.cursor = shape;
             let shown = services.set_cursor(luna_platform::Cursor::Shape(s));
             shown.expect("a cursor shape is always valid");
