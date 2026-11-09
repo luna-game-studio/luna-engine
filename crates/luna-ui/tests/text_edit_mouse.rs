@@ -989,3 +989,259 @@ fn the_selection_drags_to_another_text_edit() {
     assert_eq!(bt.text(), "dragdrag md test\ntee");
     assert_eq!(sel(&bt, 0), (0, 4, 0, 8));
 }
+
+impl Pad {
+    fn services(&mut self) -> luna_platform::Services {
+        self.ui
+            .world()
+            .resource::<luna_platform::Services>()
+            .unwrap()
+            .clone()
+    }
+
+    /// The kinds and `i` payloads of this text edit's unread events named in `kinds`.
+    fn signals(&mut self, kinds: &[&str]) -> Vec<(String, [i64; 2])> {
+        let e = self.e;
+        let evs = self.ui.events();
+        (evs.into_iter())
+            .filter(|(ev, _)| ev.source == Some(e))
+            .map(|(ev, _)| (self.ui.kind_name(ev.kind), ev.i))
+            .filter(|(k, _)| kinds.contains(&k.as_str()))
+            .collect()
+    }
+
+    fn middle(&mut self, p: [f32; 2]) {
+        self.ui.mouse_button(p, MouseButton::Middle, true);
+        self.ui.mouse_button(p, MouseButton::Middle, false);
+        self.last = p;
+    }
+
+    fn right(&mut self, p: [f32; 2]) {
+        self.ui.mouse_button(p, MouseButton::Right, true);
+        self.ui.mouse_button(p, MouseButton::Right, false);
+        self.last = p;
+    }
+}
+
+fn sig(kind: &str, i: [i64; 2]) -> (String, [i64; 2]) {
+    (kind.to_string(), i)
+}
+
+const EDITS: &[&str] = &[
+    "text_set",
+    "text_changed",
+    "lines_edited_from",
+    "caret_changed",
+];
+
+#[test]
+fn the_middle_button_pastes_the_primary_selection() {
+    let mut p = Pad::new("");
+    let s = p.services();
+    s.set_clipboard("");
+    s.set_primary("");
+
+    // Selecting with the pointer fills the primary selection.
+    p.text("this is\nsome\n\ntext");
+    p.signals(EDITS);
+    let c = p.past(0, 2);
+    p.press(c, NONE);
+    let m = p.past(1, 3);
+    p.motion(m);
+    p.release(m);
+    assert_eq!(s.clipboard(), "");
+    assert_eq!(s.primary(), "is is\nsom");
+    let b = p.b();
+    assert_eq!(b.text(), "this is\nsome\n\ntext");
+    assert_eq!(b.selected_text(None), "is is\nsom");
+    assert_eq!(sel(&b, 0), (0, 2, 1, 3));
+    let edits = p.signals(&["text_set", "text_changed", "lines_edited_from"]);
+    assert_eq!(edits, vec![]);
+
+    // A middle click pastes at the pointer.
+    let c = p.past(3, 2);
+    p.middle(c);
+    assert_eq!(s.primary(), "is is\nsom");
+    let b = p.b();
+    assert_eq!(b.text(), "this is\nsome\n\nteis is\nsomxt");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (4, 3));
+    let edits = p.signals(EDITS);
+    assert!(
+        edits.contains(&sig("lines_edited_from", [3, 4])),
+        "{edits:?}"
+    );
+    assert!(edits.contains(&sig("text_changed", [0, 0])));
+    assert!(edits.contains(&sig("caret_changed", [0, 0])));
+
+    // One caret: at the pointer.
+    p.text("this is\nsome\n\ntext");
+    let m = p.past(0, 1);
+    p.motion(m);
+    p.signals(EDITS);
+    s.set_primary("paste");
+    text_edit_paste_primary(p.ui.world(), p.e);
+    p.ui.step();
+    assert_eq!(s.primary(), "paste");
+    let b = p.b();
+    assert_eq!(b.text(), "tpastehis is\nsome\n\ntext");
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 6));
+    let edits = p.signals(&["lines_edited_from"]);
+    assert_eq!(edits, vec![sig("lines_edited_from", [0, 0])]);
+
+    // Several carets: at each.
+    p.text("this is\nsome\n\ntext");
+    p.edit(|t| {
+        t.set_caret_line(1, -1, 0);
+        t.set_caret_column(0, 0);
+        t.add_caret(2, 0);
+    });
+    let m = p.past(0, 1);
+    p.motion(m);
+    p.signals(EDITS);
+    text_edit_paste_primary(p.ui.world(), p.e);
+    p.ui.step();
+    let b = p.b();
+    assert_eq!(b.text(), "this is\npastesome\npaste\ntext");
+    assert_eq!(b.caret_count(), 2);
+    assert_eq!((caret(&b, 0), caret(&b, 1)), ((1, 5), (2, 5)));
+    let edits = p.signals(&["lines_edited_from"]);
+    let expected = vec![
+        sig("lines_edited_from", [1, 1]),
+        sig("lines_edited_from", [2, 2]),
+    ];
+    assert_eq!(edits, expected);
+
+    // Nothing while read-only.
+    p.text("this is\nsome\n\ntext");
+    p.edit(|t| {
+        t.set_caret_line(0, -1, 0);
+        t.set_caret_column(4, 0);
+    });
+    let m = p.past(1, 3);
+    p.motion(m);
+    p.signals(EDITS);
+    s.set_clipboard("no paste");
+    p.ui.get_mut::<UiTextEdit>(p.e).editable = false;
+    p.ui.step();
+    text_edit_paste_primary(p.ui.world(), p.e);
+    p.ui.get_mut::<UiTextEdit>(p.e).editable = true;
+    p.ui.step();
+    assert_eq!(s.clipboard(), "no paste");
+    let b = p.b();
+    assert_eq!(b.text(), "this is\nsome\n\ntext");
+    assert_eq!(caret(&b, 0), (0, 4));
+    assert_eq!(
+        p.signals(&["text_changed", "lines_edited_from", "caret_changed"]),
+        vec![]
+    );
+}
+
+const LOREM: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Donec vasius \
+                     mattis leo, sed porta ex lacinia bibendum. Nunc bibendum pellentesque.";
+
+#[test]
+fn a_right_click_opens_the_context_menu_while_it_is_on() {
+    let mut p = Pad::new(LOREM);
+    p.ui.place(p.e).offsets = [0.0, 0.0, 800.0, 200.0];
+    p.ui.get_mut::<UiTextEdit>(p.e).context_menu = false;
+    p.ui.step();
+    assert!(!widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    p.right([600.0, 10.0]);
+    assert!(!widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+
+    p.ui.get_mut::<UiTextEdit>(p.e).context_menu = true;
+    p.ui.step();
+    p.right([700.0, 10.0]);
+    assert!(widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+}
+
+#[test]
+fn the_context_menu_runs_its_options_on_the_text() {
+    let mut p = Pad::new("hello world");
+    p.edit(|t| t.select((0, 0), (0, 5), 0));
+    p.ui.step();
+    let c = p.past(0, 2);
+    p.right(c);
+    assert!(widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    // The right click on the selection keeps it.
+    assert_eq!(p.b().selected_text(None), "hello");
+    let s = p.services();
+    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_CUT);
+    assert_eq!(s.clipboard(), "hello");
+    assert_eq!(p.b().text(), " world");
+    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_UNDO);
+    assert_eq!(p.b().text(), "hello world");
+    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_SELECT_ALL);
+    assert_eq!(p.b().selected_text(None), "hello world");
+    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_CLEAR);
+    assert_eq!(p.b().text(), "");
+    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_PASTE);
+    assert_eq!(p.b().text(), "hello");
+}
+
+#[test]
+fn carets_move_by_graphemes_and_a_right_click_moves_the_caret_while_on() {
+    let mut p = Pad::new("ffi");
+    p.ui.place(p.e).offsets = [0.0, 0.0, 800.0, 200.0];
+    p.ui.get_mut::<UiTextEdit>(p.e).context_menu = false;
+    p.ui.get_mut::<UiTextEdit>(p.e).caret_mid_grapheme = true;
+    p.ui.step();
+    for col in [1, 2, 3] {
+        p.ui.action("ui_text_caret_right");
+        assert_eq!(p.b().caret_column(0), col);
+    }
+    p.ui.action("ui_text_caret_left");
+    assert_eq!(p.b().caret_column(0), 2);
+
+    let lorem = "Lorem  ipsum dolor sit amet, consectetur adipiscing elit. Donec vasius \
+                 mattis leo, sed porta ex lacinia bibendum. Nunc bibendum pellentesque.";
+    p.edit(|t| {
+        t.set_line(0, lorem);
+        for _ in 0..3 {
+            t.insert_line_at(0, lorem).unwrap();
+        }
+    });
+    p.ui.step();
+
+    // Without caret moves on right click the caret stays.
+    let col = p.b().caret_column(0);
+    p.ui.get_mut::<UiTextArea>(p.e).caret_move_on_right_click = false;
+    p.ui.step();
+    p.right([100.0, 1.0]);
+    assert_eq!(p.b().caret_column(0), col);
+    p.ui.get_mut::<UiTextArea>(p.e).caret_move_on_right_click = true;
+    p.ui.step();
+    p.right([100.0, 1.0]);
+    assert_ne!(p.b().caret_column(0), col);
+    p.ui.get_mut::<UiTextArea>(p.e).caret_move_on_right_click = false;
+
+    // The word under each caret.
+    let word = |p: &mut Pad, col: i64| {
+        p.edit(|t| t.set_caret_column(col, 0));
+        p.b().word_under_caret(None)
+    };
+    assert_eq!(word(&mut p, 0), "Lorem");
+    assert_eq!(word(&mut p, 4), "Lorem");
+    p.edit(|t| {
+        t.set_caret_column(1, 0);
+        t.add_caret(0, 15);
+    });
+    assert_eq!(p.b().word_under_caret(None), "Lorem\ndolor");
+    p.edit(|t| t.remove_secondary_carets());
+    assert_eq!(word(&mut p, 5), "Lorem");
+    assert_eq!(word(&mut p, 6), "");
+
+    // Lines and columns clamp.
+    p.edit(|t| t.set_caret_line(1, -1, 0));
+    assert_eq!(p.b().caret_line(0), 1);
+    p.edit(|t| t.set_caret_line(-1, -1, 0));
+    assert_eq!(p.b().caret_line(0), 0);
+    p.edit(|t| t.set_caret_line(100, -1, 0));
+    assert_eq!(p.b().caret_line(0), 3);
+    assert_eq!(word(&mut p, -1), "Lorem");
+    assert_eq!(p.b().caret_column(0), 0);
+    p.edit(|t| t.set_caret_column(10_000_000, 0));
+    assert_eq!(p.b().caret_column(0), 141);
+}

@@ -416,8 +416,22 @@ fn middle_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) -> bool {
         return false;
     }
     super::keys::apply_ime(world, e);
-    if !te.editable {
-        return true;
+    paste_primary(world, e, p, cause);
+    true
+}
+
+/// Godot's `paste_primary_clipboard`: the primary selection goes in at the pointer (one
+/// caret) or at every caret, and the node takes the focus. Nothing while read-only.
+pub fn text_edit_paste_primary(world: &mut World, e: Entity) {
+    let Some(p) = super::state(world, e, |s| s.mouse.at) else {
+        return;
+    };
+    paste_primary(world, e, p, crate::events::CAUSE_API);
+}
+
+fn paste_primary(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
+    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+        return;
     }
     let paste = services(world).map_or(String::new(), |s| s.primary());
     let pos = at(world, e, p);
@@ -435,7 +449,6 @@ fn middle_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) -> bool {
     });
     view::adjust_viewport_to_caret(world, e, 0);
     let _ = input::focus_grab(world, e, false, cause);
-    true
 }
 
 fn right_press(world: &mut World, e: Entity, p: [f32; 2], screen: [f32; 2], cause: u32) -> bool {
