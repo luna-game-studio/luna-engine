@@ -248,3 +248,41 @@ fields = [
   { name = "height", type = "u32" },
   { name = "version", type = "u32" },
 ]
+
+[[entry]]
+id = "luna-renderer::LineSet"
+kind = "component"
+summary = "Debug geometry drawn over the lit frame every frame until it changes or the entity is despawned: the entity's `LINES_BLOB`, `TRIANGLES_BLOB`."
+details = "Debug geometry drawn over the lit frame every frame until it changes or the entity is despawned: the entity's `LINES_BLOB`, `TRIANGLES_BLOB`, `TEXT_BLOB` and `BATCH_DRAWS_BLOB`. Colors are sRGB RGBA8, alpha blended. `depth_test` hides what is behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow from the first directional light onto the scene (its lines cast none and are not drawn)."
+fields = [
+  { name = "depth_test", type = "bool" },
+  { name = "cast_shadow", type = "bool" },
+]
+
+[[entry]]
+id = "luna-renderer::DebugBatch"
+kind = "component"
+summary = "Triangles kept for the batch draws of line sets: `BATCH_VERTICES_BLOB` and `BATCH_INDICES_BLOB`."
+details = "Triangles kept for the batch draws of line sets: `BATCH_VERTICES_BLOB` and `BATCH_INDICES_BLOB`. A batch with an index past its vertices or a count that is not a multiple of 3 is not drawn. Despawning it frees it."
+
+[[entry]]
+id = "luna-renderer::DynamicMesh"
+kind = "component"
+summary = "A triangle mesh drawn every frame from the entity's `DYNAMIC_VERTICES_BLOB` and `DYNAMIC_INDICES_BLOB` with `Material` entity `material`."
+details = "A triangle mesh drawn every frame from the entity's `DYNAMIC_VERTICES_BLOB` and `DYNAMIC_INDICES_BLOB` with `Material` entity `material` (none: the default material; its textures are not sampled: dynamic meshes have no texture coordinates). A mesh with an index past its vertices, or a count that is not a multiple of three, is not drawn."
+fields = [
+  { name = "material", type = "entity" },
+]
+
+[[entry]]
+id = "luna-renderer::StrandSet"
+kind = "component"
+summary = "Strands drawn from two `GpuBuffer` entities with `STORAGE` usage: `positions` holds packed little-endian `f32` x, y, z per vertex in local space."
+details = "Strands drawn from two `GpuBuffer` entities with `STORAGE` usage: `positions` holds packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per segment, the first of the two consecutive vertices it joins (its size sets the segment count). `world_from_local` is column major; `color` linear RGB; `width` the ribbon width in meters (never drawn thinner than 1.5 pixels)."
+fields = [
+  { name = "positions", type = "entity" },
+  { name = "segments", type = "entity" },
+  { name = "world_from_local", type = "f32[16]" },
+  { name = "color", type = "f32[3]" },
+  { name = "width", type = "f32" },
+]
