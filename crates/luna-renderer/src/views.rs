@@ -1,0 +1,242 @@
+//! Cameras and lights as the renderer keeps them, followed from the World's change logs: only
+//! entities whose camera, light, pose or visibility changed are looked at, and only changed
+//! lights are written to the GPU.
+
+use std::collections::{BTreeMap, HashMap};
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+use luna_ecs::{Entity, World};
+use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
+
+use crate::assets::Logs;
+use crate::{Camera, DirectionalLight, PointLight};
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
+pub(crate) struct LightGpu {
+    /// Direction the light travels with w = 0, or a point light's position with w = 1.
+    pub position: [f32; 4],
+    /// Radiance scale; w is a point light's range.
+    pub color: [f32; 4],
+}
+
+impl LightGpu {
+    pub fn is_directional(&self) -> bool {
+        self.position[3] == 0.0
+    }
+}
+
+/// A light of an entity: an entity may hold a directional and a point light.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Kind {
+    Sun,
+    Lamp,
+}
+
+/// The lights buffer as a dense array. A directional light, when there is one, sits at index 0:
+/// the debug shadow map darkens that one.
+#[derive(Default)]
+pub(crate) struct Lights {
+    gpu: Vec<LightGpu>,
+    owners: Vec<(Entity, Kind)>,
+    index: HashMap<(Entity, Kind), u32>,
+    /// Indices written since the last `take_dirty`.
+    dirty: Vec<u32>,
+}
+
+impl Lights {
+    pub fn gpu(&self) -> &[LightGpu] {
+        &self.gpu
+    }
+
+    /// Indices that changed since the last call; may include indices past the end.
+    pub fn take_dirty(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.dirty)
+    }
+
+    fn set(&mut self, key: (Entity, Kind), light: Option<LightGpu>) {
+        match (self.index.get(&key).copied(), light) {
+            (Some(i), Some(l)) => {
+                if self.gpu[i as usize] != l {
+                    self.gpu[i as usize] = l;
+                    self.dirty.push(i);
+                }
+            }
+            (None, Some(l)) => {
+                let i = self.gpu.len() as u32;
+                self.gpu.push(l);
+                self.owners.push(key);
+                self.index.insert(key, i);
+                self.dirty.push(i);
+                if l.is_directional() && !self.gpu[0].is_directional() {
+                    self.swap(0, i);
+                }
+            }
+            (Some(i), None) => {
+                let last = self.gpu.len() as u32 - 1;
+                self.swap(i, last);
+                self.gpu.pop();
+                self.owners.pop();
+                self.index.remove(&key);
+                if i == 0
+                    && let Some(j) = self.gpu.iter().position(LightGpu::is_directional)
+                {
+                    self.swap(0, j as u32);
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn swap(&mut self, i: u32, j: u32) {
+        if i == j {
+            return;
+        }
+        self.gpu.swap(i as usize, j as usize);
+        self.owners.swap(i as usize, j as usize);
+        self.index.insert(self.owners[i as usize], i);
+        self.index.insert(self.owners[j as usize], j);
+        self.dirty.extend([i, j]);
+    }
+}
+
+/// The renderer's copy of the World's cameras, by entity.
+#[derive(Default)]
+pub(crate) struct Cameras {
+    pub by_entity: BTreeMap<Entity, (GlobalTransform, Camera)>,
+}
+
+impl Cameras {
+    /// The main view's camera: the first active camera without a target.
+    pub fn main(&self) -> Option<(Entity, GlobalTransform, Camera)> {
+        self.by_entity
+            .iter()
+            .find(|(_, (_, c))| c.active != 0 && c.target.is_none())
+            .map(|(&e, &(t, c))| (e, t, c))
+    }
+
+    /// Active cameras that render into a target entity, in entity order.
+    pub fn with_targets(&self) -> impl Iterator<Item = (Entity, GlobalTransform, Camera)> + '_ {
+        self.by_entity
+            .iter()
+            .filter(|(_, (_, c))| c.active != 0 && c.target.is_some())
+            .map(|(&e, &(t, c))| (e, t, c))
+    }
+}
+
+/// Cameras and lights, and the change logs they follow.
+#[derive(Default)]
+pub(crate) struct SceneLights {
+    pub cameras: Cameras,
+    pub lights: Lights,
+    logs: Logs,
+}
+
+impl SceneLights {
+    /// Looks at the entities whose camera, light, pose or visibility changed since the last
+    /// call (every camera and light the first time, or after a log dropped entries).
+    pub fn sync(&mut self, world: &mut World) {
+        let ids = [
+            world.register::<Camera>(),
+            world.register::<DirectionalLight>(),
+            world.register::<PointLight>(),
+            world.register::<GlobalTransform>(),
+            world.register::<RenderTransform>(),
+            world.register::<InheritedVisibility>(),
+        ];
+        let logged = self
+            .logs
+            .changed(world, |w| ids.iter().map(|&id| w.track_changes(id)).collect());
+        let changed = logged.unwrap_or_else(|| {
+            let mut all: Vec<Entity> = self.cameras.by_entity.keys().copied().collect();
+            all.extend(self.lights.owners.iter().map(|(e, _)| *e));
+            world
+                .query::<(Entity, &Camera)>()
+                .for_each(world, |(e, _)| all.push(e));
+            world
+                .query::<(Entity, &DirectionalLight)>()
+                .for_each(world, |(e, _)| all.push(e));
+            world
+                .query::<(Entity, &PointLight)>()
+                .for_each(world, |(e, _)| all.push(e));
+            all.sort_unstable();
+            all.dedup();
+            all
+        });
+        for e in changed {
+            self.update(world, e);
+        }
+    }
+
+    fn update(&mut self, world: &World, e: Entity) {
+        let camera = world.get::<Camera>(e).copied();
+        let pose = || render_pose(world, e);
+        match camera.zip(world.get::<GlobalTransform>(e).and_then(|_| pose())) {
+            Some((c, t)) => self.cameras.by_entity.insert(e, (t, c)),
+            None => self.cameras.by_entity.remove(&e),
+        };
+        let sun = world.get::<DirectionalLight>(e).map(|l| {
+            let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
+            LightGpu {
+                position: d.extend(0.0).to_array(),
+                color: (Vec3::from_array(l.color) * l.illuminance)
+                    .extend(0.0)
+                    .to_array(),
+            }
+        });
+        self.lights.set((e, Kind::Sun), sun);
+        let visible = world
+            .get::<InheritedVisibility>(e)
+            .is_none_or(|v| v.visible);
+        let lamp = world.get::<PointLight>(e).filter(|_| visible);
+        let lamp = lamp.zip(pose()).map(|(l, t)| LightGpu {
+            position: Vec3::from_array(t.translation).extend(1.0).to_array(),
+            color: (Vec3::from_array(l.color) * l.intensity)
+                .extend(l.range.max(1e-3))
+                .to_array(),
+        });
+        self.lights.set((e, Kind::Lamp), lamp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn light(directional: bool, x: f32) -> Option<LightGpu> {
+        Some(LightGpu {
+            position: [x, 0.0, 0.0, if directional { 0.0 } else { 1.0 }],
+            color: [1.0; 4],
+        })
+    }
+
+    #[test]
+    fn a_directional_light_stays_first_while_lights_come_and_go() {
+        let mut l = Lights::default();
+        let e = |i| Entity::from_bits((1 << 32) | i).unwrap();
+        l.set((e(1), Kind::Lamp), light(false, 1.0));
+        l.set((e(2), Kind::Lamp), light(false, 2.0));
+        l.set((e(3), Kind::Sun), light(true, 3.0));
+        assert!(l.gpu()[0].is_directional());
+        l.set((e(4), Kind::Sun), light(true, 4.0));
+        assert_eq!(l.gpu()[0].position[0], 3.0, "the first sun keeps its place");
+        l.take_dirty();
+        // Removing the first sun puts the other one first.
+        l.set((e(3), Kind::Sun), None);
+        assert_eq!(l.gpu().len(), 3);
+        assert_eq!(l.gpu()[0].position[0], 4.0);
+        // Removing a lamp moves the last light into its place.
+        l.set((e(1), Kind::Lamp), None);
+        let xs: Vec<f32> = l.gpu().iter().map(|g| g.position[0]).collect();
+        assert_eq!(xs.len(), 2);
+        assert!(xs.contains(&2.0) && xs.contains(&4.0));
+        for (i, &(owner, kind)) in l.owners.iter().enumerate() {
+            assert_eq!(l.index[&(owner, kind)], i as u32);
+        }
+        // An unchanged light is not dirty.
+        l.take_dirty();
+        l.set((e(2), Kind::Lamp), light(false, 2.0));
+        assert!(l.take_dirty().is_empty());
+    }
+}
