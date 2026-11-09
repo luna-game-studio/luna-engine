@@ -238,6 +238,7 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
             "`layer` must be one of the {max_layer} object layers that allow moving bodies"
         ));
     }
+    drop(physics);
     let shape = shape_desc.create()?;
     let e = world.spawn((
         Transform {

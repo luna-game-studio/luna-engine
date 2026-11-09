@@ -205,7 +205,7 @@ fn the_minimum_height_is_the_wrapped_lines_at_the_given_width() {
     assert_eq!(ui.get::<UiMeasure>(f).min, [20.0, 24.0]);
     assert_eq!(ui.size(f), [50.0, 24.0]);
     assert_eq!(ui.position(kids[2]), [0.0, 14.0]);
-    let stats = |ui: &UiTestApp| *ui.app.world.resource::<UiLayoutStats>().unwrap();
+    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.world).unwrap();
     assert_eq!(stats(&ui).rounds_overflow, 0);
     ui.step();
     assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));

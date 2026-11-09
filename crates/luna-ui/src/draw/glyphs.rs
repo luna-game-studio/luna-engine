@@ -64,7 +64,7 @@ impl Glyphs {
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
         let mut bitmaps = DrawList::new();
-        let (Some(t), Some(_)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
+        let (Some(t), Some(_)) = (crate::text::TEXT.read(world), world.get::<UiLabel>(e)) else {
             self.painted.remove(&e);
             return (vec![], bitmaps);
         };

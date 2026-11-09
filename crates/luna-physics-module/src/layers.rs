@@ -35,6 +35,7 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
             b.object_layer()
         ));
     }
+    drop(physics);
     let mut physics = crate::take_physics(world).unwrap();
     physics.layers = layers;
     let mut rebuilt = WorldCopy::save(physics).restore()?;

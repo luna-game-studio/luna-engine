@@ -68,7 +68,7 @@ fn ev(kind: &str, what: &str) -> (String, String) {
 }
 
 fn services(ui: &mut UiTestApp) -> Services {
-    ui.world().resource::<Services>().unwrap().clone()
+    luna_platform_module::services(ui.world()).unwrap()
 }
 
 #[test]

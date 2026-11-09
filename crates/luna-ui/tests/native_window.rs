@@ -18,7 +18,7 @@ use luna_ui::*;
 /// The harness with a platform that opens native windows.
 fn native_ui() -> UiTestApp {
     let mut ui = UiTestApp::new();
-    let services = ui.world().resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(ui.world()).unwrap();
     services.emulate_native_windows(1.0);
     ui.input(vec![]);
     ui

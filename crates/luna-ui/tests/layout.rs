@@ -6,7 +6,7 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn stats(ui: &UiTestApp) -> UiLayoutStats {
-    *ui.app.world.resource::<UiLayoutStats>().unwrap()
+    luna_ui::layout_stats(&ui.app.world).unwrap()
 }
 
 /// Two sibling vboxes of `n` controls each under the screen.

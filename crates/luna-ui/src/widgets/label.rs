@@ -69,7 +69,7 @@ impl Lines {
     /// `e`'s lines when it is `width` wide with the text `inset` from its edges.
     pub fn with_inset(world: &World, e: Entity, width: f32, inset: Inset) -> Option<Lines> {
         let s = text::shape(world, e)?;
-        let t = world.resource::<UiText>()?;
+        let t = crate::text::TEXT.read(world)?;
         let db = t.db();
         let label = s.label;
         let font_h = db.metrics(s.style.font, s.style.size).height;
@@ -445,7 +445,7 @@ pub(crate) fn draws_with(
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
     let mut l = Lines::with_inset(world, e, size[0], inset)?;
     let shown = l.fitting(size[1]);
-    l.fit(&world.resource::<UiText>()?.db(), shown);
+    l.fit(&crate::text::TEXT.read(world)?.db(), shown);
     let rtl_layout = world
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);

@@ -1488,11 +1488,16 @@ pub fn create_joint(
         world.set_blob(e, blob, path_bytes(&path));
     }
     crate::sync_in(world);
-    let physics = crate::physics_of(world).unwrap();
-    match physics.objects.joints.get(&e) {
-        Some(j) if j.status == JointState::LIVE => Ok(e),
+    let made = crate::physics_of(world)
+        .unwrap()
+        .objects
+        .joints
+        .get(&e)
+        .map(|j| (j.status, j.error.clone()));
+    match made {
+        Some((status, _)) if status == JointState::LIVE => Ok(e),
         j => {
-            let error = j.map_or_else(String::new, |j| j.error.clone());
+            let error = j.map_or_else(String::new, |j| j.1);
             world.despawn(e);
             crate::sync_in(world);
             Err(error)

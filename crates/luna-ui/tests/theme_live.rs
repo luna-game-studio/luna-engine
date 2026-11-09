@@ -114,7 +114,7 @@ fn draw_app() -> App {
 }
 
 fn painted(app: &App) -> u32 {
-    app.world.resource::<UiDrawStats>().unwrap().painted_nodes
+    luna_ui::draw_stats(&app.world).unwrap().painted_nodes
 }
 
 #[test]

@@ -77,7 +77,9 @@ pub const REPEAT_DISABLED: u8 = 1;
 pub const REPEAT_ENABLED: u8 = 2;
 pub const REPEAT_MIRROR: u8 = 3;
 
-/// What the draw system did in the last frame (World resource).
+pub(crate) static DRAW_STATS: luna_app::Slot<UiDrawStats> = luna_app::Slot::new();
+
+/// What the draw system did in the last frame ([`crate::draw_stats`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiDrawStats {
     /// Nodes whose primitives were rebuilt.
@@ -400,7 +402,7 @@ impl Draw {
     }
 
     pub fn run(&mut self, world: &mut World) {
-        if world.resource::<RendererHandle>().is_none() {
+        if luna_renderer::renderer_handle(world).is_none() {
             self.ready = false;
             return;
         }
@@ -548,14 +550,17 @@ impl Draw {
         }
         self.publish_images(world);
         let (pages, loose) = self.textures.counts();
-        world.insert_resource(UiDrawStats {
-            painted_nodes: drawn.len() as u32,
-            drawn_nodes: self.drawn,
-            primitives: self.primitives,
-            batches: self.batches,
-            atlas_pages: pages as u32,
-            loose_textures: loose as u32,
-        });
+        DRAW_STATS.put(
+            world,
+            UiDrawStats {
+                painted_nodes: drawn.len() as u32,
+                drawn_nodes: self.drawn,
+                primitives: self.primitives,
+                batches: self.batches,
+                atlas_pages: pages as u32,
+                loose_textures: loose as u32,
+            },
+        );
         self.ready = true;
     }
 

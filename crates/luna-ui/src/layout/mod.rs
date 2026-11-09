@@ -162,6 +162,8 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
 /// resource.
+pub(crate) static LAYOUT_STATS: luna_app::Slot<UiLayoutStats> = luna_app::Slot::new();
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UiLayoutStats {
     pub nodes: u32,
@@ -437,9 +439,7 @@ impl Cache {
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
             rebuilt,
-            rounds_overflow: world
-                .resource::<UiLayoutStats>()
-                .map_or(0, |s| s.rounds_overflow),
+            rounds_overflow: LAYOUT_STATS.read(world).map_or(0, |s| s.rounds_overflow),
             ..UiLayoutStats::default()
         };
         let env = Env::new(world);
@@ -476,10 +476,8 @@ impl Cache {
             }
         }
         self.emit_layout_events(world, touched);
-        stats.shaped_paragraphs = world
-            .resource::<text::UiText>()
-            .map_or(0, |t| t.take_shaped());
-        world.insert_resource(stats);
+        stats.shaped_paragraphs = crate::text::TEXT.read(world).map_or(0, |t| t.take_shaped());
+        LAYOUT_STATS.put(world, stats);
     }
 
     fn entity(&self, t: u32, i: u32) -> Entity {

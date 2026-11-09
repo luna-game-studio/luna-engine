@@ -241,6 +241,8 @@ struct Area {
 
 /// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
 /// the blobs when missing), and the coalesced events waiting for the end of the frame.
+pub(crate) static AREAS: luna_app::Slot<UiTextAreas> = luna_app::Slot::new();
+
 #[derive(Default)]
 pub struct UiTextAreas {
     areas: HashMap<Entity, Area>,
@@ -318,12 +320,12 @@ fn run<R>(world: &World, e: Entity, area: &mut Area, f: impl FnOnce(&mut Multili
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
 fn load(world: &mut World, e: Entity) -> Option<Area> {
     let (&te, &ta) = (world.get::<UiTextEdit>(e)?, world.get::<UiTextArea>(e)?);
-    let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+    let mut areas = AREAS.take(world).unwrap_or_default();
     let mut area = areas.areas.remove(&e).unwrap_or_else(|| Area {
         deselect_on_focus_loss: te.deselect_on_focus_loss,
         ..Area::default()
     });
-    world.insert_resource(areas);
+    AREAS.put(world, areas);
     let (text, carets) = (blob(world, e, TEXT_BLOB), blob(world, e, CARETS_BLOB));
     let separators = blob(world, e, WORD_SEPARATORS_BLOB);
     let b = &mut area.buffer;
@@ -408,9 +410,9 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
             world.insert(e, (new,));
         }
     }
-    let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+    let mut areas = AREAS.take(world).unwrap_or_default();
     areas.areas.insert(e, area);
-    world.insert_resource(areas);
+    AREAS.put(world, areas);
 }
 
 /// Edits text edit `e` (Godot's TextEdit API on a `MultilineEdit`) and reports what the edit
@@ -455,11 +457,11 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
                 } else {
                     "caret_changed"
                 };
-                let mut areas = world.remove_resource::<UiTextAreas>().unwrap_or_default();
+                let mut areas = AREAS.take(world).unwrap_or_default();
                 if !areas.pending.contains(&(e, kind)) {
                     areas.pending.push((e, kind));
                 }
-                world.insert_resource(areas);
+                AREAS.put(world, areas);
             }
         }
     }
@@ -474,13 +476,13 @@ pub(crate) fn sync(world: &mut World) {
             store(world, e, area);
         }
     }
-    let gone: Vec<Entity> = (world.resource::<UiTextAreas>())
+    let gone: Vec<Entity> = (AREAS.read(world))
         .map(|a| a.areas.keys().copied().collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
         .filter(|&e| !world.contains(e) || world.get::<UiTextArea>(e).is_none())
         .collect();
-    if let Some(areas) = world.resource_mut::<UiTextAreas>() {
+    if let Some(areas) = AREAS.write(world) {
         for e in gone {
             areas.areas.remove(&e);
         }
@@ -489,7 +491,7 @@ pub(crate) fn sync(world: &mut World) {
 
 /// At the end of the frame: queues the text edits' coalesced events.
 pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
-    let Some(areas) = world.resource_mut::<UiTextAreas>() else {
+    let Some(areas) = AREAS.write(world) else {
         return;
     };
     let queued = std::mem::take(&mut areas.pending);

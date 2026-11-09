@@ -145,7 +145,7 @@ fn pressing_a_link_button_opens_its_uri() {
     let l = ui.spawn("link_button", root);
     set_link_uri(ui.world(), l, "https://example.com/");
     press(ui.world(), l).unwrap();
-    let services = ui.world().resource::<luna_platform::Services>().unwrap();
+    let services = luna_platform_module::services(ui.world()).unwrap();
     assert_eq!(services.opened_uris(), ["https://example.com/"]);
 }
 

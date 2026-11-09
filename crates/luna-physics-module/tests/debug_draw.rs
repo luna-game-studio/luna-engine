@@ -212,7 +212,7 @@ fn bad_settings_are_rejected_and_change_nothing() {
             "{args}"
         );
     }
-    let settings = &luna_physics_module::debug_draw_of(&app.world)
+    let settings = luna_physics_module::debug_draw_of(&app.world)
         .unwrap()
         .settings;
     assert!(!settings.enabled);

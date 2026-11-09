@@ -47,9 +47,7 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(_) => return Err(invalid("`path` must be a file path")),
     };
     let [x0, y0, x1, y1] = pixel_bounds(&mut app.world, e);
-    let frame = app
-        .world
-        .resource::<RendererHandle>()
+    let frame = luna_renderer::renderer_handle(&app.world)
         .and_then(|h| h.with(|r| r.read_frame()))
         .ok_or_else(|| CapError::Failed("the renderer is not running".into()))?
         .map_err(CapError::Failed)?;
@@ -74,10 +72,11 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 /// The `draw` group of `ui.stats`.
 pub(super) fn stats(world: &World) -> Value {
-    let d = world.resource::<UiDrawStats>().copied().unwrap_or_default();
-    let render = world
-        .resource::<RendererHandle>()
-        .and_then(|h| h.with(|r| r.stats()));
+    let d = crate::draw::DRAW_STATS
+        .read(world)
+        .map(|s| *s)
+        .unwrap_or_default();
+    let render = luna_renderer::renderer_handle(world).and_then(|h| h.with(|r| r.stats()));
     let upload = |key: &str| render.as_ref().map_or(json!(0), |s| s[key].clone());
     json!({
         "renderer": render.is_some(),

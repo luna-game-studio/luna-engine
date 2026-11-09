@@ -361,8 +361,11 @@ pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, Strin
     s.finish()?;
     f.get("entity");
     f.finish()?;
-    let physics = crate::physics_of(world).unwrap();
-    if !physics.layers().allows(body.layer, MotionType::Dynamic) {
+    let allowed = crate::physics_of(world)
+        .unwrap()
+        .layers()
+        .allows(body.layer, MotionType::Dynamic);
+    if !allowed {
         return Err("`layer` must be an object layer that allows moving bodies".into());
     }
     let e = world.spawn((Transform {
@@ -748,6 +751,7 @@ pub fn pin_soft_body_vertices(
         }
     }
     let bytes: Vec<u8> = pins.iter().flat_map(|i| i.to_le_bytes()).collect();
+    drop(physics);
     let blob = world.register_blob(SOFT_PINS_BLOB);
     world.set_blob(entity, blob, bytes);
     crate::sync_in(world);

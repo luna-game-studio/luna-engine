@@ -525,22 +525,26 @@ macro_rules! slot {
         static $slot: luna_app::Slot<$t> = luna_app::Slot::new();
 
         /// The cache while its module serves `world` and nobody took it out.
+        #[track_caller]
         $vis fn $of(world: &World) -> Option<luna_app::SlotRef<$t>> {
             $slot.read(world)
         }
 
         /// The cache for writing, while its module serves `world` and nobody took it out.
+        #[track_caller]
         $vis fn $of_mut(world: &World) -> Option<luna_app::SlotMut<$t>> {
             $slot.write(world)
         }
 
         /// Takes the cache out while code needs it and the World mutably; put it back after.
         #[allow(dead_code)]
+        #[track_caller]
         pub(crate) fn $take(world: &World) -> Option<$t> {
             $slot.take(world)
         }
 
         #[allow(dead_code)]
+        #[track_caller]
         pub(crate) fn $put(world: &World, value: $t) {
             $slot.put(world, value);
         }
@@ -1130,6 +1134,7 @@ pub fn spawn_body(
              handle or {NO_GROUP_FILTER} and the step overrides 0..=255"
         ));
     }
+    drop(physics);
     let e = world.spawn((transform, velocity, body));
     let s = world.spawn_empty();
     let blob = world.register_blob(SHAPE_BLOB);

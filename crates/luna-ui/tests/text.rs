@@ -50,9 +50,7 @@ fn a_label_grows_past_its_custom_minimum_only_when_nothing_cuts_or_wraps_its_tex
 }
 
 fn shaped(ui: &UiTestApp) -> u32 {
-    ui.app
-        .world
-        .resource::<UiLayoutStats>()
+    ui.luna_ui::layout_stats(&app.world)
         .unwrap()
         .shaped_paragraphs
 }

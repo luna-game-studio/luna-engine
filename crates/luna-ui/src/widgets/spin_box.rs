@@ -451,9 +451,11 @@ fn update_text(world: &mut World, e: Entity, only_if_changed: bool) {
         blob(world, e, PREFIX_BLOB),
         blob(world, e, SUFFIX_BLOB),
     ];
-    let mut fields = world.remove_resource::<UiTextFields>().unwrap_or_default();
+    let mut fields = crate::widgets::line_edit::FIELDS
+        .take(world)
+        .unwrap_or_default();
     let last = fields.spin.insert(e, shown.clone());
-    world.insert_resource(fields);
+    crate::widgets::line_edit::FIELDS.put(world, fields);
     if only_if_changed && last.as_ref() == Some(&shown) {
         return;
     }

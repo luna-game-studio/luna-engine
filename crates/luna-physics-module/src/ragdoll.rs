@@ -1043,6 +1043,7 @@ pub fn set_ragdoll_pose(
         return Err("motors drive swing twist and hinge joints only".into());
     }
     let bytes = pose_bytes(&posed(&physics, r, &turns));
+    drop(physics);
     let blob = world.register_blob(RAGDOLL_POSE_BLOB);
     world.set_blob(root, blob, bytes);
     match world.get_mut::<RagdollInput>(root) {

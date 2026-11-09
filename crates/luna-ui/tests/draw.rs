@@ -49,11 +49,11 @@ fn ui(app: &mut App) -> UiDrawData {
 }
 
 fn stats(app: &App) -> UiDrawStats {
-    *app.world.resource::<UiDrawStats>().unwrap()
+    luna_ui::draw_stats(&app.world).unwrap()
 }
 
 fn render_stats(app: &App) -> Value {
-    let r = app.world.resource::<RendererHandle>().unwrap();
+    let r = luna_renderer::renderer_handle(&app.world).unwrap();
     r.with(|r| r.stats()).unwrap()
 }
 
@@ -77,7 +77,7 @@ fn reds(app: &mut App) -> Vec<f32> {
 }
 
 fn ui_commands(app: &App) -> Vec<luna_rhi::Command> {
-    let r = app.world.resource::<RendererHandle>().unwrap();
+    let r = luna_renderer::renderer_handle(&app.world).unwrap();
     r.with(|r| r.last_commands().to_vec()).unwrap()
 }
 

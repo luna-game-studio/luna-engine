@@ -224,7 +224,7 @@ fn each_child_gets_the_maximum_left_after_the_children_before_it() {
         [40.0, 40.0, 12.0]
     );
     assert_eq!(ui.get::<UiMeasure>(b).min, [100.0, 10.0]);
-    let stats = |ui: &UiTestApp| *ui.app.world.resource::<UiLayoutStats>().unwrap();
+    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.world).unwrap();
     assert_eq!(stats(&ui).rounds_overflow, 0);
     ui.step();
     assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));
