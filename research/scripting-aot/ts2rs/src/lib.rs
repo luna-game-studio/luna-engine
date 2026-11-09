@@ -767,7 +767,8 @@ impl<'m, 'a> Fx<'m, 'a> {
                         ),
                         "next" => (format!("({obj}).next"), Ty::Num),
                         _ => {
-                            return self.err(s.span, &format!("events.{prop} is not in the subset"));
+                            return self
+                                .err(s.span, &format!("events.{prop} is not in the subset"));
                         }
                     },
                     _ => return self.err(s.span, "this member is not in the subset"),

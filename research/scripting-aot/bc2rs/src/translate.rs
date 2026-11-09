@@ -18,7 +18,7 @@
 //! rejects the function: it stays interpreted.
 //!
 //! The basic blocks are put back into nested labeled blocks and loops ([`Cfg`]): a `loop` over
-//! a `match` on the block number ran `flock` 2.1 times slower, as LLVM did not thread it.
+//! a `match` on the block number ran `flock` about twice as slow, as LLVM did not thread it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
