@@ -16,3 +16,5 @@ Hot modules are loaded as native `cdylib`s and as `.wasm` files run by wasmi on 
 ## Status
 
 The ABI shape stands; ABI 2 (ADR 0015, ADR 0020) adds a machine-readable description and one status table. "Keep no state of their own" is superseded by ADR 0011: every module, hot or static, may keep a cache the World can rebuild and a state blob on its singleton.
+
+ADR 0023 supersedes the wasm parts: hot modules are native shared libraries only, and scripts are the flexible, cross-platform extension.

@@ -1,6 +1,6 @@
 # Gameplay guide
 
-How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written four ways: a Rust module, a hot module (native or wasm), C, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
+How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written four ways: a Rust module, a native hot module, C, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
 
 The feature is built and tested: the Rust module is `crates/luna-example-gameplay`, the hot module `crates/luna-example-hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, and `crates/luna-example-gameplay/tests/behaviour.rs` runs one behaviour test against all four (§10). Every code block below is an excerpt of those files, and a test fails when it no longer is.
 
@@ -157,13 +157,13 @@ A system keeps its channel cursors in its closure: they are caches, rebuilt at l
 
 The module ships its docs in `docs/combat.toml`: an entry for each component and the channel, and an operation (`op.combat.damage_zone`) whose `invoke` example the docs check runs. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same entries beside its manifest.
 
-## 4. As a hot module (native or wasm)
+## 4. As a hot module
 
-Same data contract, same systems, built against `luna-abi` only. `combat.toml` sits next to `combat.wasm` (or `libcombat.so`):
+Same data contract, same systems, built against `luna-abi` only, as a native shared library. `combat.toml` sits next to `libcombat.so`:
 
 ```toml
 # The combat module's manifest, read by the host before the module's code loads. It sits beside
-# the built file as `combat.toml` (next to `combat.wasm` or `libcombat.so`).
+# the built file as `combat.toml` (next to `libcombat.so`).
 name = "game.combat"
 version = "0.1.0"
 abi = "2.5"
@@ -218,7 +218,7 @@ Systems are declared as JSON. Both run once per fixed step on the one row of the
 
 - A hot module keeps no state between calls except caches: its channel cursors are statics that only skip records already read, and a record counts only in the fixed step it was sent in, so a cursor lost to a reload reads nothing twice.
 - Writes are commands (`insert`, `send_event`) applied after the chunk; a system that changes one entity several times in a step keeps its own copy until then.
-- It runs within its fuel and memory limits; an endless loop faults the module, not the frame.
+- A panic or a negative status faults the module, not the frame.
 
 ## 5. From C
 
@@ -273,7 +273,7 @@ A script host does the same on behalf of a script: the script becomes the child 
 An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data and reads the results with the generic `ecs.*` capabilities; no combat-specific capability is needed:
 
 ```text
-luna_invoke {"id": "module.load", "args": {"path": "modules/combat.wasm"}}
+luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
 luna_invoke {"id": "ecs.symbol.list", "args": {}}                 -> index of "combat.damageable"
 luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.json>}}   -> {"root": zone}
 luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}

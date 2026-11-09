@@ -22,9 +22,9 @@ Every module, whatever language or build, has:
 
 What may differ between modules are three properties, never the contract:
 
-- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file) or `wasm` (run by wasmi on every target);
-- **grants**: what the App's policy gives it; wasm modules are sandboxed and have fuel and memory limits, native and static code is trusted but still checked at every host and API boundary;
-- **restart**: every module can be disabled and enabled live; `native` and `wasm` modules reload code live; `static` modules need a process restart for new code.
+- **build**: `static` (Rust linked into the binary) or `native` (a `cdylib` loaded from a file). There are no wasm hot modules: scripts are the flexible, cross-platform extension, and the web build links source modules statically;
+- **grants**: what the App's policy gives it; native and static code is trusted but still checked at every host and API boundary;
+- **restart**: every module can be disabled and enabled live; `native` modules reload code live; `static` modules need a process restart for new code.
 
 A **Plugin** is only a named bundle of modules enabled together (a game, a game mode).
 
@@ -129,10 +129,10 @@ mod module {
 
 ## 4. The same module as a hot module
 
-A hot module depends only on `luna-abi`, builds as `cdylib` for native and for `wasm32-unknown-unknown`, and ships a manifest next to the file:
+A hot module depends only on `luna-abi`, builds as a native `cdylib` (add `rlib` to its crate types to also link it statically), and ships a manifest next to the file:
 
 ```toml
-# spin.toml, next to spin.wasm or libspin.so
+# spin.toml, next to libspin.so
 name = "game.spin"
 version = "0.1.0"
 abi = "2.0"
@@ -207,9 +207,9 @@ impl HotModule for Spin {
 luna_abi::luna_module!(Spin);
 ```
 
-- Load with `app.load_hot_module("spin.wasm")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
+- Load with `app.load_hot_module("libspin.so")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
 - Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data. Writes beyond the query go through deferred commands.
-- A panic, trap, negative status or exhausted fuel faults the module; the engine keeps running and its dependents are suspended.
+- A panic or a negative status faults the module; the engine keeps running and its dependents are suspended.
 
 ## 5. From C and script hosts
 

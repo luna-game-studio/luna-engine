@@ -12,3 +12,7 @@ Per-frame calls between modules (a raycast from a gameplay system, platform serv
 
 - One provider per table name is enabled at a time, so an implementation can be swapped by another module providing the same table.
 - Reloading a provider unloads and reloads its users around it; data stays, so this is cheap.
+
+## Status
+
+ADR 0023 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension.

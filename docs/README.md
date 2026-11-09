@@ -9,7 +9,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [Development paradigm](design/paradigm.md): the rules every line of engine, gameplay and extension code follows (a minimal core, everything else a module), how each subsystem maps onto them, and the refactor tickets.
 - [Architecture](design/architecture.md): the core, the modules, the libraries and their crates.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
-- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native or wasm module, or from C, with its API tables and capabilities.
+- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native module, or from C, with its API tables and capabilities.
 - [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C and by an agent.
 
 ## Design (one document per subsystem)
@@ -54,6 +54,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
 - [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
 - [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.
+- [0023](adr/0023-hot-modules-are-native-shared-libraries-and-scripts-are-the-flexible-extension.md) Hot modules are native shared libraries, and scripts are the flexible extension.
 
 ## Research notes
 

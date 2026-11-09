@@ -13,3 +13,7 @@ The core is the ECS, the schedule, the module host and the ABI; it is not a modu
 - Libraries that do not touch the World (`luna-rhi`, `luna-physics`, `luna-text`, …) are wrapped by modules and invisible outside them.
 - Every difference between static and hot modules is listed in `docs/design/paradigm.md` §2.4 and removed by a refactor ticket.
 - Static modules still need a restart for new code; that is a property of their build, not a weaker contract.
+
+## Status
+
+ADR 0023 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension.

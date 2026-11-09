@@ -57,4 +57,4 @@ A future scripting module (Lua, JS, wasm, …) needs exactly the things above, a
 - **Expose features to agents**: a capability descriptor plus a callback.
 - **Hot reload**: a script module is just another module owner, so unloading it removes its systems and capabilities and keeps the World data.
 
-The wasm hot-module ABI (`luna-abi`) and this C API share these concepts (JSON descriptors, chunk callbacks, deferred commands). A script runtime can sit on either one.
+The hot-module ABI (`luna-abi`) and this C API share these concepts (JSON descriptors, chunk callbacks, deferred commands). A script runtime can sit on either one.

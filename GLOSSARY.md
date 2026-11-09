@@ -112,11 +112,11 @@ _Avoid_: Schema (for a module's data), public types
 A Module whose build is static: compiled into the engine binary, disabled and re-enabled while running, new code only after a restart.
 
 **Hot Module**:
-A Module whose build is native or wasm: loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running.
+A Module whose build is native: a shared library loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running. There are no wasm Hot Modules; scripts are the flexible, cross-platform extension.
 _Avoid_: DLL plugin, mod
 
 **Host API**:
-The versioned, append-only function table (native) or import module (wasm) through which a Hot Module, a script host or C reaches the Core.
+The versioned, append-only function table through which a Hot Module, a script host or C reaches the Core.
 _Avoid_: Engine API (for the host table)
 
 **API Table**:
