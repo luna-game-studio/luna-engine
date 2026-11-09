@@ -19,7 +19,7 @@ use luna_text::{
     BreakFlags, ColumnMetrics, GlyphFlags, LineMetrics, MultilineEdit, ShapedText, Wrap,
 };
 
-use super::{AreaState, UiTextArea, UiTextAreas, WRAP_NONE, edit_caused, with_area};
+use super::{AreaState, UiTextArea, WRAP_NONE, edit_caused, with_area};
 use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_POINTER};
 use crate::style::{DATA_CONSTANT, DATA_STYLEBOX, StyleBox, value};
 use crate::text::UiLabel;

@@ -57,7 +57,7 @@ fn services(world: &World) -> Option<Services> {
 }
 
 fn edit_node<R>(world: &World, e: Entity, f: impl FnOnce(&mut Node) -> R) -> Option<R> {
-    let docs = super::rich_text::RICH_DOCS.get(world)?;
+    let docs = crate::widgets::rich_text::RICH_DOCS.get(world)?;
     let mut nodes = docs.nodes.lock().unwrap();
     nodes.get_mut(&e).map(f)
 }

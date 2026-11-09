@@ -138,7 +138,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     }
     let (Some(t), Some(docs)) = (
         crate::text::TEXT.read(world),
-        super::rich_text::RICH_DOCS.get(world),
+        crate::widgets::rich_text::RICH_DOCS.get(world),
     ) else {
         return behind.to_bytes();
     };
@@ -175,7 +175,7 @@ pub(crate) fn text_draws(
     e: Entity,
     _size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let docs = super::rich_text::RICH_DOCS.get(world)?;
+    let docs = crate::widgets::rich_text::RICH_DOCS.get(world)?;
     let mut nodes = docs.nodes.lock().unwrap();
     let p = nodes.get_mut(&e)?.painted.as_mut()?;
     Some((p.style.clone(), std::mem::take(&mut p.glyphs)))
@@ -183,7 +183,7 @@ pub(crate) fn text_draws(
 
 /// In front of node `e`'s text: underlines, hint dashes, strikethroughs and `[fgcolor]` boxes.
 pub(crate) fn front(world: &World, e: Entity) -> Vec<u8> {
-    let Some(docs) = super::rich_text::RICH_DOCS
+    let Some(docs) = crate::widgets::rich_text::RICH_DOCS
         .get(world)
         .filter(|_| draws(world, e))
     else {

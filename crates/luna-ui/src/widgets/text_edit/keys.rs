@@ -12,7 +12,7 @@ use luna_platform_module::{
 };
 use luna_text::{MultilineEdit, SelectionMode};
 
-use super::{UiTextArea, UiTextAreas, edit_caused, mouse, now, view, with_area};
+use super::{UiTextArea, edit_caused, mouse, now, view, with_area};
 use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_KEY, CAUSE_TEXT, emit, event};
 use crate::widgets::line_edit::{KEYBOARD_TYPE_MULTILINE, UiTextEdit};
 use crate::*;
