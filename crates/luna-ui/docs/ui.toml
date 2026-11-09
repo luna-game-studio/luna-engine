@@ -1403,6 +1403,8 @@ params = [
   { name = "index", type = "i32" },
 ]
 returns = "luna-ui::MenuDone"
+
+[[entry]]
 id = "luna-ui::UiScroll"
 kind = "component"
 summary = "A scroll container: when its bars show, wheel, finger and focus behaviour, hints, and the scroll offset and finger state luna.ui writes."
