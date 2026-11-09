@@ -6,7 +6,9 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_platform::{InputEvent, Modifiers, MouseButton};
-use luna_renderer::{Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData};
+use luna_renderer::{
+    Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, unpack_color,
+};
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::range::UiRange;
 use luna_ui::*;
@@ -638,6 +640,35 @@ fn a_long_list_shows_its_bar_scrolls_by_the_wheel_and_follows_the_keyboard() {
     );
 }
 
+#[test]
+fn each_item_knows_whether_it_is_hovered_current_focused_or_below_a_guide() {
+    let mut ui = UiTestApp::new();
+    let (l, items) = filled(&mut ui, [100.0, 200.0], &["a", "b", "c"]);
+    let look = |ui: &UiTestApp| -> Vec<u8> {
+        items
+            .iter()
+            .map(|&i| ui.get::<UiListItem>(i).look)
+            .collect()
+    };
+    // Guide lines run between rows in left icon mode.
+    assert_eq!(look(&ui), vec![0, LOOK_GUIDE, LOOK_GUIDE]);
+    ui.mouse_motion(at(&ui, items[0]));
+    assert_eq!(look(&ui)[0], LOOK_HOVERED);
+    ui.pointer_left();
+    assert_eq!(look(&ui)[0], 0);
+
+    let s = ui.get_mut::<UiItemList>(l);
+    s.select_mode = LIST_SELECT_MULTI;
+    s.icon_mode = ICON_MODE_TOP;
+    grab_focus(ui.world(), l).unwrap();
+    ui.step();
+    ui.key("ArrowDown", true);
+    assert_eq!(
+        look(&ui),
+        vec![LOOK_CURSOR | LOOK_FOCUS, LOOK_FOCUS, LOOK_FOCUS]
+    );
+}
+
 /// The renderer on the null backend and the UI module, 200² logical pixels.
 fn drawing_app() -> App {
     let mut app = App::new();
@@ -712,4 +743,38 @@ fn the_api_table_selects_and_deselects() {
     assert!(selected_items(w, l).is_empty());
     let missing = item_list_api::select(&api, &mut *w, &sel(l, 1));
     assert_eq!(missing.err(), Some(NOT_FOUND));
+}
+
+/// The colours of the drawn glyphs, rounded to hundredths, runs of one colour once.
+fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
+    let root = screen_root(&mut app.world).unwrap();
+    let ui = UiDrawData::read(&app.world, root);
+    let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
+    let glyphs = prims.filter(|p| p.kind_flags & 0xff == PrimKind::GlyphGray as u32);
+    let mut out: Vec<[f32; 4]> = glyphs
+        .map(|p| unpack_color(p.c0).map(|c| (c * 100.0).round() / 100.0))
+        .collect();
+    out.dedup();
+    out
+}
+
+#[test]
+fn item_text_takes_the_lists_colour_for_its_state() {
+    let mut app = drawing_app();
+    let root = screen_root(&mut app.world).unwrap();
+    let w = &mut app.world;
+    let l = spawn(w, "item_list", Some(root)).unwrap();
+    set_size(w, l, [100.0, 100.0], false).unwrap();
+    let a = spawn(w, "list_item", Some(l)).unwrap();
+    text::set_text(w, a, "a");
+    app.update();
+    assert_eq!(glyph_colors(&mut app), vec![[0.65, 0.65, 0.65, 1.0]]);
+    select_item(&mut app.world, l, a, true).unwrap();
+    app.update();
+    assert_eq!(glyph_colors(&mut app), vec![[1.0, 1.0, 1.0, 1.0]]);
+    let it = app.world.get_mut::<UiListItem>(a).unwrap();
+    it.custom_fg = [1.0, 0.0, 0.0, 1.0];
+    it.disabled = true;
+    app.update();
+    assert_eq!(glyph_colors(&mut app), vec![[1.0, 0.0, 0.0, 0.5]]);
 }

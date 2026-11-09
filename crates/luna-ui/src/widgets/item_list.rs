@@ -1676,6 +1676,7 @@ fn shift_range(world: &mut World, e: Entity, items: &[Entity], from: i64, to: i6
         }
     };
     s.current = Some(items[to as usize]);
+    s.ensure_visible = true;
     put(world, e, s);
     let (lo, hi) = (anchor.min(to), anchor.max(to));
     for (i, &it) in items.iter().enumerate() {
