@@ -936,7 +936,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
             yofs += spacing;
         }
     }
-    let Some(q) = popup(world, te) else {
+    let Some(q) = popup(world, te).filter(|_| caret_visible(world, te)) else {
         return out.to_bytes();
     };
     let Some((options, selected, looks, hovered, pressed)) = read(world, te, |a| {
@@ -1062,7 +1062,7 @@ pub(crate) fn text_draws(
             yofs += spacing;
         }
     }
-    if let Some(q) = popup(world, te) {
+    if let Some(q) = popup(world, te).filter(|_| caret_visible(world, te)) {
         let (options, looks) = read(world, te, |a| {
             (a.completion.options.clone(), a.looks.clone())
         })?;
