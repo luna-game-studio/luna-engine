@@ -84,21 +84,20 @@ fn integrate(w: &mut World, q: &mut QueryState) {
     });
 }
 
+/// The Rust body of a system.
+type Run = fn(&mut World, &mut QueryState);
+
 /// A static module that registers components and channels from their descriptors and systems
 /// declared as a script declares them, each running its function: the Rust side of a
 /// comparison.
 struct Rust {
     components: Vec<String>,
     channels: Vec<String>,
-    systems: Vec<(serde_json::Value, fn(&mut World, &mut QueryState))>,
+    systems: Vec<(serde_json::Value, Run)>,
 }
 
 impl Rust {
-    fn new(
-        components: &[&str],
-        system: serde_json::Value,
-        run: fn(&mut World, &mut QueryState),
-    ) -> Self {
+    fn new(components: &[&str], system: serde_json::Value, run: Run) -> Self {
         Rust {
             components: components.iter().map(|c| c.to_string()).collect(),
             channels: Vec::new(),
