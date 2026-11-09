@@ -246,6 +246,26 @@ pub(crate) fn open_menu(world: &mut World, t: Entity, e: Entity, col: usize) {
     let _ = menu::open_menu(world, m, Some(r[2]));
 }
 
+/// Godot's `custom_popup_edited` for custom cell `col` of item `e`: the tree reports the cell
+/// (`i0` its column, `i1` 1 when the press was on its arrow) and its rect in the screen's units
+/// (`f0`..`f3`, Godot's `get_custom_popup_rect`), where the game shows its own popup.
+pub(crate) fn custom_popup(
+    world: &mut World,
+    t: Entity,
+    e: Entity,
+    col: usize,
+    arrow: bool,
+    cause: u32,
+) {
+    let r = super::tree_view::cell_editor_rect(world, t, e, col, true).unwrap_or([0.0; 4]);
+    let r = to_screen(world, t, r);
+    let mut ev = events::event(world, "custom_popup_edited", cause, t);
+    ev.item = Some(e);
+    ev.i = [col as i64, arrow as i64];
+    ev.f = r.map(f64::from);
+    events::emit(world, ev, &[]);
+}
+
 /// Hides tree `t`'s shown editor at once (Godot hides it on a selection change, a scroll and
 /// when the tree hides); it commits only when it was already closing other than by a cancel.
 pub(crate) fn hide(world: &mut World, t: Entity) {
@@ -312,6 +332,37 @@ fn commit(world: &mut World, w: Entity, cause: u32) {
         [col as i64, 0],
         [0.0; 2],
     );
+}
+
+/// A key record for focus owner `owner`: in a shown multi-line editor `ui_text_newline_blank`
+/// is used up and `ui_text_newline` commits (Godot's `_text_editor_gui_input`).
+/// `matches(name)` tells whether the record is that action. Returns whether it took the record.
+pub(crate) fn key(
+    world: &mut World,
+    owner: Entity,
+    r: &luna_platform_module::InputEvent,
+    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+) -> bool {
+    if r.kind != luna_platform_module::INPUT_KEY
+        || r.flags & luna_platform_module::INPUT_PRESSED == 0
+    {
+        return false;
+    }
+    let w = tree::parent(world, owner).and_then(|v| tree::parent(world, v));
+    let Some(w) = w.filter(|&w| editor(world, w).text == Some(owner)) else {
+        return false;
+    };
+    if !is_shown(world, w) || editor(world, w).committed {
+        return false;
+    }
+    if matches(world, "ui_text_newline_blank") {
+        return true;
+    }
+    if matches(world, "ui_text_newline") {
+        commit(world, w, events::CAUSE_KEY);
+        return true;
+    }
+    false
 }
 
 /// The events cursor of tree editors.

@@ -4,7 +4,7 @@
 //! sections, the drop indicator, unfolding while a drag rests and scrolling at the edges.
 
 use luna_ecs::Entity;
-use luna_platform::{InputEvent, MouseButton};
+use luna_platform::MouseButton;
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::range::UiRange;
 use luna_ui::*;
@@ -135,4 +135,286 @@ fn escape_cancels_an_edit_and_a_click_elsewhere_commits_it() {
     let kinds: Vec<String> = sent(&mut ui).into_iter().map(|e| e.0).collect();
     assert!(kinds.contains(&"item_edited".to_string()), "{kinds:?}");
     assert_eq!(tree_cursor(ui.world(), t), Some((a, 0)));
+}
+
+#[test]
+fn a_click_on_an_editable_string_cell_opens_its_editor_on_release() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = add(&mut ui, t, None, "root");
+    let a = add(&mut ui, t, None, "a");
+    editable(&mut ui, a, 0, CELL_MODE_STRING);
+    set_item_text(ui.world(), a, 0, "a").unwrap();
+    ui.step();
+    let p = center(tree_item_rect(ui.world(), a, 0, -1).unwrap());
+    ui.mouse_button(p, MouseButton::Left, true);
+    assert!(
+        tree_editor(ui.world(), t).is_none(),
+        "the press only selects"
+    );
+    ui.mouse_button(p, MouseButton::Left, false);
+    let w = tree_editor(ui.world(), t).expect("the release opens the editor");
+    assert!(shown(&mut ui, w));
+    assert_eq!(ui.get::<UiTreeEditor>(w).item, Some(a));
+    // A cell that does not edit opens nothing.
+    ui.key("Escape", true);
+    ui.step();
+    let p = center(tree_item_rect(ui.world(), root, 0, -1).unwrap());
+    ui.click(p);
+    ui.step();
+    assert!(!shown(&mut ui, w));
+}
+
+/// A numeric range cell in `t`'s first row: 0 to 10 by 0.5 at 2.
+fn range_cell(ui: &mut UiTestApp, t: Entity) -> Entity {
+    let root = add(ui, t, None, "");
+    editable(ui, root, 0, CELL_MODE_RANGE);
+    let c = item_cell(ui.world(), root, 0).unwrap();
+    let c = UiTreeCell {
+        min: 0.0,
+        max: 10.0,
+        step: 0.5,
+        value: 2.0,
+        ..c
+    };
+    set_item_cell(ui.world(), root, 0, c).unwrap();
+    ui.step();
+    root
+}
+
+fn value(ui: &mut UiTestApp, e: Entity) -> f64 {
+    item_cell(ui.world(), e, 0).unwrap().value
+}
+
+#[test]
+fn a_numeric_range_cell_edits_in_a_line_over_a_slider() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = range_cell(&mut ui, t);
+    ui.events();
+    let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    ui.click([r[0] + 40.0, r[1] + r[3] / 2.0]);
+    let w = tree_editor(ui.world(), t).expect("the text part opens the editor");
+    let ed = ui.get::<UiTreeEditor>(w);
+    let (line, slider) = (ed.line.unwrap(), ed.slider.unwrap());
+    assert_eq!(text::text(ui.world(), line), "2.0");
+    assert!(ui.get::<UiCanvas>(slider).visible);
+    let s = ui.get::<UiRange>(slider);
+    assert_eq!((s.min, s.max, s.step, s.value), (0.0, 10.0, 0.5, 2.0));
+    // The popup holds the slider below the line.
+    ui.step();
+    let win = ui.get::<UiWindow>(w);
+    assert!(win.size[1] >= r[3] + ui.get::<UiMeasure>(slider).min[1] - 1.0);
+    // Moving the slider writes the line.
+    widgets::range::set_value(ui.world(), slider, 7.5).unwrap();
+    ui.step();
+    assert_eq!(text::text(ui.world(), line), "7.5");
+    // The committed text is snapped to the step and clamped.
+    ui.events();
+    widgets::line_edit::select_all(ui.world(), line);
+    ui.text("3.3");
+    ui.key("Enter", true);
+    ui.step();
+    assert_eq!(value(&mut ui, root), 3.5);
+    assert_eq!(sent(&mut ui), vec![ev("item_edited", Some(root), 0, 0)]);
+    edit_selected(ui.world(), t).unwrap();
+    ui.step();
+    ui.text("99");
+    ui.key("Enter", true);
+    ui.step();
+    assert_eq!(value(&mut ui, root), 10.0);
+}
+
+#[test]
+fn the_spinner_of_a_numeric_range_steps_repeats_and_jumps_to_its_ends() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = range_cell(&mut ui, t);
+    ui.events();
+    let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    // The spinner is the last half row height of the cell: its upper half steps up.
+    let up = [r[0] + r[2] - 2.0, r[1] + 2.0];
+    let down = [r[0] + r[2] - 2.0, r[1] + r[3] - 2.0];
+    ui.mouse_button(up, MouseButton::Left, true);
+    assert_eq!(value(&mut ui, root), 2.5);
+    let edits: Vec<Sent> = sent(&mut ui)
+        .into_iter()
+        .filter(|e| e.0 == "item_edited" || e.0 == "custom_item_clicked")
+        .collect();
+    assert_eq!(
+        edits,
+        vec![
+            ev("item_edited", Some(root), 0, 0),
+            ev("custom_item_clicked", Some(root), 0, 1)
+        ]
+    );
+    // Held, it repeats after 0.6 s, then every 0.05 s.
+    ui.advance(0.5);
+    assert_eq!(value(&mut ui, root), 2.5);
+    ui.advance(0.15);
+    assert_eq!(value(&mut ui, root), 3.0);
+    ui.advance(0.05);
+    assert_eq!(value(&mut ui, root), 3.5);
+    ui.mouse_button(up, MouseButton::Left, false);
+    ui.advance(0.2);
+    assert_eq!(value(&mut ui, root), 3.5);
+    assert!(
+        tree_editor(ui.world(), t).is_none(),
+        "the spinner opens no editor"
+    );
+    ui.advance(1.0);
+    ui.mouse_button(down, MouseButton::Left, true);
+    ui.mouse_button(down, MouseButton::Left, false);
+    assert_eq!(value(&mut ui, root), 3.0);
+    // The right button jumps to the ends.
+    ui.mouse_button(up, MouseButton::Right, true);
+    ui.mouse_button(up, MouseButton::Right, false);
+    assert_eq!(value(&mut ui, root), 10.0);
+    ui.mouse_button(down, MouseButton::Right, true);
+    ui.mouse_button(down, MouseButton::Right, false);
+    assert_eq!(value(&mut ui, root), 0.0);
+}
+
+#[test]
+fn dragging_a_numeric_range_cell_up_raises_its_value() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = range_cell(&mut ui, t);
+    let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    let p = [r[0] + 40.0, r[1] + r[3] / 2.0];
+    ui.mouse_button(p, MouseButton::Left, true);
+    ui.mouse_motion([p[0], p[1] - 3.0]);
+    assert_eq!(
+        value(&mut ui, root),
+        2.0,
+        "the first motion starts the drag"
+    );
+    ui.mouse_motion([p[0], p[1] - 13.0]);
+    // 10 units up: step · 10^1.8 · 0.1, then the cell's step.
+    let moved = 0.5 * 10f64.powf(1.8) * 0.1;
+    let want = ((2.0 + moved) / 0.5).round() * 0.5;
+    assert_eq!(value(&mut ui, root), want);
+    ui.mouse_button([p[0], p[1] - 13.0], MouseButton::Left, false);
+    assert!(
+        tree_editor(ui.world(), t).is_none(),
+        "a drag opens no editor"
+    );
+}
+
+#[test]
+fn an_option_range_cell_picks_its_value_from_a_menu_below_it() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = add(&mut ui, t, None, "");
+    editable(&mut ui, root, 0, CELL_MODE_RANGE);
+    set_item_text(ui.world(), root, 0, "Low,Mid:5,High").unwrap();
+    ui.step();
+    ui.events();
+    let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    ui.mouse_button(center(r), MouseButton::Left, true);
+    let m = tree_option_menu(ui.world(), t).expect("the press opens the menu");
+    assert!(shown(&mut ui, m));
+    let items = widgets::menu::menu_items(ui.world(), m);
+    let labels: Vec<String> = items.iter().map(|&i| text::text(ui.world(), i)).collect();
+    assert_eq!(labels, ["Low", "Mid", "High"]);
+    let ids: Vec<i64> = items
+        .iter()
+        .map(|&i| ui.get::<widgets::menu::UiMenuItem>(i).id)
+        .collect();
+    assert_eq!(ids, [0, 5, 2]);
+    ui.step();
+    let win = ui.get::<UiWindow>(m);
+    assert_eq!(win.position, [r[0] + 16.0, r[1] + r[3]]);
+    widgets::menu::activate_item(ui.world(), m, 1, events::CAUSE_API).unwrap();
+    ui.step();
+    assert_eq!(value(&mut ui, root), 5.0);
+    assert!(sent(&mut ui).contains(&ev("item_edited", Some(root), 0, 0)));
+}
+
+#[test]
+fn a_custom_cell_reports_its_popup_and_the_edit() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = add(&mut ui, t, None, "pick");
+    editable(&mut ui, root, 0, CELL_MODE_CUSTOM);
+    set_item_text(ui.world(), root, 0, "pick").unwrap();
+    ui.step();
+    ui.events();
+    let r = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    ui.click([r[0] + 40.0, r[1] + r[3] / 2.0]);
+    let got: Vec<(String, Option<Entity>, i64, i64, [f64; 4])> = ui
+        .events()
+        .into_iter()
+        .map(|(e, _)| (ui.kind_name(e.kind), e.item, e.i[0], e.i[1], e.f))
+        .filter(|e| {
+            ["custom_popup_edited", "item_edited", "custom_item_clicked"].contains(&e.0.as_str())
+        })
+        .collect();
+    let kinds: Vec<&str> = got.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["custom_popup_edited", "item_edited", "custom_item_clicked"]
+    );
+    // The popup event names the cell and its rect in the screen's units.
+    let p = &got[0];
+    assert_eq!((p.1, p.2, p.3), (Some(root), 0, 0));
+    assert_eq!(p.4[0] as f32, r[0] + 16.0);
+    assert_eq!(p.4[3] as f32, r[3]);
+    // As a button, only its arrow pops up, and the rest only edits.
+    let mut c = item_cell(ui.world(), root, 0).unwrap();
+    c.custom_button = true;
+    set_item_cell(ui.world(), root, 0, c).unwrap();
+    ui.step();
+    ui.advance(1.0);
+    ui.events();
+    ui.click([r[0] + 40.0, r[1] + r[3] / 2.0]);
+    let kinds: Vec<String> = sent(&mut ui).into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["item_edited", "custom_item_clicked"]);
+    ui.advance(1.0);
+    ui.click([r[0] + r[2] - 2.0, r[1] + r[3] / 2.0]);
+    let kinds: Vec<String> = sent(&mut ui).into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["custom_popup_edited"]);
+    // `edit_selected` reports the popup without an arrow, then the edit.
+    ui.events();
+    assert!(edit_selected(ui.world(), t).unwrap());
+    let kinds: Vec<(String, i64)> = sent(&mut ui).into_iter().map(|e| (e.0, e.3)).collect();
+    assert_eq!(
+        kinds,
+        [("custom_popup_edited".into(), 0), ("item_edited".into(), 0)]
+    );
+}
+
+#[test]
+fn a_multi_line_cell_edits_in_a_text_edit_and_enter_commits() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 300.0]);
+    let root = add(&mut ui, t, None, "");
+    editable(&mut ui, root, 0, CELL_MODE_STRING);
+    set_item_text(ui.world(), root, 0, "one").unwrap();
+    let mut c = item_cell(ui.world(), root, 0).unwrap();
+    c.edit_multiline = true;
+    set_item_cell(ui.world(), root, 0, c).unwrap();
+    select_cell(ui.world(), root, 0).unwrap();
+    ui.step();
+    edit_selected(ui.world(), t).unwrap();
+    ui.step();
+    let w = tree_editor(ui.world(), t).unwrap();
+    let ed = ui.get::<UiTreeEditor>(w);
+    let area = ed.text.unwrap();
+    assert!(ui.get::<UiCanvas>(area).visible);
+    assert!(!ui.get::<UiCanvas>(ed.line.unwrap()).visible);
+    assert_eq!(text::text(ui.world(), area), "one");
+    let cell = tree_item_rect(ui.world(), root, 0, -1).unwrap();
+    let win = ui.get::<UiWindow>(w);
+    assert_eq!(win.position, [cell[0] + 16.0, cell[1]]);
+    text::set_text(ui.world(), area, "one\ntwo");
+    ui.events();
+    // Ctrl+Enter is swallowed; Enter commits.
+    ui.key("Ctrl+Enter", true);
+    assert!(shown(&mut ui, w));
+    ui.key("Enter", true);
+    ui.step();
+    assert!(!shown(&mut ui, w));
+    assert_eq!(item_text(ui.world(), root, 0).unwrap(), "one\ntwo");
+    assert_eq!(sent(&mut ui), vec![ev("item_edited", Some(root), 0, 0)]);
 }

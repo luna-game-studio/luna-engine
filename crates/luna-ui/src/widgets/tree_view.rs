@@ -39,6 +39,9 @@ const DOUBLE_CLICK_TIME: f64 = 0.4;
 const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
 /// Rows a page key moves.
 const PAGE_ROWS: usize = 10;
+/// Seconds a numeric range's spinner is held before it repeats, and between repeats.
+const RANGE_REPEAT_DELAY: f64 = 0.6;
+const RANGE_REPEAT: f64 = 0.05;
 
 // ---- theme metrics ----
 
@@ -1334,6 +1337,12 @@ pub(crate) fn sync(world: &mut World) {
                 },
             );
         }
+        let focus_seen = world
+            .get::<UiState>(t)
+            .is_some_and(|st| st.flags & STATE_FOCUSED != 0);
+        let s = state(world, t);
+        put(world, t, UiTreeState { focus_seen, ..s });
+        repeat_spinner(world, t);
         refresh(world, t, false);
     }
 }
@@ -1354,7 +1363,8 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
 // ---- hit testing ----
 
 /// Godot's `_find_column_and_button_at_pos`: the column at content-space `x` in row `r`
-/// indented by `x_ofs`, and the button under it (-1 none).
+/// indented by `x_ofs`, the button under it (-1 none), and off a button `x` in the column's
+/// content and the content's width left of its buttons.
 fn column_and_button(
     model: &Model,
     view: &View,
@@ -1362,7 +1372,7 @@ fn column_and_button(
     r: &Row,
     x_ofs: f32,
     x_limit: f32,
-) -> (i32, i32) {
+) -> (i32, i32, f32, f32) {
     let m = &model.m;
     let n = model.cols.len();
     let (mut x, mut col, mut col_width, mut limit) = (x, -1i32, 0.0f32, x_limit);
@@ -1388,7 +1398,7 @@ fn column_and_button(
         limit -= col_width;
     }
     if col < 0 {
-        return (-1, -1);
+        return (-1, -1, x, col_width);
     }
     let c = col as usize;
     if c == 0 {
@@ -1413,11 +1423,11 @@ fn column_and_button(
     for j in (0..sizes.len()).rev() {
         let w = button_w(m, sizes[j]);
         if x >= col_width - w - half - 1.0 {
-            return (col, j as i32);
+            return (col, j as i32, x, col_width);
         }
         col_width -= w + m.button_margin;
     }
-    (col, -1)
+    (col, -1, x, col_width)
 }
 
 /// The content-space point under tree-space `p` (mirrored under RTL, less the panel offset
@@ -1482,7 +1492,7 @@ fn button_at(model: &Model, view: &View, p: [f32; 2]) -> Option<(Entity, i32, i3
     if r.buttons[col as usize].is_empty() {
         return Some((r.item, col, -1));
     }
-    let (_, b) = column_and_button(model, view, pos[0], r, 0.0, x_limit);
+    let (_, b, _, _) = column_and_button(model, view, pos[0], r, 0.0, x_limit);
     Some((r.item, col, b))
 }
 
@@ -1660,6 +1670,7 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     match r.kind {
         INPUT_POINTER_MOVED => {
             hover(world, e, &model, &view, p);
+            range_drag(world, e, p, cause);
             false
         }
         INPUT_MOUSE_BUTTON => {
@@ -1861,7 +1872,7 @@ fn row_press(
         return (false, false);
     }
     let x_limit = view.content[2] + view.offset[0];
-    let (col, b) = column_and_button(model, view, pp[0], r, r.x, x_limit);
+    let (col, b, cx, col_width) = column_and_button(model, view, pp[0], r, r.x, x_limit);
     if col < 0 {
         return (false, false);
     }
@@ -1892,6 +1903,7 @@ fn row_press(
         return (false, false);
     }
     let already = cell.selected;
+    let already_cursor = tree_cursor(world, t) == Some((r.item, col));
     if button == 1 || button == 2 && cfg.allow_rmb_select {
         if double
             && (!cell.editable || cell.mode == CELL_MODE_CUSTOM || cell.mode == CELL_MODE_ICON)
@@ -1950,17 +1962,19 @@ fn row_press(
     if !cell.editable {
         return (false, false);
     }
-    if cell.mode == CELL_MODE_CHECK {
-        let _ = set_item_checked(world, r.item, col, !cell.checked);
-        emit(
-            world,
-            t,
-            "item_edited",
-            cause,
-            Some(r.item),
-            [col as i64, 0],
-            [0.0; 2],
-        );
+    // Godot's editing by mode: what the press edits now, and whether its release opens the
+    // editor.
+    let selected = item_cell(world, r.item, col).map_or(cell.selected, |c| c.selected);
+    let mut bring = if cfg.allow_reselect {
+        selected && already
+    } else {
+        selected
+    };
+    let multi = cfg.select_mode == TREE_SELECT_MULTI;
+    let focusing = !state(world, t).focus_seen;
+    let edited = |world: &mut World| {
+        let i = [col as i64, 0];
+        emit(world, t, "item_edited", cause, Some(r.item), i, [0.0; 2]);
         let i = [col as i64, button];
         emit(
             world,
@@ -1971,9 +1985,198 @@ fn row_press(
             i,
             [0.0; 2],
         );
-        return (true, false);
+    };
+    match cell.mode {
+        CELL_MODE_STRING => bring &= !(multi && (focusing || !already_cursor)),
+        CELL_MODE_CHECK => {
+            let _ = set_item_checked(world, r.item, col, !cell.checked);
+            edited(world);
+            return (true, false);
+        }
+        CELL_MODE_RANGE if !r.texts[c].is_empty() => {
+            super::tree_edit::open_menu(world, t, r.item, c);
+            return (true, false);
+        }
+        CELL_MODE_RANGE => {
+            if cx >= col_width - r.h / 2.0 {
+                let up = pp[1] - r.y < r.h / 2.0;
+                let value = match button {
+                    1 => {
+                        let s = state(world, t);
+                        if s.range_item.is_some() && s.range_up != up {
+                            return (true, false);
+                        }
+                        put(
+                            world,
+                            t,
+                            UiTreeState {
+                                range_item: Some(r.item),
+                                range_column: col,
+                                range_up: up,
+                                range_time: now(world) + RANGE_REPEAT_DELAY,
+                                ..s
+                            },
+                        );
+                        cell.value + if up { cell.step } else { -cell.step }
+                    }
+                    _ if up => cell.max,
+                    _ => cell.min,
+                };
+                let _ = set_item_range(world, r.item, col, value);
+                edited(world);
+                return (true, false);
+            }
+            bring &= !(multi && focusing);
+        }
+        CELL_MODE_ICON => bring = false,
+        _ => {
+            let arrow_w = icon_size(world, t, "select_arrow")[0];
+            let on_arrow = cx > col_width - arrow_w;
+            if on_arrow || !cell.custom_button {
+                let arrow = cx >= col_width - r.h / 2.0;
+                super::tree_edit::custom_popup(world, t, r.item, c, arrow, cause);
+            }
+            if !cell.custom_button || !on_arrow {
+                edited(world);
+            }
+            return (true, false);
+        }
     }
-    (false, false)
+    if !bring || button != 1 {
+        return (false, false);
+    }
+    let s = state(world, t);
+    put(
+        world,
+        t,
+        UiTreeState {
+            edit_press: true,
+            edit_item: Some(r.item),
+            edit_column: col,
+            edit_at: p,
+            ..s
+        },
+    );
+    (true, false)
+}
+
+/// Steps a held spinner of a numeric range cell again once its repeat time came (Godot's
+/// range click timer: first after 0.6 s, then every 0.05 s).
+fn repeat_spinner(world: &mut World, t: Entity) {
+    let s = state(world, t);
+    let Some(e) = s.range_item.filter(|_| now(world) >= s.range_time) else {
+        return;
+    };
+    put(
+        world,
+        t,
+        UiTreeState {
+            range_time: s.range_time + RANGE_REPEAT,
+            ..s
+        },
+    );
+    let Ok(cell) = item_cell(world, e, s.range_column) else {
+        return;
+    };
+    let step = if s.range_up { cell.step } else { -cell.step };
+    let _ = set_item_range(world, e, s.range_column, cell.value + step);
+    let i = [s.range_column as i64, 0];
+    emit(
+        world,
+        t,
+        "item_edited",
+        events::CAUSE_POINTER,
+        Some(e),
+        i,
+        [0.0; 2],
+    );
+    let i = [s.range_column as i64, 1];
+    emit(
+        world,
+        t,
+        "custom_item_clicked",
+        events::CAUSE_POINTER,
+        Some(e),
+        i,
+        [0.0; 2],
+    );
+}
+
+/// Pointer motion at tree-space `p` while a press on a numeric range cell waits for its
+/// release: past 2 units it drags the value, `step · |dy|^1.8 · 0.1` per motion (up raises).
+fn range_drag(world: &mut World, t: Entity, p: [f32; 2], cause: u32) {
+    let s = state(world, t);
+    let Some(e) = s.edit_item.filter(|_| s.edit_press) else {
+        return;
+    };
+    let Ok(cell) = item_cell(world, e, s.edit_column) else {
+        return;
+    };
+    if cell.mode != CELL_MODE_RANGE {
+        return;
+    }
+    let mut n = s;
+    if !s.range_drag {
+        if (p[0] - s.edit_at[0]).hypot(p[1] - s.edit_at[1]) <= 2.0 {
+            return;
+        }
+        n.range_drag = true;
+        n.range_value = cell.value;
+    } else {
+        let dy = -(p[1] - s.edit_at[1]) as f64;
+        let diff = dy.abs().powf(1.8) * dy.signum() * 0.1;
+        n.range_value = (n.range_value + cell.step * diff).clamp(cell.min, cell.max);
+        let _ = set_item_range(world, e, s.edit_column, n.range_value);
+        let i = [s.edit_column as i64, 0];
+        emit(world, t, "item_edited", cause, Some(e), i, [0.0; 2]);
+    }
+    n.edit_at = p;
+    put(world, t, n);
+}
+
+/// A left release ends a press waiting to edit: a range drag ends, else the editor opens when
+/// the release is on the cursor cell past its icon (Godot's `pressing_for_editor`); a release
+/// on the icon, or on a cell that does not edit, reports `item_icon_double_clicked`.
+fn release_editing(world: &mut World, t: Entity, view: &View, p: [f32; 2], cause: u32) {
+    let s = state(world, t);
+    put(
+        world,
+        t,
+        UiTreeState {
+            range_item: None,
+            edit_press: false,
+            range_drag: false,
+            ..s
+        },
+    );
+    if !s.edit_press || s.range_drag {
+        return;
+    }
+    let Some((e, col)) = tree_cursor(world, t) else {
+        return;
+    };
+    let c = col.max(0) as usize;
+    let mut on_cell = false;
+    if let Some(mut rect) = cell_editor_rect(world, t, e, c, true) {
+        let cell = item_cell(world, e, col).unwrap_or_default();
+        let icon_w = if has_icon(world, &cell) {
+            Metrics::of(world, t).cell_icon(world, &cell)[0]
+        } else {
+            0.0
+        };
+        let mut x = p[0];
+        if view.rtl {
+            rect[0] = view.size[0] - rect[0] - rect[2];
+            x = view.size[0] - (x + icon_w);
+        } else {
+            x -= icon_w;
+        }
+        on_cell =
+            x >= rect[0] && x < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3];
+    }
+    if !on_cell || !edit(world, t, cause).unwrap_or(false) {
+        cursor_event(world, t, "item_icon_double_clicked", cause);
+    }
 }
 
 /// A left or right release at tree-space `p`: a title click, the deferred single selection, a
@@ -2014,6 +2217,10 @@ fn release(
         put(world, t, s);
         let col = s.deferred_column.max(0) as usize;
         select_alone(world, t, &model.cfg, d, col, cause);
+        s = state(world, t);
+    }
+    if button == 1 {
+        release_editing(world, t, view, p, cause);
         s = state(world, t);
     }
     if let Some(item) = s.pressed_item {

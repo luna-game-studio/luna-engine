@@ -104,12 +104,27 @@ component! {
     /// pressed cell button or title, the last left press (`clicked` at `click_at`,
     /// `click_time`), when the type-ahead text was last typed (`search_time`), and a pending
     /// scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with
-    /// `scroll_center`), and its inline `editor` and `option_menu` windows once made. Columns
-    /// and buttons are -1 for none.
+    /// `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on
+    /// an editable cell waiting for its release to edit it (`edit_press` on `edit_item`,
+    /// `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from
+    /// `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next
+    /// step at `range_time`), and whether the tree had the focus before this frame's input
+    /// (`focus_seen`). Columns and buttons are -1 for none.
     pub struct UiTreeState {
         pub cursor: Option<Entity>,
         pub editor: Option<Entity>,
         pub option_menu: Option<Entity>,
+        pub edit_item: Option<Entity>,
+        pub range_item: Option<Entity>,
+        pub range_value: f64,
+        pub range_time: f64,
+        pub edit_at: [f32; 2],
+        pub edit_column: i32,
+        pub range_column: i32,
+        pub edit_press: bool,
+        pub range_drag: bool,
+        pub range_up: bool,
+        pub focus_seen: bool,
         pub hovered: Option<Entity>,
         pub shift_anchor: Option<Entity>,
         pub deferred: Option<Entity>,
@@ -140,6 +155,17 @@ impl Default for UiTreeState {
             cursor: None,
             editor: None,
             option_menu: None,
+            edit_item: None,
+            range_item: None,
+            range_value: 0.0,
+            range_time: 0.0,
+            edit_at: [0.0; 2],
+            edit_column: -1,
+            range_column: -1,
+            edit_press: false,
+            range_drag: false,
+            range_up: false,
+            focus_seen: false,
             hovered: None,
             shift_anchor: None,
             deferred: None,
@@ -198,7 +224,8 @@ component! {
     /// (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of
     /// its text; a range cell's `value` within `min`, `max` by `step`; `checked` and
     /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable
-    /// string cell with `edit_multiline` edits in a text edit; `expand_right` spills it into
+    /// string cell with `edit_multiline` edits in a text edit; an editable custom cell with
+    /// `custom_button` draws as a button and pops up only from its arrow; `expand_right` spills it into
     /// the empty cells after it; `color` replaces the text colour with `custom_color`,
     /// `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`.
     pub struct UiTreeCell {
@@ -226,6 +253,7 @@ component! {
         pub custom_bg: bool,
         pub bg_outline: bool,
         pub edit_multiline: bool,
+        pub custom_button: bool,
     }
 }
 
@@ -256,6 +284,7 @@ impl Default for UiTreeCell {
             custom_bg: false,
             bg_outline: false,
             edit_multiline: false,
+            custom_button: false,
         }
     }
 }
@@ -709,6 +738,8 @@ pub(crate) fn forget(world: &mut World, t: Entity) {
     s.shift_anchor = mine(world, s.shift_anchor);
     s.deferred = mine(world, s.deferred);
     s.pressed_item = mine(world, s.pressed_item);
+    s.edit_item = mine(world, s.edit_item);
+    s.range_item = mine(world, s.range_item);
     s.scroll_to = mine(world, s.scroll_to);
     put(world, t, s);
 }
@@ -1963,6 +1994,18 @@ pub(crate) fn edit(world: &mut World, t: Entity, cause: u32) -> Result<bool, Str
             super::tree_edit::open_menu(world, t, e, c)
         }
         CELL_MODE_STRING | CELL_MODE_RANGE => super::tree_edit::open(world, t, e, c, &cell),
+        CELL_MODE_CUSTOM => {
+            super::tree_edit::custom_popup(world, t, e, c, false, cause);
+            emit(
+                world,
+                t,
+                "item_edited",
+                cause,
+                Some(e),
+                [col as i64, 0],
+                [0.0; 2],
+            );
+        }
         _ => return Ok(false),
     }
     Ok(true)
