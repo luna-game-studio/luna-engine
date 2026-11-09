@@ -16,7 +16,9 @@ pub struct Objects {
     pub(crate) joints: BTreeMap<Entity, joint::Joint>,
     pub(crate) joint_sync: joint::JointSync,
     pub(crate) characters: BTreeMap<Entity, character::CharacterObject>,
+    pub(crate) character_sync: character::CharacterSync,
     pub(crate) vehicles: BTreeMap<Entity, vehicle::VehicleObject>,
+    pub(crate) vehicle_sync: vehicle::VehicleSync,
     pub(crate) ragdolls: BTreeMap<Entity, ragdoll::RagdollObject>,
     pub(crate) soft_bodies: BTreeMap<Entity, soft::SoftObject>,
 }
@@ -68,18 +70,23 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
     physics.world.destroy_bodies(ids);
 }
 
-/// Drops vehicles whose entity is gone or whose constraint was removed with a body.
-pub(crate) fn prune(world: &mut World, physics: &mut Physics) {
-    vehicle::prune(world, physics);
+/// Detaches vehicles whose constraint was removed with a body.
+pub(crate) fn prune(_world: &mut World, physics: &mut Physics) {
+    vehicle::prune(physics);
 }
 
-/// Start of sync-in: removes objects of despawned entities and applies component inputs. Joints
-/// sync after the bodies ([`joint::sync_in`]).
+/// Start of sync-in: removes objects of despawned entities and applies component inputs. Joints,
+/// characters and vehicles sync after the bodies ([`sync_after_bodies`]).
 pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     ragdoll::sync_in(world, physics);
     soft::sync_in(world, physics);
-    character::sync_in(world, physics);
-    prune(world, physics);
+}
+
+/// After bodies were synced: joints, characters (`edited`: the shape entities whose blob changed,
+/// sorted) and vehicles.
+pub(crate) fn sync_after_bodies(world: &mut World, physics: &mut Physics, edited: &[Entity]) {
+    joint::sync_in(world, physics);
+    character::sync_in(world, physics, edited);
     vehicle::sync_in(world, physics);
 }
 

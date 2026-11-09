@@ -2,6 +2,7 @@
 
 use luna_app::App;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::character::{Character, CharacterInput, CharacterState};
 use luna_scene::Transform;
 use serde_json::{Value, json};
 
@@ -74,7 +75,6 @@ fn a_virtual_character_lands_walks_and_jumps() {
     let s = get(&mut app, c);
     assert_eq!(s["ground_state"], "in_air", "{s}");
     assert!(translation(&app, c)[1] > 1.2);
-    assert_eq!(s["input"]["jump"], 0.0, "the jump is used up");
     run(&mut app, 90);
     assert_eq!(get(&mut app, c)["ground_state"], "on_ground");
 }
@@ -181,4 +181,168 @@ fn bad_character_arguments_are_rejected() {
             .to_string();
         assert!(e.contains(what), "{e}");
     }
+}
+
+const CHARACTER: &str = "luna-physics-module::Character";
+const INPUT: &str = "luna-physics-module::CharacterInput";
+
+fn entity(bits: u64) -> luna_ecs::Entity {
+    luna_ecs::Entity::from_bits(bits).unwrap()
+}
+
+/// A capsule shape entity of half height 0.5 and radius 0.3.
+fn capsule(app: &mut App) -> u64 {
+    luna_physics_module::ShapeDesc::Capsule {
+        half_height: 0.5,
+        radius: 0.3,
+    }
+    .spawn(&mut app.world)
+    .unwrap()
+    .to_bits()
+}
+
+fn state(app: &App, c: u64) -> CharacterState {
+    *app.world.get::<CharacterState>(entity(c)).unwrap()
+}
+
+#[test]
+fn characters_spawned_through_ecs_spawn_land_and_walk() {
+    let mut app = app();
+    let shape = capsule(&mut app);
+    let mut spawned = Vec::new();
+    for (kind, x) in [(0, 0.0), (1, 4.0)] {
+        let c = invoke(
+            &mut app,
+            "ecs.spawn",
+            json!({"components": {
+                "luna-scene::Transform": {"translation": [x, 2.0, 0.0]},
+                CHARACTER: {"kind": kind, "shape": shape},
+            }}),
+        )["entity"]
+            .as_u64()
+            .unwrap();
+        spawned.push(c);
+    }
+    run(&mut app, 90);
+    for &c in &spawned {
+        let s = get(&mut app, c);
+        assert_eq!(s["ground_state"], "on_ground", "{s}");
+        let y = translation(&app, c)[1];
+        assert!((y - 0.8).abs() < 0.05, "stands at {y}");
+        assert_eq!(state(&app, c).status, CharacterState::LIVE);
+        invoke(
+            &mut app,
+            "ecs.set",
+            json!({"entity": c, "components": {INPUT: {"velocity": [0.0, 0.0, 2.0]}}}),
+        );
+    }
+    run(&mut app, 60);
+    for &c in &spawned {
+        let z = translation(&app, c)[2];
+        assert!(z > 1.5, "walked to {z}");
+    }
+}
+
+#[test]
+fn a_jump_is_used_once_per_input_write_and_the_input_is_left_alone() {
+    let mut app = app();
+    let c = character(&mut app, json!({"position": [0.0, 0.8, 0.0]}));
+    run(&mut app, 30);
+    invoke(
+        &mut app,
+        "physics.character.move",
+        json!({"entity": c, "jump": 5.0}),
+    );
+    let (mut highest, mut landings, mut was_in_air) = (0.0f32, 0, false);
+    for _ in 0..240 {
+        run(&mut app, 1);
+        highest = highest.max(translation(&app, c)[1]);
+        let in_air = state(&app, c).ground_state == 3;
+        landings += (was_in_air && !in_air) as u32;
+        was_in_air = in_air;
+    }
+    assert!(highest > 1.5, "jumped to {highest}");
+    assert_eq!(landings, 1, "one jump, then it stays on the ground");
+    let input = *app.world.get::<CharacterInput>(entity(c)).unwrap();
+    assert_eq!(input.jump, 5.0, "the module does not write inputs");
+}
+
+#[test]
+fn editing_the_character_component_remakes_it_and_removing_it_frees_the_inner_body() {
+    let mut app = app();
+    let c = character(&mut app, json!({"position": [0.0, 0.8, 0.0]}));
+    run(&mut app, 30);
+    let bodies = |app: &mut App| {
+        invoke(app, "physics.stats", json!({}))["bodies"]
+            .as_u64()
+            .unwrap()
+    };
+    let with_inner = bodies(&mut app);
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": c, "components": {CHARACTER: {"inner_body": false}}}),
+    );
+    run(&mut app, 1);
+    assert_eq!(bodies(&mut app), with_inner - 1, "no inner body now");
+    let hit = invoke(
+        &mut app,
+        "physics.raycast",
+        json!({"origin": [-5.0, 0.8, 0.0], "direction": [1.0, 0.0, 0.0]}),
+    );
+    assert_ne!(hit["entity"], c, "{hit}");
+    run(&mut app, 10);
+    assert_eq!(get(&mut app, c)["ground_state"], "on_ground");
+
+    app.world.remove::<Character>(entity(c));
+    run(&mut app, 1);
+    assert!(
+        app.invoke("physics.character.get", json!({"entity": c}))
+            .is_err()
+    );
+    assert!(app.world.contains(entity(c)), "the entity stays");
+}
+
+#[test]
+fn a_character_without_a_valid_shape_is_invalid_until_it_gets_one() {
+    let mut app = app();
+    let c = invoke(
+        &mut app,
+        "ecs.spawn",
+        json!({"components": {
+            "luna-scene::Transform": {"translation": [0.0, 2.0, 0.0]},
+            CHARACTER: {},
+        }}),
+    )["entity"]
+        .as_u64()
+        .unwrap();
+    run(&mut app, 1);
+    assert_eq!(state(&app, c).status, CharacterState::INVALID);
+    let shape = capsule(&mut app);
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": c, "components": {CHARACTER: {"shape": shape}}}),
+    );
+    run(&mut app, 60);
+    assert_eq!(state(&app, c).status, CharacterState::LIVE);
+    assert_eq!(get(&mut app, c)["ground_state"], "on_ground");
+}
+
+#[test]
+fn a_character_standing_still_is_not_written_again() {
+    let mut app = app();
+    let c = character(&mut app, json!({"position": [0.0, 0.8, 0.0]}));
+    run(&mut app, 60);
+    let transform = app.world.component_id::<Transform>().unwrap();
+    let state = app.world.component_id::<CharacterState>().unwrap();
+    let ticks = |app: &App| {
+        (
+            app.world.changed_tick(entity(c), transform),
+            app.world.changed_tick(entity(c), state),
+        )
+    };
+    let before = ticks(&app);
+    run(&mut app, 10);
+    assert_eq!(ticks(&app), before, "standing still writes nothing");
 }
