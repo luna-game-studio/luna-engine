@@ -178,7 +178,7 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                           blob's codec reads) or a binary scene as a byte array. Exactly one entity has \
                           no parent; its copy is attached under `parent` when given. When the root carries \
                           `luna-ecs::Prefab`, every loaded entity does, so queries skip them until \
-                          `scene.instantiate` copies them."
+                          `luna.scene.v1` `instantiate` copies them."
                 .into(),
             keywords: ["scene", "prefab", "level", "load", "spawn", "json"].map(String::from).to_vec(),
             input_schema: json!({
@@ -234,31 +234,6 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                 return Ok(json!(bytes));
             }
             scene::to_json(&bytes, &codecs(app, &registry)).map_err(CapError::Failed)
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            title: "Instantiate prefab".into(),
-            summary: "Copies a prefab's tree and returns the copy's root.".into(),
-            description: "Copies `prefab` and its descendants with their blobs; entity fields pointing \
-                          inside the tree point at the copies, the copies lose `luna-ecs::Prefab`, the \
-                          copy's root gets `luna-scene::PrefabInstance { prefab }` and is attached under \
-                          `parent` when given. NOT_FOUND for a missing entity."
-                .into(),
-            keywords: ["prefab", "instantiate", "spawn", "copy", "clone"].map(String::from).to_vec(),
-            input_schema: json!({
-                "type": "object",
-                "properties": { "prefab": entity_prop, "parent": entity_prop },
-                "required": ["prefab"],
-            }),
-            examples: vec![Example::new(json!({ "prefab": 4294967296u64 }), "copy entity 0's tree")],
-            ..CapabilityDesc::new("scene.instantiate", Effects::Mutating)
-        }
-        .replaced_by_eval("luna.api(scene).instantiate({ prefab })"),
-        |app, args| {
-            let parent = entity(&args, "parent")?;
-            let root = scene::instantiate(&mut app.world, required(&args, "prefab")?, parent)?;
-            Ok(json!({ "root": root.to_bits() }))
         },
     )
 }

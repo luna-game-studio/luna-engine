@@ -7,26 +7,21 @@ summary = "Save a subtree of entities as a scene file and load or instantiate it
 keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制体"]
 goal = "A tree of entities becomes reusable data and comes back with its references remapped."
 steps = [
-  "Build the tree with `ecs.spawn` and `ecs.attach`; give entities `luna-scene::Transform`.",
-  "Save it with `scene.save` (the root entity); the result is the scene bytes.",
-  "Load it under a parent with `scene.load`, or copy a prefab already in the World with `scene.instantiate`.",
+  "Build the tree in `script.eval` with `luna.world.spawn` and `luna.world.attach`; give entities `luna-scene::Transform`.",
+  "Save it with `scene.save` (the root entity); the result is the scene as JSON, or as bytes with `binary`.",
+  "Load it under a parent with `scene.load`, or copy a prefab already in the World with `luna.scene.v1` `instantiate`.",
 ]
-refs = ["scene.save", "scene.load", "scene.instantiate", "ecs.attach"]
-
-[[entry]]
-id = "scene.instantiate"
-kind = "capability"
-summary = "Copies a prefab's tree and returns the copy's root."
+refs = ["scene.save", "scene.load", "luna.scene.v1.instantiate"]
 
 [[entry.examples]]
-title = "Copy a prefab's tree; the copy's root comes back"
+title = "Build a two-entity tree and save it as a JSON scene"
 lang = "eval"
 code = '''
-import { scene, Transform } from "luna.scene";
-import { Prefab } from "luna.core";
-const prefab = luna.world.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
-const copy = luna.api(scene).instantiate({ prefab }).root;
-return { prefab, copy, at: luna.world.get(copy, Transform).translation };
+import { Transform } from "luna.scene";
+const root = luna.world.spawn([[Transform, { translation: [0, 1, 0] }]]);
+luna.world.attach(luna.world.spawn([[Transform, {}]]), root);
+const saved = luna.invoke("scene.save", { root });
+return saved.entities.length;
 '''
 
 [[entry]]
@@ -121,6 +116,17 @@ params = [
   { name = "parent", type = "entity" },
 ]
 returns = "luna-scene::Root"
+
+[[entry.examples]]
+title = "Copy a prefab's tree; the copy's root comes back"
+lang = "eval"
+code = '''
+import { scene, Transform } from "luna.scene";
+import { Prefab } from "luna.core";
+const prefab = luna.world.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
+const copy = luna.api(scene).instantiate({ prefab }).root;
+return { prefab, copy, at: luna.world.get(copy, Transform).translation };
+'''
 
 [[entry]]
 id = "luna.scene.v1.load"

@@ -45,10 +45,11 @@ fn scene() -> App {
     app
 }
 
-/// A mesh entity from `render.mesh_sphere.create` (4 subdivisions).
+/// A mesh entity from `luna.renderer.procedural.v1` `sphere` (4 subdivisions).
 fn sphere(app: &mut App) -> luna_ecs::Entity {
-    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 4 }));
-    luna_ecs::Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap()).unwrap()
+    let api = app.api(PROCEDURAL).unwrap();
+    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 4 });
+    made.unwrap().mesh.unwrap()
 }
 
 fn mesh_of(app: &mut App) -> luna_ecs::Entity {
@@ -357,8 +358,7 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
 #[test]
 fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
     let mut app = scene();
-    app.invoke("render.occlusion.set", json!({ "enabled": false }))
-        .unwrap();
+    set(&mut app, |s| s.occlusion = false);
     app.update();
     assert_eq!(
         live_passes(&mut app),
@@ -384,50 +384,27 @@ fn settings(app: &mut App) -> RenderSettings {
     *app.world.get::<RenderSettings>(singleton).unwrap()
 }
 
+fn set(app: &mut App, f: impl FnOnce(&mut RenderSettings)) {
+    let singleton = app.world.singleton(RENDERER);
+    f(app.world.get_mut::<RenderSettings>(singleton).unwrap());
+}
+
 #[test]
 fn render_settings_are_a_component_on_the_renderer_singleton() {
     let mut app = scene();
     assert_eq!(settings(&mut app), RenderSettings::default());
-    let singleton = app.world.singleton(RENDERER).to_bits();
-    let got = app
-        .invoke("ecs.get", json!({ "entity": singleton }))
-        .unwrap();
-    assert_eq!(
-        got["components"]["luna-renderer::RenderSettings"]["lod_threshold_px"],
-        1.0
-    );
+    assert_eq!(settings(&mut app).lod_threshold_px, 1.0);
     // A plain data edit changes what the next frame does.
-    let singleton = app.world.singleton(RENDERER);
-    app.world
-        .get_mut::<RenderSettings>(singleton)
-        .unwrap()
-        .occlusion = false;
+    set(&mut app, |s| s.occlusion = false);
     app.update();
     assert!(!live_passes(&mut app).contains(&"raster_2".to_owned()));
-}
-
-#[test]
-fn invalid_debug_views_and_thresholds_are_rejected() {
-    let mut app = scene();
-    assert!(
-        app.invoke("render.debug_view.set", json!({ "view": "wireframe" }))
-            .is_err()
-    );
-    assert!(
-        app.invoke("render.lod_threshold.set", json!({ "pixels": 0 }))
-            .is_err()
-    );
-    app.invoke("render.debug_view.set", json!({ "view": "lod" }))
-        .unwrap();
-    assert_eq!(settings(&mut app).debug_view, DebugView::Lod as u32);
 }
 
 #[test]
 fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_world() {
     let mut app = scene();
     let entities = app.world.entity_count();
-    app.invoke("render.lod_threshold.set", json!({ "pixels": 3.0 }))
-        .unwrap();
+    set(&mut app, |s| s.lod_threshold_px = 3.0);
 
     app.disable_module(RENDERER).unwrap();
     assert!(luna_renderer::renderer_handle(&app.world).is_none());
@@ -453,63 +430,35 @@ fn the_renderer_module_declares_what_it_registers() {
     luna_app::testing::check_module(scene, RENDERER).unwrap();
 }
 
-fn entity(v: &serde_json::Value) -> luna_ecs::Entity {
-    luna_ecs::Entity::from_bits(v.as_u64().unwrap()).unwrap()
-}
-
 #[test]
-fn agents_build_a_textured_material_from_a_checker_texture() {
+fn a_material_draws_with_a_checker_texture_from_the_procedural_table() {
     let mut app = scene();
-    let added = app
-        .invoke(
-            "render.checker_texture.create",
-            json!({ "size": 32, "cells": 4, "colors": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]] }),
-        )
-        .unwrap();
-    let texture = entity(&added["texture"]);
-    // Without `material` a material is spawned; with one it is changed.
-    let set = app
-        .invoke(
-            "render.material.set",
-            json!({ "base_color_tex": texture.to_bits(), "roughness": 0.3 }),
-        )
-        .unwrap();
-    let material = entity(&set["material"]);
-    app.invoke(
-        "render.material.set",
-        json!({ "material": material.to_bits(), "metallic": 1.0, "emissive": [0.5, 0.5, 0.5] }),
-    )
-    .unwrap();
-    assert_eq!(
-        app.world.get::<Texture>(texture),
-        Some(&Texture {
-            width: 32,
-            height: 32
-        })
-    );
+    let api = app.api(PROCEDURAL).unwrap();
+    let input = CheckerTexture {
+        size: 32,
+        cells: 4,
+        color_a: [1.0, 0.0, 0.0, 1.0],
+        color_b: [0.0, 0.0, 1.0, 1.0],
+    };
+    let made = procedural_api::checker(&api, &mut app.world, &input).unwrap();
+    let texture = made.texture.unwrap();
     let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
     let rgba = app.world.blob(texture, pixels).unwrap();
-    assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
     assert_eq!(&rgba[8 * 4..][..4], &[0, 0, 255, 255], "the next cell");
-    assert_eq!(
-        app.world.get::<Material>(material),
-        Some(&Material {
-            base_color_tex: Some(texture),
-            roughness: 0.3,
-            metallic: 1.0,
-            emissive: [0.5; 3],
-            ..Material::default()
-        })
-    );
-    app.invoke(
-        "render.material.set",
-        json!({ "material": material.to_bits(), "base_color_tex": null }),
-    )
-    .unwrap();
-    assert_eq!(
-        app.world.get::<Material>(material).unwrap().base_color_tex,
-        None
-    );
+    let material = Material {
+        base_color_tex: Some(texture),
+        roughness: 0.3,
+        ..Material::default()
+    };
+    let material = app.world.spawn((material,));
+    let mesh = mesh_of(&mut app);
+    app.world.spawn((
+        Transform::IDENTITY,
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ));
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
@@ -522,37 +471,28 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
 }
 
 #[test]
-fn invalid_textures_and_materials_are_rejected() {
+fn a_checker_texture_out_of_range_is_refused_and_spawns_nothing() {
     let mut app = scene();
-    for args in [
-        json!({ "size": 0 }),
-        json!({ "size": 5000 }),
-        json!({ "colors": [[1.0, 0.0, 0.0]] }),
-        json!({ "colors": [[1.0, 0.0], [0.0, 0.0, 1.0]] }),
+    let api = app.api(PROCEDURAL).unwrap();
+    for input in [
+        CheckerTexture {
+            size: 5000,
+            ..CheckerTexture::default()
+        },
+        CheckerTexture {
+            size: 4,
+            cells: 5,
+            ..CheckerTexture::default()
+        },
     ] {
-        let result = app.invoke("render.checker_texture.create", args.clone());
-        assert!(result.is_err(), "{args}");
+        let refused = procedural_api::checker(&api, &mut app.world, &input);
+        assert_eq!(refused.unwrap_err(), luna_abi::status::INVALID);
     }
-    let mesh = mesh_of(&mut app).to_bits();
-    for args in [
-        json!({ "material": 12345 }),
-        json!({ "base_color_tex": mesh }),
-        json!({ "roughness": "rough" }),
-        json!({ "base_color": [1.0] }),
-    ] {
-        assert!(
-            app.invoke("render.material.set", args.clone()).is_err(),
-            "{args}"
-        );
-    }
-    let (mut materials, mut textures) = (0, 0);
-    app.world
-        .query::<&Material>()
-        .for_each(&mut app.world, |_| materials += 1);
+    let mut textures = 0;
     app.world
         .query::<&Texture>()
         .for_each(&mut app.world, |_| textures += 1);
-    assert_eq!((materials, textures), (0, 0));
+    assert_eq!(textures, 0);
 }
 
 /// Writes `d` into new line sets.
@@ -563,7 +503,7 @@ fn draw(app: &mut App, d: &DebugDraw) -> Vec<luna_ecs::Entity> {
 }
 
 #[test]
-fn an_agent_draws_a_line_set_spawned_with_ecs_spawn_until_it_despawns_it() {
+fn a_line_set_is_drawn_until_it_is_despawned() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
     let plain = stats(&mut app)["commands"].clone();
@@ -576,21 +516,19 @@ fn an_agent_draws_a_line_set_spawned_with_ecs_spawn_until_it_despawns_it() {
             .collect()
     };
     let lines: Vec<u8> = [vertex(0.0), vertex(1.0)].concat();
-    let spawned = app.invoke(
-        "ecs.spawn",
-        json!({
-            "components": {"luna-renderer::LineSet": {"depth_test": true}},
-            "blobs": {LINES_BLOB: lines},
-        }),
-    );
-    let set = spawned.unwrap()["entity"].clone();
+    let set = app.world.spawn((LineSet {
+        depth_test: true,
+        cast_shadow: false,
+    },));
+    let blob = app.world.blob_id(LINES_BLOB).unwrap();
+    app.world.set_blob(set, blob, lines);
     app.update();
     assert!(live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["debug_lines"], 1);
     // The set stays drawn until it is despawned.
     app.update();
     assert_eq!(stats(&mut app)["debug_lines"], 1);
-    app.invoke("ecs.despawn", json!({"entity": set})).unwrap();
+    app.world.despawn(set);
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["commands"], plain);

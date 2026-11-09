@@ -1,9 +1,8 @@
-//! The UI tree on the World's hierarchy: edits, despawns, `ui.parent.set` and hot-plug.
+//! The UI tree on the World's hierarchy: edits, despawns, attaching and hot-plug.
 
 use luna_app::App;
 use luna_ecs::{Entity, World};
 use luna_ui::*;
-use serde_json::json;
 
 fn app() -> (App, Entity) {
     let mut app = App::new();
@@ -88,43 +87,22 @@ fn nodes_spawned_and_raw_despawned_in_one_frame_leave_a_laid_out_tree() {
 }
 
 #[test]
-fn ui_reparent_places_the_node_before_a_sibling_and_keeps_the_others_in_order() {
+fn attaching_places_the_node_before_a_sibling_and_keeps_the_others_in_order() {
     let (mut app, root) = app();
     let w = &mut app.world;
     let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
     let [d, e, f] = spawn_n(w, a, 3).try_into().unwrap();
-    let reparent = |app: &mut App, args: serde_json::Value| app.invoke("ui.parent.set", args);
-    reparent(
-        &mut app,
-        json!({"entity": a.to_bits(), "parent": c.to_bits()}),
-    )
-    .unwrap();
-    assert_eq!(kids(&app.world, root), [b, c]);
-    assert_eq!(kids(&app.world, c), [a]);
-    assert_eq!(kids(&app.world, a), [d, e, f]);
-    reparent(
-        &mut app,
-        json!({"entity": e.to_bits(), "parent": root.to_bits(), "before": b.to_bits()}),
-    )
-    .unwrap();
-    assert_eq!(kids(&app.world, root), [e, b, c]);
-    assert_eq!(kids(&app.world, a), [d, f]);
-    reparent(
-        &mut app,
-        json!({"entity": f.to_bits(), "parent": a.to_bits(), "before": d.to_bits()}),
-    )
-    .unwrap();
-    assert_eq!(kids(&app.world, a), [f, d]);
-    let err = reparent(
-        &mut app,
-        json!({"entity": c.to_bits(), "parent": a.to_bits()}),
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("descendant"), "{err}");
-    assert_eq!(kids(&app.world, root), [e, b, c]);
-    let got = reparent(&mut app, json!({"entity": b.to_bits()})).unwrap();
-    assert_eq!(got["parent"], serde_json::Value::Null);
-    assert_eq!(kids(&app.world, root), [e, c]);
+    w.attach(a, c, None).unwrap();
+    assert_eq!(kids(w, root), [b, c]);
+    assert_eq!(kids(w, c), [a]);
+    assert_eq!(kids(w, a), [d, e, f]);
+    w.attach(e, root, Some(b)).unwrap();
+    assert_eq!(kids(w, root), [e, b, c]);
+    assert_eq!(kids(w, a), [d, f]);
+    w.attach(f, a, Some(d)).unwrap();
+    assert_eq!(kids(w, a), [f, d]);
+    w.detach(b).unwrap();
+    assert_eq!(kids(w, root), [e, c]);
     app.update();
     assert_consistent(&app.world, root);
 }

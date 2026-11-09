@@ -41,8 +41,9 @@ fn scene() -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
-    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 4 }));
-    let mesh = Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap()).unwrap();
+    let api = app.api(PROCEDURAL).unwrap();
+    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 4 });
+    let mesh = made.unwrap().mesh.unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),

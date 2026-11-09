@@ -34,8 +34,9 @@ fn uploaded(app: &mut App) -> u64 {
 /// and a camera.
 fn scene(instances: u32, lights: u32) -> (App, Scene) {
     let mut app = app();
-    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 2 }));
-    let mesh = Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap());
+    let api = app.api(PROCEDURAL).unwrap();
+    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let mesh = made.unwrap().mesh;
     let materials: Vec<Entity> = (0..4)
         .map(|i| {
             app.world.spawn((Material {

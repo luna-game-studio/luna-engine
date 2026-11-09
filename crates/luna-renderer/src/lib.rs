@@ -287,8 +287,8 @@ impl DebugView {
 }
 
 component! {
-    /// Renderer settings on the `luna.renderer` singleton, read every frame. Agents and games
-    /// change them with `ecs.set` or the `render.set_*` capabilities. `debug_view` is a
+    /// Renderer settings on the `luna.renderer` singleton, read every frame. Games write them;
+    /// agents set them with `luna.world.set` in `script.eval`. `debug_view` is a
     /// [`DebugView`] as its number; `lod_threshold_px` the largest screen-space error, in pixels,
     /// a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth
     /// pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose

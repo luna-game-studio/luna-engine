@@ -33,6 +33,7 @@ pub mod input;
 mod kinds;
 pub mod layout;
 pub mod overlay;
+mod props;
 pub mod style;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -73,6 +74,7 @@ pub use layout::place::{
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
 pub use overlay::*;
+pub use props::set_props;
 pub use widgets::dialog::{
     BACKGROUND_PART, BUTTONS_PART, DIALOG_BUTTON_CANCEL, DIALOG_BUTTON_OK, DIALOG_BUTTON_OTHER,
     DialogAddButton, DialogButton, DialogButtonOf, DialogDone, DialogNode, MESSAGE_PART,

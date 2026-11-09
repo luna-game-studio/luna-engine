@@ -1,4 +1,4 @@
-//! The `ui.*` capabilities, invoked as an agent would.
+//! The `ui.*` capabilities, invoked as an agent would, and UI props written by name.
 
 use luna_app::App;
 use luna_app::testing::check_capabilities;
@@ -88,127 +88,32 @@ fn an_agent_reads_draw_counters_and_screenshots_a_node() {
     assert!(none.contains("renderer is not running"), "{none}");
 }
 
-#[test]
-fn an_agent_builds_a_tree_reads_its_rects_and_edits_placement() {
-    let mut app = app();
-    let root = screen_root(&mut app.world).unwrap();
-    set_screen_size(&mut app.world, [800.0, 600.0], 1.0);
-    let panel = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "control", "props": {"UiPlace": {"anchors": [0.0, 0.0, 1.0, 1.0], "offsets": [10.0, 10.0, -10.0, -10.0]}}}),
-    )["entity"]
-        .clone();
-    let child = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "control", "parent": panel}),
-    )["entity"]
-        .clone();
-    let other = invoke(&mut app, "ui.spawn", json!({"kind": "control"}))["entity"].clone();
-    invoke(
-        &mut app,
-        "ui.set",
-        json!({"entity": child, "components": {"UiPlace": {"offsets": [0.0, 0.0, 30.0, 20.0]}, "UiTransform": {"rotation": 0.5}}}),
-    );
-    app.update();
-
-    let tree = invoke(&mut app, "ui.tree.get", json!({}));
-    let nodes = tree["nodes"].as_array().unwrap();
-    let ids: Vec<&Value> = nodes.iter().map(|n| &n["entity"]).collect();
-    assert_eq!(ids, [&json!(root.to_bits()), &panel, &child, &other]);
-    assert_eq!(nodes[1]["kind"], "control");
-    assert_eq!(nodes[1]["children"], 1);
-    assert_eq!(
-        nodes[1]["rect"],
-        json!({"position": [10.0, 10.0], "size": [780.0, 580.0]})
-    );
-    assert_eq!(nodes[2]["depth"], 2);
-
-    let got = invoke(&mut app, "ui.get", json!({"entity": child}));
-    assert_eq!(got["components"]["UiRect"]["size"], json!([30.0, 20.0]));
-    assert_eq!(got["components"]["UiTransform"]["rotation"], json!(0.5));
-    assert_eq!(got["parent"], panel);
-
-    invoke(
-        &mut app,
-        "ui.parent.set",
-        json!({"entity": other, "parent": panel, "before": child}),
-    );
-    let page = invoke(
-        &mut app,
-        "ui.tree.get",
-        json!({"entity": panel, "offset": 1, "limit": 1}),
-    );
-    assert_eq!(page["total"], 3);
-    assert_eq!(page["nodes"][0]["entity"], other);
-}
-
-#[test]
-fn an_agent_reads_the_event_log_and_pages_through_it() {
-    let mut app = app();
-    let b = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "vbox", "props": {"UiPlace": {"offsets": [0.0, 0.0, 100.0, 100.0]}}}),
-    )["entity"]
-        .clone();
-    let c = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "control", "parent": b, "props": {"UiPlace": {"min_size": [10.0, 20.0]}}}),
-    )["entity"]
-        .clone();
-    app.update();
-
-    let got = invoke(
-        &mut app,
-        "ui.event.read",
-        json!({"kinds": ["minimum_size_changed"]}),
-    );
-    let evs = got["events"].as_array().unwrap();
-    let sources: Vec<&Value> = evs.iter().map(|e| &e["source"]).collect();
-    assert_eq!(sources, [&b, &c]);
-    assert_eq!(evs[0]["kind"], "minimum_size_changed");
-    assert_eq!(evs[0]["cause"], "api");
-    assert_eq!(got["missed"], 0);
-
-    let resized = invoke(
-        &mut app,
-        "ui.event.read",
-        json!({"kinds": ["resized"], "source": c}),
-    );
-    assert_eq!(resized["events"][0]["f"], json!([100.0, 20.0, 0.0, 0.0]));
-
-    let first = invoke(&mut app, "ui.event.read", json!({"limit": 1}));
-    assert_eq!(first["events"].as_array().unwrap().len(), 1);
-    let rest = invoke(&mut app, "ui.event.read", json!({"since": first["next"]}));
-    let all = invoke(&mut app, "ui.event.read", json!({}));
-    assert_eq!(
-        rest["events"].as_array().unwrap().len() + 1,
-        all["events"].as_array().unwrap().len()
-    );
-    let after = invoke(&mut app, "ui.event.read", json!({"since": all["next"]}));
-    assert_eq!(after["events"], json!([]));
-    assert_eq!(after["next"], all["next"]);
+/// A node of `kind` under `parent` (the screen root when `None`), its placement changed by
+/// `place`.
+fn node(
+    app: &mut App,
+    kind: &str,
+    parent: Option<luna_ecs::Entity>,
+    place: impl FnOnce(&mut UiPlace),
+) -> luna_ecs::Entity {
+    let parent = parent.or_else(|| screen_root(&mut app.world));
+    let e = spawn(&mut app.world, kind, parent).unwrap();
+    place(app.world.get_mut::<UiPlace>(e).unwrap());
+    e
 }
 
 #[test]
 fn an_agent_asks_why_a_node_has_its_rect() {
     let mut app = app();
     set_screen_size(&mut app.world, [800.0, 600.0], 1.0);
-    let b = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "hbox", "props": {"UiPlace": {"offsets": [10.0, 0.0, 110.0, 50.0]}}}),
-    )["entity"]
-        .clone();
-    let c = invoke(
-        &mut app,
-        "ui.spawn",
-        json!({"kind": "control", "parent": b, "props": {"UiPlace": {"min_size": [30.0, 0.0], "size_flags": [1, 4]}}}),
-    )["entity"]
-        .clone();
+    let b = node(&mut app, "hbox", None, |p| {
+        p.offsets = [10.0, 0.0, 110.0, 50.0]
+    });
+    let c = node(&mut app, "control", Some(b), |p| {
+        p.min_size = [30.0, 0.0];
+        p.size_flags = [1, 4];
+    });
+    let (b, c) = (json!(b.to_bits()), json!(c.to_bits()));
     app.update();
 
     let why = invoke(&mut app, "ui.layout.explain", json!({"entity": c}));
@@ -234,7 +139,7 @@ fn an_agent_asks_why_a_node_has_its_rect() {
 #[test]
 fn ui_stats_counts_the_nodes_the_last_layout_visited() {
     let mut app = app();
-    invoke(&mut app, "ui.spawn", json!({"kind": "vbox"}));
+    node(&mut app, "vbox", None, |_| {});
     app.update();
     let s = invoke(&mut app, "ui.stats", json!({}));
     assert_eq!(s["layout"]["nodes"], 2);
@@ -246,26 +151,21 @@ fn ui_stats_counts_the_nodes_the_last_layout_visited() {
 }
 
 #[test]
-fn ui_set_refuses_outputs_and_tree_links_but_takes_node_flags() {
+fn props_refuse_outputs_and_tree_links_but_take_node_flags() {
     let mut app = app();
-    let e = invoke(&mut app, "ui.spawn", json!({"kind": "control"}))["entity"].clone();
+    let root = screen_root(&mut app.world);
+    let e = spawn(&mut app.world, "control", root).unwrap();
     let flags = json!({"UiNode": {"flags": NODE_TOP_LEVEL}});
-    let got = invoke(
-        &mut app,
-        "ui.set",
-        json!({"entity": e, "components": flags}),
-    );
-    assert_eq!(got["components"]["UiNode"]["flags"], NODE_TOP_LEVEL);
+    set_props(&mut app.world, e, &flags).unwrap();
+    assert_eq!(app.world.get::<UiNode>(e).unwrap().flags, NODE_TOP_LEVEL);
+    let rotated = json!({"UiTransform": {"rotation": 0.5}});
+    set_props(&mut app.world, e, &rotated).unwrap();
+    assert_eq!(app.world.get::<UiTransform>(e).unwrap().rotation, 0.5);
     for comp in ["UiRect", "Hierarchy"] {
-        let err = app
-            .invoke("ui.set", json!({"entity": e, "components": {comp: {}}}))
-            .unwrap_err();
-        assert!(err.to_string().contains(comp), "{err}");
+        let err = set_props(&mut app.world, e, &json!({comp: {}})).unwrap_err();
+        assert!(err.contains(comp), "{err}");
     }
-    assert!(
-        app.invoke("ui.spawn", json!({"kind": "no_such_kind"}))
-            .is_err()
-    );
+    assert!(spawn(&mut app.world, "no_such_kind", root).is_err());
 }
 
 #[test]

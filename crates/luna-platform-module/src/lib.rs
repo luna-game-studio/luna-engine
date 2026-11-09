@@ -470,33 +470,6 @@ fn virtual_keyboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "virtual_keyboard": services.virtual_keyboard() }))
 }
 
-fn actions_list(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let name = args.get("name").and_then(Value::as_str);
-    let world = &mut app.world;
-    let blob = world.register_blob(BINDINGS);
-    let list: serde_json::Map<String, Value> = all_actions(world)
-        .into_iter()
-        .filter(|(_, n, _)| name.is_none_or(|name| name == n))
-        .map(|(e, n, a)| {
-            let text = String::from_utf8_lossy(world.blob(e, blob).unwrap_or_default());
-            let bindings: Vec<&str> = text.lines().collect();
-            let set = world
-                .parent(e)
-                .and_then(|p| world.get::<ActionSet>(p))
-                .and_then(|s| world.symbol_name(luna_ecs::Symbol(s.name)));
-            let v = json!({
-                "bindings": bindings,
-                "deadzone": a.deadzone,
-                "set": set,
-                "pressed": a.pressed != 0,
-                "strength": a.strength,
-            });
-            (n, v)
-        })
-        .collect();
-    Ok(json!({ "actions": list }))
-}
-
 /// The action set named `name`, spawned when there is none.
 fn find_or_spawn_set(world: &mut World, name: &str) -> Entity {
     let sym = world.intern(name).0;
@@ -511,7 +484,11 @@ fn find_or_spawn_set(world: &mut World, name: &str) -> Entity {
     found.unwrap_or_else(|| input::spawn_set(world, name))
 }
 
-fn actions_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+/// Adds, replaces or removes input actions, as C's `luna_platform_actions_set` asks: `actions`
+/// maps names to `{bindings, deadzone}` (deadzone defaults to 0.2) or to null to remove the
+/// action; new actions join the action set `set` (default `gameplay`). `reset: true` first
+/// restores the built-in `ui` and `gameplay` sets. Returns how many actions there are.
+pub fn set_actions(world: &mut World, args: &Value) -> Result<usize, CapError> {
     let changes: BTreeMap<String, Option<luna_platform::Action>> = match args.get("actions") {
         Some(a) => parse(a.clone())?,
         None => BTreeMap::new(),
@@ -522,7 +499,6 @@ fn actions_set(app: &mut App, args: Value) -> Result<Value, CapError> {
             .as_str()
             .ok_or_else(|| invalid("`set` must be a string"))?,
     };
-    let world = &mut app.world;
     if args.get("reset").and_then(Value::as_bool) == Some(true) {
         let mut sets = Vec::new();
         world
@@ -549,7 +525,7 @@ fn actions_set(app: &mut App, args: Value) -> Result<Value, CapError> {
             (None, None) => {}
         }
     }
-    Ok(json!({ "count": all_actions(world).len() }))
+    Ok(all_actions(world).len())
 }
 
 fn simulate(args: Value, cache: &mut Cache) -> Result<Value, CapError> {
@@ -763,63 +739,6 @@ impl Module for PlatformModule {
                 let cache = cache.clone();
                 move |_, args| simulate(args, &mut cache.lock().unwrap())
             },
-        )?;
-        ctx.capability(
-            CapabilityDesc {
-                title: "List input actions".into(),
-                summary: "Named input actions with bindings, deadzone and current state.".into(),
-                description: "Bindings read like `cmd+shift+z` (logical key; modifiers shift, \
-                    ctrl, alt, meta, cmd = Ctrl or Command on Apple), `code:KeyW` (physical key), \
-                    `mouse:Left`, `pad:south` (gamepad button), `pad:left_x-` (axis direction). \
-                    Actions are `luna-platform-module::Action` entities under action sets; the \
-                    built-in `ui` set matches Godot's `ui_*`, the `gameplay` set has `move_*`, \
-                    `look_*`, `jump` and `fire`."
-                    .into(),
-                keywords: vec!["input map".into(), "bindings".into(), "keymap".into(), "ui_accept".into()],
-                input_schema: json!({
-                    "type": "object",
-                    "properties": { "name": { "type": "string", "description": "Only this action." } }
-                }),
-                idempotent: true,
-                examples: vec![
-                    Example::new(json!({}), "every action"),
-                    Example::new(json!({ "name": "ui_accept" }), "one action"),
-                ],
-                ..CapabilityDesc::new("platform.actions.list", Effects::ReadOnly)
-            }
-            .replaced_by_eval("luna.world.query(Action) with each one's bindings blob"),
-            actions_list,
-        )?;
-        ctx.capability(
-            CapabilityDesc {
-                title: "Set input actions".into(),
-                summary: "Adds, replaces or removes input actions, or resets to the default ui and gameplay sets."
-                    .into(),
-                description: "`actions` maps names to `{bindings, deadzone}` (deadzone defaults \
-                    to 0.2) or to null to remove the action; new actions join the action set \
-                    `set` (default `gameplay`). `reset: true` first restores the built-in `ui` \
-                    and `gameplay` sets."
-                    .into(),
-                keywords: vec!["rebind".into(), "input map".into(), "keymap".into()],
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "actions": { "type": "object" },
-                        "set": { "type": "string" },
-                        "reset": { "type": "boolean" }
-                    }
-                }),
-                examples: vec![
-                    Example::new(
-                        json!({ "actions": { "jump": { "bindings": ["code:KeyJ", "pad:south"] } } }),
-                        "bind jump to J and the bottom face button",
-                    ),
-                    Example::new(json!({ "reset": true }), "restore the defaults"),
-                ],
-                ..CapabilityDesc::new("platform.actions.set", Effects::Mutating)
-            }
-            .replaced_by_eval("luna.world.spawn([[Action, { name: luna.world.symbol(\"dash\") }]]) with a bindings blob, attached to its ActionSet"),
-            actions_set,
         )?;
         ctx.capability(
             CapabilityDesc {

@@ -7,51 +7,25 @@ summary = "Build a UI from nodes: spawn widgets under the screen root, set their
 keywords = ["ui", "widget", "button", "label", "layout", "界面", "控件"]
 goal = "A laid-out UI tree an agent can inspect and click."
 steps = [
-  "Spawn nodes with `ui.spawn` (kind, parent, props); every node is an entity with `luna-ui::*` components.",
-  "Change props with `ui.set`, move nodes with `ecs.attach` / `ecs.detach`.",
-  "Read the tree and the laid-out rects with `ui.tree.get` and `ui.get`; `ui.layout.explain` says why a node got its size.",
-  "Click with `ui.input.click` and read the resulting events with `ui.event.read`.",
+  "In `script.eval`, spawn an entity with `luna-ui::UiKind` (the kind's symbol, `luna.world.symbol(\"button\")`) and attach it under a node with `luna.world.attach`; the next frame makes it a node of that kind with its components.",
+  "Change props with `luna.world.set` on its `luna-ui::*` components (`UiPlace`, `UiCanvas`, ...); move nodes with `luna.world.attach` and `luna.world.detach`.",
+  "Read the tree by walking `Hierarchy` from `luna.world.query(UiRoot, UiNode)` and the laid-out rects from `luna-ui::UiRect`; `ui.layout.explain` says why a node got its size.",
+  "Click with `ui.input.click` and read the resulting events with `luna.world.events(UiEvent, since)`.",
 ]
-refs = ["ui.spawn", "ui.set", "ui.tree.get", "ui.get", "ui.layout.explain", "ui.input.click", "ui.event.read"]
+refs = ["luna-ui::UiKind", "luna-ui::UiPlace", "luna-ui::UiRoot", "luna-ui::UiRect", "ui.layout.explain", "ui.input.click", "luna-ui::UiEvent"]
 
 [[entry.examples]]
-lang = "invoke"
-code = '[{"id": "ui.tree.get", "args": {}}, {"id": "ui.stats", "args": {}}]'
-
-[[entry]]
-id = "ui.event.read"
-kind = "capability"
-summary = "Reads the UI event log (pressed, toggled, resized, ...) after a cursor."
-
-[[entry.examples]]
-title = "Read UI events (pressed, toggled, resized, ...) from a cursor; keep `next` for the next read"
+title = "A button on the screen; the next frame makes it a node and lays it out"
 lang = "eval"
 code = '''
-import { UiEvent } from "luna.ui";
-const events = luna.world.events(UiEvent, 0);
-const out = [];
-for (let i = 0; i < events.len; i++) {
-  out.push({ kind: luna.world.symbolName(events.kind(i)), source: events.source(i), frame: events.frame(i) });
-}
-return { events: out.slice(-20), next: events.next };
-'''
-
-[[entry]]
-id = "ui.get"
-kind = "capability"
-summary = "Reads a UI node's components (placement, transform, rect, ...) as JSON."
-
-[[entry.examples]]
-title = "Read a node's placement, transform and laid-out rect"
-lang = "eval"
-code = '''
-import { UiNode, UiPlace, UiRect, UiRoot, UiTransform } from "luna.ui";
-const root = luna.world.query(UiRoot, UiNode)[0];
-return {
-  place: luna.world.get(root, UiPlace),
-  transform: luna.world.get(root, UiTransform),
-  rect: luna.world.get(root, UiRect),
-};
+import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
+const screen = luna.world.query(UiRoot, UiNode)[0];
+const button = luna.world.spawn([
+  [UiKind, { kind: luna.world.symbol("button") }],
+  [UiPlace, { offsets: [10, 10, 130, 40] }],
+]);
+luna.world.attach(button, screen);
+return { button, stats: luna.invoke("ui.stats", {}) };
 '''
 
 [[entry]]
@@ -65,9 +39,22 @@ kind = "capability"
 summary = "Explains why a UI node has its rect: placement, measure, arranger slot and rounding."
 
 [[entry]]
-id = "ui.parent.set"
+id = "ui.screenshot"
 kind = "capability"
-summary = "Moves a UI node with its subtree under another parent or to another position."
+summary = "Writes the last frame cropped to a node's rect as a PNG file (native only)."
+
+[[entry]]
+id = "ui.stats"
+kind = "capability"
+summary = "Reports how much UI work the last frame did: nodes measured, arranged and painted, primitives, batches, draws, uploaded bytes, time."
+
+[[entry]]
+id = "luna-ui::UiNode"
+kind = "component"
+summary = "Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`."
+fields = [
+  { name = "flags", type = "u32" },
+]
 
 [[entry.examples]]
 title = "Move a node under another one, in front of its first child; detach takes it out"
@@ -84,82 +71,6 @@ const button = luna.world.spawn([[UiKind, { kind: luna.world.symbol("button") }]
 luna.world.attach(button, box, label);
 return luna.world.get(box, Hierarchy).first_child === button;
 '''
-
-[[entry]]
-id = "ui.screenshot"
-kind = "capability"
-summary = "Writes the last frame cropped to a node's rect as a PNG file (native only)."
-
-[[entry]]
-id = "ui.set"
-kind = "capability"
-summary = "Changes fields of a UI node's components; the next frame lays it out again."
-
-[[entry.examples]]
-title = "Hide a node and give it half-transparent colors; the next frame lays it out again"
-lang = "eval"
-code = '''
-import { UiCanvas, UiModulate, UiNode, UiRoot } from "luna.ui";
-const root = luna.world.query(UiRoot, UiNode)[0];
-luna.world.set(root, UiCanvas, { visible: false });
-luna.world.insert(root, UiModulate, { color: [1, 1, 1, 0.5], self_color: [1, 1, 1, 1] });
-return luna.world.get(root, UiCanvas).visible;
-'''
-
-[[entry]]
-id = "ui.spawn"
-kind = "capability"
-summary = "Creates a widget of a kind under a parent node and returns its entity."
-
-[[entry.examples]]
-title = "A 100 x 30 control at (10, 10) on the screen root: it gets its kind's components next frame"
-lang = "eval"
-code = '''
-import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
-const screen = luna.world.query(UiRoot, UiNode)[0];
-const control = luna.world.spawn([
-  [UiKind, { kind: luna.world.symbol("control") }],
-  [UiPlace, { offsets: [10, 10, 110, 40] }],
-]);
-luna.world.attach(control, screen);
-return control;
-'''
-
-[[entry]]
-id = "ui.stats"
-kind = "capability"
-summary = "Reports how much UI work the last frame did: nodes measured, arranged and painted, primitives, batches, draws, uploaded bytes, time."
-
-[[entry]]
-id = "ui.tree.get"
-kind = "capability"
-summary = "Lists UI nodes in tree order with kind, accessibility role, rect, visibility and child count."
-
-[[entry.examples]]
-title = "The UI nodes in tree order with kind, depth and rect, from every root"
-lang = "eval"
-code = '''
-import { UiKind, UiNode, UiRect, UiRoot } from "luna.ui";
-import { Hierarchy } from "luna.core";
-const nodes = [];
-const walk = (e, depth) => {
-  const kind = luna.world.get(e, UiKind);
-  nodes.push({ entity: e, depth, kind: kind && luna.world.symbolName(kind.kind), rect: luna.world.get(e, UiRect) });
-  for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
-    if (luna.world.get(c, UiNode)) walk(c, depth + 1);
-  }
-};
-for (const root of luna.world.query(UiRoot, UiNode)) walk(root, 0);
-return nodes.slice(0, 50);
-'''
-
-[[entry]]
-id = "luna-ui::UiNode"
-kind = "component"
-summary = "Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`."
-fields = [
-  { name = "flags", type = "u32" },
-]
 
 [[entry]]
 id = "luna-ui::UiPart"
@@ -183,6 +94,24 @@ fields = [
   { name = "flags", type = "u32" },
   { name = "kind", type = "u8" },
 ]
+
+[[entry.examples]]
+title = "The UI nodes in tree order with kind, depth and rect, from every root"
+lang = "eval"
+code = '''
+import { UiKind, UiNode, UiRect, UiRoot } from "luna.ui";
+import { Hierarchy } from "luna.core";
+const nodes = [];
+const walk = (e, depth) => {
+  const kind = luna.world.get(e, UiKind);
+  nodes.push({ entity: e, depth, kind: kind && luna.world.symbolName(kind.kind), rect: luna.world.get(e, UiRect) });
+  for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+    if (luna.world.get(c, UiNode)) walk(c, depth + 1);
+  }
+};
+for (const root of luna.world.query(UiRoot, UiNode)) walk(root, 0);
+return nodes.slice(0, 50);
+'''
 
 [[entry]]
 id = "luna-ui::UiPlace"
@@ -242,6 +171,17 @@ fields = [
   { name = "texture_repeat", type = "u8" },
 ]
 
+[[entry.examples]]
+title = "Hide a node and give it half-transparent colors; the next frame lays it out again"
+lang = "eval"
+code = '''
+import { UiCanvas, UiModulate, UiNode, UiRoot } from "luna.ui";
+const root = luna.world.query(UiRoot, UiNode)[0];
+luna.world.set(root, UiCanvas, { visible: false });
+luna.world.insert(root, UiModulate, { color: [1, 1, 1, 0.5], self_color: [1, 1, 1, 1] });
+return luna.world.get(root, UiCanvas).visible;
+'''
+
 [[entry]]
 id = "luna-ui::UiModulate"
 kind = "component"
@@ -293,6 +233,20 @@ fields = [
   { name = "kind", type = "u32" },
 ]
 
+[[entry.examples]]
+title = "A 100 x 30 control at (10, 10) on the screen root: it gets its kind's components next frame"
+lang = "eval"
+code = '''
+import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
+const screen = luna.world.query(UiRoot, UiNode)[0];
+const control = luna.world.spawn([
+  [UiKind, { kind: luna.world.symbol("control") }],
+  [UiPlace, { offsets: [10, 10, 110, 40] }],
+]);
+luna.world.attach(control, screen);
+return control;
+'''
+
 [[entry]]
 id = "luna-ui::UiA11y"
 kind = "component"
@@ -320,6 +274,19 @@ fields = [
   { name = "position", type = "f32[2]" },
   { name = "size", type = "f32[2]" },
 ]
+
+[[entry.examples]]
+title = "Read a node's placement, transform and laid-out rect"
+lang = "eval"
+code = '''
+import { UiNode, UiPlace, UiRect, UiRoot, UiTransform } from "luna.ui";
+const root = luna.world.query(UiRoot, UiNode)[0];
+return {
+  place: luna.world.get(root, UiPlace),
+  transform: luna.world.get(root, UiTransform),
+  rect: luna.world.get(root, UiRect),
+};
+'''
 
 [[entry]]
 id = "luna-ui::UiGlobal"
@@ -693,6 +660,19 @@ fields = [
   { name = "i", type = "i64[2]" },
   { name = "f", type = "f64[4]" },
 ]
+
+[[entry.examples]]
+title = "Read UI events (pressed, toggled, resized, ...) from a cursor; keep `next` for the next read"
+lang = "eval"
+code = '''
+import { UiEvent } from "luna.ui";
+const events = luna.world.events(UiEvent, 0);
+const out = [];
+for (let i = 0; i < events.len; i++) {
+  out.push({ kind: luna.world.symbolName(events.kind(i)), source: events.source(i), frame: events.frame(i) });
+}
+return { events: out.slice(-20), next: events.next };
+'''
 
 [[entry]]
 id = "luna-ui::UnhandledInput"

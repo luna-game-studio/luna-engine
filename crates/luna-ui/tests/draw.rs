@@ -416,18 +416,15 @@ fn batches_split_only_around_custom_material_changes() {
 }
 
 #[test]
-fn a_roots_draw_list_is_world_data_and_ecs_get_shows_its_batches() {
+fn a_roots_draw_list_and_its_batches_are_world_data() {
     let mut app = app();
     node(&mut app, None, &rect([1.0; 4]));
     node(&mut app, None, &rect([1.0; 4]));
     app.update();
     let root = screen_root(&mut app.world).unwrap();
-    let got = app
-        .invoke("ecs.get", json!({ "entity": root.to_bits() }))
-        .unwrap();
-    let list = &got["components"]["luna-renderer::UiDrawList"];
-    assert_eq!(list["version"], 1);
-    let bytes: Vec<u8> = serde_json::from_value(got["blobs"][UI_BATCHES_BLOB].clone()).unwrap();
+    assert_eq!(app.world.get::<UiDrawList>(root).unwrap().version, 1);
+    let blob = app.world.blob_id(UI_BATCHES_BLOB).unwrap();
+    let bytes = app.world.blob(root, blob).unwrap();
     assert_eq!(bytes.len(), 80, "one batch");
     let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     assert_eq!(count, 2, "of both nodes");

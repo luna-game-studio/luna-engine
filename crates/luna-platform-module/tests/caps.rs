@@ -3,9 +3,9 @@ use luna_app::testing::{check_capabilities, check_module};
 use luna_ecs::Component;
 use luna_platform::{Cursor, CursorShape, InputEvent, Instant, KeyCode, KeyInput, Time};
 use luna_platform_module::{
-    Action, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
-    INPUT_POINTER_MOVED, INPUT_TEXT, InputEvent as InputRecord, PlatformFrame, PlatformModule,
-    PointerCursor, action,
+    Action, ActionSet, BINDINGS, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY,
+    INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_TEXT, InputEvent as InputRecord, PlatformFrame,
+    PlatformModule, PointerCursor, action, set_actions,
 };
 use serde_json::json;
 
@@ -173,51 +173,53 @@ fn virtual_keyboard_capability_shows_and_hides_it() {
     assert_eq!(state["virtual_keyboard"], json!(null));
 }
 
+/// An action's bindings, deadzone and set name, as World data holds them.
+fn described(app: &mut App, name: &str) -> Option<(Vec<String>, f32, String)> {
+    let w = &mut app.world;
+    let e = action(w, name)?;
+    let blob = w.blob_id(BINDINGS).unwrap();
+    let text = String::from_utf8_lossy(w.blob(e, blob).unwrap_or_default()).into_owned();
+    let deadzone = w.get::<Action>(e).unwrap().deadzone;
+    let set = w.get::<ActionSet>(w.parent(e).unwrap()).unwrap().name;
+    let set = w.symbol_name(luna_ecs::Symbol(set)).unwrap().to_string();
+    Some((text.lines().map(String::from).collect(), deadzone, set))
+}
+
 #[test]
-fn actions_list_shows_the_default_sets_and_set_overrides_adds_removes_and_resets() {
+fn the_default_sets_hold_ui_and_gameplay_actions_and_set_actions_overrides_adds_removes_and_resets()
+{
     let mut app = app();
-    let list = app.invoke("platform.actions.list", json!({})).unwrap();
+    let accept = described(&mut app, "ui_accept").unwrap();
     assert_eq!(
-        list["actions"]["ui_accept"]["bindings"],
-        json!(["Enter", "Space"])
+        accept,
+        (vec!["Enter".into(), "Space".into()], 0.5, "ui".into())
     );
-    assert_eq!(list["actions"]["ui_accept"]["deadzone"], 0.5);
-    let one = app
-        .invoke("platform.actions.list", json!({ "name": "ui_cancel" }))
-        .unwrap();
-    assert_eq!(one["actions"].as_object().unwrap().len(), 1);
-    assert_eq!(list["actions"]["jump"]["set"], "gameplay");
+    assert_eq!(described(&mut app, "jump").unwrap().2, "gameplay");
 
     let set = json!({ "actions": {
         "dash": { "bindings": ["shift+Space", "pad:east"] },
         "jump": { "bindings": ["code:KeyJ"], "deadzone": 0.4 },
         "ui_cancel": null
     } });
-    app.invoke("platform.actions.set", set).unwrap();
-    let list = app.invoke("platform.actions.list", json!({})).unwrap();
-    assert_eq!(list["actions"]["dash"]["deadzone"], 0.2f32 as f64);
-    assert_eq!(list["actions"]["dash"]["set"], "gameplay");
-    assert_eq!(list["actions"]["jump"]["bindings"], json!(["code:KeyJ"]));
-    assert_eq!(list["actions"]["jump"]["deadzone"], 0.4f32 as f64);
-    assert!(list["actions"].get("ui_cancel").is_none());
+    set_actions(&mut app.world, &set).unwrap();
+    let dash = described(&mut app, "dash").unwrap();
+    assert_eq!((dash.1, dash.2.as_str()), (0.2, "gameplay"));
+    let jump = described(&mut app, "jump").unwrap();
+    assert_eq!((jump.0, jump.1), (vec!["code:KeyJ".to_string()], 0.4));
+    assert!(described(&mut app, "ui_cancel").is_none());
     let menu = json!({ "actions": { "pause": { "bindings": ["Escape"] } }, "set": "menu" });
-    app.invoke("platform.actions.set", menu).unwrap();
-    let list = app.invoke("platform.actions.list", json!({})).unwrap();
-    assert_eq!(list["actions"]["pause"]["set"], "menu");
+    set_actions(&mut app.world, &menu).unwrap();
+    assert_eq!(described(&mut app, "pause").unwrap().2, "menu");
 
-    app.invoke("platform.actions.set", json!({ "reset": true }))
-        .unwrap();
-    let list = app.invoke("platform.actions.list", json!({})).unwrap();
-    assert!(list["actions"].get("dash").is_none());
-    assert!(list["actions"].get("pause").is_none());
-    assert!(list["actions"].get("ui_cancel").is_some());
-    assert_eq!(
-        list["actions"]["jump"]["bindings"],
-        json!(["code:Space", "pad:south"])
-    );
+    set_actions(&mut app.world, &json!({ "reset": true })).unwrap();
+    assert!(described(&mut app, "dash").is_none());
+    assert!(described(&mut app, "pause").is_none());
+    assert!(described(&mut app, "ui_cancel").is_some());
+    let jump = described(&mut app, "jump").unwrap().0;
+    assert_eq!(jump, ["code:Space", "pad:south"]);
 
     let bad = json!({ "actions": { "x": { "bindings": ["pad:nope"] } } });
-    assert!(app.invoke("platform.actions.set", bad).is_err());
+    assert!(set_actions(&mut app.world, &bad).is_err());
 }
 
 #[test]
@@ -266,19 +268,20 @@ fn simulated_input_reaches_the_input_event_channel() {
         { "type": "key", "code": "Enter", "key": "Enter" },
         { "type": "text", "text": "hi" }
     ] });
+    let channel = app.world.channel_id(InputRecord::NAME).unwrap();
+    let mut cursor = app.world.channel_cursor(channel);
     app.invoke("platform.input.simulate", events).unwrap();
     frame(&mut app);
-    let read = json!({ "channel": luna_platform_module::InputEvent::NAME });
-    let got = app.invoke("ecs.event.read", read).unwrap();
-    let kinds: Vec<_> = got["events"]
-        .as_array()
+    let got: Vec<InputRecord> = app
+        .world
+        .read_events(&mut cursor)
         .unwrap()
-        .iter()
-        .map(|e| e["record"]["kind"].as_u64().unwrap() as u32)
+        .map(|e| InputRecord::from_bytes(e.record))
         .collect();
+    let kinds: Vec<u32> = got.iter().map(|r| r.kind).collect();
     assert_eq!(kinds, [INPUT_KEY, INPUT_KEY, INPUT_TEXT]);
     let enter = app.world.symbol("Enter").unwrap().0;
-    assert_eq!(got["events"][0]["record"]["code"], enter);
+    assert_eq!(got[0].code, enter);
 }
 
 #[test]

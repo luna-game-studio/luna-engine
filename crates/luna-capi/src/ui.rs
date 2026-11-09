@@ -4,7 +4,6 @@ use std::ffi::c_char;
 
 use luna_ecs::{Entity, World};
 use luna_ui::{UiGlobal, UiModule, UiRect};
-use serde_json::json;
 
 use crate::*;
 
@@ -45,8 +44,8 @@ pub unsafe extern "C" fn luna_ui_add_module(app: *mut LunaApp) -> LunaStatus {
 }
 
 /// Spawns a widget of `kind` (`"control"`) last under `parent` (0 is the screen root) and
-/// writes its entity to `out`. `props_json` (may be empty) sets initial component fields as
-/// the `ui.spawn` capability's `props` do, e.g. `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`.
+/// writes its entity to `out`. `props_json` (may be empty) sets initial component fields by
+/// component short name, e.g. `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`.
 ///
 /// # Safety
 /// `app` must be a live App; `kind` and `props_json` must point to `kind_len` and `len` bytes;
@@ -64,16 +63,22 @@ pub unsafe extern "C" fn luna_ui_spawn(
     guard(|| {
         let app = self::app(app)?;
         non_null(out, "out")?;
-        let mut args = json!({
-            "kind": text(kind, kind_len, "kind")?,
-            "props": json_arg(props_json, len, "props_json")?,
-        });
-        if parent != 0 {
-            node(&app.world, parent)?;
-            args["parent"] = json!(parent);
+        let kind = text(kind, kind_len, "kind")?;
+        let props = json_arg(props_json, len, "props_json")?;
+        let w = &mut app.world;
+        let parent = match parent {
+            0 => match luna_ui::screen_root(w) {
+                Some(root) => root,
+                None => return err(LUNA_ERR_FAILED, "there is no screen root"),
+            },
+            p => node(w, p)?,
+        };
+        let e = luna_ui::spawn(w, kind, Some(parent)).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        if let Err(why) = luna_ui::set_props(w, e, &props) {
+            w.despawn(e);
+            return err(LUNA_ERR_INVALID, why);
         }
-        let e = app.invoke("ui.spawn", args)?["entity"].as_u64().unwrap();
-        put(out, e, "out")
+        put(out, e.to_bits(), "out")
     })
 }
 

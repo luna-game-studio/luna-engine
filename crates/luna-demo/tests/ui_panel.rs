@@ -1,6 +1,6 @@
 //! The demo's UI panel on the null backend, driven the way an agent drives it: found through the
-//! `demo.ui` singleton, clicked with `ui.input.click`, typed into with `platform.input.simulate`,
-//! its events read with `ui.event.read`.
+//! `demo.ui` singleton and changed with `script.eval`, clicked with `ui.input.click`, typed into
+//! with `platform.input.simulate`, its `UiEvent` records read with `script.eval`.
 
 use luna::luna_renderer::{Backend, PrimKind, RendererConfig, Target, UiDrawData};
 use luna::luna_scene::Asset;
@@ -18,6 +18,9 @@ fn demo() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
+    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    settings.unwrap().eval = 1;
     set_screen_size(&mut app.world, [1280.0, 720.0], 1.0);
     for _ in 0..3 {
         frame(&mut app);
@@ -37,15 +40,19 @@ fn frame(app: &mut App) {
     );
 }
 
+/// What `code` returns through `script.eval`.
+fn eval(app: &mut App, code: &str) -> Value {
+    let got = app.invoke("script.eval", json!({ "code": code }));
+    got.unwrap_or_else(|e| panic!("{e}\n{code}"))["value"].clone()
+}
+
 /// The panel's widgets by name, as an agent reads them.
 fn widgets(app: &mut App) -> serde_json::Map<String, Value> {
-    let ui = app
-        .invoke("ecs.singleton.get", json!({ "name": "demo.ui" }))
-        .unwrap();
-    ui["components"]["luna-demo::DemoUi"]
-        .as_object()
-        .unwrap()
-        .clone()
+    let code = r#"
+        import { DemoUi } from "demo.ui";
+        return luna.world.get(luna.world.singleton("demo.ui"), DemoUi);
+    "#;
+    eval(app, code).as_object().unwrap().clone()
 }
 
 fn widget(app: &mut App, name: &str) -> Entity {
@@ -53,28 +60,52 @@ fn widget(app: &mut App, name: &str) -> Entity {
     Entity::from_bits(bits).unwrap()
 }
 
+/// The causes of the `kind` events `source` emitted.
 fn events(app: &mut App, kind: &str, source: Entity) -> Vec<Value> {
-    let args = json!({ "kinds": [kind], "source": source.to_bits() });
-    let read = app.invoke("ui.event.read", args).unwrap();
-    read["events"].as_array().unwrap().clone()
+    let code = format!(
+        r#"
+        import {{ UiEvent }} from "luna.ui";
+        const events = luna.world.events(UiEvent, 0);
+        const causes = [];
+        for (let i = 0; i < events.len; i++) {{
+          if (luna.world.symbolName(events.kind(i)) === "{kind}" && events.source(i) === {source}) {{
+            causes.push(events.cause(i));
+          }}
+        }}
+        return causes;
+        "#,
+        source = source.to_bits()
+    );
+    eval(app, &code).as_array().unwrap().clone()
+}
+
+/// Sets `UiCanvas.visible` of `node`.
+fn show(app: &mut App, node: Entity, visible: bool) {
+    let code = format!(
+        r#"
+        import {{ UiCanvas }} from "luna.ui";
+        luna.world.set({node}, UiCanvas, {{ visible: {visible} }});
+        "#,
+        node = node.to_bits()
+    );
+    eval(app, &code);
 }
 
 #[test]
 fn the_panel_names_its_widgets_on_the_demo_ui_singleton() {
     let mut app = demo();
-    let kinds = |app: &mut App, e: Entity| {
-        let node = app
-            .invoke("ui.get", json!({ "entity": e.to_bits() }))
-            .unwrap();
-        node["components"]["UiKind"].clone()
-    };
     for (name, bits) in widgets(&mut app) {
         let e = Entity::from_bits(bits.as_u64().unwrap()).unwrap();
         assert!(app.world.contains(e), "{name}");
-        assert!(!kinds(&mut app, e).is_null(), "{name} is a UI node");
+        let kind = app.world.get::<luna_ui::UiKind>(e);
+        assert!(kind.is_some(), "{name} is a UI node");
     }
-    let tree = app.invoke("ui.tree.get", json!({ "limit": 0 })).unwrap();
-    assert!(tree["total"].as_u64().unwrap() > 50, "{tree}");
+    let code = r#"
+        import { UiNode } from "luna.ui";
+        return luna.world.query(UiNode).length;
+    "#;
+    let nodes = eval(&mut app, code).as_u64().unwrap();
+    assert!(nodes > 50, "{nodes}");
 }
 
 #[test]
@@ -87,8 +118,7 @@ fn clicking_the_button_over_mcp_presses_it() {
         frame(&mut app);
     }
     let pressed = events(&mut app, "pressed", button);
-    assert_eq!(pressed.len(), 1, "{pressed:?}");
-    assert_eq!(pressed[0]["cause"], "agent");
+    assert_eq!(pressed, [json!(luna_ui::events::CAUSE_AGENT)]);
 }
 
 #[test]
@@ -100,14 +130,10 @@ fn hiding_the_panel_over_mcp_takes_its_drawing_off_the_screen() {
     };
     let shown = drawn(&mut app);
     let panel = widget(&mut app, "panel");
-    let hide =
-        json!({ "entity": panel.to_bits(), "components": { "UiCanvas": { "visible": false } } });
-    app.invoke("ui.set", hide).unwrap();
+    show(&mut app, panel, false);
     frame(&mut app);
     assert_eq!(drawn(&mut app), 0, "the panel drew {shown} primitives");
-    let show =
-        json!({ "entity": panel.to_bits(), "components": { "UiCanvas": { "visible": true } } });
-    app.invoke("ui.set", show).unwrap();
+    show(&mut app, panel, true);
     frame(&mut app);
     assert_eq!(drawn(&mut app), shown);
 }

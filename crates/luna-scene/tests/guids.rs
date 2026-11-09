@@ -65,14 +65,16 @@ fn copies_and_binary_scenes_keep_references_by_guid() {
         .unwrap();
     let root = entity(&root["root"]);
 
-    let copy = app
-        .invoke("scene.instantiate", json!({ "prefab": root.to_bits() }))
-        .unwrap();
-    let copy = entity(&copy["root"]);
+    let api = app.api(scene_api::NAME).unwrap();
+    let input = luna_scene::Instantiate {
+        prefab: Some(root),
+        parent: None,
+    };
+    let copy = scene_api::instantiate(&api, &mut app.world, &input);
+    let copy = copy.unwrap().root.unwrap();
     assert_eq!(app.world.get::<Draw>(copy).unwrap().mesh, Some(rock));
 
     let holder = app.world.spawn_empty();
-    let api = app.api(scene_api::NAME).unwrap();
     let save = luna_scene::Save {
         root: Some(root),
         target: Some(holder),

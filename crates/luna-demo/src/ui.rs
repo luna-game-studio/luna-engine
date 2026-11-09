@@ -1,7 +1,8 @@
 //! `demo.ui`: a panel at the right of the screen showing the UI widgets in tabs (controls, static
 //! widgets, layout, lists, text, graph, views, colour) and two hidden dialogs. It is World data an agent drives like any UI: the `demo.ui` singleton's
-//! `DemoUi` names the widgets and the sections that group them, `ui.input.click`, `ui.set` and
-//! `platform.input.simulate` drive them, `ui.event.read` reports what they did.
+//! `DemoUi` names the widgets and the sections that group them, `ui.input.click`,
+//! `platform.input.simulate` and component writes drive them, `luna-ui::UiEvent` records report
+//! what they did.
 
 use std::f32::consts::FRAC_PI_4;
 

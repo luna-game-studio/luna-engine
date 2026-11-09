@@ -501,7 +501,10 @@ pub unsafe extern "C" fn luna_platform_input_simulate(
     })
 }
 
-/// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+/// Adds, replaces or removes input actions. `json` is `{actions, set, reset}`: `actions` maps
+/// names to `{bindings, deadzone}` (deadzone defaults to 0.2) or to null to remove the action;
+/// new actions join the action set `set` (default `gameplay`); `reset: true` first restores the
+/// built-in `ui` and `gameplay` sets.
 ///
 /// # Safety
 /// `app` must be a live App; `json` must point to `len` bytes.
@@ -514,7 +517,8 @@ pub unsafe extern "C" fn luna_platform_actions_set(
     guard(|| {
         let app = self::app(app)?;
         services(app)?;
-        app.invoke("platform.actions.set", json_arg(json, len, "json")?)?;
+        let args = json_arg(json, len, "json")?;
+        luna_platform_module::set_actions(&mut app.world, &args)?;
         Ok(())
     })
 }

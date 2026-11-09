@@ -75,7 +75,7 @@ pub(super) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Click UI",
                 "Queues a pointer move and a button press and release over a node or a point.",
                 "The input is routed in the next frame like a user's (hover, focus, capture, \
-                 bubbling) and tagged as the agent's; read the effects with ui.event.read after a \
+                 bubbling) and tagged as the agent's; read the effects (`luna-ui::UiEvent` records) after a \
                  frame. `at` returns the physical pixel clicked. Other pointer input (drags, \
                  wheel, touch) goes through platform.input.simulate in physical pixels (Godot: \
                  a mouse click through `Viewport::push_input`).",

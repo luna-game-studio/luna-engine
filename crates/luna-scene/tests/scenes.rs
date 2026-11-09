@@ -128,7 +128,7 @@ fn a_scene_loaded_and_saved_through_capabilities_converts_blobs_with_their_codec
 }
 
 #[test]
-fn instantiating_through_the_capability_and_the_api_table_remaps_the_copy() {
+fn instantiating_through_the_api_table_remaps_the_copy_under_its_parent() {
     let mut app = app();
     let prefab = app
         .invoke("scene.load", json!({ "scene": crate_scene() }))
@@ -136,26 +136,16 @@ fn instantiating_through_the_capability_and_the_api_table_remaps_the_copy() {
     let prefab = entity(&prefab["root"]);
     let level = app.world.spawn_empty();
 
-    let copy = app
-        .invoke(
-            "scene.instantiate",
-            json!({ "prefab": prefab.to_bits(), "parent": level.to_bits() }),
-        )
-        .unwrap();
-    let copy = entity(&copy["root"]);
-    assert_eq!(app.world.parent(copy), Some(level));
-    let part = app.world.children(copy).next().unwrap();
-    assert_eq!(app.world.get::<Joint>(part).unwrap().a, Some(copy));
-
     let api = app.api(scene_api::NAME).unwrap();
     let input = luna_scene::Instantiate {
         prefab: Some(prefab),
-        parent: None,
+        parent: Some(level),
     };
     let copy = scene_api::instantiate(&api, &mut app.world, &input)
         .unwrap()
         .root
         .unwrap();
+    assert_eq!(app.world.parent(copy), Some(level));
     let part = app.world.children(copy).next().unwrap();
     assert_eq!(app.world.get::<Joint>(part).unwrap().a, Some(copy));
     assert!(app.world.get::<Prefab>(copy).is_none());

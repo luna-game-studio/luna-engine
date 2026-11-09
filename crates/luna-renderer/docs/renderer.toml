@@ -15,62 +15,45 @@ output. Modules add GPU work as `RenderPass` entities in render slots."""
 steps = [
   "Spawn `Camera`, `DirectionalLight` / `PointLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
   "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
-  "Switch what the output shows with `render.debug_view.set` (`albedo`, `normal`, `clusters`, `lod`), and tune culling with `render.lod_threshold.set`, `render.occlusion.set` and `render.backface_culling.set`.",
+  "Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod) and tune culling (`lod_threshold_px`, `occlusion`, `backface_culling`) by setting `luna-renderer::RenderSettings` on the `luna.renderer` singleton with `script.eval`.",
   "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.frame.describe`.",
 ]
-refs = ["render.stats", "render.debug_view.set", "render.lod_threshold.set", "render.occlusion.set", "render.screenshot", "render.frame.describe"]
+refs = ["render.stats", "luna-renderer::RenderSettings", "render.screenshot", "render.frame.describe"]
 
 [[entry.examples]]
-lang = "invoke"
-code = '[{"id": "render.debug_view.set", "args": {"view": "normal"}}, {"id": "render.stats", "args": {}}]'
+title = "Show normals, then read the frame's counters"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+luna.world.set(luna.world.singleton("luna.renderer"), RenderSettings, { debug_view: 2 });
+return luna.invoke("render.stats", {});
+'''
 
 [[entry]]
 id = "op.render.scene"
 kind = "operation"
 summary = "Build a small lit scene for the renderer from data: a mesh, a material, an instance, a camera and a light."
 keywords = ["scene", "mesh", "material", "camera", "light", "draw something"]
-goal = "Something visible on screen, built only from capabilities and entity edits."
+goal = "Something visible on screen, built only from entity edits and API calls in one eval."
 steps = [
-  "Create a mesh with `render.mesh_sphere.create` and a texture with `render.checker_texture.create`.",
-  "Create a material with `render.material.set`, naming the texture entity.",
-  "Spawn an entity with `luna-renderer::MeshInstance` (mesh, material) and `luna-scene::Transform` through `ecs.spawn`.",
+  "In `script.eval`, make a mesh with `luna.renderer.procedural.v1` `sphere` and a texture with its `checker`.",
+  "Spawn a `luna-renderer::Material` entity naming the texture in `base_color_tex`.",
+  "Spawn an entity with `luna-renderer::MeshInstance` (mesh, material) and `luna-scene::Transform`.",
   "Make sure a `luna-renderer::Camera` and a `luna-renderer::DirectionalLight` exist, then check `render.stats` for visible instances.",
 ]
-refs = ["render.mesh_sphere.create", "render.checker_texture.create", "render.material.set", "ecs.spawn", "render.stats"]
+refs = ["luna.renderer.procedural.v1.sphere", "luna.renderer.procedural.v1.checker", "luna-renderer::Material", "luna-renderer::MeshInstance", "render.stats"]
 
 [[entry.examples]]
-lang = "invoke"
-code = '[{"id": "render.mesh_sphere.create", "args": {}}, {"id": "render.checker_texture.create", "args": {}}]'
-
-[[entry]]
-id = "render.checker_texture.create"
-kind = "capability"
-summary = "Spawns a texture entity holding a procedural checkerboard; returns the entity."
-
-[[entry.examples]]
-title = "A red and white checkerboard on a new material"
+title = "A checkered ball three meters up"
 lang = "eval"
 code = '''
-import { procedural, Material } from "luna.renderer";
-const made = luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [0.95, 0.95, 0.95, 1] });
-const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
-return { texture: made.texture, material };
-'''
-
-[[entry]]
-id = "render.mesh_sphere.create"
-kind = "capability"
-summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity."
-
-[[entry.examples]]
-title = "Build a 768-triangle sphere and draw it with a mesh instance"
-lang = "eval"
-code = '''
-import { procedural, MeshInstance } from "luna.renderer";
+import { procedural, Material, MeshInstance } from "luna.renderer";
 import { Transform } from "luna.scene";
-const made = luna.api(procedural).sphere({ subdivisions: 8 });
-const ball = luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
-return { ball, mesh: made.mesh, triangles: made.triangles };
+const renderer = luna.api(procedural);
+const mesh = renderer.sphere({ subdivisions: 8 }).mesh;
+const texture = renderer.checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [1, 1, 1, 1] }).texture;
+const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], roughness: 0.5, base_color_tex: texture }]]);
+return luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh, material }]]);
 '''
 
 [[entry]]
@@ -82,81 +65,6 @@ summary = "The last frame's render graph: passes, resource uses, barriers and li
 id = "render.screenshot"
 kind = "capability"
 summary = "Writes the last frame as a PNG file and returns its path (native only)."
-
-[[entry]]
-id = "render.backface_culling.set"
-kind = "capability"
-summary = "Turns culling of back-facing clusters and triangles on or off (default on)."
-
-[[entry.examples]]
-title = "Draw back faces too"
-lang = "eval"
-code = '''
-import { RenderSettings } from "luna.renderer";
-const renderer = luna.world.singleton("luna.renderer");
-luna.world.set(renderer, RenderSettings, { backface_culling: false });
-return luna.world.get(renderer, RenderSettings).backface_culling;
-'''
-
-[[entry]]
-id = "render.debug_view.set"
-kind = "capability"
-summary = "Shows the lit image, albedo, normals, cluster ids or LOD level."
-
-[[entry.examples]]
-title = "Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"
-lang = "eval"
-code = '''
-import { RenderSettings } from "luna.renderer";
-const renderer = luna.world.singleton("luna.renderer");
-luna.world.set(renderer, RenderSettings, { debug_view: 3 });
-return luna.world.get(renderer, RenderSettings);
-'''
-
-[[entry]]
-id = "render.lod_threshold.set"
-kind = "capability"
-summary = "Sets the screen-space error, in pixels, below which a coarser cluster is drawn."
-
-[[entry.examples]]
-title = "Draw coarser LODs: a larger screen-space error in pixels"
-lang = "eval"
-code = '''
-import { RenderSettings } from "luna.renderer";
-const renderer = luna.world.singleton("luna.renderer");
-luna.world.set(renderer, RenderSettings, { lod_threshold_px: 4 });
-return luna.world.get(renderer, RenderSettings).lod_threshold_px;
-'''
-
-[[entry]]
-id = "render.material.set"
-kind = "capability"
-summary = "Changes fields of a material entity, or spawns one; returns the entity."
-
-[[entry.examples]]
-title = "Spawn a light grey material, then make it shinier"
-lang = "eval"
-code = '''
-import { Material } from "luna.renderer";
-const m = luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
-luna.world.set(m, Material, { metallic: 1, roughness: 0.1 });
-return { material: m, fields: luna.world.get(m, Material) };
-'''
-
-[[entry]]
-id = "render.occlusion.set"
-kind = "capability"
-summary = "Turns two-pass HZB occlusion culling on or off (default on)."
-
-[[entry.examples]]
-title = "Turn occlusion culling off"
-lang = "eval"
-code = '''
-import { RenderSettings } from "luna.renderer";
-const renderer = luna.world.singleton("luna.renderer");
-luna.world.set(renderer, RenderSettings, { occlusion: false });
-return luna.world.get(renderer, RenderSettings).occlusion;
-'''
 
 [[entry]]
 id = "render.stats"
@@ -213,6 +121,16 @@ fields = [
   { name = "metal_rough_tex", type = "entity" },
 ]
 
+[[entry.examples]]
+title = "Spawn a light grey material, then make it shinier"
+lang = "eval"
+code = '''
+import { Material } from "luna.renderer";
+const m = luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
+luna.world.set(m, Material, { metallic: 1, roughness: 0.1 });
+return { material: m, fields: luna.world.get(m, Material) };
+'''
+
 [[entry]]
 id = "luna-renderer::Texture"
 kind = "component"
@@ -227,13 +145,33 @@ fields = [
 id = "luna-renderer::RenderSettings"
 kind = "component"
 summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
-details = "Renderer settings on the `luna.renderer` singleton, read every frame. Agents and games change them with `ecs.set` or the `render.set_*` capabilities. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.world.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
 fields = [
   { name = "debug_view", type = "u32" },
   { name = "lod_threshold_px", type = "f32" },
   { name = "occlusion", type = "bool" },
   { name = "backface_culling", type = "bool" },
 ]
+
+[[entry.examples]]
+title = "Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { debug_view: 3 });
+return luna.world.get(renderer, RenderSettings);
+'''
+
+[[entry.examples]]
+title = "Tune culling: coarser LODs, no occlusion or back-face culling"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { lod_threshold_px: 4, occlusion: false, backface_culling: false });
+return luna.world.get(renderer, RenderSettings);
+'''
 
 [[entry]]
 id = "luna-renderer::GpuBuffer"
@@ -380,6 +318,17 @@ params = [
 returns = "luna-renderer::MadeMesh"
 see_also = ["luna-renderer::MeshInstance"]
 
+[[entry.examples]]
+title = "Build a 768-triangle sphere and draw it with a mesh instance"
+lang = "eval"
+code = '''
+import { procedural, MeshInstance } from "luna.renderer";
+import { Transform } from "luna.scene";
+const made = luna.api(procedural).sphere({ subdivisions: 8 });
+const ball = luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
+return { ball, mesh: made.mesh, triangles: made.triangles };
+'''
+
 [[entry]]
 id = "luna.renderer.procedural.v1.checker"
 kind = "api"
@@ -393,3 +342,13 @@ params = [
 ]
 returns = "luna-renderer::MadeTexture"
 see_also = ["luna-renderer::Material"]
+
+[[entry.examples]]
+title = "A red and white checkerboard on a new material"
+lang = "eval"
+code = '''
+import { procedural, Material } from "luna.renderer";
+const made = luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [0.95, 0.95, 0.95, 1] });
+const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
+return { texture: made.texture, material };
+'''

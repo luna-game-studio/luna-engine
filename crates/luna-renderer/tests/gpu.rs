@@ -15,6 +15,11 @@ use luna_scene::{SceneModule, Transform};
 use luna_vgeo::{VgMesh, builder, select_cut};
 use serde_json::json;
 
+fn set(app: &mut App, f: impl FnOnce(&mut RenderSettings)) {
+    let singleton = app.world.singleton(RENDERER);
+    f(app.world.get_mut::<RenderSettings>(singleton).unwrap());
+}
+
 const SIZE: u32 = 96;
 const FOV: f32 = 1.6;
 const NEAR: f32 = 0.05;
@@ -211,8 +216,7 @@ fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the
             continue;
         };
         // Every frame of a still scene without occlusion culling counts the same.
-        app.invoke("render.occlusion.set", json!({ "enabled": false }))
-            .unwrap();
+        set(&mut app, |s| s.occlusion = false);
         app.update();
         let exact = stats(&mut app)["visible_triangles"].clone();
         assert!(exact.as_u64().unwrap() > 0, "{backend:?}");
@@ -295,11 +299,9 @@ fn gpu_cluster_cut_matches_the_cpu_select_cut_oracle() {
                 ) else {
                     return;
                 };
-                app.invoke("render.lod_threshold.set", json!({ "pixels": threshold }))
-                    .unwrap();
+                set(&mut app, |s| s.lod_threshold_px = threshold);
                 // The oracle knows nothing of occlusion, which would also hide the sphere's back.
-                app.invoke("render.occlusion.set", json!({ "enabled": false }))
-                    .unwrap();
+                set(&mut app, |s| s.occlusion = false);
                 app.update();
                 let s = stats(&mut app);
                 let gpu = count(&s, "visible_clusters") as usize;
@@ -365,8 +367,9 @@ fn switching_the_debug_view_changes_the_image() {
         let lit = center(&frame(&mut app));
         let mut seen = vec![lit];
         for view in ["normal", "clusters", "albedo"] {
-            app.invoke("render.debug_view.set", json!({ "view": view }))
-                .unwrap();
+            set(&mut app, |s| {
+                s.debug_view = DebugView::from_name(view).unwrap() as u32
+            });
             app.update();
             let pixel = center(&frame(&mut app));
             assert!(
@@ -392,8 +395,7 @@ fn a_coarser_lod_threshold_draws_fewer_triangles() {
             continue;
         };
         let fine = stats(&mut app)["visible_triangles"].as_u64().unwrap();
-        app.invoke("render.lod_threshold.set", json!({ "pixels": 8.0 }))
-            .unwrap();
+        set(&mut app, |s| s.lod_threshold_px = 8.0);
         app.update();
         let coarse = stats(&mut app)["visible_triangles"].as_u64().unwrap();
         assert!(coarse < fine, "{backend:?}: 1 px {fine}, 8 px {coarse}");
@@ -410,8 +412,7 @@ fn walled_scene(
     occlusion: bool,
 ) -> Option<(App, luna_ecs::Entity, luna_ecs::Entity)> {
     let mut app = new_app(backend, WALL_SIZE)?;
-    app.invoke("render.occlusion.set", json!({ "enabled": occlusion }))
-        .unwrap();
+    set(&mut app, |s| s.occlusion = occlusion);
     let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
     let wall_mesh = builder::build(&builder::cube_sphere(2));
     let wall_mesh = Some(spawn_mesh(&mut app.world, &wall_mesh));
@@ -489,8 +490,7 @@ fn occlusion_culling_skips_the_clusters_hidden_behind_a_wall() {
         let off = stats(&mut app);
         assert_eq!(occluded(&off), 0, "{backend:?}: {off}");
 
-        app.invoke("render.occlusion.set", json!({ "enabled": true }))
-            .unwrap();
+        set(&mut app, |s| s.occlusion = true);
         // The first frame has no previous depth to test against; the second one has.
         app.update();
         app.update();
@@ -627,11 +627,9 @@ fn occlusion_culling_skips_the_back_of_a_sphere_without_changing_the_image() {
                 1.6,
                 [0.0, 0.0, -1.0],
             )?;
-            app.invoke("render.occlusion.set", json!({ "enabled": occlusion }))
-                .unwrap();
+            set(&mut app, |s| s.occlusion = occlusion);
             // Back-face culling would drop the sphere's back before the HZB sees it.
-            app.invoke("render.backface_culling.set", json!({ "enabled": false }))
-                .unwrap();
+            set(&mut app, |s| s.backface_culling = false);
             app.update();
             app.update();
             Some((stats(&mut app), frame(&mut app)))
@@ -844,8 +842,7 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
             println!("skipping {backend:?}: no binding arrays");
             continue;
         }
-        app.invoke("render.debug_view.set", json!({ "view": "albedo" }))
-            .unwrap();
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
         app.update();
         let image = frame(&mut app);
         // Cell (1, 2) is the second color, cell (2, 2) the first.
@@ -891,11 +888,9 @@ fn with_and_without_backface_culling(
             color: [1.0; 3],
             illuminance: 3.0,
         },));
-        app.invoke("render.backface_culling.set", json!({ "enabled": culling }))
-            .unwrap();
+        set(&mut app, |s| s.backface_culling = culling);
         // Fine clusters: their normal cones are narrow.
-        app.invoke("render.lod_threshold.set", json!({ "pixels": 0.25 }))
-            .unwrap();
+        set(&mut app, |s| s.lod_threshold_px = 0.25);
         app.update();
         app.update();
         let s = stats(&mut app);
@@ -999,8 +994,7 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
             if stats(&mut app)["bindless"] != json!(bindless) {
                 continue;
             }
-            app.invoke("render.debug_view.set", json!({ "view": "albedo" }))
-                .unwrap();
+            set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
             app.update();
             let image = frame(&mut app);
             // The instance draws the red material; slot 1 (the +Z face) is the blue one.
@@ -1570,8 +1564,7 @@ fn dynamic_scene(
     meshes: Vec<(Dynamic, Material)>,
 ) -> Option<Image> {
     let mut app = new_app_with(backend, SIZE, bindless)?;
-    app.invoke("render.lod_threshold.set", json!({ "pixels": 0.02 }))
-        .unwrap();
+    set(&mut app, |s| s.lod_threshold_px = 0.02);
     let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
     let material = Some(app.world.spawn((RED_MATERIAL,)));
     let n = meshes.len();

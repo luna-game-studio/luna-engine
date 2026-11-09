@@ -1,10 +1,9 @@
-use luna_app::{App, CapError};
+use luna_app::App;
 use luna_ecs::{CORE, Entity, QueryState, Stage, SystemDesc, Time, World};
 use luna_scene::{
     GlobalTransform, InheritedVisibility, Interpolated, RenderTransform, SceneModule, Transform,
     Visibility,
 };
-use serde_json::json;
 
 fn app() -> App {
     let mut app = App::new();
@@ -81,24 +80,6 @@ fn a_root_global_transform_equals_its_transform() {
     app.update();
     let g = *app.world.get::<GlobalTransform>(e).unwrap();
     assert!(g.affine().abs_diff_eq(t.affine(), 1e-6));
-}
-
-#[test]
-fn writing_an_output_component_through_ecs_set_is_denied() {
-    let mut app = app();
-    let e = app.world.spawn((Transform::IDENTITY,));
-    app.update();
-    let err = app
-        .invoke(
-            "ecs.set",
-            json!({
-                "entity": e.to_bits(),
-                "components": {"luna-scene::GlobalTransform": {"translation": [9.0, 9.0, 9.0]}},
-            }),
-        )
-        .unwrap_err();
-    assert!(matches!(err, CapError::Denied(_)), "{err:?}");
-    assert_eq!(global_translation(&app, e), [0.0; 3]);
 }
 
 #[test]
