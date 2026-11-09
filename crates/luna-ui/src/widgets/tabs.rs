@@ -388,8 +388,10 @@ pub(crate) fn recorded(world: &World, bar: Entity) -> Vec<Entity> {
     let id = world.blob_id(TABS_BLOB);
     let bytes = id.and_then(|id| world.blob(bar, id)).unwrap_or_default();
     bytes
-        .chunks_exact(8)
-        .filter_map(|c| Entity::from_bits(u64::from_le_bytes(c.try_into().unwrap())))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter_map(|c| Entity::from_bits(u64::from_le_bytes(*c)))
         .collect()
 }
 
@@ -634,13 +636,12 @@ pub(crate) fn removed(world: &mut World, bar: Entity, list: &[Entity], p: i32, c
             if let Some(i) = (b.current..n).find(|&i| available(world, list[i as usize])) {
                 b.current = i;
             }
-            if !available(world, list[b.current as usize]) {
-                if let Some(i) = (0..b.current)
+            if !available(world, list[b.current as usize])
+                && let Some(i) = (0..b.current)
                     .rev()
                     .find(|&i| available(world, list[i as usize]))
-                {
-                    b.current = i;
-                }
+            {
+                b.current = i;
             }
             if !available(world, list[b.current as usize]) {
                 b.current = -1;

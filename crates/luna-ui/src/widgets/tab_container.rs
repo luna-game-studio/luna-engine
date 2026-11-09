@@ -307,7 +307,9 @@ fn snapshotted(world: &World, c: Entity) -> Vec<(Entity, bool, bool)> {
     let id = world.blob_id(PAGES_BLOB);
     let bytes = id.and_then(|id| world.blob(c, id)).unwrap_or_default();
     bytes
-        .chunks_exact(10)
+        .as_chunks::<10>()
+        .0
+        .iter()
         .filter_map(|ch| {
             let e = Entity::from_bits(u64::from_le_bytes(ch[..8].try_into().unwrap()))?;
             Some((e, ch[8] != 0, ch[9] != 0))
