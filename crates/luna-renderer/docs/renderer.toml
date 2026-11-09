@@ -96,6 +96,7 @@ summary = "Backend, frame time, the last frame's counts and a recent frame's vis
 id = "luna-renderer::MeshInstance"
 kind = "component"
 summary = "Draws mesh entity `mesh` with material entity `material` at the entity's pose."
+details = "Draws mesh entity `mesh` with material entity `material` (none: the default material) at the entity's `luna-scene` pose (`RenderTransform`, else `GlobalTransform`) while it is visible. Cluster slot `s` of the mesh draws slot `s` of the material (see `Material`)."
 fields = [
   { name = "mesh", type = "entity" },
   { name = "material", type = "entity" },
@@ -144,6 +145,7 @@ fields = [
 id = "luna-renderer::Texture"
 kind = "component"
 summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
+details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its mips."
 fields = [
   { name = "width", type = "u32" },
   { name = "height", type = "u32" },
@@ -153,6 +155,7 @@ fields = [
 id = "luna-renderer::RenderSettings"
 kind = "component"
 summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Agents and games change them with `ecs.set` or the `render.set_*` capabilities. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
 fields = [
   { name = "debug_view", type = "u32" },
   { name = "lod_threshold_px", type = "f32" },
@@ -173,6 +176,7 @@ fields = [
 id = "luna-renderer::GpuTexture"
 kind = "component"
 summary = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`."
+details = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`: `GpuTexture::SAMPLED`, `GpuTexture::STORAGE` and `GpuTexture::RENDER_TARGET`, or-ed. Its optional `luna-renderer::pixels` blob (texels rows top to bottom, exactly `width * height` of them) is uploaded whenever it is set."
 fields = [
   { name = "width", type = "u32" },
   { name = "height", type = "u32" },
@@ -184,6 +188,7 @@ fields = [
 id = "luna-renderer::GpuReadback"
 kind = "component"
 summary = "Copies `size` bytes (a multiple of 4) from byte `offset` of `GpuBuffer` entity `source` back every frame, after the frame's passes ran."
+details = "Copies `size` bytes (a multiple of 4) from byte `offset` of `GpuBuffer` entity `source` back every frame, after the frame's passes ran. Each copy lands in this entity's `READBACK_BLOB` some frames later; the newest that arrived replaces the blob."
 fields = [
   { name = "source", type = "entity" },
   { name = "offset", type = "u32" },
@@ -194,6 +199,7 @@ fields = [
 id = "luna-renderer::RenderPass"
 kind = "component"
 summary = "GPU work recorded every frame at slot `slot` (the symbol of a `Slot` name), in `order` among the slot's passes (then by entity)."
+details = "GPU work recorded every frame at slot `slot` (the symbol of a `Slot` name), in `order` among the slot's passes (then by entity). `shader` names an entity whose `WGSL_BLOB` holds the WGSL; the pass's `BINDINGS_BLOB` says what its group 0 bindings bind. `kind` is `RenderPass::COMPUTE` (entry `main`, dispatching `groups` workgroups, or the arguments at `args_offset` of `GpuBuffer` `args` when set), `RenderPass::FULLSCREEN` (entry `fs_main` drawn over every pixel of the target) or `RenderPass::INDIRECT_DRAW` (entries `vs_main` and `fs_main`, one indirect draw with the arguments at `args_offset` of `args`). Draws go into `GpuTexture` `target`, or without one into the slot's frame image (`Slot::target`). A pass that samples the frame image it draws into sees the image as it was before the pass."
 fields = [
   { name = "shader", type = "entity" },
   { name = "args", type = "entity" },
@@ -214,6 +220,7 @@ summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`.
 id = "luna-renderer::Camera"
 kind = "component"
 summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."
+details = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead. Nonzero `active` marks the main camera."
 fields = [
   { name = "fov_y", type = "f32" },
   { name = "near", type = "f32" },

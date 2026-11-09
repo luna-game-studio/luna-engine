@@ -108,6 +108,7 @@ fields = [
 id = "luna-app::InvokeRequest"
 kind = "channel"
 summary = "A queued invocation; `ticket` is its sequence number in the channel."
+details = "A queued invocation; `ticket` is its sequence number in the channel. The payload is the JSON `{\"id\": capability, \"args\": {..}}`, or `{\"catalog\": true}` for the catalog."
 fields = [
   { name = "ticket", type = "u64" },
 ]
@@ -116,6 +117,7 @@ fields = [
 id = "luna-app::InvokeResult"
 kind = "channel"
 summary = "The result of the invocation with `ticket`: `status` from the status table."
+details = "The result of the invocation with `ticket`: `status` from the status table. The payload is the JSON output when `status` is 0, else `{\"message\"}` (`{\"unknown\", \"suggestions\"}` for an unknown capability)."
 fields = [
   { name = "ticket", type = "u64" },
   { name = "status", type = "i32" },

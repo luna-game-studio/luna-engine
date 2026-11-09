@@ -119,6 +119,7 @@ summary = "Shows the on-screen keyboard for a purpose (number, email, ...) or hi
 id = "luna-platform-module::Window"
 kind = "component"
 summary = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one)."
+details = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one). Absent while the App runs headless."
 fields = [
   { name = "width", type = "f32" },
   { name = "height", type = "f32" },
@@ -139,6 +140,7 @@ fields = [
 id = "luna-platform-module::PointerState"
 kind = "component"
 summary = "The pointer on the `luna.platform` singleton, in physical pixels."
+details = "The pointer on the `luna.platform` singleton, in physical pixels: position, movement and scroll (lines) this frame, held mouse buttons (bit 0 left, 1 right, 2 middle, 3 back, 4 forward) and whether it is over the window."
 fields = [
   { name = "x", type = "f32" },
   { name = "y", type = "f32" },
@@ -154,6 +156,7 @@ fields = [
 id = "luna-platform-module::GamepadState"
 kind = "component"
 summary = "Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons per pad (bit `GamepadButton as u32`)."
+details = "Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons per pad (bit `GamepadButton as u32`), and six axes per pad at `pad * 6 + axis`."
 fields = [
   { name = "connected", type = "u32" },
   { name = "buttons", type = "u32[4]" },
@@ -164,6 +167,7 @@ fields = [
 id = "luna-platform-module::PointerCursor"
 kind = "component"
 summary = "The cursor shape to show over the window, on the `luna.platform` singleton: an index into `CursorShape::ALL`."
+details = "The cursor shape to show over the window, on the `luna.platform` singleton: an index into `CursorShape::ALL` (0 arrow, 8 forbidden; Godot's `CursorShape` values). Shown at the start of the next frame when it changed; `luna.ui` writes it from the hovered node."
 fields = [
   { name = "shape", type = "u32" },
 ]
@@ -172,6 +176,7 @@ fields = [
 id = "luna-platform-module::ActionSet"
 kind = "component"
 summary = "A group of actions, its children."
+details = "A group of actions, its children. Actions of a disabled set are never pressed."
 fields = [
   { name = "name", type = "u32" },
   { name = "enabled", type = "u32" },
@@ -181,6 +186,7 @@ fields = [
 id = "luna-platform-module::Action"
 kind = "component"
 summary = "A named input action, driven by the bindings in its `BINDINGS` blob and updated in `First`."
+details = "A named input action, driven by the bindings in its `BINDINGS` blob and updated in `First`. `presses` and `releases` count every press and release so far."
 fields = [
   { name = "name", type = "u32" },
   { name = "deadzone", type = "f32" },
@@ -196,6 +202,7 @@ fields = [
 id = "luna-platform-module::StepInput"
 kind = "component"
 summary = "An action's input for the current fixed step, written in `Fixed` before `fixed.gameplay`."
+details = "An action's input for the current fixed step, written in `Fixed` before `fixed.gameplay`: held state, and the presses and releases since the last step, so each one reaches exactly one step however many steps a frame runs. `seen_*` are the action's counters already handed to a step."
 fields = [
   { name = "pressed", type = "u32" },
   { name = "strength", type = "f32" },
@@ -209,6 +216,7 @@ fields = [
 id = "luna-platform-module::InputEvent"
 kind = "channel"
 summary = "A record of the `luna-platform-module::InputEvent` channel, sent in `First` in the order the input happened."
+details = "A record of the `luna-platform-module::InputEvent` channel, sent in `First` in the order the input happened. `kind` is an `INPUT_*` value; the other fields as each kind says. `code` and `key` are symbols (`NONE` when unused). `cause` is an `INPUT_CAUSE_*` value; `buttons` the mouse buttons held after the event (`PointerState::buttons` bits)."
 fields = [
   { name = "kind", type = "u32" },
   { name = "code", type = "u32" },

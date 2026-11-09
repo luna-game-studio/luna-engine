@@ -89,6 +89,7 @@ fields = [
 id = "luna-ui::UiRoot"
 kind = "component"
 summary = "A tree root: the screen, an embedded window, an offscreen target or a world panel."
+details = "A tree root: the screen, an embedded window, an offscreen target or a world panel. `size` is logical; `luna.ui` writes it for the screen."
 fields = [
   { name = "target", type = "entity" },
   { name = "size", type = "f32[2]" },
@@ -102,6 +103,7 @@ fields = [
 id = "luna-ui::UiPlace"
 kind = "component"
 summary = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags."
+details = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags, custom minimum and maximum (-1 = none)."
 fields = [
   { name = "anchors", type = "f32[4]" },
   { name = "offsets", type = "f32[4]" },
@@ -258,6 +260,7 @@ fields = [
 id = "luna-ui::UiSettings"
 kind = "component"
 summary = "UI settings, on one entity spawned by `luna.ui`."
+details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name."
 fields = [
   { name = "project_theme", type = "entity" },
   { name = "default_font", type = "entity" },
@@ -277,6 +280,7 @@ fields = [
 id = "luna-ui::UiBox"
 kind = "component"
 summary = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`)."
+details = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`). `alignment` (`ALIGN_*`) places them when none expands."
 fields = [
   { name = "separation", type = "i32" },
   { name = "vertical", type = "bool" },
@@ -323,6 +327,7 @@ fields = [
 id = "luna-ui::UiSeparator"
 kind = "component"
 summary = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size."
+details = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size; `separation` is the minimum thickness."
 fields = [
   { name = "vertical", type = "bool" },
 ]
@@ -331,6 +336,7 @@ fields = [
 id = "luna-ui::UiNinePatch"
 kind = "component"
 summary = "A nine-patch of texture entity `texture`: `region` in texels, `patch_margins` drawn unscaled, the centre stretched or tiled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `patch_margins` (left, top, right, bottom) drawn unscaled and making the minimum size, the middle bands stretched or tiled per axis (`style::AXIS_*`, horizontal then vertical). Change the texture with `set_nine_patch_texture` to emit `texture_changed`."
 fields = [
   { name = "texture", type = "entity" },
   { name = "region", type = "f32[4]" },
@@ -361,6 +367,7 @@ details = "Lays every child over the node inset by the theme constants `margin_l
 id = "luna-ui::UiAspect"
 kind = "component"
 summary = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum."
+details = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum, aligned in the node by `align_h` and `align_v` (`ALIGN_*`; horizontally mirrored under RTL)."
 fields = [
   { name = "ratio", type = "f32" },
   { name = "stretch", type = "u8" },
@@ -380,6 +387,7 @@ fields = [
 id = "luna-ui::UiFlow"
 kind = "component"
 summary = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart."
+details = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart. `alignment` (`ALIGN_*`) places each line's children, `last_wrap_alignment` (`LAST_WRAP_*`) lines the last line up with the one above, and `reverse_fill` stacks the lines from the bottom (the right when vertical)."
 fields = [
   { name = "vertical", type = "bool" },
   { name = "alignment", type = "u8" },
@@ -397,6 +405,7 @@ details = "Tag: the node's routed input is appended to the event log as `input` 
 id = "luna-ui::UiWindowFocus"
 kind = "component"
 summary = "On a root: the node holding its keyboard focus, and whether its focus style is hidden."
+details = "On a root: the node holding its keyboard focus, and whether its focus style is hidden (focus taken by a click hides it unless `UiSettings::show_focus_on_pointer` is always)."
 fields = [
   { name = "owner", type = "entity" },
   { name = "hidden", type = "bool" },
@@ -415,6 +424,7 @@ fields = [
 id = "luna-ui::UiMaterial"
 kind = "component"
 summary = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`)."
+details = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`). Its `wgsl` blob, when it has one, is a custom fragment function."
 fields = [
   { name = "blend", type = "u8" },
 ]
@@ -431,6 +441,7 @@ fields = [
 id = "luna-ui::UiStyleBoxFlat"
 kind = "component"
 summary = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow."
+details = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow. `corner_detail` (1..20) is the number of segments per corner arc; `aa_size` (0.01..10) the width of the anti-aliased edge in physical pixels. Sharp unskewed boxes are never anti-aliased."
 fields = [
   { name = "bg_color", type = "f32[4]" },
   { name = "border_color", type = "f32[4]" },
@@ -453,6 +464,7 @@ fields = [
 id = "luna-ui::UiStyleBoxTexture"
 kind = "component"
 summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled, the centre bands stretched or tiled per axis (`AXIS_*`, horizontal then vertical)."
 fields = [
   { name = "texture", type = "entity" },
   { name = "modulate", type = "f32[4]" },
@@ -481,6 +493,7 @@ fields = [
 id = "luna-ui::UiTheme"
 kind = "component"
 summary = "A theme resource entity."
+details = "A theme resource entity. `default_font` answers every font a non-variation type looks up in this theme; `default_font_size` (when > 0) every font size; `default_base_scale` (when > 0) is the scale the theme was made for."
 fields = [
   { name = "default_font", type = "entity" },
   { name = "default_font_size", type = "i32" },
@@ -500,6 +513,7 @@ fields = [
 id = "luna-ui::UiFont"
 kind = "component"
 summary = "A font resource entity (Godot's FontFile and FontVariation)."
+details = "A font resource entity (Godot's FontFile and FontVariation). Its faces come from the `font_data` blob, or from `base` (another font entity) with these settings on top."
 fields = [
   { name = "base", type = "entity" },
   { name = "face", type = "u32" },
@@ -571,6 +585,7 @@ fields = [
 id = "luna-ui::UiKindDef"
 kind = "component"
 summary = "A widget kind named `name` (a symbol)."
+details = "A widget kind named `name` (a symbol). The entity's other components are the kind's defaults: a new node gets a copy of each, then `UiBase` for what is still missing."
 fields = [
   { name = "name", type = "u32" },
 ]
@@ -579,6 +594,7 @@ fields = [
 id = "luna-ui::UiEvent"
 kind = "channel"
 summary = "One UI event."
+details = "One UI event. `kind` is an interned name (`pressed`, `resized`, ...), `source` the node that emits it; `item`, `other`, `i` and `f` carry the kind's arguments. Strings and lists travel as the event's payload."
 fields = [
   { name = "seq", type = "u64" },
   { name = "frame", type = "u64" },

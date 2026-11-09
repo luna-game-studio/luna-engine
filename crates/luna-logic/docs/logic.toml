@@ -34,6 +34,7 @@ refs = ["luna-logic::StateMachineDef", "luna-logic::Transition", "luna-logic::St
 id = "luna-logic::Timer"
 kind = "component"
 summary = "A countdown ticked once per fixed step by `luna.logic.timers` with `FixedTime.dt` (or by one with `TIMER_STEPS`)."
+details = "A countdown ticked once per fixed step by `luna.logic.timers` with `FixedTime.dt` (or by one with `TIMER_STEPS`). When `remaining` runs out the timer fires: `fired` grows and a `TimerFired` record is sent. A repeating timer adds `period` to `remaining` (firing once per period that ended this step, or once per step for a `period` of 0 or less); a one-shot timer sets `TIMER_DONE`."
 fields = [
   { name = "remaining", type = "f32" },
   { name = "period", type = "f32" },
@@ -45,6 +46,7 @@ fields = [
 id = "luna-logic::StateMachine"
 kind = "component"
 summary = "A state machine instance."
+details = "A state machine instance. `def` names the entity holding its `StateMachineDef`; `state` and `previous` are state symbols, `entered_step` the fixed step it entered `state`. Writing a state symbol to `next` requests that state: it is entered at the next evaluation, before any transition. A machine without a state enters its definition's initial state."
 fields = [
   { name = "def", type = "entity" },
   { name = "entered_step", type = "u64" },
@@ -57,6 +59,7 @@ fields = [
 id = "luna-logic::StateMachineDef"
 kind = "component"
 summary = "A state machine definition: the initial state symbol."
+details = "A state machine definition: the initial state symbol. Its transitions are the `Transition` components of its children, in sibling order."
 fields = [
   { name = "initial", type = "u32" },
 ]
@@ -65,6 +68,7 @@ fields = [
 id = "luna-logic::Transition"
 kind = "component"
 summary = "One transition of a definition, on a child of the definition entity."
+details = "One transition of a definition, on a child of the definition entity: from `from` (or any state for `NONE`) to `to` when the condition `on` holds (`ON_TIMER`, `ON_EVENT` with `channel` the symbol of the channel's record name). Among the transitions that hold, the highest `priority` wins, then the first in sibling order."
 fields = [
   { name = "from", type = "u32" },
   { name = "to", type = "u32" },
@@ -85,6 +89,7 @@ fields = [
 id = "luna-logic::Tags"
 kind = "component"
 summary = "An entity's tags: symbols with dotted names (`status.burning`), the first `count` of `ids`, sorted."
+details = "An entity's tags: symbols with dotted names (`status.burning`), the first `count` of `ids`, sorted. Adding or removing a tag writes this component and never moves the entity between tables."
 fields = [
   { name = "count", type = "u32" },
   { name = "ids", type = "u32[15]" },
@@ -94,6 +99,7 @@ fields = [
 id = "luna-logic::Rng"
 kind = "component"
 summary = "A xoshiro128** generator."
+details = "A xoshiro128** generator. The `luna.logic` singleton holds one (seed 0 unless the game writes another); entities may hold their own, from `Rng::for_entity`."
 fields = [
   { name = "state", type = "u32[4]" },
 ]
@@ -102,6 +108,7 @@ fields = [
 id = "luna-ecs::FixedTime"
 kind = "component"
 summary = "The fixed-step clock on the `luna.core` singleton."
+details = "The fixed-step clock on the `luna.core` singleton. Each run adds `Time.delta` to `accumulator` and runs the `Fixed` stage `floor(accumulator / dt)` times, at most `max_steps_per_frame`; the steps beyond that are dropped and counted in `dropped`. Without a `Time` component the `Fixed` stage runs exactly once per run. `step` counts the steps run (during the `Fixed` stage: the one running), `alpha` is `accumulator / dt` after the `Fixed` stage ran, `resimulating` is set while a rollback re-runs steps (events sent meanwhile carry it) and `paused` stops steps and accumulation."
 fields = [
   { name = "dt", type = "f64" },
   { name = "step", type = "u64" },

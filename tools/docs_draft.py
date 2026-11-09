@@ -39,8 +39,28 @@ def summary_of(text):
     m = re.match(r"(.+?[.!?])(\s|$)", text)
     s = m.group(1) if m else text
     if len(s) > MAX_SUMMARY:
-        s = s[: MAX_SUMMARY - 1].rsplit(" ", 1)[0] + "…"
+        s = clause_cut(s[: MAX_SUMMARY - 1])
     return s or "TODO"
+
+
+def clause_cut(text):
+    """`text` up to its last clause break outside brackets and code, as a sentence; "TODO" if none."""
+    depth, code, best = 0, False, -1
+    for i, ch in enumerate(text):
+        if ch == "`":
+            code = not code
+        elif not code and ch in "([{":
+            depth += 1
+        elif not code and ch in ")]}":
+            depth -= 1
+        elif not code and depth == 0 and ch in ";:," and i >= 40:
+            best = i
+    return text[:best].rstrip() + "." if best > 0 else "TODO"
+
+
+assert clause_cut("A " * 30 + "(x, y), then `a; b` more; and more, cut (inside, here") == (
+    "A " * 30 + "(x, y), then `a; b` more; and more."
+)
 
 
 def rust_docs(crate):
@@ -125,7 +145,7 @@ def draft(item, apis):
         if doc and summary_of(doc) != clean(doc):
             extra.append(f"details = {toml_str(clean(doc))}")
         if desc.get("fields"):
-            extra = ["fields = ["] + field_lines(desc["fields"], fdocs) + ["]"]
+            extra += ["fields = ["] + field_lines(desc["fields"], fdocs) + ["]"]
         return entry(id, kind, summary_of(doc) if doc else "TODO", extra)
     if kind == "singleton":
         comps = ", ".join(f"`{c}`" for c in desc.get("components", []))

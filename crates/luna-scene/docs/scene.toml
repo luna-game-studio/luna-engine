@@ -42,6 +42,7 @@ fields = [
 id = "luna-scene::Visibility"
 kind = "component"
 summary = "Whether an entity is shown."
+details = "Whether an entity is shown. A hidden entity hides its whole subtree; an entity without `Visibility` counts as visible."
 fields = [
   { name = "visible", type = "bool" },
 ]
@@ -61,6 +62,7 @@ fields = [
 id = "luna-scene::InheritedVisibility"
 kind = "component"
 summary = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible."
+details = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible. Written by `luna.scene` only."
 fields = [
   { name = "visible", type = "bool" },
 ]
@@ -85,6 +87,7 @@ summary = "Marks an entity moved in the `Fixed` stage whose drawn pose, `RenderT
 id = "luna-scene::Guid"
 kind = "component"
 summary = "Identity of an entity that stays the same across files and sessions."
+details = "Identity of an entity that stays the same across files and sessions. Scene files name it as 32 hex digits, `value[0]` first."
 fields = [
   { name = "value", type = "u32[4]" },
 ]

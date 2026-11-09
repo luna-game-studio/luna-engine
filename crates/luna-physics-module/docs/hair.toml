@@ -19,6 +19,7 @@ summary = "Remove an entity's hair (the entity stays)."
 id = "luna-physics-module::PhysicsHair"
 kind = "component"
 summary = "A groom on its entity: `strands` strands of `segments` rods, `length` long."
+details = "A groom on its entity: `strands` strands of `segments` rods, `length` long, rooted on the upper part of a sphere of `radius` around the entity's origin and growing outward. The hair follows the entity's `Transform`; removing the component removes the hair."
 fields = [
   { name = "strands", type = "u32" },
   { name = "segments", type = "u32" },

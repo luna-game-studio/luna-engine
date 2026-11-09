@@ -4,6 +4,7 @@
 id = "luna-ecs::Hierarchy"
 kind = "component"
 summary = "An entity's links in the hierarchy."
+details = "An entity's links in the hierarchy. Only `World::attach`, `World::detach`, `World::move_before` and despawning change them; queries cannot write them."
 fields = [
   { name = "parent", type = "entity" },
   { name = "first_child", type = "entity" },
