@@ -1257,6 +1257,8 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
 
 /// Sets the drawing of every graph edit's connections layer, top layer and minimap.
 fn paint(world: &mut World) {
+    // shortcut: every graph edit's layers are drawn again each frame and kept when unchanged;
+    // follow change logs when graphs grow large.
     let id = world.register_blob(crate::draw::DRAW_BLOB);
     for (g, _) in all::<UiGraphEdit>(world) {
         if world.get::<UiNode>(g).is_none() {
