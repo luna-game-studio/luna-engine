@@ -204,7 +204,7 @@ fn is_symbol(c: char) -> bool {
 /// Godot's TextEdit default word separators: ASCII punctuation, General Punctuation and CJK
 /// Symbols and Punctuation.
 fn is_default_separator(c: char) -> bool {
-    c.is_ascii_punctuation()
+    (c.is_ascii_punctuation() && c != '_')
         || ('\u{2000}'..='\u{206f}').contains(&c)
         || ('\u{3000}'..='\u{303f}').contains(&c)
 }
@@ -1275,6 +1275,8 @@ impl MultilineEdit<'_> {
             if !skip {
                 let (from, to) = (self.b.selection_from(i), self.b.selection_to(i));
                 self.remove_internal(from, to);
+                // Godot leaves carets inside the removed text where they were, past the end.
+                self.collapse_carets(from, to, false);
                 self.offset_carets_after(to, from, true, true);
                 self.merge_overlapping_carets();
                 self.deselect(Some(i));

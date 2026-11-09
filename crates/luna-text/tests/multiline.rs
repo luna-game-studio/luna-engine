@@ -650,19 +650,855 @@ fn indent_level_counts_tabs_as_tab_size_columns() {
 }
 
 #[test]
-fn zz_debug_widths_unused() {
-    use luna_text::LineMetrics;
-    let mut te = Te::new();
-    let style = TextStyle::new(te.font, 16.0);
-    let mut m = ShapedMetrics::new(&te.db, style, 4, &mut te.cache);
-    for (s, n) in [
-        ("test text", 9),
-        ("multiple", 8),
-        ("\tset line", 9),
-        ("lines", 5),
-        ("\tremove", 7),
-    ] {
-        let xs: Vec<f32> = (0..=n).map(|c| m.caret_x(s, c)).collect();
-        eprintln!("{s:?} {xs:?}");
+fn select_all_selects_everything_unless_empty_or_disabled() {
+    let mut te = text_edit();
+    te.run(|e| e.select_all());
+    assert!(!te.b.has_selection(None));
+    assert_eq!(
+        (te.b.selection_from(0), te.b.selection_to(0)),
+        ((0, 0), (0, 0))
+    );
+    assert_eq!(te.b.selected_text(None), "");
+
+    te.run(|e| e.set_text("test\nselection"));
+    te.signals();
+    te.run(|e| e.select_all());
+    assert_eq!(te.b.selected_text(None), "test\nselection");
+    assert_eq!(
+        (te.b.selection_from(0), te.b.selection_to(0)),
+        ((0, 0), (1, 9))
+    );
+    assert!(te.b.is_caret_after_selection_origin(0));
+    assert_eq!(te.caret(0), (1, 9));
+    assert_eq!(te.signals(), (vec![], false, true, false));
+
+    te.run(|e| {
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(0, 0);
+        e.set_selecting_enabled(false);
+    });
+    assert!(!te.b.has_selection(None));
+    te.run(|e| e.select_all());
+    assert!(!te.b.has_selection(None));
+    assert_eq!(te.caret(0), (0, 0));
+}
+
+#[test]
+fn select_word_under_caret_selects_each_carets_word_or_deselects() {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_text("\ntest   test\ntest   test");
+        e.set_caret_column(0, 0);
+        e.set_caret_line(1, 0, 0);
+        e.add_caret(2, 0);
+        e.add_caret(2, 2);
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    te.signals();
+    let check = |te: &Te| {
+        assert_eq!(te.b.caret_count(), 2);
+        assert_eq!(sel(te, 0), test_at((1, 0), (1, 4)));
+        assert_eq!(te.caret(0), (1, 4));
+        assert_eq!(sel(te, 1), test_at((2, 0), (2, 4)));
+        assert_eq!(te.caret(1), (2, 4));
+    };
+    te.run(|e| e.select_word_under_caret(None));
+    check(&te);
+    // Again deselects.
+    te.run(|e| e.select_word_under_caret(None));
+    assert!(!te.b.has_selection(None));
+    te.run(|e| e.select_word_under_caret(None));
+    check(&te);
+    assert_eq!(te.b.selected_text(None), "test\ntest");
+    assert_eq!(te.signals(), (vec![], false, true, false));
+
+    te.run(|e| {
+        e.set_selecting_enabled(false);
+        e.select_word_under_caret(None);
+    });
+    assert!(!te.b.has_selection(None));
+    assert_eq!((te.caret(0), te.caret(1)), ((1, 4), (2, 4)));
+    assert_eq!(te.signals(), NONE);
+
+    // No word under the caret: nothing is selected.
+    te.run(|e| {
+        e.set_selecting_enabled(true);
+        e.set_caret_line(1, -1, 0);
+        e.set_caret_column(5, 0);
+        e.set_caret_line(2, -1, 1);
+        e.set_caret_column(5, 1);
+    });
+    te.signals();
+    te.run(|e| e.select_word_under_caret(None));
+    assert!(!te.b.has_selection(None));
+    te.run(|e| e.select_word_under_caret(None));
+    assert!(!te.b.has_selection(None));
+    assert_eq!((te.caret(0), te.caret(1)), ((1, 5), (2, 5)));
+    assert_eq!(te.signals(), NONE);
+}
+
+const OCCURRENCES: &str = "\ntest   other_test\nrandom   test\nword test word nonrandom";
+
+type Sel = (String, (usize, usize), (usize, usize));
+
+/// The selected text, selection start and end of caret `i`.
+fn sel(te: &Te, i: usize) -> Sel {
+    (
+        te.b.selected_text(Some(i)),
+        te.b.selection_from(i),
+        te.b.selection_to(i),
+    )
+}
+
+fn test_at(from: (usize, usize), to: (usize, usize)) -> Sel {
+    ("test".to_string(), from, to)
+}
+
+#[test]
+fn add_selection_for_next_occurrence_adds_a_caret_per_match() {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_text(OCCURRENCES);
+        e.set_caret_column(0, 0);
+        e.set_caret_line(1, 0, 0);
+        e.add_selection_for_next_occurrence();
+    });
+    // The first call selects the word under the caret.
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(sel(&te, 0), test_at((1, 0), (1, 4)));
+    assert_eq!(te.caret(0), (1, 4));
+    let next = [((1, 13), (1, 17)), ((2, 9), (2, 13)), ((3, 5), (3, 9))];
+    for (i, (from, to)) in next.into_iter().enumerate() {
+        te.run(|e| e.add_selection_for_next_occurrence());
+        assert_eq!(te.b.caret_count(), i + 2);
+        assert_eq!(sel(&te, i + 1), test_at(from, to));
+        assert_eq!(te.caret(i + 1), to);
     }
+    // A different word with a caret added by hand.
+    te.run(|e| {
+        e.add_caret(2, 1);
+        e.select((2, 0), (2, 4), 4);
+    });
+    assert_eq!(te.b.selected_text(Some(4)), "rand");
+    te.run(|e| e.add_selection_for_next_occurrence());
+    assert_eq!(te.b.caret_count(), 6);
+    assert_eq!(sel(&te, 5), ("rand".to_string(), (3, 18), (3, 22)));
+    assert_eq!(te.caret(5), (3, 22));
+    for i in 0..4 {
+        assert_eq!(te.b.selected_text(Some(i)), "test");
+    }
+}
+
+#[test]
+fn skip_selection_for_next_occurrence_moves_the_last_caret_on() {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_text(OCCURRENCES);
+        e.set_caret_column(0, 0);
+        e.set_caret_line(1, 0, 0);
+    });
+    // Without a selection the caret jumps to the next occurrence of its word.
+    te.run(|e| e.skip_selection_for_next_occurrence());
+    assert_eq!(te.b.caret_count(), 1);
+    assert!(!te.b.has_selection(Some(0)));
+    assert_eq!(te.caret(0), (1, 13));
+    // In `other_test` the word is `other_test`, found only where it is: the caret goes to its
+    // start, then stays.
+    te.run(|e| e.skip_selection_for_next_occurrence());
+    assert_eq!(te.caret(0), (1, 7));
+    te.run(|e| e.skip_selection_for_next_occurrence());
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.caret(0), (1, 7));
+
+    te.run(|e| {
+        e.set_caret_column(0, 0);
+        e.set_caret_line(1, 0, 0);
+        e.add_selection_for_next_occurrence();
+    });
+    assert_eq!(sel(&te, 0), test_at((1, 0), (1, 4)));
+    let next = [
+        ((1, 13), (1, 17)),
+        ((2, 9), (2, 13)),
+        ((3, 5), (3, 9)),
+        ((1, 0), (1, 4)),
+    ];
+    for (from, to) in next {
+        te.run(|e| e.skip_selection_for_next_occurrence());
+        assert_eq!(te.b.caret_count(), 1);
+        assert_eq!(sel(&te, 0), test_at(from, to));
+        assert_eq!(te.caret(0), to);
+    }
+    // Add the next one, then skip the ones not wanted.
+    te.run(|e| e.add_selection_for_next_occurrence());
+    assert_eq!(te.b.caret_count(), 2);
+    assert_eq!(sel(&te, 1), test_at((1, 13), (1, 17)));
+    for (from, to) in [((2, 9), (2, 13)), ((3, 5), (3, 9))] {
+        te.run(|e| e.skip_selection_for_next_occurrence());
+        assert_eq!(te.b.caret_count(), 2);
+        assert_eq!(te.b.selected_text(Some(0)), "test");
+        assert_eq!(sel(&te, 1), test_at(from, to));
+        assert_eq!(te.caret(1), to);
+    }
+    // Back at the first occurrence: it merges with the main caret.
+    te.run(|e| e.skip_selection_for_next_occurrence());
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(sel(&te, 0), test_at((1, 0), (1, 4)));
+    assert_eq!(te.caret(0), (1, 4));
+}
+
+#[test]
+fn select_clamps_both_ends_in_either_direction() {
+    let mut te = text_edit();
+    te.run(|e| e.set_text("this is some text\nfor selection"));
+    te.signals();
+    let all = "this is some text\nfor selection";
+    let cases = [
+        ((-1, -1), (500, 500), all, true, (0, 0), (1, 13)),
+        ((500, 500), (-1, -1), all, false, (1, 13), (0, 0)),
+        ((0, 4), (0, 8), " is ", true, (0, 4), (0, 8)),
+        ((0, 8), (0, 4), " is ", false, (0, 8), (0, 4)),
+    ];
+    for (o, c, text, after, origin, caret) in cases {
+        te.run(|e| e.select(o, c, 0));
+        assert!(te.b.has_selection(None));
+        assert_eq!(te.b.selected_text(None), text);
+        assert_eq!(te.b.is_caret_after_selection_origin(0), after);
+        assert_eq!((te.origin(0), te.caret(0)), (origin, caret));
+        assert_eq!(te.b.selection_from(0), origin.min(caret));
+        assert_eq!(te.b.selection_to(0), origin.max(caret));
+        assert_eq!(te.signals(), (vec![], false, true, false));
+        te.run(|e| e.deselect(None));
+        assert!(!te.b.has_selection(None));
+        assert_eq!(te.signals(), NONE);
+    }
+    te.run(|e| {
+        e.select((0, 8), (0, 4), 0);
+        e.set_selecting_enabled(false);
+    });
+    assert!(!te.b.has_selection(None));
+    te.signals();
+    te.run(|e| e.select((0, 8), (0, 4), 0));
+    assert!(!te.b.has_selection(None));
+    assert_eq!(te.signals(), NONE);
+}
+
+#[test]
+fn delete_selection_removes_selections_and_undo_brings_them_back() {
+    let mut te = text_edit();
+    let text = "this is some text\nfor selection";
+    let cut = "thissome text\nfor selection";
+    te.run(|e| {
+        e.set_text(text);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(8, 0);
+        e.delete_selection(None);
+    });
+    assert_eq!(te.b.text(), text);
+    assert_eq!(te.caret(0), (0, 8));
+
+    // Backspace and delete_selection remove a selection alike.
+    for backspace in [true, false] {
+        te.run(|e| {
+            e.select((0, 4), (0, 8), 0);
+            if backspace {
+                e.backspace(None)
+            } else {
+                e.delete_selection(None)
+            }
+        });
+        assert!(!te.b.has_selection(None));
+        assert_eq!(te.b.text(), cut);
+        assert_eq!(te.caret(0), (0, 4));
+        te.run(|e| e.undo());
+        assert_eq!(te.b.text(), text);
+        assert!(te.b.has_selection(None));
+        assert_eq!((te.caret(0), te.origin(0)), ((0, 8), (0, 4)));
+        te.run(|e| e.redo());
+        assert_eq!(te.b.text(), cut);
+        assert!(!te.b.has_selection(None));
+        assert_eq!(te.caret(0), (0, 4));
+        te.run(|e| e.undo());
+        assert!(te.b.has_selection(None));
+    }
+
+    // Also while not editable, and then undo does nothing.
+    te.b.editable = false;
+    te.run(|e| e.delete_selection(None));
+    assert!(!te.b.has_selection(None));
+    assert_eq!(te.b.text(), cut);
+    te.run(|e| e.undo());
+    assert_eq!(te.b.text(), cut);
+    te.b.editable = true;
+
+    // Adjacent selections on one line.
+    te.run(|e| {
+        e.select((0, 0), (0, 5), 0);
+        e.add_caret(0, 8);
+        e.select((0, 5), (0, 8), 1);
+    });
+    assert_eq!(te.b.caret_count(), 2);
+    te.run(|e| e.delete_selection(None));
+    assert_eq!(te.b.text(), " text\nfor selection");
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.caret(0), (0, 0));
+
+    // A selection over two lines; carets without one stay.
+    te.run(|e| {
+        e.remove_secondary_carets();
+        e.select((1, 3), (0, 2), 0);
+        e.add_caret(1, 7);
+        e.delete_selection(None);
+    });
+    assert_eq!(te.b.text(), " t selection");
+    assert_eq!(te.b.caret_count(), 2);
+    assert!(!te.b.has_selection(None));
+    assert_eq!((te.caret(0), te.caret(1)), ((0, 2), (0, 6)));
+}
+
+#[test]
+fn complex_operations_nest_and_undo_as_one_with_versions() {
+    let mut te = text_edit();
+    assert!(!te.b.has_undo() && !te.b.has_redo());
+    assert_eq!((te.b.version(), te.b.saved_version()), (0, 0));
+    te.run(|e| {
+        e.begin_complex_operation();
+        e.begin_complex_operation();
+        e.begin_complex_operation();
+        e.insert_text_at_caret("test", None);
+    });
+    assert_eq!((te.b.version(), te.b.saved_version()), (1, 0));
+    assert!(te.b.has_undo() && !te.b.has_redo());
+    te.run(|e| {
+        e.end_complex_operation();
+        e.insert_text_at_caret(" nested", None);
+    });
+    assert_eq!(te.b.version(), 2);
+    assert!(te.b.has_undo() && !te.b.has_redo());
+    // Undo and redo in the middle of a group.
+    te.run(|e| e.undo());
+    assert!(te.b.has_redo());
+    te.run(|e| {
+        e.redo();
+        e.end_complex_operation();
+        e.insert_text_at_caret(" ops", None);
+    });
+    assert_eq!(te.b.version(), 3);
+    assert!(te.b.has_undo() && !te.b.has_redo());
+    te.run(|e| {
+        e.end_complex_operation();
+        e.tag_saved_version();
+    });
+    assert_eq!(te.b.saved_version(), 3);
+
+    te.run(|e| e.undo());
+    assert_eq!(te.b.line(0), "");
+    assert_eq!((te.b.version(), te.b.saved_version()), (0, 3));
+    assert!(!te.b.has_undo() && te.b.has_redo());
+    te.run(|e| e.redo());
+    assert_eq!(te.b.line(0), "test ops nested");
+    assert_eq!((te.b.version(), te.b.saved_version()), (3, 3));
+    assert!(te.b.has_undo() && !te.b.has_redo());
+
+    te.run(|e| e.clear_undo_history());
+    assert!(!te.b.has_undo() && !te.b.has_redo());
+    assert_eq!((te.b.version(), te.b.saved_version()), (3, 0));
+}
+
+#[test]
+fn undo_restores_the_carets_and_selections_a_group_started_with() {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_text("Godot Engine\nWaiting for Godot\nTest Text for multi carat\nLine 4 Text");
+        e.set_multiple_carets_enabled(true);
+        e.remove_secondary_carets();
+        e.deselect(None);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(0, 0);
+    });
+    let mut index = vec![0];
+    for i in 1..4 {
+        index.push(te.run(|e| e.add_caret(i, 0)).unwrap());
+    }
+    for (i, &c) in index.iter().enumerate() {
+        te.run(|e| e.select((i as i64, 0), (i as i64, 5), c));
+    }
+    let check = |te: &Te| {
+        assert_eq!(te.b.caret_count(), 4);
+        for (i, &c) in index.iter().enumerate() {
+            assert!(te.b.has_selection(Some(c)));
+            let range = (te.b.selection_from(c), te.b.selection_to(c));
+            assert_eq!(range, ((i, 0), (i, 5)));
+        }
+    };
+    check(&te);
+    te.run(|e| {
+        e.begin_complex_operation();
+        e.deselect(None);
+        e.set_text("New Line Text");
+        e.select((0, 0), (0, 7), 0);
+        e.end_complex_operation();
+    });
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.b.selected_text(Some(0)), "New Lin");
+    te.run(|e| e.undo());
+    check(&te);
+}
+
+#[test]
+fn search_wraps_around_the_text_by_case_and_whole_words() {
+    let mut te = text_edit();
+    te.run(|e| e.set_text("hay needle, hay\nHAY NEEDLE, HAY\nwordword.word.word"));
+    let b = &te.b;
+    let len = b.line_len(1);
+    let (case, whole, back) = (SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, SEARCH_BACKWARDS);
+    for flags in [0, case, whole, back] {
+        assert_eq!(b.search("test", flags, 0, 0), None);
+        assert_eq!(b.search("test", flags, 1, len), None);
+    }
+    // (line, column); Godot's oracle gives (column, line).
+    assert_eq!(b.search("needle", 0, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("needle", 0, 1, len), Some((0, 4)));
+    assert_eq!(b.search("needle", 0, 0, 5), Some((1, 4)));
+    assert_eq!(b.search("needle", back, 0, 0), Some((1, 4)));
+    assert_eq!(b.search("needle", back, 1, 5), Some((1, 4)));
+    assert_eq!(b.search("needle", back, 1, 3), Some((0, 4)));
+    assert_eq!(b.search("needle", case, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("needle", case | back, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("needle", whole | case, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("needle", whole | case | back, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("need", case, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("need", case | back, 0, 0), Some((0, 4)));
+    assert_eq!(b.search("need", whole | case, 0, 0), None);
+    assert_eq!(b.search("need", whole | case | back, 0, 0), None);
+    assert_eq!(b.search("word", whole, 2, 0), Some((2, 9)));
+    assert_eq!(b.search("word", whole, 2, 10), Some((2, 14)));
+    assert_eq!(b.search(".word", whole, 2, 0), Some((2, 8)));
+    assert_eq!(b.search("word.", whole, 2, 0), Some((2, 9)));
+    assert_eq!(b.search("", 0, 0, 0), None);
+    assert_eq!(b.search("needle", 0, 100, 0), None);
+    assert_eq!(b.search("needle", 0, 0, 100), None);
+}
+
+const LOREM: &str = "Lorem  ipsum dolor sit amet, consectetur adipiscing elit. Donec vasius mattis leo, sed porta ex lacinia bibendum. Nunc bibendum pellentesque.";
+
+#[test]
+fn caret_words_and_clamping() {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_line(0, LOREM);
+        for _ in 0..3 {
+            e.insert_line_at(0, LOREM).unwrap();
+        }
+        e.set_caret_column(0, 0);
+    });
+    assert_eq!(te.b.word_under_caret(None), "Lorem");
+    te.run(|e| e.set_caret_column(4, 0));
+    assert_eq!(te.b.word_under_caret(None), "Lorem");
+    te.run(|e| {
+        e.set_caret_column(1, 0);
+        e.add_caret(0, 15);
+    });
+    assert_eq!(te.b.word_under_caret(None), "Lorem\ndolor");
+    te.run(|e| {
+        e.remove_secondary_carets();
+        e.set_caret_column(5, 0);
+    });
+    assert_eq!(te.b.word_under_caret(None), "Lorem");
+    te.run(|e| e.set_caret_column(6, 0));
+    assert_eq!(te.b.word_under_caret(None), "");
+
+    te.run(|e| e.set_caret_line(1, 0, 0));
+    assert_eq!(te.b.caret_line(0), 1);
+    te.run(|e| e.set_caret_line(-1, 0, 0));
+    assert_eq!(te.b.caret_line(0), 0);
+    te.run(|e| e.set_caret_line(100, 0, 0));
+    assert_eq!(te.b.caret_line(0), 3);
+    te.run(|e| e.set_caret_column(-1, 0));
+    assert_eq!(te.b.caret_column(0), 0);
+    te.run(|e| e.set_caret_column(10_000_000, 0));
+    assert_eq!(te.b.caret_column(0), 141);
+}
+
+/// The multicaret tests' text with the caret at the start.
+fn multicaret() -> Te {
+    let mut te = text_edit();
+    te.run(|e| {
+        e.set_text("this is\nsome test\ntext");
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(0, 0);
+    });
+    te.signals();
+    te
+}
+
+#[test]
+fn add_caret_refuses_overlaps_and_remove_caret_keeps_the_main_one() {
+    let mut te = multicaret();
+    assert_eq!(te.run(|e| e.add_caret(0, 0)), None);
+    te.run(|e| e.select((2, 4), (0, 0), 0));
+    te.signals();
+    for (l, c) in [(0, 0), (2, 4), (1, 2)] {
+        assert_eq!(te.run(|e| e.add_caret(l, c)), None, "in the selection");
+    }
+    // Clamped into the selection too.
+    for (l, c) in [(-1, 0), (5, 0), (0, 100)] {
+        assert_eq!(te.run(|e| e.add_caret(l, c)), None);
+    }
+    assert_eq!(te.signals(), NONE);
+    assert_eq!(te.b.caret_count(), 1);
+    te.run(|e| e.deselect(None));
+    assert_eq!(te.signals(), NONE);
+
+    assert_eq!(te.run(|e| e.add_caret(0, 1)), Some(1));
+    assert_eq!(te.signals(), (vec![], false, true, false));
+    assert_eq!((te.caret(0), te.caret(1)), ((0, 0), (0, 1)));
+    te.run(|e| e.remove_caret(5));
+    assert_eq!(te.b.caret_count(), 2);
+    te.run(|e| e.remove_caret(0));
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.caret(0), (0, 1));
+    te.run(|e| e.remove_caret(0));
+    assert_eq!(te.b.caret_count(), 1);
+}
+
+#[test]
+fn sorted_carets_go_by_selection_start() {
+    let mut te = multicaret();
+    let mut sorted = |f: &dyn Fn(&mut MultilineEdit)| {
+        te.run(|e| {
+            e.remove_secondary_carets();
+            f(e);
+        });
+        te.b.sorted_carets(false)
+    };
+    let s = sorted(&|e| {
+        e.add_caret(0, 1);
+        e.add_caret(1, 0);
+    });
+    assert_eq!(s, [0, 1, 2]);
+    let s = sorted(&|e| {
+        e.set_caret_line(1, 0, 0);
+        e.add_caret(0, 1);
+        e.add_caret(0, 0);
+    });
+    assert_eq!(s, [2, 1, 0]);
+    let s = sorted(&|e| {
+        e.set_caret_line(0, 0, 0);
+        e.add_caret(1, 0);
+        e.add_caret(0, 1);
+        e.add_caret(1, 1);
+    });
+    assert_eq!(s, [0, 2, 1, 3]);
+    let s = sorted(&|e| {
+        e.add_caret(0, 1);
+        e.add_caret(1, 2);
+        e.add_caret(0, 2);
+        e.set_caret_column(1, 3);
+    });
+    assert_eq!(s, [0, 1, 3, 2]);
+    let s = sorted(&|e| {
+        e.select((1, 3), (1, 5), 0);
+        e.add_caret(2, 0);
+        e.select((1, 0), (2, 0), 1);
+    });
+    assert_eq!(s, [1, 0]);
+}
+
+fn reset(e: &mut MultilineEdit) {
+    e.remove_secondary_carets();
+    e.deselect(None);
+}
+
+#[test]
+fn merging_joins_touching_carets_and_overlapping_selections() {
+    let mut te = multicaret();
+    te.run(|e| {
+        e.set_text("this is some text\nfor selection");
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(4, 0);
+        e.add_caret(0, 6);
+        e.add_caret(1, 6);
+        e.merge_overlapping_carets();
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    let carets = [te.caret(0), te.caret(1), te.caret(2)];
+    assert_eq!(carets, [(0, 4), (0, 6), (1, 6)]);
+
+    // Not inside a multicaret edit; at its end.
+    te.run(|e| {
+        reset(e);
+        e.begin_multicaret_edit();
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(4, 0);
+        e.add_caret(0, 4);
+        e.merge_overlapping_carets();
+    });
+    assert!(te.b.is_in_multicaret_edit());
+    assert_eq!(te.b.caret_count(), 2);
+    te.run(|e| e.end_multicaret_edit());
+    assert!(!te.b.is_in_multicaret_edit());
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.caret(0), (0, 4));
+
+    // Selections apart, or only touching, stay.
+    te.run(|e| {
+        e.set_caret_column(4, 0);
+        e.add_caret(0, 2);
+        e.add_caret(1, 4);
+        e.select((0, 4), (1, 2), 0);
+        e.select((0, 2), (0, 3), 1);
+        e.select((1, 4), (1, 8), 2);
+        e.merge_overlapping_carets();
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(4, 0);
+        e.add_caret(1, 2);
+        e.select((0, 4), (1, 2), 0);
+        e.select((1, 2), (1, 5), 1);
+        e.merge_overlapping_carets();
+    });
+    assert_eq!(te.b.caret_count(), 2);
+
+    // Carets inside a selection join it.
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(3, 0);
+        e.add_caret(0, 2);
+        e.add_caret(1, 4);
+        e.add_caret(1, 8);
+        e.add_caret(1, 10);
+        e.select((0, 2), (1, 8), 0);
+        e.merge_overlapping_carets();
+    });
+    assert_eq!(te.b.caret_count(), 2);
+    let range = (te.b.selection_from(0), te.b.selection_to(0));
+    assert_eq!(range, ((0, 2), (1, 8)));
+    assert!(te.b.is_caret_after_selection_origin(0));
+    assert!(!te.b.has_selection(Some(1)));
+    assert_eq!(te.caret(1), (1, 10));
+
+    // Partly overlapping selections, and a smaller one inside a bigger one, become one.
+    type Pos = (i64, i64);
+    let cases: [[(Pos, Pos); 3]; 2] = [
+        [((0, 2), (0, 6)), ((0, 4), (1, 3)), ((1, 0), (1, 5))],
+        [((0, 2), (0, 6)), ((0, 8), (1, 3)), ((0, 2), (1, 5))],
+    ];
+    for sels in cases {
+        te.run(|e| {
+            reset(e);
+            e.set_caret_line(0, 0, 0);
+            e.set_caret_column(1, 0);
+            e.add_caret(0, 2);
+            e.add_caret(0, 3);
+            for (i, (o, c)) in sels.into_iter().enumerate() {
+                e.select(o, c, i);
+            }
+            e.merge_overlapping_carets();
+        });
+        assert_eq!(te.b.caret_count(), 1);
+        let range = (te.b.selection_from(0), te.b.selection_to(0));
+        assert_eq!(range, ((0, 2), (1, 5)));
+        assert!(te.b.is_caret_after_selection_origin(0));
+    }
+    // Equal selections.
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(1, 0);
+        e.add_caret(0, 2);
+        e.select((0, 2), (1, 6), 0);
+        e.select((0, 2), (1, 6), 1);
+        e.merge_overlapping_carets();
+    });
+    assert!(te.b.has_selection(Some(0)));
+    let range = (te.b.selection_from(0), te.b.selection_to(0));
+    assert_eq!(range, ((0, 2), (1, 6)));
+    assert!(te.b.is_caret_after_selection_origin(0));
+}
+
+#[test]
+fn collapse_carets_moves_carets_in_a_range_to_its_start() {
+    let mut te = multicaret();
+    te.run(|e| {
+        e.set_text("this is some text\nfor selection");
+        e.add_caret(0, 9);
+        e.add_caret(1, 0);
+        e.add_caret(1, 2);
+        e.add_caret(1, 6);
+        e.begin_multicaret_edit();
+        e.collapse_carets((0, 8), (1, 2), false);
+    });
+    assert_eq!(te.b.caret_count(), 5);
+    assert!(!te.b.has_selection(None));
+    let carets: Vec<_> = (0..5).map(|i| te.caret(i)).collect();
+    assert_eq!(carets, [(0, 0), (0, 8), (0, 8), (1, 2), (1, 6)]);
+    let ignored: Vec<_> = (0..5)
+        .map(|i| te.b.multicaret_edit_ignore_caret(i))
+        .collect();
+    assert_eq!(ignored, [false, true, true, false, false]);
+    // They merge at the end of the edit.
+    te.run(|e| e.end_multicaret_edit());
+    let carets: Vec<_> = (0..te.b.caret_count()).map(|i| te.caret(i)).collect();
+    assert_eq!(carets, [(0, 0), (0, 8), (1, 2), (1, 6)]);
+
+    te.run(|e| {
+        e.remove_secondary_carets();
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(3, 0);
+        e.add_caret(1, 2);
+        e.collapse_carets((0, 3), (1, 2), true);
+    });
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!(te.caret(0), (0, 3));
+
+    // An enclosed selection goes.
+    te.run(|e| {
+        e.select((0, 5), (0, 7), 0);
+        e.collapse_carets((0, 3), (1, 2), false);
+    });
+    assert!(!te.b.has_selection(None));
+    assert_eq!(te.caret(0), (0, 3));
+    // Only the caret end, or only the origin end, is inside.
+    te.run(|e| {
+        e.select((0, 1), (0, 7), 0);
+        e.collapse_carets((0, 3), (1, 2), false);
+    });
+    assert!(te.b.has_selection(None));
+    assert_eq!((te.caret(0), te.origin(0)), ((0, 3), (0, 1)));
+    te.run(|e| {
+        e.deselect(None);
+        e.select((0, 7), (0, 1), 0);
+        e.collapse_carets((0, 3), (1, 2), false);
+    });
+    assert!(te.b.has_selection(None));
+    assert_eq!((te.caret(0), te.origin(0)), ((0, 1), (0, 3)));
+}
+
+#[test]
+fn add_caret_at_carets_adds_a_caret_a_line_away_at_the_same_x() {
+    let mut te = multicaret();
+    te.run(|e| {
+        e.set_caret_line(1, 0, 0);
+        e.set_caret_column(9, 0);
+        e.add_caret_at_carets(true);
+    });
+    // The column clamps.
+    assert_eq!(te.b.caret_count(), 2);
+    assert_eq!((te.caret(0), te.caret(1)), ((1, 9), (2, 4)));
+    te.run(|e| e.add_caret_at_carets(true));
+    assert_eq!(te.b.caret_count(), 2, "nothing below the last line");
+    te.run(|e| e.add_caret_at_carets(false));
+    assert_eq!(te.b.caret_count(), 3);
+    assert!(!te.b.has_selection(None));
+    let carets: Vec<_> = (0..3).map(|i| te.caret(i)).collect();
+    assert_eq!(carets, [(1, 9), (2, 4), (0, 7)]);
+    te.run(|e| e.add_caret_at_carets(false));
+    assert_eq!(te.b.caret_count(), 3, "nothing above the first line");
+
+    // A selection on the last or first line adds nothing.
+    te.run(|e| {
+        e.remove_secondary_carets();
+        e.select((2, 1), (2, 4), 0);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 1);
+    assert_eq!((te.origin(0), te.caret(0)), ((2, 1), (2, 4)));
+    te.run(|e| {
+        e.select((0, 1), (0, 4), 0);
+        e.add_caret_at_carets(false);
+    });
+    assert_eq!(te.b.caret_count(), 1);
+
+    // Selections are copied; in the default font these are the same positions.
+    te.run(|e| {
+        e.select((0, 0), (0, 4), 0);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 2);
+    assert_eq!((te.origin(0), te.caret(0)), ((0, 0), (0, 4)));
+    assert!(te.b.has_selection(Some(1)));
+    assert_eq!((te.origin(1), te.caret(1)), ((1, 0), (1, 3)));
+    te.run(|e| e.add_caret_at_carets(true));
+    assert_eq!(te.b.caret_count(), 3);
+    assert_eq!((te.origin(1), te.caret(1)), ((1, 0), (1, 3)));
+    assert_eq!((te.origin(2), te.caret(2)), ((2, 0), (2, 4)));
+
+    // The visual x stays across lines it does not fit.
+    te.run(|e| e.set_text("\tthis is\nsome\n\ttest text"));
+    let three = |te: &Te| (0..3).map(|i| te.caret(i)).collect::<Vec<_>>();
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(6, 0);
+        e.add_caret_at_carets(true);
+        e.add_caret_at_carets(true);
+    });
+    assert!(!te.b.has_selection(None));
+    assert_eq!(three(&te), [(0, 6), (1, 4), (2, 6)]);
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(2, 0, 0);
+        e.set_caret_column(9, 0);
+        e.add_caret_at_carets(false);
+        e.add_caret_at_carets(false);
+    });
+    assert_eq!(three(&te), [(2, 9), (1, 4), (0, 8)]);
+    te.run(|e| {
+        reset(e);
+        e.select((0, 8), (0, 5), 0);
+        e.add_caret_at_carets(true);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    assert_eq!((te.origin(0), te.caret(0)), ((0, 8), (0, 5)));
+    assert!(!te.b.has_selection(Some(1)));
+    assert_eq!(te.caret(1), (1, 4));
+    assert_eq!((te.origin(2), te.caret(2)), ((2, 7), (2, 5)));
+    te.run(|e| {
+        reset(e);
+        e.select((2, 9), (2, 5), 0);
+        e.add_caret_at_carets(false);
+        e.add_caret_at_carets(false);
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    assert_eq!((te.origin(0), te.caret(0)), ((2, 9), (2, 5)));
+    assert!(!te.b.has_selection(Some(1)));
+    assert_eq!(te.caret(1), (1, 4));
+    assert_eq!((te.origin(2), te.caret(2)), ((0, 8), (0, 5)));
+
+    // Overlapping selections merge.
+    te.run(|e| {
+        reset(e);
+        e.select((0, 1), (0, 5), 0);
+        e.add_caret(1, 0);
+        e.select((1, 1), (1, 3), 1);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 3);
+    assert_eq!((te.origin(0), te.caret(0)), ((0, 1), (0, 5)));
+    assert_eq!((te.origin(1), te.caret(1)), ((1, 1), (1, 4)));
+    assert_eq!((te.origin(2), te.caret(2)), ((2, 0), (2, 3)));
+
+    // A selection over two lines.
+    te.run(|e| {
+        reset(e);
+        e.set_caret_line(0, 0, 0);
+        e.set_caret_column(1, 0);
+        e.select((0, 3), (1, 1), 0);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 2);
+    assert_eq!((te.origin(0), te.caret(0)), ((0, 3), (1, 1)));
+    assert_eq!((te.origin(1), te.caret(1)), ((1, 3), (2, 0)));
+
+    te.run(|e| {
+        e.remove_secondary_carets();
+        e.set_multiple_carets_enabled(false);
+        e.add_caret_at_carets(true);
+    });
+    assert_eq!(te.b.caret_count(), 1);
 }
