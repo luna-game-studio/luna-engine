@@ -2,6 +2,8 @@
 
 pub mod button;
 mod button_look;
+pub mod color;
+pub mod color_picker;
 pub mod dialog;
 pub mod file_dialog;
 pub mod foldable;

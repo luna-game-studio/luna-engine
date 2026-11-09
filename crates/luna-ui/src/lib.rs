@@ -221,6 +221,7 @@ pub fn init(world: &mut World) {
     widgets::item_list::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
+    widgets::color_picker::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -263,6 +264,7 @@ impl Module for UiModule {
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 0)
+            .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -318,6 +320,7 @@ impl Module for UiModule {
         widgets::item_list::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
+        widgets::color_picker::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

@@ -397,6 +397,7 @@ impl Cache {
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
+        widgets::color_picker::step(world);
         widgets::range::sync(world);
         widgets::graph::sync(world);
         widgets::foldable::sync(world);
@@ -427,6 +428,7 @@ impl Cache {
         }
         widgets::tabs::paint(world);
         widgets::split::paint(world);
+        widgets::color_picker::after_layout(world);
         widgets::joystick::sync(world);
     }
 

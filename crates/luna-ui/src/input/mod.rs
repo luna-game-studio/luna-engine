@@ -348,6 +348,7 @@ impl Router {
         self.drag.seen = dnd::dragging(world);
         self.tooltip_tick(world);
         widgets::spin_box::tick(world);
+        widgets::color_picker::step(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were

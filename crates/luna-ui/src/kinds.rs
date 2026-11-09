@@ -107,6 +107,7 @@ fn builtin(world: &mut World) {
     widgets::item_list::define_kinds(world);
     widgets::text_edit::define_kinds(world);
     widgets::graph::define_kinds(world);
+    widgets::color_picker::define_kinds(world);
     overlay::define_kinds(world);
 }
 
