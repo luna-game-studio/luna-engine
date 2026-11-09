@@ -3,6 +3,9 @@
 
 const raw = globalThis.__luna_raw;
 delete globalThis.__luna_raw;
+// `Function`, kept by the pruning before it removed the global, for generated readers.
+const compile = globalThis.__luna_function;
+delete globalThis.__luna_function;
 
 const CODES = raw.statuses;
 const NAMES = {};
@@ -219,7 +222,13 @@ function record(desc) {
     }
     return into;
   };
-  return { buffer, bytes, put, take };
+  // `fresh()` reads every field into a new object through a function generated for the layout:
+  // a literal of fixed shape costs a fraction of filling an object key by key.
+  const value = (f, k) => f.count === 1 ? `g${k}(0)`
+    : "[" + Array.from({ length: f.count }, (_, j) => `g${k}(0, ${j})`).join(", ") + "]";
+  const body = "return () => ({ " + fields.map((f, k) => `${JSON.stringify(f.name)}: ${value(f, k)}`).join(", ") + " });";
+  const fresh = compile(...fields.map((_, k) => "g" + k), body)(...fields.map((f) => f.get));
+  return { buffer, bytes, put, take, fresh };
 }
 
 function isHandle(h, what) {
@@ -427,7 +436,7 @@ function get(e, h) {
   const r = raw.read_component(e, h.id, s.buffer);
   if (r === CODES.NOT_FOUND) return undefined;
   check(r);
-  return s.take({});
+  return s.fresh();
 }
 
 /** The events of channel `ch` from cursor `since` on: `len`, `next` (the cursor to read from

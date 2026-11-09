@@ -245,7 +245,7 @@ impl Scope<'_, '_> {
     fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
         if let Scope::Chunk { .. } | Scope::Read { .. } = self {
             let id = self.reader().blob_id(name);
-            let id = id.ok_or((status::NOT_FOUND, format!("no blob named `{name}`")))?;
+            let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
             return Ok(f64::from(id.0));
         }
         Ok(f64::from(self.world("blob()")?.register_blob(name).0))
@@ -256,7 +256,7 @@ impl Scope<'_, '_> {
             Scope::Chunk { .. } | Scope::Read { .. } => self
                 .reader()
                 .find_singleton(name)
-                .ok_or((status::NOT_FOUND, format!("no singleton named `{name}`")))?,
+                .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?,
             _ => self.world("singleton()")?.singleton(name),
         };
         Ok(e.to_bits() as f64)
@@ -268,7 +268,7 @@ impl Scope<'_, '_> {
 
     fn symbol_name(&mut self, id: u32) -> Result<String, Fail> {
         let name = self.reader().symbol_name(Symbol(id));
-        let name = name.ok_or((status::NOT_FOUND, format!("no symbol {id}")))?;
+        let name = name.ok_or_else(|| (status::NOT_FOUND, format!("no symbol {id}")))?;
         Ok(name.to_string())
     }
 
@@ -364,7 +364,7 @@ impl Scope<'_, '_> {
     ) -> Result<f64, Fail> {
         let api = apis
             .get(api as usize)
-            .ok_or((status::NOT_FOUND, format!("no API handle {api}")))?;
+            .ok_or_else(|| (status::NOT_FOUND, format!("no API handle {api}")))?;
         let world = match self {
             // SAFETY: see `Scope::Chunk::world`.
             Scope::Chunk { world, .. } | Scope::Read { world, .. } => {
@@ -443,12 +443,12 @@ impl Scope<'_, '_> {
         let id = ComponentId(id);
         let size = world
             .component_desc(id)
-            .ok_or((status::NOT_FOUND, format!("no component {}", id.0)))?
+            .ok_or_else(|| (status::NOT_FOUND, format!("no component {}", id.0)))?
             .size as usize;
-        let p = world.get_raw(e, id).ok_or((
-            status::NOT_FOUND,
-            format!("entity {} has no component {}", e.to_bits(), id.0),
-        ))?;
+        let p = world.get_raw(e, id).ok_or_else(|| {
+            let why = format!("entity {} has no component {}", e.to_bits(), id.0);
+            (status::NOT_FOUND, why)
+        })?;
         if out.len() != size {
             let n = out.len();
             return Err(invalid(format!(
@@ -478,7 +478,7 @@ impl Scope<'_, '_> {
         let ch = ChannelId(channel);
         let size = world
             .channel_desc(ch)
-            .ok_or((status::NOT_FOUND, format!("no channel {channel}")))?
+            .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?
             .record
             .size;
         let mut cursor = EventCursor {
@@ -526,9 +526,9 @@ impl Scope<'_, '_> {
         let world = self.reader();
         world
             .blob_name(BlobId(blob))
-            .ok_or((status::NOT_FOUND, format!("no blob {blob}")))?;
+            .ok_or_else(|| (status::NOT_FOUND, format!("no blob {blob}")))?;
         let b = world.blob(e, BlobId(blob));
-        let b = b.ok_or((status::NOT_FOUND, format!("entity has no blob {blob}")))?;
+        let b = b.ok_or_else(|| (status::NOT_FOUND, format!("entity has no blob {blob}")))?;
         Ok(b.to_vec())
     }
 
@@ -608,7 +608,7 @@ impl Scope<'_, '_> {
                 let world = unsafe { &**world };
                 let d = world
                     .channel_desc(ch)
-                    .ok_or((status::NOT_FOUND, format!("no channel {channel}")))?;
+                    .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?;
                 match boundary.send_denied(world, ch) {
                     Some(why) => Err((status::DENIED, format!("sends to {why}"))),
                     None => Ok((d.record.size, d.payload_bytes)),

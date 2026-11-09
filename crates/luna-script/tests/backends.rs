@@ -81,6 +81,46 @@ fn every_built_backend_runs_the_same_module() {
     }
 }
 
+#[test]
+fn rows_of_small_and_large_chunks_are_written_on_every_backend() {
+    let js = r#"
+        import { component, system, u32, u8 } from "luna";
+        const N = component("t.rows::N", { value: u32, twice: u32 });
+        component("t.rows::A", { v: u8 });
+        component("t.rows::B", { v: u8 });
+        export function load() {
+          system({ name: "t.rows.twice", query: { write: [N] }, run(chunk) {
+            const n = chunk.write(N);
+            for (let i = 0; i < chunk.len; i++) n.setTwice(i, n.value(i) * 2);
+          }});
+        }
+        "#;
+    for backend in backends() {
+        let mut app = app();
+        with_backend(backend, || script(&mut app, "t.rows", "", js).unwrap());
+        // Two small archetypes and one large one, interleaved in spawn order.
+        let mut all = Vec::new();
+        for i in 0..1000u32 {
+            let n: Vec<u8> = [i, 0].iter().flat_map(|v| v.to_ne_bytes()).collect();
+            let tag = ["t.rows::A", "t.rows::B"][i as usize % 2];
+            let parts: &[(&str, &[u8])] = if i < 20 {
+                &[("t.rows::N", &n), (tag, &[0])]
+            } else {
+                &[("t.rows::N", &n)]
+            };
+            all.push((i, spawn(&mut app, parts)));
+        }
+
+        app.update();
+
+        for (i, e) in all {
+            let b = read(&app, e, "t.rows::N").unwrap();
+            let twice = u32::from_ne_bytes(b[4..8].try_into().unwrap());
+            assert_eq!(twice, i * 2, "{backend:?}, row {i}");
+        }
+    }
+}
+
 const TABLE: &str = r#"{
   "api": {"name": "t.add.v1", "minor": 0},
   "functions": [

@@ -3,10 +3,13 @@
 //! One platform per process and one isolate per script module, shared between threads through
 //! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
 //! `chunk` entry) waits its turn. Every raw function of `raw::RAW` is a function over one
-//! callback that dispatches through the table. A chunk call hands the script its columns as
-//! external backing stores, detached when the call returns; a small chunk's rows are copied
-//! into buffers the engine keeps instead, since making an external buffer costs more than
-//! copying a few rows, and the runtime reuses its typed arrays over a buffer it saw before.
+//! callback that dispatches through the table, and `read_component` (a chunk's `get`) is also a
+//! fast API call. A chunk call hands the script its columns as external backing stores,
+//! detached when the call returns. The rows of small chunk calls are instead copied, one call
+//! after another, into buffers the engine keeps, and run in one call into the script: making
+//! external buffers and entering the script per chunk would cost more than the rows' work when
+//! a query matches many small archetypes; the runtime reuses its typed arrays over a buffer it
+//! saw before.
 //! There is no fuel: a trusted module that loops hangs the frame, as a native module would. Its
 //! heap is limited: a module that reaches the limit is terminated and faults with `LIMIT`.
 
@@ -20,13 +23,15 @@ use luna_abi::status;
 use v8::Local;
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
-use crate::raw::{Arg, Fail, Kind, RAW, Ret, Shared};
+use crate::raw::{Arg, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
 const HEAP: usize = 512 << 20;
 /// Chunk calls of at most this many rows copy their rows into the engine's buffers.
 const COPY_ROWS: usize = 256;
+/// Rows of small chunk calls the engine runs in one call into the script, at most.
+const BATCH_ROWS: usize = 4096;
 const PENDING: &str = "a promise was still pending when the call returned";
 
 /// Starts V8 once per process. The platform is the unprotected one: the engine's threads
@@ -43,7 +48,8 @@ fn platform() {
 
 /// What the raw functions and module resolution reach through the isolate.
 struct Slot {
-    shared: Arc<Shared>,
+    /// Keeps what the raw functions' `Bound`s point at.
+    _shared: Arc<Shared>,
     program: Arc<Program>,
     /// Compiled modules by name, and their names by identity hash.
     modules: HashMap<String, v8::Global<v8::Module>>,
@@ -95,12 +101,25 @@ struct Kept {
     pool: Vec<Option<Pooled>>,
 }
 
+/// What a raw function's callback gets as its data: the function and the module's shared
+/// state, without a lookup.
+struct Bound {
+    shared: *const Shared,
+    f: &'static RawFn,
+}
+
+// SAFETY: `shared` is the isolate slot's `Arc<Shared>`, alive as long as the isolate.
+unsafe impl Send for Bound {}
+unsafe impl Sync for Bound {}
+
 /// A script module's V8 isolate and context.
 pub(crate) struct V8 {
     // Dropped first: its handles are released before the isolate goes.
     kept: Mutex<Kept>,
     isolate: v8::SharedIsolate,
     heap: Box<Heap>,
+    /// The raw functions' data, which their callbacks point at.
+    _bound: Box<[Bound]>,
 }
 
 /// How a call into the script ended.
@@ -336,18 +355,18 @@ fn buffer<'s>(scope: &v8::PinScope<'s, '_>, bytes: Vec<u8>) -> Local<'s, v8::Arr
     v8::ArrayBuffer::with_backing_store(scope, &store)
 }
 
-/// The callback of every raw function: the function's index in `RAW` is its data.
+/// The callback of every raw function: its data is the function's [`Bound`].
 fn raw_call(
     scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let index = args.data().uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let Some(f) = RAW.get(index) else { return };
-    let Some(slot) = scope.get_slot::<Slot>() else {
+    let Ok(data) = Local::<v8::External>::try_from(args.data()) else {
         return;
     };
-    let shared = Arc::as_ptr(&slot.shared);
+    // SAFETY: the engine keeps its `Bound`s as long as its isolate.
+    let Bound { shared, f } = unsafe { &*(data.value() as *const Bound) };
+    let (shared, f) = (*shared, *f);
     let mut a = [Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0)];
     for (k, kind) in f.args.iter().enumerate() {
         let v = args.get(k as i32);
@@ -368,7 +387,7 @@ fn raw_call(
             }
         };
     }
-    // SAFETY: the slot lives as long as the isolate.
+    // SAFETY: as for `Bound`.
     let shared = unsafe { &*shared };
     let a = &mut a[..f.args.len()];
     let r = if f.calls_out {
@@ -406,6 +425,47 @@ fn raw_call(
     }
 }
 
+/// `read_component` (a chunk's `get`, once per row) as a V8 fast API call: optimized code
+/// calls it directly with unboxed arguments instead of through `raw_call`.
+unsafe extern "C" fn fast_read_component(
+    _: Local<v8::Value>,
+    e: f64,
+    id: u32,
+    out: Local<v8::Value>,
+    options: *mut v8::fast_api::FastApiCallbackOptions,
+) -> f64 {
+    // SAFETY: V8 passes this call's options, whose data is the function's `Bound`.
+    let data = unsafe { (*options).data };
+    let Ok(data) = Local::<v8::External>::try_from(data) else {
+        return f64::from(status::FAILED);
+    };
+    // SAFETY: as in `raw_call`.
+    let shared = unsafe { &*(*(data.value() as *const Bound)).shared };
+    let mut a = [Arg::Num(e), Arg::Num(f64::from(id)), Arg::Bytes(bytes(out))];
+    match shared.raw(Raw::ReadComponent, &mut a) {
+        Ret::Num(n) => n,
+        _ => f64::from(status::FAILED),
+    }
+}
+
+const FAST_READ_COMPONENT: v8::fast_api::CFunction = {
+    use v8::fast_api::{CFunction, CFunctionInfo, Int64Representation, Type};
+    CFunction::new(
+        fast_read_component as *const c_void,
+        &CFunctionInfo::new(
+            Type::Float64.as_info(),
+            &[
+                Type::V8Value.as_info(),
+                Type::Float64.as_info(),
+                Type::Uint32.as_info(),
+                Type::V8Value.as_info(),
+                Type::CallbackOptions.as_info(),
+            ],
+            Int64Representation::Number,
+        ),
+    )
+};
+
 unsafe extern "C" fn keep(_: *mut c_void, _: usize, _: *mut c_void) {}
 
 /// An `ArrayBuffer` over `len` bytes at `p`, which V8 does not free.
@@ -428,21 +488,13 @@ unsafe fn external<'s>(
     v8::ArrayBuffer::with_backing_store(scope, &store.make_shared())
 }
 
-/// A buffer for `len` bytes at `p`: an external one, or with `copy` the pool's buffer `slot`
-/// holding a copy of them.
-fn place<'s>(
-    scope: &v8::PinScope<'s, '_>,
-    pool: &mut Vec<Option<Pooled>>,
-    copy: bool,
+/// The pool's buffer `slot`, made to hold at least `len` bytes if it does not.
+fn pooled<'p>(
+    scope: &v8::PinScope,
+    pool: &'p mut Vec<Option<Pooled>>,
     slot: usize,
-    p: *mut u8,
     len: usize,
-) -> Local<'s, v8::ArrayBuffer> {
-    if !copy {
-        // SAFETY: the chunk's rows stay valid while the script runs; the caller detaches the
-        // buffer before it returns.
-        return unsafe { external(scope, p, len) };
-    }
+) -> &'p Pooled {
     if pool.len() <= slot {
         pool.resize_with(slot + 1, || None);
     }
@@ -457,71 +509,144 @@ fn place<'s>(
             len: size,
         });
     }
-    let b = pool[slot].as_ref().expect("made above");
-    // SAFETY: the pooled buffer holds at least `len` bytes, the rows at `p` hold `len`.
-    unsafe { std::ptr::copy_nonoverlapping(p, b.data, len) };
-    Local::new(scope, &b.buffer)
+    pool[slot].as_ref().expect("made above")
 }
 
-/// One call of a system's `run` over a chunk call: the columns in external buffers detached
-/// after it, or for a small chunk copied into pooled buffers and the written ones copied back.
-#[allow(clippy::too_many_arguments)]
-fn run_chunk<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    heap: &Heap,
-    pool: &mut Vec<Option<Pooled>>,
+/// Small chunk calls waiting for one call into the script: their rows copied one after another
+/// into the pool's buffers (the entities, one per query term, the marks), and where the
+/// written rows go back. The rows stay valid until the system's run ends, since commands wait
+/// for it; a chunk call with marks is run at once, since the query reads its marks when it
+/// returns.
+#[derive(Default)]
+struct Batch {
+    rows: usize,
+    /// Per chunk call: its first row in the batch, its rows and its columns.
+    spans: Vec<(usize, usize, Vec<(*mut u8, usize, bool)>)>,
+    marks: Option<*mut u8>,
+}
+
+impl Batch {
+    /// Copies chunk call `c`'s rows in after the batch's.
+    fn push(&mut self, scope: &v8::PinScope, pool: &mut Vec<Option<Pooled>>, c: &ChunkCall) {
+        let ents = (c.entities as *mut u8, c.rows * 8, true);
+        let marks = c.marks.map(|m| (m, c.rows, false));
+        let parts = std::iter::once(ents)
+            .chain(c.columns.iter().copied())
+            .chain(marks);
+        for (slot, (p, len, _)) in parts.enumerate() {
+            let size = len / c.rows;
+            let b = pooled(scope, pool, slot, BATCH_ROWS * size);
+            // SAFETY: the pooled buffer holds `BATCH_ROWS` rows and the batch has room for
+            // these; the chunk call's rows hold `len` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(p, b.data.add(self.rows * size), len) };
+        }
+        self.spans.push((self.rows, c.rows, c.columns.to_vec()));
+        self.marks = c.marks;
+        self.rows += c.rows;
+    }
+
+    /// Runs the system's `run` over the batched rows and copies the written ones back.
+    fn flush<'s>(
+        &mut self,
+        scope: &mut v8::PinScope<'s, '_>,
+        heap: &Heap,
+        pool: &[Option<Pooled>],
+        call: &Call<'s>,
+    ) -> Result<(), Fail> {
+        let Some((_, _, first)) = self.spans.first() else {
+            return Ok(());
+        };
+        let n = first.len();
+        let pooled = |slot: usize| pool[slot].as_ref().expect("pushed");
+        v8::scope!(let hs, &mut *scope);
+        let mut buffers: Vec<Local<v8::Value>> = Vec::with_capacity(n + 2);
+        for slot in 0..n + 1 + usize::from(self.marks.is_some()) {
+            buffers.push(Local::new(hs, &pooled(slot).buffer).into());
+        }
+        let marks = match self.marks {
+            Some(_) => buffers[n + 1],
+            None => v8::undefined(hs).into(),
+        };
+        let columns = v8::Array::new_with_elements(hs, &buffers[1..n + 1]).into();
+        let r = call.run(hs, heap, self.rows, buffers[0], columns, marks);
+        for (at, rows, columns) in self.spans.drain(..) {
+            for (k, &(p, len, read_only)) in columns.iter().enumerate() {
+                if !read_only {
+                    let from = pooled(k + 1).data.wrapping_add(at * (len / rows));
+                    // SAFETY: as when the rows were copied in.
+                    unsafe { std::ptr::copy_nonoverlapping(from, p, len) };
+                }
+            }
+        }
+        if let Some(m) = self.marks.take() {
+            // SAFETY: a batch with marks holds one chunk call, whose marks hold `rows` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(pooled(n + 1).data, m, self.rows) };
+        }
+        self.rows = 0;
+        r
+    }
+}
+
+/// What every call of one system's `run` passes: the entry point, the system and the clock.
+struct Call<'s> {
     run: Local<'s, v8::Function>,
     recv: Local<'s, v8::Value>,
-    clock: [Local<'s, v8::Value>; 3],
+    system: Local<'s, v8::Value>,
+    dt: Local<'s, v8::Value>,
+    step: Local<'s, v8::Value>,
+}
+
+impl<'s> Call<'s> {
+    fn run(
+        &self,
+        scope: &mut v8::PinScope,
+        heap: &Heap,
+        rows: usize,
+        entities: Local<v8::Value>,
+        columns: Local<v8::Value>,
+        marks: Local<v8::Value>,
+    ) -> Result<(), Fail> {
+        let rows = v8::Integer::new_from_unsigned(scope, rows as u32).into();
+        let args = [
+            self.system,
+            rows,
+            entities,
+            columns,
+            marks,
+            self.dt,
+            self.step,
+        ];
+        v8::tc_scope!(let tc, &mut *scope);
+        let r = self.run.call(tc, self.recv, &args);
+        settled!(heap, tc, r).map(|_| ())
+    }
+}
+
+/// One call of a system's `run` over a large chunk call, its columns in external buffers
+/// detached when it returns.
+fn run_chunk(
+    scope: &mut v8::PinScope,
+    heap: &Heap,
+    call: &Call,
     c: &ChunkCall,
 ) -> Result<(), Fail> {
     v8::scope!(let hs, &mut *scope);
-    let copy = c.rows <= COPY_ROWS;
-    let ents = place(hs, pool, copy, 0, c.entities as *mut u8, c.rows * 8);
-    let mut columns = Vec::with_capacity(c.columns.len());
-    for (k, &(p, len, _)) in c.columns.iter().enumerate() {
-        columns.push(place(hs, pool, copy, k + 1, p, len));
-    }
-    let marks_slot = c.columns.len() + 1;
-    let marks = c
-        .marks
-        .map(|p| place(hs, pool, copy, marks_slot, p, c.rows));
+    // SAFETY (for every buffer): the chunk's rows stay valid while the script runs, and the
+    // buffers are detached before this returns.
+    let ents = unsafe { external(hs, c.entities as *mut u8, c.rows * 8) };
+    let columns = c.columns.iter();
+    let columns = columns.map(|&(p, len, _)| unsafe { external(hs, p, len) });
+    let columns: Vec<Local<v8::ArrayBuffer>> = columns.collect();
+    let marks = c.marks.map(|m| unsafe { external(hs, m, c.rows) });
     let list: Vec<Local<v8::Value>> = columns.iter().map(|&b| b.into()).collect();
-    let args = [
-        clock[0],
-        v8::Integer::new_from_unsigned(hs, c.rows as u32).into(),
-        ents.into(),
-        v8::Array::new_with_elements(hs, &list).into(),
-        match marks {
-            Some(m) => m.into(),
-            None => v8::undefined(hs).into(),
-        },
-        clock[1],
-        clock[2],
-    ];
-    let r = {
-        v8::tc_scope!(let tc, hs);
-        let r = run.call(tc, recv, &args);
-        settled!(heap, tc, r).map(|_| ())
+    let list = v8::Array::new_with_elements(hs, &list).into();
+    let m = match marks {
+        Some(m) => m.into(),
+        None => v8::undefined(hs).into(),
     };
-    if copy {
-        let back = |slot: usize, p: *mut u8, len: usize| {
-            let b = pool[slot].as_ref().expect("placed above");
-            // SAFETY: as when the rows were copied in.
-            unsafe { std::ptr::copy_nonoverlapping(b.data, p, len) };
-        };
-        for (k, &(p, len, read_only)) in c.columns.iter().enumerate() {
-            if !read_only {
-                back(k + 1, p, len);
-            }
-        }
-        if let Some(p) = c.marks {
-            back(marks_slot, p, c.rows);
-        }
-    } else {
-        for b in columns.into_iter().chain([ents]).chain(marks) {
-            let _ = b.detach(None);
-        }
+    let r = call.run(hs, heap, c.rows, ents.into(), list, m);
+    for b in columns.into_iter().chain([ents]).chain(marks) {
+        let _ = b.detach(None);
     }
     r
 }
@@ -540,8 +665,15 @@ impl V8 {
         });
         let data = &*heap as *const Heap as *mut c_void;
         isolate.add_near_heap_limit_callback(near_heap_limit, data);
+        let bound: Box<[Bound]> = RAW
+            .iter()
+            .map(|f| Bound {
+                shared: Arc::as_ptr(&shared),
+                f,
+            })
+            .collect();
         isolate.set_slot(Slot {
-            shared,
+            _shared: shared,
             program,
             modules: HashMap::new(),
             names: HashMap::new(),
@@ -553,12 +685,13 @@ impl V8 {
             v8::scope!(let hs, &mut *locker);
             let context = v8::Context::new(hs, Default::default());
             let scope = &mut v8::ContextScope::new(hs, context);
-            Self::setup(scope, &heap, context).map_err(|(_, why)| why)?
+            Self::setup(scope, &heap, &bound, context).map_err(|(_, why)| why)?
         };
         Ok(V8 {
             kept: Mutex::new(kept),
             isolate,
             heap,
+            _bound: bound,
         })
     }
 
@@ -566,6 +699,7 @@ impl V8 {
     fn setup(
         scope: &mut v8::PinScope,
         heap: &Heap,
+        bound: &[Bound],
         context: Local<v8::Context>,
     ) -> Result<Kept, Fail> {
         {
@@ -584,12 +718,19 @@ impl V8 {
             set(scope, statuses, name, code);
         }
         set(scope, raw, "statuses", statuses.into());
-        for (i, f) in RAW.iter().enumerate() {
-            let data = v8::Integer::new_from_unsigned(scope, i as u32);
-            let func = v8::Function::builder(raw_call)
-                .data(data.into())
-                .build(scope);
-            let func = func.ok_or((status::FAILED, format!("cannot bind `{}`", f.name)))?;
+        for b in bound {
+            let (f, data) = (b.f, b as *const Bound as *mut c_void);
+            let data = v8::External::new(scope, data);
+            let func = if matches!(f.raw, Raw::ReadComponent) {
+                let t = v8::FunctionTemplate::builder(raw_call).data(data.into());
+                t.build_fast(scope, &[FAST_READ_COMPONENT])
+                    .get_function(scope)
+            } else {
+                v8::Function::builder(raw_call)
+                    .data(data.into())
+                    .build(scope)
+            };
+            let func = func.ok_or_else(|| (status::FAILED, format!("cannot bind `{}`", f.name)))?;
             set(scope, raw, f.name, func.into());
         }
         let global = context.global(scope);
@@ -660,15 +801,29 @@ impl Engine for V8 {
         let heap = &*self.heap;
         self.with(|scope, kept| {
             let raw = Local::new(scope, &kept.raw);
-            let run = entry(scope, raw, "run_chunk")?;
-            let recv = v8::undefined(scope).into();
-            let clock = [
-                v8::Integer::new_from_unsigned(scope, system).into(),
-                v8::Number::new(scope, dt).into(),
-                v8::Number::new(scope, step).into(),
-            ];
-            let pool = &mut kept.pool;
-            feed(&mut |c: &ChunkCall| run_chunk(scope, heap, pool, run, recv, clock, c))
+            let call = Call {
+                run: entry(scope, raw, "run_chunk")?,
+                recv: v8::undefined(scope).into(),
+                system: v8::Integer::new_from_unsigned(scope, system).into(),
+                dt: v8::Number::new(scope, dt).into(),
+                step: v8::Number::new(scope, step).into(),
+            };
+            let (pool, mut batch) = (&mut kept.pool, Batch::default());
+            let r = feed(&mut |c: &ChunkCall| {
+                if c.rows > COPY_ROWS {
+                    batch.flush(scope, heap, pool, &call)?;
+                    return run_chunk(scope, heap, &call, c);
+                }
+                if batch.rows + c.rows > BATCH_ROWS {
+                    batch.flush(scope, heap, pool, &call)?;
+                }
+                batch.push(scope, pool, c);
+                if c.marks.is_some() {
+                    batch.flush(scope, heap, pool, &call)?;
+                }
+                Ok(())
+            });
+            r.and_then(|()| batch.flush(scope, heap, &kept.pool, &call))
         })
     }
 
@@ -679,7 +834,7 @@ impl Engine for V8 {
             let args = [
                 v8::Integer::new_from_unsigned(scope, index).into(),
                 v8::String::new(scope, args)
-                    .ok_or((status::INVALID, "the arguments are too long".to_string()))?
+                    .ok_or_else(|| (status::INVALID, "the arguments are too long".to_string()))?
                     .into(),
             ];
             call_entry(scope, heap, raw, "invoke", &args, true)

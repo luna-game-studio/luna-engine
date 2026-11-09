@@ -21,7 +21,10 @@ pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
 
 /// Removes what would make a script depend on the clock, randomness or the collector, and
 /// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
+/// `Function` is kept for the runtime, which takes it and removes the global before any
+/// script runs.
 pub(crate) const PRUNE: &str = r#"(() => {
+  Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });
   const gone = (name, use) => ({
     get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
     configurable: false,
