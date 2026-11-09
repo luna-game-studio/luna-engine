@@ -9,8 +9,8 @@ use luna_renderer::{PrimKind, UI_NO_TEXTURE, UiPrim, pack_color};
 
 use super::{Images, UiImage};
 use luna_text::{
-    AtlasKind, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout, RasterMode, physical_size,
-    subpixel_position,
+    AtlasGlyph, AtlasKind, FontDb, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout,
+    RasterMode, physical_size, subpixel_position,
 };
 
 use crate::draw::DrawList;
@@ -80,6 +80,49 @@ impl Glyphs {
         self.painted.insert(e, geometry);
     }
 
+    /// How many atlas pages were cleared so far.
+    pub fn cleared(&self) -> u64 {
+        self.atlas.cleared()
+    }
+
+    /// Notes that label `e` was drawn showing `text` with glyphs from `pages`, as
+    /// [`Glyphs::paint`] notes it.
+    pub fn painted(&mut self, world: &World, e: Entity, text: Option<&Text>, pages: &[Page]) {
+        match text.filter(|_| crate::text::TEXT.read(world).is_some()) {
+            Some(t) => self.painted.insert(e, t.geometry),
+            None => self.painted.remove(&e),
+        };
+        for &(kind, page) in pages {
+            self.atlas.touch(kind, page);
+        }
+    }
+
+    /// What [`Glyphs::paint`] would give for `text` when all its glyphs are in the atlas and on
+    /// published pages already, with the pages it reads; `None` otherwise.
+    pub fn ready(
+        &self,
+        world: &World,
+        text: Option<&Text>,
+    ) -> Option<(Vec<UiPrim>, DrawList, Vec<Page>)> {
+        let mut pages: Vec<Page> = vec![];
+        let drawn = text.filter(|_| crate::text::TEXT.read(world).is_some());
+        let Some(d) = drawn.and_then(|t| t.drawn.as_ref()) else {
+            return Some((vec![], DrawList::new(), pages));
+        };
+        let mut find = |db: &FontDb, key: GlyphKey| -> Result<Option<(AtlasGlyph, u32)>, ()> {
+            let Some(a) = self.atlas.cached(db, key).ok_or(())? else {
+                return Ok(None);
+            };
+            let tex = *self.pages.get(&(a.kind, a.page)).ok_or(())?;
+            if !pages.contains(&(a.kind, a.page)) {
+                pages.push((a.kind, a.page));
+            }
+            Ok(Some((a, tex)))
+        };
+        let (prims, bitmaps) = build(world, d, &mut find)?;
+        Some((prims, bitmaps, pages))
+    }
+
     /// The primitives of glyphs `d` and the drawing of its bitmap font glyphs.
     pub fn prims(
         &mut self,
@@ -88,9 +131,34 @@ impl Glyphs {
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
+        let (atlas, pages) = (&mut self.atlas, &mut self.pages);
+        let mut find = |db: &FontDb, key: GlyphKey| -> Result<Option<(AtlasGlyph, u32)>, ()> {
+            let Some(a) = atlas.glyph(db, key) else {
+                return Ok(None);
+            };
+            let tex = *pages
+                .entry((a.kind, a.page))
+                .or_insert_with(|| new_page(id(), ui));
+            Ok(Some((a, tex)))
+        };
+        build(world, d, &mut find).unwrap_or_default()
+    }
+}
+
+/// An atlas page: its kind and number.
+pub(crate) type Page = (AtlasKind, usize);
+
+/// Where glyph `key` is drawn from: its atlas place and its page's texture; `Ok(None)` when it
+/// has no image, `Err` when it cannot be found.
+type Find<'a> = dyn FnMut(&FontDb, GlyphKey) -> Result<Option<(AtlasGlyph, u32)>, ()> + 'a;
+
+/// The primitives of glyphs `d` and the drawing of its bitmap font glyphs, the glyphs found by
+/// `find`; `None` when one is not found.
+fn build(world: &World, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, DrawList)> {
+    {
         let mut bitmaps = DrawList::new();
         let Some(t) = crate::text::TEXT.read(world) else {
-            return (vec![], bitmaps);
+            return Some((vec![], bitmaps));
         };
         let (style, draws, os) = (&d.style, &d.draws, d.os);
         let db = t.db();
@@ -139,13 +207,9 @@ impl Glyphs {
                 outline: (g.outline * os).round() as u16,
                 sideways: g.flags.contains(GlyphFlags::SIDEWAYS),
             };
-            let Some(a) = self.atlas.glyph(&db, key) else {
+            let Some((a, tex)) = find(&db, key).ok()? else {
                 continue;
             };
-            let tex = *self
-                .pages
-                .entry((a.kind, a.page))
-                .or_insert_with(|| new_page(id(), ui));
             let py = (g.at[1] * os).round();
             let (kind, color) = match a.format {
                 ImageFormat::Coverage => (PrimKind::GlyphGray, g.color),
@@ -178,9 +242,11 @@ impl Glyphs {
             }
             out.push(p);
         }
-        (out, bitmaps)
+        Some((out, bitmaps))
     }
+}
 
+impl Glyphs {
     /// Copies the atlas regions that changed into the published pages; true when a page was
     /// cleared to make room, so glyphs drawn from it before must be drawn again.
     pub fn upload(&mut self, ui: &mut Images) -> bool {

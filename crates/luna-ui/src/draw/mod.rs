@@ -830,21 +830,30 @@ impl Draw {
     /// Rebuilds `e`'s primitives from its `draw` blob into its root's pool.
     fn paint(&mut self, world: &World, e: Entity) {
         let drawing = drawing(world, e, self.draw);
-        self.place(world, e, drawing);
+        self.place(world, e, drawing, None);
     }
 
     /// Paints `nodes`, working out their drawings in parallel when there are many.
     fn paint_all(&mut self, world: &World, nodes: &BTreeSet<Entity>) {
         let nodes: Vec<Entity> = nodes.iter().copied().collect();
         let draw = self.draw;
-        let drawings = layout::par_map(&nodes, |e| drawing(world, e, draw));
-        for (e, d) in nodes.into_iter().zip(drawings) {
-            self.place(world, e, d);
+        let (glyphs, textures) = (&self.glyphs, &self.textures);
+        let drawings = layout::par_map(&nodes, |e| {
+            let d = drawing(world, e, draw);
+            let ready = ready(world, &d, glyphs, textures);
+            (d, ready)
+        });
+        let cleared = self.glyphs.cleared();
+        for (e, (d, ready)) in nodes.into_iter().zip(drawings) {
+            // A page cleared for a node painted here takes glyphs the others found.
+            let ready = ready.filter(|_| self.glyphs.cleared() == cleared);
+            self.place(world, e, d, ready);
         }
     }
 
-    /// Turns `e`'s drawing into primitives in its root's pool.
-    fn place(&mut self, world: &World, e: Entity, d: Drawing) {
+    /// Turns `e`'s drawing into primitives in its root's pool, from its primitives when they
+    /// are `ready`.
+    fn place(&mut self, world: &World, e: Entity, d: Drawing, ready: Option<Ready>) {
         let Drawing {
             geometry,
             behind,
@@ -852,25 +861,34 @@ impl Draw {
             own,
             root,
         } = d;
-        let ids = &mut self.textures;
-        let (text, bitmaps) =
-            self.glyphs
-                .paint(world, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
-        let pixels = self.pixels;
-        let (textures, images) = (&mut self.textures, &mut self.images);
-        let mut place = |t: Entity| {
-            if textures.get(t).is_none() {
-                match target_size(world, t) {
-                    Some(size) => textures.place_target(t, Some(size), images),
-                    None => textures.place(t, image(world, t, pixels), images),
-                };
+        let (text, boxes, mut painted, own_drawing) = match ready {
+            Some(r) => {
+                self.glyphs.painted(world, e, shown.as_ref(), &r.pages);
+                (r.text, r.boxes, r.own, r.own_drawing)
             }
-            textures.get(t)
+            None => {
+                let ids = &mut self.textures;
+                let (text, bitmaps) =
+                    self.glyphs
+                        .paint(world, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
+                let pixels = self.pixels;
+                let (textures, images) = (&mut self.textures, &mut self.images);
+                let mut place = |t: Entity| {
+                    if textures.get(t).is_none() {
+                        match target_size(world, t) {
+                            Some(size) => textures.place_target(t, Some(size), images),
+                            None => textures.place(t, image(world, t, pixels), images),
+                        };
+                    }
+                    textures.get(t)
+                };
+                let boxes = paint::paint(&behind, world, &mut place);
+                let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
+                let bytes = [own.0, bitmaps.to_bytes(), own.1].concat();
+                let painted = paint::paint(&bytes, world, &mut place);
+                (text, boxes, painted, own_drawing)
+            }
         };
-        let boxes = paint::paint(&behind, world, &mut place);
-        let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
-        let bytes = [own.0, bitmaps.to_bytes(), own.1].concat();
-        let mut painted = paint::paint(&bytes, world, &mut place);
         let n_boxes = boxes.prims.len() as u32;
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted
@@ -1174,6 +1192,48 @@ impl Draw {
         let roots = roots.into_iter().map(|(layer, _, e, _)| (e, layer));
         (roots.collect(), misplaced)
     }
+}
+
+/// A drawing's primitives worked out without placing anything: its glyphs' and boxes' (and
+/// whether it has a drawing of its own beyond them).
+struct Ready {
+    text: Vec<UiPrim>,
+    pages: Vec<glyphs::Page>,
+    boxes: paint::Painted,
+    own: paint::Painted,
+    own_drawing: bool,
+}
+
+/// The primitives of drawing `d` when every glyph and texture it reads is placed already.
+fn ready(
+    world: &World,
+    d: &Drawing,
+    glyphs: &glyphs::Glyphs,
+    textures: &atlas::Textures,
+) -> Option<Ready> {
+    let (text, bitmaps, pages) = glyphs.ready(world, d.text.as_ref())?;
+    let mut missing = false;
+    let mut placed = |t: Entity| {
+        let got = textures.get(t);
+        missing |= got.is_none();
+        got
+    };
+    let boxes = paint::paint(&d.behind, world, &mut placed);
+    let own = &d.own;
+    let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
+    let painted = if own_drawing {
+        let bytes = [&own.0[..], &bitmaps.to_bytes(), &own.1].concat();
+        paint::paint(&bytes, world, &mut placed)
+    } else {
+        paint::Painted::default()
+    };
+    (!missing).then_some(Ready {
+        text,
+        pages,
+        boxes,
+        own: painted,
+        own_drawing,
+    })
 }
 
 /// What node `e` draws, worked out from the World alone: its boxes and visuals, its text's

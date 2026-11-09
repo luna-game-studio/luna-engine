@@ -108,6 +108,29 @@ pub struct GlyphAtlas {
     frame: u64,
     entries: HashMap<GlyphKey, Entry>,
     pages: [Vec<AtlasPage>; 3],
+    cleared: u64,
+}
+
+/// The key a glyph is stored under: an MSDF image serves every size, so one is kept at the
+/// font's MSDF size.
+fn stored_key(db: &FontDb, key: GlyphKey) -> GlyphKey {
+    match key.mode {
+        RasterMode::Msdf => GlyphKey {
+            size: db.settings(key.font).msdf_size * 64,
+            subpixel: 0,
+            outline: 0,
+            ..key
+        },
+        _ => key,
+    }
+}
+
+/// `glyph`, stored under `stored`, at the size of `key`.
+fn scaled(mut glyph: AtlasGlyph, key: GlyphKey, stored: GlyphKey) -> AtlasGlyph {
+    if stored.size != key.size {
+        glyph.rect = glyph.rect.map(|v| v * key.size as f32 / stored.size as f32);
+    }
+    glyph
 }
 
 impl GlyphAtlas {
@@ -118,6 +141,7 @@ impl GlyphAtlas {
             frame: 1,
             entries: HashMap::new(),
             pages: [Vec::new(), Vec::new(), Vec::new()],
+            cleared: 0,
         }
     }
 
@@ -145,17 +169,32 @@ impl GlyphAtlas {
 
     /// The glyph's place, rasterizing and packing it on first use or after its font's settings
     /// changed. `None` when it has nothing to draw or is larger than a page.
+    /// The glyph of `key` when the atlas holds it already (`Some(None)`: it has no image), without
+    /// marking its page used; `None` when it must be rasterized first.
+    pub fn cached(&self, db: &FontDb, key: GlyphKey) -> Option<Option<AtlasGlyph>> {
+        let stored = stored_key(db, key);
+        let entry = self.entries.get(&stored)?;
+        if entry.revision != db.revision(key.font) {
+            return None;
+        }
+        Some(entry.slot.map(|(g, _)| scaled(g, key, stored)))
+    }
+
+    /// How many pages were cleared to make room so far: glyphs looked up before a clear may
+    /// be gone.
+    pub fn cleared(&self) -> u64 {
+        self.cleared
+    }
+
+    /// Marks `page` of `kind` used this frame, as [`GlyphAtlas::glyph`] does.
+    pub fn touch(&mut self, kind: AtlasKind, page: usize) {
+        if let Some(p) = self.pages[kind.index()].get_mut(page) {
+            p.last_used = self.frame;
+        }
+    }
+
     pub fn glyph(&mut self, db: &FontDb, key: GlyphKey) -> Option<AtlasGlyph> {
-        // An MSDF image serves every size: keep one, at the font's MSDF size.
-        let stored = match key.mode {
-            RasterMode::Msdf => GlyphKey {
-                size: db.settings(key.font).msdf_size * 64,
-                subpixel: 0,
-                outline: 0,
-                ..key
-            },
-            _ => key,
-        };
+        let stored = stored_key(db, key);
         let revision = db.revision(key.font);
         let cached = self.entries.get(&stored).filter(|e| e.revision == revision);
         let slot = match cached {
@@ -170,12 +209,9 @@ impl GlyphAtlas {
                 slot
             }
         };
-        let (mut glyph, _) = slot?;
+        let (glyph, _) = slot?;
         self.pages[glyph.kind.index()][glyph.page].last_used = self.frame;
-        if stored.size != key.size {
-            glyph.rect = glyph.rect.map(|v| v * key.size as f32 / stored.size as f32);
-        }
-        Some(glyph)
+        Some(scaled(glyph, key, stored))
     }
 
     fn insert(&mut self, db: &FontDb, key: GlyphKey) -> Option<(AtlasGlyph, AllocId)> {
@@ -252,6 +288,7 @@ impl GlyphAtlas {
                 }
                 let pages = &mut self.pages[kind.index()];
                 pages[i].clear();
+                self.cleared += 1;
                 i
             }
             None => {

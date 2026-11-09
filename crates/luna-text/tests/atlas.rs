@@ -144,10 +144,15 @@ fn eviction_drops_the_least_recently_used_page_and_never_a_live_one() {
     assert_eq!(stored(&atlas, &first_t), rasterize(&db, &t).unwrap().data);
 
     atlas.next_frame();
-    assert_eq!(atlas.glyph(&db, a), Some(first_a));
+    // Reading 'A' does not use its page; touching it does.
+    assert_eq!(atlas.cached(&db, a), Some(Some(first_a)));
+    atlas.touch(AtlasKind::Coverage, 1);
     // 'T' (page 0) was last used a frame ago; 'A' (page 1) is live: page 0 goes.
+    assert_eq!(atlas.cleared(), 0);
     let first_b = atlas.glyph(&db, b).unwrap();
     assert_eq!(first_b.page, 0);
+    assert_eq!(atlas.cleared(), 1);
+    assert_eq!(atlas.cached(&db, t), None, "gone with its page");
     assert_eq!(stored(&atlas, &first_a), rasterize(&db, &a).unwrap().data);
     let dirty = atlas.take_dirty();
     assert!(
@@ -171,4 +176,25 @@ fn glyphs_larger_than_a_page_are_not_stored() {
     let mut atlas = GlyphAtlas::new(32, 1);
     assert_eq!(atlas.glyph(&db, key(&db, font, 'T', 64.0)), None);
     assert!(atlas.pages(AtlasKind::Coverage).is_empty());
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_cached_glyph_is_read_without_rasterizing_and_a_new_one_is_not() {
+    let mut db = FontDb::new();
+    let font = load(&mut db, INTER);
+    let mut atlas = GlyphAtlas::new(256, 4);
+    let (a, space) = (key(&db, font, 'A', 16.0), key(&db, font, ' ', 16.0));
+    assert_eq!(atlas.cached(&db, a), None);
+    let g = atlas.glyph(&db, a).unwrap();
+    atlas.glyph(&db, space);
+    assert_eq!(atlas.cached(&db, a), Some(Some(g)));
+    assert_eq!(atlas.cached(&db, space), Some(None));
+    let msdf = |size| GlyphKey {
+        mode: RasterMode::Msdf,
+        ..key(&db, font, 'A', size)
+    };
+    let small = atlas.glyph(&db, msdf(32.0));
+    assert_eq!(atlas.cached(&db, msdf(32.0)), Some(small));
+    let big = atlas.cached(&db, msdf(64.0));
+    assert_eq!(big, Some(atlas.glyph(&db, msdf(64.0))));
 }
