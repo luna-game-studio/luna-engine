@@ -16,6 +16,10 @@
 //!
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
+//!
+//! The parallel gates run the system gate's system with `parallel` on over 1M rows on pools
+//! of 1, 8 and 12 threads (one replica per thread), and the large-scale study's frame of eight
+//! systems over 1M entities on 12 threads; run them one at a time (`--test-threads=1`).
 
 #![cfg_attr(not(feature = "v8"), allow(dead_code))]
 
