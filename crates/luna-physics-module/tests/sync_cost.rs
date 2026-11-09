@@ -2,8 +2,9 @@
 //! step and sync-out, timed one by one, next to the dense column passes the same data needs.
 //! Gates: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms; with 100k
 //! bodies awake, sync-out takes at most 1.5 times the "3 lookups/body" floor of the same run.
-//! Creating 10k bodies one `physics.body.create` call at a time, then the sync-in that makes
-//! them, takes at most 20 ms.
+//! Creating 10k bodies one call at a time, then the sync-in that makes them, takes at most 20 ms
+//! (median of 5 apps), through `spawn_body` (what C `luna_physics_create_body` does) and through
+//! `physics.body.create`, JSON included.
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
@@ -182,38 +183,62 @@ fn sync_cost_at_10k_and_100k_bodies() {
     }
 }
 
-#[test]
-#[ignore = "benchmark: run with --release --ignored --nocapture"]
-fn creating_10k_bodies_one_call_at_a_time_is_linear() {
-    let n = 10_000;
+/// A running app with room for `n` bodies: sync-in has run once and follows the change logs.
+fn empty(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.world.insert_resource(physics);
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
-    // A running app: sync-in has run before and follows the change logs.
     sync_in(&mut app.world);
+    app
+}
+
+/// Median milliseconds of `create(app, i)` for `n` bodies one at a time plus the sync-in that
+/// makes them, over 5 fresh apps.
+fn creation(n: u32, create: impl Fn(&mut App, [f32; 3])) -> f64 {
     let side = (n as f32).sqrt().ceil() as u32;
-    let args: Vec<_> = (0..n)
-        .map(|i| {
-            let at = [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32];
-            json!({"shape": {"kind": "sphere", "radius": 0.5}, "position": at})
+    let runs = (0..5)
+        .map(|_| {
+            let mut app = empty(n);
+            let t = ms(|| {
+                for i in 0..n {
+                    create(
+                        &mut app,
+                        [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32],
+                    );
+                }
+                sync_in(&mut app.world);
+            });
+            assert_eq!(app.world.resource::<Physics>().unwrap().stats().bodies, n);
+            t
         })
         .collect();
-    let mut calls = 0.0;
-    let total = ms(|| {
-        calls = ms(|| {
-            for a in args {
-                app.invoke("physics.body.create", a).unwrap();
-            }
-        });
-        sync_in(&mut app.world);
+    median(runs)
+}
+
+#[test]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
+fn creating_10k_bodies_one_call_at_a_time_is_linear() {
+    let n = 10_000;
+    let sphere = ShapeDesc::Sphere { radius: 0.5 };
+    let spawned = creation(n, |app, at| {
+        let rb = RigidBody::new(None, MotionType::Dynamic);
+        let t = Transform::from_translation(at);
+        luna_physics_module::spawn_body(&mut app.world, sphere, rb, t, Velocity::default())
+            .unwrap();
     });
-    let bodies = app.world.resource::<Physics>().unwrap().stats().bodies;
-    assert_eq!(bodies, n);
-    println!("{n} bodies: {calls:.2} ms of calls, {total:.2} ms with the sync-in");
-    assert!(
-        total <= 20.0,
-        "creating {n} bodies one call at a time took {total:.2} ms (gate 20 ms)"
+    let invoked = creation(n, |app, at| {
+        let args = json!({"shape": {"kind": "sphere", "radius": 0.5}, "position": at});
+        app.invoke("physics.body.create", args).unwrap();
+    });
+    println!(
+        "{n} bodies one call at a time, with the sync-in: spawn_body {spawned:.2} ms, physics.body.create {invoked:.2} ms"
     );
+    for (how, t) in [("spawn_body", spawned), ("physics.body.create", invoked)] {
+        assert!(
+            t <= 20.0,
+            "creating {n} bodies one {how} call at a time took {t:.2} ms (gate 20 ms)"
+        );
+    }
 }
