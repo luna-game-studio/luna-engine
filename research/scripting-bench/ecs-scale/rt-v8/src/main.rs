@@ -31,7 +31,11 @@ fn f32_arg(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i3
     args.get(i).number_value(scope).unwrap_or(0.0) as f32
 }
 
-fn host_get(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn host_get(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
     let (lo, hi) = (u32_arg(scope, &args, 0), u32_arg(scope, &args, 1));
     match ecs_host::host_get(lo, hi) {
         Some(p) => {
@@ -77,17 +81,24 @@ impl V8 {
             for (name, f) in [
                 ("host_get", v8::Function::new(scope, host_get).unwrap()),
                 ("host_send", v8::Function::new(scope, host_send).unwrap()),
-                ("host_despawn", v8::Function::new(scope, host_despawn).unwrap()),
+                (
+                    "host_despawn",
+                    v8::Function::new(scope, host_despawn).unwrap(),
+                ),
                 ("host_spawn", v8::Function::new(scope, host_spawn).unwrap()),
             ] {
                 let key = v8::String::new(scope, name).unwrap();
                 global.set(scope, key.into(), f.into());
             }
             let code = v8::String::new(scope, SRC).unwrap();
-            v8::Script::compile(scope, code, None).unwrap().run(scope).unwrap();
+            v8::Script::compile(scope, code, None)
+                .unwrap()
+                .run(scope)
+                .unwrap();
             let get = |scope: &mut v8::ContextScope<v8::HandleScope>, name: &str| {
                 let key = v8::String::new(scope, name).unwrap();
-                let f: v8::Local<v8::Function> = global.get(scope, key.into()).unwrap().try_into().unwrap();
+                let f: v8::Local<v8::Function> =
+                    global.get(scope, key.into()).unwrap().try_into().unwrap();
                 v8::Global::new(scope, f)
             };
             let scratch = v8::ArrayBuffer::new(scope, 12);
@@ -98,9 +109,20 @@ impl V8 {
             let undef = v8::undefined(scope).into();
             set_scratch.call(scope, undef, &[view.into()]).unwrap();
             let (run, set_frame) = (get(scope, "run"), get(scope, "set_frame"));
-            (v8::Global::new(scope, context), run, set_frame, v8::Global::new(scope, scratch))
+            (
+                v8::Global::new(scope, context),
+                run,
+                set_frame,
+                v8::Global::new(scope, scratch),
+            )
         };
-        V8 { isolate, context, run, set_frame, _scratch: scratch }
+        V8 {
+            isolate,
+            context,
+            run,
+            set_frame,
+            _scratch: scratch,
+        }
     }
 }
 
@@ -108,7 +130,10 @@ impl Script for V8 {
     fn set_frame(&mut self, frame: u32, every: u32) {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         let f = v8::Local::new(scope, &self.set_frame);
-        let args = [v8::Integer::new_from_unsigned(scope, frame).into(), v8::Integer::new_from_unsigned(scope, every).into()];
+        let args = [
+            v8::Integer::new_from_unsigned(scope, frame).into(),
+            v8::Integer::new_from_unsigned(scope, every).into(),
+        ];
         let undef = v8::undefined(scope).into();
         f.call(scope, undef, &args).unwrap();
     }
@@ -125,13 +150,22 @@ impl Script for V8 {
             // SAFETY: the column bytes stay valid for the call; the buffer is detached after it
             // and never frees them.
             let store = unsafe {
-                v8::ArrayBuffer::new_backing_store_from_ptr(c.ptr as *mut c_void, c.bytes, keep, std::ptr::null_mut())
+                v8::ArrayBuffer::new_backing_store_from_ptr(
+                    c.ptr as *mut c_void,
+                    c.bytes,
+                    keep,
+                    std::ptr::null_mut(),
+                )
             }
             .make_shared();
             let ab = v8::ArrayBuffer::with_backing_store(scope, &store);
             let view: v8::Local<v8::Value> = match c.view {
-                View::F32 => v8::Float32Array::new(scope, ab, 0, c.bytes / 4).unwrap().into(),
-                View::U32 => v8::Uint32Array::new(scope, ab, 0, c.bytes / 4).unwrap().into(),
+                View::F32 => v8::Float32Array::new(scope, ab, 0, c.bytes / 4)
+                    .unwrap()
+                    .into(),
+                View::U32 => v8::Uint32Array::new(scope, ab, 0, c.bytes / 4)
+                    .unwrap()
+                    .into(),
             };
             args.push(view);
             args.push(zero);

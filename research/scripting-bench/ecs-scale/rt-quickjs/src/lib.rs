@@ -41,16 +41,23 @@ impl Qjs {
             g.set("host_get", Function::new(ctx.clone(), get)?)?;
             let send = |lo: u32, hi: u32, a: f64| ecs_host::host_send(lo, hi, a as f32);
             g.set("host_send", Function::new(ctx.clone(), send)?)?;
-            g.set("host_despawn", Function::new(ctx.clone(), ecs_host::host_despawn)?)?;
+            g.set(
+                "host_despawn",
+                Function::new(ctx.clone(), ecs_host::host_despawn)?,
+            )?;
             let spawn = |a: f64, b: f64, c: f64, d: f64, e: f64, f: f64| {
-                ecs_host::host_spawn([a as f32, b as f32, c as f32], [d as f32, e as f32, f as f32])
+                ecs_host::host_spawn(
+                    [a as f32, b as f32, c as f32],
+                    [d as f32, e as f32, f as f32],
+                )
             };
             g.set("host_spawn", Function::new(ctx.clone(), spawn)?)?;
             ctx.eval::<(), _>(SRC)?;
             let buf = ArrayBuffer::new(ctx.clone(), vec![0u8; 12])?;
             SCRATCH.with(|s| s.set(buf.as_raw().unwrap().as_ptr() as *mut f32));
             let scratch = TypedArray::<f32>::from_arraybuffer(buf)?;
-            g.get::<_, Function>("set_scratch")?.call::<_, ()>((scratch.clone(),))?;
+            g.get::<_, Function>("set_scratch")?
+                .call::<_, ()>((scratch.clone(),))?;
             g.set("__scratch", scratch)?;
             Ok(())
         })
@@ -70,12 +77,24 @@ fn view<'js>(ctx: &Ctx<'js>, c: &Col) -> (ArrayBuffer<'js>, Value<'js>) {
     // SAFETY: the bytes outlive the call; the buffer has no free function and is detached after
     // the call.
     let ab = unsafe {
-        let raw = qjs::JS_NewArrayBuffer(ctx.as_raw().as_ptr(), c.ptr, c.bytes as _, 0, None, std::ptr::null_mut(), false);
+        let raw = qjs::JS_NewArrayBuffer(
+            ctx.as_raw().as_ptr(),
+            c.ptr,
+            c.bytes as _,
+            0,
+            None,
+            std::ptr::null_mut(),
+            false,
+        );
         ArrayBuffer::from_value(Value::from_raw(ctx.clone(), raw)).unwrap()
     };
     let v = match c.view {
-        View::F32 => TypedArray::<f32>::from_arraybuffer(ab.clone()).unwrap().into_value(),
-        View::U32 => TypedArray::<u32>::from_arraybuffer(ab.clone()).unwrap().into_value(),
+        View::F32 => TypedArray::<f32>::from_arraybuffer(ab.clone())
+            .unwrap()
+            .into_value(),
+        View::U32 => TypedArray::<u32>::from_arraybuffer(ab.clone())
+            .unwrap()
+            .into_value(),
     };
     (ab, v)
 }

@@ -59,8 +59,15 @@ impl Luau {
         lua.sandbox(true)?;
         let g = lua.globals();
         lua.load(SRC).set_name("systems").exec()?;
-        let bufs = (0..3).map(|_| lua.create_buffer_with_capacity(0)).collect::<mlua::Result<_>>()?;
-        Ok(Luau { run: g.get("run")?, set_frame: g.get("set_frame")?, bufs, lua })
+        let bufs = (0..3)
+            .map(|_| lua.create_buffer_with_capacity(0))
+            .collect::<mlua::Result<_>>()?;
+        Ok(Luau {
+            run: g.get("run")?,
+            set_frame: g.get("set_frame")?,
+            bufs,
+            lua,
+        })
     }
 }
 
@@ -72,7 +79,10 @@ impl Script for Luau {
     fn chunk(&mut self, sys: u32, n: usize, cols: &[Col]) -> f64 {
         for (k, c) in cols.iter().enumerate() {
             if self.bufs[k].len() < c.bytes {
-                self.bufs[k] = self.lua.create_buffer_with_capacity(c.bytes.next_power_of_two()).unwrap();
+                self.bufs[k] = self
+                    .lua
+                    .create_buffer_with_capacity(c.bytes.next_power_of_two())
+                    .unwrap();
             }
             // SAFETY: the column holds `bytes` bytes during the call.
             self.bufs[k].write_bytes(0, unsafe { std::slice::from_raw_parts(c.ptr, c.bytes) });
@@ -81,7 +91,9 @@ impl Script for Luau {
         let r = match cols.len() {
             1 => self.run.call::<f64>((sys, n, b[0].clone())),
             2 => self.run.call::<f64>((sys, n, b[0].clone(), b[1].clone())),
-            _ => self.run.call::<f64>((sys, n, b[0].clone(), b[1].clone(), b[2].clone())),
+            _ => self
+                .run
+                .call::<f64>((sys, n, b[0].clone(), b[1].clone(), b[2].clone())),
         }
         .unwrap();
         for (k, c) in cols.iter().enumerate().filter(|(_, c)| c.write) {
@@ -96,5 +108,8 @@ impl Script for Luau {
 fn main() {
     let jit = std::env::var("LUAU_JIT").as_deref() != Ok("0");
     let rt = Box::leak(Box::new(Luau::new(jit).unwrap()));
-    ecs_host::main_for(if jit { "luau-codegen" } else { "luau-interp" }, Mode::Script(rt));
+    ecs_host::main_for(
+        if jit { "luau-codegen" } else { "luau-interp" },
+        Mode::Script(rt),
+    );
 }

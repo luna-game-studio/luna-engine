@@ -135,9 +135,8 @@ def gc_table(by, paths):
             v = [pct(r["samples"], q) for r in recs]
             cols.append(f"{fmt(statistics.median(v))} ({fmt(min(v))}–{fmt(max(v))})")
         if p.startswith("web-"):
-            w = statistics.median(r["wasm_bytes"] for r in recs) / 2**20
-            t = statistics.median((r.get("ua_memory_bytes") or 0) for r in recs) / 2**20
-            mem = f"engine memory {w:.0f} MiB; page total {t:.0f} MiB"
+            # `measureUserAgentSpecificMemory` from the page does not see the worker's heap.
+            mem = f"engine memory {statistics.median(r['wasm_bytes'] for r in recs) / 2**20:.0f} MiB"
         else:
             mem = f"peak RSS {statistics.median(r['hwm_kib'] for r in recs) / 1024:.0f} MiB"
         ok = "" if all(r["ok"] for r in recs) else " !"

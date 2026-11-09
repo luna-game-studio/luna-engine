@@ -90,7 +90,9 @@ impl Scenario {
     pub fn systems(self) -> &'static [u32] {
         match self {
             Scenario::Integrate | Scenario::Frag(_) => &[INTEGRATE],
-            Scenario::Frame => &[STEER, FLOCK, INTEGRATE, BOUNDS, CULL, REGEN, COOLDOWN, COUNT],
+            Scenario::Frame => &[
+                STEER, FLOCK, INTEGRATE, BOUNDS, CULL, REGEN, COOLDOWN, COUNT,
+            ],
             Scenario::Random(_) => &[RANDOM],
             Scenario::Events(_) => &[SEND, READ],
             Scenario::Spawn => &[CHURN],
@@ -206,7 +208,10 @@ pub fn nth(i: u32) -> Entity {
 
 /// A deterministic value in [-1, 1) for entity `i`, field `k`.
 fn rnd(i: usize, k: u64) -> f32 {
-    let mut z = (i as u64).wrapping_mul(16).wrapping_add(k).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = (i as u64)
+        .wrapping_mul(16)
+        .wrapping_add(k)
+        .wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
@@ -219,20 +224,35 @@ fn pick(i: usize, n: usize) -> Entity {
 }
 
 fn pos(i: usize) -> Pos {
-    Pos { x: rnd(i, 0) * 100.0, y: rnd(i, 1) * 100.0, z: rnd(i, 2) * 100.0 }
+    Pos {
+        x: rnd(i, 0) * 100.0,
+        y: rnd(i, 1) * 100.0,
+        z: rnd(i, 2) * 100.0,
+    }
 }
 
 fn vel(i: usize) -> Vel {
-    Vel { x: rnd(i, 3) * 10.0, y: rnd(i, 4) * 10.0, z: rnd(i, 5) * 10.0 }
+    Vel {
+        x: rnd(i, 3) * 10.0,
+        y: rnd(i, 4) * 10.0,
+        z: rnd(i, 5) * 10.0,
+    }
 }
 
 fn health(i: usize) -> Health {
-    Health { hp: (rnd(i, 6) + 1.0) * 50.0, max: 100.0, regen: rnd(i, 7) * 5.0 }
+    Health {
+        hp: (rnd(i, 6) + 1.0) * 50.0,
+        max: 100.0,
+        regen: rnd(i, 7) * 5.0,
+    }
 }
 
 fn cooldown(i: usize) -> Cooldown {
     let period = 1.25 + rnd(i, 8) * 0.75;
-    Cooldown { t: (rnd(i, 9) + 1.0) * 0.5 * period, period }
+    Cooldown {
+        t: (rnd(i, 9) + 1.0) * 0.5 * period,
+        period,
+    }
 }
 
 fn bytes<T: Component>(v: &T) -> &[u8] {
@@ -248,7 +268,10 @@ fn build(scen: Scenario, n: usize) -> (World, Ids) {
         _ => 64,
     };
     let ids = Ids::new(&mut w, cap);
-    let flags = Flags { visible: 0, spare: 0 };
+    let flags = Flags {
+        visible: 0,
+        spare: 0,
+    };
     for i in 0..n {
         let e = match scen {
             Scenario::Integrate | Scenario::Spawn => w.spawn((pos(i), vel(i))),
@@ -257,7 +280,11 @@ fn build(scen: Scenario, n: usize) -> (World, Ids) {
                 let mut parts: Vec<(ComponentId, &[u8])> =
                     vec![(ids.pos, bytes(&p)), (ids.vel, bytes(&v))];
                 let arch = i % a as usize;
-                parts.extend((0..TAGS).filter(|b| arch >> b & 1 == 1).map(|b| (ids.tags[b], &[][..])));
+                parts.extend(
+                    (0..TAGS)
+                        .filter(|b| arch >> b & 1 == 1)
+                        .map(|b| (ids.tags[b], &[][..])),
+                );
                 w.spawn_raw(&parts).unwrap()
             }
             Scenario::Frame if i % 10 == 0 => w.spawn((
@@ -269,9 +296,15 @@ fn build(scen: Scenario, n: usize) -> (World, Ids) {
                 Target { e: pick(i, n) },
             )),
             Scenario::Frame => w.spawn((pos(i), vel(i), health(i), cooldown(i), flags)),
-            Scenario::Random(p) if i % (100 / p as usize) == 0 => {
-                w.spawn((pos(i), Target { e: pick(i, n) }, Acc { x: 0.0, y: 0.0, z: 0.0 }))
-            }
+            Scenario::Random(p) if i % (100 / p as usize) == 0 => w.spawn((
+                pos(i),
+                Target { e: pick(i, n) },
+                Acc {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+            )),
             Scenario::Random(_) => w.spawn((pos(i),)),
             Scenario::Events(_) => w.spawn((pos(i), health(i))),
         };
@@ -299,7 +332,8 @@ thread_local! {
 }
 
 fn cx() -> HostCx {
-    CX.with(|c| c.get()).expect("host function called outside a system run")
+    CX.with(|c| c.get())
+        .expect("host function called outside a system run")
 }
 
 fn bits(lo: u32, hi: u32) -> u64 {
@@ -316,7 +350,11 @@ pub fn host_get(lo: u32, hi: u32) -> Option<*const f32> {
 
 pub fn host_send(lo: u32, hi: u32, amount: f32) {
     let cx = cx();
-    let hit = Hit { e: Entity::from_bits(bits(lo, hi)).unwrap(), amount, pad: 0 };
+    let hit = Hit {
+        e: Entity::from_bits(bits(lo, hi)).unwrap(),
+        amount,
+        pad: 0,
+    };
     // SAFETY: the thread's command buffer, alive for the run.
     unsafe { (*cx.cmds).send_event(cx.hit, bytes(&hit), &[]) };
 }
@@ -328,7 +366,18 @@ pub fn host_despawn(lo: u32, hi: u32) {
 }
 
 pub fn host_spawn(p: [f32; 3], v: [f32; 3]) {
-    let b = (Pos { x: p[0], y: p[1], z: p[2] }, Vel { x: v[0], y: v[1], z: v[2] });
+    let b = (
+        Pos {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+        },
+        Vel {
+            x: v[0],
+            y: v[1],
+            z: v[2],
+        },
+    );
     // SAFETY: as in `host_send`.
     unsafe { (*cx().cmds).spawn(b) };
 }
@@ -485,7 +534,10 @@ impl Bench {
             .filter(|&&s| s != READ)
             .map(|&sys| {
                 let terms = ids.terms(&world, sys);
-                let desc = QueryDesc { terms: terms.iter().map(|t| t.0).collect(), ..Default::default() };
+                let desc = QueryDesc {
+                    terms: terms.iter().map(|t| t.0).collect(),
+                    ..Default::default()
+                };
                 ScriptSys {
                     sys,
                     query: world.query_dynamic(desc).unwrap(),
@@ -497,7 +549,17 @@ impl Bench {
             })
             .collect();
         let cursor = world.channel_cursor(ids.hit);
-        Bench { world, ids, scen, frame: 0, results: 0.0, rq, sq, cursor, events: Vec::new() }
+        Bench {
+            world,
+            ids,
+            scen,
+            frame: 0,
+            results: 0.0,
+            rq,
+            sq,
+            cursor,
+            events: Vec::new(),
+        }
     }
 
     /// Runs one frame.
@@ -522,7 +584,12 @@ impl Bench {
     }
 
     fn reader(&self) -> HostCx {
-        HostCx { world: &self.world, cmds: std::ptr::null_mut(), pos: self.ids.pos, hit: self.ids.hit }
+        HostCx {
+            world: &self.world,
+            cmds: std::ptr::null_mut(),
+            pos: self.ids.pos,
+            hit: self.ids.hit,
+        }
     }
 
     /// Runs the frame's `k`-th script system serially.
@@ -532,18 +599,28 @@ impl Bench {
             return self.script_read(rt);
         }
         let mut cmds = self.world.commands();
-        CX.with(|c| c.set(Some(HostCx { cmds: &mut cmds, ..self.reader() })));
+        CX.with(|c| {
+            c.set(Some(HostCx {
+                cmds: &mut cmds,
+                ..self.reader()
+            }))
+        });
         let s = self.sq.iter_mut().find(|s| s.sys == sys).unwrap();
         let mut cols = Vec::with_capacity(3);
         let mut out = 0.0;
         s.query.for_each_chunk_raw(&mut self.world, |c| {
             cols.clear();
-            cols.extend(c.columns.iter().zip(&s.terms).map(|(&ptr, &(size, view, write))| Col {
-                ptr,
-                bytes: size * c.len,
-                view,
-                write,
-            }));
+            cols.extend(
+                c.columns
+                    .iter()
+                    .zip(&s.terms)
+                    .map(|(&ptr, &(size, view, write))| Col {
+                        ptr,
+                        bytes: size * c.len,
+                        view,
+                        write,
+                    }),
+            );
             out += rt.chunk(sys, c.len, &cols);
         });
         CX.with(|c| c.set(None));
@@ -569,8 +646,18 @@ impl Bench {
         let ptr = self.events.as_mut_ptr();
         let bytes = self.events.len();
         let cols = [
-            Col { ptr, bytes, view: View::U32, write: false },
-            Col { ptr, bytes, view: View::F32, write: false },
+            Col {
+                ptr,
+                bytes,
+                view: View::U32,
+                write: false,
+            },
+            Col {
+                ptr,
+                bytes,
+                view: View::F32,
+                write: false,
+            },
         ];
         rt.chunk(READ, n, &cols)
     }
@@ -620,7 +707,12 @@ impl Bench {
                     let cols: Vec<Col> = terms
                         .iter()
                         .zip(p.2)
-                        .map(|(&(_, view, write), (ptr, size))| Col { ptr, bytes: size * p.1, view, write })
+                        .map(|(&(_, view, write), (ptr, size))| Col {
+                            ptr,
+                            bytes: size * p.1,
+                            view,
+                            write,
+                        })
                         .collect();
                     rt.chunk(p.0, p.1, &cols)
                 })
@@ -657,8 +749,9 @@ impl Bench {
                 }),
                 FLOCK => q.flock.for_each_chunk(w, |(p, v)| {
                     // SAFETY: as above.
-                    let a: [Pos; ANCHORS as usize] =
-                        std::array::from_fn(|k| *unsafe { (*reader).get::<Pos>(nth(k as u32)) }.unwrap());
+                    let a: [Pos; ANCHORS as usize] = std::array::from_fn(|k| {
+                        *unsafe { (*reader).get::<Pos>(nth(k as u32)) }.unwrap()
+                    });
                     for (p, v) in p.iter().zip(v) {
                         flock(&a, p, v);
                     }
@@ -694,7 +787,11 @@ impl Bench {
                     q.send.for_each_chunk(w, |(e, h)| {
                         for (e, h) in e.iter().zip(h) {
                             if (e.index() + frame) % every == 0 {
-                                let r = Hit { e: *e, amount: h.hp, pad: 0 };
+                                let r = Hit {
+                                    e: *e,
+                                    amount: h.hp,
+                                    pad: 0,
+                                };
                                 cmds.send_event(hit, bytes(&r), &[]);
                             }
                         }
@@ -714,7 +811,11 @@ impl Bench {
                         for ((e, p), v) in e.iter().zip(p).zip(v) {
                             if (e.index() + frame) % every == 0 {
                                 cmds.despawn(*e);
-                                let np = Pos { x: p.x + 1.0, y: p.y + 1.0, z: p.z + 1.0 };
+                                let np = Pos {
+                                    x: p.x + 1.0,
+                                    y: p.y + 1.0,
+                                    z: p.z + 1.0,
+                                };
                                 cmds.spawn((np, *v));
                             }
                         }
@@ -733,7 +834,12 @@ impl Bench {
         let a = self.anchors();
         let w = &mut self.world;
         let q = &mut self.rq;
-        let reader = SendCx(HostCx { world: w, cmds: std::ptr::null_mut(), pos: self.ids.pos, hit: self.ids.hit });
+        let reader = SendCx(HostCx {
+            world: w,
+            cmds: std::ptr::null_mut(),
+            pos: self.ids.pos,
+            hit: self.ids.hit,
+        });
         let mut out = 0.0;
         for &sys in self.scen.systems() {
             match sys {
@@ -745,7 +851,9 @@ impl Bench {
                     }
                 }),
                 FLOCK => q.flock.par_for_each(w, |(p, mut v)| flock(&a, p, &mut v)),
-                BOUNDS => q.bounds.par_for_each(w, |(mut p, mut v)| bounds(&mut p, &mut v)),
+                BOUNDS => q
+                    .bounds
+                    .par_for_each(w, |(mut p, mut v)| bounds(&mut p, &mut v)),
                 CULL => q.cull.par_for_each(w, |(p, mut f)| cull(p, &mut f)),
                 REGEN => q.regen.par_for_each(w, |mut h| regen(&mut h)),
                 COOLDOWN => q.cool.par_for_each(w, |mut c| cool(&mut c)),
@@ -771,9 +879,13 @@ impl Bench {
         w.query::<&Vel>().for_each(w, |v| add(1, v.x + v.y + v.z));
         w.query::<&Health>().for_each(w, |h| add(2, h.hp));
         w.query::<&Cooldown>().for_each(w, |c| add(3, c.t));
-        w.query::<&Flags>().for_each(w, |f| add(4, f.visible as f32));
+        w.query::<&Flags>()
+            .for_each(w, |f| add(4, f.visible as f32));
         w.query::<&Acc>().for_each(w, |a| add(5, a.x + a.y + a.z));
-        s[6] = (self.results + w.entity_count() as f64, self.results.abs() + w.entity_count() as f64);
+        s[6] = (
+            self.results + w.entity_count() as f64,
+            self.results.abs() + w.entity_count() as f64,
+        );
         s
     }
 }
@@ -791,7 +903,10 @@ impl SendCx {
 
 /// The largest relative difference between two checksums.
 fn diff(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| (x.0 - y.0).abs() / y.1.max(1.0)).fold(0.0, f64::max)
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x.0 - y.0).abs() / y.1.max(1.0))
+        .fold(0.0, f64::max)
 }
 
 /// Resident and peak resident memory of the process in KiB (Linux), else zeros.
@@ -818,9 +933,19 @@ pub struct Plan {
 impl Plan {
     pub fn for_run(gc: bool) -> Plan {
         if gc {
-            Plan { warm: 30, min: 300, max: 300, budget_ms: 0.0 }
+            Plan {
+                warm: 30,
+                min: 300,
+                max: 300,
+                budget_ms: 0.0,
+            }
         } else {
-            Plan { warm: 3, min: 5, max: 200, budget_ms: 2000.0 }
+            Plan {
+                warm: 3,
+                min: 5,
+                max: 200,
+                budget_ms: 2000.0,
+            }
         }
     }
 }
@@ -838,7 +963,9 @@ pub fn measure(path: &str, scen_name: &str, n: usize, mode: &mut Mode) -> String
     }
     let start = now_ms();
     let mut samples = Vec::new();
-    while samples.len() < plan.max && (samples.len() < plan.min || now_ms() - start < plan.budget_ms) {
+    while samples.len() < plan.max
+        && (samples.len() < plan.min || now_ms() - start < plan.budget_ms)
+    {
         let t = now_ms();
         b.frame(mode);
         samples.push(now_ms() - t);
@@ -873,7 +1000,10 @@ pub fn measure(path: &str, scen_name: &str, n: usize, mode: &mut Mode) -> String
 pub fn main_for(path: &str, mut mode: Mode) {
     let args: Vec<String> = std::env::args().collect();
     let (scen, scales) = (&args[1], &args[2]);
-    rayon::ThreadPoolBuilder::new().num_threads(12).build_global().ok();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(12)
+        .build_global()
+        .ok();
     for n in scales.split(',') {
         println!("{}", measure(path, scen, n.parse().unwrap(), &mut mode));
     }
