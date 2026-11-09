@@ -1,7 +1,7 @@
 {
   "api": {
     "name": "luna.ui.api.v1",
-    "minor": 0
+    "minor": 1
   },
   "functions": [
     {
@@ -45,6 +45,29 @@
       },
       "status": ["OK"],
       "doc": "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+    },
+    {
+      "name": "range_set",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::RangeSet",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "value", "offset": 8, "kind": "f64", "count": 1 },
+          { "name": "silent", "offset": 16, "kind": "bool", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says. Unless `silent`, a change emits `value_changed` (`f0` the value) from each of them. `NOT_FOUND` if `node` is not a UI node with a range."
     }
   ]
 }

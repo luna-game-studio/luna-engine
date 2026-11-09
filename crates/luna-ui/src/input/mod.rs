@@ -195,7 +195,10 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             log.f = [x as f64, y as f64, 0.0, 0.0];
             emit(world, log, record_bytes(ev.record));
         }
-        if f != MOUSE_IGNORE && widgets::split::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE
+            && (widgets::split::pointer(world, n, ev.record, ev.at)
+                || widgets::range::pointer(world, n, ev.record, ev.at))
+        {
             return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);

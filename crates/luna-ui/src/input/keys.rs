@@ -158,6 +158,8 @@ fn deliver(
     let Some(ev) = ev else {
         return false;
     };
+    let mut matches = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
+    widgets::range::key(world, owner, r, &mut matches);
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

@@ -11,6 +11,12 @@ component! {
 }
 
 component! {
+    /// Input of `luna.ui.api.v1` `range_set`.
+    #[derive(Default)]
+    pub struct RangeSet { pub node: Option<Entity>, pub value: f64, pub silent: bool }
+}
+
+component! {
     /// The input or output of entries that take or return nothing.
     #[derive(Default)]
     pub struct Empty {}
@@ -21,6 +27,7 @@ api_facade! {
     pub mod ui_api = "luna.ui.api.v1" {
         0 => fn drag_force(ForceDrag) -> Empty;
         1 => fn drag_cancel(Empty) -> Empty;
+        2 => fn range_set(RangeSet) -> Empty;
     }
 }
 
@@ -30,6 +37,9 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
 
 fn entry(call: &mut ApiCall) -> i32 {
     let entry = call.entry;
+    if entry == 2 {
+        return range_set(call);
+    }
     let force = match entry {
         0 => match call.input::<ForceDrag>() {
             Ok(f) => Some(f),
@@ -64,6 +74,26 @@ fn entry(call: &mut ApiCall) -> i32 {
     };
     if done != status::OK {
         return done;
+    }
+    call.output(&Empty {})
+}
+
+fn range_set(call: &mut ApiCall) -> i32 {
+    let (Ok(RangeSet { node, value, silent }), Some(w)) =
+        (call.input::<RangeSet>(), call.world.write())
+    else {
+        return status::INVALID;
+    };
+    let Some(node) = node.filter(|&n| w.contains(n) && w.get::<crate::UiNode>(n).is_some()) else {
+        return status::NOT_FOUND;
+    };
+    let set = if silent {
+        crate::widgets::range::set_value_silent(w, node, value)
+    } else {
+        crate::widgets::range::set_value(w, node, value)
+    };
+    if set.is_err() {
+        return status::NOT_FOUND;
     }
     call.output(&Empty {})
 }

@@ -1,0 +1,618 @@
+//! Value widgets: the value model `UiRange` (Godot's Range) and the kinds built on it, sliders
+//! (`slider`), scroll bars (`scroll_bar`), progress bars and texture progress bars
+//! (`progress`).
+//!
+//! The setters here emit what Godot's do; raw writes of `UiRange` emit nothing and are clamped
+//! before the next layout. Ranges share a value by pointing `share` at another range: the group
+//! holds one model, mirrored into every member's component.
+
+mod progress;
+mod scroll_bar;
+mod slider;
+
+use luna_ecs::{Entity, World, component};
+use luna_platform_module::{INPUT_CAUSE_AGENT, InputEvent};
+
+use crate::layout::MeasureFn;
+use crate::style::{DATA_ICON, DATA_STYLEBOX, StyleBox, value};
+use crate::*;
+
+pub use progress::{
+    FILL_BEGIN_TO_END, FILL_BILINEAR_LEFT_AND_RIGHT, FILL_BILINEAR_TOP_AND_BOTTOM,
+    FILL_BOTTOM_TO_TOP, FILL_CLOCKWISE, FILL_CLOCKWISE_AND_COUNTER_CLOCKWISE,
+    FILL_COUNTER_CLOCKWISE, FILL_END_TO_BEGIN, FILL_LEFT_TO_RIGHT, FILL_RIGHT_TO_LEFT,
+    FILL_TOP_TO_BOTTOM, PERCENTAGE_PART, UiProgress, radial, UiTextureProgress, set_fill_degrees,
+    set_radial_initial_angle,
+};
+pub use scroll_bar::UiScrollBar;
+pub use slider::{
+    TICK_POSITION_BOTH, TICK_POSITION_BOTTOM_RIGHT, TICK_POSITION_CENTER, TICK_POSITION_TOP_LEFT,
+    UiSlider,
+};
+
+component! {
+    /// A value between `min` and `max` (Godot's Range). Setting the value snaps it to whole
+    /// `step`s from `min` (when `step` > 0, in decimal), rounds it when `rounded`, then clamps
+    /// it to `max - page` and to `min` unless `allow_greater` / `allow_lesser`. A range whose
+    /// `share` names another range joins that range's group: one model (every field but `share`
+    /// and `rounded`) that `luna.ui` mirrors into each member.
+    pub struct UiRange {
+        pub share: Option<Entity>,
+        pub min: f64,
+        pub max: f64,
+        pub step: f64,
+        pub page: f64,
+        pub value: f64,
+        pub exp_ratio: bool,
+        pub rounded: bool,
+        pub allow_greater: bool,
+        pub allow_lesser: bool,
+    }
+}
+
+impl Default for UiRange {
+    fn default() -> Self {
+        UiRange {
+            share: None,
+            min: 0.0,
+            max: 100.0,
+            step: 1.0,
+            page: 0.0,
+            value: 0.0,
+            exp_ratio: false,
+            rounded: false,
+            allow_greater: false,
+            allow_lesser: false,
+        }
+    }
+}
+
+/// Godot's `CLAMP`, which never panics on an empty interval.
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+/// Godot's `is_equal_approx`.
+pub(crate) fn approx(a: f64, b: f64) -> bool {
+    a == b || (a - b).abs() < (1e-5 * a.abs()).max(1e-5)
+}
+
+/// Godot's `String::num`: `x` rounded to 14 significant digits, as decimal digits and the
+/// number of decimals.
+fn decimal(x: f64) -> (i128, u32) {
+    let mut d = 14;
+    if x.abs() > 10.0 {
+        d -= x.abs().log10().floor() as i32;
+    }
+    let d = if d < 0 { 6 } else { d.min(32) } as u32;
+    let s = format!("{x:.0$}", d as usize);
+    (s.replace('.', "").parse().unwrap_or(0), d)
+}
+
+/// `v` to the nearest multiple of `step` (halves up), in decimal as Godot's `_snapped_r128`,
+/// so 0.1 + 0.2 snapped to 0.1 is 0.3.
+fn snap(v: f64, step: f64) -> f64 {
+    if step == 0.0 || v.is_nan() {
+        return v;
+    }
+    if v.abs() > 1e18 * step.abs() {
+        return (v / step + 0.5).floor() * step;
+    }
+    let decimals = 18.min(14 - v.abs().max(step).log10().floor() as i32);
+    let scale = 10f64.powi(decimals);
+    let ((vd, dv), (sd, ds)) = (decimal(v * scale), decimal(step * scale));
+    if sd == 0 {
+        return v;
+    }
+    // floor(v / s + 1/2) with v = vd / 10^dv and s = sd / 10^ds, exactly.
+    let (pv, ps) = (10i128.pow(dv), 10i128.pow(ds));
+    let (num, den) = (2 * vd * ps + sd * pv, 2 * sd * pv);
+    let q = if den > 0 {
+        num.div_euclid(den)
+    } else {
+        (-num).div_euclid(-den)
+    };
+    format!("{}e{}", q * sd, -(ds as i32 + decimals))
+        .parse()
+        .unwrap_or(v)
+}
+
+impl UiRange {
+    /// `v` snapped to the steps from `min` (Godot's first step of setting a value).
+    pub fn snapped(&self, v: f64) -> f64 {
+        if self.step <= 0.0 {
+            v
+        } else if self.min.abs() > self.step * 1e14 {
+            snap(v, self.step)
+        } else {
+            snap(v - self.min, self.step) + self.min
+        }
+    }
+
+    /// The value setting `v` stores (Godot's `_calc_value`): snapped, rounded, clamped; NaN
+    /// stays.
+    pub fn clamped(&self, v: f64) -> f64 {
+        if v.is_nan() {
+            return v;
+        }
+        let mut v = self.snapped(v);
+        if self.rounded {
+            v = v.round();
+        }
+        if !self.allow_greater && v > self.max - self.page {
+            v = self.max - self.page;
+        }
+        if !self.allow_lesser && v < self.min {
+            v = self.min;
+        }
+        v
+    }
+
+    fn exp(&self) -> Option<(f64, f64)> {
+        let log2 = |v: f64| v.ln() / 2f64.ln();
+        (self.exp_ratio && self.min >= 0.0).then(|| {
+            let lo = if self.min == 0.0 { 0.0 } else { log2(self.min) };
+            (lo, log2(self.max))
+        })
+    }
+
+    /// Where the value lies between `min` (0) and `max` (1), on a log scale with `exp_ratio`
+    /// and `min` ≥ 0; an empty range is 1.
+    pub fn ratio(&self) -> f64 {
+        if approx(self.max, self.min) {
+            return 1.0;
+        }
+        let v = clamp(self.value, self.min, self.max);
+        match self.exp() {
+            Some((lo, hi)) => clamp((v.ln() / 2f64.ln() - lo) / (hi - lo), 0.0, 1.0),
+            None => clamp((v - self.min) / (self.max - self.min), 0.0, 1.0),
+        }
+    }
+
+    /// The value Godot's `set_as_ratio(r)` sets before clamping it: whole steps from `min`
+    /// (or the log scale), within `min` and `max`.
+    pub fn value_at_ratio(&self, r: f64) -> f64 {
+        let v = match self.exp() {
+            Some((lo, hi)) => 2f64.powf(lo + (hi - lo) * r),
+            None => {
+                let percent = (self.max - self.min) * r;
+                if self.step > 0.0 {
+                    (percent / self.step).round() * self.step + self.min
+                } else {
+                    percent + self.min
+                }
+            }
+        };
+        clamp(v, self.min, self.max)
+    }
+
+    /// The model normalised as Godot's setters keep it: `max` ≥ `min`, the page within the
+    /// range and the value clamped.
+    fn normalized(&self) -> UiRange {
+        let max = self.max.max(self.min);
+        let r = UiRange {
+            max,
+            page: clamp(self.page, 0.0, max - self.min),
+            ..*self
+        };
+        UiRange {
+            value: r.clamped(r.value),
+            ..r
+        }
+    }
+
+    /// Whether both hold the same bits (NaN equals NaN).
+    fn same(&self, o: &UiRange) -> bool {
+        let f = |r: &UiRange| [r.min, r.max, r.step, r.page, r.value].map(f64::to_bits);
+        let b = |r: &UiRange| [r.exp_ratio, r.rounded, r.allow_greater, r.allow_lesser];
+        self.share == o.share && f(self) == f(o) && b(self) == b(o)
+    }
+}
+
+pub(crate) fn register(world: &mut World) {
+    world.register::<UiRange>();
+    slider::register(world);
+    scroll_bar::register(world);
+    progress::register(world);
+}
+
+/// Defines the value kinds when they are missing.
+pub(crate) fn define_kinds(world: &mut World) {
+    slider::define_kinds(world);
+    scroll_bar::define_kinds(world);
+    progress::define_kinds(world);
+}
+
+/// The range whose model `e` mirrors: the end of its `share` links.
+fn head(world: &World, e: Entity) -> Entity {
+    let mut h = e;
+    for _ in 0..16 {
+        match world.get::<UiRange>(h).and_then(|r| r.share) {
+            Some(s) if s != e && s != h && world.get::<UiRange>(s).is_some() => h = s,
+            _ => break,
+        }
+    }
+    h
+}
+
+/// `e`, then every other range sharing its model.
+fn group(world: &mut World, e: Entity) -> Vec<Entity> {
+    let h = head(world, e);
+    let mut out = vec![e];
+    for (x, _) in all::<UiRange>(world) {
+        if x != e && head(world, x) == h {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// The model `e` sees: its group's, with its own `share` and `rounded`.
+fn model(world: &World, e: Entity) -> Result<UiRange, String> {
+    let own = world
+        .get::<UiRange>(e)
+        .ok_or_else(|| format!("entity {} has no value range", e.to_bits()))?;
+    let h = world.get::<UiRange>(head(world, e)).unwrap_or(own);
+    Ok(UiRange {
+        share: own.share,
+        rounded: own.rounded,
+        ..*h
+    })
+}
+
+/// Writes `m` into every range of `e`'s group, each keeping its `share` and `rounded`.
+fn write(world: &mut World, e: Entity, m: UiRange) {
+    for x in group(world, e) {
+        let cur = *world.get::<UiRange>(x).unwrap();
+        let new = UiRange {
+            share: cur.share,
+            rounded: cur.rounded,
+            ..m
+        };
+        if !new.same(&cur) {
+            world.insert(x, (new,));
+        }
+    }
+}
+
+/// Emits `kind` (`f0` the value) from every node of `e`'s group, `e` first.
+fn notify(world: &mut World, e: Entity, kind: &str, cause: u32) {
+    for x in group(world, e) {
+        if world.get::<UiNode>(x).is_none() {
+            continue;
+        }
+        let mut ev = events::event(world, kind, cause, x);
+        ev.f[0] = world.get::<UiRange>(x).map_or(0.0, |r| r.value);
+        events::emit(world, ev, &[]);
+    }
+}
+
+/// Sets `e`'s value; with a `cause`, a change emits `value_changed` from each range of its
+/// group. Returns whether the value changed.
+pub(crate) fn set(world: &mut World, e: Entity, v: f64, cause: Option<u32>) -> Result<bool, String> {
+    let r = model(world, e)?;
+    let new = r.clamped(v);
+    if new.to_bits() != r.value.to_bits() {
+        write(world, e, UiRange { value: new, ..r });
+    }
+    let changed = new != r.value && !(new.is_nan() && r.value.is_nan());
+    if changed && let Some(cause) = cause {
+        notify(world, e, "value_changed", cause);
+    }
+    Ok(changed)
+}
+
+/// Sets the value of range `e` (and of the ranges sharing it); a change emits `value_changed`
+/// (`f0` the value) from each of them.
+pub fn set_value(world: &mut World, e: Entity, v: f64) -> Result<(), String> {
+    set(world, e, v, Some(events::CAUSE_API)).map(|_| ())
+}
+
+/// Sets the value of range `e` without events (Godot's `set_value_no_signal`).
+pub fn set_value_silent(world: &mut World, e: Entity, v: f64) -> Result<(), String> {
+    set(world, e, v, None).map(|_| ())
+}
+
+/// Sets the value of range `e` from a ratio (Godot's `set_as_ratio`).
+pub fn set_ratio(world: &mut World, e: Entity, r: f64) -> Result<(), String> {
+    let v = model(world, e)?.value_at_ratio(r);
+    set_value(world, e, v)
+}
+
+/// Applies `edit` to `e`'s model; when the model changed, sets the value again (when
+/// `revalue`) and emits `changed`.
+fn configure(
+    world: &mut World,
+    e: Entity,
+    revalue: bool,
+    edit: impl FnOnce(&mut UiRange),
+) -> Result<(), String> {
+    let r = model(world, e)?;
+    let mut m = r;
+    edit(&mut m);
+    if m.same(&r) {
+        return Ok(());
+    }
+    write(world, e, m);
+    if revalue {
+        set(world, e, m.value, Some(events::CAUSE_API))?;
+    }
+    notify(world, e, "changed", events::CAUSE_API);
+    Ok(())
+}
+
+/// Sets the minimum of range `e` (the maximum and page follow); emits `value_changed` when the
+/// value moved, then `changed`.
+pub fn set_min(world: &mut World, e: Entity, min: f64) -> Result<(), String> {
+    configure(world, e, true, |r| {
+        r.min = min;
+        r.max = r.max.max(min);
+        r.page = clamp(r.page, 0.0, r.max - r.min);
+    })
+}
+
+/// Sets the maximum of range `e` (at least its minimum; the page follows); emits
+/// `value_changed` when the value moved, then `changed`.
+pub fn set_max(world: &mut World, e: Entity, max: f64) -> Result<(), String> {
+    configure(world, e, true, |r| {
+        r.max = max.max(r.min);
+        r.page = clamp(r.page, 0.0, r.max - r.min);
+    })
+}
+
+/// Sets the step of range `e` (the value is not snapped again); emits `changed`.
+pub fn set_step(world: &mut World, e: Entity, step: f64) -> Result<(), String> {
+    configure(world, e, false, |r| r.step = step)
+}
+
+/// Sets the page of range `e` (within the range); emits `value_changed` when the value moved,
+/// then `changed`.
+pub fn set_page(world: &mut World, e: Entity, page: f64) -> Result<(), String> {
+    configure(world, e, true, |r| r.page = clamp(page, 0.0, r.max - r.min))
+}
+
+/// Takes `e` out of its group: ranges that followed `e` follow the next one instead.
+fn leave(world: &mut World, e: Entity) {
+    let own = *world.get::<UiRange>(e).unwrap();
+    let followers: Vec<Entity> = all::<UiRange>(world)
+        .into_iter()
+        .filter(|(x, r)| *x != e && r.share == Some(e))
+        .map(|(x, _)| x)
+        .collect();
+    let next = own.share.filter(|_| head(world, e) != e).or(followers.first().copied());
+    for f in followers {
+        world.get_mut::<UiRange>(f).unwrap().share = Some(next.unwrap()).filter(|&n| n != f);
+    }
+    world.get_mut::<UiRange>(e).unwrap().share = None;
+}
+
+/// Range `e` joins the group of range `with` (Godot's `share`): it takes the group's model and
+/// emits `changed` then `value_changed`, whatever changed.
+pub fn share(world: &mut World, e: Entity, with: Entity) -> Result<(), String> {
+    model(world, with)?;
+    model(world, e)?;
+    if head(world, with) != head(world, e) {
+        leave(world, e);
+        let h = head(world, with);
+        let m = *world.get::<UiRange>(h).unwrap();
+        let own = *world.get::<UiRange>(e).unwrap();
+        world.insert(
+            e,
+            (UiRange {
+                share: Some(h),
+                rounded: own.rounded,
+                ..m
+            },),
+        );
+    }
+    for kind in ["changed", "value_changed"] {
+        if world.get::<UiNode>(e).is_some() {
+            let mut ev = events::event(world, kind, events::CAUSE_API, e);
+            if kind == "value_changed" {
+                ev.f[0] = world.get::<UiRange>(e).unwrap().value;
+            }
+            events::emit(world, ev, &[]);
+        }
+    }
+    Ok(())
+}
+
+/// Range `e` leaves its group with a copy of the model (Godot's `unshare`); emits nothing.
+pub fn unshare(world: &mut World, e: Entity) -> Result<(), String> {
+    let m = model(world, e)?;
+    leave(world, e);
+    world.insert(e, (UiRange { share: None, ..m },));
+    Ok(())
+}
+
+/// Before layout: clamps raw writes, mirrors each group's model into its members and runs the
+/// value widgets' own frame (drags ending with visibility, animations, parts).
+pub(crate) fn sync(world: &mut World) {
+    // shortcut: every range is visited each frame; follow the `UiRange` change log when ranges
+    // are many.
+    let ranges = all::<UiRange>(world);
+    for &(e, r) in &ranges {
+        if head(world, e) == e {
+            let n = r.normalized();
+            if !n.same(&r) {
+                world.insert(e, (n,));
+            }
+        }
+    }
+    for &(e, _) in &ranges {
+        let h = head(world, e);
+        if h != e {
+            let m = *world.get::<UiRange>(h).unwrap();
+            let cur = *world.get::<UiRange>(e).unwrap();
+            let new = UiRange {
+                share: cur.share,
+                rounded: cur.rounded,
+                ..m
+            };
+            if !new.same(&cur) {
+                world.insert(e, (new,));
+            }
+        }
+    }
+    slider::sync(world);
+    scroll_bar::sync(world);
+    progress::sync(world);
+}
+
+/// The theme items a value widget reads.
+pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    slider::theme_items(world, e)
+        .or_else(|| scroll_bar::theme_items(world, e))
+        .or_else(|| progress::theme_items(world, e))
+}
+
+/// The content minimum of a value widget.
+pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
+    let min = if world.get::<UiSlider>(e).is_some() {
+        slider::minimum
+    } else if world.get::<UiScrollBar>(e).is_some() {
+        scroll_bar::minimum
+    } else if world.get::<UiProgress>(e).is_some() {
+        progress::minimum
+    } else if world.get::<UiTextureProgress>(e).is_some() {
+        progress::texture_minimum
+    } else {
+        return None;
+    };
+    Some(MeasureFn {
+        min,
+        height_for_width: false,
+    })
+}
+
+/// Whether `e` is a value widget (it draws from its components and size).
+pub(crate) fn draws(world: &World, e: Entity) -> bool {
+    world.get::<UiSlider>(e).is_some()
+        || world.get::<UiScrollBar>(e).is_some()
+        || world.get::<UiProgress>(e).is_some()
+        || world.get::<UiTextureProgress>(e).is_some()
+}
+
+/// What a value widget draws under the node's own drawing, as `draw` blob bytes.
+pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
+    if world.get::<UiNode>(e).is_none() || world.get::<UiRange>(e).is_none() {
+        return vec![];
+    }
+    let mut l = draw::DrawList::new();
+    slider::draw(world, e, &mut l);
+    scroll_bar::draw(world, e, &mut l);
+    progress::draw(world, e, &mut l);
+    l.to_bytes()
+}
+
+/// Pointer input on node `n`; returns whether it took the record.
+pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if world.get::<UiRange>(n).is_none() {
+        return false;
+    }
+    slider::pointer(world, n, r, at) || scroll_bar::pointer(world, n, r, at)
+}
+
+/// A key or gamepad record delivered to the focus owner `e`; `matches` tells whether it is an
+/// input of an action. Applies a slider's or scroll bar's action; consuming it is the node's
+/// `CONSUMES` blob.
+pub(crate) fn key(
+    world: &mut World,
+    e: Entity,
+    r: &InputEvent,
+    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+) {
+    if world.get::<UiRange>(e).is_none() {
+        return;
+    }
+    slider::key(world, e, r, matches);
+    scroll_bar::key(world, e, r, matches);
+}
+
+// Helpers shared by the value widgets.
+
+fn cause_of(r: &InputEvent) -> u32 {
+    if r.cause == INPUT_CAUSE_AGENT {
+        events::CAUSE_AGENT
+    } else {
+        events::CAUSE_POINTER
+    }
+}
+
+fn size_of(world: &World, e: Entity) -> [f32; 2] {
+    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+}
+
+fn is_rtl(world: &World, e: Entity) -> bool {
+    world
+        .get::<UiGlobal>(e)
+        .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
+}
+
+fn state(world: &World, e: Entity, flag: u32) -> bool {
+    world.get::<UiState>(e).is_some_and(|s| s.flags & flag != 0)
+}
+
+fn visible(world: &World, e: Entity) -> bool {
+    world
+        .get::<UiGlobal>(e)
+        .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE != 0)
+}
+
+/// The size of texture `t` in texels; 0 × 0 without one.
+fn texture_size(world: &World, t: Option<Entity>) -> [f32; 2] {
+    t.and_then(|t| world.get::<draw::UiTexture>(t))
+        .map_or([0.0; 2], |t| [t.width as f32, t.height as f32])
+}
+
+fn icon(world: &World, e: Entity, name: &str) -> Option<Entity> {
+    value(world, e, DATA_ICON, name).entity()
+}
+
+fn style_box(world: &World, e: Entity, name: &str) -> Option<(Entity, StyleBox)> {
+    let b = value(world, e, DATA_STYLEBOX, name).entity()?;
+    Some((b, StyleBox::get(world, b)?))
+}
+
+fn box_min(world: &World, e: Entity, name: &str) -> [f32; 2] {
+    style_box(world, e, name).map_or([0.0; 2], |b| b.1.min_size())
+}
+
+/// Writes `v` unless `e` holds it already.
+fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) {
+    if world.get::<T>(e) != Some(&v) {
+        world.insert(e, (v,));
+    }
+}
+
+/// Which of `names` record `r` is an input of, as bits; a gamepad axis counts only the actions
+/// it did not already hold (`held`, updated), so a stick acts once per push.
+fn actions(
+    world: &mut World,
+    r: &InputEvent,
+    names: &[&str],
+    held: &mut u8,
+    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+) -> u8 {
+    let mut hit = 0u8;
+    for (i, n) in names.iter().enumerate() {
+        if matches(world, n) {
+            hit |= 1 << i;
+        }
+    }
+    if r.kind == luna_platform_module::INPUT_GAMEPAD_AXIS {
+        let fresh = hit & !*held;
+        *held = hit;
+        fresh
+    } else if r.flags & luna_platform_module::INPUT_PRESSED != 0 {
+        hit
+    } else {
+        0
+    }
+}
