@@ -916,16 +916,17 @@ fn arrange(
         let rtl = env.rtl(p.layout_dir, pg.flags & GLOBAL_RTL != 0);
         let top = is_top(world, e);
         let base = if top { o.entities[0] } else { pe };
-        let in_arranger = !top
-            && world
+        let in_arranger = || {
+            !top && world
                 .get::<UiNode>(e)
                 .is_some_and(|n| n.flags & NODE_PART == 0)
-            && Arranger::of(world, pe).is_some();
+                && env.arranger(world, pe).is_some()
+        };
         let rect = match slots.get(&e) {
             _ if f & PLACE == 0 => old,
             Some(r) => *r,
             // A child its parent's arranger skipped (hidden) keeps its rect.
-            None if in_arranger => old,
+            None if in_arranger() => old,
             None => {
                 let m = measure_of(world, e);
                 let size = world.get::<UiRect>(base).map_or([0.0; 2], |r| r.size);
@@ -940,7 +941,7 @@ fn arrange(
     let resort =
         f & SORT != 0 || rect.size != old.size || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
     let mut remax = Vec::new();
-    let arranger = Arranger::of(world, e);
+    let arranger = env.arranger(world, e);
     let wraps = |a: usize| rect.size[a] != old.size[a];
     let rewrap = wraps(0) && height_for_width(world, e, fns)
         || wraps(1) && widgets::visuals::width_for_height(world, e)
@@ -1022,10 +1023,12 @@ pub(crate) struct Ctx {
 }
 
 /// Settings every node's layout reads.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Env {
     root_rtl: bool,
     locale_rtl: bool,
+    /// The components a node is arranged by, sorted.
+    arrangers: Vec<luna_ecs::ComponentId>,
 }
 
 impl Env {
@@ -1042,7 +1045,19 @@ impl Env {
         Env {
             root_rtl,
             locale_rtl,
+            arrangers: arrangers::components(world),
         }
+    }
+
+    /// Node `e`'s arranger, looked for only when it has a component one is made of.
+    fn arranger(&self, world: &World, e: Entity) -> Option<Arranger> {
+        let ids = world.component_ids(e);
+        let found = ids
+            .iter()
+            .any(|id| self.arrangers.binary_search(id).is_ok());
+        let a = if found { Arranger::of(world, e) } else { None };
+        debug_assert!(found || Arranger::of(world, e).is_none());
+        a
     }
 
     fn rtl(&self, dir: u8, inherited: bool) -> bool {

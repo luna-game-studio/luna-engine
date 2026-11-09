@@ -92,6 +92,35 @@ pub enum Arranger {
     GraphFrame(crate::widgets::graph_frame::GraphFrame),
 }
 
+/// The components [`Arranger::of`] arranges by, sorted: a node with none of them has no
+/// arranger.
+pub(crate) fn components(world: &mut World) -> Vec<luna_ecs::ComponentId> {
+    use crate::widgets::*;
+    let mut ids = vec![
+        world.register::<menu::UiMenu>(),
+        world.register::<UiBox>(),
+        world.register::<UiPanelBox>(),
+        world.register::<UiMargin>(),
+        world.register::<UiFlow>(),
+        world.register::<UiGrid>(),
+        world.register::<UiAspect>(),
+        world.register::<UiSplit>(),
+        world.register::<foldable::UiFoldable>(),
+        world.register::<dialog::UiDialog>(),
+        world.register::<tabs::UiTabBar>(),
+        world.register::<tab_container::UiTabContainer>(),
+        world.register::<scroll::UiScroll>(),
+        world.register::<item_list::UiItemList>(),
+        world.register::<graph::UiGraphEdit>(),
+        world.register::<graph_node::UiGraphNode>(),
+        world.register::<graph_frame::UiGraphFrame>(),
+        world.register::<graph::UiGraphElement>(),
+        world.register::<UiCenter>(),
+    ];
+    ids.sort_unstable();
+    ids
+}
+
 impl Arranger {
     pub fn of(world: &World, e: Entity) -> Option<Arranger> {
         if world.get::<crate::widgets::menu::UiMenu>(e).is_some() {
