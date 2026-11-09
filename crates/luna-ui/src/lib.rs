@@ -52,7 +52,7 @@ pub use components::*;
 pub use events::UiEvent;
 pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_IMPORT, UiImportModule};
 pub use input::*;
-pub use kinds::{UiKindDef, spawn, spawn_root};
+pub use kinds::{UiKindDef, spawn, spawn_batch, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -417,6 +417,7 @@ fn own_caches(world: &World) -> Vec<Arc<dyn Any + Send + Sync>> {
         draw::DRAW_STATS.own(world, None),
         ALL_QUERIES.own(world, None),
         widgets::line_edit::FIELDS.own(world, None),
+        kinds::DEFS.own(world, None),
         widgets::range::FOLLOW.own(world, None),
         widgets::text_edit::AREAS.own(world, None),
         widgets::file_dialog::DIALOG_EVENTS.own(world, None),

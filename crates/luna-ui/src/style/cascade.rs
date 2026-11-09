@@ -29,6 +29,25 @@ pub fn resolve(world: &World, e: Entity, dt: u8, name: &str, theme_type: &str) -
     }
 }
 
+/// [`resolve`] of each of `items` (data type, name) of node `e`'s own type, in their order.
+pub(crate) fn resolve_each<'a>(
+    world: &'a World,
+    e: Entity,
+    items: &'a [(u8, &'static str)],
+) -> impl Iterator<Item = ThemeValue> + 'a {
+    let c = Lookup::new(world, e, "");
+    let d = default_theme(world);
+    items.iter().map(move |&(dt, name)| {
+        if let Some(v) = id(world, name).and_then(|n| c.find(world, e, dt, n)) {
+            return v;
+        }
+        match d {
+            Some(d) => get_item(world, d, dt, name, ""),
+            None => ThemeValue::missing(dt),
+        }
+    })
+}
+
 /// Whether any of node `e`'s themes (or its own items) answers item `name`.
 pub fn has(world: &World, e: Entity, dt: u8, name: &str, theme_type: &str) -> bool {
     let c = Lookup::new(world, e, theme_type);

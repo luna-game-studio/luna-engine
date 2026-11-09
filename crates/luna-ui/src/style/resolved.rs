@@ -175,13 +175,14 @@ impl Styles {
     }
 }
 
-/// What a node's resolved values depend on when it has no overrides: its item list, its type
-/// and the themes it looks in.
+/// What a node's resolved values depend on: its item list, its type, its own items and the
+/// themes it looks in.
 #[derive(PartialEq, Eq, Hash)]
 struct Shared {
     items: (usize, usize),
     type_name: u32,
     variation: u32,
+    overrides: Vec<u8>,
     themes: Vec<Entity>,
 }
 
@@ -259,10 +260,33 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
         st.parents.retain(|&e, _| world.contains(e));
     }
     st.ready = true;
-    let blob = world.register_blob(RESOLVED_BLOB);
-    // Nodes without overrides that read the same items of the same type under the same themes
-    // resolve the same values.
+    restyle(world, nodes, Some(pending));
+}
+
+/// Resolves the styles of those of `nodes` that have none yet: a node's first style is not a
+/// change.
+pub(crate) fn resolve_new(world: &mut World, nodes: &[Entity]) {
+    let id = world.register_blob(RESOLVED_BLOB);
+    let new = nodes
+        .iter()
+        .copied()
+        .filter(|&e| world.blob(e, id).is_none());
+    let new: Vec<Entity> = new.collect();
+    restyle(world, new, None);
+}
+
+/// Resolves the values of the items each of `nodes` reads into its resolved style, and queues
+/// `theme_changed` on `pending` for a node whose values changed.
+fn restyle(
+    world: &mut World,
+    nodes: impl IntoIterator<Item = Entity>,
+    mut pending: Option<&mut events::Pending>,
+) {
+    let id = world.register_blob(RESOLVED_BLOB);
+    // Nodes that read the same items of the same type, with the same own items, under the same
+    // themes resolve the same values.
     let mut shared: HashMap<Shared, Vec<u8>> = HashMap::new();
+    let mut ids: HashMap<(usize, usize), u16> = HashMap::new();
     for e in nodes {
         if world.get::<UiNode>(e).is_none() {
             continue;
@@ -271,33 +295,29 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
         if items.is_empty() {
             continue;
         }
-        let resolve = |world: &World| -> Vec<u8> {
+        let list = (items.as_ptr() as usize, items.len());
+        let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
+        let key = Shared {
+            items: list,
+            type_name: s.type_name,
+            variation: s.variation,
+            overrides: blob_bytes(world, e, OVERRIDES_BLOB).to_vec(),
+            themes: cascade::themes(world, e),
+        };
+        let values = shared.entry(key).or_insert_with(|| {
+            let n = *ids.entry(list).or_insert_with(|| list_id(items));
             let mut head = [0; 16];
-            head[..2].copy_from_slice(&list_id(items).to_le_bytes());
-            let values = items
-                .iter()
-                .flat_map(|&(dt, name)| cascade::resolve(world, e, dt, name, "").to_bytes());
+            head[..2].copy_from_slice(&n.to_le_bytes());
+            let values = cascade::resolve_each(world, e, items).flat_map(ThemeValue::to_bytes);
             head.into_iter().chain(values).collect()
-        };
-        let values = if blob_bytes(world, e, OVERRIDES_BLOB).is_empty() {
-            let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
-            let key = Shared {
-                items: (items.as_ptr() as usize, items.len()),
-                type_name: s.type_name,
-                variation: s.variation,
-                themes: cascade::themes(world, e),
-            };
-            shared.entry(key).or_insert_with(|| resolve(world)).clone()
-        } else {
-            resolve(world)
-        };
-        let old = world.blob(e, blob);
+        });
+        let old = world.blob(e, id);
         if old != Some(&values[..]) {
             // A node's first style is not a change.
             let changed = old.is_some();
-            world.set_blob(e, blob, values);
-            if changed {
-                pending.queue(world, "theme_changed", events::CAUSE_API, e);
+            world.set_blob(e, id, values.clone());
+            if let Some(p) = pending.as_deref_mut().filter(|_| changed) {
+                p.queue(world, "theme_changed", events::CAUSE_API, e);
             }
         }
     }

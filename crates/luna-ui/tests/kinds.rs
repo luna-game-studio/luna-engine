@@ -105,6 +105,26 @@ fn a_kind_defined_as_data_gives_new_nodes_its_values() {
 }
 
 #[test]
+fn a_batch_gives_each_parent_a_node_of_the_kind_attached_last() {
+    let mut ui = UiTestApp::new();
+    define_badge(ui.world());
+    let root = ui.root;
+    let boxes = [ui.spawn("vbox", root), ui.spawn("hbox", root)];
+    let first = ui.spawn("label", boxes[0]);
+    let badges = spawn_batch(ui.world(), "game.badge", &boxes).unwrap();
+    ui.step();
+    assert_eq!(tree::children(ui.world(), boxes[0]), vec![first, badges[0]]);
+    assert_eq!(tree::children(ui.world(), boxes[1]), vec![badges[1]]);
+    for b in badges {
+        assert_eq!(ui.get::<UiMouse>(b).filter, MOUSE_IGNORE);
+        assert_eq!(ui.size(b), [40.0, 20.0]);
+        assert!(ui.world().get::<UiKindDef>(b).is_none());
+    }
+    let err = spawn_batch(ui.world(), "nope", &boxes).unwrap_err();
+    assert!(err.contains("unknown UI kind `nope`"), "{err}");
+}
+
+#[test]
 fn an_entity_given_only_a_kind_becomes_a_node_of_that_kind_next_frame() {
     let mut ui = UiTestApp::new();
     let kind = define_badge(ui.world());

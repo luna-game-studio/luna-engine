@@ -9,7 +9,7 @@ pub mod stylebox;
 pub mod theme;
 
 pub use cascade::{has, resolve};
-pub(crate) use resolved::{Item, Styles, item_value, sync};
+pub(crate) use resolved::{Item, Styles, item_value, resolve_new, sync};
 pub use resolved::{RESOLVED_BLOB, value};
 pub use stylebox::*;
 pub use theme::*;

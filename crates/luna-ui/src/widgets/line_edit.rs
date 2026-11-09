@@ -1206,6 +1206,95 @@ fn spawn_part(world: &mut World, e: Entity, parent: Entity, kind: &str, name: &s
     p
 }
 
+/// Spawns the clip and text parts of each of `fields`, which have none, a batch per part.
+fn spawn_parts(world: &mut World, fields: &[Entity]) {
+    let batch = |world: &mut World, kind: &str, parents: &[Entity], name: &str| {
+        let mouse = UiMouse {
+            filter: MOUSE_IGNORE,
+            ..UiMouse::default()
+        };
+        let part = UiPart {
+            owner: None,
+            part: world.intern(name).0,
+        };
+        let extra = vec![kinds::bytes_of(world, mouse), kinds::bytes_of(world, part)];
+        let parts = kinds::spawn_batch_with(world, kind, parents, extra);
+        let parts = parts.expect("a line edit is a node");
+        for (&p, &e) in parts.iter().zip(fields) {
+            world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+            world.get_mut::<UiPart>(p).unwrap().owner = Some(e);
+        }
+        parts
+    };
+    let clips = batch(world, "control", fields, CLIP_PART);
+    for (&c, &e) in clips.iter().zip(fields) {
+        world.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
+        let first = tree::children(world, e).into_iter().next();
+        if first != Some(c) {
+            world.attach(c, e, first).expect("the clip part attaches");
+        }
+    }
+    for l in batch(world, "label", &clips, TEXT_PART) {
+        world.get_mut::<UiLabel>(l).unwrap().auto_translate = false;
+    }
+}
+
+/// The theme values field `e` gives its text part: its font, its size, its outline and the
+/// colour of an empty, editable or read-only field.
+fn text_items(world: &World, e: Entity, empty: bool) -> [(&'static str, style::ThemeValue); 5] {
+    let editable = world.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
+    let colour = if empty {
+        "font_placeholder_color"
+    } else if editable {
+        "font_color"
+    } else {
+        "font_uneditable_color"
+    };
+    [
+        ("font_color", value(world, e, DATA_COLOR, colour)),
+        (
+            "font_outline_color",
+            value(world, e, DATA_COLOR, "font_outline_color"),
+        ),
+        (
+            "outline_size",
+            value(world, e, DATA_CONSTANT, "outline_size"),
+        ),
+        ("font", value(world, e, DATA_FONT, "font")),
+        ("font_size", value(world, e, DATA_FONT_SIZE, "font_size")),
+    ]
+}
+
+/// Gives each of `fields` that has no parts yet its parts in batches, its text part the field's
+/// theme values, and both of them their styles, so they are read resolved this frame.
+fn add_parts(world: &mut World, fields: &[Entity]) {
+    let new: Vec<Entity> = fields
+        .iter()
+        .copied()
+        .filter(|&e| {
+            world.get::<UiNode>(e).is_some()
+                && world.get::<UiLineEdit>(e).is_some()
+                && part(world, e, CLIP_PART).is_none()
+                && part(world, e, TEXT_PART).is_none()
+        })
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    style::resolve_new(world, &new);
+    spawn_parts(world, &new);
+    let mut labels = Vec::with_capacity(new.len());
+    for &e in &new {
+        let label = part(world, e, TEXT_PART).expect("just spawned");
+        let empty = blob_text_ref(world, e).is_empty();
+        for (name, v) in text_items(world, e, empty) {
+            style::set_override(world, label, name, v).expect("the text label is a node");
+        }
+        labels.push(label);
+    }
+    style::resolve_new(world, &labels);
+}
+
 /// The clip and text parts of line edit `e`, spawned when missing.
 fn parts(world: &mut World, e: Entity) -> (Entity, Entity) {
     let clip = match part(world, e, CLIP_PART) {
@@ -1279,6 +1368,7 @@ pub(crate) fn sync(world: &mut World) {
             None => fields.push(e),
         }
     }
+    add_parts(world, &fields);
     for e in fields {
         if world.get::<UiNode>(e).is_none() || world.get::<UiLineEdit>(e).is_none() {
             continue;
@@ -1292,27 +1382,7 @@ pub(crate) fn sync(world: &mut World) {
         let Some(b) = load(world, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
         let te = *world.get::<UiTextEdit>(e).unwrap();
-        let colour = if empty {
-            "font_placeholder_color"
-        } else if te.editable {
-            "font_color"
-        } else {
-            "font_uneditable_color"
-        };
-        let items = [
-            ("font_color", value(world, e, DATA_COLOR, colour)),
-            (
-                "font_outline_color",
-                value(world, e, DATA_COLOR, "font_outline_color"),
-            ),
-            (
-                "outline_size",
-                value(world, e, DATA_CONSTANT, "outline_size"),
-            ),
-            ("font", value(world, e, DATA_FONT, "font")),
-            ("font_size", value(world, e, DATA_FONT_SIZE, "font_size")),
-        ];
-        for (name, v) in items {
+        for (name, v) in text_items(world, e, empty) {
             style::set_override(world, label, name, v).expect("the text label is a node");
         }
         store(world, e, b);

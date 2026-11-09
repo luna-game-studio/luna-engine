@@ -41,24 +41,33 @@ fn scene(ui: &mut UiTestApp) -> (Vec<Entity>, Vec<Entity>) {
     w.get_mut::<UiGrid>(grid).unwrap().columns = 25;
     set_anchors_and_offsets_preset(w, grid, LayoutPreset::FullRect, PresetMode::MinSize, 0)
         .unwrap();
-    let (mut labels, mut buttons) = (vec![], vec![]);
-    for i in 0..1_000 {
-        let b = spawn(w, "vbox", Some(grid)).unwrap();
+    // Each kind of child is spawned in one batch, in the order the boxes show them.
+    let boxes = spawn_batch(w, "vbox", &[grid; 1_000]).unwrap();
+    for &b in &boxes {
         set_size_flags(w, b, 0, SIZE_FILL | SIZE_EXPAND).unwrap();
-        for j in 0..4 {
-            let l = spawn(w, "label", Some(b)).unwrap();
-            text::set_text(w, l, &format!("L{i:03}.{j}"));
-            labels.push(l);
-        }
-        for j in 0..3 {
-            let e = spawn(w, "button", Some(b)).unwrap();
-            text::set_text(w, e, &format!("B{j}"));
-            buttons.push(e);
-        }
-        let e = spawn(w, "line_edit", Some(b)).unwrap();
-        text::set_text(w, e, "edit");
-        spawn(w, "hslider", Some(b)).unwrap();
     }
+    let mut batch = |kind: &str, text: &dyn Fn(usize) -> String| {
+        let es = spawn_batch(w, kind, &boxes).unwrap();
+        for (i, &e) in es.iter().enumerate() {
+            text::set_text(w, e, &text(i));
+        }
+        es
+    };
+    let labels: Vec<Vec<Entity>> = (0..4)
+        .map(|j| batch("label", &|i| format!("L{i:03}.{j}")))
+        .collect();
+    let buttons: Vec<Vec<Entity>> = (0..3)
+        .map(|j| batch("button", &|_| format!("B{j}")))
+        .collect();
+    batch("line_edit", &|_| "edit".into());
+    spawn_batch(w, "hslider", &boxes).unwrap();
+    // Box by box.
+    let labels = (0..1_000)
+        .flat_map(|i| labels.iter().map(move |l| l[i]))
+        .collect();
+    let buttons = (0..1_000)
+        .flat_map(|i| buttons.iter().map(move |b| b[i]))
+        .collect();
     (labels, buttons)
 }
 

@@ -132,12 +132,42 @@ pub(crate) fn init(world: &mut World) {
     builtin(world);
 }
 
+/// The kind definitions by name, looked up again when one changes.
+pub(crate) static DEFS: luna_app::Slot<Defs> = luna_app::Slot::new();
+
+pub(crate) struct Defs {
+    log: ChangeCursor,
+    by_name: std::collections::HashMap<u32, Entity>,
+}
+
 /// The definition of kind `name` (a symbol).
 pub fn find(world: &mut World, name: u32) -> Option<Entity> {
-    let defs = all::<UiKindDef>(world);
-    defs.into_iter()
-        .find(|(_, d)| d.name == name)
-        .map(|(e, _)| e)
+    let mut defs = DEFS.take(world);
+    let fresh = defs.as_mut().is_some_and(|d| {
+        let same = world
+            .read_changes(&mut d.log)
+            .is_some_and(<[Entity]>::is_empty);
+        // A definition that was despawned is not logged.
+        let alive = |e: &Entity| world.get::<UiKindDef>(*e).is_some_and(|k| k.name == name);
+        same && d.by_name.get(&name).is_none_or(alive)
+    });
+    let defs = match defs {
+        Some(d) if fresh => d,
+        kept => {
+            let log = kept.map(|d| d.log).unwrap_or_else(|| {
+                let id = world.register::<UiKindDef>();
+                world.track_changes(id)
+            });
+            let mut by_name = std::collections::HashMap::new();
+            for (e, d) in all::<UiKindDef>(world) {
+                by_name.entry(d.name).or_insert(e);
+            }
+            Defs { log, by_name }
+        }
+    };
+    let found = defs.by_name.get(&name).copied();
+    DEFS.put(world, defs);
+    found
 }
 
 /// The names of every defined kind.
@@ -317,6 +347,57 @@ pub(crate) fn class_chain(ty: &str) -> Vec<&str> {
     out
 }
 
+/// Spawns a node of `kind` under each of `parents`, attached last, as [`spawn`] does one: the
+/// kind's defaults are copied once for all of them.
+pub fn spawn_batch(
+    world: &mut World,
+    kind: &str,
+    parents: &[Entity],
+) -> Result<Vec<Entity>, String> {
+    spawn_batch_with(world, kind, parents, vec![])
+}
+
+/// [`spawn_batch`] with `extra` components on top of the kind's defaults.
+pub(crate) fn spawn_batch_with(
+    world: &mut World,
+    kind: &str,
+    parents: &[Entity],
+    extra: Vec<(ComponentId, Vec<u8>)>,
+) -> Result<Vec<Entity>, String> {
+    let def = def_of(world, kind)?;
+    for &p in parents {
+        tree::node(world, p)?;
+    }
+    let mut copies = extra;
+    copies.extend(defaults(world, None, def));
+    let mut seen = vec![];
+    copies.retain(|(id, _)| {
+        !seen.contains(id) && {
+            seen.push(*id);
+            true
+        }
+    });
+    let parts: Vec<(ComponentId, &[u8])> = copies.iter().map(|(id, b)| (*id, &b[..])).collect();
+    let mut out = Vec::with_capacity(parents.len());
+    for &p in parents {
+        let e = world
+            .spawn_raw(&parts)
+            .expect("copied with their own sizes");
+        world.attach(e, p, None).map_err(|err| err.to_string())?;
+        out.push(e);
+    }
+    Ok(out)
+}
+
+/// The bytes of component `c`, to spawn with.
+pub(crate) fn bytes_of<C: Component>(world: &mut World, c: C) -> (ComponentId, Vec<u8>) {
+    let id = world.register::<C>();
+    // SAFETY: `c` is a live value of `size_of::<C>()` bytes, the size `C` is registered with.
+    let bytes =
+        unsafe { std::slice::from_raw_parts((&c as *const C).cast::<u8>(), size_of::<C>()) };
+    (id, bytes.to_vec())
+}
+
 /// Spawns a node of `kind` with the kind's defaults, attached last under `parent`.
 pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
     let def = def_of(world, kind)?;
@@ -342,10 +423,21 @@ fn def_of(world: &mut World, kind: &str) -> Result<Entity, String> {
 /// Makes `e` a node of the kind `def` defines: `UiKind`, a copy of each of the kind's defaults
 /// `e` lacks, then `UiBase` and the outputs for what is still missing. What `e` has stays.
 fn complete(world: &mut World, e: Entity, def: Entity) {
+    let copies = defaults(world, Some(e), def);
+    // One insert moves the entity once.
+    let parts: Vec<(ComponentId, &[u8])> = copies.iter().map(|(id, b)| (*id, &b[..])).collect();
+    world
+        .insert_raw(e, &parts)
+        .expect("copied with their own sizes");
+}
+
+/// What makes an entity a node of the kind `def` defines: `UiKind`, a copy of each of the
+/// kind's defaults, then `UiBase` and the outputs, leaving out what `e` has.
+fn defaults(world: &mut World, e: Option<Entity>, def: Entity) -> Vec<(ComponentId, Vec<u8>)> {
     let skip = [world.register::<UiKindDef>(), world.register::<Hierarchy>()];
     let mut copies: Vec<(ComponentId, Vec<u8>)> = Vec::new();
     for &id in world.component_ids(def) {
-        if skip.contains(&id) || world.has(e, id) {
+        if skip.contains(&id) || e.is_some_and(|e| world.has(e, id)) {
             continue;
         }
         let size = world.component_desc(id).unwrap().size as usize;
@@ -365,28 +457,21 @@ fn complete(world: &mut World, e: Entity, def: Entity) {
     fill(world, e, &mut copies, UiRect::default());
     fill(world, e, &mut copies, UiGlobal::default());
     fill(world, e, &mut copies, UiState { flags: 0 });
-    // One insert moves the entity once.
-    let parts: Vec<(ComponentId, &[u8])> = copies.iter().map(|(id, b)| (*id, &b[..])).collect();
-    world
-        .insert_raw(e, &parts)
-        .expect("copied with their own sizes");
+    copies
 }
 
 /// Adds `c` to `copies` unless `e` has it or `copies` holds it already.
 fn fill<C: Component>(
     world: &mut World,
-    e: Entity,
+    e: Option<Entity>,
     copies: &mut Vec<(ComponentId, Vec<u8>)>,
     c: C,
 ) {
     let id = world.register::<C>();
-    if world.has(e, id) || copies.iter().any(|(k, _)| *k == id) {
+    if e.is_some_and(|e| world.has(e, id)) || copies.iter().any(|(k, _)| *k == id) {
         return;
     }
-    // SAFETY: `c` is a live value of `size_of::<C>()` bytes, the size `C` is registered with.
-    let bytes =
-        unsafe { std::slice::from_raw_parts((&c as *const C).cast::<u8>(), size_of::<C>()) };
-    copies.push((id, bytes.to_vec()));
+    copies.push(bytes_of(world, c));
 }
 
 /// Makes the entities that were given a `UiKind` but are no nodes yet nodes of that kind, from
