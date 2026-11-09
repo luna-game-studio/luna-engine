@@ -14,8 +14,8 @@ use std::collections::HashMap;
 
 use luna_ecs::{Entity, World, component};
 use luna_text::{
-    Caret, ColumnMetrics, LineCache, LineMetrics, MultilineBuffer, MultilineEdit, ShapedMetrics,
-    TextEvent, TextStyle,
+    Caret, ColumnMetrics, LineCache, LineMetrics, MultilineBuffer, MultilineEdit, SelectionMode,
+    ShapedMetrics, TextEvent, TextStyle,
 };
 
 use super::line_edit::{CURSOR_IBEAM, UiTextEdit};
@@ -476,6 +476,13 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
     b.editable = te.editable;
     b.mid_grapheme = te.caret_mid_grapheme;
     b.backspace_composite = te.backspace_composite;
+    b.selection_mode = match ta.selection_mode {
+        SELECTION_MODE_SHIFT => SelectionMode::Shift,
+        SELECTION_MODE_POINTER => SelectionMode::Pointer,
+        SELECTION_MODE_WORD => SelectionMode::Word,
+        SELECTION_MODE_LINE => SelectionMode::Line,
+        _ => SelectionMode::None,
+    };
     let _ = b.set_tab_size(if ta.tab_size == 0 {
         4
     } else {
@@ -549,6 +556,7 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
             saved_version: b.saved_version(),
             has_undo: b.has_undo(),
             has_redo: b.has_redo(),
+            selection_mode: b.selection_mode as u8,
             ..ta
         };
         if new != ta {

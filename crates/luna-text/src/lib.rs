@@ -29,8 +29,8 @@ pub use line::{
 };
 pub use multiline::{
     Caret, ColumnMetrics, EditAction, LineCache, LineMetrics, MultilineBuffer, MultilineEdit,
-    SEARCH_BACKWARDS, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedMetrics, TextEvent, Wrap,
-    row_of,
+    SEARCH_BACKWARDS, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, SelectionMode, ShapedMetrics,
+    TextEvent, Wrap, row_of,
 };
 pub use raster::{
     GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,

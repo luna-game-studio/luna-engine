@@ -46,6 +46,18 @@ pub enum EditAction {
     Delete,
 }
 
+/// How a selection is being made (Godot's `SelectionMode`): with Shift and the keys, by
+/// dragging the pointer, by whole words (double click) or whole lines (triple click).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum SelectionMode {
+    #[default]
+    None,
+    Shift,
+    Pointer,
+    Word,
+    Line,
+}
+
 /// A caret and its selection: from the origin to the caret while `selected`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Caret {
@@ -399,6 +411,8 @@ pub struct MultilineBuffer {
     setting_caret_line: bool,
     action: EditAction,
     pending_action_end: bool,
+    /// How the selection is being made (Godot's `selecting_mode`).
+    pub selection_mode: SelectionMode,
     events: Vec<TextEvent>,
 }
 
@@ -437,6 +451,7 @@ impl MultilineBuffer {
             setting_caret_line: false,
             action: EditAction::None,
             pending_action_end: false,
+            selection_mode: SelectionMode::None,
             events: Vec::new(),
         }
     }
@@ -2107,6 +2122,22 @@ impl MultilineEdit<'_> {
         if self.b.carets.len() > 1 {
             self.remove_caret(caret);
         }
+    }
+
+    /// Before a Shift move of caret `caret` (Godot's `_pre_shift_selection`): Shift mode, and
+    /// without a selection one starting where the caret is.
+    pub fn pre_shift_selection(&mut self, caret: usize) {
+        if !self.b.selecting || caret >= self.b.carets.len() {
+            return;
+        }
+        self.b.selection_mode = SelectionMode::Shift;
+        if self.b.carets[caret].selected {
+            return;
+        }
+        let (l, c) = (self.b.carets[caret].line, self.b.carets[caret].column);
+        self.set_selection_origin_line(l as i64, -1, caret);
+        self.set_selection_origin_column(c as i64, caret);
+        self.b.carets[caret].selected = true;
     }
 
     /// Drops the selection of caret `caret` (every caret with `None`).

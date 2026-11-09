@@ -24,3 +24,9 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 pub(crate) fn open_menu_at_caret(world: &mut World, e: Entity) {
     let _ = (world, e);
 }
+
+/// Godot's `_cancel_drag_and_drop_text`: a key press, a caret move or an edit ends a pending
+/// drag of text edit `e`'s selection.
+pub(crate) fn cancel_text_drag(world: &mut World, e: Entity) {
+    let _ = (world, e);
+}

@@ -660,6 +660,25 @@ pub(crate) fn wheel(world: &mut World, e: Entity, r: &luna_platform_module::Inpu
     false
 }
 
+/// A left press at `p` (node units) on text edit `e`'s minimap (Godot's
+/// `_update_minimap_click`); returns whether the minimap took it.
+pub(crate) fn minimap_press(world: &mut World, e: Entity, p: [f32; 2]) -> bool {
+    let _ = (world, e, p);
+    false
+}
+
+/// The pointer moved to `p` (left button held: `dragging`) over text edit `e` (Godot's
+/// `_update_minimap_drag` and `_update_minimap_hover`); returns whether a minimap drag took it.
+pub(crate) fn minimap_motion(world: &mut World, e: Entity, p: [f32; 2], dragging: bool) -> bool {
+    let _ = (world, e, p, dragging);
+    false
+}
+
+/// The left button went up over text edit `e`: a minimap drag ends.
+pub(crate) fn minimap_release(world: &mut World, e: Entity) {
+    let _ = (world, e);
+}
+
 /// Per frame before layout: smooth scrolling and other view timers.
 pub(crate) fn tick(world: &mut World, e: Entity) {
     let _ = (world, e);
