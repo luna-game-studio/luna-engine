@@ -7,6 +7,9 @@
 //! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
 
+// The contract-only build compiles the module's code without its `Module` impl.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 mod backend;
 mod contract;
 mod describe;
