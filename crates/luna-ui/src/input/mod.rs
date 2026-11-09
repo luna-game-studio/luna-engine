@@ -27,10 +27,10 @@ use luna_platform_module::{
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
 };
+pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
-pub(crate) use hit::local as local_point;
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
 use crate::*;

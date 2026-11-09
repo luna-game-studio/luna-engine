@@ -72,17 +72,19 @@ pub(crate) fn define_kinds(world: &mut World) {
 
 /// The theme items a split reads.
 pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world.get::<UiSplit>(e).map(|_| -> &'static [(u8, &'static str)] {
-        &[
-            (DATA_CONSTANT, "separation"),
-            (DATA_CONSTANT, "minimum_grab_thickness"),
-            (DATA_CONSTANT, "autohide"),
-            (DATA_ICON, "grabber"),
-            (DATA_ICON, "h_grabber"),
-            (DATA_ICON, "v_grabber"),
-            (DATA_STYLEBOX, "split_bar_background"),
-        ]
-    })
+    world
+        .get::<UiSplit>(e)
+        .map(|_| -> &'static [(u8, &'static str)] {
+            &[
+                (DATA_CONSTANT, "separation"),
+                (DATA_CONSTANT, "minimum_grab_thickness"),
+                (DATA_CONSTANT, "autohide"),
+                (DATA_ICON, "grabber"),
+                (DATA_ICON, "h_grabber"),
+                (DATA_ICON, "v_grabber"),
+                (DATA_STYLEBOX, "split_bar_background"),
+            ]
+        })
 }
 
 fn split_of(world: &World, e: Entity) -> Result<UiSplit, String> {
@@ -157,9 +159,16 @@ pub fn step_split_offset(
     if s.collapsed || !s.dragging_enabled || arranged(world, e).len() < 2 {
         return Ok(());
     }
-    let len = world.get::<UiRect>(e).map_or(0.0, |r| r.size[s.vertical as usize]);
+    let len = world
+        .get::<UiRect>(e)
+        .map_or(0.0, |r| r.size[s.vertical as usize]);
     let offset = split_offsets(world, e).get(index).copied().unwrap_or(0);
-    set_split_offset(world, e, index, (offset as f32 + steps as f32 * len * 0.1) as i32)?;
+    set_split_offset(
+        world,
+        e,
+        index,
+        (offset as f32 + steps as f32 * len * 0.1) as i32,
+    )?;
     clamp_split_offset(world, e, index)
 }
 
@@ -190,8 +199,20 @@ pub fn split_action(world: &mut World, dragger: Entity, action: &str) -> bool {
     let steps = match (s.vertical, action) {
         (true, "ui_up") => -1,
         (true, "ui_down") => 1,
-        (false, "ui_left") => if rtl { 1 } else { -1 },
-        (false, "ui_right") => if rtl { -1 } else { 1 },
+        (false, "ui_left") => {
+            if rtl {
+                1
+            } else {
+                -1
+            }
+        }
+        (false, "ui_right") => {
+            if rtl {
+                -1
+            } else {
+                1
+            }
+        }
         _ => return false,
     };
     if s.collapsed || !s.dragging_enabled || arranged(world, e).len() < 2 {
@@ -245,8 +266,10 @@ pub(crate) fn drag_areas(
 fn read_panes(world: &World, e: Entity) -> Option<(bool, Vec<Entity>)> {
     let bytes = world.blob(e, world.blob_id(SPLIT_PANES_BLOB)?)?;
     let mut words = bytes
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()));
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| u64::from_le_bytes(*c));
     let removed = words.next().unwrap_or(0) != 0;
     Some((removed, words.filter_map(Entity::from_bits).collect()))
 }
@@ -386,10 +409,14 @@ fn stop(world: &mut World, e: Entity, d: Entity, cause: u32) {
         return;
     };
     if state.dragging {
-        set(world, d, UiSplitDragger {
-            dragging: false,
-            ..state
-        });
+        set(
+            world,
+            d,
+            UiSplitDragger {
+                dragging: false,
+                ..state
+            },
+        );
         let ev = events::event(world, "drag_ended", cause, e);
         events::emit(world, ev, &[]);
     }
@@ -414,40 +441,62 @@ fn update_draggers(world: &mut World, e: Entity, s: &UiSplit, panes: usize) {
     }
     if !tree::children(world, e).ends_with(&ds) {
         for &d in &ds {
-            world.attach(d, e, None).expect("a drag area attaches to its split");
+            world
+                .attach(d, e, None)
+                .expect("a drag area attaches to its split");
         }
     }
     let shown = panes >= 2 && !s.collapsed;
     for (i, &d) in ds.iter().enumerate() {
         let part = world.intern(&format!("dragger_{i}")).0;
-        set(world, d, UiPart {
-            owner: Some(e),
-            part,
-        });
+        set(
+            world,
+            d,
+            UiPart {
+                owner: Some(e),
+                part,
+            },
+        );
         let state = *world.get::<UiSplitDragger>(d).unwrap();
-        set(world, d, UiSplitDragger {
-            index: i as u32,
-            ..state
-        });
+        set(
+            world,
+            d,
+            UiSplitDragger {
+                index: i as u32,
+                ..state
+            },
+        );
         if !shown || !s.dragging_enabled {
             stop(world, e, d, events::CAUSE_API);
         }
         let canvas = *world.get::<UiCanvas>(d).unwrap();
-        set(world, d, UiCanvas {
-            visible: shown,
-            ..canvas
-        });
+        set(
+            world,
+            d,
+            UiCanvas {
+                visible: shown,
+                ..canvas
+            },
+        );
         let draggable = !s.collapsed && s.dragging_enabled;
         let mouse = *world.get::<UiMouse>(d).unwrap();
-        set(world, d, UiMouse {
-            filter: if s.dragging_enabled { MOUSE_STOP } else { MOUSE_IGNORE },
-            cursor: match (draggable, s.vertical) {
-                (false, _) => 0,
-                (true, true) => CURSOR_VSPLIT,
-                (true, false) => CURSOR_HSPLIT,
+        set(
+            world,
+            d,
+            UiMouse {
+                filter: if s.dragging_enabled {
+                    MOUSE_STOP
+                } else {
+                    MOUSE_IGNORE
+                },
+                cursor: match (draggable, s.vertical) {
+                    (false, _) => 0,
+                    (true, true) => CURSOR_VSPLIT,
+                    (true, false) => CURSOR_HSPLIT,
+                },
+                ..mouse
             },
-            ..mouse
-        });
+        );
     }
 }
 
@@ -483,12 +532,16 @@ pub(crate) fn pointer(world: &mut World, d: Entity, r: &InputEvent, at: [f32; 2]
                 clamp(world, e, 0);
                 let ev = events::event(world, "drag_started", cause, e);
                 events::emit(world, ev, &[]);
-                set(world, d, UiSplitDragger {
-                    dragging: true,
-                    start_offset: split_offsets(world, e).get(i).copied().unwrap_or(0),
-                    from: local.unwrap_or(0),
-                    ..state
-                });
+                set(
+                    world,
+                    d,
+                    UiSplitDragger {
+                        dragging: true,
+                        start_offset: split_offsets(world, e).get(i).copied().unwrap_or(0),
+                        from: local.unwrap_or(0),
+                        ..state
+                    },
+                );
             } else {
                 stop(world, e, d, cause);
             }
@@ -505,7 +558,10 @@ pub(crate) fn pointer(world: &mut World, d: Entity, r: &InputEvent, at: [f32; 2]
                 clamp(world, e, i);
             }
             let mut ev = events::event(world, "dragged", cause, e);
-            ev.i = [split_offsets(world, e).get(i).copied().unwrap_or(0) as i64, i as i64];
+            ev.i = [
+                split_offsets(world, e).get(i).copied().unwrap_or(0) as i64,
+                i as i64,
+            ];
             events::emit(world, ev, &[]);
             false
         }

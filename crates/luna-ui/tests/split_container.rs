@@ -199,7 +199,11 @@ fn a_collapsed_split_shows_no_split_cursor_and_does_not_drag() {
 fn expand(ui: &mut UiTestApp, kids: &[Entity], ratios: &[f32], axis: usize) {
     for (&k, &r) in kids.iter().zip(ratios) {
         let p = ui.place(k);
-        p.size_flags[axis] = if r > 0.0 { SIZE_EXPAND | SIZE_FILL } else { SIZE_FILL };
+        p.size_flags[axis] = if r > 0.0 {
+            SIZE_EXPAND | SIZE_FILL
+        } else {
+            SIZE_FILL
+        };
         if r > 0.0 {
             p.stretch_ratio = r;
         }
@@ -317,7 +321,11 @@ fn minimum_sizes_move_the_default_position_and_clamping_stores_it() {
             ui.step();
             check(&mut ui, s, &[pos], SEP);
             clamp(&mut ui, s);
-            assert_eq!(offset(&mut ui, s), pos - def, "ratios {ratios:?}, mins {mins:?}");
+            assert_eq!(
+                offset(&mut ui, s),
+                pos - def,
+                "ratios {ratios:?}, mins {mins:?}"
+            );
             check(&mut ui, s, &[pos], SEP);
         }
     }
@@ -389,7 +397,7 @@ fn the_offset_survives_hiding_and_removing_children() {
             ui.step();
             set_offset(&mut ui, s, ofs);
             let (a, b) = (kids[0], kids[1]);
-            let mut toggle = |ui: &mut UiTestApp, e: Entity, on: bool| {
+            let toggle = |ui: &mut UiTestApp, e: Entity, on: bool| {
                 if !remove {
                     show(ui, e, on);
                 } else if on {
@@ -445,23 +453,58 @@ fn resizing_keeps_the_offset_and_clamps_the_bar() {
     let cases: [([f32; 2], Vec<Step>); 5] = [
         (
             [0.0, 0.0],
-            vec![(600.0, None, 0), (400.0, None, 0), (400.0, Some(100), 100), (500.0, None, 100), (80.0, None, 80 - SEP), (500.0, None, 100)],
+            vec![
+                (600.0, None, 0),
+                (400.0, None, 0),
+                (400.0, Some(100), 100),
+                (500.0, None, 100),
+                (80.0, None, 80 - SEP),
+                (500.0, None, 100),
+            ],
         ),
         (
             [1.0, 0.0],
-            vec![(600.0, None, 588), (400.0, None, 388), (400.0, Some(-100), 288), (500.0, None, 388), (80.0, None, 0), (500.0, None, 388)],
+            vec![
+                (600.0, None, 588),
+                (400.0, None, 388),
+                (400.0, Some(-100), 288),
+                (500.0, None, 388),
+                (80.0, None, 0),
+                (500.0, None, 388),
+            ],
         ),
         (
             [0.0, 1.0],
-            vec![(600.0, None, 0), (400.0, None, 0), (400.0, Some(100), 100), (500.0, None, 100), (80.0, None, 80 - SEP), (500.0, None, 100)],
+            vec![
+                (600.0, None, 0),
+                (400.0, None, 0),
+                (400.0, Some(100), 100),
+                (500.0, None, 100),
+                (80.0, None, 80 - SEP),
+                (500.0, None, 100),
+            ],
         ),
         (
             [1.0, 1.0],
-            vec![(600.0, None, 294), (400.0, None, 194), (400.0, Some(100), 294), (500.0, None, 344), (80.0, None, 80 - SEP), (500.0, None, 344)],
+            vec![
+                (600.0, None, 294),
+                (400.0, None, 194),
+                (400.0, Some(100), 294),
+                (500.0, None, 344),
+                (80.0, None, 80 - SEP),
+                (500.0, None, 344),
+            ],
         ),
         (
             [2.0, 1.0],
-            vec![(600.0, None, unequal(600)), (400.0, None, unequal(400)), (400.0, Some(100), unequal(400) + 100), (500.0, None, unequal(500) + 100), (80.0, None, 80 - SEP), (500.0, None, unequal(500) + 100)],
+            vec![
+                (600.0, None, unequal(600)),
+                (400.0, None, unequal(400)),
+                (400.0, Some(100), unequal(400) + 100),
+                (500.0, None, unequal(500) + 100),
+                (80.0, None, 80 - SEP),
+                (500.0, None, unequal(500) + 100),
+            ],
         ),
     ];
     for (ratios, steps) in cases {
@@ -497,7 +540,7 @@ fn dragging_a_vertical_bar_reports_each_move() {
     ui.get_mut::<UiSplit>(s).vertical = true;
     ui.step();
     let at = |y: i32| [1.0, 1.0 + y as f32];
-    let mut check_v = |ui: &mut UiTestApp, pos: i32| {
+    let check_v = |ui: &mut UiTestApp, pos: i32| {
         assert_eq!(rects(ui, s), multi(ui, s, &[pos], SEP, false));
         assert_eq!(offset(ui, s), pos);
     };
@@ -543,7 +586,7 @@ fn dragging_a_bar_moves_it_by_the_pointer() {
         ui.step();
         let ofs = if ratios[0] > 0.0 { -start } else { 0 };
         let at = |x: i32| [1.0 + x as f32, 1.0];
-        let mut moved = |ui: &mut UiTestApp, pos: i32| {
+        let moved = |ui: &mut UiTestApp, pos: i32| {
             check(ui, s, &[pos], SEP);
             assert_eq!(offset(ui, s), pos + ofs, "ratios {ratios:?}");
         };
@@ -621,7 +664,8 @@ fn three_panes_default_positions_and_clamped_offsets() {
 fn three_panes_the_earlier_bar_wins() {
     let single = 500 - 10 * 2 - SEP * 2;
     let end = 500 - 10 - SEP;
-    let cases: [([f32; 3], Vec<([i32; 2], [i32; 2])>); 3] = [
+    type Steps = Vec<([i32; 2], [i32; 2])>;
+    let cases: [([f32; 3], Steps); 3] = [
         (
             [0.0, 0.0, 0.0],
             vec![
@@ -838,4 +882,174 @@ fn a_shown_pane_without_room_shrinks_the_largest_first() {
             assert_eq!(ui.size(b)[0], ui.size(c)[0]);
         }
     }
+}
+
+#[test]
+fn one_drag_area_per_bar_last_among_the_children() {
+    let (mut ui, s, mut kids) = three();
+    let ds = split_draggers(ui.world(), s);
+    assert_eq!(ds.len(), 2);
+    let parts: Vec<_> = ds.iter().map(|&d| ui.get::<UiPart>(d)).collect();
+    let names: Vec<_> = parts
+        .iter()
+        .map(|p| {
+            ui.world()
+                .symbol_name(luna_ecs::Symbol(p.part))
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(names, ["dragger_0", "dragger_1"]);
+    assert!(parts.iter().all(|p| p.owner == Some(s)));
+    kids.push(ui.spawn("control", s));
+    ui.step();
+    let ds = split_draggers(ui.world(), s);
+    assert_eq!(ds.len(), 3);
+    assert!(tree::children(ui.world(), s).ends_with(&ds));
+    let d = ds[2];
+    ui.world().despawn(kids.pop().unwrap());
+    ui.step();
+    assert_eq!(split_draggers(ui.world(), s).len(), 2);
+    assert!(!ui.world().contains(d));
+}
+
+#[test]
+fn drag_areas_follow_the_margins_offset_and_grab_thickness() {
+    let (mut ui, s, _) = split("split", 2);
+    set_offset(&mut ui, s, 100);
+    set_override(
+        ui.world(),
+        s,
+        "minimum_grab_thickness",
+        ThemeValue::Constant(20),
+    )
+    .unwrap();
+    {
+        let sp = ui.get_mut::<UiSplit>(s);
+        sp.drag_area_margin_begin = 10;
+        sp.drag_area_margin_end = 20;
+        sp.drag_area_offset = 5;
+    }
+    ui.step();
+    let d = dragger(&mut ui, s);
+    // 20 thick, reaching (20 - 12) / 2 before the bar, shifted by the offset.
+    let want = UiRect {
+        position: [100.0 - 4.0 + 5.0, 10.0],
+        size: [20.0, 470.0],
+    };
+    assert_eq!(ui.get::<UiRect>(d), want);
+    ui.place(s).layout_dir = DIR_RTL;
+    ui.step();
+    assert_eq!(ui.position(d), [500.0 - 100.0 - 12.0 - 4.0 - 5.0, 10.0]);
+    ui.get_mut::<UiSplit>(s).vertical = true;
+    ui.step();
+    // Across a column the margins swap under RTL.
+    let want = UiRect {
+        position: [20.0, 100.0 - 4.0 + 5.0],
+        size: [470.0, 20.0],
+    };
+    assert_eq!(ui.get::<UiRect>(d), want);
+}
+
+#[test]
+fn a_split_that_cannot_drag_ignores_the_pointer_and_ends_a_drag() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.mouse_button([1.0, 1.0], Left, true);
+    ui.mouse_motion([51.0, 1.0]);
+    assert_eq!(offset(&mut ui, s), 50);
+    ui.events();
+    ui.get_mut::<UiSplit>(s).dragging_enabled = false;
+    ui.step();
+    assert_events!(ui, "drag_ended", [s]);
+    let d = dragger(&mut ui, s);
+    assert_eq!(ui.get::<UiMouse>(d).filter, MOUSE_IGNORE);
+    ui.mouse_motion([101.0, 1.0]);
+    assert_eq!(offset(&mut ui, s), 50);
+    ui.mouse_button([101.0, 1.0], Left, false);
+    ui.mouse_motion([51.0, 1.0]);
+    assert_eq!(cursor(&mut ui), ARROW);
+}
+
+#[test]
+fn ui_actions_step_the_bar_a_tenth_of_the_split() {
+    let (mut ui, s, kids) = split("split", 2);
+    expand(&mut ui, &kids, &[1.0, 1.0], 0);
+    ui.step();
+    let d = dragger(&mut ui, s);
+    assert!(split_action(ui.world(), d, "ui_right"));
+    assert_eq!(offset(&mut ui, s), 50);
+    assert!(split_action(ui.world(), d, "ui_left"));
+    assert!(split_action(ui.world(), d, "ui_left"));
+    assert_eq!(offset(&mut ui, s), -50);
+    assert!(!split_action(ui.world(), d, "ui_up"), "a row ignores up");
+    // The step is clamped: 244 - 250 would leave the first pane below 0.
+    for _ in 0..5 {
+        split_action(ui.world(), d, "ui_left");
+    }
+    assert_eq!(offset(&mut ui, s), -(500 - SEP) / 2);
+    ui.place(s).layout_dir = DIR_RTL;
+    ui.step();
+    assert!(split_action(ui.world(), d, "ui_left"));
+    assert_eq!(offset(&mut ui, s), -(500 - SEP) / 2 + 50);
+    ui.get_mut::<UiSplit>(s).collapsed = true;
+    ui.step();
+    assert!(!split_action(ui.world(), d, "ui_left"), "collapsed");
+}
+
+/// The bar a drag area draws: its background box, then the grabber when shown.
+fn bar_drawing(ui: &mut UiTestApp, s: Entity, grabber: bool) -> Vec<u8> {
+    let w = ui.world();
+    let bg = resolve(w, s, DATA_STYLEBOX, "split_bar_background", "")
+        .entity()
+        .unwrap();
+    let icon = resolve(w, s, DATA_ICON, "h_grabber", "").entity().unwrap();
+    let mut l = draw::DrawList::new();
+    l.style_box(bg, [0.0, 0.0, 12.0, 500.0]);
+    if grabber {
+        // The 8 × 48 grabber centred on the 12 × 500 bar.
+        l.texture(icon, [2.0, 226.0], [1.0; 4]);
+    }
+    l.to_bytes()
+}
+
+fn drawn(ui: &mut UiTestApp, d: Entity) -> Vec<u8> {
+    let w = ui.world();
+    let id = w.blob_id(draw::DRAW_BLOB).unwrap();
+    w.blob(d, id).unwrap_or(&[]).to_vec()
+}
+
+#[test]
+fn the_grabber_shows_while_hovered_or_dragged() {
+    let (mut ui, s, _) = split("split", 2);
+    let d = dragger(&mut ui, s);
+    assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, false));
+    ui.mouse_motion([1.0, 1.0]);
+    assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, true));
+    ui.mouse_motion([50.0, 50.0]);
+    assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, false));
+    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    ui.step();
+    assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, true));
+    ui.get_mut::<UiSplit>(s).dragger_visibility = DRAGGER_HIDDEN;
+    ui.step();
+    assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, false));
+}
+
+#[test]
+fn fixed_splits_draw_their_own_grabber() {
+    let (mut ui, s, _) = split("vsplit", 2);
+    assert!(ui.get::<UiSplit>(s).vertical);
+    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    ui.step();
+    let d = dragger(&mut ui, s);
+    let w = ui.world();
+    let bg = resolve(w, s, DATA_STYLEBOX, "split_bar_background", "")
+        .entity()
+        .unwrap();
+    let icon = resolve(w, s, DATA_ICON, "grabber", "").entity().unwrap();
+    let mut l = draw::DrawList::new();
+    l.style_box(bg, [0.0, 0.0, 500.0, 12.0]);
+    // The 48 × 8 grabber centred on the 500 × 12 bar.
+    l.texture(icon, [226.0, 2.0], [1.0; 4]);
+    assert_eq!(drawn(&mut ui, d), l.to_bytes());
 }

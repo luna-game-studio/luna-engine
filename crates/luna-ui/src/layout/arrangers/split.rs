@@ -56,8 +56,10 @@ pub(crate) fn decode(bytes: Option<&[u8]>) -> Vec<i32> {
     match bytes {
         None => vec![0],
         Some(b) => b
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes(*c))
             .collect(),
     }
 }
@@ -158,7 +160,8 @@ impl Split {
         let a = self.axis();
         kids.iter()
             .map(|k| {
-                let expands = k.place.size_flags[a] & SIZE_EXPAND != 0 && k.place.stretch_ratio > 0.0;
+                let expands =
+                    k.place.size_flags[a] & SIZE_EXPAND != 0 && k.place.stretch_ratio > 0.0;
                 Pane {
                     min: k.bound_min()[a],
                     max: k.measure.max[a],
@@ -552,7 +555,11 @@ impl Split {
                 }
                 let prev = d.size;
                 let target = prev + grow * d.ratio;
-                d.size = if d.max >= 0.0 { target.min(d.max) } else { target };
+                d.size = if d.max >= 0.0 {
+                    target.min(d.max)
+                } else {
+                    target
+                };
                 avail -= d.size - prev;
             }
             if is_zero_approx(avail) || is_equal_approx(avail, before) {
@@ -561,9 +568,8 @@ impl Split {
         }
         while avail < 0.0 {
             let shrinkable = data.iter().filter(|d| d.ratio > 0.0 && d.size > d.min);
-            let (ratio, amount) = shrinkable.fold((0.0, 0.0), |(r, a), d| {
-                (r + d.ratio, a + d.size - d.min)
-            });
+            let (ratio, amount) =
+                shrinkable.fold((0.0, 0.0), |(r, a), d| (r + d.ratio, a + d.size - d.min));
             if ratio == 0.0 {
                 break;
             }

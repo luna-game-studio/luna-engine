@@ -181,7 +181,7 @@
 - [ ] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [ ] U18 ScrollContainer — #87
-- [ ] U19 SplitContainer — #88
+- [x] U19 SplitContainer — #88
 - [ ] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
 - [ ] U25 ItemList — #94
