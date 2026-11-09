@@ -1064,10 +1064,9 @@ impl RichDoc {
     }
 
     /// Godot's `remove_paragraph`: removes root paragraph `paragraph` and its items; items
-    /// after it whose tag was removed move to the nearest tag left. With `no_invalidate` later
-    /// paragraphs keep their layout (the caller vouches they do not change). False when there
-    /// is no such paragraph.
-    pub fn remove_paragraph(&mut self, paragraph: usize, no_invalidate: bool) -> bool {
+    /// after it whose tag was removed move to the nearest tag left. Paragraphs from it on are
+    /// shaped again. False when there is no such paragraph.
+    pub fn remove_paragraph(&mut self, paragraph: usize) -> bool {
         let n = self.paragraph_count();
         if paragraph >= n {
             return false;
@@ -1134,11 +1133,7 @@ impl RichDoc {
             *c = if gone(*c) { 0 } else { remap(*c) };
         }
         self.char_ofs -= chars;
-        if no_invalidate {
-            self.first_invalid_line = self.first_invalid_line.saturating_sub(1);
-        } else {
-            self.first_invalid_line = self.first_invalid_line.min(paragraph as u32);
-        }
+        self.first_invalid_line = self.first_invalid_line.min(paragraph as u32);
         true
     }
 
@@ -1212,6 +1207,15 @@ impl RichDoc {
             }
         }
         s
+    }
+
+    /// The nearest enclosing colour of `i`, else `base`.
+    pub fn find_color(&self, i: u32, base: Rgba) -> Rgba {
+        self.find(i, |k| match k {
+            ItemKind::Color(c) => Some(*c),
+            _ => None,
+        })
+        .unwrap_or(base)
     }
 
     /// The nearest enclosing item `f` picks, `i` itself included.

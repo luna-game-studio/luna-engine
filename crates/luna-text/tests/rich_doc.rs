@@ -248,11 +248,11 @@ fn removing_a_paragraph_shifts_later_characters_and_keeps_their_tags() {
     let mut d = parse("a\n[color=red]bb\ncc[/color]\ndd");
     assert_eq!(d.paragraph_count(), 4);
     d.mark_valid();
-    assert!(d.remove_paragraph(1, false));
+    assert!(d.remove_paragraph(1));
     assert_eq!(d.parsed_text(), "a\ncc\ndd");
     assert_eq!(d.paragraph_count(), 3);
     assert_eq!(d.paragraph_char_offset(1), Some(2));
-    assert!(!d.remove_paragraph(9, false));
+    assert!(!d.remove_paragraph(9));
     assert_eq!(d.first_invalid_line(), 1);
 }
 
