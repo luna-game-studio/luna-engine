@@ -186,7 +186,7 @@
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [x] U21 LineEdit 与 SpinBox — #90
 - [x] U25 ItemList — #94
-- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
+- [x] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91

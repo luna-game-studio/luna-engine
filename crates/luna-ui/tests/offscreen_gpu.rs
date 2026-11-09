@@ -329,7 +329,7 @@ fn a_linear_root_blends_in_linear_space() {
 /// A sub-viewport host at (16, 16, 32 × 32) on the screen, stretching `root` over itself.
 fn host(app: &mut App, root: Entity) -> Entity {
     let screen = screen_root(&mut app.world).unwrap();
-    let h = spawn(&mut app.world, "subviewport_container", Some(screen)).unwrap();
+    let h = spawn(&mut app.world, "sub_viewport_container", Some(screen)).unwrap();
     set_position(&mut app.world, h, [16.0, 16.0], false).unwrap();
     let s = app.world.get_mut::<UiSubViewportHost>(h).unwrap();
     (s.root, s.stretch) = (Some(root), true);

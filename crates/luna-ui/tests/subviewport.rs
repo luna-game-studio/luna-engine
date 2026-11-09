@@ -25,7 +25,7 @@ fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Enti
 /// A host at `at` of `size` on the screen showing a new offscreen root of `root_size`.
 fn host(ui: &mut UiTestApp, at: [f32; 2], size: [f32; 2], root_size: [u32; 2]) -> (Entity, Entity) {
     let screen = ui.root;
-    let h = ui.spawn("subviewport_container", screen);
+    let h = ui.spawn("sub_viewport_container", screen);
     set_position(ui.world(), h, at, false).unwrap();
     set_size(ui.world(), h, size, false).unwrap();
     let (root, _) = spawn_offscreen_root(ui.world(), root_size, 1.0);

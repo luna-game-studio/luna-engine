@@ -50,7 +50,7 @@ fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() 
     let mut app = app();
     let screen = screen_root(&mut app.world).unwrap();
     let (root, texture) = spawn_offscreen_root(&mut app.world, [32, 16], 1.0);
-    let host = spawn(&mut app.world, "subviewport_container", Some(screen)).unwrap();
+    let host = spawn(&mut app.world, "sub_viewport_container", Some(screen)).unwrap();
     app.world.get_mut::<UiSubViewportHost>(host).unwrap().root = Some(root);
     let inside = spawn(&mut app.world, "control", Some(root)).unwrap();
     let mut l = DrawList::new();

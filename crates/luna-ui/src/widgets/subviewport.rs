@@ -1,4 +1,4 @@
-//! Sub-viewport host (`subviewport_container`, Godot's `SubViewportContainer`): shows a root drawn
+//! Sub-viewport host (`sub_viewport_container`, Godot's `SubViewportContainer`): shows a root drawn
 //! offscreen inside a node and routes the pointer and keys into it.
 //!
 //! The host's `root` is an offscreen UI root (shown through its `target` texture, input routed
@@ -48,10 +48,10 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiSubViewportHost>();
 }
 
-/// Defines the kind `subviewport_container` when it is missing: a container that passes the
+/// Defines the kind `sub_viewport_container` when it is missing: a container that passes the
 /// mouse and takes the focus on click.
 pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "subviewport_container", "SubViewportContainer") {
+    if let Some(e) = kinds::define(world, "sub_viewport_container", "SubViewportContainer") {
         let mouse = UiMouse {
             filter: MOUSE_PASS,
             ..UiMouse::default()
