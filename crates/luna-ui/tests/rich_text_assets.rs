@@ -185,7 +185,10 @@ fn a_font_path_shapes_with_the_imported_font() {
     import(&mut ui, &root, "fonts/inter.woff2", INTER);
     let inter = width(&mut ui, "[font=fonts/inter.woff2]Hamburgefonstiv[/font]");
     assert_ne!(inter, plain, "another face");
-    let named = width(&mut ui, "[font name=fonts/inter.woff2 s=16]Hamburgefonstiv[/font]");
+    let named = width(
+        &mut ui,
+        "[font name=fonts/inter.woff2 s=16]Hamburgefonstiv[/font]",
+    );
     assert_eq!(named, inter);
     let missing = width(&mut ui, "[font=fonts/none.ttf]Hamburgefonstiv[/font]");
     assert_eq!(missing, plain, "the current font");
