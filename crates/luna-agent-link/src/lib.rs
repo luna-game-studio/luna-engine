@@ -75,6 +75,11 @@ struct Conn {
 impl Module for AgentLink {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-agent-link/docs")
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("crates/luna-agent-link/docs/agent_link.toml", include_str!("../docs/agent_link.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

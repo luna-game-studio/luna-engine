@@ -441,3 +441,8 @@ fn save_state_and_restore_state_roll_the_simulation_back_by_name() {
             .is_err()
     );
 }
+
+#[test]
+fn the_physics_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(app, "luna.physics").unwrap();
+}

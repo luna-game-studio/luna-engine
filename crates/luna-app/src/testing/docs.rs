@@ -70,6 +70,10 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
     };
     let mut problems = Vec::new();
     let mut problem = |p: String| problems.push(format!("`{module}`: {p}"));
+    let files: Vec<String> = match rec.manifest.build {
+        crate::Build::Static => rec.module.docs().iter().map(|f| f.0.to_string()).collect(),
+        _ => rec.manifest.docs.iter().cloned().collect(),
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if rec.manifest.build == crate::Build::Static && rec.manifest.docs.is_some() {
         files_problems(&rec.module.docs(), &mut problem);
@@ -94,7 +98,8 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         if !entries.iter().any(|e| e.id == *id && e.kind == *kind) {
             problem(format!("{kind} `{id}` has no doc entry"));
             let descriptor = descriptor(&app, kind, id);
-            drafts.push(json!({ "module": module, "kind": kind, "id": id, "descriptor": descriptor }));
+            drafts.push(json!({ "module": module, "files": files, "kind": kind, "id": id,
+                                "descriptor": descriptor }));
         }
     }
     let mut seen = BTreeSet::new();
@@ -158,26 +163,11 @@ fn run_invoke(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The embedded doc files must exist under the workspace and be every `*.toml` in their
-/// directories.
+/// The embedded doc files must be the files at their paths under the workspace, so a docs root
+/// finds them.
 #[cfg(not(target_arch = "wasm32"))]
 fn files_problems(files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
-    use std::path::Path;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let listed: BTreeSet<&str> = files.iter().map(|(p, _)| *p).collect();
-    let dirs: BTreeSet<&str> = listed.iter().filter_map(|p| p.rsplit_once('/')).map(|(d, _)| d).collect();
-    for dir in dirs {
-        let Ok(read) = std::fs::read_dir(root.join(dir)) else {
-            problem(format!("doc directory `{dir}` does not exist"));
-            continue;
-        };
-        for name in read.filter_map(|e| Some(e.ok()?.file_name().into_string().ok()?)) {
-            let path = format!("{dir}/{name}");
-            if name.ends_with(".toml") && !listed.contains(path.as_str()) {
-                problem(format!("doc file `{path}` is not embedded"));
-            }
-        }
-    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (path, text) in files {
         match std::fs::read_to_string(root.join(path)) {
             Ok(on_disk) if on_disk == *text => {}

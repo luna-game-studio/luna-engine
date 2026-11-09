@@ -3899,6 +3899,33 @@
         }
       ],
       "result": "LunaStatus"
+    },
+    {
+      "name": "luna_docs_get",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "id",
+          "type": "const char*"
+        },
+        {
+          "name": "id_len",
+          "type": "size_t"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        }
+      ],
+      "result": "LunaStatus"
     }
   ]
 }

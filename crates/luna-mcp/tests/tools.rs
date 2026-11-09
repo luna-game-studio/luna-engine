@@ -3,14 +3,12 @@ mod common;
 use std::time::Duration;
 
 use common::{FakeEngine, bind_link, catalog_json, wait_for_catalog};
-use luna_mcp::docs::load_corpus;
 use luna_mcp::server::Bridge;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
 async fn bridge() -> Bridge {
-    let link = bind_link(Duration::from_millis(300)).await;
-    Bridge::new(load_corpus(&common::docs_dir()).unwrap(), link)
+    Bridge::new(bind_link(Duration::from_millis(300)).await)
 }
 
 async fn bridge_with_engine() -> (Bridge, FakeEngine) {
@@ -18,6 +16,10 @@ async fn bridge_with_engine() -> (Bridge, FakeEngine) {
     let engine = FakeEngine::connect(bridge.link().local_addr(), catalog_json()).await;
     wait_for_catalog(bridge.link(), |_| true).await;
     (bridge, engine)
+}
+
+async fn call(b: &Bridge, tool: &str, args: Value) -> CallToolResult {
+    b.call(tool, args).await.unwrap()
 }
 
 fn text(r: &CallToolResult) -> String {
@@ -50,74 +52,50 @@ fn the_tool_list_is_the_four_static_tools() {
 }
 
 #[tokio::test]
-async fn search_without_an_engine_returns_doc_hits_and_says_so() {
-    let r = bridge()
-        .await
-        .call("luna_search", json!({"query": "延迟渲染"}))
-        .await
-        .unwrap();
-    assert!(!is_error(&r));
-    let s = r.structured_content.clone().unwrap();
-    assert_eq!(s["hits"][0]["id"], "doc:requirements.md#r5-渲染");
-    assert_eq!(s["hits"][0]["kind"], "doc");
-    assert!(s["note"].as_str().unwrap().contains("no engine connected"));
-    assert!(text(&r).contains("doc:requirements.md#r5-渲染"));
+async fn search_without_an_engine_tells_the_agent_how_to_connect_one() {
+    let b = bridge().await;
+    let r = call(&b, "luna_search", json!({"query": "spawn"})).await;
+    assert!(is_error(&r));
+    let port = b.link().local_addr().port();
+    let t = text(&r);
+    assert!(t.contains("no engine connected"), "{t}");
+    assert!(t.contains(&format!("ws://127.0.0.1:{port}")), "{t}");
 }
 
 #[tokio::test]
 async fn search_limit_caps_hits_but_total_counts_all_matches() {
-    let r = bridge()
-        .await
-        .call("luna_search", json!({"query": "module", "limit": 2}))
-        .await
-        .unwrap();
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_search", json!({"query": "module", "limit": 2})).await;
     let s = r.structured_content.unwrap();
     assert_eq!(s["hits"].as_array().unwrap().len(), 2);
     assert!(s["total"].as_u64().unwrap() > 2);
 }
 
 #[tokio::test]
-async fn capability_search_without_an_engine_is_an_actionable_error() {
-    let b = bridge().await;
-    let r = b
-        .call(
-            "luna_search",
-            json!({"query": "spawn", "kind": "capability"}),
-        )
-        .await
-        .unwrap();
-    assert!(is_error(&r));
-    let port = b.link().local_addr().port();
-    assert!(
-        text(&r).contains(&format!("ws://127.0.0.1:{port}")),
-        "{}",
-        text(&r)
-    );
-}
-
-#[tokio::test]
-async fn search_with_an_engine_finds_capabilities() {
+async fn search_is_answered_by_the_engine_s_doc_store() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = b
-        .call("luna_search", json!({"query": "spawn entity"}))
-        .await
-        .unwrap();
-    let s = r.structured_content.unwrap();
+    let r = call(&b, "luna_search", json!({"query": "spawn entity"})).await;
+    let s = r.structured_content.clone().unwrap();
     assert_eq!(s["hits"][0]["id"], "ecs.spawn");
     assert_eq!(s["hits"][0]["kind"], "capability");
-    assert!(s.get("note").is_none());
+    assert_eq!(s["hits"][0]["title"], "Spawn entity");
+    assert!(text(&r).starts_with("ecs.spawn [capability] Spawn entity — "));
 }
 
 #[tokio::test]
-async fn search_by_module_name_finds_that_modules_capabilities() {
+async fn doc_hits_carry_the_doc_prefix() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = b
-        .call(
-            "luna_search",
-            json!({"query": "view", "module": "luna.renderer"}),
-        )
-        .await
-        .unwrap();
+    let r = call(&b, "luna_search", json!({"query": "hierarchy", "kind": "doc"})).await;
+    let s = r.structured_content.unwrap();
+    let hits = s["hits"].as_array().unwrap();
+    assert_eq!(hits[0]["id"], "doc:luna-ecs::Hierarchy");
+    assert!(hits.iter().all(|h| h["kind"] == "doc"), "{hits:?}");
+}
+
+#[tokio::test]
+async fn search_by_module_name_finds_that_modules_entries() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_search", json!({"query": "view", "module": "luna.renderer"})).await;
     let s = r.structured_content.unwrap();
     assert_eq!(s["hits"][0]["id"], "render.set_debug_view");
     assert_eq!(s["total"], 1);
@@ -125,11 +103,7 @@ async fn search_by_module_name_finds_that_modules_capabilities() {
 
 #[tokio::test]
 async fn bad_search_arguments_are_reported_to_the_agent() {
-    let r = bridge()
-        .await
-        .call("luna_search", json!({"q": "x"}))
-        .await
-        .unwrap();
+    let r = call(&bridge().await, "luna_search", json!({"q": "x"})).await;
     assert!(is_error(&r));
     assert!(text(&r).contains("query"), "{}", text(&r));
 }
@@ -137,38 +111,36 @@ async fn bad_search_arguments_are_reported_to_the_agent() {
 #[tokio::test]
 async fn describe_returns_the_full_capability_contract() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = b
-        .call("luna_describe", json!({"id": "ecs.spawn"}))
-        .await
-        .unwrap();
-    assert!(!is_error(&r));
+    let r = call(&b, "luna_describe", json!({"id": "ecs.spawn"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
     let s = r.structured_content.unwrap();
     assert_eq!(s["effects"], "mutating");
     assert_eq!(s["input_schema"]["required"], json!(["components"]));
-    assert_eq!(s["examples"][0]["note"], "spawn at origin");
     assert_eq!(s["module"], "luna.core");
 }
 
 #[tokio::test]
 async fn describe_of_a_former_id_returns_the_renamed_capability() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = b
-        .call("luna_describe", json!({"id": "ecs.create_entity"}))
-        .await
-        .unwrap();
+    let r = call(&b, "luna_describe", json!({"id": "render.debug_view"})).await;
     assert!(!is_error(&r), "{}", text(&r));
-    assert_eq!(r.structured_content.unwrap()["id"], "ecs.spawn");
+    assert_eq!(r.structured_content.unwrap()["id"], "render.set_debug_view");
 }
 
 #[tokio::test]
 async fn describe_of_an_unknown_id_suggests_close_ids() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = b
-        .call("luna_describe", json!({"id": "ecs.spawn_entity"}))
-        .await
-        .unwrap();
+    let r = call(&b, "luna_describe", json!({"id": "ecs.spawn_entity"})).await;
     assert!(is_error(&r));
     assert!(text(&r).contains("ecs.spawn"), "{}", text(&r));
+}
+
+#[tokio::test]
+async fn describe_of_a_doc_entry_points_to_read_doc() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_describe", json!({"id": "luna-ecs::Hierarchy"})).await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("luna_read_doc"), "{}", text(&r));
 }
 
 #[tokio::test]
@@ -240,84 +212,51 @@ async fn invoke_timeout_is_an_error_result() {
 }
 
 #[tokio::test]
-async fn read_doc_returns_a_section() {
-    let r = bridge()
-        .await
-        .call(
-            "luna_read_doc",
-            json!({"id": "doc:requirements.md#r5-渲染"}),
-        )
-        .await
-        .unwrap();
-    assert!(!is_error(&r));
+async fn read_doc_returns_an_entry_as_markdown() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_read_doc", json!({"id": "doc:luna-ecs::Hierarchy"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
     let t = text(&r);
-    assert!(t.starts_with("## R5 渲染"), "{t}");
-    assert!(t.contains("R5.2 延迟渲染"));
-    assert!(!t.contains("R6"));
+    assert!(t.starts_with("# luna-ecs::Hierarchy (component, module luna.core)"), "{t}");
+    assert!(t.contains("## Fields"), "{t}");
 }
 
 #[tokio::test]
-async fn read_doc_without_a_fragment_returns_the_whole_file() {
-    let r = bridge()
-        .await
-        .call("luna_read_doc", json!({"id": "doc:requirements.md"}))
-        .await
-        .unwrap();
+async fn read_doc_of_an_operation_lists_the_entries_it_uses() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_read_doc", json!({"id": "op.module.hot_reload"})).await;
     let t = text(&r);
-    assert!(
-        t.contains("## R1 语言与平台") && t.contains("## R8 流程"),
-        "{t}"
-    );
+    assert!(t.contains("## Steps\n\n1. "), "{t}");
+    assert!(t.contains("## Uses\n\n- `module.reload` (capability)"), "{t}");
 }
 
 #[tokio::test]
 async fn read_doc_pages_long_text_with_a_continue_hint() {
-    let b = bridge().await;
-    let first = b
-        .call(
-            "luna_read_doc",
-            json!({"id": "doc:requirements.md", "max_chars": 300}),
-        )
-        .await
-        .unwrap();
+    let (b, _engine) = bridge_with_engine().await;
+    let id = "doc:op.module.hot_reload";
+    let first = call(&b, "luna_read_doc", json!({"id": id, "max_chars": 100})).await;
     let first = text(&first);
     let (page1, hint) = first
         .split_once("\n\n[truncated")
         .expect("missing continue hint");
-    assert!(hint.contains("offset=300"), "{hint}");
-    assert_eq!(page1.chars().count(), 300);
+    assert!(hint.contains("offset=100"), "{hint}");
+    assert_eq!(page1.chars().count(), 100);
 
-    let second = b
-        .call(
-            "luna_read_doc",
-            json!({"id": "doc:requirements.md", "offset": 300, "max_chars": 300}),
-        )
-        .await
-        .unwrap();
+    let second = call(&b, "luna_read_doc", json!({"id": id, "offset": 100, "max_chars": 100})).await;
     let second = text(&second);
     let page2 = second
         .split_once("\n\n[truncated")
         .map_or(second.as_str(), |(p, _)| p);
-    let whole = text(
-        &b.call("luna_read_doc", json!({"id": "doc:requirements.md"}))
-            .await
-            .unwrap(),
-    );
+    let whole = text(&call(&b, "luna_read_doc", json!({"id": id})).await);
     assert!(whole.starts_with(&format!("{page1}{page2}")));
 }
 
 #[tokio::test]
-async fn read_doc_of_an_unknown_id_suggests_sections() {
-    let r = bridge()
-        .await
-        .call(
-            "luna_read_doc",
-            json!({"id": "doc:requirements.md#r5-render"}),
-        )
-        .await
-        .unwrap();
+async fn read_doc_of_an_unknown_id_suggests_entries() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_read_doc", json!({"id": "doc:luna-ecs::Hierarchi"})).await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("doc:requirements.md#"), "{}", text(&r));
+    assert!(text(&r).contains("luna-ecs::Hierarchy"), "{}", text(&r));
 }
 
 #[tokio::test]

@@ -1,0 +1,14 @@
+# luna.scene: transforms, visibility, propagation, interpolation, scene files and prefabs.
+
+[[entry]]
+id = "op.scene.save_load"
+kind = "operation"
+summary = "Save a subtree of entities as a scene file and load or instantiate it again."
+keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制体"]
+goal = "A tree of entities becomes reusable data and comes back with its references remapped."
+steps = [
+  "Build the tree with `ecs.spawn` and `ecs.attach`; give entities `luna-scene::Transform`.",
+  "Save it with `scene.save` (the root entity); the result is the scene bytes.",
+  "Load it under a parent with `scene.load`, or copy a prefab already in the World with `scene.instantiate`.",
+]
+refs = ["scene.save", "scene.load", "scene.instantiate", "ecs.attach"]

@@ -32,6 +32,12 @@ fn install() -> PathBuf {
     std::fs::copy(built, &dst).unwrap();
     let manifest = workspace.join("crates/luna-example-hot-gpu/gpu_counter.toml");
     std::fs::copy(manifest, dst.with_extension("toml")).unwrap();
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    for f in std::fs::read_dir(workspace.join("crates/luna-example-hot-gpu/docs")).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
+    }
     dst
 }
 
@@ -82,4 +88,24 @@ fn a_hot_modules_compute_pass_counts_in_a_buffer_it_reads_back_frames_later() {
         assert_eq!(*w, (1..=16).map(|i| n * i).collect::<Vec<_>>());
     }
     assert!(seen.windows(2).all(|p| p[0][0] < p[1][0]), "{seen:?}");
+}
+
+#[test]
+fn the_gpu_counter_module_documents_everything_it_registers() {
+    let path = install();
+    let make_app = || {
+        let mut app = App::new();
+        let config = RendererConfig {
+            target: Target::Offscreen {
+                width: 16,
+                height: 16,
+            },
+            backend: Backend::Null,
+            ..RendererConfig::default()
+        };
+        app.add_module(RendererModule::new(config)).unwrap();
+        app.load_hot_module(&path).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make_app, "gpu_counter").unwrap();
 }

@@ -1,0 +1,43 @@
+# luna.renderer: the GPU-driven deferred pipeline, its components, settings and capabilities.
+
+[[entry]]
+id = "op.render.deferred"
+kind = "operation"
+summary = "How a frame is drawn: GPU cluster culling, a visibility buffer, material resolve into a G-buffer, lighting, tonemap."
+keywords = ["deferred rendering", "延迟渲染", "visibility buffer", "gbuffer", "pipeline", "frame", "virtual geometry", "渲染"]
+goal = "Know what the renderer draws each frame and which switches change it."
+details = """Every opaque mesh is drawn as clusters of a `luna-vgeo` mesh. Culling runs on the GPU \
+(instances, then a BVH down to clusters, with the LOD cut, frustum, back-face and two-pass HZB \
+occlusion tests). Rasterization writes only a visibility buffer (cluster and triangle id) and depth; \
+a compute material resolve rebuilds each pixel's surface into the G-buffer (`albedo_metal`, \
+`normal_rough`, `emissive`), a compute lighting pass shades it into HDR, and a tonemap writes the \
+output. Modules add GPU work as `RenderPass` entities in render slots."""
+steps = [
+  "Spawn `Camera`, `DirectionalLight` / `PointLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
+  "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
+  "Switch what the output shows with `render.set_debug_view` (`albedo`, `normal`, `clusters`, `lod`), and tune culling with `render.set_lod_threshold`, `render.set_occlusion` and `render.set_backface_culling`.",
+  "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.describe_frame`.",
+]
+refs = ["render.stats", "render.set_debug_view", "render.set_lod_threshold", "render.set_occlusion", "render.screenshot", "render.describe_frame"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "render.set_debug_view", "args": {"view": "normal"}}, {"id": "render.stats", "args": {}}]'
+
+[[entry]]
+id = "op.render.scene"
+kind = "operation"
+summary = "Build a small lit scene for the renderer from data: a mesh, a material, an instance, a camera and a light."
+keywords = ["scene", "mesh", "material", "camera", "light", "draw something"]
+goal = "Something visible on screen, built only from capabilities and entity edits."
+steps = [
+  "Create a mesh with `render.add_mesh_sphere` and a texture with `render.add_checker_texture`.",
+  "Create a material with `render.set_material`, naming the texture entity.",
+  "Spawn an entity with `luna-renderer::MeshInstance` (mesh, material) and `luna-scene::Transform` through `ecs.spawn`.",
+  "Make sure a `luna-renderer::Camera` and a `luna-renderer::DirectionalLight` exist, then check `render.stats` for visible instances.",
+]
+refs = ["render.add_mesh_sphere", "render.add_checker_texture", "render.set_material", "ecs.spawn", "render.stats"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "render.add_mesh_sphere", "args": {}}, {"id": "render.add_checker_texture", "args": {}}]'

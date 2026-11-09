@@ -256,6 +256,12 @@ impl ModuleManifest {
         c.gpu.extend(names.iter().map(|n| n.to_string()));
         self
     }
+
+    /// Names the module's doc directory.
+    pub fn docs_dir(mut self, dir: impl Into<String>) -> Self {
+        self.docs = Some(dir.into());
+        self
+    }
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.

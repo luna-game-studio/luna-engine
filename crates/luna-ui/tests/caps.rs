@@ -264,3 +264,8 @@ fn ui_set_refuses_outputs_and_tree_links_but_takes_node_flags() {
     }
     assert!(app.invoke("ui.spawn", json!({"kind": "button"})).is_err());
 }
+
+#[test]
+fn the_ui_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(drawing_app, UI).unwrap();
+}

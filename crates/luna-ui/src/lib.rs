@@ -132,6 +132,11 @@ pub fn init(world: &mut World) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-ui/docs")
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("crates/luna-ui/docs/ui.toml", include_str!("../docs/ui.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

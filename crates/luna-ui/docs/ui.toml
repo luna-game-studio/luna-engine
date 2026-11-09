@@ -1,0 +1,19 @@
+# luna.ui: retained UI nodes as entities, layout, styles, text, events and drawing.
+
+[[entry]]
+id = "op.ui.build"
+kind = "operation"
+summary = "Build a UI from nodes: spawn widgets under the screen root, set their props and check the layout."
+keywords = ["ui", "widget", "button", "label", "layout", "界面", "控件"]
+goal = "A laid-out UI tree an agent can inspect and click."
+steps = [
+  "Spawn nodes with `ui.spawn` (kind, parent, props); every node is an entity with `luna-ui::*` components.",
+  "Change props with `ui.set`, move nodes with `ecs.attach` / `ecs.detach`.",
+  "Read the tree and the laid-out rects with `ui.tree` and `ui.get`; `ui.layout.explain` says why a node got its size.",
+  "Click with `ui.input.click` and read the resulting events with `ui.events`.",
+]
+refs = ["ui.spawn", "ui.set", "ui.tree", "ui.get", "ui.layout.explain", "ui.input.click", "ui.events"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "ui.tree", "args": {}}, {"id": "ui.stats", "args": {}}]'

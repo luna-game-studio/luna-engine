@@ -513,6 +513,7 @@ fn purpose_names() -> Vec<Value> {
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-platform-module/docs")
             .provides_label("luna.platform.step_input")
             .contract_components(&[
                 Window::NAME,
@@ -526,6 +527,10 @@ impl Module for PlatformModule {
             ])
             .contract_channels(&[InputEvent::NAME])
             .contract_blobs(&[BINDINGS])
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("crates/luna-platform-module/docs/platform.toml", include_str!("../docs/platform.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

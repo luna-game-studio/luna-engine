@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,8 +11,26 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
-pub fn docs_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs")
+struct RendererStub;
+
+impl luna_app::Module for RendererStub {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        luna_app::ModuleManifest::new("luna.renderer", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        let caps = catalog_json();
+        let view = caps.as_array().unwrap().iter().find(|c| c["id"] == "render.set_debug_view");
+        let mut desc = CapabilityDesc::from_json(view.unwrap()).unwrap();
+        desc.aliases = vec!["render.debug_view".into()];
+        ctx.capability(desc, |_, _| Ok(json!({})))
+    }
+}
+
+/// The App whose `docs.search` and `docs.get` the fake engine serves.
+pub fn docs_app() -> luna_app::App {
+    let mut app = luna_app::App::new();
+    app.add_module(RendererStub).unwrap();
+    app
 }
 
 pub fn catalog_json() -> Value {
@@ -87,7 +104,8 @@ pub fn catalog() -> Vec<CapabilityDesc> {
 
 /// An engine stand-in that speaks the engine-link protocol over a real WebSocket.
 /// `ecs.spawn` answers `{"entity": 42}`, `ecs.despawn` fails with invalid params,
-/// and `test.hang` never answers.
+/// and `test.hang` never answers. `docs.*` run on a real App with the core and a
+/// `luna.renderer` stub registering `render.set_debug_view`.
 pub struct FakeEngine {
     notify: mpsc::UnboundedSender<Value>,
     catalog: Arc<Mutex<Value>>,
@@ -117,6 +135,7 @@ impl FakeEngine {
         let reply = notify.clone();
         let served = catalog.clone();
         let on_close = closed.clone();
+        let docs = std::sync::Mutex::new(docs_app());
         let writer = tokio::spawn(async move {
             while let Some(msg) = outbox.recv().await {
                 if sink.send(Message::text(msg.to_string())).await.is_err() {
@@ -136,6 +155,14 @@ impl FakeEngine {
                             json!({"jsonrpc": "2.0", "id": id, "result": {"value": {"entity": 42}}})
                         }
                         "test.hang" => continue,
+                        d if d.starts_with("docs.") => {
+                            let args = req["params"]["args"].clone();
+                            match docs.lock().unwrap().invoke(d, args) {
+                                Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": {"value": v}}),
+                                Err(e) => json!({"jsonrpc": "2.0", "id": id,
+                                    "error": {"code": -32000, "message": e.to_string()}}),
+                            }
+                        }
                         other => json!({"jsonrpc": "2.0", "id": id,
                             "error": {"code": -32602, "message": format!("{other}: missing field `entity`")}}),
                     },

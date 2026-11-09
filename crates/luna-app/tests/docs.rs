@@ -189,3 +189,21 @@ fn docs_are_read_from_the_docs_root_when_one_is_set() {
     let got = get(&mut app, "spin.get").unwrap();
     assert_eq!(got["entry"]["summary"], "Reads how fast the wheel spins.");
 }
+
+#[test]
+fn the_tokenizer_splits_identifiers_and_makes_cjk_bigrams() {
+    use luna_app::tokenize;
+    assert_eq!(
+        tokenize("render.set_debug_view"),
+        ["render", "set", "debug", "view"]
+    );
+    assert_eq!(
+        tokenize("setDebugView HTTPServer luna-ecs::Hierarchy"),
+        ["set", "debug", "view", "http", "server", "luna", "ecs", "hierarchy"]
+    );
+    assert_eq!(
+        tokenize("R5.2 延迟渲染，G-Buffer"),
+        ["r5", "2", "延迟", "迟渲", "渲染", "g", "buffer"]
+    );
+    assert_eq!(tokenize("组"), ["组"]);
+}

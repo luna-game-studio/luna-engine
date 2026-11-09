@@ -654,6 +654,7 @@ impl RendererModule {
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-renderer/docs")
             .contract_components(&[
                 "Camera",
                 "MeshInstance",
@@ -670,6 +671,10 @@ impl Module for RendererModule {
             ])
             .contract_blobs(&BLOBS)
             .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("crates/luna-renderer/docs/renderer.toml", include_str!("../docs/renderer.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

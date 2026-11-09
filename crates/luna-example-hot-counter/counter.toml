@@ -3,6 +3,7 @@
 name = "counter"
 version = "0.1.0"
 abi = "2.4"
+docs = "docs"                   # structured docs, every *.toml in ./docs beside this file
 
 [provides]
 apis = [{ name = "counter.v1", minor = 0 }]

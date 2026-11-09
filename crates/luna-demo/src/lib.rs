@@ -68,8 +68,13 @@ pub struct SceneModule;
 impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new("demo.scene", env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-demo/docs")
             .requires("luna.renderer", "*")
             .requires("luna.physics", "*")
+    }
+
+    fn docs(&self) -> Vec<luna::luna_app::DocFile> {
+        vec![("crates/luna-demo/docs/demo.toml", include_str!("../docs/demo.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

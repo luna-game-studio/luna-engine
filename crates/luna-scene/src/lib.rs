@@ -216,6 +216,7 @@ type Interpolating = QueryState<(Entity, &'static GlobalTransform)>;
 impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-scene/docs")
             .provides_label(PROPAGATE)
             .provides_label(INTERPOLATE)
             .contract_components(&[
@@ -231,6 +232,10 @@ impl Module for SceneModule {
             .contract_blobs(&[SCENE_BLOB, JSON_BLOB])
             .provides_api(scene_api::NAME, 0)
             .provides_api(codec_api::NAME, 0)
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("crates/luna-scene/docs/scene.toml", include_str!("../docs/scene.toml"))]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -377,6 +377,26 @@ pub unsafe extern "C" fn luna_capability_catalog(
     guard(|| put_json(out, &self::app(app)?.catalog_json()))
 }
 
+/// Writes the doc entry `id` of a loaded module to `out` as JSON, as the `docs.get` capability
+/// returns it: `{entry, module, capability?, refs?}`. `LUNA_ERR_NOT_FOUND` for an id no loaded
+/// module documents.
+///
+/// # Safety
+/// `app` must be a live App; `id` must point to `id_len` bytes; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_docs_get(
+    app: *mut LunaApp,
+    id: *const c_char,
+    id_len: usize,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let id = text(id, id_len, "id")?;
+        put_json(out, &app.invoke("docs.get", serde_json::json!({ "id": id }))?)
+    })
+}
+
 /// Registers a capability served by `callback` under the open C module. `desc` is the descriptor
 /// JSON: `id` and `effects` (`read_only`, `mutating`, `destructive`) are required; `title`,
 /// `summary`, `description`, `keywords`, `input_schema`, `output_schema`, `idempotent`,

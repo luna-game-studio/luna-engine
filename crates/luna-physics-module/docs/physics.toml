@@ -1,0 +1,64 @@
+# luna.physics: rigid bodies, queries, joints, characters, vehicles, soft bodies and ragdolls.
+
+[[entry]]
+id = "op.physics.drop_body"
+kind = "operation"
+summary = "Drop a rigid body into the scene, step the simulation and read where it went."
+keywords = ["rigid body", "drop", "fall", "gravity", "simulate", "刚体", "物理"]
+goal = "A dynamic body falls under gravity and its pose can be read back."
+steps = [
+  "Create a static ground with `physics.create_body` (`motion_type: \"static\"`, a box shape).",
+  "Create a dynamic body above it with `physics.create_body`; the result is its entity.",
+  "Advance the fixed step with `physics.step` (or let frames run), then read the pose and velocity with `physics.get_body`.",
+  "Check the world's counters with `physics.stats`.",
+]
+refs = ["physics.create_body", "physics.step", "physics.get_body", "physics.stats"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '''[{"id": "physics.create_body", "args": {"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}},
+ {"id": "physics.create_body", "args": {"shape": {"kind": "sphere", "radius": 0.5}, "position": [0.0, 4.0, 0.0]}},
+ {"id": "physics.step", "args": {"steps": 30}},
+ {"id": "physics.stats", "args": {}}]'''
+
+[[entry]]
+id = "op.physics.query"
+kind = "operation"
+summary = "Ask the physics world what is where: ray casts, shape casts and overlaps."
+keywords = ["raycast", "line of sight", "hit test", "overlap", "sweep", "射线"]
+goal = "Find the bodies a ray, a moving shape or a volume touches."
+steps = [
+  "Cast a ray with `physics.raycast` (origin, direction, max distance); the hit names the body and the point.",
+  "Sweep a shape with `physics.shape_cast` to find the first body it would touch.",
+  "List the bodies inside a volume with `physics.overlap`.",
+  "Restrict queries with collision layers (`physics.layer.set`).",
+]
+refs = ["physics.raycast", "physics.shape_cast", "physics.overlap", "physics.layer.set"]
+
+[[entry]]
+id = "op.physics.save_restore"
+kind = "operation"
+summary = "Save the physics state and restore it later to replay the same simulation."
+keywords = ["save", "restore", "rollback", "replay", "determinism"]
+goal = "The simulation continues exactly from a saved state."
+steps = [
+  "Call `physics.save_state` with a name to keep the current state.",
+  "Run the simulation, then call `physics.restore_state` with the same name to go back.",
+  "Pause and step precisely with `physics.pause` and `physics.step`.",
+]
+refs = ["physics.save_state", "physics.restore_state", "physics.pause", "physics.step"]
+
+[[entry]]
+id = "op.physics.objects"
+kind = "operation"
+summary = "Build jointed and controlled objects: constraints, characters, vehicles, soft bodies and ragdolls."
+keywords = ["joint", "constraint", "character controller", "car", "vehicle", "cloth", "soft body", "ragdoll"]
+goal = "Pick the capability that creates the physics object you need, and the one that drives it."
+steps = [
+  "Joints between two bodies (or a body and the world): `physics.constraint.create`, then `physics.constraint.set_motor` or `physics.constraint.set_enabled`.",
+  "A walking character: `physics.character.create`, moved each frame with `physics.character.move`.",
+  "A wheeled vehicle: `physics.vehicle.create`, driven with `physics.vehicle.drive`.",
+  "Cloth and soft bodies: `physics.soft.create`, pinned with `physics.soft.pin`.",
+  "Ragdolls: `physics.ragdoll.create`, posed with `physics.ragdoll.set_pose` and let go with `physics.ragdoll.activate`.",
+]
+refs = ["physics.constraint.create", "physics.character.create", "physics.vehicle.create", "physics.soft.create", "physics.ragdoll.create"]
