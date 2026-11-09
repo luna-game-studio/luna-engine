@@ -315,7 +315,7 @@ pub fn set_folded(world: &mut World, e: Entity, folded: bool) -> Result<(), Stri
 
 /// Folds or expands `e` as `set_folded` does, then emits `folding_changed` with the state it is
 /// in (`i0` 1 folded), even when nothing changed.
-fn toggle_to(world: &mut World, e: Entity, folded: bool, cause: u32) {
+pub(crate) fn toggle_to(world: &mut World, e: Entity, folded: bool, cause: u32) {
     apply(world, e, folded, cause);
     let now = world.get::<UiFoldable>(e).is_some_and(|f| f.folded);
     let mut ev = events::event(world, "folding_changed", cause, e);

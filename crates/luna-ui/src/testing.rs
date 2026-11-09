@@ -180,6 +180,11 @@ impl UiTestApp {
         &mut self.app.world
     }
 
+    /// The UI as a screen reader would get it now (`a11y::tree`).
+    pub fn a11y_tree(&mut self) -> a11y::A11yTree {
+        a11y::tree(&mut self.app.world)
+    }
+
     /// Spawns a node of `kind` last under `parent`.
     pub fn spawn(&mut self, kind: &str, parent: Entity) -> Entity {
         spawn(&mut self.app.world, kind, Some(parent)).unwrap()

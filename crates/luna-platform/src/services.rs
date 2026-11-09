@@ -299,7 +299,21 @@ struct State {
     windows: NativeWindows,
     file_dialog: Option<FileDialogRequest>,
     file_answer: Option<Option<Vec<String>>>,
+    a11y: A11y,
 }
+
+/// A screen reader's link to the UI: whether one is attached, how often it asked for the whole
+/// tree, the tree updates waiting for it, and announcements for the browser's live region.
+#[derive(Default)]
+struct A11y {
+    active: bool,
+    requests: u32,
+    updates: Vec<accesskit::TreeUpdate>,
+    announcements: std::collections::VecDeque<(String, bool)>,
+}
+
+/// Announcements kept until the platform takes them.
+const ANNOUNCEMENTS: usize = 64;
 
 /// OS windows besides the main one: whether they open, what is asked and what is open.
 #[derive(Default)]
@@ -370,6 +384,7 @@ impl Default for State {
             windows: NativeWindows::default(),
             file_dialog: None,
             file_answer: None,
+            a11y: A11y::default(),
         }
     }
 }
@@ -786,6 +801,64 @@ impl Services {
     /// Takes every queued input event, oldest first.
     pub fn take_input(&self) -> Vec<InputEvent> {
         std::mem::take(&mut self.state().queue)
+    }
+
+    /// Whether a screen reader is attached and reads the accessibility tree.
+    pub fn a11y_active(&self) -> bool {
+        self.state().a11y.active
+    }
+
+    /// How many times a screen reader asked for the whole tree; the UI sends a full tree after
+    /// each new request.
+    pub fn a11y_requests(&self) -> u32 {
+        self.state().a11y.requests
+    }
+
+    /// A screen reader attached and asks for the whole tree (the platform adapter calls this;
+    /// tests call it to act as a reader).
+    pub fn activate_a11y(&self) {
+        let a11y = &mut self.state().a11y;
+        a11y.active = true;
+        a11y.requests = a11y.requests.wrapping_add(1);
+        a11y.updates.clear();
+    }
+
+    /// The screen reader went away; queued tree updates are dropped.
+    pub fn deactivate_a11y(&self) {
+        let a11y = &mut self.state().a11y;
+        a11y.active = false;
+        a11y.updates.clear();
+    }
+
+    /// Queues a tree update for the screen reader, built for request `request` (the
+    /// [`Self::a11y_requests`] it answers); dropped while none is attached or once a newer
+    /// request wants a whole tree again.
+    pub fn update_a11y(&self, request: u32, update: accesskit::TreeUpdate) {
+        let a11y = &mut self.state().a11y;
+        if a11y.active && a11y.requests == request {
+            a11y.updates.push(update);
+        }
+    }
+
+    /// Takes the queued tree updates, oldest first.
+    pub fn take_a11y_updates(&self) -> Vec<accesskit::TreeUpdate> {
+        std::mem::take(&mut self.state().a11y.updates)
+    }
+
+    /// Queues `text` for the browser's `aria-live` region (`assertive` interrupts, else polite).
+    /// Natively the platform drops them: there the accessibility tree carries announcements.
+    /// The newest 64 are kept.
+    pub fn announce(&self, text: &str, assertive: bool) {
+        let queue = &mut self.state().a11y.announcements;
+        if queue.len() == ANNOUNCEMENTS {
+            queue.pop_front();
+        }
+        queue.push_back((text.to_owned(), assertive));
+    }
+
+    /// Takes the queued announcements, oldest first.
+    pub fn take_announcements(&self) -> Vec<(String, bool)> {
+        self.state().a11y.announcements.drain(..).collect()
     }
 
     /// Whether [`Self::set_native_windows`] opens OS windows: natively with a window, and in the
