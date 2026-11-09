@@ -73,9 +73,9 @@ What differs between modules are three properties in the manifest:
 
 | Property | Values | Effect |
 |---|---|---|
-| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
+| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary as an `rlib`, how the web build runs it; `modules.md` "Linked modules"); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
 | `grants` | permissions (§10.4) | what the module may touch; checked at the host boundary for all |
-| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code; `native` modules reload code while running | when new code can take effect |
+| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code, and so do `linked` ones; `native` modules reload code while running | when new code can take effect |
 
 A **Plugin** stays what R3.4 says: a named bundle of modules enabled and disabled together (the engine's default plugin, a game's plugin, an "experience" that lists the modules of one game mode, GAME item 16).
 
@@ -308,7 +308,7 @@ One manifest shape for every module. Static modules return it from `Module::mani
 name = "game.combat"            # unique; <owner>.<area>
 version = "0.3.1"               # semver
 abi = "2.4"                     # host ABI major.minor it needs (major must match, minor at least)
-build = "native"                # static | native (filled in by the host)
+build = "native"                # static | native | linked (filled in by the host)
 determinism = "threads"         # none | threads | platform (§13.3)
 
 [[requires]]                    # modules that must be enabled first, with semver ranges
