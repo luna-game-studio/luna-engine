@@ -29,6 +29,12 @@
 
 #define LUNA_STAGE_LAST 6
 
+// One run per fixed step, between `LUNA_STAGE_PRE_UPDATE` and `LUNA_STAGE_UPDATE`.
+#define LUNA_STAGE_FIXED 7
+
+// `LunaEventHeader2::flags`: the event was sent while a past step was simulated again.
+#define LUNA_EVENT_RESIMULATING 1
+
 #define LUNA_SHAPE_BOX 0
 
 #define LUNA_SHAPE_SPHERE 1
@@ -43,7 +49,7 @@
 
 #define LUNA_MOTION_DYNAMIC 2
 
-// Cursor shapes for `luna_cursor_set_shape`, in Godot's order.
+// Cursor shapes for `luna_platform_cursor_set_shape`, in Godot's order.
 #define LUNA_CURSOR_ARROW 0
 
 #define LUNA_CURSOR_IBEAM 1
@@ -149,7 +155,7 @@ typedef struct LunaChunk {
 } LunaChunk;
 
 // Processes one chunk. A non-zero status stops further serial callbacks and is returned by the
-// query call (system statuses are dropped). Parallel callbacks run on worker threads.
+// query call; a system's faults its module. Parallel callbacks run on worker threads.
 typedef LunaStatus (*LunaChunkFn)(void *user_data,
                                   const struct LunaChunk *chunk,
                                   struct LunaCommands *commands);
@@ -322,6 +328,18 @@ typedef struct LunaEventHeader {
   uint32_t payload_len;
 } LunaEventHeader;
 
+// Precedes each event in the buffer `luna_events_read2` fills: `step` is the fixed step it was
+// sent in, `flags` bit 0 (`LUNA_EVENT_RESIMULATING`) marks an event sent while resimulating;
+// the record and payload follow, then zeros up to the next multiple of 8 bytes.
+typedef struct LunaEventHeader2 {
+  uint64_t seq;
+  uint64_t step;
+  uint32_t record_len;
+  uint32_t payload_len;
+  uint32_t flags;
+  uint32_t reserved;
+} LunaEventHeader2;
+
 #define LUNA_OK 0
 
 // Bad argument: null pointer, bad UTF-8 or JSON, wrong size, unknown constant.
@@ -382,6 +400,15 @@ LunaStatus luna_app_destroy(struct LunaApp *app);
 // # Safety
 // `app` must be a live App.
 LunaStatus luna_app_update(struct LunaApp *app);
+
+// Adds and enables a module linked into the library by its name, or enables it again if it
+// was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding
+// `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as
+// their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `name_len` bytes.
+LunaStatus luna_app_add_module(struct LunaApp *app, const char *name, size_t name_len);
 
 // Adds and enables the `luna.agent_link` module, which connects to the MCP bridge at
 // `ws://127.0.0.1:<port>` (`port` 0: the default, 7710) and reconnects whenever it is not
@@ -578,9 +605,12 @@ LunaStatus luna_query_par_for_each_chunk(struct LunaApp *app,
                                          LunaChunkFn callback,
                                          void *user_data);
 
-// Adds a system to the open C module: each update it runs `callback` over the chunks `desc`
-// matches (on worker threads if `parallel`), then applies the recorded commands. `stage` is a
-// `LUNA_STAGE_*` constant. Writes an id for `luna_system_remove` to `out_id`.
+// Deprecated: use `luna_system_register`, which declares what the system touches.
+//
+// Adds an exclusive system to the open C module: each update it runs `callback` over the
+// chunks `desc` matches (on worker threads if `parallel` and there are enough rows), then
+// applies the recorded commands. `stage` is a `LUNA_STAGE_*` constant. A non-zero callback
+// status faults the module. Writes an id for `luna_system_remove` to `out_id`.
 //
 // # Safety
 // `app` must be a live App; `name` must point to `name_len` bytes; `desc` must be valid;
@@ -594,6 +624,26 @@ LunaStatus luna_system_add(struct LunaApp *app,
                            void *user_data,
                            bool parallel,
                            uint64_t *out_id);
+
+// Adds a declared system to the open C module. `desc` is the declaration as JSON, the same as
+// hot modules register: `{name, stage, labels, before, after, terms: [{access: "entity" |
+// "read" | "write" | "write_marked", component}], with, without, changed, reads, writes,
+// blob_reads, blob_writes, sends, reads_events, parallel}`, every key but `name` optional
+// (`stage` is a stage name such as `update` or `fixed`, by default `update`); components,
+// blobs and channels (by record name) are named. Each update it runs `callback` over the chunks
+// the query matches; their commands may write only the declared components. A non-zero
+// callback status faults the module. Writes an id for `luna_system_remove` to `out_id`.
+//
+// # Safety
+// `app` must be a live App; `desc` must point to `desc_len` bytes; `callback` must stay
+// callable with `user_data` while the system exists (from worker threads if `parallel`);
+// `out_id` valid.
+LunaStatus luna_system_register(struct LunaApp *app,
+                                const char *desc,
+                                size_t desc_len,
+                                LunaChunkFn callback,
+                                void *user_data,
+                                uint64_t *out_id);
 
 // Removes a system added with `luna_system_add`.
 //
@@ -689,6 +739,17 @@ LunaStatus luna_events_read(struct LunaApp *app,
                             struct LunaBuf *out,
                             size_t *out_count);
 
+// As `luna_events_read`, with a `LunaEventHeader2` before each event, which also carries the
+// fixed step it was sent in and whether it was sent while resimulating.
+//
+// # Safety
+// `app` must be a live App; `cursor`, `out` and `out_count` must be valid.
+LunaStatus luna_events_read2(struct LunaApp *app,
+                             uint32_t channel,
+                             uint64_t *cursor,
+                             struct LunaBuf *out,
+                             size_t *out_count);
+
 // Writes `{"modules": [...]}` with every module's name, version, plugin, state and what it owns.
 //
 // # Safety
@@ -737,6 +798,19 @@ LunaStatus luna_module_reload(struct LunaApp *app, const char *name, size_t name
 // # Safety
 // `app` must be a live App; `name` must point to `name_len` bytes.
 LunaStatus luna_module_begin(struct LunaApp *app, const char *name, size_t name_len);
+
+// Opens the C module the manifest JSON describes, creating and enabling it if it does not
+// exist: the manifest has the shape of a hot module's `<stem>.toml` sidecar (`name`,
+// `version`, `requires`, `provides`, `uses`, `contract`, `grants`, ...; unknown keys are
+// invalid) and is resolved like any other module's, so a missing required module fails. A
+// module created earlier is reopened and keeps its first manifest. Otherwise as
+// `luna_module_begin`.
+//
+// # Safety
+// `app` must be a live App; `manifest` must point to `manifest_len` bytes.
+LunaStatus luna_module_begin_manifest(struct LunaApp *app,
+                                      const char *manifest,
+                                      size_t manifest_len);
 
 // Closes the module opened by `luna_module_begin`.
 //
@@ -1137,25 +1211,170 @@ LunaStatus luna_platform_step(struct LunaApp *app, float dt);
 //
 // # Safety
 // `app` must be a live App and `out` a valid pointer.
-LunaStatus luna_clipboard_get(struct LunaApp *app, uint32_t primary, struct LunaBuf *out);
+LunaStatus luna_platform_clipboard_get(struct LunaApp *app, uint32_t primary, struct LunaBuf *out);
 
 // Puts UTF-8 text on the clipboard (`primary` 1: the Linux primary selection).
 //
 // # Safety
 // `app` must be a live App; `text` must point to `len` bytes.
-LunaStatus luna_clipboard_set(struct LunaApp *app, uint32_t primary, const char *text, size_t len);
+LunaStatus luna_platform_clipboard_set(struct LunaApp *app,
+                                       uint32_t primary,
+                                       const char *text,
+                                       size_t len);
 
 // Shows a `LUNA_CURSOR_*` shape over the window.
 //
 // # Safety
 // `app` must be a live App.
-LunaStatus luna_cursor_set_shape(struct LunaApp *app, uint32_t shape);
+LunaStatus luna_platform_cursor_set_shape(struct LunaApp *app, uint32_t shape);
 
 // Shows a `width` x `height` RGBA8 picture as the cursor, pointing with pixel
 // (`hotspot_x`, `hotspot_y`).
 //
 // # Safety
 // `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+LunaStatus luna_platform_cursor_set_image(struct LunaApp *app,
+                                          const uint8_t *rgba,
+                                          uint32_t width,
+                                          uint32_t height,
+                                          uint32_t hotspot_x,
+                                          uint32_t hotspot_y);
+
+// Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for,
+// pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor.
+//
+// # Safety
+// `app` must be a live App; `rgba` must be null or point to `width * height * 4` bytes.
+LunaStatus luna_platform_cursor_set_shape_image(struct LunaApp *app,
+                                                uint32_t shape,
+                                                const uint8_t *rgba,
+                                                uint32_t width,
+                                                uint32_t height,
+                                                uint32_t hotspot_x,
+                                                uint32_t hotspot_y);
+
+// Writes the clipboard's RGBA8 picture to `out` and its size to `width` and `height`; all
+// empty and 0 when the clipboard holds no picture.
+//
+// # Safety
+// `app` must be a live App; `out`, `width` and `height` must be valid pointers.
+LunaStatus luna_platform_clipboard_get_image(struct LunaApp *app,
+                                             struct LunaBuf *out,
+                                             uint32_t *width,
+                                             uint32_t *height);
+
+// Puts a `width` x `height` RGBA8 picture on the clipboard, replacing its text.
+//
+// # Safety
+// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+LunaStatus luna_platform_clipboard_set_image(struct LunaApp *app,
+                                             const uint8_t *rgba,
+                                             uint32_t width,
+                                             uint32_t height);
+
+// Opens a URI (`https:`, `mailto:`, `file:` ...) with the system's handler.
+//
+// # Safety
+// `app` must be a live App; `uri` must point to `len` bytes.
+LunaStatus luna_platform_open_uri(struct LunaApp *app, const char *uri, size_t len);
+
+// Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to
+// `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read.
+//
+// # Safety
+// `app` must be a live App; `path` must point to `len` bytes; `out` must be valid.
+LunaStatus luna_platform_dropped_file_read(struct LunaApp *app,
+                                           const char *path,
+                                           size_t len,
+                                           struct LunaBuf *out);
+
+// Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte
+// `anchor` to byte `cursor` (equal for a caret). Fails while the IME is off.
+//
+// # Safety
+// `app` must be a live App; `text` must point to `len` bytes.
+LunaStatus luna_platform_ime_set_surrounding(struct LunaApp *app,
+                                             const char *text,
+                                             size_t len,
+                                             size_t cursor,
+                                             size_t anchor);
+
+// A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`.
+//
+// # Safety
+// `app` must be a live App and `area` a valid pointer.
+LunaStatus luna_platform_ime_enable(struct LunaApp *app,
+                                    uint32_t purpose,
+                                    const struct LunaRect *area);
+
+// The caret moved to `area`. Fails while the IME is off.
+//
+// # Safety
+// `app` must be a live App and `area` a valid pointer.
+LunaStatus luna_platform_ime_update(struct LunaApp *app, const struct LunaRect *area);
+
+// The text field lost focus: turns the IME off.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_platform_ime_disable(struct LunaApp *app);
+
+// Shows the on-screen keyboard for a `LUNA_TEXT_PURPOSE_*` (mobile browsers; elsewhere nothing).
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_platform_virtual_keyboard_show(struct LunaApp *app, uint32_t purpose);
+
+// Hides the on-screen keyboard.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_platform_virtual_keyboard_hide(struct LunaApp *app);
+
+// Queues input events for the next frame; `json` is `{"events": [...]}` as for the
+// `platform.input.simulate` capability.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes.
+LunaStatus luna_platform_input_simulate(struct LunaApp *app, const char *json, size_t len);
+
+// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes.
+LunaStatus luna_platform_actions_set(struct LunaApp *app, const char *json, size_t len);
+
+// Writes the state of the named input action this frame to `out` (all zero for unknown names).
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out` must be valid.
+LunaStatus luna_platform_action_state(struct LunaApp *app,
+                                      const char *name,
+                                      size_t len,
+                                      struct LunaActionState *out);
+
+// Deprecated: use `luna_platform_clipboard_get`.
+//
+// # Safety
+// As `luna_platform_clipboard_get`.
+LunaStatus luna_clipboard_get(struct LunaApp *app, uint32_t primary, struct LunaBuf *out);
+
+// Deprecated: use `luna_platform_clipboard_set`.
+//
+// # Safety
+// As `luna_platform_clipboard_set`.
+LunaStatus luna_clipboard_set(struct LunaApp *app, uint32_t primary, const char *text, size_t len);
+
+// Deprecated: use `luna_platform_cursor_set_shape`.
+//
+// # Safety
+// As `luna_platform_cursor_set_shape`.
+LunaStatus luna_cursor_set_shape(struct LunaApp *app, uint32_t shape);
+
+// Deprecated: use `luna_platform_cursor_set_image`.
+//
+// # Safety
+// As `luna_platform_cursor_set_image`.
 LunaStatus luna_cursor_set_image(struct LunaApp *app,
                                  const uint8_t *rgba,
                                  uint32_t width,
@@ -1163,11 +1382,10 @@ LunaStatus luna_cursor_set_image(struct LunaApp *app,
                                  uint32_t hotspot_x,
                                  uint32_t hotspot_y);
 
-// Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for,
-// pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor.
+// Deprecated: use `luna_platform_cursor_set_shape_image`.
 //
 // # Safety
-// `app` must be a live App; `rgba` must be null or point to `width * height * 4` bytes.
+// As `luna_platform_cursor_set_shape_image`.
 LunaStatus luna_cursor_set_shape_image(struct LunaApp *app,
                                        uint32_t shape,
                                        const uint8_t *rgba,
@@ -1176,99 +1394,95 @@ LunaStatus luna_cursor_set_shape_image(struct LunaApp *app,
                                        uint32_t hotspot_x,
                                        uint32_t hotspot_y);
 
-// Writes the clipboard's RGBA8 picture to `out` and its size to `width` and `height`; all
-// empty and 0 when the clipboard holds no picture.
+// Deprecated: use `luna_platform_clipboard_get_image`.
 //
 // # Safety
-// `app` must be a live App; `out`, `width` and `height` must be valid pointers.
+// As `luna_platform_clipboard_get_image`.
 LunaStatus luna_clipboard_get_image(struct LunaApp *app,
                                     struct LunaBuf *out,
                                     uint32_t *width,
                                     uint32_t *height);
 
-// Puts a `width` x `height` RGBA8 picture on the clipboard, replacing its text.
+// Deprecated: use `luna_platform_clipboard_set_image`.
 //
 // # Safety
-// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+// As `luna_platform_clipboard_set_image`.
 LunaStatus luna_clipboard_set_image(struct LunaApp *app,
                                     const uint8_t *rgba,
                                     uint32_t width,
                                     uint32_t height);
 
-// Opens a URI (`https:`, `mailto:`, `file:` ...) with the system's handler.
+// Deprecated: use `luna_platform_open_uri`.
 //
 // # Safety
-// `app` must be a live App; `uri` must point to `len` bytes.
+// As `luna_platform_open_uri`.
 LunaStatus luna_open_uri(struct LunaApp *app, const char *uri, size_t len);
 
-// Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to
-// `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read.
+// Deprecated: use `luna_platform_dropped_file_read`.
 //
 // # Safety
-// `app` must be a live App; `path` must point to `len` bytes; `out` must be valid.
+// As `luna_platform_dropped_file_read`.
 LunaStatus luna_dropped_file_read(struct LunaApp *app,
                                   const char *path,
                                   size_t len,
                                   struct LunaBuf *out);
 
-// Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte
-// `anchor` to byte `cursor` (equal for a caret). Fails while the IME is off.
+// Deprecated: use `luna_platform_ime_set_surrounding`.
 //
 // # Safety
-// `app` must be a live App; `text` must point to `len` bytes.
+// As `luna_platform_ime_set_surrounding`.
 LunaStatus luna_ime_set_surrounding(struct LunaApp *app,
                                     const char *text,
                                     size_t len,
                                     size_t cursor,
                                     size_t anchor);
 
-// A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`.
+// Deprecated: use `luna_platform_ime_enable`.
 //
 // # Safety
-// `app` must be a live App and `area` a valid pointer.
+// As `luna_platform_ime_enable`.
 LunaStatus luna_ime_enable(struct LunaApp *app, uint32_t purpose, const struct LunaRect *area);
 
-// The caret moved to `area`. Fails while the IME is off.
+// Deprecated: use `luna_platform_ime_update`.
 //
 // # Safety
-// `app` must be a live App and `area` a valid pointer.
+// As `luna_platform_ime_update`.
 LunaStatus luna_ime_update(struct LunaApp *app, const struct LunaRect *area);
 
-// The text field lost focus: turns the IME off.
+// Deprecated: use `luna_platform_ime_disable`.
 //
 // # Safety
-// `app` must be a live App.
+// As `luna_platform_ime_disable`.
 LunaStatus luna_ime_disable(struct LunaApp *app);
 
-// Shows the on-screen keyboard for a `LUNA_TEXT_PURPOSE_*` (mobile browsers; elsewhere nothing).
+// Deprecated: use `luna_platform_virtual_keyboard_show`.
 //
 // # Safety
-// `app` must be a live App.
+// As `luna_platform_virtual_keyboard_show`.
 LunaStatus luna_virtual_keyboard_show(struct LunaApp *app, uint32_t purpose);
 
-// Hides the on-screen keyboard.
+// Deprecated: use `luna_platform_virtual_keyboard_hide`.
 //
 // # Safety
-// `app` must be a live App.
+// As `luna_platform_virtual_keyboard_hide`.
 LunaStatus luna_virtual_keyboard_hide(struct LunaApp *app);
 
-// Queues input events for the next frame; `json` is `{"events": [...]}` as for the
-// `platform.input.simulate` capability.
+// Deprecated: use `luna_platform_input_simulate`.
 //
 // # Safety
-// `app` must be a live App; `json` must point to `len` bytes.
+// As `luna_platform_input_simulate`.
 LunaStatus luna_input_simulate(struct LunaApp *app, const char *json, size_t len);
 
-// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+// Deprecated: use `luna_platform_actions_set`.
 //
 // # Safety
-// `app` must be a live App; `json` must point to `len` bytes.
+// As `luna_platform_actions_set`.
 LunaStatus luna_actions_set(struct LunaApp *app, const char *json, size_t len);
 
-// Writes the state of the named input action this frame to `out` (all zero for unknown names).
+// Deprecated: use `luna_platform_action_state`.
 //
 // # Safety
-// `app` must be a live App; `name` must point to `len` bytes; `out` must be valid.
+// As `luna_platform_action_state`.
 LunaStatus luna_action_state(struct LunaApp *app,
                              const char *name,
                              size_t len,

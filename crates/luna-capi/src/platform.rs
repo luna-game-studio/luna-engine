@@ -13,7 +13,7 @@ use luna::{PlatformFrame, PlatformModule, Services};
 
 use crate::*;
 
-/// Cursor shapes for `luna_cursor_set_shape`, in Godot's order.
+/// Cursor shapes for `luna_platform_cursor_set_shape`, in Godot's order.
 pub const LUNA_CURSOR_ARROW: u32 = 0;
 pub const LUNA_CURSOR_IBEAM: u32 = 1;
 pub const LUNA_CURSOR_POINTING_HAND: u32 = 2;
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
 /// # Safety
 /// `app` must be a live App and `out` a valid pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_clipboard_get(
+pub unsafe extern "C" fn luna_platform_clipboard_get(
     app: *mut LunaApp,
     primary: u32,
     out: *mut LunaBuf,
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn luna_clipboard_get(
 /// # Safety
 /// `app` must be a live App; `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_clipboard_set(
+pub unsafe extern "C" fn luna_platform_clipboard_set(
     app: *mut LunaApp,
     primary: u32,
     text: *const c_char,
@@ -189,7 +189,10 @@ pub unsafe extern "C" fn luna_clipboard_set(
 /// # Safety
 /// `app` must be a live App.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_cursor_set_shape(app: *mut LunaApp, shape: u32) -> LunaStatus {
+pub unsafe extern "C" fn luna_platform_cursor_set_shape(
+    app: *mut LunaApp,
+    shape: u32,
+) -> LunaStatus {
     guard(|| {
         let services = services(self::app(app)?)?;
         services
@@ -204,7 +207,7 @@ pub unsafe extern "C" fn luna_cursor_set_shape(app: *mut LunaApp, shape: u32) ->
 /// # Safety
 /// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_cursor_set_image(
+pub unsafe extern "C" fn luna_platform_cursor_set_image(
     app: *mut LunaApp,
     rgba: *const u8,
     width: u32,
@@ -251,7 +254,7 @@ fn cursor_picture(
 /// # Safety
 /// `app` must be a live App; `rgba` must be null or point to `width * height * 4` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_cursor_set_shape_image(
+pub unsafe extern "C" fn luna_platform_cursor_set_shape_image(
     app: *mut LunaApp,
     shape: u32,
     rgba: *const u8,
@@ -279,7 +282,7 @@ pub unsafe extern "C" fn luna_cursor_set_shape_image(
 /// # Safety
 /// `app` must be a live App; `out`, `width` and `height` must be valid pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_clipboard_get_image(
+pub unsafe extern "C" fn luna_platform_clipboard_get_image(
     app: *mut LunaApp,
     out: *mut LunaBuf,
     width: *mut u32,
@@ -305,7 +308,7 @@ pub unsafe extern "C" fn luna_clipboard_get_image(
 /// # Safety
 /// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_clipboard_set_image(
+pub unsafe extern "C" fn luna_platform_clipboard_set_image(
     app: *mut LunaApp,
     rgba: *const u8,
     width: u32,
@@ -333,7 +336,7 @@ pub unsafe extern "C" fn luna_clipboard_set_image(
 /// # Safety
 /// `app` must be a live App; `uri` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_open_uri(
+pub unsafe extern "C" fn luna_platform_open_uri(
     app: *mut LunaApp,
     uri: *const c_char,
     len: usize,
@@ -351,7 +354,7 @@ pub unsafe extern "C" fn luna_open_uri(
 /// # Safety
 /// `app` must be a live App; `path` must point to `len` bytes; `out` must be valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_dropped_file_read(
+pub unsafe extern "C" fn luna_platform_dropped_file_read(
     app: *mut LunaApp,
     path: *const c_char,
     len: usize,
@@ -373,7 +376,7 @@ pub unsafe extern "C" fn luna_dropped_file_read(
 /// # Safety
 /// `app` must be a live App; `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ime_set_surrounding(
+pub unsafe extern "C" fn luna_platform_ime_set_surrounding(
     app: *mut LunaApp,
     text: *const c_char,
     len: usize,
@@ -402,7 +405,7 @@ pub unsafe extern "C" fn luna_ime_set_surrounding(
 /// # Safety
 /// `app` must be a live App and `area` a valid pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ime_enable(
+pub unsafe extern "C" fn luna_platform_ime_enable(
     app: *mut LunaApp,
     purpose: u32,
     area: *const LunaRect,
@@ -423,7 +426,10 @@ pub unsafe extern "C" fn luna_ime_enable(
 /// # Safety
 /// `app` must be a live App and `area` a valid pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ime_update(app: *mut LunaApp, area: *const LunaRect) -> LunaStatus {
+pub unsafe extern "C" fn luna_platform_ime_update(
+    app: *mut LunaApp,
+    area: *const LunaRect,
+) -> LunaStatus {
     guard(|| {
         let services = services(self::app(app)?)?;
         let area = self::area(area)?;
@@ -439,7 +445,7 @@ pub unsafe extern "C" fn luna_ime_update(app: *mut LunaApp, area: *const LunaRec
 /// # Safety
 /// `app` must be a live App.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ime_disable(app: *mut LunaApp) -> LunaStatus {
+pub unsafe extern "C" fn luna_platform_ime_disable(app: *mut LunaApp) -> LunaStatus {
     guard(|| {
         services(self::app(app)?)?.request_ime(ImeRequest::Disable);
         Ok(())
@@ -451,7 +457,10 @@ pub unsafe extern "C" fn luna_ime_disable(app: *mut LunaApp) -> LunaStatus {
 /// # Safety
 /// `app` must be a live App.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_virtual_keyboard_show(app: *mut LunaApp, purpose: u32) -> LunaStatus {
+pub unsafe extern "C" fn luna_platform_virtual_keyboard_show(
+    app: *mut LunaApp,
+    purpose: u32,
+) -> LunaStatus {
     guard(|| {
         let services = services(self::app(app)?)?;
         services.show_virtual_keyboard(self::purpose(purpose)?);
@@ -464,7 +473,7 @@ pub unsafe extern "C" fn luna_virtual_keyboard_show(app: *mut LunaApp, purpose: 
 /// # Safety
 /// `app` must be a live App.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_virtual_keyboard_hide(app: *mut LunaApp) -> LunaStatus {
+pub unsafe extern "C" fn luna_platform_virtual_keyboard_hide(app: *mut LunaApp) -> LunaStatus {
     guard(|| {
         services(self::app(app)?)?.hide_virtual_keyboard();
         Ok(())
@@ -477,7 +486,7 @@ pub unsafe extern "C" fn luna_virtual_keyboard_hide(app: *mut LunaApp) -> LunaSt
 /// # Safety
 /// `app` must be a live App; `json` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_input_simulate(
+pub unsafe extern "C" fn luna_platform_input_simulate(
     app: *mut LunaApp,
     json: *const c_char,
     len: usize,
@@ -495,7 +504,7 @@ pub unsafe extern "C" fn luna_input_simulate(
 /// # Safety
 /// `app` must be a live App; `json` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_actions_set(
+pub unsafe extern "C" fn luna_platform_actions_set(
     app: *mut LunaApp,
     json: *const c_char,
     len: usize,
@@ -513,7 +522,7 @@ pub unsafe extern "C" fn luna_actions_set(
 /// # Safety
 /// `app` must be a live App; `name` must point to `len` bytes; `out` must be valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_action_state(
+pub unsafe extern "C" fn luna_platform_action_state(
     app: *mut LunaApp,
     name: *const c_char,
     len: usize,

@@ -16,6 +16,7 @@ pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
 };
 pub use core_module::CORE;
+pub use hot::parse_system;
 pub use invoke::{
     Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
     invoke_result,
