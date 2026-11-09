@@ -16,7 +16,9 @@ use crate::widgets::range::{UiProgress, UiRange, UiScrollBar, UiSlider, UiTextur
 use crate::widgets::tab_container::UiTabContainer;
 use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
-use crate::widgets::{dialog, item_list, line_edit, spin_box, split, subviewport, video};
+use crate::widgets::{
+    dialog, item_list, line_edit, spin_box, split, subviewport, tree_a11y, video,
+};
 use crate::*;
 
 /// Role names (the symbols `UiA11y::role` holds; Godot's `AccessibilityRole` in snake case) and
@@ -104,6 +106,8 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[item_list::UiListItem::NAME], list_item),
     (&[item_list::UiItemList::NAME], list),
     (&[UiMenuItem::NAME], menu_item),
+    (&[UiTree::NAME], tree_a11y::describe_tree),
+    (&[UiTreeItem::NAME], tree_a11y::describe_item),
     (&[UiMenu::NAME], |w, e, n| {
         has::<UiMenu>(w, e) && set_role(n, Role::Menu)
     }),
@@ -130,7 +134,13 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
 ];
 
 /// Blobs the descriptions read.
-pub(crate) const BLOBS: &[&str] = &[TEXT_BLOB, URI_BLOB, line_edit::PLACEHOLDER_BLOB];
+pub(crate) const BLOBS: &[&str] = &[
+    TEXT_BLOB,
+    URI_BLOB,
+    line_edit::PLACEHOLDER_BLOB,
+    CELLS_BLOB,
+    CELL_TEXT_BLOB,
+];
 
 /// Whether `e` is among its parent's children for a reader: shown nodes but menu separators,
 /// and the tabs that are not hidden (a tab bar hides tabs scrolled out of view).
@@ -151,6 +161,9 @@ pub(crate) fn focused_item(world: &World, e: Entity) -> Option<Entity> {
     if let Some(b) = world.get::<UiTabBar>(e) {
         let tabs = widgets::tabs::tab_list(world, e);
         return tabs.get(usize::try_from(b.current).ok()?).copied();
+    }
+    if let Some(row) = tree_a11y::focused_row(world, e) {
+        return Some(row);
     }
     if world.get::<UiMenu>(e).is_some() {
         let items = widgets::menu::menu_items(world, e);
