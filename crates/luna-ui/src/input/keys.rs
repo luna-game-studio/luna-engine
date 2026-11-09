@@ -189,6 +189,12 @@ fn deliver(
             return true;
         }
     }
+    if world.get::<widgets::tree::UiTree>(owner).is_some() {
+        let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
+        if widgets::tree_view::key(world, owner, r, &mut is) {
+            return true;
+        }
+    }
     if widgets::tabs::key(world, owner, r, &mut matches) {
         return true;
     }

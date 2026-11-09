@@ -146,6 +146,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::button::measure_fn(world, e))
         .or_else(|| widgets::menu::measure_fn(world, e))
         .or_else(|| widgets::item_list::measure_fn(world, e))
+        .or_else(|| widgets::tree_view::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
@@ -330,6 +331,7 @@ impl Cache {
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
             track::<widgets::item_list::UiItemList>(world, Source::Arranger),
             track::<widgets::item_list::UiListItem>(world, Source::Kind),
+            track::<widgets::tree::UiTree>(world, Source::Kind),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -401,6 +403,7 @@ impl Cache {
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
+        widgets::tree_view::sync(world);
         widgets::subviewport::sync(world);
         widgets::video::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
@@ -409,6 +412,7 @@ impl Cache {
         self.run(world);
         if widgets::scroll::after_layout(world)
             | widgets::item_list::after_layout(world)
+            | widgets::tree_view::after_layout(world)
             | widgets::subviewport::after_layout(world)
         {
             self.run(world);
@@ -417,6 +421,7 @@ impl Cache {
             self.run(world);
         }
         widgets::tabs::paint(world);
+        widgets::tree_view::paint(world);
         widgets::split::paint(world);
         widgets::joystick::sync(world);
     }

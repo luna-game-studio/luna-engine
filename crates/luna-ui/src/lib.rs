@@ -121,6 +121,12 @@ pub use widgets::tabs::{
     select_previous_available, set_current_tab, set_deselect_enabled, set_tab_count,
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
 };
+pub use widgets::tree::*;
+pub use widgets::tree_view::{
+    TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_item_rect, tree_scroll, tree_scroll_bars,
+};
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
@@ -187,6 +193,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::tree::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -226,6 +233,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -276,6 +284,7 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::tree::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

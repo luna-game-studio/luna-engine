@@ -19,5 +19,7 @@ pub mod subviewport;
 pub mod tab_container;
 pub mod tabs;
 mod texture_button;
+pub mod tree;
+pub mod tree_view;
 pub mod video;
 pub mod visuals;
