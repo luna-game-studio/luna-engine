@@ -13,7 +13,9 @@ use luna_text::{
     subpixel_position,
 };
 
-use crate::text::{self, AA_LCD, AA_NONE, ALIGN_H_CENTER, ALIGN_RIGHT, UiLabel, UiText};
+use crate::draw::DrawList;
+use crate::text::{self, AA_LCD, AA_NONE, UiLabel, UiText};
+use crate::widgets::label;
 use crate::*;
 
 /// Edge of a glyph atlas page.
@@ -25,8 +27,8 @@ pub(crate) struct Glyphs {
     atlas: GlyphAtlas,
     /// Atlas page → texture id.
     pages: HashMap<(AtlasKind, usize), u32>,
-    /// The width and direction each label was painted at.
-    painted: HashMap<Entity, (f32, bool)>,
+    /// The size and direction each label was painted at.
+    painted: HashMap<Entity, ([f32; 2], bool)>,
 }
 
 impl Glyphs {
@@ -42,7 +44,7 @@ impl Glyphs {
         self.painted.contains_key(&e)
     }
 
-    /// Whether label `e`'s width or direction differs from when it was painted.
+    /// Whether label `e`'s size or direction differs from when it was painted.
     pub fn reshaped(&self, world: &World, e: Entity) -> bool {
         self.painted.get(&e) != Some(&geometry(world, e))
     }
@@ -52,25 +54,25 @@ impl Glyphs {
         self.atlas.next_frame();
     }
 
-    /// The primitives of label `e` in its node space; `id` hands out texture ids for new
-    /// pages.
+    /// The primitives of label `e` in its node space, and the drawing of its bitmap font
+    /// glyphs; `id` hands out texture ids for new pages.
     pub fn paint(
         &mut self,
         world: &World,
         e: Entity,
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
-    ) -> Vec<UiPrim> {
-        let (Some(t), Some(label)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
+    ) -> (Vec<UiPrim>, DrawList) {
+        let mut bitmaps = DrawList::new();
+        let (Some(t), Some(_)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
             self.painted.remove(&e);
-            return vec![];
+            return (vec![], bitmaps);
         };
-        let (width, rtl) = geometry(world, e);
-        self.painted.insert(e, (width, rtl));
-        let Some(laid) = text::lay_out(world, e, width, true) else {
-            return vec![];
+        let (size, rtl) = geometry(world, e);
+        self.painted.insert(e, (size, rtl));
+        let Some((style, draws)) = label::draws(world, e, size) else {
+            return (vec![], bitmaps);
         };
-        let style = laid.style;
         let os = if style.oversampling > 0.0 {
             style.oversampling
         } else {
@@ -84,80 +86,84 @@ impl Glyphs {
             _ => RasterMode::Gray,
         };
         let mut out = Vec::new();
-        for line in &laid.lines {
-            let free = width - line.text.width;
-            let x0 = match (label.h_align, rtl) {
-                (ALIGN_H_CENTER, _) => (free as i32 / 2) as f32,
-                (ALIGN_RIGHT, false) | (text::ALIGN_LEFT, true) => free.trunc(),
-                _ => 0.0,
-            };
-            let baseline = line.top + line.ascent;
-            let mut pen = x0;
-            for g in &line.text.glyphs {
-                for _ in 0..g.repeat {
-                    let at = [pen + g.offset[0], baseline + g.offset[1]];
-                    pen += g.advance;
-                    let Some(font) = g.font else {
-                        let skip =
-                            GlyphFlags(GlyphFlags::VIRTUAL.0 | GlyphFlags::EMBEDDED_OBJECT.0);
-                        if g.flags.0 & skip.0 == 0 {
-                            hex_box(&mut out, g.size, at, g.id, style.color);
-                        }
-                        continue;
-                    };
-                    let size = physical_size(g.size, os);
-                    let positioning = db.settings(font).subpixel_positioning;
-                    let (px, subpixel) = match mode {
-                        RasterMode::Msdf => (at[0] * os, 0),
-                        _ => subpixel_position(positioning, size, at[0] * os),
-                    };
-                    let key = GlyphKey {
-                        font,
-                        glyph: g.id,
-                        size,
-                        subpixel,
-                        mode,
-                        outline: 0,
-                        sideways: g.flags.contains(GlyphFlags::SIDEWAYS),
-                    };
-                    let Some(a) = self.atlas.glyph(&db, key) else {
-                        continue;
-                    };
-                    let tex = *self
-                        .pages
-                        .entry((a.kind, a.page))
-                        .or_insert_with(|| new_page(id(), ui));
-                    let py = (at[1] * os).round();
-                    let (kind, color) = match a.format {
-                        ImageFormat::Coverage => (PrimKind::GlyphGray, style.color),
-                        ImageFormat::Lcd => (PrimKind::GlyphLcd, style.color),
-                        ImageFormat::Msdf => (PrimKind::GlyphMsdf, style.color),
-                        // Colour glyphs keep their colours; the text colour gives only alpha.
-                        ImageFormat::Color => (PrimKind::Image, [1.0, 1.0, 1.0, style.color[3]]),
-                    };
-                    let uv = a.uv.map(f32::from);
-                    let mut p = UiPrim {
-                        rect: [
-                            (px + a.rect[0]) / os,
-                            (py + a.rect[1]) / os,
-                            a.rect[2] / os,
-                            a.rect[3] / os,
-                        ],
-                        p0: uv,
-                        p1: [0.0, 0.0, PAGE as f32, PAGE as f32],
-                        c0: pack_color(color),
-                        kind_flags: kind as u32,
-                        texture: tex,
-                        ..UiPrim::default()
-                    };
-                    if kind == PrimKind::GlyphMsdf {
-                        p.extra = (db.settings(font).msdf_pixel_range as f32).to_bits();
-                    }
-                    out.push(p);
+        for g in draws {
+            let Some(font) = g.font else {
+                let skip = GlyphFlags::VIRTUAL | GlyphFlags::EMBEDDED_OBJECT;
+                if g.outline == 0.0 && g.flags.0 & skip.0 == 0 {
+                    hex_box(&mut out, g.size, g.at, g.id, g.color);
                 }
+                continue;
+            };
+            if let Some(b) = db.bitmap(font) {
+                // shortcut: bitmap glyphs draw fills and shadows only, after the label's other
+                // glyphs; read outline channels when bitmap fonts with outlines appear.
+                let page = (b.glyphs.get(&g.id))
+                    .filter(|bg| g.outline == 0.0 && bg.uv[2] > 0.0 && bg.uv[3] > 0.0);
+                if let Some(bg) = page
+                    && let Some(tex) = text::font_page(world, font, bg.page)
+                {
+                    let s = g.size / b.size as f32;
+                    let [x, y] = [g.at[0] + bg.offset[0] * s, g.at[1] + bg.offset[1] * s];
+                    let rect = [x, y, bg.uv[2] * s, bg.uv[3] * s];
+                    bitmaps.texture_rect_region(tex, rect, bg.uv, g.color, false, false);
+                }
+                continue;
             }
+            let size = physical_size(g.size, os);
+            let positioning = db.settings(font).subpixel_positioning;
+            let (px, subpixel) = match mode {
+                RasterMode::Msdf => (g.at[0] * os, 0),
+                _ => subpixel_position(positioning, size, g.at[0] * os),
+            };
+            let key = GlyphKey {
+                font,
+                glyph: g.id,
+                size,
+                subpixel,
+                mode,
+                outline: (g.outline * os).round() as u16,
+                sideways: g.flags.contains(GlyphFlags::SIDEWAYS),
+            };
+            let Some(a) = self.atlas.glyph(&db, key) else {
+                continue;
+            };
+            let tex = *self
+                .pages
+                .entry((a.kind, a.page))
+                .or_insert_with(|| new_page(id(), ui));
+            let py = (g.at[1] * os).round();
+            let (kind, color) = match a.format {
+                ImageFormat::Coverage => (PrimKind::GlyphGray, g.color),
+                ImageFormat::Lcd => (PrimKind::GlyphLcd, g.color),
+                ImageFormat::Msdf => (PrimKind::GlyphMsdf, g.color),
+                // Colour glyphs keep their colours; the text colour gives only alpha.
+                ImageFormat::Color => (PrimKind::Image, [1.0, 1.0, 1.0, g.color[3]]),
+            };
+            let uv = a.uv.map(f32::from);
+            let mut p = UiPrim {
+                rect: [
+                    (px + a.rect[0]) / os,
+                    (py + a.rect[1]) / os,
+                    a.rect[2] / os,
+                    a.rect[3] / os,
+                ],
+                p0: uv,
+                p1: [0.0, 0.0, PAGE as f32, PAGE as f32],
+                c0: pack_color(color),
+                kind_flags: kind as u32,
+                texture: tex,
+                ..UiPrim::default()
+            };
+            if kind == PrimKind::GlyphMsdf {
+                let s = db.settings(font);
+                p.extra = (s.msdf_pixel_range as f32).to_bits();
+                // The outline in distance-field texels, as Godot's MSDF outline.
+                let scale = g.size / s.msdf_size.max(1) as f32;
+                p.extra2 = (g.outline / scale / 4.0).to_bits();
+            }
+            out.push(p);
         }
-        out
+        (out, bitmaps)
     }
 
     /// Copies the atlas regions that changed into the published pages; true when a page was
@@ -200,10 +206,10 @@ impl Glyphs {
     }
 }
 
-fn geometry(world: &World, e: Entity) -> (f32, bool) {
-    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
+fn geometry(world: &World, e: Entity) -> ([f32; 2], bool) {
+    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let rtl = world.get::<UiGlobal>(e);
-    (width, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
+    (size, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
 }
 
 fn new_page(id: u32, ui: &mut Images) -> u32 {

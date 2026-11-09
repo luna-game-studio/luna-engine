@@ -772,7 +772,7 @@ pub(crate) struct Gpu {
     dynamic: Option<DynamicGpu>,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
     last_dynamic: Option<DynamicFrame>,
-    /// The `ui` pass, made on the first frame with a `RenderUi`.
+    /// The `ui` pass, made on the first frame with a `UiDrawList`.
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
     last_ui: Option<UiFrame>,
