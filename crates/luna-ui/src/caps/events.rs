@@ -91,7 +91,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  Pass `next` as `since` to continue; `missed` counts events dropped before they \
                  were read. Effects of input show after a frame (Godot: signals).",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.events(UiEvent, since)"),
         ui_events,
     )
 }

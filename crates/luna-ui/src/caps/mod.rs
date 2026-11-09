@@ -273,7 +273,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `limit`; `total` counts every node of the listed trees (Godot: the scene tree \
                  of Control nodes).",
             )
-        },
+        }
+        .replaced_by_eval("walk luna.world.query(UiRoot, UiNode) through each node's Hierarchy, reading UiKind and UiRect"),
         ui_tree,
     )?;
     ctx.capability(
@@ -294,7 +295,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "`components` maps short names (`UiPlace`, `UiRect`, `UiGlobal`, ...) to their \
                  fields. Entity fields are ids, 0 for none (Godot: Control properties).",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.get(node, UiPlace)"),
         ui_get,
     )?;
     ctx.capability(
@@ -320,7 +322,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  ui.parent.set. \
                  Returns the node as ui.get does.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(node, UiPlace, { offsets: [10, 10, 110, 40] })"),
         ui_set,
     )?;
     ctx.capability(
@@ -343,7 +346,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "The node gets the kind's components with Godot's defaults (Godot: \
                  `add_child` of a new Control).",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[UiKind, { kind: luna.world.symbol(\"control\") }]]), then luna.world.attach(node, parent)"),
         ui_spawn,
     )?;
     ctx.capability(
@@ -362,7 +366,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Fails when `parent` is the node or one of its descendants (Godot: `reparent`, \
                  `move_child`).",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.attach(node, parent, before)"),
         ui_reparent,
     )?;
     events::register(ctx)?;

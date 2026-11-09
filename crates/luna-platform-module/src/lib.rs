@@ -786,7 +786,8 @@ impl Module for PlatformModule {
                     Example::new(json!({ "name": "ui_accept" }), "one action"),
                 ],
                 ..CapabilityDesc::new("platform.actions.list", Effects::ReadOnly)
-            },
+            }
+            .replaced_by_eval("luna.world.query(Action) with each one's bindings blob"),
             actions_list,
         )?;
         ctx.capability(
@@ -816,7 +817,8 @@ impl Module for PlatformModule {
                     Example::new(json!({ "reset": true }), "restore the defaults"),
                 ],
                 ..CapabilityDesc::new("platform.actions.set", Effects::Mutating)
-            },
+            }
+            .replaced_by_eval("luna.world.spawn([[Action, { name: luna.world.symbol(\"dash\") }]]) with a bindings blob, attached to its ActionSet"),
             actions_set,
         )?;
         ctx.capability(

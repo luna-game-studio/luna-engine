@@ -18,6 +18,17 @@ id = "scene.instantiate"
 kind = "capability"
 summary = "Copies a prefab's tree and returns the copy's root."
 
+[[entry.examples]]
+title = "Copy a prefab's tree; the copy's root comes back"
+lang = "eval"
+code = '''
+import { scene, Transform } from "luna.scene";
+import { Prefab } from "luna.core";
+const prefab = luna.world.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
+const copy = luna.api(scene).instantiate({ prefab }).root;
+return { prefab, copy, at: luna.world.get(copy, Transform).translation };
+'''
+
 [[entry]]
 id = "scene.load"
 kind = "capability"

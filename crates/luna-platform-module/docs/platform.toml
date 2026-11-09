@@ -35,10 +35,47 @@ id = "platform.actions.list"
 kind = "capability"
 summary = "Named input actions with bindings, deadzone and current state."
 
+[[entry.examples]]
+title = "Every action with its set, bindings (one per line of its bindings blob) and state"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { Action, ActionSet } from "luna.platform";
+import { Hierarchy } from "luna.core";
+const bindings = blob("luna-platform-module::bindings");
+const actions = {};
+for (const e of luna.world.query(Action)) {
+  const a = luna.world.get(e, Action);
+  const parent = luna.world.get(e, Hierarchy)?.parent;
+  const set = parent ? luna.world.get(parent, ActionSet) : undefined;
+  actions[luna.world.symbolName(a.name)] = {
+    set: set && luna.world.symbolName(set.name),
+    bindings: String.fromCharCode(...(luna.world.blob(e, bindings) ?? [])).split("\n"),
+    pressed: a.pressed !== 0,
+    strength: a.strength,
+  };
+}
+return actions;
+'''
+
 [[entry]]
 id = "platform.actions.set"
 kind = "capability"
 summary = "Adds, replaces or removes input actions, or resets to the default ui and gameplay sets."
+
+[[entry.examples]]
+title = "Add the action `dash` to the gameplay set, bound to Left Shift and a gamepad button"
+lang = "eval"
+code = '''
+import { blob } from "luna";
+import { Action, ActionSet } from "luna.platform";
+const gameplay = luna.world.query(ActionSet).find((e) => luna.world.symbolName(luna.world.get(e, ActionSet).name) === "gameplay");
+const dash = luna.world.spawn([[Action, { name: luna.world.symbol("dash"), deadzone: 0.5 }]]);
+const text = "code:ShiftLeft\npad:east";
+luna.world.setBlob(dash, blob("luna-platform-module::bindings"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
+luna.world.attach(dash, gameplay);
+return dash;
+'''
 
 [[entry]]
 id = "platform.clipboard.get"

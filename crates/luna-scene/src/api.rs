@@ -253,7 +253,8 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
             }),
             examples: vec![Example::new(json!({ "prefab": 4294967296u64 }), "copy entity 0's tree")],
             ..CapabilityDesc::new("scene.instantiate", Effects::Mutating)
-        },
+        }
+        .replaced_by_eval("luna.api(scene).instantiate({ prefab })"),
         |app, args| {
             let parent = entity(&args, "parent")?;
             let root = scene::instantiate(&mut app.world, required(&args, "prefab")?, parent)?;
