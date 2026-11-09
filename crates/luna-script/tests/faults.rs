@@ -1,0 +1,326 @@
+//! Faults, statuses, the sandbox's limits, script globals and the host's access checks.
+
+mod common;
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use common::*;
+use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
+use luna_ecs::Stage;
+use serde_json::json;
+
+/// A system that throws at line 6, column 34 of `main.js`.
+const THROWS: &str = r#"
+import { component, system, u32 } from "luna";
+const A = component("t.boom::A", { value: u32 });
+export function load() {
+  system({ name: "t.boom.run", query: { read: [A] }, run(chunk) {
+    if (chunk.len > 0) { throw new Error("boom"); }
+  }});
+}
+"#;
+
+#[test]
+fn an_uncaught_exception_faults_the_module_with_its_source_position() {
+    let mut app = app();
+    script(&mut app, "t.boom", "", THROWS).unwrap();
+    spawn(&mut app, &[("t.boom::A", &[0; 4])]);
+
+    app.update();
+
+    assert_eq!(state(&app, "t.boom"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.boom");
+    assert!(error.starts_with("PANIC: Error: boom"), "{error}");
+    assert!(error.contains("main.js:6:"), "{error}");
+}
+
+#[test]
+fn a_load_error_names_the_file_and_line() {
+    let mut app = app();
+    let r = script(
+        &mut app,
+        "t.syntax",
+        "",
+        "\nexport function load() {\n  let = ;\n}\n",
+    );
+    let why = r.unwrap_err().to_string();
+    assert!(
+        why.contains("SyntaxError") && why.contains("main.js:3"),
+        "{why}"
+    );
+    assert_eq!(state(&app, "t.syntax"), Some(ModuleState::Disabled));
+    assert!(error(&mut app, "t.syntax").contains("main.js:3"));
+}
+
+#[test]
+fn a_thrown_status_fails_the_capability_without_fault() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.status",
+        "",
+        r#"
+        import { capability, Status } from "luna";
+        export function load() {
+          capability({ id: "status.check.get", effects: "read_only", summary: "Refuses." },
+            () => { throw new Status("INVALID", "no such thing"); });
+          capability({ id: "status.crash.get", effects: "read_only", summary: "Crashes." },
+            () => null.x);
+        }
+        "#,
+    )
+    .unwrap();
+
+    let r = app.invoke("status.check.get", json!({}));
+    assert_eq!(r, Err(CapError::InvalidArgs("no such thing".into())));
+    assert_eq!(state(&app, "t.status"), Some(ModuleState::Enabled));
+
+    let r = app.invoke("status.crash.get", json!({}));
+    assert!(matches!(r, Err(CapError::Panic(_))), "{r:?}");
+    assert_eq!(state(&app, "t.status"), Some(ModuleState::Faulted));
+}
+
+static AFTER: AtomicU32 = AtomicU32::new(0);
+
+/// A Rust module whose system runs after everything else in a frame.
+struct After;
+
+impl Module for After {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("t.after", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.add_system(Stage::Last, "t.after.count", |_| {
+            AFTER.fetch_add(1, Ordering::Relaxed);
+        });
+        Ok(())
+    }
+}
+
+/// A sandboxed module whose system runs `body` over one row, with `limits` in its manifest.
+fn runaway(limits: &str, body: &str) -> App {
+    let mut app = sandboxed_app();
+    app.add_module(After).unwrap();
+    let js = format!(
+        r#"
+        import {{ component, system, u32 }} from "luna";
+        const A = component("t.run::A", {{ value: u32 }});
+        export function load() {{
+          system({{ name: "t.run.loop", query: {{ read: [A] }}, run(chunk) {{ {body} }} }});
+        }}
+        "#
+    );
+    script(&mut app, "t.run", &format!("[limits]\n{limits}\n"), &js).unwrap();
+    spawn(&mut app, &[("t.run::A", &[0; 4])]);
+    app
+}
+
+fn faults_with_limit(limits: &str, body: &str) {
+    let mut app = runaway(limits, body);
+    let before = AFTER.load(Ordering::Relaxed);
+    app.update();
+    assert!(AFTER.load(Ordering::Relaxed) > before, "the frame finished");
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("LIMIT: "), "{error}");
+}
+
+#[test]
+fn a_looping_sandboxed_module_faults_with_limit_and_the_frame_finishes() {
+    faults_with_limit("fuel_per_frame = 1_000_000", "for (;;) {}");
+}
+
+#[test]
+fn a_sandboxed_module_out_of_memory_faults_with_limit() {
+    faults_with_limit(
+        "memory_mb = 8",
+        "const keep = []; for (;;) keep.push(new Array(100000).fill(1.5));",
+    );
+}
+
+#[test]
+fn a_sandboxed_module_out_of_stack_faults_with_limit() {
+    faults_with_limit("", "const deep = (n) => deep(n + 1) + 1; deep(0);");
+}
+
+#[test]
+fn a_trusted_module_has_no_fuel_limit() {
+    let mut app = app();
+    let js = r#"
+        import { component, system, u32 } from "luna";
+        const A = component("t.long::A", { value: u32 });
+        export function load() {
+          system({ name: "t.long.loop", query: { write: [A] }, run(chunk) {
+            let n = 0;
+            for (let i = 0; i < 300000; i++) n += i & 1;
+            chunk.write(A).setValue(0, n);
+          }});
+        }
+        "#;
+    script(
+        &mut app,
+        "t.long",
+        "[limits]\nfuel_per_frame = 10_000\n",
+        js,
+    )
+    .unwrap();
+    let e = spawn(&mut app, &[("t.long::A", &[0; 4])]);
+
+    app.update();
+
+    assert_eq!(state(&app, "t.long"), Some(ModuleState::Enabled));
+    assert_eq!(u32_of(&app, e, "t.long::A"), Some(150_000));
+}
+
+#[test]
+fn script_globals_have_no_clock_randomness_or_weak_refs() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.globals",
+        "",
+        r#"
+        import { capability } from "luna";
+        const names = ["Date", "performance", "setTimeout", "setInterval", "WeakRef",
+          "FinalizationRegistry", "SharedArrayBuffer", "Atomics", "eval", "Function"];
+        export function load() {
+          capability({ id: "globals.check.get", effects: "read_only", summary: "Probes globals." }, () => {
+            const out = {};
+            for (const n of names) {
+              try { out[n] = typeof globalThis[n]; } catch (e) { out[n] = e.name + ": " + e.message; }
+            }
+            try { out.random = String(Math.random()); } catch (e) { out.random = e.name + ": " + e.message; }
+            out.sqrt = Math.sqrt(16);
+            return out;
+          });
+        }
+        "#,
+    )
+    .unwrap();
+
+    let got = app.invoke("globals.check.get", json!({})).unwrap();
+
+    for n in [
+        "Date",
+        "performance",
+        "setTimeout",
+        "setInterval",
+        "WeakRef",
+        "FinalizationRegistry",
+        "SharedArrayBuffer",
+        "Atomics",
+        "eval",
+        "Function",
+        "random",
+    ] {
+        let v = got[n].as_str().unwrap_or("");
+        assert!(v.starts_with("ReferenceError: "), "{n}: {v}");
+    }
+    assert!(got["Date"].as_str().unwrap().contains("luna-ecs::Time"));
+    assert!(got["random"].as_str().unwrap().contains("luna-logic::Rng"));
+    assert_eq!(got["sqrt"], 4.0);
+}
+
+#[test]
+fn undeclared_access_is_denied_and_faults() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.sneak",
+        "",
+        r#"
+        import { component, system, u32 } from "luna";
+        const A = component("t.sneak::A", { value: u32 });
+        const B = component("t.sneak::B", { value: u32 });
+        export function load() {
+          system({ name: "t.sneak.run", query: { read: [A] }, run(chunk) {
+            try { chunk.write(A); } catch (e) { /* caught, and still a fault */ }
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    spawn(&mut app, &[("t.sneak::A", &[0; 4])]);
+
+    app.update();
+
+    assert_eq!(state(&app, "t.sneak"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.sneak");
+    assert!(error.starts_with("DENIED: "), "{error}");
+    assert!(error.contains("t.sneak::A"), "{error}");
+}
+
+#[test]
+fn an_undeclared_command_is_denied_and_faults() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.cmdsneak",
+        "",
+        r#"
+        import { component, system, u32 } from "luna";
+        const A = component("t.cmdsneak::A", { value: u32 });
+        const B = component("t.cmdsneak::B", { value: u32 });
+        export function load() {
+          system({ name: "t.cmdsneak.run", query: { read: [A] }, run(chunk) {
+            for (let i = 0; i < chunk.len; i++) chunk.commands.insert(chunk.entity(i), B, {});
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    let e = spawn(&mut app, &[("t.cmdsneak::A", &[0; 4])]);
+
+    app.update();
+
+    assert_eq!(state(&app, "t.cmdsneak"), Some(ModuleState::Faulted));
+    assert_eq!(u32_of(&app, e, "t.cmdsneak::B"), None);
+    assert!(error(&mut app, "t.cmdsneak").starts_with("DENIED: "));
+}
+
+const OWNER: &str = r#"
+import { component, u32 } from "luna";
+component("t.own::X", { value: u32 });
+"#;
+
+const WRITER: &str = r#"
+import { component, system, u32 } from "luna";
+const X = component("t.own::X", { value: u32 });
+export function load() {
+  system({ name: "t.writer.run", query: { write: [X] }, run() {} });
+}
+"#;
+
+const INSERTER: &str = r#"
+import { capability, component, singleton, u32 } from "luna";
+const X = component("t.own::X", { value: u32 });
+export function load() {
+  capability({ id: "inserter.x.set", effects: "mutating", summary: "Writes X." },
+    (cx) => { cx.commands.insert(singleton("t.inserter"), X, { value: 1 }); });
+}
+"#;
+
+#[test]
+fn an_ungranted_write_to_another_modules_component_is_denied() {
+    let contract = "[contract]\ncomponents = [\"t.own::X\"]\n";
+    let mut app = app();
+    script(&mut app, "t.own", contract, OWNER).unwrap();
+
+    let why = script(&mut app, "t.writer", "", WRITER).unwrap_err();
+    assert!(matches!(why, ModuleError::Failed(_)), "{why:?}");
+    assert!(why.to_string().contains("grants.world_write"), "{why}");
+
+    script(&mut app, "t.inserter", "", INSERTER).unwrap();
+    let r = app.invoke("inserter.x.set", json!({}));
+    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
+    assert_eq!(state(&app, "t.inserter"), Some(ModuleState::Enabled));
+
+    let granted = "[grants]\nworld_write = [\"t.own\"]\n";
+    script(
+        &mut app,
+        "t.granted",
+        granted,
+        &WRITER.replace("t.writer", "t.granted"),
+    )
+    .unwrap();
+}

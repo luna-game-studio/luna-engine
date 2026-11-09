@@ -73,95 +73,93 @@ function layout(name, fields, opts) {
 
 // ---- views ----
 
-// Each view keeps one typed array per element type at these slots, and the row marks at MARKS.
+// Typed arrays by element type; `entity` reads two u32s, `bool` one u8.
 const SLOT = { u8: 0, bool: 0, i8: 1, u16: 2, i16: 3, u32: 4, entity: 4, i32: 5, f32: 6, f64: 7, u64: 8, i64: 9 };
 const ELEM = [1, 1, 2, 2, 4, 4, 4, 8, 8, 8];
 const ARRAY = [Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array,
   Float64Array, BigUint64Array, BigInt64Array];
-const MARKS = 10;
 const READ = 0, WRITE = 1, MARKED = 2;
 const HI = 4294967296;
 
-function denied(what) {
-  return function () {
+const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
+
+/** A view of a layout's rows in `mode`: `field(i)` and `setField(i, v)` per field (`(i, k)` and
+ *  `(i, k, v)` for arrays), each one indexed load or store of a typed array over the column.
+ *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
+ *  every accessor throw. The accessors are closures over the bound arrays: an interpreter
+ *  calls them faster than methods reading the arrays from `this`. */
+function makeView(desc, mode, what) {
+  const view = {};
+  const binders = [];
+  let marks = null;
+  const deny = () => {
     throw new Status("DENIED", `${what} is a read term; write it through chunk.write`);
   };
-}
-
-/** The accessors of one field: `[get, set]`, indexed by row (and element for arrays). */
-function accessors(f, size, mode, name) {
-  const K = SLOT[f.kind], e = ELEM[K];
-  const s = size / e, o = f.offset / e;
-  let get, set;
-  if (f.kind === "entity") {
-    get = function (i, k) { const j = i * s + o + 2 * (k | 0); return this[4][j] + this[4][j + 1] * HI; };
-    set = function (i, k, v) {
-      if (v === undefined) { v = k; k = 0; }
-      const j = i * s + o + 2 * k;
-      this[4][j] = v % HI; this[4][j + 1] = Math.floor(v / HI);
-      if (this[MARKS]) this[MARKS][i] = 1;
-    };
-  } else if (f.kind === "bool") {
-    get = function (i, k) { return this[0][i * s + o + (k | 0)] !== 0; };
-    set = function (i, k, v) {
-      if (v === undefined) { v = k; k = 0; }
-      this[0][i * s + o + k] = v ? 1 : 0;
-      if (this[MARKS]) this[MARKS][i] = 1;
-    };
-  } else if (f.count === 1) {
-    get = function (i) { return this[K][i * s + o]; };
-    set = mode === MARKED
-      ? function (i, v) { this[K][i * s + o] = v; this[MARKS][i] = 1; }
-      : function (i, v) { this[K][i * s + o] = v; };
-  } else {
-    get = function (i, k) { return this[K][i * s + o + k]; };
-    set = mode === MARKED
-      ? function (i, k, v) { this[K][i * s + o + k] = v; this[MARKS][i] = 1; }
-      : function (i, k, v) { this[K][i * s + o + k] = v; };
-  }
-  if (mode === READ) set = denied(name);
-  return [get, set];
-}
-
-/** The view prototype of a layout in `mode`: `field(i)` and `setField(i, v)` per field. */
-function viewProto(desc, mode) {
-  const proto = {};
   for (const f of desc.fields) {
-    const [get, set] = accessors(f, desc.size, mode, desc.name);
-    proto[f.name] = get;
-    proto["set" + f.name[0].toUpperCase() + f.name.slice(1)] = set;
+    const K = SLOT[f.kind], e = ELEM[K];
+    const s = desc.size / e, o = f.offset / e;
+    let a = null;
+    binders.push([K, (x) => { a = x; }]);
+    let get, set;
+    if (f.kind === "entity") {
+      get = (i, k) => { const j = i * s + o + 2 * (k | 0); return a[j] + a[j + 1] * HI; };
+      set = (i, k, v) => {
+        if (v === undefined) { v = k; k = 0; }
+        const j = i * s + o + 2 * k;
+        a[j] = v % HI; a[j + 1] = Math.floor(v / HI);
+        if (marks) marks[i] = 1;
+      };
+    } else if (f.kind === "bool") {
+      get = (i, k) => a[i * s + o + (k | 0)] !== 0;
+      set = (i, k, v) => {
+        if (v === undefined) { v = k; k = 0; }
+        a[i * s + o + k] = v ? 1 : 0;
+        if (marks) marks[i] = 1;
+      };
+    } else if (f.count === 1) {
+      get = (i) => a[i * s + o];
+      set = mode === MARKED ? (i, v) => { a[i * s + o] = v; marks[i] = 1; } : (i, v) => { a[i * s + o] = v; };
+    } else {
+      get = (i, k) => a[i * s + o + k];
+      set = mode === MARKED
+        ? (i, k, v) => { a[i * s + o + k] = v; marks[i] = 1; }
+        : (i, k, v) => { a[i * s + o + k] = v; };
+    }
+    view[f.name] = get;
+    view[setter(f.name)] = mode === READ ? deny : set;
   }
-  return proto;
+  const bind = (buffer, m) => {
+    const arrays = [];
+    for (const [K, to] of binders) to(buffer && (arrays[K] ??= new ARRAY[K](buffer)));
+    marks = m || null;
+  };
+  return [Object.freeze(view), bind];
 }
 
-/** Points `view` at `buffer` (and `marks`); `null` makes every accessor throw. */
-function bind(view, slots, buffer, marks) {
-  for (const k of slots) view[k] = buffer && new ARRAY[k](buffer);
-  view[MARKS] = marks || null;
-}
-
-function slotsOf(desc) {
-  return [...new Set(desc.fields.map((f) => SLOT[f.kind]))];
-}
-
-/** A handle for a component or channel record: its descriptor, id and views. */
+/** A handle for a component or channel record: its descriptor, id, and scratch views for
+ *  one-row records. */
 function handle(desc, id) {
-  const h = { name: desc.name, id, desc, slots: slotsOf(desc), protos: [READ, WRITE, MARKED].map((m) => viewProto(desc, m)) };
+  const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
+  h.writer = makeView(desc, WRITE, desc.name);
+  h.reader = makeView(desc, READ, desc.name);
   // One-row records for sends, spawns and inserts start from the defaults.
-  const template = new ArrayBuffer(desc.size);
-  if (desc.default) write(h, template, desc.default);
-  h.template = template;
+  h.template = new ArrayBuffer(desc.size);
+  if (desc.default) write(h, h.template, desc.default);
   return Object.freeze(h);
 }
 
 function write(h, buffer, values) {
-  const v = Object.create(h.protos[WRITE]);
-  bind(v, h.slots, buffer, null);
-  for (const f of h.desc.fields) {
-    if (!(f.name in values)) continue;
-    const val = values[f.name], set = v["set" + f.name[0].toUpperCase() + f.name.slice(1)];
-    if (f.count === 1) set.call(v, 0, val);
-    else for (let k = 0; k < f.count; k++) set.call(v, 0, k, val[k]);
+  const [v, bind] = h.writer;
+  bind(buffer);
+  try {
+    for (const f of h.fields) {
+      if (!(f.name in values)) continue;
+      const val = values[f.name], set = v[f.set];
+      if (f.count === 1) set(0, val);
+      else for (let k = 0; k < f.count; k++) set(0, k, val[k]);
+    }
+  } finally {
+    bind(null);
   }
 }
 
@@ -172,14 +170,14 @@ function encode(h, values) {
 }
 
 function decode(h, buffer) {
-  const v = Object.create(h.protos[READ]);
-  bind(v, h.slots, buffer, null);
+  const [v, bind] = h.reader;
+  bind(buffer);
   const out = {};
-  for (const f of h.desc.fields) {
+  for (const f of h.fields) {
     const get = v[f.name];
-    if (f.count === 1) out[f.name] = get.call(v, 0);
-    else out[f.name] = Array.from({ length: f.count }, (_, k) => get.call(v, 0, k));
+    out[f.name] = f.count === 1 ? get(0) : Array.from({ length: f.count }, (_, k) => get(0, k));
   }
+  bind(null);
   return out;
 }
 
@@ -240,8 +238,8 @@ export function system(d) {
   const term = (list, access, mode) => {
     for (const h of list || []) {
       isHandle(h, "a query term");
-      const view = Object.create(h.protos[mode]);
-      views.set(h, { view, mode, slots: h.slots, column: terms.length });
+      const [view, bind] = makeView(h.desc, mode, h.name);
+      views.set(h, { view, bind, mode, column: terms.length });
       terms.push({ access, component: h.name });
     }
   };
@@ -371,12 +369,12 @@ raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
   const chunk = sys.chunk;
   chunk.len = len; chunk.dt = dt; chunk.step = step;
   chunk._bind(entities);
-  for (const t of sys.views.values()) bind(t.view, t.slots, columns[t.column], t.mode === MARKED ? new Uint8Array(marks) : null);
+  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? new Uint8Array(marks) : null);
   try {
     return sys.run(chunk);
   } finally {
     chunk._bind(null);
-    for (const t of sys.views.values()) bind(t.view, t.slots, null, null);
+    for (const t of sys.views.values()) t.bind(null);
   }
 };
 

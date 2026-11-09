@@ -1,0 +1,170 @@
+//! Script modules as modules: the contract, reload, layout migration and the host's lifecycle.
+
+mod common;
+
+use common::*;
+use luna_app::testing::{check_capabilities, check_docs, check_module};
+use luna_app::{App, ModuleState};
+use serde_json::json;
+
+fn counter_app() -> App {
+    let mut app = app();
+    luna_script::load(&mut app, "examples/counter/counter.toml").unwrap();
+    app
+}
+
+#[test]
+fn the_script_host_keeps_the_module_contract() {
+    check_module(app, luna_script::MODULE).unwrap();
+    check_docs(app, luna_script::MODULE).unwrap();
+    check_capabilities(app, luna_script::MODULE).unwrap();
+}
+
+#[test]
+fn a_script_module_registers_its_contract_and_systems() {
+    check_module(counter_app, "example.counter").unwrap();
+    check_docs(counter_app, "example.counter").unwrap();
+    check_capabilities(counter_app, "example.counter").unwrap();
+    let app = counter_app();
+    let m = app.module("example.counter").unwrap();
+    assert_eq!(m.manifest.build, luna_app::Build::Script);
+    assert_eq!(m.manifest.requires[0].name, luna_script::MODULE);
+    assert_eq!(
+        m.systems,
+        ["example.counter.increment", "example.counter.scale"]
+    );
+}
+
+#[test]
+fn the_example_counter_counts_scales_and_sends() {
+    let mut app = counter_app();
+    let spawned = app.invoke("counter.spawn", json!({ "count": 2 })).unwrap();
+    let e = luna_ecs::Entity::from_bits(spawned["entities"][0].as_u64().unwrap()).unwrap();
+    app.invoke("counter.gain.set", json!({ "gain": 3 }))
+        .unwrap();
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(u32_of(&app, e, "example.counter::Counter"), Some(4));
+    assert_eq!(u32_of(&app, e, "example.counter::Scaled"), Some(12));
+    let gain = app.invoke("counter.gain.get", json!({})).unwrap();
+    assert_eq!(gain, json!({ "gain": 3 }));
+    let ch = app.world.channel_id("example.counter::Stepped").unwrap();
+    let mut cursor = luna_ecs::EventCursor {
+        channel: ch,
+        next: 0,
+    };
+    assert_eq!(app.world.read_events(&mut cursor).unwrap().count(), 8);
+    assert_eq!(listed(&mut app, "example.counter")["entry"], "counter.js");
+}
+
+#[test]
+fn reload_keeps_world_state_and_drops_module_variables() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.reload",
+        "",
+        r#"
+        import { capability, component, system, u32 } from "luna";
+        const Count = component("t.reload::Count", { value: u32 });
+        let calls = 0;
+        export function load() {
+          system({ name: "t.reload.tick", query: { write: [Count] }, run(chunk) {
+            const c = chunk.write(Count);
+            for (let i = 0; i < chunk.len; i++) c.setValue(i, c.value(i) + 1);
+          }});
+          capability({ id: "reload.calls.get", effects: "read_only", summary: "Counts its calls." },
+            () => ({ calls: ++calls }));
+        }
+        "#,
+    )
+    .unwrap();
+    let e = spawn(&mut app, &[("t.reload::Count", &[0; 4])]);
+    app.update();
+    app.update();
+    app.invoke("reload.calls.get", json!({})).unwrap();
+    let calls = app.invoke("reload.calls.get", json!({})).unwrap();
+    assert_eq!(calls, json!({ "calls": 2 }));
+
+    app.reload_module("t.reload").unwrap();
+    app.update();
+
+    assert_eq!(u32_of(&app, e, "t.reload::Count"), Some(3));
+    let calls = app.invoke("reload.calls.get", json!({})).unwrap();
+    assert_eq!(calls, json!({ "calls": 1 }));
+}
+
+#[test]
+fn a_changed_layout_migrates_on_reload() {
+    let dir = std::env::temp_dir().join(format!("luna-script-migrate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("grow.toml");
+    std::fs::write(&manifest, "name = \"t.grow\"\nversion = \"0.1.0\"\n").unwrap();
+    let js = dir.join("grow.js");
+    let v1 = r#"
+        import { component, u32 } from "luna";
+        component("t.grow::Stat", { hp: u32 });
+    "#;
+    std::fs::write(&js, v1).unwrap();
+    let mut app = app();
+    luna_script::load(&mut app, &manifest).unwrap();
+    let e = spawn(&mut app, &[("t.grow::Stat", &7u32.to_ne_bytes())]);
+
+    let v2 = r#"
+        import { component, f32, u32 } from "luna";
+        component("t.grow::Stat", { speed: f32, hp: u32 }, { default: { speed: 2.5 } });
+    "#;
+    std::fs::write(&js, v2).unwrap();
+    app.reload_module("t.grow").unwrap();
+
+    let got = read(&app, e, "t.grow::Stat").unwrap();
+    assert_eq!(got.len(), 8);
+    assert_eq!(f32::from_ne_bytes(got[0..4].try_into().unwrap()), 2.5);
+    assert_eq!(u32::from_ne_bytes(got[4..8].try_into().unwrap()), 7);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn disabling_luna_script_suspends_its_script_modules() {
+    let mut app = counter_app();
+    app.disable_module(luna_script::MODULE).unwrap();
+    assert_eq!(state(&app, "example.counter"), Some(ModuleState::Suspended));
+    assert!(app.capabilities().get("counter.spawn").is_none());
+
+    app.enable_module(luna_script::MODULE).unwrap();
+
+    assert_eq!(state(&app, "example.counter"), Some(ModuleState::Enabled));
+    app.invoke("counter.spawn", json!({ "count": 1 })).unwrap();
+}
+
+#[test]
+fn a_script_module_needs_the_script_host() {
+    let mut app = App::new();
+    let r = script(&mut app, "t.alone", "", "");
+    assert!(r.is_err(), "{r:?}");
+}
+
+#[test]
+fn imports_reach_only_luna_and_the_modules_own_files() {
+    let mut app = app();
+    let files = [
+        (
+            "main.js",
+            "import { twice } from \"./lib/math.js\"; export const four = twice(2);",
+        ),
+        ("lib/math.js", "export const twice = (x) => 2 * x;"),
+    ];
+    let manifest = "name = \"t.files\"\nversion = \"0.1.0\"\n";
+    luna_script::load_files(&mut app, manifest, "main.js", files).unwrap();
+
+    let outside = script(&mut app, "t.out", "", "import \"../other/x.js\";");
+    assert!(
+        outside
+            .unwrap_err()
+            .to_string()
+            .contains("leaves the module")
+    );
+    let bare = script(&mut app, "t.bare", "", "import \"fs\";");
+    assert!(bare.unwrap_err().to_string().contains("only `luna`"));
+}
