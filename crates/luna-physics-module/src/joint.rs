@@ -430,12 +430,12 @@ fn p3(v: [f32; 3]) -> RVec3 {
     to_rvec3(Vec3A::from_array(v))
 }
 
-fn spring_parts(s: &SpringSettings) -> (u32, [f32; 2]) {
+pub(crate) fn spring_parts(s: &SpringSettings) -> (u32, [f32; 2]) {
     let mode = SPRING_MODES.iter().position(|m| *m == s.mode).unwrap() as u32;
     (mode, [s.frequency_or_stiffness, s.damping])
 }
 
-fn spring_of(mode: u32, s: [f32; 2]) -> Result<SpringSettings, String> {
+pub(crate) fn spring_of(mode: u32, s: [f32; 2]) -> Result<SpringSettings, String> {
     let mode = *SPRING_MODES
         .get(mode as usize)
         .ok_or_else(|| format!("a spring mode is {mode}, past the last value 2"))?;
