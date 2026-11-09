@@ -15,7 +15,7 @@ use rquickjs::{
     Value, qjs,
 };
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, prelude, thrown};
 use crate::raw::{Arg, Fail, Kind, RAW, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
@@ -328,7 +328,7 @@ impl QuickJs {
         let ctx = Context::full(&rt).map_err(fail)?;
         let raw = ctx.with(|ctx| {
             let r = (|| {
-                ctx.eval::<(), _>(PRUNE)?;
+                ctx.eval::<(), _>(prelude(program.platform))?;
                 let raw = Object::new(ctx.clone())?;
                 install(&ctx, &raw, &shared)?;
                 ctx.globals().set("__luna_raw", raw.clone())?;

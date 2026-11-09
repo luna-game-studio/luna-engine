@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{Determinism, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{ComponentId, World};
 use serde_json::{Value, json};
 
@@ -61,7 +61,9 @@ impl ScriptModule {
             })?;
             Ok(ContractModule::new(ctx.world(), &exports).js())
         });
-        let program = Arc::new(program.map_err(failed)?);
+        let mut program = program.map_err(failed)?;
+        program.platform = self.manifest.determinism == Determinism::Platform;
+        let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let host = Host::new(name, program, self.backend, sandbox, invoke);

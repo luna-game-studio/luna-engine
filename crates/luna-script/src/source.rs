@@ -79,6 +79,9 @@ pub(crate) struct Program {
     links: HashMap<(String, String), String>,
     /// The TypeScript files' source maps, by path.
     maps: Vec<(String, SourceMap<'static>)>,
+    /// Its module's manifest says `determinism = "platform"`: `Math`'s transcendental
+    /// functions are `luna.math`'s.
+    pub(crate) platform: bool,
 }
 
 /// A failing import's text: the file, the specifier and why.
@@ -99,6 +102,7 @@ impl Program {
             code: HashMap::new(),
             links: HashMap::new(),
             maps: Vec::new(),
+            platform: false,
         };
         let mut queue = vec![entry.to_string()];
         while let Some(path) = queue.pop() {

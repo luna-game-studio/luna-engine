@@ -23,7 +23,7 @@ pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
 /// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
 /// `Function` is kept for the runtime, which takes it and removes the global before any
 /// script runs.
-pub(crate) const PRUNE: &str = r#"(() => {
+const PRUNE: &str = r#"(() => {
   Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });
   const gone = (name, use) => ({
     get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
@@ -41,6 +41,22 @@ pub(crate) const PRUNE: &str = r#"(() => {
   delete Math.random;
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
 })();"#;
+
+/// `luna.math` (`runtime/math.js`): global code that leaves its functions on `__luna_math`, where
+/// the runtime takes them.
+const MATH: &str = include_str!("runtime/math.js");
+
+/// In a `platform` module, `Math`'s transcendental functions are `luna.math`'s, fixed.
+const PLATFORM: &str = "for (const [k, f] of Object.entries(globalThis.__luna_math)) {
+  Object.defineProperty(Math, k, { value: f, writable: false, configurable: false });
+}";
+
+/// The global code every context runs before the runtime: the pruning, `luna.math`, and for a
+/// module whose manifest says `determinism = "platform"` the `Math` functions replaced by it.
+pub(crate) fn prelude(platform: bool) -> String {
+    let platform = if platform { PLATFORM } else { "" };
+    format!("{PRUNE}\n{MATH}\n{platform}")
+}
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once
 /// through a global it deletes before any script runs.

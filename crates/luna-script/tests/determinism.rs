@@ -1,0 +1,156 @@
+//! `platform` determinism: `luna.math` gives the same bits on every backend and as the Rust
+//! libm, and a `platform` script module gets it for `Math`.
+
+mod common;
+
+use common::*;
+use luna_app::App;
+use luna_script::testing::{Backend, backends, with_backend};
+use serde_json::json;
+
+type Libm = fn(f64, f64) -> f64;
+
+/// The fixture's operations and the Rust function each one runs.
+const OPS: &[(&str, Libm)] = &[
+    ("sin", |x, _| libm::sin(x)),
+    ("cos", |x, _| libm::cos(x)),
+    ("tan", |x, _| libm::tan(x)),
+    ("sin_big", |x, _| libm::sin(x)),
+    ("cos_big", |x, _| libm::cos(x)),
+    ("tan_big", |x, _| libm::tan(x)),
+    ("asin", |x, _| libm::asin(x)),
+    ("acos", |x, _| libm::acos(x)),
+    ("atan", |x, _| libm::atan(x)),
+    ("atan2", libm::atan2),
+    ("atan2_y", libm::atan2),
+    ("exp", |x, _| libm::exp(x)),
+    ("exp_wide", |x, _| libm::exp(x)),
+    ("expm1", |x, _| libm::expm1(x)),
+    ("expm1_wide", |x, _| libm::expm1(x)),
+    ("log", |x, _| libm::log(x)),
+    ("log1p", |x, _| libm::log1p(x)),
+    ("log2", |x, _| libm::log2(x)),
+    ("log10", |x, _| libm::log10(x)),
+    ("pow", libm::pow),
+    ("pow_wide", libm::pow),
+    ("pow_int", libm::pow),
+    ("cbrt", |x, _| libm::cbrt(x)),
+    ("hypot", libm::hypot),
+    ("sinh", |x, _| libm::sinh(x)),
+    ("cosh", |x, _| libm::cosh(x)),
+    ("tanh", |x, _| libm::tanh(x)),
+    ("asinh", |x, _| libm::asinh(x)),
+    ("acosh", |x, _| libm::acosh(x)),
+    ("atanh", |x, _| libm::atanh(x)),
+];
+
+fn mathbits_app(backend: Backend) -> App {
+    with_backend(backend, || {
+        let mut app = app();
+        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.toml").unwrap();
+        app
+    })
+}
+
+/// `[x, y, result]` of every input of the fixture's operation `op`.
+fn results(app: &mut App, op: &str) -> Vec<[f64; 3]> {
+    app.invoke("mathbits.run", json!({ "op": op })).unwrap();
+    let e = app.world.find_singleton("test.mathbits").unwrap();
+    let b = app.world.blob_id("test.mathbits::results").unwrap();
+    let bytes = app.world.blob(e, b).unwrap();
+    let f = |c: &[u8], at: usize| f64::from_ne_bytes(c[at..at + 8].try_into().unwrap());
+    let rows = bytes.chunks_exact(24);
+    rows.map(|c| [f(c, 0), f(c, 8), f(c, 16)]).collect()
+}
+
+/// The same bits; NaNs are equal whatever their payload, which engines do not keep.
+fn same(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
+#[test]
+fn luna_math_matches_the_rust_libm() {
+    for backend in backends() {
+        let mut app = mathbits_app(backend);
+        for &(op, libm) in OPS {
+            let rows = results(&mut app, op);
+            assert!(rows.len() > 100_000, "{op}: {} rows", rows.len());
+            let wrong: Vec<_> = rows.iter().filter(|[x, y, r]| !same(*r, libm(*x, *y))).collect();
+            if let Some([x, y, r]) = wrong.first() {
+                panic!(
+                    "on {}: luna.math {op} differs from libm at {} of {} inputs; first ({x:e}, \
+                     {y:e}): {r:e} ({:#018x}) where libm gives {:e} ({:#018x})",
+                    backend.name(),
+                    wrong.len(),
+                    rows.len(),
+                    r.to_bits(),
+                    libm(*x, *y),
+                    libm(*x, *y).to_bits(),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn luna_math_gives_the_same_bits_on_quickjs_and_v8() {
+    let mut apps: Vec<(Backend, App)> = backends()
+        .into_iter()
+        .map(|b| (b, mathbits_app(b)))
+        .collect();
+    for &(op, _) in OPS {
+        let mut first: Option<(Backend, Vec<[f64; 3]>)> = None;
+        for (backend, app) in &mut apps {
+            let rows = results(app, op);
+            let Some((b0, rows0)) = &first else {
+                first = Some((*backend, rows));
+                continue;
+            };
+            let at = rows0
+                .iter()
+                .zip(&rows)
+                .position(|(a, b)| !a.iter().zip(b).all(|(a, b)| same(*a, *b)));
+            assert!(
+                at.is_none() && rows.len() == rows0.len(),
+                "{op} on {} and {} differ at input {at:?}: {:?} against {:?}",
+                b0.name(),
+                backend.name(),
+                at.map(|i| rows0[i]),
+                at.map(|i| rows[i]),
+            );
+        }
+    }
+}
+
+const PLATFORM: &str = r#"
+import { capability, math } from "luna";
+export function load() {
+  capability({ id: "plat.check", effects: "read_only", summary: "Reads Math." }, () => ({
+    same: ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "expm1", "log", "log1p",
+      "log2", "log10", "pow", "cbrt", "hypot", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"]
+      .every((k) => Math[k] === math[k]),
+    sin: Math.sin(1e22),
+    pow: Math.pow(2.5, 7.3),
+  }));
+}
+"#;
+
+#[test]
+fn a_platform_module_sees_luna_math_for_math_sin() {
+    for backend in backends() {
+        with_backend(backend, || {
+            let mut app = app();
+            ts(&mut app, "t.plat", "determinism = \"platform\"\n", PLATFORM).unwrap();
+            let r = app.invoke("plat.check", json!({})).unwrap();
+            let on = backend.name();
+            assert_eq!(r["same"], true, "on {on}: {r}");
+            assert_eq!(r["sin"].as_f64(), Some(libm::sin(1e22)), "on {on}");
+            assert_eq!(r["pow"].as_f64(), Some(libm::pow(2.5, 7.3)), "on {on}");
+
+            let mut app = common::app();
+            ts(&mut app, "t.plain", "", PLATFORM).unwrap();
+            let r = app.invoke("plat.check", json!({})).unwrap();
+            assert_eq!(r["same"], false, "on {on}: a module without `platform` keeps Math");
+        });
+    }
+}

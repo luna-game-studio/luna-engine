@@ -7,6 +7,12 @@ delete globalThis.__luna_raw;
 const compile = globalThis.__luna_function;
 delete globalThis.__luna_function;
 
+/** `sin`, `cos`, `pow` and the other transcendental `Math` functions computed from basic
+ *  arithmetic: the same bits on every engine and target, and as luna's Rust modules compute
+ *  them. A module whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+export const math = globalThis.__luna_math;
+delete globalThis.__luna_math;
+
 const CODES = raw.statuses;
 const NAMES = {};
 for (const k in CODES) NAMES[CODES[k]] = k;
