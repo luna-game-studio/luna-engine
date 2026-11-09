@@ -549,6 +549,13 @@ impl Slots {
         }
     }
 
+    /// The buffer of `GpuBuffer` entity `e` and its size, when it has `STORAGE` usage; it rests
+    /// in shader-read state between frames.
+    pub fn storage_buffer(&self, e: Entity) -> Option<(BufferHandle, u64)> {
+        let b = self.buffers.get(&e)?;
+        (b.usage & GpuBuffer::STORAGE != 0).then_some((b.handle, b.desc.size))
+    }
+
     fn sync_buffers(&mut self, device: &mut Device, world: &mut World, b: Blobs) -> Result<()> {
         let id = world.register::<GpuBuffer>();
         let logged = self.buffer_logs.changed(world, |w| {
@@ -1147,6 +1154,23 @@ fn reflect(module: &naga::Module) -> std::result::Result<Vec<(BindingKind, u64)>
 pub(crate) struct Imports {
     buffers: HashMap<BufferHandle, BufferId>,
     textures: HashMap<TextureHandle, TextureId>,
+}
+
+impl Imports {
+    /// Buffer `handle` in `g`, imported once per frame, coming in and leaving in `state`.
+    pub fn buffer(
+        &mut self,
+        g: &mut RenderGraph<'static>,
+        name: &str,
+        handle: BufferHandle,
+        desc: BufferDesc,
+        state: ResourceState,
+    ) -> BufferId {
+        *self
+            .buffers
+            .entry(handle)
+            .or_insert_with(|| g.import_buffer(name, handle, desc, state, state))
+    }
 }
 
 /// A frame image as the graph has it so far, with how to make a fresh one.

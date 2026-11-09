@@ -1,7 +1,9 @@
 //! The `luna.physics_hair` module: grooms of GPU simulated strands (`luna-physics-hair`) on the
 //! renderer's device, rooted on a sphere around an entity they follow and colliding with the
 //! convex hull bodies of `luna.physics`. The renderer draws the strands straight from the GPU
-//! buffer the simulation writes (`RenderStrands`). Strand positions also come back to the CPU
+//! buffer the simulation writes: each groom has a `StrandSet` entity naming that buffer (shared
+//! with the renderer under the set's own entity) and a `GpuBuffer` entity of its segments.
+//! Strand positions also come back to the CPU
 //! asynchronously (one or more frames late), for inspection and debug drawing. The running
 //! state is saved when the module is disabled and by `physics.save_state`; it comes back from
 //! the GPU asynchronously, and a groom waits (unsimulated) until it arrived.
@@ -19,8 +21,8 @@ use luna_physics_hair::{
     Gradient, Hair, HairDrawSettings, HairSettings, HairShaders, HairStateRead, Material, SStrand,
     SVertex,
 };
-use luna_renderer::{RENDERER, RenderStrands, Renderer, RendererHandle, StrandDraw};
-use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
+use luna_renderer::{DATA_BLOB, GpuBuffer, RENDERER, Renderer, RendererHandle, StrandSet};
+use luna_rhi::{BackendKind, BufferHandle, Device, PendingRead};
 use luna_scene::Transform;
 use serde_json::{Value, json};
 
@@ -70,9 +72,11 @@ struct Groom {
     frames: u64,
     /// A saved state to continue from; the groom is not simulated until its bytes arrived.
     restore: Option<Arc<SavedGroom>>,
-    /// Per render segment its first vertex, for the renderer.
-    segments: BufferHandle,
-    segment_count: u32,
+    /// The `StrandSet` entity the renderer draws the groom by; its render positions are shared
+    /// under it.
+    strands: Entity,
+    /// The `GpuBuffer` entity holding per render segment its first vertex.
+    segments: Entity,
 }
 
 /// A groom's state from the GPU: on its way, or arrived (or failed).
@@ -330,7 +334,14 @@ pub fn hair_info(world: &World, e: Entity, positions: bool) -> Result<Value, Str
     Ok(out)
 }
 
-fn new_groom(device: &mut Device, spec: PhysicsHair, at: (Vec3, Quat)) -> Result<Groom, String> {
+/// A new groom with its renderer entities; returns its render positions buffer to share under
+/// its `StrandSet` entity, with its size.
+fn new_groom(
+    world: &mut World,
+    device: &mut Device,
+    spec: PhysicsHair,
+    at: (Vec3, Quat),
+) -> Result<(Groom, Option<(BufferHandle, u64)>), String> {
     let mut settings = groom_settings(&spec);
     settings.init_compute(device).map_err(|e| e.to_string())?;
     let mut hair = Hair::new(
@@ -340,39 +351,55 @@ fn new_groom(device: &mut Device, spec: PhysicsHair, at: (Vec3, Quat)) -> Result
         LAYER_MOVING as _,
     );
     hair.init(device).map_err(|e| e.to_string())?;
-    let first: Vec<u32> = hair
+    let first: Vec<u8> = hair
         .settings()
         .render_strands
         .iter()
         .flat_map(|s| s.start_vtx..s.end_vtx.saturating_sub(1))
+        .flat_map(|v| v.to_le_bytes())
         .collect();
-    let segments = device
-        .create_buffer(&BufferDesc {
-            size: (4 * first.len() as u64).max(16),
-            usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
-        })
-        .map_err(|e| e.to_string())?;
-    let bytes: Vec<u8> = first.iter().flat_map(|v| v.to_le_bytes()).collect();
-    device
-        .write_buffer(segments, 0, &bytes)
-        .map_err(|e| e.to_string())?;
-    Ok(Groom {
+    let size = first.len() as u32;
+    let segments = world.spawn((GpuBuffer {
+        size,
+        usage: GpuBuffer::STORAGE,
+    },));
+    let data = world.register_blob(DATA_BLOB);
+    world.set_blob(segments, data, first);
+    let at = Mat4::from_rotation_translation(at.1, at.0);
+    let strands = world.spawn_empty();
+    let set = StrandSet {
+        positions: Some(strands),
+        segments: Some(segments),
+        world_from_local: at.to_cols_array(),
+        color: HAIR_COLOR,
+        width: HAIR_WIDTH,
+    };
+    world.insert(strands, (set,));
+    let vertices = hair.settings().render_vertices.len() as u64;
+    let shared = hair.render_positions_buffer().map(|b| (b, 12 * vertices));
+    let groom = Groom {
         spec,
         hair,
         read: None,
         positions: Vec::new(),
-        at: Mat4::from_rotation_translation(at.1, at.0),
+        at,
         drawable: false,
         frames: 0,
         restore: None,
+        strands,
         segments,
-        segment_count: first.len() as u32,
-    })
+    };
+    Ok((groom, shared))
+}
+
+/// Despawns the groom's renderer entities.
+fn despawn_strands(world: &mut World, g: &Groom) {
+    world.despawn(g.strands);
+    world.despawn(g.segments);
 }
 
 fn destroy(groom: Groom, device: &mut Device) {
     let mut settings = (**groom.hair.settings()).clone();
-    let _ = device.destroy(groom.segments);
     let _ = groom.hair.destroy(device);
     let _ = settings.destroy_compute(device);
 }
@@ -587,26 +614,37 @@ fn run(
         .filter(|(e, g)| !wanted.iter().any(|(w, s)| w == *e && *s == g.spec))
         .map(|(e, _)| *e)
         .collect();
+    let mut shares = vec![];
     for &e in &gone {
-        destroy(hairs.grooms.remove(&e).unwrap(), device);
+        let g = hairs.grooms.remove(&e).unwrap();
+        despawn_strands(world, &g);
+        shares.push((g.strands, None));
+        destroy(g, device);
     }
     for (e, spec) in wanted {
         if hairs.grooms.contains_key(&e) {
             continue;
         }
-        match new_groom(device, spec, transform_of(world, e)) {
-            Ok(mut g) => {
+        let at = transform_of(world, e);
+        match new_groom(world, device, spec, at) {
+            Ok((mut g, shared)) => {
                 g.restore = hairs.restoring.remove(&e).filter(|s| s.spec == spec);
+                shares.push((g.strands, shared));
                 hairs.grooms.insert(e, g);
             }
             Err(err) => hairs.error = Some(format!("hair of entity {}: {err}", e.to_bits())),
         }
     }
+    for (e, shared) in shares {
+        renderer.share_buffer(e, shared);
+    }
+    // The device was there above.
+    let device = renderer.device().unwrap();
     let debug = world
         .resource::<PhysicsDebugDraw>()
         .map(|d| d.settings)
         .filter(|s| s.enabled && s.hair);
-    let mut draws = Vec::new();
+    let mut poses = Vec::new();
     let Some(physics) = world.resource::<Physics>() else {
         hairs.error = Some("luna.physics is not running".into());
         return;
@@ -648,20 +686,7 @@ fn run(
         }
         g.frames += 1;
         let at = Mat4::from(g.hair.world_transform());
-        if let Some(buffer) = g.hair.render_positions_buffer() {
-            draws.push((
-                e.to_bits(),
-                StrandDraw {
-                    positions: buffer,
-                    vertices: g.hair.settings().render_vertices.len() as u32,
-                    segments: g.segments,
-                    segment_count: g.segment_count,
-                    world_from_local: at,
-                    color: HAIR_COLOR,
-                    width: HAIR_WIDTH,
-                },
-            ));
-        }
+        poses.push((g.strands, at));
         let landed = match &mut g.read {
             Some(Read::Render(read, at)) => read.take().map(|r| r.map(|b| (vec3s(&b), *at, false))),
             Some(Read::State(read, at)) => read.poll().map(|r| {
@@ -700,11 +725,10 @@ fn run(
         }
     }
     hairs.error = None;
-    if let Some(strands) = world.resource_mut::<RenderStrands>() {
-        for e in gone {
-            strands.0.remove(&e.to_bits());
+    for (e, at) in poses {
+        if let Some(set) = world.get_mut::<StrandSet>(e) {
+            set.world_from_local = at.to_cols_array();
         }
-        strands.0.extend(draws);
     }
 }
 
@@ -761,10 +785,15 @@ impl Module for PhysicsHairModule {
             return;
         };
         let mut saved = hairs.restoring;
-        if let Some(strands) = world.resource_mut::<RenderStrands>() {
-            for e in hairs.grooms.keys() {
-                strands.0.remove(&e.to_bits());
-            }
+        for g in hairs.grooms.values() {
+            despawn_strands(world, g);
+        }
+        if let Some(handle) = world.resource::<RendererHandle>() {
+            handle.with(|r| {
+                for g in hairs.grooms.values() {
+                    r.share_buffer(g.strands, None);
+                }
+            });
         }
         with_device(world, |device| {
             for (e, g) in hairs.grooms {
