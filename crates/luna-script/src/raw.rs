@@ -496,7 +496,7 @@ impl Scope<'_, '_> {
         }
         let args = parse(args)?;
         if let Some(eval) = eval {
-            crate::eval::check_invoke(app, *boundary, eval, id, &args)?;
+            crate::eval::check_invoke(app, boundary, eval, id, &args)?;
         }
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
