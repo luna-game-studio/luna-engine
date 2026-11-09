@@ -43,7 +43,8 @@ pub trait PlatformApp: 'static {
     /// Runs once, right after the window exists.
     fn init(&mut self, _platform: &mut Platform) {}
 
-    /// Sees every window event after `Input` has been updated from it.
+    /// Sees every event of the main window after `Input` has been updated from it (native
+    /// windows' events reach `Input` only).
     fn window_event(&mut self, _platform: &mut Platform, _event: &WindowEvent) {}
 
     /// Runs once per displayed frame, after `Time` has ticked.
