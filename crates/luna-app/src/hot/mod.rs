@@ -12,12 +12,12 @@ use std::sync::{Arc, OnceLock};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelId, ComponentFlags, ComponentId, EcsError, Entity, EventCursor,
-    QueryDesc, QueryState, RawChunk, Stage, Symbol, SystemDesc, World,
+    Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
+    RawChunk, Stage, Symbol, SystemDesc, World,
 };
 use serde_json::Value;
 
-use crate::module::Foreign;
+use crate::boundary::{Boundary, READ, SystemAccess, WRITE, grant};
 use crate::{
     Api, ApiCall, ApiDesc, ApiWorld, App, CapError, CapabilityDesc, Module, ModuleContext,
     ModuleError, ModuleManifest,
@@ -77,8 +77,7 @@ impl Module for HotModule {
             s if s >= 0 => {
                 let loaded = Loaded {
                     apis,
-                    owned: owned.clone(),
-                    foreign: ctx.foreign.clone(),
+                    boundary: ctx.boundary(owned),
                 };
                 let _ = code.loaded.set(loaded);
                 self.code = Some(code);
@@ -113,43 +112,8 @@ impl Module for HotModule {
 struct Loaded {
     /// The API handles `use_api` gave out, by handle.
     apis: Vec<Api>,
-    /// The components the module's registrations created.
-    owned: Vec<ComponentId>,
-    foreign: Foreign,
-}
-
-/// Why a module owning `owned` and kept from `foreign` may not write component `id`, as the
-/// end of a sentence starting "writes".
-fn write_denied(
-    world: &World,
-    id: ComponentId,
-    owned: &[ComponentId],
-    foreign: &Foreign,
-) -> Option<String> {
-    let d = world.component_desc(id)?;
-    if d.flags.contains(ComponentFlags::MANAGED)
-        || (d.flags.contains(ComponentFlags::OUTPUT) && !owned.contains(&id))
-    {
-        return Some(format!(
-            "`{}`, which is written by its owner only (an output or managed component)",
-            d.name
-        ));
-    }
-    let (_, owner) = foreign.components.iter().find(|(c, _)| *c == id)?;
-    Some(format!(
-        "`{}` of module `{owner}`, which its manifest's grants.world_write does not list",
-        d.name
-    ))
-}
-
-/// Why a module kept from `foreign` may not send to `channel`, as the end of a sentence
-/// starting "sends to".
-fn send_denied(world: &World, channel: ChannelId, foreign: &Foreign) -> Option<String> {
-    let (_, owner) = foreign.channels.iter().find(|(c, _)| *c == channel)?;
-    let name = &world.channel_desc(channel)?.record.name;
-    Some(format!(
-        "`{name}` of module `{owner}`, which its manifest's grants.send does not list"
-    ))
+    /// What the module may write and send to at call time.
+    boundary: Boundary,
 }
 
 /// The loaded code of one hot module. Systems and capabilities hold it, so it stays open until
@@ -187,8 +151,7 @@ impl Code {
     }
 
     fn write_denied(&self, world: &World, id: ComponentId) -> Option<String> {
-        let l = self.loaded();
-        write_denied(world, id, &l.owned, &l.foreign)
+        self.loaded().boundary.write_denied(world, id)
     }
 
     /// Stops all calls into the module; the App unloads it after the current update or invoke.
@@ -265,7 +228,7 @@ pub(crate) enum Scope<'a, 'c> {
         apis: Vec<Api>,
     },
     Chunk {
-        layouts: &'a Layouts,
+        layouts: &'a SystemAccess,
         /// Read-only while the query that hands out the chunk runs: no structural change
         /// happens, and chunk reads never touch a component the query writes.
         world: *const World,
@@ -430,26 +393,6 @@ pub fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> 
     r.map_err(|e: String| format!("system `{name}`: {e}"))
 }
 
-/// Why the module loading in `ctx`, having created `owned`, may not register `desc`: the first
-/// write or send its grants do not allow, as the end of a sentence starting with the system.
-fn denied(ctx: &ModuleContext, desc: &SystemDesc, owned: &[ComponentId]) -> Option<String> {
-    let query_writes = desc.query.terms.iter().filter_map(|t| match *t {
-        Access::Write(id) | Access::WriteMarked(id) => Some(id),
-        _ => None,
-    });
-    let (world, foreign) = (&*ctx.world, &ctx.foreign);
-    let mut writes = query_writes.chain(desc.writes.iter().copied());
-    let write = writes.find_map(|id| write_denied(world, id, owned, foreign));
-    let send = || {
-        desc.sends
-            .iter()
-            .find_map(|&ch| send_denied(world, ch, foreign))
-    };
-    write
-        .map(|why| format!("writes {why}"))
-        .or_else(|| send().map(|why| format!("sends to {why}")))
-}
-
 fn parse_stage(s: &str) -> Option<Stage> {
     Stage::ALL.into_iter().find(|stage| stage.name() == s)
 }
@@ -484,98 +427,12 @@ impl Terms {
     }
 }
 
-const READ: u8 = 1;
-const WRITE: u8 = 2;
-
-/// Applies `f` to the entries of `table` at `ids` (ids beyond it are not registered).
-fn grant<T>(table: &mut [T], ids: impl IntoIterator<Item = u32>, f: impl Fn(&mut T)) {
-    for i in ids {
-        if let Some(e) = table.get_mut(i as usize) {
-            f(e);
-        }
-    }
-}
-
-/// What `run_chunk` host calls check their arguments and access against, built once per
-/// system from the World's registrations and the system's declaration.
-pub(crate) struct Layouts {
-    /// Size and access bits of every registered component, by id.
-    components: Vec<(u32, u8)>,
-    /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
-    channels: Vec<(u32, u32, u8)>,
-    /// Access bits of every blob name, by id.
-    blobs: Vec<u8>,
-}
-
-impl Layouts {
-    /// Grants what `desc` declares, or everything if `all`. A component the query writes is
-    /// never readable from a chunk: other rows of it may be written meanwhile.
-    pub(crate) fn new(world: &World, desc: &SystemDesc, all: bool) -> Layouts {
-        let base = if all { READ | WRITE } else { 0 };
-        let mut l = Layouts {
-            components: world.components().map(|(_, d)| (d.size, base)).collect(),
-            channels: (0..)
-                .map_while(|i| world.channel_desc(ChannelId(i)))
-                .map(|d| (d.record.size, d.payload_bytes, base))
-                .collect(),
-            blobs: vec![base; world.blob_names().count()],
-        };
-        let terms = &desc.query.terms;
-        let query_reads = terms.iter().filter_map(|t| match *t {
-            Access::Read(id) => Some(id.0),
-            _ => None,
-        });
-        let query_writes = terms.iter().filter_map(|t| match *t {
-            Access::Write(id) | Access::WriteMarked(id) => Some(id.0),
-            _ => None,
-        });
-        let c = &mut l.components;
-        let reads = desc.reads.iter().map(|id| id.0);
-        grant(c, query_reads.chain(reads), |c| c.1 |= READ);
-        grant(c, desc.writes.iter().map(|id| id.0), |c| {
-            c.1 |= READ | WRITE
-        });
-        grant(c, query_writes, |c| c.1 = (c.1 & !READ) | WRITE);
-        let b = &mut l.blobs;
-        grant(b, desc.blob_reads.iter().map(|id| id.0), |b| *b |= READ);
-        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| {
-            *b |= READ | WRITE
-        });
-        let ch = &mut l.channels;
-        grant(ch, desc.reads_events.iter().map(|id| id.0), |c| c.2 |= READ);
-        grant(ch, desc.sends.iter().map(|id| id.0), |c| c.2 |= WRITE);
-        l
-    }
-
-    /// `NOT_FOUND` for an unregistered id, `DENIED` without the access `need`.
-    fn allow<T: Copy>(entry: Option<T>, bits: impl Fn(T) -> u8, need: u8) -> Result<T, i32> {
-        let e = entry.ok_or(status::NOT_FOUND)?;
-        if bits(e) & need == need {
-            Ok(e)
-        } else {
-            Err(status::DENIED)
-        }
-    }
-
-    fn component(&self, id: u32, need: u8) -> Result<usize, i32> {
-        Self::allow(self.components.get(id as usize).copied(), |c| c.1, need).map(|c| c.0 as usize)
-    }
-
-    fn channel(&self, id: u32, need: u8) -> Result<(u32, u32), i32> {
-        Self::allow(self.channels.get(id as usize).copied(), |c| c.2, need).map(|c| (c.0, c.1))
-    }
-
-    fn blob(&self, id: u32, need: u8) -> Result<(), i32> {
-        Self::allow(self.blobs.get(id as usize).copied(), |b| b, need).map(|_| ())
-    }
-}
-
 /// Calls `call(handle, chunk)` for each chunk with a fresh chunk scope, one after another, and
 /// returns the chunks' commands in chunk order plus the first negative status (which stops it).
 fn serial_chunks(
     query: &mut QueryState,
     world: &mut World,
-    layouts: &Layouts,
+    layouts: &SystemAccess,
     apis: &[Api],
     mut call: impl FnMut(u64, &RawChunk) -> i32,
 ) -> (Vec<Op>, i32) {
@@ -652,13 +509,12 @@ impl Scope<'_, '_> {
         let r = (|| {
             let v = parse(json).map_err(invalid)?;
             let desc = parse_system(ctx.world(), &v).map_err(invalid)?;
-            if let Some(why) = denied(ctx, &desc, owned) {
-                return Err((status::DENIED, format!("system `{}` {why}", desc.name)));
-            }
+            ctx.check_declaration(&desc, owned)
+                .map_err(|e| (status::DENIED, e.to_string()))?;
             let world = ctx.world();
             let mut sys = HotSystem {
                 terms: Terms::new(world, &desc.query),
-                layouts: Layouts::new(world, &desc, false),
+                layouts: SystemAccess::new(world, &desc),
                 code,
                 system,
                 parallel: desc.parallel,
@@ -751,7 +607,7 @@ impl Scope<'_, '_> {
     /// which says why it refuses.
     fn lookup<T>(
         &mut self,
-        in_chunk: impl FnOnce(&Layouts) -> Result<T, i32>,
+        in_chunk: impl FnOnce(&SystemAccess) -> Result<T, i32>,
         in_world: impl FnOnce(&World, &Code) -> Result<T, Failure>,
     ) -> Result<T, i32> {
         let r = match self {
@@ -969,7 +825,7 @@ impl Scope<'_, '_> {
                 let d = w
                     .channel_desc(ch)
                     .ok_or((status::NOT_FOUND, String::new()))?;
-                match send_denied(w, ch, &code.loaded().foreign) {
+                match code.loaded().boundary.send_denied(w, ch) {
                     Some(why) => Err((status::DENIED, format!("sends to {why}"))),
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
@@ -1167,13 +1023,13 @@ impl Scope<'_, '_> {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
         };
-        let mut layouts = Layouts::new(world, &all, true);
+        let mut layouts = SystemAccess::with(world, &all, true);
         for (i, c) in layouts.components.iter_mut().enumerate() {
             if code.write_denied(world, ComponentId(i as u32)).is_some() {
                 c.1 &= !WRITE;
             }
         }
-        for (ch, _) in &code.loaded().foreign.channels {
+        for (ch, _) in &code.loaded().boundary.foreign.channels {
             grant(&mut layouts.channels, [ch.0], |c| c.2 &= !WRITE);
         }
         let Ok(mut q) = world.query_dynamic(desc) else {
@@ -1199,7 +1055,7 @@ struct HotSystem {
     code: Arc<Code>,
     system: u32,
     terms: Terms,
-    layouts: Layouts,
+    layouts: SystemAccess,
     /// The chunks of a parallel system run on several threads.
     parallel: bool,
 }
@@ -1239,7 +1095,7 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
         ApiWorld::Chunk(w) => Scope::Read {
             world: *w,
             apis: code.apis(),
-            owned: &code.loaded().owned,
+            owned: code.loaded().boundary.owned(),
         },
         ApiWorld::Exclusive(w) => Scope::Invoke {
             world: &mut **w,

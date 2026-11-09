@@ -42,6 +42,9 @@ pub(crate) fn register(world: &mut World) -> Result<(), luna_ecs::EcsError> {
         })?;
     }
     world.register::<Catalog>();
+    // The clocks on the `luna.core` singleton, so systems can declare reading them.
+    world.register::<luna_ecs::Time>();
+    world.register::<luna_ecs::FixedTime>();
     Ok(())
 }
 

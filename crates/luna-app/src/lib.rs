@@ -2,6 +2,7 @@
 
 mod api;
 mod app;
+mod boundary;
 mod cache;
 mod capability;
 mod core_module;
@@ -14,6 +15,7 @@ pub mod testing;
 
 pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiWorld, Thread};
 pub use app::App;
+pub use boundary::{Boundary, READ, SystemAccess, WRITE};
 pub use cache::{ModuleCache, Slot, SlotMut, SlotOwner, SlotRef};
 pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
@@ -26,7 +28,8 @@ pub use invoke::{
     invoke_result,
 };
 pub use module::{
-    ApiRef, Build, Contract, Determinism, Grants, Module, ModuleContext, ModuleError, ModuleInfo,
-    ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob, state_blob,
+    ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
+    ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob,
+    state_blob,
 };
 pub use parking_lot::RwLock;

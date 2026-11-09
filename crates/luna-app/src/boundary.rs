@@ -1,0 +1,187 @@
+//! The checks a host applies to code it does not trust to stay within its declaration: a
+//! system declaration against the module's grants and ownership, writes and sends at call time,
+//! and what a chunk may touch. Hot and script modules use them; static modules are not checked.
+
+use luna_abi::status;
+use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, SystemDesc, World};
+
+use crate::module::Foreign;
+use crate::{ModuleContext, ModuleError};
+
+/// What a module may write and send to at call time (an invoke, an exclusive API call): it owns
+/// `owned` and is kept from what other modules own unless its grants open it.
+#[derive(Clone, Default)]
+pub struct Boundary {
+    /// The components the module's registration created; it may write them even when they are
+    /// output components.
+    pub(crate) owned: Vec<ComponentId>,
+    pub(crate) foreign: Foreign,
+}
+
+impl Boundary {
+    /// Why the module may not write component `id`, as the end of a sentence starting "writes".
+    pub fn write_denied(&self, world: &World, id: ComponentId) -> Option<String> {
+        let d = world.component_desc(id)?;
+        if d.flags.contains(ComponentFlags::MANAGED)
+            || (d.flags.contains(ComponentFlags::OUTPUT) && !self.owned.contains(&id))
+        {
+            return Some(format!(
+                "`{}`, which is written by its owner only (an output or managed component)",
+                d.name
+            ));
+        }
+        let (_, owner) = self.foreign.components.iter().find(|(c, _)| *c == id)?;
+        Some(format!(
+            "`{}` of module `{owner}`, which its manifest's grants.world_write does not list",
+            d.name
+        ))
+    }
+
+    /// Why the module may not send to `channel`, as the end of a sentence starting "sends to".
+    pub fn send_denied(&self, world: &World, channel: ChannelId) -> Option<String> {
+        let (_, owner) = self.foreign.channels.iter().find(|(c, _)| *c == channel)?;
+        let name = &world.channel_desc(channel)?.record.name;
+        Some(format!(
+            "`{name}` of module `{owner}`, which its manifest's grants.send does not list"
+        ))
+    }
+
+    /// The components the module's registration created.
+    pub fn owned(&self) -> &[ComponentId] {
+        &self.owned
+    }
+}
+
+impl ModuleContext<'_> {
+    /// What the loading module may write and send to at call time, given the components its
+    /// registration created (`owned`). What other modules own is taken now.
+    pub fn boundary(&self, owned: &[ComponentId]) -> Boundary {
+        Boundary {
+            owned: owned.to_vec(),
+            foreign: self.foreign.clone(),
+        }
+    }
+
+    /// Fails with `Denied` when the loading module, having created `owned`, may not register
+    /// `desc`: a write to another module's component its grants do not open, a send to another
+    /// module's channel, or a write to a managed component or an output it did not create.
+    pub fn check_declaration(
+        &self,
+        desc: &SystemDesc,
+        owned: &[ComponentId],
+    ) -> Result<(), ModuleError> {
+        let b = self.boundary(owned);
+        let query_writes = desc.query.terms.iter().filter_map(|t| match *t {
+            Access::Write(id) | Access::WriteMarked(id) => Some(id),
+            _ => None,
+        });
+        let world = &*self.world;
+        let mut writes = query_writes.chain(desc.writes.iter().copied());
+        let write = writes.find_map(|id| b.write_denied(world, id));
+        let send = || desc.sends.iter().find_map(|&ch| b.send_denied(world, ch));
+        let why = write
+            .map(|why| format!("writes {why}"))
+            .or_else(|| send().map(|why| format!("sends to {why}")));
+        match why {
+            Some(why) => Err(ModuleError::Denied(format!("system `{}` {why}", desc.name))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Reading a component, blob or channel's events.
+pub const READ: u8 = 1;
+/// Writing a component or blob, sending to a channel.
+pub const WRITE: u8 = 2;
+
+/// Applies `f` to the entries of `table` at `ids` (ids beyond it are not registered).
+pub(crate) fn grant<T>(table: &mut [T], ids: impl IntoIterator<Item = u32>, f: impl Fn(&mut T)) {
+    for i in ids {
+        if let Some(e) = table.get_mut(i as usize) {
+            f(e);
+        }
+    }
+}
+
+/// What a system's chunks may read, write and send to, built once per system from the World's
+/// registrations and the system's declaration. Ids registered after it are unknown.
+pub struct SystemAccess {
+    /// Size and access bits of every registered component, by id.
+    pub(crate) components: Vec<(u32, u8)>,
+    /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
+    pub(crate) channels: Vec<(u32, u32, u8)>,
+    /// Access bits of every blob name, by id.
+    pub(crate) blobs: Vec<u8>,
+}
+
+impl SystemAccess {
+    /// Grants what `desc` declares. A component the query writes is never readable from a
+    /// chunk: other rows of it may be written meanwhile.
+    pub fn new(world: &World, desc: &SystemDesc) -> SystemAccess {
+        Self::with(world, desc, false)
+    }
+
+    /// Grants what `desc` declares, or everything if `all`.
+    pub(crate) fn with(world: &World, desc: &SystemDesc, all: bool) -> SystemAccess {
+        let base = if all { READ | WRITE } else { 0 };
+        let mut l = SystemAccess {
+            components: world.components().map(|(_, d)| (d.size, base)).collect(),
+            channels: (0..)
+                .map_while(|i| world.channel_desc(ChannelId(i)))
+                .map(|d| (d.record.size, d.payload_bytes, base))
+                .collect(),
+            blobs: vec![base; world.blob_names().count()],
+        };
+        let terms = &desc.query.terms;
+        let query_reads = terms.iter().filter_map(|t| match *t {
+            Access::Read(id) => Some(id.0),
+            _ => None,
+        });
+        let query_writes = terms.iter().filter_map(|t| match *t {
+            Access::Write(id) | Access::WriteMarked(id) => Some(id.0),
+            _ => None,
+        });
+        let c = &mut l.components;
+        let reads = desc.reads.iter().map(|id| id.0);
+        grant(c, query_reads.chain(reads), |c| c.1 |= READ);
+        grant(c, desc.writes.iter().map(|id| id.0), |c| {
+            c.1 |= READ | WRITE
+        });
+        grant(c, query_writes, |c| c.1 = (c.1 & !READ) | WRITE);
+        let b = &mut l.blobs;
+        grant(b, desc.blob_reads.iter().map(|id| id.0), |b| *b |= READ);
+        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| {
+            *b |= READ | WRITE
+        });
+        let ch = &mut l.channels;
+        grant(ch, desc.reads_events.iter().map(|id| id.0), |c| c.2 |= READ);
+        grant(ch, desc.sends.iter().map(|id| id.0), |c| c.2 |= WRITE);
+        l
+    }
+
+    /// `NOT_FOUND` for an unregistered id, `DENIED` without the access `need`.
+    fn allow<T: Copy>(entry: Option<T>, bits: impl Fn(T) -> u8, need: u8) -> Result<T, i32> {
+        let e = entry.ok_or(status::NOT_FOUND)?;
+        if bits(e) & need == need {
+            Ok(e)
+        } else {
+            Err(status::DENIED)
+        }
+    }
+
+    /// Component `id`'s size if the chunk may access it as `need` ([`READ`], [`WRITE`]).
+    pub fn component(&self, id: u32, need: u8) -> Result<usize, i32> {
+        Self::allow(self.components.get(id as usize).copied(), |c| c.1, need).map(|c| c.0 as usize)
+    }
+
+    /// Channel `id`'s record size and payload bound if the chunk may read its events
+    /// ([`READ`]) or send to it ([`WRITE`]).
+    pub fn channel(&self, id: u32, need: u8) -> Result<(u32, u32), i32> {
+        Self::allow(self.channels.get(id as usize).copied(), |c| c.2, need).map(|c| (c.0, c.1))
+    }
+
+    /// Whether the chunk may read ([`READ`]) or set ([`WRITE`]) blob `id`.
+    pub fn blob(&self, id: u32, need: u8) -> Result<(), i32> {
+        Self::allow(self.blobs.get(id as usize).copied(), |b| b, need).map(|_| ())
+    }
+}

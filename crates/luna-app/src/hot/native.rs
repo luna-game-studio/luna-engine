@@ -15,8 +15,9 @@ use luna_ecs::{Entity, QueryState, RawChunk, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
-use super::{Layouts, Op, Scope, Terms, handle, resolve};
+use super::{Op, Scope, Terms, handle, resolve};
 use crate::Api;
+use crate::SystemAccess;
 
 // The web build opens no libraries.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -210,7 +211,7 @@ unsafe impl Sync for Reader {}
 pub(crate) fn parallel_chunks(
     query: &mut QueryState,
     world: &mut World,
-    layouts: &Layouts,
+    layouts: &SystemAccess,
     terms: &Terms,
     apis: &[Api],
     call: impl Fn(u64, &RawChunk) -> i32 + Sync,

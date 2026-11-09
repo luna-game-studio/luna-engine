@@ -123,6 +123,11 @@ impl App {
     /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
         self.publish_catalog_version();
+        for m in &mut self.modules {
+            if m.state == ModuleState::Enabled {
+                m.module.begin_frame();
+            }
+        }
         self.schedule.run(&mut self.world);
         self.unload_system_faults();
         self.run_invocations();
@@ -468,7 +473,7 @@ impl App {
         }
         let rec = &self.modules[i];
         let files: Vec<Text> = match (&rec.manifest.docs, rec.manifest.build) {
-            (Some(dir), Build::Native) => crate::docs::dir_files(Path::new(dir)),
+            (Some(dir), Build::Native | Build::Script) => crate::docs::dir_files(Path::new(dir)),
             _ => rec
                 .module
                 .docs()
