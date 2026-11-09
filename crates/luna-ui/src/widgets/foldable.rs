@@ -10,15 +10,14 @@
 //! above) the title bar and places the parts; `drawing` paints the boxes and the arrow.
 
 use luna_ecs::{Entity, World, component};
-use luna_platform_module::{INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_REPEAT};
 use luna_platform_module::{INPUT_CAUSE_AGENT, InputEvent};
+use luna_platform_module::{INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_REPEAT};
 
 use crate::draw::DrawList;
 use crate::layout::arrangers::split::texture_size;
 use crate::layout::arrangers::{Kid, Me, largest};
 use crate::style::{
-    DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, StyleBox,
-    value,
+    DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, StyleBox, value,
 };
 use crate::text::{TEXT_BLOB, UiLabel};
 use crate::*;
@@ -284,7 +283,10 @@ fn apply(world: &mut World, e: Entity, folded: bool, cause: u32) {
     if f.folded == folded {
         return;
     }
-    if let Some(g) = f.group.filter(|&g| world.get::<UiFoldableGroup>(g).is_some()) {
+    if let Some(g) = f
+        .group
+        .filter(|&g| world.get::<UiFoldableGroup>(g).is_some())
+    {
         if !folded {
             for m in foldable_group_containers(world, g) {
                 if m != e {
@@ -373,10 +375,11 @@ pub fn set_allow_folding_all(world: &mut World, g: Entity, allow: bool) -> Resul
     if world.get::<UiFoldableGroup>(g) != Some(&group) {
         world.insert(g, (group,));
     }
-    if !allow && foldable_group_expanded(world, g).is_none() {
-        if let Some(&first) = foldable_group_containers(world, g).first() {
-            apply(world, first, false, events::CAUSE_API);
-        }
+    if !allow
+        && foldable_group_expanded(world, g).is_none()
+        && let Some(&first) = foldable_group_containers(world, g).first()
+    {
+        apply(world, first, false, events::CAUSE_API);
     }
     Ok(())
 }
@@ -480,7 +483,10 @@ fn has_title(world: &World, e: Entity) -> bool {
 fn style_box(world: &World, e: Entity, name: &str) -> (Option<Entity>, [f32; 4]) {
     let b = value(world, e, DATA_STYLEBOX, name).entity();
     let sb = b.and_then(|b| StyleBox::get(world, b));
-    (b, std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s))))
+    (
+        b,
+        std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s))),
+    )
 }
 
 /// The title box drawn now: the hover variant while the pointer is over the title bar.
@@ -706,7 +712,14 @@ pub(crate) fn sync(world: &mut World) {
                 .get::<UiState>(e)
                 .is_none_or(|s| s.flags & STATE_HOVERED == 0)
         {
-            write(world, e, UiFoldable { hovered: false, ..f });
+            write(
+                world,
+                e,
+                UiFoldable {
+                    hovered: false,
+                    ..f
+                },
+            );
         }
         let f = *world.get::<UiFoldable>(e).unwrap();
         for k in tree::children(world, e) {

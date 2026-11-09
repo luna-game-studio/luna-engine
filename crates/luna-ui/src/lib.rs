@@ -58,15 +58,15 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
-pub use widgets::split::{
-    SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
-    split_action, split_draggers, split_offsets, step_split_offset,
-};
 pub use widgets::foldable::{
     Foldable, TITLE_BAR_PART, TITLE_BOTTOM, TITLE_PART, TITLE_TOP, UiFoldable, UiFoldableGroup,
     add_title_bar_control, expand_foldable, fold_foldable, foldable_group_containers,
     foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
     set_folded, title_bar_controls, title_label,
+};
+pub use widgets::split::{
+    SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
+    split_action, split_draggers, split_offsets, step_split_offset,
 };
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,

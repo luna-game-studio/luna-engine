@@ -182,7 +182,7 @@
 - [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [ ] U18 ScrollContainer — #87
 - [x] U19 SplitContainer — #88
-- [ ] U20 FoldableContainer 与 FoldableGroup — #89
+- [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
 - [ ] U25 ItemList — #94
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96

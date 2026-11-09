@@ -150,7 +150,13 @@ fn sent(ui: &mut UiTestApp) -> Vec<(String, Entity, Option<Entity>, i64, &'stati
     evs.into_iter()
         .map(|(e, _)| {
             let cause = events::CAUSES[e.cause as usize];
-            (ui.kind_name(e.kind), e.source.unwrap(), e.item, e.i[0], cause)
+            (
+                ui.kind_name(e.kind),
+                e.source.unwrap(),
+                e.item,
+                e.i[0],
+                cause,
+            )
         })
         .filter(|e| e.0 == "folding_changed" || e.0 == "expanded")
         .collect()
@@ -203,7 +209,10 @@ fn a_left_press_on_the_title_bar_toggles_and_a_folded_container_lets_the_rest_th
     assert_eq!(find_control(ui.world(), [10.0, 150.0]), Some(f));
 
     ui.click([10.0, 150.0]);
-    assert!(!ui.get::<UiFoldable>(f).folded, "a press below the title bar does nothing");
+    assert!(
+        !ui.get::<UiFoldable>(f).folded,
+        "a press below the title bar does nothing"
+    );
     ui.click([10.0, 5.0]);
     assert!(ui.get::<UiFoldable>(f).folded);
     assert_eq!(
@@ -249,7 +258,10 @@ fn the_title_takes_the_hover_colour_while_the_pointer_is_over_the_title_bar() {
     assert!(!ui.get::<UiFoldable>(f).hovered);
     ui.mouse_motion([10.0, 5.0]);
     ui.mouse_motion([500.0, 500.0]);
-    assert!(!ui.get::<UiFoldable>(f).hovered, "leaving the container clears it");
+    assert!(
+        !ui.get::<UiFoldable>(f).hovered,
+        "leaving the container clears it"
+    );
     fold_foldable(ui.world(), f).unwrap();
     ui.step();
     assert_eq!(colour(&mut ui), [1.0; 4], "folded: the collapsed colour");
@@ -331,7 +343,10 @@ fn the_api_table_folds_groups_and_fills_the_title_bar() {
         };
         foldable_api::set_group(&api, &mut *w, &join).unwrap();
     }
-    assert!(w.get::<UiFoldable>(b).unwrap().folded, "b joined a group with a expanded");
+    assert!(
+        w.get::<UiFoldable>(b).unwrap().folded,
+        "b joined a group with a expanded"
+    );
 
     let fold = |node, folded, report| FoldableFold {
         node: Some(node),
