@@ -1,0 +1,10 @@
+[package]
+name = "ecs-rt-luau"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ecs-host.workspace = true
+mlua = { version = "0.12.2", features = ["luau-jit", "vendored"] }

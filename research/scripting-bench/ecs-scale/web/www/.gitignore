@@ -1,0 +1,3 @@
+# Built or copied by ecs-scale/scripts/build_web.sh.
+/pkg/
+/systems.js

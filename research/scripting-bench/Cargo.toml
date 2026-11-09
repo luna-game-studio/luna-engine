@@ -22,6 +22,12 @@ members = [
     "rt/wasmi",
     "guest",
     "web",
+    "ecs-scale/host",
+    "ecs-scale/rt-native",
+    "ecs-scale/rt-v8",
+    "ecs-scale/rt-quickjs",
+    "ecs-scale/rt-luau",
+    "ecs-scale/web",
 ]
 
 [workspace.package]
@@ -32,6 +38,7 @@ publish = false
 
 [workspace.dependencies]
 bench-core = { path = "core" }
+ecs-host = { path = "ecs-scale/host" }
 
 # What the runtimes' authors recommend for interpreter speed (wasmi's README asks for both).
 [profile.release]
