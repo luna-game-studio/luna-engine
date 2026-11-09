@@ -2671,6 +2671,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-physics-module",
  "luna-scene",
  "oxc_allocator",
  "oxc_ast",
