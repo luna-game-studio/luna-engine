@@ -223,3 +223,86 @@ fn a_runaway_allocation_on_v8_faults_the_module_with_limit() {
     let error = error(&mut app, "t.hog");
     assert!(error.starts_with("LIMIT: out of memory"), "{error}");
 }
+
+/// Per entity, after one frame: which call of `run` saw it, that call's `len`, and its row.
+fn chunk_calls(backend: Backend) -> Vec<[u32; 3]> {
+    let js = r#"
+        import { component, system, u32, u8 } from "luna";
+        const N = component("t.calls::N", { call: u32, len: u32, row: u32 });
+        component("t.calls::A", { v: u8 });
+        component("t.calls::B", { v: u8 });
+        let calls = 0;
+        export function load() {
+          system({ name: "t.calls.see", query: { write: [N] }, run(chunk) {
+            calls++;
+            const n = chunk.write(N);
+            for (let i = 0; i < chunk.len; i++) {
+              n.setCall(i, calls); n.setLen(i, chunk.len); n.setRow(i, i);
+            }
+          }});
+        }
+        "#;
+    let mut app = app();
+    with_backend(backend, || script(&mut app, "t.calls", "", js).unwrap());
+    let all: Vec<_> = (0..1000)
+        .map(|i| {
+            let tag = ["t.calls::A", "t.calls::B"][i % 2];
+            let parts: &[(&str, &[u8])] = if i < 20 {
+                &[("t.calls::N", &[0; 12]), (tag, &[0])]
+            } else {
+                &[("t.calls::N", &[0; 12])]
+            };
+            spawn(&mut app, parts)
+        })
+        .collect();
+
+    app.update();
+
+    let field = |b: &[u8], k: usize| u32::from_ne_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
+    let rows = all.iter().map(|&e| read(&app, e, "t.calls::N").unwrap());
+    rows.map(|b| [field(&b, 0), field(&b, 1), field(&b, 2)])
+        .collect()
+}
+
+#[test]
+fn a_system_sees_the_same_calls_of_run_on_every_backend() {
+    let quickjs = chunk_calls(Backend::QuickJs);
+    assert!(quickjs.iter().any(|&[_, len, _]| len > 1), "{quickjs:?}");
+    for backend in backends() {
+        assert_eq!(chunk_calls(backend), quickjs, "{backend:?}");
+    }
+}
+
+#[test]
+fn a_get_of_a_component_the_query_writes_faults_on_every_backend() {
+    for backend in backends() {
+        let mut app = app();
+        let js = r#"
+            import { component, system, u32 } from "luna";
+            const N = component("t.own::N", { value: u32 });
+            export function load() {
+              system({ name: "t.own.peek", query: { write: [N] }, reads: [N],
+                run(chunk) {
+                  const n = chunk.write(N);
+                  for (let i = 0; i < chunk.len; i++) {
+                    n.setValue(i, 1);
+                    chunk.get(chunk.entity(0), N);
+                  }
+                }});
+            }
+            "#;
+        with_backend(backend, || script(&mut app, "t.own", "", js).unwrap());
+        spawn(&mut app, &[("t.own::N", &[0; 4])]);
+        spawn(&mut app, &[("t.own::N", &[0; 4])]);
+
+        app.update();
+
+        assert_eq!(
+            state(&app, "t.own"),
+            Some(ModuleState::Faulted),
+            "{backend:?}"
+        );
+        let error = error(&mut app, "t.own");
+        assert!(error.starts_with("DENIED"), "{backend:?}: {error}");
+    }
+}

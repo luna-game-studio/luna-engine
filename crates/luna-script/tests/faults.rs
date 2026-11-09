@@ -144,6 +144,42 @@ fn a_sandboxed_module_out_of_stack_faults_with_limit() {
 }
 
 #[test]
+fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
+    faults_with_limit(
+        "fuel_per_frame = 1_000_000",
+        "(() => {}).constructor('for (;;) {}')();",
+    );
+}
+
+#[test]
+fn code_from_the_function_constructor_sees_the_pruned_globals_and_no_raw_functions() {
+    let mut app = sandboxed_app();
+    script(
+        &mut app,
+        "t.made",
+        "",
+        r#"
+        import { capability } from "luna";
+        export function load() {
+          capability({ id: "made.check.get", effects: "read_only", summary: "Probes made code." }, () => {
+            const made = (() => {}).constructor;
+            const probe = (code) => { try { return String(made(code)()); } catch (e) { return e.name; } };
+            return { date: probe("return Date.now()"), random: probe("return Math.random()"),
+              raw: probe("return typeof __luna_raw"), fn: probe("return typeof __luna_function") };
+          });
+        }
+        "#,
+    )
+    .unwrap();
+
+    let got = app.invoke("made.check.get", json!({})).unwrap();
+
+    let want = json!({ "date": "ReferenceError", "random": "ReferenceError",
+        "raw": "undefined", "fn": "undefined" });
+    assert_eq!(got, want);
+}
+
+#[test]
 fn a_trusted_module_has_no_fuel_limit() {
     let mut app = app();
     let js = r#"

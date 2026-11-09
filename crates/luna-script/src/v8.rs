@@ -22,16 +22,12 @@ use std::sync::{Arc, Mutex, Once};
 use luna_abi::status;
 use v8::Local;
 
-use crate::backend::{CONTRACT, ChunkCall, Column, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
 use crate::raw::{Arg, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
 const HEAP: usize = 512 << 20;
-/// Chunk calls of at most this many rows copy their rows into the engine's buffers.
-const COPY_ROWS: usize = 256;
-/// Rows of small chunk calls the engine runs in one call into the script, at most.
-const BATCH_ROWS: usize = 4096;
 const PENDING: &str = "a promise was still pending when the call returned";
 
 /// Starts V8 once per process. The platform is the unprotected one: the engine's threads
@@ -79,17 +75,6 @@ fn heap_limit() -> Fail {
     )
 }
 
-/// A buffer the engine keeps for small chunk calls.
-struct Pooled {
-    buffer: v8::Global<v8::ArrayBuffer>,
-    data: *mut u8,
-    len: usize,
-}
-
-// SAFETY: `data` points into the buffer's backing store, which lives as long as `buffer`; it is
-// used only during calls, under the isolate's lock.
-unsafe impl Send for Pooled {}
-
 /// The JS values the engine keeps between calls.
 struct Kept {
     context: v8::Global<v8::Context>,
@@ -97,8 +82,6 @@ struct Kept {
     raw: v8::Global<v8::Object>,
     /// The entry module's namespace, once evaluated.
     exports: Option<v8::Global<v8::Object>>,
-    /// Buffers for small chunk calls: the entities, one per query term, the marks.
-    pool: Vec<Option<Pooled>>,
 }
 
 /// What a raw function's callback gets as its data: the function and the module's shared
@@ -488,105 +471,6 @@ unsafe fn external<'s>(
     v8::ArrayBuffer::with_backing_store(scope, &store.make_shared())
 }
 
-/// The pool's buffer `slot`, made to hold at least `len` bytes if it does not.
-fn pooled<'p>(
-    scope: &v8::PinScope,
-    pool: &'p mut Vec<Option<Pooled>>,
-    slot: usize,
-    len: usize,
-) -> &'p Pooled {
-    if pool.len() <= slot {
-        pool.resize_with(slot + 1, || None);
-    }
-    if pool[slot].as_ref().is_none_or(|b| b.len < len) {
-        let size = len.max(64).next_power_of_two();
-        let b = v8::ArrayBuffer::new(scope, size);
-        let data = b.data().map_or(std::ptr::null_mut(), |d| d.as_ptr().cast());
-        let buffer = v8::Global::new(scope, b);
-        pool[slot] = Some(Pooled {
-            buffer,
-            data,
-            len: size,
-        });
-    }
-    pool[slot].as_ref().expect("made above")
-}
-
-/// Small chunk calls waiting for one call into the script: their rows copied one after another
-/// into the pool's buffers (the entities, one per query term, the marks), and where the
-/// written rows go back. The rows stay valid until the system's run ends, since commands wait
-/// for it; a chunk call with marks is run at once, since the query reads its marks when it
-/// returns.
-#[derive(Default)]
-struct Batch {
-    rows: usize,
-    /// Per chunk call: its first row in the batch, its rows and its columns.
-    spans: Vec<(usize, usize, Vec<Column>)>,
-    marks: Option<*mut u8>,
-}
-
-impl Batch {
-    /// Copies chunk call `c`'s rows in after the batch's.
-    fn push(&mut self, scope: &v8::PinScope, pool: &mut Vec<Option<Pooled>>, c: &ChunkCall) {
-        let ents = (c.entities as *mut u8, c.rows * 8, true);
-        let marks = c.marks.map(|m| (m, c.rows, false));
-        let parts = std::iter::once(ents)
-            .chain(c.columns.iter().copied())
-            .chain(marks);
-        for (slot, (p, len, _)) in parts.enumerate() {
-            let size = len / c.rows;
-            let b = pooled(scope, pool, slot, BATCH_ROWS * size);
-            // SAFETY: the pooled buffer holds `BATCH_ROWS` rows and the batch has room for
-            // these; the chunk call's rows hold `len` bytes.
-            unsafe { std::ptr::copy_nonoverlapping(p, b.data.add(self.rows * size), len) };
-        }
-        self.spans.push((self.rows, c.rows, c.columns.to_vec()));
-        self.marks = c.marks;
-        self.rows += c.rows;
-    }
-
-    /// Runs the system's `run` over the batched rows and copies the written ones back.
-    fn flush<'s>(
-        &mut self,
-        scope: &mut v8::PinScope<'s, '_>,
-        heap: &Heap,
-        pool: &[Option<Pooled>],
-        call: &Call<'s>,
-    ) -> Result<(), Fail> {
-        let Some((_, _, first)) = self.spans.first() else {
-            return Ok(());
-        };
-        let n = first.len();
-        let pooled = |slot: usize| pool[slot].as_ref().expect("pushed");
-        v8::scope!(let hs, &mut *scope);
-        let mut buffers: Vec<Local<v8::Value>> = Vec::with_capacity(n + 2);
-        for slot in 0..n + 1 + usize::from(self.marks.is_some()) {
-            buffers.push(Local::new(hs, &pooled(slot).buffer).into());
-        }
-        let marks = match self.marks {
-            Some(_) => buffers[n + 1],
-            None => v8::undefined(hs).into(),
-        };
-        let columns = v8::Array::new_with_elements(hs, &buffers[1..n + 1]).into();
-        let r = call.run(hs, heap, self.rows, buffers[0], columns, marks);
-        for (at, rows, columns) in self.spans.drain(..) {
-            for (k, &(p, len, read_only)) in columns.iter().enumerate() {
-                if !read_only {
-                    let from = pooled(k + 1).data.wrapping_add(at * (len / rows));
-                    // SAFETY: as when the rows were copied in.
-                    unsafe { std::ptr::copy_nonoverlapping(from, p, len) };
-                }
-            }
-        }
-        if let Some(m) = self.marks.take() {
-            // SAFETY: a batch with marks holds one chunk call, whose marks hold `rows` bytes.
-            unsafe { std::ptr::copy_nonoverlapping(pooled(n + 1).data, m, self.rows) };
-        }
-        self.rows = 0;
-        r
-    }
-}
-
 /// What every call of one system's `run` passes: the entry point, the system and the clock.
 struct Call<'s> {
     run: Local<'s, v8::Function>,
@@ -745,7 +629,6 @@ impl V8 {
             context: v8::Global::new(scope, context),
             raw: v8::Global::new(scope, raw),
             exports: None,
-            pool: Vec::new(),
         })
     }
 
@@ -808,22 +691,7 @@ impl Engine for V8 {
                 dt: v8::Number::new(scope, dt).into(),
                 step: v8::Number::new(scope, step).into(),
             };
-            let (pool, mut batch) = (&mut kept.pool, Batch::default());
-            let r = feed(&mut |c: &ChunkCall| {
-                if c.rows > COPY_ROWS {
-                    batch.flush(scope, heap, pool, &call)?;
-                    return run_chunk(scope, heap, &call, c);
-                }
-                if batch.rows + c.rows > BATCH_ROWS {
-                    batch.flush(scope, heap, pool, &call)?;
-                }
-                batch.push(scope, pool, c);
-                if c.marks.is_some() {
-                    batch.flush(scope, heap, pool, &call)?;
-                }
-                Ok(())
-            });
-            r.and_then(|()| batch.flush(scope, heap, &kept.pool, &call))
+            feed(&mut |c: &ChunkCall| run_chunk(scope, heap, &call, c))
         })
     }
 

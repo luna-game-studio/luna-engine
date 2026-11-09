@@ -13,7 +13,7 @@ use luna_ecs::{
 };
 use serde_json::Value as Json;
 
-use crate::backend::{Backend, ChunkCall, Engine, Feed};
+use crate::backend::{Backend, ChunkCall, Column, Engine, Feed};
 use crate::raw::{Fail, Scope, Shared};
 use crate::source::Program;
 
@@ -239,10 +239,16 @@ pub(crate) struct ScriptSystem {
     terms: Vec<(usize, bool)>,
     access: SystemAccess,
     fixed: bool,
+    /// The rows of small chunk calls batched together: entities, then each term's.
+    batched: Vec<Vec<u8>>,
 }
 
 /// Rows per call into the script, as the parallel host cuts chunks.
 const ROWS: usize = 4096;
+/// Chunk calls of at most this many rows (without marks) are copied together into calls of
+/// at most [`ROWS`] rows, so a World of many small archetypes costs one call into the script
+/// per [`ROWS`] rows. The host batches, so every backend sees the same calls of `run`.
+const SMALL: usize = 256;
 /// Ends a system run at the chunk call that made an undeclared access.
 const STOPPED: &str = "stopped at an undeclared access";
 
@@ -254,10 +260,13 @@ impl ScriptSystem {
             Access::Read(id) => (size(id), true),
             Access::Write(id) | Access::WriteMarked(id) => (size(id), false),
         });
+        let terms: Vec<_> = terms.collect();
+        let sizes = std::iter::once(size_of::<Entity>()).chain(terms.iter().map(|t| t.0));
         ScriptSystem {
             host,
             index,
-            terms: terms.collect(),
+            batched: sizes.map(|size| vec![0; ROWS * size]).collect(),
+            terms,
             access: SystemAccess::new(world, desc),
             fixed: desc.stage == Stage::Fixed,
         }
@@ -277,8 +286,9 @@ impl ScriptSystem {
         }
     }
 
-    /// Hands the query's chunks to the script in calls of at most [`ROWS`] rows, all within
-    /// one call into the module; stops at the first failure or undeclared access.
+    /// Hands the query's chunks to the script in calls of at most [`ROWS`] rows (small chunk
+    /// calls batched), all within one call into the module; stops at the first failure or
+    /// undeclared access.
     pub(crate) fn run(&mut self, world: &mut World, query: &mut QueryState) {
         let host = &self.host;
         if host.faulted() {
@@ -295,8 +305,17 @@ impl ScriptSystem {
         };
         let (index, terms, shared) = (self.index, &self.terms, &host.shared);
         let mut columns = Vec::with_capacity(terms.len());
+        let mut batch = Batch {
+            data: &mut self.batched,
+            rows: 0,
+            spans: Vec::new(),
+        };
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
             let mut failure = Ok(());
+            let checked = |r: Result<(), Fail>| match r {
+                Ok(()) if shared.violated() => Err((status::DENIED, STOPPED.into())),
+                r => r,
+            };
             query.for_each_chunk_raw(world, |chunk| {
                 let mut start = 0;
                 while failure.is_ok() && start < chunk.len {
@@ -312,14 +331,22 @@ impl ScriptSystem {
                         columns: &columns,
                         marks: (!chunk.marks.is_null()).then(|| chunk.marks.wrapping_add(start)),
                     };
-                    failure = run(&call);
-                    if failure.is_ok() && shared.violated() {
-                        failure = Err((status::DENIED, STOPPED.into()));
-                    }
+                    failure = if call.rows <= SMALL && call.marks.is_none() {
+                        let full = batch.rows + call.rows > ROWS;
+                        let r = if full {
+                            checked(batch.flush(terms, run))
+                        } else {
+                            Ok(())
+                        };
+                        r.map(|()| batch.push(terms, &call))
+                    } else {
+                        // The marks are read as soon as the chunk's callback returns.
+                        checked(batch.flush(terms, run)).and_then(|()| checked(run(&call)))
+                    };
                     start = end;
                 }
             });
-            failure
+            failure.and_then(|()| checked(batch.flush(terms, run)))
         };
         let r = host.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
         let Scope::Chunk { violation, .. } = scope else {
@@ -331,5 +358,67 @@ impl ScriptSystem {
             Some(f) => host.fault(f),
             None => cmds.apply(world),
         }
+    }
+}
+
+/// Rows of small chunk calls copied together into one call of `run`.
+struct Batch<'b> {
+    /// Entities, then each query term's rows; [`ROWS`] rows each.
+    data: &'b mut [Vec<u8>],
+    rows: usize,
+    /// Per chunk call batched: its first row in the batch, its rows and its columns.
+    spans: Vec<(usize, usize, Vec<Column>)>,
+}
+
+impl Batch<'_> {
+    /// Copies chunk call `c`'s rows in after the batch's.
+    fn push(&mut self, terms: &[(usize, bool)], c: &ChunkCall) {
+        let ents = std::iter::once((c.entities as *mut u8, size_of::<Entity>()));
+        let parts = ents.chain(c.columns.iter().zip(terms).map(|(c, t)| (c.0, t.0)));
+        for (buf, (p, size)) in self.data.iter_mut().zip(parts) {
+            // SAFETY: the chunk call's rows hold `c.rows * size` bytes; the buffer holds
+            // `ROWS` rows and the batch has room for these.
+            unsafe {
+                let to = buf.as_mut_ptr().add(self.rows * size);
+                std::ptr::copy_nonoverlapping(p, to, c.rows * size);
+            }
+        }
+        self.spans.push((self.rows, c.rows, c.columns.to_vec()));
+        self.rows += c.rows;
+    }
+
+    /// Runs `run` over the batched rows and copies the written ones back to their chunks, as
+    /// a call over the chunk itself would have left them, whatever it returned.
+    fn flush(
+        &mut self,
+        terms: &[(usize, bool)],
+        run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>,
+    ) -> Result<(), Fail> {
+        if self.rows == 0 {
+            return Ok(());
+        }
+        let (ents, data) = self.data.split_first_mut().expect("the entities' buffer");
+        let columns: Vec<Column> = data
+            .iter_mut()
+            .zip(terms)
+            .map(|(b, &(size, read_only))| (b.as_mut_ptr(), self.rows * size, read_only))
+            .collect();
+        let r = run(&ChunkCall {
+            rows: self.rows,
+            entities: ents.as_ptr(),
+            columns: &columns,
+            marks: None,
+        });
+        for (at, rows, to) in self.spans.drain(..) {
+            for ((buf, &(size, read_only)), &(p, ..)) in data.iter().zip(terms).zip(&to) {
+                if !read_only {
+                    let from = buf[at * size..].as_ptr();
+                    // SAFETY: as in `push`; the chunk's rows are still where they were.
+                    unsafe { std::ptr::copy_nonoverlapping(from, p, rows * size) };
+                }
+            }
+        }
+        self.rows = 0;
+        r
     }
 }
