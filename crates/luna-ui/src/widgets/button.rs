@@ -345,6 +345,7 @@ fn act(world: &mut World, e: Entity, cause: u32) -> bool {
 /// dialog. Returns whether the dialog confirmed or canceled.
 fn pressed(world: &mut World, e: Entity, cause: u32) -> bool {
     super::button_look::open_link(world, e);
+    super::menu_button::pressed(world, e, cause);
     signal(world, "pressed", cause, e);
     super::dialog::pressed(world, e, cause)
 }
