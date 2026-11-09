@@ -28,7 +28,7 @@ pub(crate) struct Glyphs {
     /// Atlas page → texture id.
     pages: HashMap<(AtlasKind, usize), u32>,
     /// The size and direction each label was painted at.
-    painted: HashMap<Entity, ([f32; 2], bool)>,
+    painted: luna_ecs::EntityMap<([f32; 2], bool)>,
 }
 
 impl Glyphs {
@@ -36,7 +36,7 @@ impl Glyphs {
         Glyphs {
             atlas: GlyphAtlas::new(PAGE, MAX_PAGES),
             pages: HashMap::new(),
-            painted: HashMap::new(),
+            painted: Default::default(),
         }
     }
 
@@ -147,8 +147,20 @@ impl Glyphs {
             return;
         };
         let db = t.db();
+        // Rasterized on several threads first; only placing them in the atlas is serial.
+        let atlas = &self.atlas;
+        let mut todo: Vec<GlyphKey> = (keys.iter())
+            .filter(|&&k| atlas.cached(db, k).is_none())
+            .map(|&k| atlas.stored_key(db, k))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        todo.retain(|&k| seen.insert(k));
+        let images = crate::layout::par_map_from(world, 2, &todo, |k| luna_text::rasterize(db, &k));
+        let mut images: HashMap<GlyphKey, Option<luna_text::GlyphImage>> =
+            todo.into_iter().zip(images).collect();
         for &key in keys {
-            if let Some(a) = self.atlas.glyph(db, key) {
+            let image = images.remove(&self.atlas.stored_key(db, key)).flatten();
+            if let Some(a) = self.atlas.glyph_rasterized(db, key, image) {
                 self.pages
                     .entry((a.kind, a.page))
                     .or_insert_with(|| new_page(id(), ui));

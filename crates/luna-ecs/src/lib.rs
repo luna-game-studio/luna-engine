@@ -19,7 +19,7 @@ pub use component::__private;
 pub use component::{
     Component, ComponentDesc, ComponentFlags, ComponentId, FieldDesc, FieldType, ScalarKind,
 };
-pub use entity::Entity;
+pub use entity::{Entity, EntityHasher, EntityMap, EntitySet, EntityState};
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 pub use hierarchy::{Disabled, Hierarchy, Prefab};
 #[doc(hidden)]

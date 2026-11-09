@@ -46,6 +46,32 @@ impl Entity {
     }
 }
 
+/// Hashes entity ids for maps keyed by them: a multiply per word instead of the default
+/// hasher's rounds. Not for keys someone else picks.
+#[derive(Clone, Copy, Default)]
+pub struct EntityHasher(u64);
+
+impl std::hash::Hasher for EntityHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 29)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// Builds [`EntityHasher`]s.
+pub type EntityState = std::hash::BuildHasherDefault<EntityHasher>;
+/// A map keyed by entity, hashed with [`EntityHasher`].
+pub type EntityMap<V> = std::collections::HashMap<Entity, V, EntityState>;
+/// A set of entities, hashed with [`EntityHasher`].
+pub type EntitySet = std::collections::HashSet<Entity, EntityState>;
+
 impl std::fmt::Debug for Entity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.provisional_index() {

@@ -198,3 +198,26 @@ fn a_cached_glyph_is_read_without_rasterizing_and_a_new_one_is_not() {
     let big = atlas.cached(&db, msdf(64.0));
     assert_eq!(big, Some(atlas.glyph(&db, msdf(64.0))));
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_glyph_rasterized_ahead_is_placed_as_glyph_places_it() {
+    let mut db = FontDb::new();
+    let font = load(&mut db, INTER);
+    let (mut here, mut ahead) = (GlyphAtlas::new(256, 4), GlyphAtlas::new(256, 4));
+    let msdf = GlyphKey {
+        mode: RasterMode::Msdf,
+        ..key(&db, font, 'B', 40.0)
+    };
+    for k in [key(&db, font, 'A', 16.0), key(&db, font, ' ', 16.0), msdf] {
+        let at = here.stored_key(&db, k);
+        let image = rasterize(&db, &at);
+        let g = here.glyph(&db, k);
+        assert_eq!(ahead.glyph_rasterized(&db, k, image), g);
+        if let Some(g) = g {
+            assert_eq!(stored(&here, &g), stored(&ahead, &g));
+        }
+    }
+    // Cached: the image given is not needed.
+    let a = key(&db, font, 'A', 16.0);
+    assert_eq!(ahead.glyph_rasterized(&db, a, None), here.glyph(&db, a));
+}

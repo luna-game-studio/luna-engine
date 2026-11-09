@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, World, component};
 use luna_text::{
@@ -560,10 +560,10 @@ pub struct UiText {
     default_entity: Option<Entity>,
     ready: bool,
     /// By entity, in shards so nodes shaping in parallel rarely wait for each other.
-    nodes: Vec<Mutex<HashMap<Entity, NodeText>>>,
+    nodes: Vec<Mutex<luna_ecs::EntityMap<NodeText>>>,
     /// Shaped paragraphs by style and text, shared by the nodes that show the same text; in
     /// shards by key.
-    shared: Vec<Mutex<HashMap<SharedKey, Arc<Paragraph>>>>,
+    shared: Vec<RwLock<HashMap<SharedKey, Arc<Paragraph>>>>,
     /// Paragraphs shaped since the last [`UiText::take_shaped`].
     shaped: AtomicU32,
     font_logs: Vec<ChangeCursor>,
@@ -627,7 +627,7 @@ impl UiText {
             default_entity: None,
             ready: false,
             nodes: (0..NODE_SHARDS).map(|_| Mutex::default()).collect(),
-            shared: (0..NODE_SHARDS).map(|_| Mutex::default()).collect(),
+            shared: (0..NODE_SHARDS).map(|_| RwLock::default()).collect(),
             shaped: AtomicU32::new(0),
             font_logs: vec![
                 track::<UiFont>(world),
@@ -651,7 +651,7 @@ impl UiText {
         self.shaped.swap(0, Ordering::Relaxed)
     }
 
-    fn shared_shard(&self, key: &SharedKey) -> &Mutex<HashMap<SharedKey, Arc<Paragraph>>> {
+    fn shared_shard(&self, key: &SharedKey) -> &RwLock<HashMap<SharedKey, Arc<Paragraph>>> {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
         let h = BuildHasherDefault::<DefaultHasher>::default().hash_one(key);
         &self.shared[h as usize % NODE_SHARDS]
@@ -660,12 +660,12 @@ impl UiText {
     /// A paragraph shaped for another node with the same text and style.
     fn shared(&self, style: &Style, text: &str) -> Option<Arc<Paragraph>> {
         let key = shared_key(style, text);
-        self.shared_shard(&key).lock().unwrap().get(&key).cloned()
+        self.shared_shard(&key).read().unwrap().get(&key).cloned()
     }
 
     fn share(&self, style: &Style, text: &str, p: &Arc<Paragraph>) {
         let key = shared_key(style, text);
-        let mut shard = self.shared_shard(&key).lock().unwrap();
+        let mut shard = self.shared_shard(&key).write().unwrap();
         // shortcut: a full shard starts over; keep the most used paragraphs if texts churn.
         if shard.len() >= SHARED_PER_SHARD {
             shard.clear();
@@ -673,7 +673,7 @@ impl UiText {
         shard.insert(key, p.clone());
     }
 
-    fn node_shard(&self, e: Entity) -> &Mutex<HashMap<Entity, NodeText>> {
+    fn node_shard(&self, e: Entity) -> &Mutex<luna_ecs::EntityMap<NodeText>> {
         let h = e.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58;
         &self.nodes[h as usize % NODE_SHARDS]
     }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use etagere::{AllocId, AtlasAllocator, size2};
 
 use crate::fonts::FontDb;
-use crate::raster::{GlyphKey, ImageFormat, RasterMode, rasterize};
+use crate::raster::{GlyphImage, GlyphKey, ImageFormat, RasterMode, rasterize};
 
 /// The page set a glyph lives in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -195,12 +195,40 @@ impl GlyphAtlas {
 
     pub fn glyph(&mut self, db: &FontDb, key: GlyphKey) -> Option<AtlasGlyph> {
         let stored = stored_key(db, key);
+        self.glyph_with(db, key, || rasterize(db, &stored))
+    }
+
+    /// The key glyph `key` is rasterized and kept under (MSDF glyphs share one image for every
+    /// size), to rasterize it ahead with [`rasterize`].
+    pub fn stored_key(&self, db: &FontDb, key: GlyphKey) -> GlyphKey {
+        stored_key(db, key)
+    }
+
+    /// [`GlyphAtlas::glyph`] for a glyph rasterized ahead, perhaps on another thread: `image`
+    /// is what [`rasterize`] gives for its [`GlyphAtlas::stored_key`], used only when the glyph
+    /// is not cached.
+    pub fn glyph_rasterized(
+        &mut self,
+        db: &FontDb,
+        key: GlyphKey,
+        image: Option<GlyphImage>,
+    ) -> Option<AtlasGlyph> {
+        self.glyph_with(db, key, || image)
+    }
+
+    fn glyph_with(
+        &mut self,
+        db: &FontDb,
+        key: GlyphKey,
+        image: impl FnOnce() -> Option<GlyphImage>,
+    ) -> Option<AtlasGlyph> {
+        let stored = stored_key(db, key);
         let revision = db.revision(key.font);
         let cached = self.entries.get(&stored).filter(|e| e.revision == revision);
         let slot = match cached {
             Some(entry) => entry.slot,
             None => {
-                let slot = self.insert(db, stored);
+                let slot = self.insert(stored, image());
                 if let Some(old) = self.entries.insert(stored, Entry { revision, slot })
                     && let Some((g, id)) = old.slot
                 {
@@ -214,8 +242,12 @@ impl GlyphAtlas {
         Some(scaled(glyph, key, stored))
     }
 
-    fn insert(&mut self, db: &FontDb, key: GlyphKey) -> Option<(AtlasGlyph, AllocId)> {
-        let image = rasterize(db, &key)?;
+    fn insert(
+        &mut self,
+        key: GlyphKey,
+        image: Option<GlyphImage>,
+    ) -> Option<(AtlasGlyph, AllocId)> {
+        let image = image?;
         let (kind, bpp) = match image.format {
             ImageFormat::Coverage => (AtlasKind::Coverage, 1),
             ImageFormat::Lcd | ImageFormat::Color => (AtlasKind::Color, 4),

@@ -18,7 +18,7 @@ pub mod arrangers;
 pub mod fit;
 pub mod place;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use arrangers::{Arranger, Me, arranged, kid, min_max};
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
@@ -279,7 +279,7 @@ struct Touch {
 pub(crate) struct Cache {
     logs: Vec<(ChangeCursor, Source)>,
     trees: Vec<Tree>,
-    index: HashMap<Entity, (u32, u32)>,
+    index: luna_ecs::EntityMap<(u32, u32)>,
     rebuild: bool,
     full: bool,
     dirty: bool,
@@ -391,7 +391,7 @@ impl Cache {
         Cache {
             logs,
             trees: Vec::new(),
-            index: HashMap::new(),
+            index: Default::default(),
             rebuild: true,
             full: true,
             dirty: false,
@@ -586,7 +586,9 @@ impl Cache {
     /// many nodes the rebuilt pre-orders hold.
     fn rebuild_trees(&mut self, world: &mut World, changed: &[(Entity, Source)]) -> u32 {
         let all = std::mem::take(&mut self.rebuild);
-        let mut stale = HashSet::new();
+        let mut stale = luna_ecs::EntitySet::default();
+        // The root above each parent met, found once.
+        let mut root_of: luna_ecs::EntityMap<Entity> = Default::default();
         for &(e, src) in changed {
             let at = self.index.get(&e).copied();
             match src {
@@ -599,8 +601,14 @@ impl Cache {
                 stale.insert(self.trees[t as usize].o.entities[0]);
             }
             if world.get::<UiNode>(e).is_some() {
-                let up = std::iter::successors(Some(e), |&x| tree::parent(world, x));
-                stale.insert(up.last().unwrap());
+                let root = match tree::parent(world, e) {
+                    None => e,
+                    Some(p) => *root_of.entry(p).or_insert_with(|| {
+                        let up = std::iter::successors(Some(p), |&x| tree::parent(world, x));
+                        up.last().unwrap()
+                    }),
+                };
+                stale.insert(root);
             }
         }
         if !all && stale.is_empty() {
@@ -838,9 +846,19 @@ pub(crate) fn par_map<I: Copy + Sync, T: Send>(
     idx: &[I],
     f: impl Fn(I) -> T + Sync + Send,
 ) -> Vec<T> {
+    par_map_from(world, 64, idx, f)
+}
+
+/// [`par_map`] for items worth a thread from `min` of them.
+pub(crate) fn par_map_from<I: Copy + Sync, T: Send>(
+    world: &World,
+    min: usize,
+    idx: &[I],
+    f: impl Fn(I) -> T + Sync + Send,
+) -> Vec<T> {
     // Each thread reads the text cache once for all the items it works on.
     #[cfg(not(target_arch = "wasm32"))]
-    if idx.len() >= 64 {
+    if idx.len() >= min {
         use rayon::prelude::*;
         let hold = || crate::text::hold(world);
         return idx.par_iter().map_init(hold, |_, &i| f(i)).collect();
@@ -914,7 +932,7 @@ fn arrange(
     i: u32,
     slots: &[Option<UiRect>],
     env: &Env,
-    index: &HashMap<Entity, (u32, u32)>,
+    index: &luna_ecs::EntityMap<(u32, u32)>,
 ) -> Arranged {
     let o = &tree.o;
     let f = tree.flags[i as usize];

@@ -183,7 +183,7 @@ struct Pool {
     aabbs: Vec<Option<[f32; 4]>>,
     origin: [f32; 2],
     /// Where each visited node is in `seen`, built when first needed after a walk.
-    at: Option<HashMap<Entity, u32>>,
+    at: Option<luna_ecs::EntityMap<u32>>,
 }
 
 /// A node as the last walk visited it.
@@ -272,15 +272,15 @@ pub(crate) struct Draw {
     box_logs: Vec<ChangeCursor>,
     /// Components the walk reads.
     walk_logs: Vec<ChangeCursor>,
-    runs: HashMap<Entity, Run>,
+    runs: luna_ecs::EntityMap<Run>,
     /// By root (the top of a node's tree, drawn or not).
-    pools: HashMap<Entity, Pool>,
+    pools: luna_ecs::EntityMap<Pool>,
     /// The roots whose draw lists are published.
     published: BTreeSet<Entity>,
     textures: atlas::Textures,
     images: Images,
     /// Texture entity → nodes drawing with it.
-    users: HashMap<Entity, BTreeSet<Entity>>,
+    users: luna_ecs::EntityMap<BTreeSet<Entity>>,
     /// Nodes, primitives and batches in the order lists of the last walk.
     drawn: u32,
     primitives: u32,
@@ -298,7 +298,7 @@ pub(crate) struct Draw {
     scales: HashMap<Entity, f32>,
     /// Nodes whose drawing follows their size only through their rect: drawn again at a new
     /// size without being painted.
-    relocs: HashMap<Entity, Reloc>,
+    relocs: luna_ecs::EntityMap<Reloc>,
     /// The roots the last walk drew (root, layer, scale) and whether it snapped to pixels.
     walked: Vec<(Entity, i32, f32)>,
     snapped: bool,
@@ -428,18 +428,18 @@ impl Draw {
                 changed::<UiSettings>(world),
                 world.track_blob_changes(wgsl),
             ],
-            runs: HashMap::new(),
-            pools: HashMap::new(),
+            runs: Default::default(),
+            pools: Default::default(),
             published: BTreeSet::new(),
             textures: atlas::Textures::default(),
             images: Images::default(),
-            users: HashMap::new(),
+            users: Default::default(),
             drawn: 0,
             primitives: 0,
             batches: 0,
             ready: false,
             glyphs: glyphs::Glyphs::new(),
-            relocs: HashMap::new(),
+            relocs: Default::default(),
             root_log: changed::<UiRoot>(world),
             scales: HashMap::new(),
             walked: vec![],
@@ -557,7 +557,7 @@ impl Draw {
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
-        let (mut sized, mut moved): (Vec<Entity>, HashSet<Entity>) = Default::default();
+        let (mut sized, mut moved): (Vec<Entity>, luna_ecs::EntitySet) = Default::default();
         for (i, c) in self.geometry_logs.iter_mut().enumerate() {
             match i < RECT_LOGS {
                 true => sized.extend(read(world, c)),
@@ -872,6 +872,9 @@ impl Draw {
             }
         }
         let cleared = self.glyphs.cleared();
+        // Room made once: growing these maps would move their entries again and again.
+        self.runs.reserve(nodes.len());
+        self.relocs.reserve(nodes.len());
         for (e, (d, ready)) in nodes.into_iter().zip(drawings) {
             let ready = ready.ok();
             // A page cleared for a node painted here takes glyphs the others found.
@@ -1434,7 +1437,7 @@ struct Inherit {
 
 struct Walk<'a> {
     world: &'a World,
-    runs: &'a HashMap<Entity, Run>,
+    runs: &'a luna_ecs::EntityMap<Run>,
     root: Entity,
     pool: &'a mut Pool,
     wgsl: BlobId,
@@ -1931,7 +1934,7 @@ struct Item {
 /// a change of the layer drawn into or shown.
 fn batch(
     items: &[Item],
-    runs: &HashMap<Entity, Run>,
+    runs: &luna_ecs::EntityMap<Run>,
     pool: &Pool,
     scale: f32,
     order: &mut Vec<u32>,

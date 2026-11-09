@@ -3,7 +3,7 @@
 //! reads. Layout and drawing follow that blob, so a theme change relayouts and repaints only
 //! the nodes whose values changed, and those nodes get `theme_changed`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -117,7 +117,7 @@ enum Scope {
 /// as of the last refresh.
 pub(crate) struct Styles {
     logs: Vec<(ChangeCursor, Scope)>,
-    parents: HashMap<Entity, Option<Entity>>,
+    parents: luna_ecs::EntityMap<Option<Entity>>,
     ready: bool,
 }
 
@@ -169,7 +169,7 @@ impl Styles {
         }
         Styles {
             logs,
-            parents: HashMap::new(),
+            parents: Default::default(),
             ready: false,
         }
     }
@@ -184,6 +184,24 @@ struct Shared {
     variation: u32,
     overrides: Vec<u8>,
     themes: Vec<Entity>,
+}
+
+/// The items node `e` reads and what resolves them; none when it reads none.
+fn shared(world: &World, e: Entity) -> Option<(Items, Shared)> {
+    world.get::<UiNode>(e)?;
+    let items = kinds::theme_items(world, e);
+    if items.is_empty() {
+        return None;
+    }
+    let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
+    let key = Shared {
+        items: (items.as_ptr() as usize, items.len()),
+        type_name: s.type_name,
+        variation: s.variation,
+        overrides: blob_bytes(world, e, OVERRIDES_BLOB).to_vec(),
+        themes: cascade::themes(world, e),
+    };
+    Some((items, key))
 }
 
 /// Whether the default theme is missing or was built for another scale or default font.
@@ -210,7 +228,8 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
         super::default_theme::build(world, s.theme_scale, s.default_font);
     }
     let (mut everything, mut moved) = (!st.ready, false);
-    let (mut nodes, mut subtrees, mut themes) = (BTreeSet::new(), vec![], vec![]);
+    let mut nodes = luna_ecs::EntitySet::default();
+    let (mut subtrees, mut themes) = (vec![], vec![]);
     for (cursor, scope) in &mut st.logs {
         let Some(list) = world.read_changes(cursor) else {
             everything = true;
@@ -260,6 +279,9 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
         st.parents.retain(|&e, _| world.contains(e));
     }
     st.ready = true;
+    // In entity order, as before the set was hashed.
+    let mut nodes: Vec<Entity> = nodes.into_iter().collect();
+    nodes.sort_unstable();
     restyle(world, nodes, Some(pending));
 }
 
@@ -283,27 +305,18 @@ fn restyle(
     mut pending: Option<&mut events::Pending>,
 ) {
     let id = world.register_blob(RESOLVED_BLOB);
+    let nodes: Vec<Entity> = nodes.into_iter().collect();
+    // What each node reads, worked out in parallel.
+    let keys = crate::layout::par_map(world, &nodes, |e| shared(world, e));
     // Nodes that read the same items of the same type, with the same own items, under the same
     // themes resolve the same values.
     let mut shared: HashMap<Shared, Vec<u8>> = HashMap::new();
     let mut ids: HashMap<(usize, usize), u16> = HashMap::new();
-    for e in nodes {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, key) in nodes.into_iter().zip(keys) {
+        let Some((items, key)) = key else {
             continue;
-        }
-        let items = kinds::theme_items(world, e);
-        if items.is_empty() {
-            continue;
-        }
-        let list = (items.as_ptr() as usize, items.len());
-        let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
-        let key = Shared {
-            items: list,
-            type_name: s.type_name,
-            variation: s.variation,
-            overrides: blob_bytes(world, e, OVERRIDES_BLOB).to_vec(),
-            themes: cascade::themes(world, e),
         };
+        let list = key.items;
         let values = shared.entry(key).or_insert_with(|| {
             let n = *ids.entry(list).or_insert_with(|| list_id(items));
             let mut head = [0; 16];

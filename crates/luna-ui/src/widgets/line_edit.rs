@@ -300,12 +300,12 @@ pub(crate) static FIELDS: luna_app::Slot<UiTextFields> = luna_app::Slot::new();
 
 #[derive(Default)]
 pub struct UiTextFields {
-    buffers: HashMap<Entity, TextBuffer>,
+    buffers: luna_ecs::EntityMap<TextBuffer>,
     events: Option<EventCursor>,
     /// Per spin box: the number, prefix and suffix last shown.
     pub(crate) spin: HashMap<Entity, [String; 3]>,
     /// Per field: the size its scroll was fitted to.
-    sizes: HashMap<Entity, [f32; 2]>,
+    sizes: luna_ecs::EntityMap<[f32; 2]>,
     follow: Option<Follow>,
 }
 
@@ -1384,6 +1384,7 @@ pub(crate) fn sync(world: &mut World) {
         }
     }
     add_parts(world, &fields);
+    let mut visited = Vec::with_capacity(fields.len());
     for e in fields {
         if world.get::<UiNode>(e).is_none() || world.get::<UiLineEdit>(e).is_none() {
             continue;
@@ -1405,7 +1406,19 @@ pub(crate) fn sync(world: &mut World) {
         let width = FIELDS
             .read(world)
             .and_then(|f| f.sizes.get(&e).map(|s| s[0]));
-        if let Some(p) = placement(world, e, &b, width) {
+        visited.push((e, te, b, width));
+    }
+    // Where each field's parts go, worked out in parallel: a field's placement reads only its
+    // own parts.
+    let placements = {
+        let w = &*world;
+        crate::layout::par_map(w, &(0..visited.len()).collect::<Vec<_>>(), |k| {
+            let (e, _, b, width) = &visited[k];
+            placement(w, *e, b, *width)
+        })
+    };
+    for ((e, te, b, _), p) in visited.into_iter().zip(placements) {
+        if let Some(p) = p {
             place(world, e, p);
         }
         drag_and_drop(world, e, &te, &b);

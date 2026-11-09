@@ -34,7 +34,7 @@ pub struct World {
     pub(crate) blob_names: Vec<String>,
     blob_by_name: HashMap<String, BlobId>,
     /// The blobs each entity holds; entities without blobs have no entry.
-    pub(crate) blobs: HashMap<Entity, Vec<HeldBlob>>,
+    pub(crate) blobs: crate::EntityMap<Vec<HeldBlob>>,
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     pub(crate) channels: Vec<Channel>,
@@ -221,7 +221,7 @@ impl World {
             change_logs: Vec::new(),
             blob_names: Vec::new(),
             blob_by_name: HashMap::new(),
-            blobs: HashMap::new(),
+            blobs: Default::default(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
             symbols: Symbols::default(),

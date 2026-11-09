@@ -179,3 +179,19 @@ fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones
     }
     assert_eq!(linked, 2 * n(5_000));
 }
+
+#[test]
+fn entity_maps_keep_every_entity_apart() {
+    let mut world = World::new();
+    let es: Vec<Entity> = (0..n(10_000)).map(|_| world.spawn_empty()).collect();
+    world.despawn(es[0]);
+    let reused = world.spawn_empty();
+    assert_eq!(reused.index(), es[0].index());
+    let mut map = luna_ecs::EntityMap::default();
+    for (i, &e) in es.iter().chain([&reused]).enumerate() {
+        map.insert(e, i);
+    }
+    assert_eq!(map.len(), es.len() + 1);
+    assert_eq!(map[&reused], es.len());
+    assert!(es.iter().enumerate().all(|(i, e)| map[e] == i));
+}

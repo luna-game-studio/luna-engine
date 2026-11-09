@@ -143,26 +143,35 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
     pending.queued.clear();
     let mut pending = std::mem::take(&mut pending.list);
     let roots = layout::roots(world);
-    // Each parent's children by sibling position, indexed once.
-    let mut positions: std::collections::HashMap<Entity, std::collections::HashMap<Entity, u32>> =
-        Default::default();
+    // Each parent's children by sibling position and each parent's path, worked out once.
+    let mut positions: luna_ecs::EntityMap<luna_ecs::EntityMap<u32>> = Default::default();
+    let mut paths: luna_ecs::EntityMap<Vec<u32>> = Default::default();
     let mut key = |e: Entity| {
         // The path of sibling positions from the root; `u32::MAX` first for a detached tree.
-        let mut path = Vec::new();
-        let mut x = e;
-        loop {
-            let Some(p) = tree::parent(world, x) else {
-                let r = roots.iter().position(|&r| r == x);
-                path.push(r.map_or(u32::MAX, |r| r as u32));
-                break;
-            };
+        // Climbs to the first ancestor whose path is known, then comes back down.
+        let (mut up, mut x) = (vec![], e);
+        let mut path = loop {
+            if let Some(p) = paths.get(&x) {
+                break p.clone();
+            }
+            match tree::parent(world, x) {
+                Some(p) => {
+                    up.push((x, p));
+                    x = p;
+                }
+                None => {
+                    let r = roots.iter().position(|&r| r == x);
+                    break vec![r.map_or(u32::MAX, |r| r as u32)];
+                }
+            }
+        };
+        for (x, p) in up.into_iter().rev() {
+            paths.entry(p).or_insert_with(|| path.clone());
             let at = positions
                 .entry(p)
                 .or_insert_with(|| world.children(p).zip(0..).collect());
             path.push(at.get(&x).copied().unwrap_or(0));
-            x = p;
         }
-        path.reverse();
         path
     };
     let mut keyed: Vec<_> = pending.drain(..).map(|p| (key(p.0), p)).collect();
