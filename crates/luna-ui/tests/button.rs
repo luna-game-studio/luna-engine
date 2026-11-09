@@ -457,12 +457,12 @@ fn a_finger_leaving_the_button_does_not_act() {
 #[test]
 fn press_acts_like_an_accessibility_click() {
     let (mut ui, [a, b, _], g) = group();
-    press(ui.world(), a);
+    press(ui.world(), a).unwrap();
     assert_eq!(
         signals(&mut ui),
         [s("pressed", g), toggled(a, true), s("pressed", a)]
     );
-    press(ui.world(), b);
+    press(ui.world(), b).unwrap();
     assert_eq!(
         signals(&mut ui),
         [
@@ -473,7 +473,7 @@ fn press_acts_like_an_accessibility_click() {
         ]
     );
     let (mut ui, c) = button("button");
-    press(ui.world(), c);
+    press(ui.world(), c).unwrap();
     assert_eq!(signals(&mut ui), [s("pressed", c)]);
 }
 

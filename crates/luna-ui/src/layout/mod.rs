@@ -144,6 +144,12 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .get(&kind)
         .copied()
         .or_else(|| {
+            widgets::button::is_text_button(world, e).then_some(MeasureFn {
+                min: widgets::button::measure,
+                height_for_width: true,
+            })
+        })
+        .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
                 height_for_width: true,
@@ -320,6 +326,11 @@ impl Cache {
             track::<widgets::visuals::UiSeparator>(world, Source::Kind),
             track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
+            // A button's state picks the style box its minimum holds.
+            track::<widgets::button::UiPressable>(world, Source::Kind),
+            track::<widgets::button::UiButton>(world, Source::Kind),
+            track::<widgets::button::UiCheck>(world, Source::Kind),
+            track::<widgets::button::UiLink>(world, Source::Kind),
             // shortcut: a texture's size relayouts everything; dirty only its texture rects
             // when textures change often.
             track::<draw::UiTexture>(world, Source::Everything),

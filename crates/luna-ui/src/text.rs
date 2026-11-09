@@ -841,6 +841,16 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
         stacked_outlines: vec![],
         stacked_shadows: vec![],
     };
+    if let Some(color) = crate::widgets::button::text_color(world, e) {
+        // A button's text has no shadows and its colour follows its state.
+        return LabelStyle {
+            color,
+            paragraph_spacing: 0.0,
+            shadow_color: [0.0; 4],
+            shadow_outline_size: 0.0,
+            ..base
+        };
+    }
     let Some((se, s)) = settings else {
         return base;
     };

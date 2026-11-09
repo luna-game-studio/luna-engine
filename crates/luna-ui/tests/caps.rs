@@ -262,5 +262,5 @@ fn ui_set_refuses_outputs_and_tree_links_but_takes_node_flags() {
             .unwrap_err();
         assert!(err.to_string().contains(comp), "{err}");
     }
-    assert!(app.invoke("ui.spawn", json!({"kind": "button"})).is_err());
+    assert!(app.invoke("ui.spawn", json!({"kind": "no_such_kind"})).is_err());
 }

@@ -13,6 +13,11 @@ use luna_ecs::{Entity, World, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, INPUT_TOUCH, InputEvent};
 
+pub use super::button_look::{
+    CHECK_BOX, CHECK_SWITCH, UNDERLINE_ALWAYS, UNDERLINE_NEVER, UNDERLINE_ON_HOVER, URI_BLOB,
+    UiButton, UiCheck, UiLink, set_link_uri,
+};
+use crate::text::{self, UiLabel};
 use crate::*;
 
 /// `UiPressable::action_mode` values: the button acts when pressed or when released.
@@ -82,19 +87,51 @@ component! {
     pub struct UiButtonGroup { pub allow_unpress: bool }
 }
 
+/// Godot's pointing-hand cursor shape (`UiMouse::cursor`), a link button's.
+pub const CURSOR_POINTING_HAND: u8 = 2;
+
 pub(crate) fn register(world: &mut World) {
     world.register::<UiPressable>();
     world.register::<UiButtonGroup>();
+    super::button_look::register(world);
 }
 
 /// Defines the button kinds when they are missing.
 pub(crate) fn define_kinds(world: &mut World) {
-    let focus = UiFocus {
-        mode: FOCUS_ALL,
+    let focus = |mode| UiFocus {
+        mode,
         ..UiFocus::default()
     };
+    // Godot's Button centres its text and trims only the spaces ending a wrapped line.
+    let text = |h_align| UiLabel {
+        h_align,
+        trim_flags: 128,
+        ..UiLabel::default()
+    };
     if let Some(e) = kinds::define(world, "button", "Button") {
-        world.insert(e, (UiPressable::default(), focus));
+        world.insert(e, (UiPressable::default(), UiButton::default()));
+        world.insert(e, (text(text::ALIGN_H_CENTER), focus(FOCUS_ALL)));
+    }
+    let toggle = UiPressable {
+        toggle_mode: true,
+        ..UiPressable::default()
+    };
+    for (name, class, style) in [
+        ("check_box", "CheckBox", CHECK_BOX),
+        ("check_button", "CheckButton", CHECK_SWITCH),
+    ] {
+        if let Some(e) = kinds::define(world, name, class) {
+            world.insert(e, (toggle, UiButton::default(), UiCheck { style }));
+            world.insert(e, (text(text::ALIGN_LEFT), focus(FOCUS_ALL)));
+        }
+    }
+    if let Some(e) = kinds::define(world, "link_button", "LinkButton") {
+        let mouse = UiMouse {
+            cursor: CURSOR_POINTING_HAND,
+            ..UiMouse::default()
+        };
+        world.insert(e, (UiPressable::default(), UiLink::default(), mouse));
+        world.insert(e, (UiLabel::default(), focus(FOCUS_ACCESSIBILITY)));
     }
 }
 
@@ -289,6 +326,12 @@ fn act(world: &mut World, e: Entity, cause: u32) {
         let on = pressable(world, e).is_some_and(|p| p.pressed);
         emit_toggled(world, e, on, cause);
     }
+    pressed(world, e, cause);
+}
+
+/// `e` emits `pressed`; a link button opens its URI first.
+fn pressed(world: &mut World, e: Entity, cause: u32) {
+    super::button_look::open_link(world, e);
     signal(world, "pressed", cause, e);
 }
 
@@ -423,7 +466,7 @@ pub fn press(world: &mut World, e: Entity) -> Result<(), String> {
                 }
                 emit_toggled(world, e, !p.pressed, cause);
             }
-            signal(world, "pressed", cause, e);
+            pressed(world, e, cause);
             Ok(())
         }
         Some(_) => Err(format!("button {} is disabled", e.to_bits())),
@@ -448,6 +491,18 @@ fn hovered(world: &World, e: Entity) -> bool {
     world
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_HOVERED != 0)
+}
+
+pub(crate) use super::button_look::{drawing, is_text_button, measure, text_color, text_draws};
+
+/// The theme items a button reads.
+pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    super::button_look::theme_items(world, e)
+}
+
+/// Whether node `e` draws as a button.
+pub(crate) fn draws(world: &World, e: Entity) -> bool {
+    world.get::<UiPressable>(e).is_some()
 }
 
 /// How button `e` shows (`DRAW_*`, Godot's `get_draw_mode`).

@@ -133,7 +133,9 @@ pub fn names(world: &mut World) -> Vec<String> {
 /// (data type, item name).
 pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static str)] {
     use crate::style::*;
-    if world.get::<UiBox>(e).is_some() {
+    if let Some(items) = widgets::button::theme_items(world, e) {
+        items
+    } else if world.get::<UiBox>(e).is_some() {
         &[(DATA_CONSTANT, "separation")]
     } else if world.get::<text::UiLabel>(e).is_some() {
         &[
