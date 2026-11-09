@@ -21,6 +21,7 @@ pub mod events;
 pub mod input;
 mod kinds;
 pub mod layout;
+pub mod overlay;
 pub mod style;
 pub mod testing;
 pub mod text;
@@ -58,6 +59,7 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use overlay::*;
 pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
@@ -118,6 +120,7 @@ pub fn init(world: &mut World) {
     world.register::<UiFlow>();
     events::channel(world);
     input::register(world);
+    overlay::register(world);
     draw::register(world);
     style::register(world);
     text::register(world);
@@ -143,6 +146,7 @@ impl Module for UiModule {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
             .provides_api(api::ui_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
+            .provides_api(window_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -155,11 +159,20 @@ impl Module for UiModule {
             .collect();
         let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
+        ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
+            overlay::sync_windows(w, events::CAUSE_API)
+        });
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
             c.lock().unwrap().frame(w)
+        });
+        let c = cache.clone();
+        ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
+            if overlay::after_layout(w) {
+                c.lock().unwrap().frame(w)
+            }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
             events::flush(w, &mut cache.lock().unwrap().events)
@@ -168,6 +181,7 @@ impl Module for UiModule {
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
+        overlay::provide(ctx)?;
         caps::register(ctx)
     }
 

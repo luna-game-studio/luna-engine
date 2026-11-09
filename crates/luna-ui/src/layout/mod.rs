@@ -292,6 +292,8 @@ impl Cache {
             track::<UiNode>(world, Source::Tree),
             track::<Hierarchy>(world, Source::Tree),
             track::<UiRoot>(world, Source::Root),
+            track::<overlay::UiWindow>(world, Source::Root),
+            track::<overlay::UiContentScale>(world, Source::Root),
             track::<UiPlace>(world, Source::Place),
             track::<UiCanvas>(world, Source::Canvas),
             track::<UiTransform>(world, Source::Visual),
@@ -949,9 +951,11 @@ fn place_of(world: &World, e: Entity) -> UiPlace {
     world.get::<UiPlace>(e).copied().unwrap_or_default()
 }
 
-/// The context of a root: its rect is its logical size.
+/// The context of a root: its rect is its logical size, its transform the one into the
+/// screen.
 pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
-    let size = world.get::<UiRoot>(e).map_or([0.0; 2], |r| r.size);
+    // A window's position and a content scale move the root's space within the screen.
+    let (size, xform) = overlay::root_frame(world, e);
     let p = place_of(world, e);
     let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
     let mut flags = if canvas.visible {
@@ -969,7 +973,7 @@ pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
         },
         max: [-1.0; 2],
         g: UiGlobal {
-            xform: IDENTITY,
+            xform,
             modulate: world.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color),
             z: canvas.z_index,
             clip: 0,

@@ -153,6 +153,10 @@ pub(crate) fn find_in(world: &World, root: Entity, p: [f32; 2]) -> Option<Entity
     if !input || !visible(world, root) {
         return None;
     }
+    // Black bars and the space around a window hold none of its content.
+    if overlay::clips_input(world, root) && !has_point(world, root, p) {
+        return None;
+    }
     hit_roots(world, root)
         .into_iter()
         .rev()
@@ -169,12 +173,17 @@ pub(crate) fn screens(world: &mut World) -> Vec<Entity> {
     roots.into_iter().map(|(e, _)| e).collect()
 }
 
-/// The UI node under `p` (logical units of the screen), as last laid out: screen roots by
+/// The UI node under `p` (logical units of the screen), as last laid out: the topmost shown
+/// window whose rect (with its title bar and resize margins) holds `p`, else screen roots by
 /// layer, the highest first; within a tree later siblings before earlier ones and children
 /// before their parent. Hidden nodes and nodes that ignore the mouse are never found, though
 /// their children are; a node that clips its contents hides its children outside its rect
 /// (Godot: `Viewport::gui_find_control`).
 pub fn find_control(world: &mut World, p: [f32; 2]) -> Option<Entity> {
+    // A window over `p` hides the screen; only its content holds nodes.
+    if let Some((w, content)) = super::windows::window_under(world, p) {
+        return content.then(|| find_in(world, w, p)).flatten();
+    }
     screens(world)
         .into_iter()
         .find_map(|root| find_in(world, root, p))

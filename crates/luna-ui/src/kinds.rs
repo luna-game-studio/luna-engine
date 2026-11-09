@@ -90,6 +90,7 @@ fn builtin(world: &mut World) {
     }
     widgets::visuals::define_kinds(world);
     widgets::split::define_kinds(world);
+    overlay::define_kinds(world);
 }
 
 /// Spawns the definition of kind `name` with theme type `class`, unless the kind is defined.
