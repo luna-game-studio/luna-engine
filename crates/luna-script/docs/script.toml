@@ -20,7 +20,7 @@ fields = [
 id = "script.load"
 kind = "capability"
 summary = "Adds the script module whose manifest is `path` and enables it."
-details = "`path` is the module's `.toml` manifest (the module manifest's TOML form); the entry file is its stem with `.js` beside it, and imports are `luna` and relative paths inside the module's directory. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column."
+details = "`path` is the module's `.toml` manifest (the module manifest's TOML form); the entry file is its stem with `.ts` (or `.js`) beside it. TypeScript is transformed to JavaScript when the module loads and never type-checked; errors name positions in the TypeScript. Imports are `luna`, relative paths inside the module's directory (`.ts` and `.js` files import each other), and the contract modules of the modules it requires (`[[requires]]` or a provider of an API table in `[uses]`), named after them: `import { Transform } from \"luna.scene\"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column."
 errors = [
   { status = "NOT_FOUND", when = "`luna.script` is not enabled" },
   { status = "FAILED", when = "the files do not read or the module fails to load" },

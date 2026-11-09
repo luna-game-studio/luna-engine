@@ -1,7 +1,9 @@
-//! `luna.script`: the script host. It adds JavaScript script modules as child modules that
-//! require it; each registers its components, channels, systems and capabilities through the
-//! `luna` runtime and runs on QuickJS-NG, trusted or sandboxed (fuel, memory and stack limits)
-//! as the App's policy in `ScriptSettings` says.
+//! `luna.script`: the script host. It adds TypeScript and JavaScript script modules as child
+//! modules that require it; each registers its components, channels, systems and capabilities
+//! through the `luna` runtime and runs on QuickJS-NG, trusted or sandboxed (fuel, memory and
+//! stack limits) as the App's policy in `ScriptSettings` says. TypeScript is transformed by oxc;
+//! scripts import other modules' data and API tables through generated contract modules, and
+//! [`declarations`] gives editors the TypeScript declarations of both.
 
 mod contract;
 mod dts;
@@ -99,12 +101,17 @@ impl Module for ScriptHost {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
                 description: "`path` is the module's `.toml` manifest; the entry file is its stem \
-                              with `.js` beside it. The module requires `luna.script`, runs on \
-                              QuickJS-NG and is sandboxed when `ScriptSettings.trust` is 1. A \
-                              module that fails to load stays registered and disabled; \
+                              with `.ts` (or `.js`) beside it. The module requires `luna.script`, \
+                              runs on QuickJS-NG and is sandboxed when `ScriptSettings.trust` is \
+                              1. A module that fails to load stays registered and disabled; \
                               `script.list` shows why."
                     .into(),
-                keywords: vec!["script".into(), "javascript".into(), "module".into()],
+                keywords: vec![
+                    "script".into(),
+                    "typescript".into(),
+                    "javascript".into(),
+                    "module".into(),
+                ],
                 input_schema: json!({
                     "type": "object",
                     "properties": { "path": { "type": "string" } },

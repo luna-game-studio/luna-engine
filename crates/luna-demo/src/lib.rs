@@ -117,8 +117,8 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
 /// where there are no files to read.
 fn load_example_script(app: &mut App) {
     let manifest = include_str!("../../luna-script/examples/counter/counter.toml");
-    let js = include_str!("../../luna-script/examples/counter/counter.js");
-    luna::luna_script::load_files(app, manifest, "counter.js", [("counter.js", js)])
+    let ts = include_str!("../../luna-script/examples/counter/counter.ts");
+    luna::luna_script::load_files(app, manifest, "counter.ts", [("counter.ts", ts)])
         .expect("the example counter script module");
 }
 

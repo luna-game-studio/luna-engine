@@ -60,7 +60,7 @@ fn the_example_counter_counts_scales_and_sends() {
     assert_eq!(app.world.read_events(&mut cursor).unwrap().count(), 8);
     assert_eq!(
         listed(&mut app, "example.counter_js")["entry"],
-        "counter.js"
+        "counter.ts"
     );
 }
 

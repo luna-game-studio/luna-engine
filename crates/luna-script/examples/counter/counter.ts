@@ -7,20 +7,21 @@
 // the World, so a reload keeps them.
 
 import { capability, channel, component, entity, singleton, system, u32, Status } from "luna";
+import type { CapabilityContext, Chunk, Entity } from "luna";
 
 export const Counter = component("example.counter_js::Counter", { value: u32 });
 export const Scaled = component("example.counter_js::Scaled", { value: u32 });
 export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
 export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
 
-export function load() {
-  const input = singleton("example.counter_js");
+export function load(): void {
+  const input: Entity = singleton("example.counter_js");
 
   system({
     name: "example.counter_js.increment",
     query: { write: [Counter] },
     sends: [Stepped],
-    run(chunk) {
+    run(chunk: Chunk) {
       const c = chunk.write(Counter);
       for (let i = 0; i < chunk.len; i++) {
         const v = c.value(i) + 1;
@@ -35,7 +36,7 @@ export function load() {
     stage: "fixed",
     query: { read: [Counter], writeMarked: [Scaled] },
     reads: [Gain],
-    run(chunk) {
+    run(chunk: Chunk) {
       const gain = chunk.get(input, Gain)?.value ?? 1;
       const c = chunk.read(Counter), s = chunk.write(Scaled);
       for (let i = 0; i < chunk.len; i++) {
@@ -50,9 +51,9 @@ export function load() {
     summary: "Spawns `count` counters starting at 0; returns their entities.",
     args: { count: "integer" },
     examples: [{ args: { count: 2 }, note: "spawn two counters" }],
-  }, (cx, { count }) => {
+  }, (cx: CapabilityContext, { count }: { count: number }) => {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
-    const entities = [];
+    const entities: Entity[] = [];
     for (let i = 0; i < count; i++) {
       entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
@@ -64,7 +65,7 @@ export function load() {
     summary: "Sets the gain on the `example.counter_js` singleton that the scale system multiplies by.",
     args: { gain: "integer" },
     examples: [{ args: { gain: 3 }, note: "triple the scaled values" }],
-  }, (cx, { gain }) => {
+  }, (cx: CapabilityContext, { gain }: { gain: number }) => {
     cx.commands.insert(input, Gain, { value: gain });
     return { gain };
   });
@@ -73,5 +74,5 @@ export function load() {
     id: "counter_js.gain.get", effects: "read_only",
     summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
     examples: [{ args: {}, note: "read the gain" }],
-  }, (cx) => ({ gain: cx.world.get(input, Gain)?.value ?? 1 }));
+  }, (cx: CapabilityContext) => ({ gain: cx.world.get(input, Gain)?.value ?? 1 }));
 }
