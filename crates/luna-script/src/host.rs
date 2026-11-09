@@ -9,12 +9,14 @@ use std::thread::ThreadId;
 use luna_abi::status;
 use luna_app::{Api, ApiCall, ApiWorld, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
-    Access, CORE, ComponentId, Entity, FixedTime, QueryState, Stage, SystemDesc, Time, World,
+    Access, CORE, Commands, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage,
+    SystemDesc, Time, World,
 };
 use serde_json::Value as Json;
 
 use crate::backend::{Backend, ChunkCall, Column, Engine, Feed};
 use crate::raw::{Fail, Scope, Shared};
+use crate::replica::Live;
 use crate::source::Program;
 
 /// A loaded script module: its engine and what its systems and capabilities share.
@@ -34,6 +36,13 @@ pub(crate) struct Host {
     /// thread (a capability it invokes that calls it again) would wait on itself, so it is
     /// refused.
     running: Mutex<Option<ThreadId>>,
+    /// The entry file, once loaded; replicas evaluate it.
+    entry: OnceLock<String>,
+    /// Its replicas, by pool thread index: made when a parallel system first runs on the pool,
+    /// dropped when the module unloads.
+    replicas: Mutex<Vec<Arc<Host>>>,
+    /// Set on a replica: counts it while it lives.
+    _live: Option<Live>,
 }
 
 impl Host {
@@ -48,7 +57,17 @@ impl Host {
     ) -> Result<Host, String> {
         let shared = Arc::new(Shared::new(name, invoke));
         let engine = crate::backend::engine(backend, program.clone(), shared.clone(), sandbox)?;
-        Ok(Host {
+        Ok(Host::with(name, engine, program, shared, None))
+    }
+
+    fn with(
+        name: &str,
+        engine: Box<dyn Engine>,
+        program: Arc<Program>,
+        shared: Arc<Shared>,
+        live: Option<Live>,
+    ) -> Host {
+        Host {
             name: name.to_string(),
             engine,
             program,
@@ -58,7 +77,53 @@ impl Host {
             boundary: OnceLock::new(),
             call: Mutex::new(()),
             running: Mutex::new(None),
-        })
+            entry: OnceLock::new(),
+            replicas: Mutex::new(Vec::new()),
+            _live: live,
+        }
+    }
+
+    /// The module's first `n` replicas, made now if missing: each a fresh context on the
+    /// module's engine that evaluates its entry and runs its `load` in replay, reading `world`.
+    /// Empty when the engine makes none. A replica whose registrations differ from the
+    /// module's is an error.
+    fn replicas(&self, world: &World, n: usize) -> Result<Vec<Arc<Host>>, Fail> {
+        let mut replicas = self.replicas.lock().unwrap();
+        let entry = self.entry.get().expect("systems run after load");
+        let log = self.shared.log.lock().unwrap();
+        while replicas.len() < n {
+            let shared = Arc::new(self.shared.sibling());
+            let Some(engine) = self.engine.replica(shared.clone()) else {
+                return Ok(Vec::new());
+            };
+            let engine = engine.map_err(|why| (status::FAILED, why))?;
+            let live = Some(Live::new(&self.name));
+            let replica = Host::with(&self.name, engine, self.program.clone(), shared, live);
+            let mut scope = Scope::Replay {
+                world,
+                log: &log,
+                at: 0,
+                differs: None,
+            };
+            let r = replica.enter(Some(&mut scope), |e| e.evaluate(entry));
+            let r = r.and_then(|()| replica.enter(Some(&mut scope), |e| e.load()));
+            let Scope::Replay { at, differs, .. } = scope else {
+                unreachable!()
+            };
+            let fewer = (r.is_ok() && at < log.len())
+                .then(|| format!("its load ended before making {}", log[at]));
+            if let Some(why) = differs.or(fewer) {
+                let why = format!(
+                    "a replica of script module `{}` registered differently from the module's \
+                     load: {why}; a load registers the same things whenever it runs",
+                    self.name
+                );
+                return Err((status::INVALID, why));
+            }
+            r?;
+            replicas.push(Arc::new(replica));
+        }
+        Ok(replicas[..n].to_vec())
     }
 
     /// Keeps the tables its load took with `api.use` for its later calls.
@@ -128,6 +193,7 @@ impl Host {
 
     /// Evaluates the entry module and calls its `load()`.
     pub(crate) fn load(&self, scope: &mut Scope, entry: &str) -> Result<(), Fail> {
+        let _ = self.entry.set(entry.to_string());
         self.refuel();
         self.enter(Some(scope), |e| e.evaluate(entry))?;
         self.enter(Some(scope), |e| e.load())
@@ -135,6 +201,7 @@ impl Host {
 
     /// Calls the module's `unload()`, if it has one; it may not reach the host.
     pub(crate) fn unload(&self) {
+        self.replicas.lock().unwrap().clear();
         if self.faulted() {
             return;
         }
@@ -239,6 +306,9 @@ pub(crate) struct ScriptSystem {
     terms: Vec<(usize, bool)>,
     access: SystemAccess,
     fixed: bool,
+    /// Its chunks run on the pool, on the module's replicas, when there are enough rows.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    parallel: bool,
     /// The rows of small chunk calls batched together: entities, then each term's.
     batched: Vec<Vec<u8>>,
 }
@@ -251,6 +321,47 @@ const ROWS: usize = 4096;
 const SMALL: usize = 256;
 /// Ends a system run at the chunk call that made an undeclared access.
 const STOPPED: &str = "stopped at an undeclared access";
+
+/// Hands `chunk`'s rows to `each` in calls of at most [`ROWS`] rows; stops at the first failure.
+fn cut(
+    chunk: &RawChunk,
+    terms: &[(usize, bool)],
+    columns: &mut Vec<Column>,
+    mut each: impl FnMut(&ChunkCall) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let mut start = 0;
+    while start < chunk.len {
+        let end = (start + ROWS).min(chunk.len);
+        columns.clear();
+        for (k, &(size, read_only)) in terms.iter().enumerate() {
+            let p = chunk.columns[k].wrapping_add(start * size);
+            columns.push((p, (end - start) * size, read_only));
+        }
+        each(&ChunkCall {
+            rows: end - start,
+            entities: chunk.entities[start..end].as_ptr() as *const u8,
+            columns,
+            marks: (!chunk.marks.is_null()).then(|| chunk.marks.wrapping_add(start)),
+        })?;
+        start = end;
+    }
+    Ok(())
+}
+
+/// What faults the module after a run: its failure, or an undeclared access even if the
+/// script caught its status.
+fn failed(r: Result<(), Fail>, violation: Option<String>) -> Option<Fail> {
+    let r = r.err().filter(|(_, why)| why != STOPPED);
+    r.or(violation.map(|v| (status::DENIED, v)))
+}
+
+/// Ends a run at the chunk call that made an undeclared access.
+fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
+    match r {
+        Ok(()) if shared.violated() => Err((status::DENIED, STOPPED.into())),
+        r => r,
+    }
+}
 
 impl ScriptSystem {
     pub(crate) fn new(host: Arc<Host>, index: u32, world: &World, desc: &SystemDesc) -> Self {
@@ -269,6 +380,7 @@ impl ScriptSystem {
             terms,
             access: SystemAccess::new(world, desc),
             fixed: desc.stage == Stage::Fixed,
+            parallel: desc.parallel,
         }
     }
 
@@ -288,12 +400,17 @@ impl ScriptSystem {
 
     /// Hands the query's chunks to the script in calls of at most [`ROWS`] rows (small chunk
     /// calls batched), all within one call into the module; stops at the first failure or
-    /// undeclared access.
+    /// undeclared access. A parallel system with enough rows runs on the pool instead.
     pub(crate) fn run(&mut self, world: &mut World, query: &mut QueryState) {
         let host = &self.host;
         if host.faulted() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.parallel && query.wants_threads(world) && self.run_parallel(world, query) {
+            return;
+        }
+        let host = &self.host;
         let (dt, step) = self.clock(world);
         let reader: *const World = world;
         let mut cmds = world.commands();
@@ -303,7 +420,7 @@ impl ScriptSystem {
             cmds: &mut cmds,
             violation: None,
         };
-        let (index, terms, shared) = (self.index, &self.terms, &host.shared);
+        let (index, terms, shared) = (self.index, &self.terms, &*host.shared);
         let mut columns = Vec::with_capacity(terms.len());
         let mut batch = Batch {
             data: &mut self.batched,
@@ -313,54 +430,111 @@ impl ScriptSystem {
         };
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
             let mut failure = Ok(());
-            let checked = |r: Result<(), Fail>| match r {
-                Ok(()) if shared.violated() => Err((status::DENIED, STOPPED.into())),
-                r => r,
-            };
             query.for_each_chunk_raw(world, |chunk| {
-                let mut start = 0;
-                while failure.is_ok() && start < chunk.len {
-                    let end = (start + ROWS).min(chunk.len);
-                    columns.clear();
-                    for (k, &(size, read_only)) in terms.iter().enumerate() {
-                        let p = chunk.columns[k].wrapping_add(start * size);
-                        columns.push((p, (end - start) * size, read_only));
-                    }
-                    let call = ChunkCall {
-                        rows: end - start,
-                        entities: chunk.entities[start..end].as_ptr() as *const u8,
-                        columns: &columns,
-                        marks: (!chunk.marks.is_null()).then(|| chunk.marks.wrapping_add(start)),
-                    };
-                    failure = if call.rows <= SMALL && call.marks.is_none() {
-                        let full = batch.rows + call.rows > ROWS;
-                        let r = if full {
-                            checked(batch.flush(terms, run))
-                        } else {
-                            Ok(())
-                        };
-                        r.map(|()| batch.push(terms, &call))
+                if failure.is_err() {
+                    return;
+                }
+                failure = cut(&chunk, terms, &mut columns, |call| {
+                    if call.rows <= SMALL && call.marks.is_none() {
+                        if batch.rows + call.rows > ROWS {
+                            checked(shared, batch.flush(terms, run))?;
+                        }
+                        batch.push(terms, call);
+                        Ok(())
                     } else {
                         // The marks are read as soon as the chunk's callback returns.
-                        checked(batch.flush(terms, run)).and_then(|()| checked(run(&call)))
-                    };
-                    start = end;
-                }
+                        checked(shared, batch.flush(terms, run))?;
+                        checked(shared, run(call))
+                    }
+                });
             });
-            failure.and_then(|()| checked(batch.flush(terms, run)))
+            failure.and_then(|()| checked(shared, batch.flush(terms, run)))
         };
         let r = host.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
         let Scope::Chunk { violation, .. } = scope else {
             unreachable!()
         };
-        // An undeclared access faults the module even if the script caught its status.
-        let r = r.err().filter(|(_, why)| why != STOPPED);
-        match r.or(violation.map(|v| (status::DENIED, v))) {
+        match failed(r, violation) {
             Some(f) => host.fault(f),
             None => cmds.apply(world),
         }
     }
+
+    /// Runs the query's row ranges on the pool, each chunk on the replica of the thread that
+    /// runs it, with a command buffer per range applied in row order; the first failure faults
+    /// the module and drops every buffer. False when the module's engine makes no replicas.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_parallel(&self, world: &mut World, query: &mut QueryState) -> bool {
+        let host = &self.host;
+        let replicas = match host.replicas(world, rayon::current_num_threads()) {
+            Ok(r) if r.is_empty() => return false,
+            Ok(r) => r,
+            Err(f) => {
+                host.fault(f);
+                return true;
+            }
+        };
+        let (dt, step) = self.clock(world);
+        let reader = Reader(world);
+        let (index, terms, access) = (self.index, &self.terms[..], &self.access);
+        let failure = Mutex::new(None);
+        let stop = AtomicBool::new(false);
+        let buffers = query.par_chunk_commands(world, |cmds, chunk| {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            let replica = rayon::current_thread_index().and_then(|k| replicas.get(k));
+            let Some(replica) = replica else {
+                let why = "a parallel chunk ran off the job pool".into();
+                failure.lock().unwrap().get_or_insert((status::FAILED, why));
+                return stop.store(true, Ordering::Release);
+            };
+            let mut scope = Scope::Chunk {
+                access,
+                world: reader.get(),
+                cmds,
+                violation: None,
+            };
+            let mut columns = Vec::with_capacity(terms.len());
+            let shared = &*replica.shared;
+            let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
+                cut(&chunk, terms, &mut columns, |call| {
+                    checked(shared, run(call))
+                })
+            };
+            let r = replica.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
+            let Scope::Chunk { violation, .. } = scope else {
+                unreachable!()
+            };
+            if let Some(f) = failed(r, violation) {
+                failure.lock().unwrap().get_or_insert(f);
+                stop.store(true, Ordering::Release);
+            }
+        });
+        match failure.into_inner().unwrap() {
+            Some(f) => host.fault(f),
+            None => Commands::apply_all(buffers, world),
+        }
+        true
+    }
 }
+
+/// The World a parallel run's chunks read, shared by the pool's threads.
+#[cfg(not(target_arch = "wasm32"))]
+struct Reader(*const World);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Reader {
+    // A method, so closures capture the whole `Reader` rather than its pointer field.
+    fn get(&self) -> *const World {
+        self.0
+    }
+}
+
+// SAFETY: the World stays borrowed until every chunk is done, and chunk reads never touch a
+// column the query writes.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Sync for Reader {}
 
 /// Rows of small chunk calls copied together into one call of `run`.
 struct Batch<'b> {

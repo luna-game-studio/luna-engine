@@ -227,7 +227,7 @@ impl Commands {
 
     /// Applies buffers in order as one tick. Provisional ids of every buffer get real ids
     /// first, in buffer order, so how the work was cut into buffers does not change them.
-    pub(crate) fn apply_all(buffers: Vec<Commands>, world: &mut World) {
+    pub fn apply_all(buffers: Vec<Commands>, world: &mut World) {
         world.one_tick(|world| {
             world.flush_reserved();
             let ids: Vec<Vec<Entity>> = buffers.iter().map(|c| c.resolve(world)).collect();

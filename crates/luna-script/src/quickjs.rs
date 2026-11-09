@@ -24,7 +24,8 @@ const CHECKPOINTS_PER_INTERRUPT: u64 = 10_000;
 /// QuickJS-NG's stack limit; wasm32 needs one, since QuickJS cannot find the stack's end there.
 const STACK: usize = 512 * 1024;
 
-/// What a sandboxed module may still spend in this frame, in interrupts.
+/// What a sandboxed module may still spend in this frame, in interrupts; shared by its
+/// replicas, so a frame's fuel is the module's whatever the thread count.
 struct Fuel {
     left: AtomicU64,
     per_frame: u64,
@@ -40,13 +41,13 @@ impl Fuel {
 
     /// The interrupt handler: true stops the script.
     fn burn(&self) -> bool {
-        let left = self.left.load(Ordering::Acquire);
-        if left == 0 {
+        let spent = self
+            .left
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
+        if spent.is_err() {
             self.out.store(true, Ordering::Release);
-            return true;
         }
-        self.left.store(left - 1, Ordering::Release);
-        false
+        spent.is_err()
     }
 }
 
@@ -102,7 +103,7 @@ pub(crate) struct QuickJs {
     kept: ManuallyDrop<Mutex<Kept>>,
     ctx: Context,
     _rt: Runtime,
-    sandboxed: bool,
+    sandbox: Option<Limits>,
     fuel: Arc<Fuel>,
     program: Arc<Program>,
 }
@@ -299,9 +300,6 @@ impl QuickJs {
         shared: Arc<Shared>,
         sandbox: Option<&Limits>,
     ) -> Result<QuickJs, String> {
-        let fail = |e: Error| e.to_string();
-        let rt = Runtime::new().map_err(fail)?;
-        rt.set_max_stack_size(STACK);
         let per_frame =
             sandbox.map_or(1, |l| (l.fuel_per_frame / CHECKPOINTS_PER_INTERRUPT).max(1));
         let fuel = Arc::new(Fuel {
@@ -309,7 +307,19 @@ impl QuickJs {
             per_frame,
             out: AtomicBool::new(false),
         });
-        if let Some(limits) = sandbox {
+        Self::with_fuel(program, shared, sandbox.cloned(), fuel)
+    }
+
+    fn with_fuel(
+        program: Arc<Program>,
+        shared: Arc<Shared>,
+        sandbox: Option<Limits>,
+        fuel: Arc<Fuel>,
+    ) -> Result<QuickJs, String> {
+        let fail = |e: Error| e.to_string();
+        let rt = Runtime::new().map_err(fail)?;
+        rt.set_max_stack_size(STACK);
+        if let Some(limits) = &sandbox {
             rt.set_memory_limit(limits.memory_mb as usize * 1024 * 1024);
             let f = fuel.clone();
             rt.set_interrupt_handler(Some(Box::new(move || f.burn())));
@@ -336,7 +346,7 @@ impl QuickJs {
             kept: ManuallyDrop::new(Mutex::new(Kept { raw, exports: None })),
             ctx,
             _rt: rt,
-            sandboxed: sandbox.is_some(),
+            sandbox,
             fuel,
             program,
         })
@@ -352,7 +362,7 @@ impl QuickJs {
             );
         }
         let exhausted = why.contains("out of memory") || why.contains("call stack size exceeded");
-        if self.sandboxed && exhausted {
+        if self.sandbox.is_some() && exhausted {
             return (status::LIMIT, why);
         }
         (code, why)
@@ -488,5 +498,11 @@ impl Engine for QuickJs {
 
     fn refuel(&self) {
         self.fuel.refill();
+    }
+
+    fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
+        let (program, fuel) = (self.program.clone(), self.fuel.clone());
+        let r = QuickJs::with_fuel(program, shared, self.sandbox.clone(), fuel);
+        Some(r.map(|e| Box::new(e) as Box<dyn Engine>))
     }
 }

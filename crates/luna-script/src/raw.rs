@@ -17,6 +17,7 @@ use luna_ecs::{
 use serde_json::{Value as Json, json};
 
 use crate::host::Host;
+use crate::replica::Logged;
 use crate::source::Source;
 
 /// A failing raw call: its status and why.
@@ -80,6 +81,16 @@ pub(crate) enum Scope<'a, 'c> {
         world: *const World,
         owned: &'a [ComponentId],
     },
+    /// A replica's evaluation and load: each registration returns what the module's own load
+    /// got for the same call in the same order and registers nothing; other calls read `world`.
+    Replay {
+        world: *const World,
+        log: &'a [Logged],
+        /// The next registration of `log`.
+        at: usize,
+        /// The first registration that differs from the module's.
+        differs: Option<String>,
+    },
     /// A capability, with its App for `cx.invoke`, or an exclusive API entry, whose App is null.
     Invoke {
         world: *mut World,
@@ -115,6 +126,8 @@ pub(crate) struct Shared {
     invoke: Vec<String>,
     /// The tables `api.use` took, by handle; set when its load succeeded.
     pub(crate) apis: OnceLock<Vec<Api>>,
+    /// The registrations its load made, in order, which its replicas replay.
+    pub(crate) log: Mutex<Vec<Logged>>,
 }
 
 impl Shared {
@@ -124,6 +137,15 @@ impl Shared {
             invoke,
             ..Shared::default()
         }
+    }
+
+    /// The state of a replica of the same module: the same module name, grants and tables.
+    pub(crate) fn sibling(&self) -> Shared {
+        let s = Shared::new(&self.module, self.invoke.clone());
+        if let Some(apis) = self.apis.get() {
+            let _ = s.apis.set(apis.clone());
+        }
+        s
     }
 
     /// Runs `f` with `scope` as the call's scope.
@@ -169,6 +191,7 @@ impl Scope<'_, '_> {
             // SAFETY: see `Scope::Chunk::world`; an API entry's World is shared the same way,
             // and an invoke owns the World.
             Scope::Chunk { world, .. } | Scope::Read { world, .. } => unsafe { &**world },
+            Scope::Replay { world, .. } => unsafe { &**world },
             Scope::Invoke { world, .. } => unsafe { &**world },
         }
     }
@@ -179,14 +202,14 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => Ok(ctx.world()),
             // SAFETY: the invoke owns the World while the script runs.
             Scope::Invoke { world, .. } => Ok(unsafe { &mut **world }),
-            Scope::Chunk { .. } | Scope::Read { .. } => Err(phase(what)),
+            Scope::Chunk { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
         }
     }
 
     fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
-            Scope::Load { .. } | Scope::Read { .. } => Err(phase(what)),
+            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
         }
     }
 
@@ -218,7 +241,9 @@ impl Scope<'_, '_> {
                     None => Ok(d.size as usize),
                 }
             }
-            Scope::Load { .. } | Scope::Read { .. } => Err(phase("a command")),
+            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => {
+                Err(phase("a command"))
+            }
         }
     }
 
@@ -448,7 +473,9 @@ impl Scope<'_, '_> {
             }
             // SAFETY: the invoke owns the World while the script runs.
             Scope::Invoke { world, .. } => ApiWorld::Exclusive(unsafe { &mut **world }),
-            Scope::Load { .. } => return Err(phase("an API call during load")),
+            Scope::Load { .. } | Scope::Replay { .. } => {
+                return Err(phase("an API call during load"));
+            }
         };
         let s = api.call_raw(entry, world, input, output);
         if s >= 0 {
@@ -721,7 +748,7 @@ impl Scope<'_, '_> {
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
             }
-            Scope::Load { .. } | Scope::Read { .. } => Err(phase("send")),
+            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase("send")),
         };
         let (size, max) = self.checked(bounds)?;
         if size as usize != record.len() || payload.len() > max as usize {
@@ -761,7 +788,7 @@ impl Scope<'_, '_> {
 /// Events read for a script: per event `seq`, `step` and `resimulating` as three numbers, the
 /// records back to back, and the payloads back to back with their start offsets (one more than
 /// events).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Events {
     pub(crate) size: u32,
     pub(crate) next: f64,
@@ -822,6 +849,7 @@ impl Arg<'_> {
 }
 
 /// A raw function's result for the runtime: a value, or a negative status as a number.
+#[derive(Clone)]
 pub(crate) enum Ret {
     Undefined,
     Num(f64),
@@ -833,7 +861,7 @@ pub(crate) enum Ret {
 }
 
 /// The raw functions.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Raw {
     Error,
     Log,
@@ -953,8 +981,51 @@ impl Shared {
         }
     }
 
-    /// Runs raw function `raw` with the arguments its table entry describes.
+    /// Runs raw function `raw` with the arguments its table entry describes. A load's
+    /// registrations are logged for its replicas, which replay them.
     pub(crate) fn raw(&self, raw: Raw, a: &mut [Arg]) -> Ret {
+        if !Logged::registers(raw) {
+            return self.run(raw, a);
+        }
+        let p = self.scope.load(Ordering::Acquire) as *mut Scope;
+        // SAFETY: as in `call`.
+        match unsafe { p.as_mut() } {
+            Some(Scope::Load { .. }) => {
+                let r = self.run(raw, a);
+                let failed = matches!(r, Ret::Num(n) if n < 0.0);
+                let error = failed.then(|| self.error.lock().unwrap().clone());
+                let logged = Logged::new(raw, a, r.clone(), error);
+                self.log.lock().unwrap().push(logged);
+                r
+            }
+            Some(Scope::Replay {
+                log, at, differs, ..
+            }) => {
+                let call = Logged::new(raw, a, Ret::Undefined, None);
+                match log.get(*at).filter(|l| l.same_call(&call)) {
+                    Some(l) => {
+                        *at += 1;
+                        if let Some(why) = &l.error {
+                            self.error.lock().unwrap().clone_from(why);
+                        }
+                        l.ret.clone()
+                    }
+                    None => {
+                        let why = match log.get(*at) {
+                            Some(l) => format!("{call} where the module's load made {l}"),
+                            None => format!("{call} after the module's load had finished"),
+                        };
+                        *self.error.lock().unwrap() = why.clone();
+                        differs.get_or_insert(why);
+                        Ret::Num(f64::from(status::INVALID))
+                    }
+                }
+            }
+            _ => self.run(raw, a),
+        }
+    }
+
+    fn run(&self, raw: Raw, a: &mut [Arg]) -> Ret {
         let num = |f: &dyn Fn(&mut Scope) -> Result<f64, Fail>| Ret::Num(self.num(f));
         match raw {
             Raw::Error => Ret::Text(std::mem::take(&mut *self.error.lock().unwrap())),

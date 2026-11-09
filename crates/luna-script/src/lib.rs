@@ -24,6 +24,7 @@ mod inline;
 mod module;
 mod quickjs;
 mod raw;
+mod replica;
 mod source;
 pub mod testing;
 mod transform;
