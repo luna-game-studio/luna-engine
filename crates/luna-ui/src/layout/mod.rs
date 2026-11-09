@@ -156,6 +156,8 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::range::measure_fn(world, e))
         .or_else(|| widgets::line_edit::measure_fn(world, e))
         .or_else(|| widgets::spin_box::measure_fn(world, e))
+        .or_else(|| widgets::subviewport::measure_fn(world, e))
+        .or_else(|| widgets::video::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -318,6 +320,10 @@ impl Cache {
             track::<widgets::line_edit::UiLineEdit>(world, Source::Kind),
             track::<widgets::line_edit::UiTextEdit>(world, Source::Kind),
             track::<widgets::spin_box::UiSpinBox>(world, Source::Kind),
+            track::<widgets::tabs::UiTabBar>(world, Source::Arranger),
+            track::<widgets::tabs::UiTabBarState>(world, Source::Arranger),
+            track::<widgets::tab_container::UiTabContainer>(world, Source::Arranger),
+            track::<widgets::tabs::UiTab>(world, Source::Canvas),
             track::<widgets::menu::UiMenu>(world, Source::Arranger),
             track::<widgets::menu::UiMenuItem>(world, Source::Kind),
             track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
@@ -340,6 +346,8 @@ impl Cache {
             track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
             track::<widgets::range::UiSlider>(world, Source::Kind),
+            track::<widgets::subviewport::UiSubViewportHost>(world, Source::Kind),
+            track::<widgets::video::UiVideo>(world, Source::Kind),
             track::<widgets::range::UiScrollBar>(world, Source::Kind),
             track::<widgets::range::UiProgress>(world, Source::Kind),
             track::<widgets::range::UiTextureProgress>(world, Source::Kind),
@@ -390,16 +398,26 @@ impl Cache {
         widgets::dialog::sync(world);
         widgets::spin_box::sync(world);
         widgets::line_edit::sync(world);
+        widgets::tabs::sync(world);
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
+        widgets::subviewport::sync(world);
+        widgets::video::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
         self.run(world);
-        if widgets::scroll::after_layout(world) | widgets::item_list::after_layout(world) {
+        if widgets::scroll::after_layout(world)
+            | widgets::item_list::after_layout(world)
+            | widgets::subviewport::after_layout(world)
+        {
             self.run(world);
         }
+        if widgets::tabs::settle(world) {
+            self.run(world);
+        }
+        widgets::tabs::paint(world);
         widgets::split::paint(world);
         widgets::color_picker::after_layout(world);
         widgets::joystick::sync(world);
@@ -919,6 +937,12 @@ fn arrange(
             }
             if let Arranger::Dialog(dl) = &a {
                 out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));
+            }
+            if let Arranger::TabBar(b) = &a {
+                out.extend(widgets::tabs::place_parts(b, rect.size, rtl));
+            }
+            if let Arranger::TabContainer(t) = &a {
+                out.extend(t.place_parts(rect.size, rtl));
             }
             if let Arranger::Scroll(sc) = &a {
                 out.extend(widgets::scroll::place_parts(

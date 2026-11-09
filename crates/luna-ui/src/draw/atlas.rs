@@ -103,6 +103,32 @@ impl Textures {
         (old != Some(t)).then_some(Some(t))
     }
 
+    /// Draws render target `e` (`size` texels, `None` forgets it) as a texture of its own.
+    /// Returns where it is now when that differs from before.
+    pub fn place_target(
+        &mut self,
+        e: Entity,
+        size: Option<[u32; 2]>,
+        ui: &mut Images,
+    ) -> Option<Option<TexRef>> {
+        let old = self.placed.get(&e).copied();
+        let Some([w, h]) = size else {
+            if let Some(t) = old {
+                self.placed.remove(&e);
+                ui.targets.remove(&t.id);
+            }
+            return old.is_some().then_some(None);
+        };
+        let id = old.map_or_else(|| self.id(), |t| t.id);
+        let t = TexRef {
+            id,
+            atlas: [0.0, 0.0, w as f32, h as f32],
+        };
+        ui.targets.insert(id, (e, [w, h]));
+        self.placed.insert(e, t);
+        (old != Some(t)).then_some(Some(t))
+    }
+
     pub fn id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id

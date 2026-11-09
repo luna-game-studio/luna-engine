@@ -36,6 +36,7 @@ use luna_platform_module::{
     INPUT_WHEEL, InputEvent, PLATFORM, PointerCursor,
 };
 
+pub(crate) use dnd::state as drag_state;
 pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
@@ -51,7 +52,7 @@ pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
-pub(crate) use hit::{has_point, shown_in};
+pub(crate) use hit::{find_in as find_in_root, has_point, shown_in};
 pub use keys::CONSUMES;
 pub(crate) use keys::{action_matches, device_event, key_cause};
 pub use nav::{
@@ -196,46 +197,58 @@ fn record_bytes(r: &InputEvent) -> &[u8] {
 fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Routed) -> bool {
     let scroll = ev.record.kind == INPUT_WHEEL;
     let mut n = target;
+    let mut at = ev.at;
     loop {
-        if !world.contains(n) || hit::is_root(world, n) {
+        if !world.contains(n) {
             return false;
+        }
+        if hit::is_root(world, n) {
+            // Input a hosted root left unhandled goes on to its host.
+            match widgets::subviewport::out_of(world, n, at) {
+                Some((h, p)) => (n, at) = (h, p),
+                None => return false,
+            }
+            continue;
         }
         let f = hit::filter(world, n);
         if f != MOUSE_IGNORE && !ev.internal && world.get::<UiInputLog>(n).is_some() {
-            let [x, y] = hit::local(world, n, ev.at).unwrap_or_default();
+            let [x, y] = hit::local(world, n, at).unwrap_or_default();
             let mut log = event(world, "input", cause_of(ev.record), n);
             log.i = [ev.record.kind as i64, ev.seq as i64];
             log.f = [x as f64, y as f64, 0.0, 0.0];
             emit(world, log, record_bytes(ev.record));
         }
         if f != MOUSE_IGNORE
-            && (widgets::split::pointer(world, n, ev.record, ev.at)
-                || widgets::range::pointer(world, n, ev.record, ev.at))
+            && (widgets::split::pointer(world, n, ev.record, at)
+                || widgets::range::pointer(world, n, ev.record, at))
         {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::joystick::touch(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::joystick::touch(world, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, at) {
             return true;
         }
         if f != MOUSE_IGNORE
-            && (widgets::line_edit::pointer(world, n, ev.record, ev.at)
-                || widgets::spin_box::pointer(world, n, ev.record, ev.at))
+            && (widgets::line_edit::pointer(world, n, ev.record, at)
+                || widgets::spin_box::pointer(world, n, ev.record, at))
         {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::tabs::pointer(world, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, at) {
             return true;
         }
         // Gestures are not pointer events: a stopping node never consumes them.
@@ -245,7 +258,12 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             return true;
         }
         if hit::is_top(world, n) {
-            return false;
+            // A top-level node ends delivery in its root; a hosted root's host goes on.
+            match widgets::subviewport::out_of(world, n, at) {
+                Some((h, p)) => (n, at) = (h, p),
+                None => return false,
+            }
+            continue;
         }
         match tree::parent(world, n) {
             Some(p) => n = p,
@@ -287,6 +305,7 @@ impl Router {
         let Some(root) = screen_root(world) else {
             return;
         };
+        widgets::subviewport::index(world);
         let cursor = self
             .input
             .get_or_insert_with(|| world.channel_cursor(channel));
@@ -345,6 +364,7 @@ impl Router {
         for root in hit::screens(world)
             .into_iter()
             .chain(overlay::windows(world))
+            .chain(widgets::subviewport::roots(world))
         {
             focus::validate(world, root, cause);
         }
@@ -387,12 +407,11 @@ impl Router {
         windows::target(world, at).or_else(|| panel::find(world, self.pos))
     }
 
-    /// The pointer in the units of the root of `e`'s tree.
-    fn point(&self, world: &mut World, mut e: Entity) -> [f32; 2] {
-        while let Some(p) = tree::parent(world, e) {
-            e = p;
-        }
-        panel::point(world, e, self.pos)
+    /// The pointer in the units of the root of `e`'s tree (through the hosts above it).
+    fn point(&self, world: &mut World, e: Entity) -> [f32; 2] {
+        let top = widgets::subviewport::outermost(world, e);
+        let p = panel::point(world, top, self.pos);
+        widgets::subviewport::into(world, e, p)
     }
 
     /// Routes one record; returns whether a node handled it.
@@ -447,6 +466,7 @@ impl Router {
             INPUT_MAGNIFY | INPUT_PAN => {
                 let at = to_root(world, root, [r.x, r.y]);
                 let target = find_control(world, at);
+                let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));
                 let ev = Routed {
                     seq,
                     record: r,
@@ -575,6 +595,10 @@ impl Router {
     /// the pointer in its rect (any while captured), stopping at a node that stops the mouse
     /// and at a top-level node.
     fn cursor_shape(&self, world: &World, over: Entity, at: [f32; 2]) -> u8 {
+        // Over a sub-viewport host the root it shows decides.
+        if widgets::subviewport::draws(world, over) {
+            return ARROW;
+        }
         let mut c = over;
         loop {
             let shape = if self.mask != 0 || hit::has_point(world, c, at) {
@@ -739,6 +763,7 @@ impl Router {
                 None => find_control(world, at),
             }
         };
+        let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));
         let ev = Routed {
             seq,
             record: r,
