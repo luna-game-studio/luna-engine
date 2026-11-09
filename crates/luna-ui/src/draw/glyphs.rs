@@ -60,19 +60,39 @@ impl Glyphs {
         &mut self,
         world: &World,
         e: Entity,
-        text: Option<Text>,
+        text: Option<&Text>,
+        id: &mut dyn FnMut() -> u32,
+        ui: &mut Images,
+    ) -> (Vec<UiPrim>, DrawList) {
+        let (Some(text), true) = (text, crate::text::TEXT.read(world).is_some()) else {
+            self.painted.remove(&e);
+            return (vec![], DrawList::new());
+        };
+        self.painted.insert(e, text.geometry);
+        match &text.drawn {
+            Some(d) => self.prims(world, d, id, ui),
+            None => (vec![], DrawList::new()),
+        }
+    }
+
+    /// Notes that label `e` now shows at `geometry` (size and direction).
+    pub fn moved(&mut self, e: Entity, geometry: ([f32; 2], bool)) {
+        self.painted.insert(e, geometry);
+    }
+
+    /// The primitives of glyphs `d` and the drawing of its bitmap font glyphs.
+    pub fn prims(
+        &mut self,
+        world: &World,
+        d: &Drawn,
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
         let mut bitmaps = DrawList::new();
-        let (Some(t), Some(text)) = (crate::text::TEXT.read(world), text) else {
-            self.painted.remove(&e);
+        let Some(t) = crate::text::TEXT.read(world) else {
             return (vec![], bitmaps);
         };
-        self.painted.insert(e, text.geometry);
-        let Some((style, draws, os)) = text.drawn else {
-            return (vec![], bitmaps);
-        };
+        let (style, draws, os) = (&d.style, &d.draws, d.os);
         let db = t.db();
         let mode = match (style.msdf, style.antialiasing) {
             (true, _) => RasterMode::Msdf,
@@ -204,9 +224,41 @@ impl Glyphs {
 /// A text node's glyphs as laid out, before they are placed in the atlas.
 pub(crate) struct Text {
     /// The size and direction they were laid out at.
-    geometry: ([f32; 2], bool),
-    /// Its text style, glyphs back to front and oversampling; none when nothing shows.
-    drawn: Option<(text::LabelStyle, Vec<label::GlyphDraw>, f32)>,
+    pub geometry: ([f32; 2], bool),
+    /// None when nothing shows.
+    pub drawn: Option<Drawn>,
+    /// How the glyphs are laid out at another size without shaping or theme lookups, when
+    /// only where its lines go follows the size.
+    pub recipe: Option<Recipe>,
+}
+
+/// Glyphs to place in the atlas: their text style, the glyphs back to front, and the
+/// oversampling.
+pub(crate) struct Drawn {
+    pub style: text::LabelStyle,
+    pub draws: Vec<label::GlyphDraw>,
+    pub os: f32,
+}
+
+/// How a label's or text button's glyphs are laid out again at another size.
+pub(crate) enum Recipe {
+    Label(label::Kept),
+    Button(crate::widgets::button::TextBox, label::Kept),
+}
+
+impl Recipe {
+    /// The glyphs at `size`; none when the lines shown would change.
+    pub fn draws(&self, size: [f32; 2]) -> Option<Vec<label::GlyphDraw>> {
+        match self {
+            Recipe::Label(k) => k.draws(size),
+            Recipe::Button(b, k) => {
+                let (at, area) = b.place(size);
+                let mut glyphs = k.draws(area)?;
+                crate::widgets::button::shift(&mut glyphs, at);
+                Some(glyphs)
+            }
+        }
+    }
 }
 
 /// Node `e`'s glyphs when it shows text.
@@ -217,8 +269,12 @@ pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
     }
     let geometry = geometry(world, e);
     let size = geometry.0;
+    let mut recipe = None;
     let drawn = if crate::widgets::button::is_text_button(world, e) {
-        crate::widgets::button::text_draws(world, e, size)
+        crate::widgets::button::text_draws(world, e, size).map(|(style, draws, kept)| {
+            recipe = kept.map(|(b, k)| Recipe::Button(b, k));
+            (style, draws)
+        })
     } else if crate::widgets::text_edit::draw::is_text(world, e) {
         crate::widgets::text_edit::draw::text_draws(world, e, size)
     } else if crate::widgets::code_edit_assist::is_popup(world, e) {
@@ -228,7 +284,10 @@ pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
     } else if crate::widgets::item_list::is_item(world, e) {
         crate::widgets::item_list::text_draws(world, e, size)
     } else {
-        label::draws(world, e, size)
+        label::draws(world, e, size).map(|(style, draws, kept)| {
+            recipe = kept.map(Recipe::Label);
+            (style, draws)
+        })
     };
     let drawn = drawn.map(|(style, draws)| {
         let os = if style.oversampling > 0.0 {
@@ -236,12 +295,16 @@ pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
         } else {
             root_scale(world, e)
         };
-        (style, draws, os)
+        Drawn { style, draws, os }
     });
-    Some(Text { geometry, drawn })
+    Some(Text {
+        geometry,
+        drawn,
+        recipe,
+    })
 }
 
-fn geometry(world: &World, e: Entity) -> ([f32; 2], bool) {
+pub(crate) fn geometry(world: &World, e: Entity) -> ([f32; 2], bool) {
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let rtl = world.get::<UiGlobal>(e);
     (size, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))

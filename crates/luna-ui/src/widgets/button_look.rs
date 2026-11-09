@@ -6,7 +6,7 @@
 use luna_ecs::{Entity, World, component};
 
 use super::button::{self, *};
-use super::label::{GlyphDraw, Inset, Lines, draws_lines};
+use super::label::{GlyphDraw, Inset, Kept, Lines, draws_kept};
 use crate::draw::{DrawList, UiTexture};
 use crate::style::{self, *};
 use crate::text::{self, LabelStyle, UiLabel};
@@ -384,6 +384,37 @@ struct Layout {
     font_h: f32,
     /// The text's lines at its box width.
     lines: Option<Lines>,
+    /// Where the text box goes at any size, without an icon.
+    text_box: Option<TextBox>,
+}
+
+/// Where the text of a text button without an icon goes: its margins, the room its check
+/// indicator takes on each side, its alignment and its text's size, so the box is placed at
+/// another size without laying the button out again.
+pub(crate) struct TextBox {
+    m: [f32; 4],
+    left: f32,
+    right: f32,
+    center: bool,
+    ts: [f32; 2],
+}
+
+impl TextBox {
+    /// The text's top-left corner and the box it is laid out in, at `size` (as [`layout`]).
+    pub(crate) fn place(&self, size: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        let m = self.m;
+        let rem = [
+            size[0] - m[0] - m[2] - self.left - self.right,
+            size[1] - m[1] - m[3],
+        ];
+        let width = rem[0].max(1.0).ceil();
+        let mut x = m[0] + self.left;
+        if self.center {
+            x += (rem[0] - width) / 2.0;
+        }
+        let y = (rem[1] - self.ts[1]) / 2.0 + m[1];
+        ([x, y], [width, self.ts[1]])
+    }
 }
 
 fn lines(world: &World, e: Entity, width: f32) -> Option<Lines> {
@@ -419,7 +450,8 @@ fn layout(world: &World, e: Entity, size: [f32; 2]) -> Layout {
     };
     let (ialign, align) = (swap(b.icon_align), swap(label.h_align));
     let mut icon = None;
-    if let Some(t) = icon_of(world, e)
+    let icon_entity = icon_of(world, e);
+    if let Some(t) = icon_entity
         && let Some(natural) = texture_size(world, Some(t))
     {
         let mut isz = natural;
@@ -483,12 +515,20 @@ fn layout(world: &World, e: Entity, size: [f32; 2]) -> Layout {
         }
         ([x, y], width)
     });
+    let text_box = (icon_entity.is_none() && has_text).then_some(TextBox {
+        m,
+        left,
+        right,
+        center: align == text::ALIGN_H_CENTER,
+        ts,
+    });
     Layout {
         icon,
         text,
         text_size: ts,
         font_h,
         lines: shaped,
+        text_box,
     }
 }
 
@@ -620,27 +660,33 @@ fn icon_color(world: &World, e: Entity) -> [f32; 4] {
     }
 }
 
-/// The glyphs of text button `e` at `size`, placed where the button puts its text.
-pub(crate) fn text_draws(
-    world: &World,
-    e: Entity,
-    size: [f32; 2],
-) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let (at, area, l) = if world.get::<UiLink>(e).is_some() {
+/// A text button's text style and glyphs, with its text box and lines when they can be placed
+/// again at another size.
+type ButtonText = (LabelStyle, Vec<GlyphDraw>, Option<(TextBox, Kept)>);
+
+/// The glyphs of text button `e` at `size`, placed where the button puts its text, and how to
+/// place them at another size without laying the button out again, when that can be done.
+pub(crate) fn text_draws(world: &World, e: Entity, size: [f32; 2]) -> Option<ButtonText> {
+    let (at, area, l, text_box) = if world.get::<UiLink>(e).is_some() {
         let l = lines(world, e, size[0].max(1.0))?;
         let area = [size[0].max(1.0), text_size(&l)[1]];
-        ([0.0; 2], area, l)
+        ([0.0; 2], area, l, None)
     } else {
         let lay = layout(world, e, size);
         let (at, width) = lay.text?;
         // The layout's lines are broken at the text's box width.
-        (at, [width, lay.text_size[1]], lay.lines?)
+        (at, [width, lay.text_size[1]], lay.lines?, lay.text_box)
     };
-    let (style, mut glyphs) = draws_lines(world, e, area, l)?;
-    for g in &mut glyphs {
+    let (style, mut glyphs, kept) = draws_kept(world, e, area, l)?;
+    shift(&mut glyphs, at);
+    Some((style, glyphs, text_box.zip(kept)))
+}
+
+/// Moves `glyphs` by `at`.
+pub(crate) fn shift(glyphs: &mut [GlyphDraw], at: [f32; 2]) {
+    for g in glyphs {
         g.at = [g.at[0] + at[0], g.at[1] + at[1]];
     }
-    Some((style, glyphs))
 }
 
 /// What text button `e` draws behind its text: its state's style box (unless flat), the focus

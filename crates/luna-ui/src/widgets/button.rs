@@ -519,7 +519,7 @@ fn hovered(world: &World, e: Entity) -> bool {
         .is_some_and(|s| s.flags & STATE_HOVERED != 0)
 }
 
-pub(crate) use super::button_look::{is_text_button, text_color, text_draws};
+pub(crate) use super::button_look::{TextBox, is_text_button, shift, text_color, text_draws};
 pub(crate) use super::texture_button::mask_hit;
 
 /// What button `e` draws behind its text.

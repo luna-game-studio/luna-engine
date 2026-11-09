@@ -72,6 +72,11 @@ impl DrawList {
     }
 
     /// The blob bytes.
+    /// Whether no record was added.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         self.words.iter().flat_map(|w| w.to_le_bytes()).collect()
     }

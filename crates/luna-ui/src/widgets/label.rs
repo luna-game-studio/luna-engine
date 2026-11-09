@@ -275,6 +275,7 @@ pub(crate) fn desired(world: &World, e: Entity, width: f32) -> Option<[f32; 2]> 
 }
 
 /// One glyph to draw: `outline` 0 fills it, more strokes its outline that wide.
+#[derive(PartialEq)]
 pub(crate) struct GlyphDraw {
     pub font: Option<FontId>,
     pub id: u32,
@@ -427,13 +428,15 @@ impl Lines {
     }
 }
 
-/// What label `e` draws at `size`: its text style and its glyphs back to front.
+/// What label `e` draws at `size`: its text style, its glyphs back to front, and its lines when
+/// they can be placed again at another size.
 pub(crate) fn draws(
     world: &World,
     e: Entity,
     size: [f32; 2],
-) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    draws_with(world, e, size, inset(world, e))
+) -> Option<(LabelStyle, Vec<GlyphDraw>, Option<Kept>)> {
+    let l = Lines::with_inset(world, e, size[0], inset(world, e))?;
+    draws_kept(world, e, size, l)
 }
 
 /// What `e`'s text draws in a box of `size` with the text `inset` from its edges.
@@ -451,13 +454,57 @@ pub(crate) fn draws_lines(
     world: &World,
     e: Entity,
     size: [f32; 2],
-    mut l: Lines,
+    l: Lines,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
+    let (style, out, _) = draws_kept(world, e, size, l)?;
+    Some((style, out))
+}
+
+/// A text's fitted lines, kept to place its glyphs at another size without shaping again: only
+/// for text whose lines do not depend on the width (no wrapping, trimming or fill alignment).
+pub(crate) struct Kept {
+    lines: Lines,
+    shown: usize,
+    rtl: bool,
+}
+
+impl Kept {
+    /// The glyphs in a box of `size`, unless another number of lines shows in it.
+    pub fn draws(&self, size: [f32; 2]) -> Option<Vec<GlyphDraw>> {
+        let same = self.lines.fitting(size[1]) == self.shown;
+        same.then(|| emit(&self.lines, size, self.rtl, self.shown))
+    }
+}
+
+/// [`draws_lines`], with the lines kept when the glyphs follow the box size only by where the
+/// lines are placed.
+pub(crate) fn draws_kept(
+    world: &World,
+    e: Entity,
+    size: [f32; 2],
+    mut l: Lines,
+) -> Option<(LabelStyle, Vec<GlyphDraw>, Option<Kept>)> {
     let shown = l.fitting(size[1]);
     l.fit(&crate::text::TEXT.read(world)?.db(), shown);
-    let rtl_layout = world
+    let rtl = world
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
+    let out = emit(&l, size, rtl, shown);
+    let label = l.s.label;
+    let fixed = label.autowrap == AUTOWRAP_OFF
+        && label.overrun == OVERRUN_NO_TRIMMING
+        && label.h_align != ALIGN_FILL;
+    let style = l.s.style.clone();
+    let kept = fixed.then_some(Kept {
+        lines: l,
+        shown,
+        rtl,
+    });
+    Some((style, out, kept))
+}
+
+/// The glyphs of `l`'s `shown` lines in a box of `size`, back to front.
+fn emit(l: &Lines, size: [f32; 2], rtl_layout: bool, shown: usize) -> Vec<GlyphDraw> {
     let label = l.s.label;
     let st = &l.s.style;
     let range = l.range(l.total().min(shown + l.skipped()));
@@ -535,7 +582,7 @@ pub(crate) fn draws_lines(
         }
         y += st.paragraph_spacing;
     }
-    Some((l.s.style, out))
+    out
 }
 
 /// What a label draws behind its text: its `normal` style box over its rect.

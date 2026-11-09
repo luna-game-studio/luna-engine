@@ -265,6 +265,86 @@ pub(crate) struct Draw {
     geometry_logs: Vec<ChangeCursor>,
     /// … and every label (fonts, translations, locale, root scale).
     text_logs: Vec<ChangeCursor>,
+    /// Nodes whose drawing follows their size only through their rect: drawn again at a new
+    /// size without being painted.
+    relocs: HashMap<Entity, Reloc>,
+}
+
+/// The first geometry logs: a node's rect and global transform.
+const RECT_LOGS: usize = 2;
+
+/// How a node whose drawing follows its size only through its rect is drawn at another size:
+/// style boxes over its whole rect (its first primitives), then a label's or a text button's
+/// glyphs laid out again from kept lines. Nothing else of it may be drawn.
+struct Reloc {
+    /// The size and direction it was drawn at.
+    geometry: ([f32; 2], bool),
+    /// The `style_box` records over its rect.
+    behind: Vec<u8>,
+    /// The primitives they make.
+    boxes: u32,
+    text: Option<(glyphs::Recipe, glyphs::Drawn)>,
+}
+
+/// What a node drawn again at its new size draws.
+struct Relocated {
+    geometry: ([f32; 2], bool),
+    boxes: Vec<UiPrim>,
+    /// The glyphs, when they moved.
+    glyphs: Option<Vec<widgets::label::GlyphDraw>>,
+}
+
+/// Whether `bytes` holds only `style_box` records over the rect (0, 0, `size`).
+fn whole_rect_boxes(bytes: &[u8], size: [f32; 2]) -> bool {
+    let rect = [0.0, 0.0, size[0], size[1]].map(f32::to_bits);
+    cmd::records(bytes)
+        .iter()
+        .all(|(op, w)| *op == cmd::STYLE_BOX && w.len() == 6 && w[2..] == rect)
+}
+
+/// `style_box` records `bytes` over the rect (0, 0, `size`).
+fn resized_boxes(bytes: &[u8], size: [f32; 2]) -> Vec<u8> {
+    let mut words: Vec<u32> = (bytes.as_chunks::<4>().0.iter())
+        .map(|w| u32::from_le_bytes(*w))
+        .collect();
+    let mut i = 0;
+    while i < words.len() {
+        let n = (words[i] >> 16) as usize;
+        words[i + 5] = size[0].to_bits();
+        words[i + 6] = size[1].to_bits();
+        i += n + 1;
+    }
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// Node `e` drawn from `r` at its current size; none when that takes painting it.
+fn relocate(world: &World, e: Entity, r: &Reloc, textures: &atlas::Textures) -> Option<Relocated> {
+    let geometry = glyphs::geometry(world, e);
+    if geometry.1 != r.geometry.1 {
+        return None;
+    }
+    let mut missing = false;
+    let mut placed = |t: Entity| {
+        let got = textures.get(t);
+        missing |= got.is_none();
+        got
+    };
+    let boxes = paint::paint(&resized_boxes(&r.behind, geometry.0), world, &mut placed);
+    if missing || boxes.prims.len() != r.boxes as usize || !boxes.customs.is_empty() {
+        return None;
+    }
+    let glyphs = match &r.text {
+        None => None,
+        Some((recipe, drawn)) => {
+            let draws = recipe.draws(geometry.0)?;
+            (draws != drawn.draws).then_some(draws)
+        }
+    };
+    Some(Relocated {
+        geometry,
+        boxes: boxes.prims,
+        glyphs,
+    })
 }
 
 fn changed<C: Component>(world: &mut World) -> ChangeCursor {
@@ -325,6 +405,7 @@ impl Draw {
             batches: 0,
             ready: false,
             glyphs: glyphs::Glyphs::new(),
+            relocs: HashMap::new(),
             label_logs: {
                 let text = world.register_blob(text::TEXT_BLOB);
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
@@ -438,17 +519,32 @@ impl Draw {
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
-        let mut moved: HashSet<Entity> = HashSet::new();
-        for c in &mut self.geometry_logs {
-            moved.extend(read(world, c));
+        let (mut sized, mut moved): (HashSet<Entity>, HashSet<Entity>) = Default::default();
+        for (i, c) in self.geometry_logs.iter_mut().enumerate() {
+            match i < RECT_LOGS {
+                true => sized.extend(read(world, c)),
+                false => moved.extend(read(world, c)),
+            }
         }
         let mut all_labels = false;
         for c in &mut self.text_logs {
             all_labels |= !read(world, c).is_empty();
         }
         let full = !self.ready || missed;
+        let mut relocate = vec![];
         // A full repaint paints every node anyway.
         if !full {
+            for e in sized {
+                let r = self.relocs.get(&e);
+                let only_rect = !all_labels && !moved.contains(&e) && !labels.contains(&e);
+                match r.filter(|_| only_rect) {
+                    Some(r) if r.geometry != glyphs::geometry(world, e) => relocate.push(e),
+                    Some(_) => {}
+                    None => {
+                        moved.insert(e);
+                    }
+                }
+            }
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
             let panel = |e: &Entity| {
@@ -540,6 +636,8 @@ impl Draw {
         for b in boxes {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
+        relocate.retain(|e| !drawn.contains(e));
+        self.relocate(world, relocate, &mut drawn);
         let mut before = patch::before(self, &drawn, full || walk);
         self.paint_all(world, &drawn);
         if self.glyphs.upload(&mut self.images) {
@@ -584,6 +682,7 @@ impl Draw {
         self.pools.clear();
         self.textures = atlas::Textures::default();
         self.glyphs = glyphs::Glyphs::new();
+        self.relocs.clear();
         self.users.clear();
         for e in std::mem::take(&mut self.images).entities.into_values() {
             world.despawn(e);
@@ -591,6 +690,7 @@ impl Draw {
     }
 
     fn free(&mut self, e: Entity) {
+        self.relocs.remove(&e);
         if let Some(run) = self.runs.remove(&e) {
             if let Some(pool) = self.pools.get_mut(&run.root) {
                 pool.free_prims.0.push((run.prims, run.prim_cap));
@@ -602,6 +702,44 @@ impl Draw {
                     u.remove(&e);
                 }
             }
+        }
+    }
+
+    /// Draws `nodes` again at their new size from what they keep, working that out in
+    /// parallel; the nodes this cannot draw go to `drawn` to be painted.
+    fn relocate(&mut self, world: &World, nodes: Vec<Entity>, drawn: &mut BTreeSet<Entity>) {
+        let (relocs, textures) = (&self.relocs, &self.textures);
+        let moved = layout::par_map(&nodes, |e| relocate(world, e, &relocs[&e], textures));
+        for (e, m) in nodes.into_iter().zip(moved) {
+            let (Some(m), Some(run)) = (m, self.runs.get(&e)) else {
+                drawn.insert(e);
+                continue;
+            };
+            let r = self.relocs.get_mut(&e).unwrap();
+            let Some(pool) = self.pools.get_mut(&run.root) else {
+                drawn.insert(e);
+                continue;
+            };
+            let mut prims = m.boxes;
+            if let (Some(draws), Some((_, d))) = (m.glyphs, &mut r.text) {
+                d.draws = draws;
+                let ids = &mut self.textures;
+                let (text, bitmaps) =
+                    self.glyphs
+                        .prims(world, d, &mut || ids.id(), &mut self.images);
+                if !bitmaps.is_empty() || r.boxes as usize + text.len() != run.count as usize {
+                    drawn.insert(e);
+                    continue;
+                }
+                prims.extend(text);
+            }
+            for (i, mut p) in prims.iter().copied().enumerate() {
+                p.xform += run.xforms;
+                pool.prims[run.prims as usize + i] = p;
+            }
+            pool.change(ui_buffer::PRIMS, run.prims..run.prims + prims.len() as u32);
+            r.geometry = m.geometry;
+            self.glyphs.moved(e, m.geometry);
         }
     }
 
@@ -624,15 +762,16 @@ impl Draw {
     /// Turns `e`'s drawing into primitives in its root's pool.
     fn place(&mut self, world: &World, e: Entity, d: Drawing) {
         let Drawing {
+            geometry,
             behind,
-            text,
+            text: shown,
             own,
             root,
         } = d;
         let ids = &mut self.textures;
-        let (text, bitmaps) = self
-            .glyphs
-            .paint(world, e, text, &mut || ids.id(), &mut self.images);
+        let (text, bitmaps) =
+            self.glyphs
+                .paint(world, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
         let pixels = self.pixels;
         let (textures, images) = (&mut self.textures, &mut self.images);
         let mut place = |t: Entity| {
@@ -645,13 +784,33 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
+        let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
         let bytes = [own.0, bitmaps.to_bytes(), own.1].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
+        let n_boxes = boxes.prims.len() as u32;
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted
             .prims
             .splice(0..0, boxes.prims.into_iter().chain(text));
         painted.textures.extend(boxes.textures);
+        let text = match shown {
+            None => Some(None),
+            Some(glyphs::Text {
+                drawn: Some(d),
+                recipe: Some(r),
+                ..
+            }) => Some(Some((r, d))),
+            Some(_) => None,
+        };
+        let kept = text.filter(|_| {
+            !own_drawing && boxes.customs.is_empty() && whole_rect_boxes(&behind, geometry.0)
+        });
+        let reloc = kept.map(|text| Reloc {
+            geometry,
+            behind,
+            boxes: n_boxes,
+            text,
+        });
         let old = self.runs.get(&e).filter(|r| r.root == root);
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;
@@ -659,6 +818,10 @@ impl Draw {
         if n == 0 || !fits {
             self.free(e);
         }
+        match reloc {
+            Some(r) if n > 0 => self.relocs.insert(e, r),
+            _ => self.relocs.remove(&e),
+        };
         for t in &painted.textures {
             self.users.entry(*t).or_default().insert(e);
         }
@@ -925,6 +1088,8 @@ impl Draw {
 /// What node `e` draws, worked out from the World alone: its boxes and visuals, its text's
 /// glyphs, and its own drawing (`own.0` before its bitmap glyphs, its `draw` blob after).
 struct Drawing {
+    /// The size and direction it is drawn at.
+    geometry: ([f32; 2], bool),
     behind: Vec<u8>,
     text: Option<glyphs::Text>,
     own: (Vec<u8>, Vec<u8>),
@@ -969,6 +1134,7 @@ fn drawing(world: &World, e: Entity, draw: BlobId) -> Drawing {
     ]
     .concat();
     Drawing {
+        geometry: glyphs::geometry(world, e),
         behind,
         text,
         own: (own, blob.to_vec()),

@@ -481,3 +481,57 @@ fn a_material_that_does_not_compile_gets_its_error_until_it_is_fixed() {
     app.update();
     assert_eq!(material_error(&app, m).as_deref(), Some(""));
 }
+
+/// A screen holding a vbox `width` wide with a label, a centred label, a button and a wrapping
+/// label; the vbox.
+fn texts(width: f32) -> (App, Entity) {
+    use luna_ui::text::*;
+    let mut app = app();
+    set_screen_size(&mut app.world, [400.0, 300.0], 1.0);
+    let root = screen_root(&mut app.world);
+    let w = &mut app.world;
+    let b = spawn(w, "vbox", root).unwrap();
+    set_size(w, b, [width, 280.0], false).unwrap();
+    for (kind, text) in [
+        ("label", "left words"),
+        ("label", "centred words"),
+        ("button", "press"),
+        ("label", "some words that wrap"),
+    ] {
+        let e = spawn(w, kind, Some(b)).unwrap();
+        set_text(w, e, text);
+    }
+    let kids = tree::children(w, b);
+    w.get_mut::<UiLabel>(kids[1]).unwrap().h_align = ALIGN_H_CENTER;
+    w.get_mut::<UiLabel>(kids[3]).unwrap().autowrap = AUTOWRAP_WORD;
+    app.update();
+    app.update();
+    (app, b)
+}
+
+/// The drawn primitives back to front, without their transform entries and where their glyphs
+/// sit in the atlas.
+fn drawn_prims(app: &mut App) -> Vec<luna_renderer::UiPrim> {
+    let ui = ui(app);
+    let prim = |&i: &u32| {
+        let p = ui.prims[i as usize];
+        let textured = p.texture != luna_renderer::UI_NO_TEXTURE;
+        luna_renderer::UiPrim {
+            xform: 0,
+            p0: if textured { [0.0; 4] } else { p.p0 },
+            ..p
+        }
+    };
+    ui.order.iter().map(prim).collect()
+}
+
+#[test]
+fn a_resize_paints_only_the_text_that_wraps_and_draws_what_a_fresh_paint_draws() {
+    let (mut resized, b) = texts(220.0);
+    set_size(&mut resized.world, b, [151.0, 280.0], false).unwrap();
+    resized.update();
+    assert_eq!(stats(&resized).painted_nodes, 1, "the wrapping label");
+
+    let (mut fresh, _) = texts(151.0);
+    assert_eq!(drawn_prims(&mut resized), drawn_prims(&mut fresh));
+}
