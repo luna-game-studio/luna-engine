@@ -34,6 +34,9 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Foldable(f) => {
             json!({"foldable": {"folded": f.folded, "title": f.title, "panel": f.panel}})
         }
+        Arranger::Dialog(d) => {
+            json!({"dialog": {"panel": d.panel, "separation": d.sep, "row": d.row}})
+        }
     }
 }
 

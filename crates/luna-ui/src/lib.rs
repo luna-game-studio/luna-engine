@@ -63,6 +63,13 @@ pub use layout::place::{
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
 pub use overlay::*;
+pub use widgets::dialog::{
+    BACKGROUND_PART, BUTTONS_PART, DIALOG_BUTTON_CANCEL, DIALOG_BUTTON_OK, DIALOG_BUTTON_OTHER,
+    DialogAddButton, DialogButton, DialogButtonOf, DialogDone, DialogNode, MESSAGE_PART,
+    SWAP_CANCEL_OK_AUTO, SWAP_CANCEL_OK_CANCEL_FIRST, SWAP_CANCEL_OK_OK_FIRST, UiDialog,
+    UiDialogButton, add_dialog_button, add_dialog_cancel_button, dialog_api, dialog_background,
+    dialog_buttons, dialog_cancel_button, dialog_label, dialog_ok_button, remove_dialog_button,
+};
 pub use widgets::foldable::{
     Foldable, TITLE_BAR_PART, TITLE_BOTTOM, TITLE_PART, TITLE_TOP, UiFoldable, UiFoldableGroup,
     add_title_bar_control, expand_foldable, fold_foldable, foldable_group_containers,
@@ -137,6 +144,7 @@ pub fn init(world: &mut World) {
     widgets::range::register(world);
     widgets::button::register(world);
     widgets::foldable::register(world);
+    widgets::dialog::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -170,6 +178,7 @@ impl Module for UiModule {
             .provides_api(api::ui_api::NAME, 1)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
+            .provides_api(widgets::dialog::dialog_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -214,6 +223,7 @@ impl Module for UiModule {
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
+        widgets::dialog::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }
@@ -241,6 +251,7 @@ impl UiSettings {
             root_layout_direction: DIR_LOCALE,
             emulate_mouse_from_touch: true,
             emulate_touch_from_mouse: false,
+            swap_cancel_ok: widgets::dialog::SWAP_CANCEL_OK_AUTO,
         }
     }
 }

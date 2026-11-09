@@ -80,6 +80,7 @@ pub enum Arranger {
     Flow(Flow),
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
+    Dialog(crate::widgets::dialog::Dialog),
 }
 
 impl Arranger {
@@ -113,6 +114,11 @@ impl Arranger {
             let f = crate::widgets::foldable::Foldable::of(world, e, f);
             return Some(Arranger::Foldable(f));
         }
+        if world.get::<crate::widgets::dialog::UiDialog>(e).is_some() {
+            return Some(Arranger::Dialog(crate::widgets::dialog::Dialog::of(
+                world, e,
+            )));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -127,6 +133,7 @@ impl Arranger {
             Arranger::Flow(_) => "flow",
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
+            Arranger::Dialog(_) => "dialog",
         }
     }
 
@@ -177,6 +184,11 @@ impl Arranger {
                 "foldable: every child gets the node's rect less the title bar and the panel \
                  style box's content margins, unrounded; the child is then fitted into that slot"
             }
+            Arranger::Dialog(_) => {
+                "dialog: every child gets the node's rect less the panel style box's margins, the \
+                 button row's minimum height and buttons_separation, unrounded; the child is then \
+                 fitted into that slot"
+            }
         }
     }
 
@@ -192,6 +204,7 @@ impl Arranger {
             Arranger::Flow(f) => f.measure(size, kids),
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
+            Arranger::Dialog(d) => d.measure(kids),
         }
     }
 
@@ -207,6 +220,7 @@ impl Arranger {
             Arranger::Flow(f) => f.slots(size, me, kids),
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
+            Arranger::Dialog(d) => d.slots(size, me, kids),
         }
     }
 
