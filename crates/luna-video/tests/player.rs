@@ -9,6 +9,8 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::{UiModule, UiVideo, UiVideoStream};
 use luna_video::*;
 
+mod common;
+
 fn file() -> Vec<u8> {
     std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/a420.ogv")).unwrap()
 }
@@ -61,8 +63,10 @@ fn a_stream_gets_its_length_rate_and_format() {
     );
 
     let bad = stream(&mut ui, b"not a video".to_vec());
+    let huge = stream(&mut ui, common::declaring(16384, 16384));
     ui.step();
     assert!(ui.get::<VideoStream>(bad).failed);
+    assert!(ui.get::<VideoStream>(huge).failed, "over 8K");
 }
 
 #[test]

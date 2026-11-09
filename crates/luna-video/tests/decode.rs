@@ -203,3 +203,27 @@ fn damaged_files_fail_or_decode_without_panicking() {
         play(&bytes);
     }
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_page_failing_its_checksum_is_skipped() {
+    let file = data("a420").0;
+    let good = luna_video::ogg::demux(file);
+    let pages: Vec<usize> = (0..file.len() - 4)
+        .filter(|&i| &file[i..i + 4] == b"OggS")
+        .collect();
+    let mut bytes = file.to_vec();
+    // The last byte of a page in the middle of the file.
+    bytes[pages[11] - 1] ^= 0x55;
+    let bad = luna_video::ogg::demux(&bytes);
+    assert_eq!(bad.len(), good.len());
+    let (mut kept, mut all) = (0, 0);
+    for (b, g) in bad.iter().zip(&good) {
+        // What is left is the good stream with packets missing, never altered ones.
+        let mut rest = g.packets.iter();
+        for p in &b.packets {
+            assert!(rest.any(|q| q == p), "a packet that is not in the file");
+        }
+        (kept, all) = (kept + b.packets.len(), all + g.packets.len());
+    }
+    assert!(kept < all, "the page's packets are gone");
+}

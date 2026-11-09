@@ -33,8 +33,11 @@ pub struct Info {
     pub keyframe_shift: u8,
 }
 
-/// Largest coded frame side accepted.
-const MAX_SIDE: u32 = 16384;
+/// Largest coded frame accepted: 8K UHD in pixels, and no side over 8192. A decoder's buffers
+/// and one converted frame grow with it (about 11 bytes a pixel for 4:2:0, 19 for 4:4:4), so a
+/// file cannot ask for more than about 640 MB.
+const MAX_SIDE: u32 = 8192;
+const MAX_PIXELS: u32 = 7680 * 4320;
 
 /// MSB-first bit reader; reads past the end give zeros.
 struct Bits<'a> {
@@ -103,7 +106,7 @@ impl Info {
         let keyframe_shift = r.read(5) as u8;
         let pixel_format = r.read(2) as u8;
         let reserved = r.read(3);
-        if fw == 0 || fh == 0 || fw > MAX_SIDE || fh > MAX_SIDE {
+        if fw == 0 || fh == 0 || fw > MAX_SIDE || fh > MAX_SIDE || fw * fh > MAX_PIXELS {
             return Err(Error("bad frame size"));
         }
         if pw + px > fw || ph + py > fh || fps_num == 0 || fps_den == 0 {
@@ -623,11 +626,20 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// A decoder for the stream with these three header packets.
-    pub fn new(ident: &[u8], comment: &[u8], setup: &[u8]) -> Result<Decoder> {
+    /// Checks the three header packets without allocating the frame buffers a decoder needs.
+    pub fn check(ident: &[u8], comment: &[u8], setup: &[u8]) -> Result<Info> {
+        Ok(Self::headers(ident, comment, setup)?.0)
+    }
+
+    fn headers(ident: &[u8], comment: &[u8], setup: &[u8]) -> Result<(Info, Setup)> {
         let info = Info::parse(ident)?;
         header(comment, 0x81)?;
-        let setup = Setup::parse(setup)?;
+        Ok((info, Setup::parse(setup)?))
+    }
+
+    /// A decoder for the stream with these three header packets.
+    pub fn new(ident: &[u8], comment: &[u8], setup: &[u8]) -> Result<Decoder> {
+        let (info, setup) = Self::headers(ident, comment, setup)?;
         let layout = Layout::new(&info);
         let (sx, sy) = info.chroma_shift();
         let (w, h) = (info.frame_width as usize, info.frame_height as usize);

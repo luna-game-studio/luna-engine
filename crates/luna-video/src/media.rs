@@ -48,9 +48,10 @@ impl Media {
             if first.starts_with(b"\x80theora") && m.video.is_none() && s.packets.len() >= 3 {
                 let packets = s.packets.split_off(3);
                 let headers: [Vec<u8>; 3] = s.packets.try_into().unwrap();
-                Decoder::new(&headers[0], &headers[1], &headers[2])?;
+                // Frame buffers wait for the first decode.
+                let info = Decoder::check(&headers[0], &headers[1], &headers[2])?;
                 m.video = Some(Arc::new(VideoTrack {
-                    info: Info::parse(&headers[0])?,
+                    info,
                     headers,
                     packets,
                 }));
