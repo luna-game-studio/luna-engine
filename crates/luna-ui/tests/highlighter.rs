@@ -4,7 +4,6 @@
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::highlighter::*;
 use luna_ui::widgets::text_edit::*;
-use luna_ui::*;
 
 const FONT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const KEY: [f32; 4] = [1.0, 0.0, 0.0, 1.0];

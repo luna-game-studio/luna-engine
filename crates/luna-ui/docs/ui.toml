@@ -3034,3 +3034,95 @@ params = [
   { name = "option", type = "u32" },
 ]
 returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna-ui::UiCodeEdit"
+kind = "component"
+summary = "A code edit's options (Godot's CodeEdit properties): indentation, auto indent, brace completion, line folding and which gutters draw."
+details = "A code edit's options (Godot's CodeEdit properties): columns per indent and tab (`indent_size`, 0 counts as 4), indents of spaces (`indent_use_spaces`), indenting a new line after an auto indent prefix (`auto_indent`), typing the close key of a brace pair after its open key (`auto_brace_completion`), folding lines (`line_folding`); and the gutters: breakpoints (also clickable), bookmarks (Shift-click) and executing lines in the main gutter, line numbers at least `line_numbers_min_digits` wide (padded with zeros while `zero_pad_line_numbers`), and the fold gutter."
+fields = [
+  { name = "indent_size", type = "u32" },
+  { name = "line_numbers_min_digits", type = "i32" },
+  { name = "indent_use_spaces", type = "bool" },
+  { name = "auto_indent", type = "bool" },
+  { name = "auto_brace_completion", type = "bool" },
+  { name = "line_folding", type = "bool" },
+  { name = "draw_breakpoints", type = "bool" },
+  { name = "draw_bookmarks", type = "bool" },
+  { name = "draw_executing_lines", type = "bool" },
+  { name = "draw_line_numbers", type = "bool" },
+  { name = "zero_pad_line_numbers", type = "bool" },
+  { name = "draw_fold_gutter", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiCodeHighlighter"
+kind = "component"
+summary = "On a text edit: `luna.ui` colours its text as Godot's CodeHighlighter does, with these colours and the `luna-ui::highlight_rules` blob."
+details = "On a text edit: its text is coloured as Godot's CodeHighlighter does, with these colours for numbers, symbols, function names (words before `(`) and member variables (words after `.`), numbers taking a `u` suffix while `uint_suffix`, and the rules of the `luna-ui::highlight_rules` blob; the rest in the text edit's `font_color`."
+fields = [
+  { name = "number_color", type = "f32[4]" },
+  { name = "symbol_color", type = "f32[4]" },
+  { name = "function_color", type = "f32[4]" },
+  { name = "member_variable_color", type = "f32[4]" },
+  { name = "uint_suffix", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.code_edit.v1.set_marker"
+kind = "api"
+summary = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) of line `line` of code edit `node` on (`on` 1) or off (0)."
+details = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) of line `line` of code edit `node` on (`on` 1) or off (0), as the line's main gutter metadata (Godot's `set_line_as_breakpoint`, `set_line_as_bookmarked`, `set_line_as_executing`). A breakpoint emits `breakpoint_toggled` (`i0` the line), cause api, even when it was already so. `NOT_FOUND` if `node` is no code edit, `INVALID` for no marker, another bit or a line past the last."
+params = [
+  { name = "node", type = "entity" },
+  { name = "line", type = "i32" },
+  { name = "marker", type = "u32" },
+  { name = "on", type = "u32" },
+]
+returns = "luna-ui::CodeEditDone"
+
+[[entry]]
+id = "luna.ui.code_edit.v1.clear_markers"
+kind = "api"
+summary = "Turns the main gutter markers `marker` off on every line of code edit `node` (Godot's `clear_breakpointed_lines` and its twins)."
+details = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) off on every line of code edit `node` (Godot's `clear_breakpointed_lines` and its twins); each breakpoint emits `breakpoint_toggled` (`i0` the line), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another bit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "marker", type = "u32" },
+]
+returns = "luna-ui::CodeEditDone"
+
+[[entry]]
+id = "luna.ui.code_edit.v1.fold"
+kind = "api"
+summary = "Folds, unfolds or toggles a line of code edit `node`, every line, or the carets' lines, while `line_folding`."
+details = "Folds lines of code edit `node` while `line_folding`: `op` 0 folds line `line` (what is indented deeper below it, a block of whole-line comments or strings, or a code region; carets inside move to its end), 1 unfolds it, 2 toggles it, 3 folds every line, 4 unfolds every line, 5 toggles the lines the carets are on (`line` unused from 3). The hidden lines are the `luna-ui::hidden_lines` blob. Emits `caret_changed` at the end of the frame when carets moved, cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation or, for 0 to 2, a line out of range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "line", type = "i32" },
+  { name = "op", type = "u32" },
+]
+returns = "luna-ui::CodeEditDone"
+
+[[entry]]
+id = "luna.ui.code_edit.v1.edit"
+kind = "api"
+summary = "Indents, unindents, converts indentation, creates a code region or duplicates selections of code edit `node` as its carets say."
+details = "Edits code edit `node` as its carets and selections say: `op` 0 indents (Godot's `do_indent`: the selected lines, else an indent at each caret), 1 indents the carets' lines, 2 unindents them, 3 converts every line's indentation to tabs or spaces as `indent_use_spaces` says, 4 wraps the selected lines in a new code region and folds it (`create_code_region`), 5 duplicates each selection after itself, or the caret's line without one. Nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation."
+params = [
+  { name = "node", type = "entity" },
+  { name = "op", type = "u32" },
+]
+returns = "luna-ui::CodeEditDone"
+
+[[entry]]
+id = "luna.ui.code_edit.v1.query"
+kind = "api"
+summary = "The string or comment region around (`line`, `column`) of code edit `node`, where it starts and ends, and the line's folding flags."
+details = "Reads code edit `node` at (`line`, `column`): the index of the string and comment delimiter whose region it is in (-1 for none; Godot's `is_in_string`, `is_in_comment`), where that region starts and ends (Godot's `get_delimiter_start_position` and `_end_position`; -1 when it does not), and the line's `flags`: 1 can fold, 2 folded, 4 hidden, 8 starts a code region, 16 ends one. Emits nothing. `NOT_FOUND` if `node` is no code edit, `INVALID` for a position past the text."
+params = [
+  { name = "node", type = "entity" },
+  { name = "line", type = "i32" },
+  { name = "column", type = "i32" },
+]
+returns = "luna-ui::CodeEditLineInfo"

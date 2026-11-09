@@ -16,7 +16,6 @@ use luna_ecs::{Entity, World, component};
 use super::text_edit::{self, HIGHLIGHTS_BLOB};
 use crate::style::{DATA_COLOR, value};
 use crate::text::TEXT_BLOB;
-use crate::*;
 
 /// Blob of a code highlighter's rules (UTF-8), one per line: `keyword R G B A word...` and
 /// `member R G B A word...` colour words (member keywords not right after a `.`),

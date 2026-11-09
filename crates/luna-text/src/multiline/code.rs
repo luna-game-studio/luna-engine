@@ -1299,7 +1299,8 @@ impl MultilineEdit<'_> {
     /// Hides exactly lines `lines` (past the end ignored), while lines may fold.
     pub fn set_hidden_lines(&mut self, lines: &[usize]) {
         self.unhide_all_lines();
-        for &l in lines.iter().filter(|&&l| l < self.b.lines.len()) {
+        let n = self.b.lines.len();
+        for &l in lines.iter().filter(|&&l| l < n) {
             self.set_line_hidden(l, true);
         }
     }
