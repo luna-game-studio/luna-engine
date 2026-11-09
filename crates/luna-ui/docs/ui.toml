@@ -260,7 +260,7 @@ fields = [
 id = "luna-ui::UiSettings"
 kind = "component"
 summary = "UI settings, on one entity spawned by `luna.ui`."
-details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name."
+details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name. `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2)."
 fields = [
   { name = "project_theme", type = "entity" },
   { name = "default_font", type = "entity" },
@@ -274,6 +274,7 @@ fields = [
   { name = "root_layout_direction", type = "u8" },
   { name = "emulate_mouse_from_touch", type = "bool" },
   { name = "emulate_touch_from_mouse", type = "bool" },
+  { name = "swap_cancel_ok", type = "u8" },
 ]
 
 [[entry]]
@@ -1166,6 +1167,63 @@ params = [
   { name = "add", type = "u32" },
 ]
 returns = "luna-ui::FoldableDone"
+
+[[entry]]
+id = "luna-ui::UiDialog"
+kind = "component"
+summary = "An accept or confirmation dialog (a window root of kind `accept_dialog` or `confirmation_dialog`) with a message, content and a row of buttons."
+details = "An accept or confirmation dialog (a window root of kind `accept_dialog` or `confirmation_dialog`). Its message is its `luna-ui::text` blob, shown by its label part `message`; the game adds content as children; its buttons are in the hbox part `buttons`. `hide_on_ok` hides it when OK is pressed (then `confirmed`), `close_on_escape` cancels it on `ui_close_dialog` (Escape) while it holds the window focus, `autowrap` wraps the message by words. `with_cancel` gives it a Cancel button when its parts are made (set for a confirmation dialog). Cancel, Escape and a close request emit `canceled` and hide it at the end of the frame."
+fields = [
+  { name = "hide_on_ok", type = "bool" },
+  { name = "close_on_escape", type = "bool" },
+  { name = "autowrap", type = "bool" },
+  { name = "with_cancel", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiDialogButton"
+kind = "component"
+summary = "A button in the row of `dialog`: its `role` (`DIALOG_BUTTON_OTHER` 0, `_OK` 1, `_CANCEL` 2), its spacer and its action."
+details = "A button in the row of `dialog`: its `role` (`DIALOG_BUTTON_OTHER` 0, `_OK` 1, `_CANCEL` 2), the spacer shown and hidden with it, and the action (a symbol; 0 none) its press reports in the dialog's `custom_action`. Query it to find a dialog's OK and Cancel buttons."
+fields = [
+  { name = "dialog", type = "entity" },
+  { name = "spacer", type = "entity" },
+  { name = "action", type = "u32" },
+  { name = "role", type = "u8" },
+]
+
+[[entry]]
+id = "luna.ui.dialog.v1.add_button"
+kind = "api"
+summary = "Adds a button to the row of dialog `dialog`: first, or last with `right` 1, beside a spacer of its own."
+details = "Adds a button to the row of dialog `dialog`: first, or last with `right` 1, beside a spacer of its own that shows and hides with it. Its text is its `luna-ui::text` blob (empty until set). With `action` (a symbol; 0 none) its press makes the dialog emit `custom_action` (`item` the button, payload the action's name) and leaves the dialog shown. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+params = [
+  { name = "dialog", type = "entity" },
+  { name = "action", type = "u32" },
+  { name = "right", type = "u32" },
+]
+returns = "luna-ui::DialogButton"
+
+[[entry]]
+id = "luna.ui.dialog.v1.add_cancel_button"
+kind = "api"
+summary = "Adds a Cancel button showing \"Cancel\" to the row of dialog `dialog`, first or, when `UiSettings::swap_cancel_ok` puts OK first, last."
+details = "Adds a Cancel button showing \"Cancel\" to the row of dialog `dialog`: first, or last when `luna-ui::UiSettings::swap_cancel_ok` puts OK first. Its press makes the dialog emit `canceled` and hide at the end of the frame. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+params = [
+  { name = "dialog", type = "entity" },
+]
+returns = "luna-ui::DialogButton"
+
+[[entry]]
+id = "luna.ui.dialog.v1.remove_button"
+kind = "api"
+summary = "Takes button `button` out of the row of dialog `dialog`, leaving it without a parent, and despawns its spacer."
+details = "Takes button `button` out of the row of dialog `dialog`, leaving it without a parent, and despawns its spacer. `NOT_FOUND` if `dialog` is no dialog, `INVALID` if `button` is the OK button or no button of the dialog."
+params = [
+  { name = "dialog", type = "entity" },
+  { name = "button", type = "entity" },
+]
+returns = "luna-ui::DialogDone"
 
 [[entry]]
 id = "luna.ui.window.v1.popup"

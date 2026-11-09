@@ -169,7 +169,9 @@ fn deliver(
     widgets::range::key(world, owner, r, &mut matches);
     if world.get::<widgets::button::UiPressable>(owner).is_some() {
         let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
-        widgets::button::key(world, owner, r, accept);
+        if widgets::button::key(world, owner, r, accept) {
+            return true;
+        }
     }
     if world.get::<widgets::foldable::UiFoldable>(owner).is_some() {
         let accept = action_matches(world, "ui_accept", ev, true, keys.apple);

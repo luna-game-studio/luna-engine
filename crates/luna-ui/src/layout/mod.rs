@@ -311,6 +311,7 @@ impl Cache {
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
+            track::<widgets::dialog::UiDialog>(world, Source::Arranger),
             track::<widgets::menu::UiMenu>(world, Source::Arranger),
             track::<widgets::menu::UiMenuItem>(world, Source::Kind),
             track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
@@ -377,6 +378,7 @@ impl Cache {
         kinds::complete_requested(world, &mut self.kinds);
         widgets::range::sync(world);
         widgets::foldable::sync(world);
+        widgets::dialog::sync(world);
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
@@ -901,6 +903,9 @@ fn arrange(
             }
             if let Arranger::Foldable(fo) = &a {
                 out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+            }
+            if let Arranger::Dialog(dl) = &a {
+                out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));
             }
             if let Arranger::Scroll(sc) = &a {
                 out.extend(widgets::scroll::place_parts(

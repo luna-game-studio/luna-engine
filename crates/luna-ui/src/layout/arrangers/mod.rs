@@ -80,6 +80,7 @@ pub enum Arranger {
     Flow(Flow),
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
+    Dialog(crate::widgets::dialog::Dialog),
     Menu(crate::widgets::menu::Menu),
     Scroll(crate::widgets::scroll::Scroll),
 }
@@ -118,6 +119,11 @@ impl Arranger {
             let f = crate::widgets::foldable::Foldable::of(world, e, f);
             return Some(Arranger::Foldable(f));
         }
+        if world.get::<crate::widgets::dialog::UiDialog>(e).is_some() {
+            return Some(Arranger::Dialog(crate::widgets::dialog::Dialog::of(
+                world, e,
+            )));
+        }
         if let Some(s) = world.get::<crate::widgets::scroll::UiScroll>(e) {
             return Some(Arranger::Scroll(crate::widgets::scroll::Scroll::of(
                 world, e, s,
@@ -137,6 +143,7 @@ impl Arranger {
             Arranger::Flow(_) => "flow",
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
+            Arranger::Dialog(_) => "dialog",
             Arranger::Menu(_) => "menu",
             Arranger::Scroll(_) => "scroll",
         }
@@ -189,6 +196,11 @@ impl Arranger {
                 "foldable: every child gets the node's rect less the title bar and the panel \
                  style box's content margins, unrounded; the child is then fitted into that slot"
             }
+            Arranger::Dialog(_) => {
+                "dialog: every child gets the node's rect less the panel style box's margins, the \
+                 button row's minimum height and buttons_separation, unrounded; the child is then \
+                 fitted into that slot"
+            }
             Arranger::Menu(_) => {
                 "menu: each shown item gets a row as wide as the inside of the panel style box \
                  and as tall as its height plus the separation, unrounded; the minimum height \
@@ -214,6 +226,7 @@ impl Arranger {
             Arranger::Flow(f) => f.measure(size, kids),
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
+            Arranger::Dialog(d) => d.measure(kids),
             Arranger::Menu(m) => m.measure(),
             Arranger::Scroll(s) => s.measure(size, kids),
         }
@@ -231,6 +244,7 @@ impl Arranger {
             Arranger::Flow(f) => f.slots(size, me, kids),
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
+            Arranger::Dialog(d) => d.slots(size, me, kids),
             Arranger::Menu(m) => m.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
         }

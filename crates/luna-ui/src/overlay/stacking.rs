@@ -238,6 +238,7 @@ pub fn grab_window_focus(world: &mut World, w: Option<Entity>, cause: u32) {
 /// with `root` among its parent windows starts closing (Godot's `Popup::_parent_focused`).
 fn focus_entered(world: &mut World, root: Entity, cause: u32) {
     signal(world, "window_focus_entered", root, cause);
+    crate::widgets::dialog::parent_focused(world, root, cause);
     for p in stack(world) {
         let s = window_state(world, p);
         if !s.popped_up || world.get::<UiPopup>(p).is_none() || flags(world, p) & WINDOW_POPUP == 0
@@ -322,6 +323,7 @@ fn show(world: &mut World, w: Entity, cause: u32) {
     } else {
         grab_window_focus(world, Some(w), cause);
     }
+    crate::widgets::dialog::shown(world, w);
     signal(world, "visibility_changed", w, cause);
 }
 
@@ -388,5 +390,6 @@ pub fn request_close(world: &mut World, w: Entity, cause: u32) {
     if world.get::<UiPopup>(w).is_some() {
         close_popup(world, w, HIDE_REASON_UNFOCUSED);
     }
+    crate::widgets::dialog::close_requested(world, w, cause);
     signal(world, "close_requested", w, cause);
 }

@@ -190,7 +190,7 @@
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
-- [ ] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
+- [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [ ] U24 TabBar 与 TabContainer — #93
 - [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
