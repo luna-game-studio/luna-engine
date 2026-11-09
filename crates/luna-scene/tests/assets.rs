@@ -125,6 +125,16 @@ fn importing_a_file_twice_runs_its_importer_once() {
     let guid = app.world.get::<Guid>(asset).unwrap().to_hex();
     assert_eq!(first["guid"], guid);
 
+    assert_eq!(
+        luna_scene::asset_guid("./hello.txt").unwrap().to_hex(),
+        guid
+    );
+    assert_eq!(
+        luna_scene::asset_guid("../hello.txt"),
+        None,
+        "outside the root"
+    );
+
     let second = import(&mut app, "./hello.txt").unwrap();
     assert_eq!(second["cached"], true);
     assert_eq!(entity(&second["asset"]), asset);

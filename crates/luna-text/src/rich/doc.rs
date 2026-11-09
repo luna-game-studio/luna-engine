@@ -617,6 +617,26 @@ impl RichDoc {
         true
     }
 
+    /// Texture `image` changed to `texture_size` (Godot's `_texture_changed`): its images take
+    /// the new size and, when a laid-out size changed, every paragraph is laid out again.
+    /// Returns whether one changed.
+    pub fn texture_changed(&mut self, image: u64, texture_size: [f32; 2]) -> bool {
+        let mut changed = false;
+        for it in &mut self.items {
+            if let ItemKind::Image(img) = &mut it.kind
+                && img.image == image
+            {
+                img.texture_size = texture_size;
+                let size = image_size(texture_size, img.width, img.height, img.region);
+                changed |= std::mem::replace(&mut img.size, size) != size;
+            }
+        }
+        if changed {
+            self.invalidate_all();
+        }
+        changed
+    }
+
     /// Adds a horizontal rule: a paragraph of `alignment` holding the `rule` texture `width` ×
     /// `height` (each in percent of the line width or in pixels).
     #[allow(clippy::too_many_arguments)]
