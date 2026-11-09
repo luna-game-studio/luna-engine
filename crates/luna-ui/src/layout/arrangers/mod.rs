@@ -79,6 +79,7 @@ pub enum Arranger {
     Grid(Grid),
     Flow(Flow),
     Split(Split),
+    Foldable(crate::widgets::foldable::Foldable),
 }
 
 impl Arranger {
@@ -108,6 +109,10 @@ impl Arranger {
         if let Some(s) = world.get::<UiSplit>(e) {
             return Some(Arranger::Split(Split::of(world, e, s)));
         }
+        if let Some(f) = world.get::<crate::widgets::foldable::UiFoldable>(e) {
+            let f = crate::widgets::foldable::Foldable::of(world, e, f);
+            return Some(Arranger::Foldable(f));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -121,6 +126,7 @@ impl Arranger {
             Arranger::Grid(_) => "grid",
             Arranger::Flow(_) => "flow",
             Arranger::Split(_) => "split",
+            Arranger::Foldable(_) => "foldable",
         }
     }
 
@@ -167,6 +173,10 @@ impl Arranger {
                  position; the bar sits at default + offset clamped to whole-pixel ranges; the \
                  child is then fitted between its bars"
             }
+            Arranger::Foldable(_) => {
+                "foldable: every child gets the node's rect less the title bar and the panel \
+                 style box's content margins, unrounded; the child is then fitted into that slot"
+            }
         }
     }
 
@@ -181,6 +191,7 @@ impl Arranger {
             Arranger::Grid(g) => g.measure(kids),
             Arranger::Flow(f) => f.measure(size, kids),
             Arranger::Split(s) => s.measure(kids),
+            Arranger::Foldable(f) => f.measure(kids),
         }
     }
 
@@ -195,6 +206,7 @@ impl Arranger {
             Arranger::Grid(g) => g.slots(size, me, kids),
             Arranger::Flow(f) => f.slots(size, me, kids),
             Arranger::Split(s) => s.slots(size, me, kids),
+            Arranger::Foldable(f) => f.slots(size, me, kids),
         }
     }
 
@@ -216,6 +228,7 @@ impl Arranger {
         let less = match self {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
+            Arranger::Foldable(f) => f.inner_less(),
             // A grid passes its maximum in whole pixels.
             Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),
             _ => [0.0; 2],

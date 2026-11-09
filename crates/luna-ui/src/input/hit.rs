@@ -105,6 +105,7 @@ pub(crate) fn has_point(world: &World, e: Entity, p: [f32; 2]) -> bool {
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     local(world, e, p).is_some_and(|[x, y]| {
         widgets::button::mask_hit(world, e, [x, y])
+            .or_else(|| widgets::foldable::has_point(world, e, [x, y]))
             .unwrap_or(x >= 0.0 && y >= 0.0 && x < size[0] && y < size[1])
     })
 }

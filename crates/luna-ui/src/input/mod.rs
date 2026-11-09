@@ -213,6 +213,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, ev.at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !force_pass {
             return true;

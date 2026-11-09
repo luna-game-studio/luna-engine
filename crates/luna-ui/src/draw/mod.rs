@@ -343,6 +343,7 @@ impl Draw {
                 changed::<widgets::button::UiCheck>(world),
                 changed::<widgets::button::UiLink>(world),
                 changed::<widgets::button::UiTextureButton>(world),
+                changed::<widgets::foldable::UiFoldable>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -412,6 +413,7 @@ impl Draw {
                     || widgets::joystick::draws(world, *e)
                     || widgets::range::draws(world, *e)
                     || widgets::button::draws(world, *e)
+                    || widgets::foldable::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -446,6 +448,7 @@ impl Draw {
                     || widgets::joystick::draws(world, e)
                     || widgets::range::draws(world, e)
                     || widgets::button::draws(world, e)
+                    || widgets::foldable::draws(world, e)
             }));
             textures.clear();
         }
@@ -554,7 +557,9 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        let bytes = [bitmaps.to_bytes(), blob.to_vec()].concat();
+        // A foldable container's boxes may be drawn upside down, so they take transforms.
+        let own = widgets::foldable::drawing(world, e);
+        let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted
