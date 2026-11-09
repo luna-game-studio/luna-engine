@@ -8,7 +8,8 @@ bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
 physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
 ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard
 (text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
-simulated gestures and a file drop arrive, launches the URI opener and holds a simulated key, then `platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
+simulated gestures and a file drop arrive, launches the URI opener and holds a simulated key,
+clicks the UI panel's button with `ui.input.click` and waits for its `pressed` event, then `platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
 exist, the screenshot shows more than sky, the debug overlay draws, the advanced objects behave,
 and the demo exits when asked.
 
@@ -114,6 +115,8 @@ def sphere_roundness(bridge, shot, screenshot=None):
         raise RuntimeError(f"physics.body.create: {body}")
     # Looking up at the ball keeps the far away ground out of the picture.
     look_at(bridge, [500.0, 40.0, 8.0], ball["position"])
+    # The UI panel would count as ball on a narrow window.
+    show_panel(bridge, False)
     time.sleep(1)
     shot = Path(shot).resolve()
     if screenshot:
@@ -122,6 +125,7 @@ def sphere_roundness(bridge, shot, screenshot=None):
         err, out = bridge.invoke("render.screenshot", {"path": str(shot)})
         if err:
             raise RuntimeError(f"render.screenshot: {out}")
+    show_panel(bridge, True)
     bridge.invoke("physics.body.remove", {"entity": body["entity"]})
     img = Image.open(shot).convert("RGB")
     w, h = img.size
@@ -274,6 +278,40 @@ def wait_until(what, timeout, probe):
             return last[1]
         time.sleep(0.1)
     raise RuntimeError(f"{what} within {timeout} s; last: {last}")
+
+
+def panel_widgets(bridge):
+    """The UI panel's widgets by name, from the `demo.ui` singleton."""
+    err, body = bridge.invoke("ecs.singleton.get", {"name": "demo.ui"})
+    if err:
+        raise RuntimeError(f"ecs.singleton.get demo.ui: {body}")
+    return body["components"]["luna-demo::DemoUi"]
+
+
+def show_panel(bridge, visible):
+    """Shows or hides the UI panel with `ui.set`."""
+    change = {"entity": panel_widgets(bridge)["panel"], "components": {"UiCanvas": {"visible": visible}}}
+    err, body = bridge.invoke("ui.set", change)
+    if err:
+        raise RuntimeError(f"ui.set: {body}")
+
+
+def check_panel_click(bridge, widgets):
+    """Clicks the panel's button with `ui.input.click` and waits for its `pressed` event."""
+    button = widgets["button"]
+    err, body = bridge.invoke("ui.input.click", {"entity": button})
+    if err:
+        raise RuntimeError(f"ui.input.click: {body}")
+
+    def pressed():
+        err, read = bridge.invoke("ui.event.read", {"kinds": ["pressed"], "source": button})
+        events = [] if err else read["events"]
+        return bool(events), events
+
+    events = wait_until("the button's pressed event", 10, pressed)
+    if events[-1]["cause"] != "agent":
+        raise RuntimeError(f"the press was not the agent's: {events}")
+    return {"button": button, "pressed": len(events), "at": body["at"]}
 
 
 def check_platform_services(bridge):
@@ -475,6 +513,7 @@ def main():
         report["hair_debug_draw"] = debug_draw(bridge, out / f"{label}-hair-debug-draw.png", settings=HAIR_DEBUG)
 
         report["platform_services"] = check_platform_services(bridge)
+        report["ui_panel"] = check_panel_click(bridge, panel_widgets(bridge))
 
         err, body = bridge.invoke("platform.exit")
         report["exit"] = body

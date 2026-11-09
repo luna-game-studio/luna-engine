@@ -64,6 +64,23 @@ fn control_characters_from_keys_are_not_text() {
 }
 
 #[test]
+fn shortcut_keys_are_not_text_but_alt_gr_characters_are() {
+    let mut input = Input::default();
+    let mut paste = key(KeyCode::KeyV, ch("v"), Some("v"), true);
+    paste.modifiers.ctrl = true;
+    input.apply(InputEvent::Key(paste));
+    let mut command = key(KeyCode::KeyC, ch("c"), Some("c"), true);
+    command.modifiers.meta = true;
+    input.apply(InputEvent::Key(command));
+    // AltGr arrives as Ctrl + Alt on Windows.
+    let mut alt_gr = key(KeyCode::KeyQ, ch("@"), Some("@"), true);
+    alt_gr.modifiers.ctrl = true;
+    alt_gr.modifiers.alt = true;
+    input.apply(InputEvent::Key(alt_gr));
+    assert_eq!(texts(&input), ["@"]);
+}
+
+#[test]
 fn releasing_and_repeating_keys_produce_no_text() {
     let mut input = Input::default();
     input.apply(InputEvent::Key(key(

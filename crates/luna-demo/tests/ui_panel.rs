@@ -92,6 +92,27 @@ fn clicking_the_button_over_mcp_presses_it() {
 }
 
 #[test]
+fn hiding_the_panel_over_mcp_takes_its_drawing_off_the_screen() {
+    let mut app = demo();
+    let drawn = |app: &mut App| {
+        let root = screen_root(&mut app.world).unwrap();
+        UiDrawData::read(&app.world, root).order.len()
+    };
+    let shown = drawn(&mut app);
+    let panel = widget(&mut app, "panel");
+    let hide =
+        json!({ "entity": panel.to_bits(), "components": { "UiCanvas": { "visible": false } } });
+    app.invoke("ui.set", hide).unwrap();
+    frame(&mut app);
+    assert_eq!(drawn(&mut app), 0, "the panel drew {shown} primitives");
+    let show =
+        json!({ "entity": panel.to_bits(), "components": { "UiCanvas": { "visible": true } } });
+    app.invoke("ui.set", show).unwrap();
+    frame(&mut app);
+    assert_eq!(drawn(&mut app), shown);
+}
+
+#[test]
 fn text_typed_after_a_click_lands_in_the_line_edit() {
     let mut app = demo();
     let field = widget(&mut app, "line_edit");

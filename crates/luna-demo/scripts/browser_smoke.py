@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Runs the web demo in headless Chrome with hardware WebGPU and drives it through the MCP bridge.
+"""Runs the web demo in Chrome with hardware WebGPU and drives it through the MCP bridge.
 
 Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `crates/luna-demo/web` on a free
-localhost port, starts the bridge, opens the page in headless Chrome through `agent-browser`
-(hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
+localhost port, starts the bridge, opens the page in Chrome through `agent-browser` (hardware
+Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome finds no
+hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter, then speaks MCP
+over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.body.create` and follows it down with
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
-pasted picture, a copy event, `window.open`, a shape's picture as cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
+pasted picture, a copy event, `window.open`, a shape's picture as cursor), checks the demo's UI
+panel (its button's pixels, a `ui.input.click` press, real CDP keys, an `Input.imeSetComposition`
+composition and a Ctrl+V paste into its line edit), saves a browser screenshot (into `target/browser-smoke/`) and a second one
 with `physics.debug_draw.set` on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
@@ -24,14 +28,17 @@ Vulkan driver and Pillow.
 """
 
 import argparse
+import base64
 import functools
 import http.server
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from mcp_smoke import (
@@ -39,24 +46,32 @@ from mcp_smoke import (
     Bridge,
     build_advanced_scene,
     check_advanced_scene,
+    check_panel_click,
     HAIR_DEBUG,
     debug_draw,
     look_at,
     non_sky_fraction,
+    panel_widgets,
+    show_panel,
     sphere_roundness,
 )
 
 WEB = ROOT / "crates" / "luna-demo" / "web"
-# Hardware WebGPU in headless Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist.
+# Hardware WebGPU in Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist. Without
+# VulkanFromANGLE a headed window composites the WebGPU canvas as black.
 CHROME_ARGS = ",".join(
     [
         "--no-sandbox",
         "--enable-unsafe-webgpu",
-        "--enable-features=Vulkan",
+        "--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan",
         "--use-vulkan=native",
         "--use-angle=vulkan",
         "--use-webgpu-adapter=default",
         "--ignore-gpu-blocklist",
+        # A browser window behind others keeps drawing frames (the engine answers in frames).
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
     ]
 )
 TITLE = "luna browser smoke"
@@ -76,9 +91,12 @@ def serve(directory):
 
 
 class Browser:
-    def __init__(self, name, args, init_script=None):
+    def __init__(self, name, args, headed, init_script=None):
         self.session = f"luna-browser-smoke-{name}-{os.getpid()}"
+        self._cdp = None
         self.options = ["--session", self.session, "--args", args]
+        if headed:
+            self.options.append("--headed")
         if init_script:
             self.options += ["--init-script", str(init_script)]
 
@@ -91,10 +109,109 @@ class Browser:
         )
         if out.returncode != 0:
             raise RuntimeError(f"agent-browser {command[0]}: {out.stderr.strip() or out.stdout.strip()}")
+        if command[0] == "open":
+            self.page = command[1].split("?")[0]
         return out.stdout.strip()
 
+    def cdp(self):
+        """A CDP client on the opened page, kept until `close`. It emulates focus: a screenshot
+        leaves a headed window's page hidden otherwise, which stops its frames (and the engine
+        answers in frames)."""
+        if self._cdp is None:
+            self._cdp = Cdp(self.run("get", "cdp-url"), self.page)
+            self._cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        return self._cdp
+
+    def screenshot(self, path):
+        """Saves the page as a PNG at `path`."""
+        png = self.cdp().call("Page.captureScreenshot", {"format": "png"})["data"]
+        Path(path).write_bytes(base64.b64decode(png))
+
     def close(self):
+        if self._cdp is not None:
+            self._cdp.close()
+            self._cdp = None
         subprocess.run(["agent-browser", "--session", self.session, "close"], capture_output=True)
+
+
+class Cdp:
+    """A Chrome DevTools Protocol client over the browser's WebSocket (the standard library has
+    no WebSocket client), attached to the page at `url_prefix`."""
+
+    def __init__(self, ws_url, url_prefix):
+        u = urllib.parse.urlparse(ws_url)
+        self.sock = socket.create_connection((u.hostname, u.port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(
+            (
+                f"GET {u.path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode()
+        )
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += self.sock.recv(4096)
+        head, self.buf = head.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise RuntimeError(f"CDP handshake: {head[:200]!r}")
+        self.next_id = 0
+        self.session = None
+        pages = [t for t in self.call("Target.getTargets")["targetInfos"] if t["url"].startswith(url_prefix)]
+        if not pages:
+            raise RuntimeError(f"no page at {url_prefix}")
+        attached = self.call("Target.attachToTarget", {"targetId": pages[0]["targetId"], "flatten": True})
+        self.session = attached["sessionId"]
+
+    def _recv(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise RuntimeError("CDP connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _frame(self):
+        """The next message: (opcode, payload); fragments are joined."""
+        data, opcode = b"", None
+        while True:
+            b0, b1 = self._recv(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._recv(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._recv(8), "big")
+            data += self._recv(n)
+            opcode = opcode or b0 & 0x0F
+            if b0 & 0x80:
+                return opcode, data
+
+    def call(self, method, params=None):
+        self.next_id += 1
+        msg = {"id": self.next_id, "method": method, "params": params or {}}
+        if self.session:
+            msg["sessionId"] = self.session
+        data = json.dumps(msg).encode()
+        n = len(data)
+        size = bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big")
+        if n >= 65536:
+            size = bytes([0x80 | 127]) + n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        self.sock.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        while True:
+            opcode, payload = self._frame()
+            if opcode == 8:
+                raise RuntimeError("CDP connection closed")
+            if opcode != 1:
+                continue
+            reply = json.loads(payload)
+            if reply.get("id") == self.next_id:
+                if "error" in reply:
+                    raise RuntimeError(f"{method}: {reply['error']}")
+                return reply.get("result", {})
+
+    def close(self):
+        self.sock.close()
 
 
 def wait_for(what, timeout, probe):
@@ -299,11 +416,113 @@ def check_bridge_ii(bridge, browser, js, invoke, field):
     }
 
 
+def mean_rgb(path, box):
+    """The mean colour of `box` (x0, y0, x1, y1 in pixels) of the image at `path`."""
+    from PIL import Image
+
+    region = Image.open(path).convert("RGB").crop(tuple(int(round(v)) for v in box))
+    pixels = list(region.get_flattened_data() if hasattr(region, "get_flattened_data") else region.getdata())
+    return [sum(p[k] for p in pixels) / len(pixels) for k in range(3)]
+
+
+def check_ui(bridge, browser, out):
+    """The demo's UI panel in the browser: its button is drawn (the button's pixels change when
+    the panel hides), `ui.input.click` presses it, real key events typed through CDP and an IME
+    composition through CDP `Input.imeSetComposition` reach its line edit, and a paste event
+    pastes into it."""
+    from PIL import Image
+
+    def invoke(capability, args=None):
+        err, body = bridge.invoke(capability, args)
+        if err:
+            raise RuntimeError(f"{capability}: {body}")
+        return body
+
+    def js(code):
+        return browser.run("eval", code).strip().strip('"')
+
+    widgets = panel_widgets(bridge)
+    report = {}
+
+    node = invoke("ui.get", {"entity": widgets["button"]})["components"]
+    x, y = node["UiGlobal"]["xform"][4:6]
+    w, h = node["UiRect"]["size"]
+    shown = (out / "chrome-webgpu-ui.png").resolve()
+    hidden = (out / "chrome-webgpu-ui-hidden.png").resolve()
+    browser.screenshot(shown)
+    # Logical units are CSS pixels; the screenshot has the device's pixels.
+    scale = Image.open(shown).width / float(js("window.innerWidth"))
+    box = [(x + 3) * scale, (y + 3) * scale, (x + w - 3) * scale, (y + h - 3) * scale]
+    show_panel(bridge, False)
+    time.sleep(1)
+    browser.screenshot(hidden)
+    show_panel(bridge, True)
+    with_ui, without = mean_rgb(shown, box), mean_rgb(hidden, box)
+    report["button_pixels"] = {
+        "box": [round(v) for v in box],
+        "shown": [round(v) for v in with_ui],
+        "hidden": [round(v) for v in without],
+        "screenshot": str(shown),
+    }
+    if sum(abs(a - b) for a, b in zip(with_ui, without)) < 30:
+        raise RuntimeError(f"the button is not drawn: {report['button_pixels']}")
+
+    report["click"] = check_panel_click(bridge, widgets)
+
+    field = widgets["line_edit"]
+
+    def text():
+        return invoke("ecs.get", {"entity": field})["blobs"].get("luna-ui::text", "")
+
+    def typed(want):
+        return lambda: (lambda t: (t == want, t))(text())
+
+    invoke("ui.input.click", {"entity": field})
+    wait_for(
+        "the text field focused by the line edit",
+        10,
+        lambda: (js("document.activeElement && document.activeElement.id") == "luna-text-input", None),
+    )
+    browser.run("keyboard", "type", "luna")
+    report["typed"] = wait_for("the typed keys in the line edit", 10, typed("luna"))
+
+    cdp = browser.cdp()
+    cdp.call("Input.imeSetComposition", {"text": "yue", "selectionStart": 3, "selectionEnd": 3})
+    wait_for(
+        "the composition as preedit",
+        10,
+        lambda: (lambda p: (bool(p) and p["text"] == "yue", p))(invoke("platform.ime.get")["preedit"]),
+    )
+    cdp.call("Input.insertText", {"text": "月"})
+    report["composed"] = wait_for("the committed composition in the line edit", 10, typed("luna月"))
+
+    # A real Ctrl+V: the browser's paste event brings the system clipboard, the key pastes it.
+    js("navigator.clipboard.writeText('!').then(() => 1)")
+    ctrl = {"key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17, "modifiers": 2}
+    v = {"key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2}
+    cdp.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", **ctrl})
+    cdp.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", "commands": ["paste"], **v})
+    cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", **v})
+    cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", **ctrl, "modifiers": 0})
+    report["pasted"] = wait_for("the paste in the line edit", 10, typed("luna月!"))
+    return report
+
+
+def adapter_info(browser):
+    """The browser's WebGPU adapter as the page sees it: vendor and architecture."""
+    code = (
+        "(async () => { const a = navigator.gpu && await navigator.gpu.requestAdapter();"
+        " return a ? a.info.vendor + ' ' + a.info.architecture : 'none'; })()"
+    )
+    return browser.run("eval", code).strip().strip('"')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
     ap.add_argument("--skip-build", action="store_true", help="use the existing web/pkg and luna-mcp")
     ap.add_argument("--chrome-args", default=CHROME_ARGS, help="comma-separated Chrome flags")
+    ap.add_argument("--headless", action="store_true", help="no browser window even with a display")
     args = ap.parse_args()
 
     if not args.skip_build:
@@ -315,11 +534,14 @@ def main():
 
     server = serve(WEB)
     bridge = Bridge(str(ROOT / "target" / "release" / "luna-mcp"))
-    browser = Browser("webgpu", args.chrome_args)
+    # Headless Chrome hands this page no hardware adapter on some Linux desktops (none, or
+    # SwiftShader whose device request fails); a window on the session display gets the GPU's.
+    headed = not args.headless and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    browser = Browser("webgpu", args.chrome_args, headed)
     # A page whose WebGPU adapter request never finishes, as on browsers that never yield a GPU.
     hang = out / "hang-request-adapter.js"
     hang.write_text("if (navigator.gpu) navigator.gpu.requestAdapter = () => new Promise(() => {});\n")
-    no_gpu = Browser("no-gpu", args.chrome_args, hang)
+    no_gpu = Browser("no-gpu", args.chrome_args, headed, hang)
     report = {}
     try:
         port = bridge.port()
@@ -343,6 +565,8 @@ def main():
 
         stats = wait_for("frames on the WebGPU backend through the bridge", 60, rendering)
         report["adapter"] = stats.get("adapter")
+        report["webgpu_adapter"] = adapter_info(browser)
+        report["headed"] = headed
 
         drop = {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [30.0, 12.0, 30.0]}
         err, body = bridge.invoke("physics.body.create", drop)
@@ -401,8 +625,9 @@ def main():
         if err or title != TITLE:
             raise RuntimeError(f"platform.title.set: {body}; document.title is {title!r}")
         report["text_bridge"] = check_text_bridge(bridge, browser)
+        report["ui"] = check_ui(bridge, browser, out)
 
-        browser.run("screenshot", str(shot))
+        browser.screenshot(shot)
         report["screenshot"] = str(shot)
         report["non_sky_fraction"] = round(non_sky_fraction(shot), 3)
         if report["non_sky_fraction"] < 0.05:
@@ -410,12 +635,12 @@ def main():
         report["debug_draw"] = debug_draw(
             bridge,
             shot.with_name(shot.stem + "-debug-draw.png"),
-            lambda path: browser.run("screenshot", str(path)),
+            browser.screenshot,
         )
 
         # Square pixels: canvas, surface and camera agree on the aspect ratio.
         report["sphere"] = sphere_roundness(
-            bridge, out / "chrome-webgpu-sphere.png", lambda path: browser.run("screenshot", str(path))
+            bridge, out / "chrome-webgpu-sphere.png", browser.screenshot
         )
         if abs(report["sphere"]["roundness"] - 1) > 0.03:
             raise RuntimeError(f"a ball straight ahead is not round on screen: {report['sphere']}")
@@ -433,12 +658,12 @@ def main():
             look_at(bridge, eye, target)
             time.sleep(1)
             path = (out / f"chrome-webgpu-{name}.png").resolve()
-            browser.run("screenshot", str(path))
+            browser.screenshot(path)
             report[f"{name}_screenshot"] = str(path)
         report["hair_debug_draw"] = debug_draw(
             bridge,
             out / "chrome-webgpu-hair-debug-draw.png",
-            lambda path: browser.run("screenshot", str(path)),
+            browser.screenshot,
             HAIR_DEBUG,
         )
         browser.close()

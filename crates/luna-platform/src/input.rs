@@ -501,12 +501,16 @@ impl Input {
                 self.modifiers = Modifiers::default();
             }
         }
+        // Ctrl or Meta make a shortcut, not text (browsers still report the letter); Ctrl + Alt
+        // is AltGr on Windows and types.
         if let InputEvent::Key(KeyInput {
             pressed: true,
             text: Some(t),
+            modifiers: m,
             ..
         }) = event
             && is_printable(t)
+            && !((m.ctrl && !m.alt) || m.meta)
         {
             derived.push(InputEvent::Text { text: t.clone() });
         }
