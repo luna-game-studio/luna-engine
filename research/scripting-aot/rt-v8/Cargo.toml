@@ -1,0 +1,15 @@
+[package]
+name = "rt-v8"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench.workspace = true
+tsjs.workspace = true
+v8 = "152.2.0"
+
+[[bin]]
+name = "v8"
+path = "src/main.rs"

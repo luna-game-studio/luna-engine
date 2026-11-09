@@ -1,0 +1,15 @@
+[package]
+name = "rt-quickjs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench.workspace = true
+tsjs.workspace = true
+rquickjs = { workspace = true, features = ["loader"] }
+
+[[bin]]
+name = "quickjs"
+path = "src/main.rs"

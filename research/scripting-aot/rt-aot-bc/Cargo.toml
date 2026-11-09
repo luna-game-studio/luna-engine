@@ -1,0 +1,17 @@
+[package]
+name = "rt-aot-bc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bc2rs = { path = "../bc2rs" }
+bench.workspace = true
+rquickjs.workspace = true
+rt-quickjs.workspace = true
+tsjs.workspace = true
+
+[[bin]]
+name = "aot-bc"
+path = "src/main.rs"
