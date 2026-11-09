@@ -1,5 +1,6 @@
 //! The `luna.render_import` module: the `luna.assets` importers of renderer assets, OBJ meshes
-//! built into virtual geometry and PNG images decoded to RGBA8 textures.
+//! built into virtual geometry, cooked LVGM meshes taken as they are and PNG images decoded to
+//! RGBA8 textures.
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -12,11 +13,14 @@ use crate::{MESH_BLOB, Mesh, PIXELS_BLOB, RENDERER, Texture};
 pub const RENDER_IMPORT: &str = "luna.render_import";
 /// The `.obj` importer's table.
 pub const MESH_IMPORTER: &str = "luna.render_import.mesh.v1";
+/// The `.lvgm` importer's table.
+pub const LVGM_IMPORTER: &str = "luna.render_import.lvgm.v1";
 /// The `.png` importer's table.
 pub const IMAGE_IMPORTER: &str = "luna.render_import.image.v1";
 /// Raising an importer's version makes the assets it imported import again.
 pub const MESH_IMPORTER_VERSION: u32 = 1;
 pub const IMAGE_IMPORTER_VERSION: u32 = 1;
+pub const LVGM_IMPORTER_VERSION: u32 = 1;
 
 /// The `luna.render_import` static module.
 pub struct RenderImportModule;
@@ -29,6 +33,7 @@ impl Module for RenderImportModule {
             .requires(RENDERER, "*")
             .provides_api(MESH_IMPORTER, 0)
             .provides_api(IMAGE_IMPORTER, 0)
+            .provides_api(LVGM_IMPORTER, 0)
             .uses_api(importer_api::NAME, 0)
     }
 
@@ -48,11 +53,16 @@ impl Module for RenderImportModule {
             include_str!("../api/luna.render_import.image.v1.json"),
             import_image,
         )?;
+        ctx.provide_api(
+            include_str!("../api/luna.render_import.lvgm.v1.json"),
+            import_lvgm,
+        )?;
         let registry = ctx.api(importer_api::NAME)?;
         let world = ctx.world();
         for (extension, table, version) in [
             ("obj", MESH_IMPORTER, MESH_IMPORTER_VERSION),
             ("png", IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION),
+            ("lvgm", LVGM_IMPORTER, LVGM_IMPORTER_VERSION),
         ] {
             let name = ImporterName {
                 extension: world.intern(extension).0,
@@ -105,6 +115,20 @@ fn import_mesh(call: &mut ApiCall) -> i32 {
         let _ = (w, asset, bytes, MESH_BLOB, Mesh {});
         status::FAILED
     }
+}
+
+fn import_lvgm(call: &mut ApiCall) -> i32 {
+    let (w, asset, bytes) = match source(call) {
+        Ok(s) => s,
+        Err(s) => return s,
+    };
+    if luna_vgeo::VgMesh::from_bytes(&bytes).is_err() {
+        return status::INVALID;
+    }
+    let blob = w.register_blob(MESH_BLOB);
+    w.insert(asset, (Mesh {},));
+    w.set_blob(asset, blob, bytes);
+    status::OK
 }
 
 fn import_image(call: &mut ApiCall) -> i32 {

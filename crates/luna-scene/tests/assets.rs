@@ -2,7 +2,7 @@ use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{BlobId, Entity};
 use luna_scene::{
-    ASSETS, Asset, AssetsModule, Guid, Import, ImporterName, SceneModule, importer_api,
+    ASSETS, Asset, AssetsModule, Guid, Import, ImporterName, SOURCE_BLOB, SceneModule, importer_api,
 };
 use serde_json::{Value, json};
 
@@ -203,6 +203,31 @@ fn source_bytes_can_be_given_instead_of_read() {
         )
         .unwrap();
     assert_eq!(text(&app, entity(&out["asset"])), b"HI");
+}
+
+#[test]
+fn source_bytes_can_be_given_as_a_blob_of_a_source_entity() {
+    let (mut app, _) = app("source");
+    let blob = app.world.register_blob(SOURCE_BLOB);
+    let source = app.world.spawn_empty();
+    app.world.set_blob(source, blob, b"hi".to_vec());
+    let out = app
+        .invoke(
+            "asset.import",
+            json!({ "path": "held.txt", "source": source.to_bits() }),
+        )
+        .unwrap();
+    assert_eq!(text(&app, entity(&out["asset"])), b"HI");
+    assert!(app.world.contains(source), "the caller's entity stays");
+
+    let empty = app.world.spawn_empty();
+    let err = app
+        .invoke(
+            "asset.import",
+            json!({ "path": "none.txt", "source": empty.to_bits() }),
+        )
+        .unwrap_err();
+    assert_eq!(err.status(), status::NOT_FOUND, "{err}");
 }
 
 #[test]

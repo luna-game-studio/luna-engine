@@ -1702,16 +1702,19 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         let rb = *world.get::<RigidBody>(e).unwrap();
         let t = *world.get::<Transform>(e).unwrap();
         let v = world.get::<Velocity>(e).copied().unwrap_or_default();
-        // shortcut: a body's pose is its local `Transform`, so a body under a parent would be
-        // placed wrongly; refused until bodies read and write the global pose.
-        let parent = world.parent(e);
+        // shortcut: a body's pose is its local `Transform`, so a body under a parent with a
+        // `Transform` would be placed wrongly; refused until bodies read and write the global
+        // pose. A parent without one (a scene's root) leaves the local pose the global one.
+        let parent = world
+            .parent(e)
+            .filter(|&p| world.get::<Transform>(p).is_some());
         let shape = physics.shape(world, rb.shape);
         let settings = creation_settings(&rb, shape, &BodyInputs::new(world, physics), &t, &v, e)
             .filter(|_| parent.is_none());
         let id = settings.and_then(|s| physics.world.create_body(&s));
         match id {
             None if parent.is_some() => log::warn!(
-                "luna.physics: no body for entity {e:?}: it has a parent, and bodies must be roots"
+                "luna.physics: no body for entity {e:?}: its parent has a `Transform`, and bodies are roots or under a parent without one"
             ),
             Some(id) => {
                 physics.owners.insert(e, id);
@@ -2027,6 +2030,9 @@ impl Module for PhysicsModule {
         world.register::<character::CharacterInput>();
         world.register::<character::CharacterState>();
         world.register::<vehicle::Vehicle>();
+        world.register::<vehicle::VehicleEngine>();
+        world.register::<vehicle::VehicleTransmission>();
+        world.register::<vehicle::VehicleWheel>();
         world.register::<vehicle::VehicleInput>();
         world.register::<vehicle::VehicleState>();
         world.register::<vehicle::VehicleEngine>();
