@@ -1296,3 +1296,130 @@ params = [
   { name = "control", type = "entity" },
 ]
 returns = "luna-ui::ScrollDone"
+
+[[entry]]
+id = "luna-ui::UiTextEdit"
+kind = "component"
+summary = "A text field's settings (editable, max length, secret, features) and the caret, selection and edit mode luna.ui writes."
+keywords = ["text", "input", "caret", "selection", "ime", "文本框", "输入"]
+details = "What text fields share (Godot's LineEdit properties): whether the text can be changed (`editable`), at most `max_length` chars (0: any), shown as `secret_char`s while `secret`, and which features are on. `luna.ui` writes the state below: `editing` (edit mode, apart from focus), the `caret` column, the `selection` (`[from, to]`, nothing when equal) and its `anchor`, and the context `menu` window once shown."
+fields = [
+  { name = "menu", type = "entity" },
+  { name = "max_length", type = "u32" },
+  { name = "secret_char", type = "u32" },
+  { name = "caret", type = "u32" },
+  { name = "selection", type = "u32[2]" },
+  { name = "anchor", type = "u32" },
+  { name = "virtual_keyboard_type", type = "u8" },
+  { name = "editable", type = "bool" },
+  { name = "secret", type = "bool" },
+  { name = "select_all_on_focus", type = "bool" },
+  { name = "context_menu", type = "bool" },
+  { name = "shortcut_keys", type = "bool" },
+  { name = "selecting", type = "bool" },
+  { name = "deselect_on_focus_loss", type = "bool" },
+  { name = "drag_and_drop", type = "bool" },
+  { name = "middle_mouse_paste", type = "bool" },
+  { name = "virtual_keyboard", type = "bool" },
+  { name = "caret_mid_grapheme", type = "bool" },
+  { name = "backspace_composite", type = "bool" },
+  { name = "caret_force_displayed", type = "bool" },
+  { name = "editing", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiLineEdit"
+kind = "component"
+summary = "A single-line text field: alignment, clear button, flat look, submit behaviour, and the scroll and press state luna.ui writes."
+keywords = ["line edit", "text field", "entry", "单行输入"]
+details = "A line edit: the text's `alignment` (`text::ALIGN_*`), a `clear_button` while it has text, a minimum as wide as the text (`expand_to_text_length`), no box (`flat`), and whether submitting keeps edit mode. `luna.ui` writes the rest: the `scroll` offset (≤ 0) fitted to `width`, and the press state (a selection being made, the last clicks, a drag attempt, the clear button held)."
+fields = [
+  { name = "last_click", type = "f64" },
+  { name = "last_double", type = "f64" },
+  { name = "scroll", type = "f32" },
+  { name = "width", type = "f32" },
+  { name = "click_at", type = "f32[2]" },
+  { name = "double_at", type = "f32[2]" },
+  { name = "alignment", type = "u8" },
+  { name = "clear_button", type = "bool" },
+  { name = "expand_to_text_length", type = "bool" },
+  { name = "flat", type = "bool" },
+  { name = "keep_editing_on_submit", type = "bool" },
+  { name = "creating", type = "bool" },
+  { name = "double_click", type = "bool" },
+  { name = "drag_attempt", type = "bool" },
+  { name = "clear_pressed", type = "bool" },
+  { name = "clear_inside", type = "bool" },
+  { name = "pending_select_all", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiSpinBox"
+kind = "component"
+summary = "A number field over its `UiRange`: arrow step and rounding, settings handed to its line edit, and the button, repeat and drag state luna.ui writes."
+keywords = ["spin box", "number input", "stepper", "数字输入"]
+details = "A spin box (its value is its `UiRange`): the arrows step by `custom_arrow_step` (0: the range's step), snapped to it with `custom_arrow_round`; `alignment`, `editable` and `select_all_on_focus` are its line edit's; with `update_on_text_changed` every edit commits. `luna.ui` writes the rest: the buttons' pressed and hovered states, the held arrow's next repeat (`repeat_at`, `Time::elapsed`; 0 none), the drag adjusting the value (`drag_allowed` from a press at `capture`, `drag_enabled` once it moved past 2 units, from `drag_base` by `drag_diff` units down), the pointer's last point, and whether the text was committed (`accepted`)."
+fields = [
+  { name = "custom_arrow_step", type = "f64" },
+  { name = "drag_base", type = "f64" },
+  { name = "repeat_at", type = "f64" },
+  { name = "drag_diff", type = "f32" },
+  { name = "capture", type = "f32[2]" },
+  { name = "mouse", type = "f32[2]" },
+  { name = "alignment", type = "u8" },
+  { name = "custom_arrow_round", type = "bool" },
+  { name = "editable", type = "bool" },
+  { name = "select_all_on_focus", type = "bool" },
+  { name = "update_on_text_changed", type = "bool" },
+  { name = "up_pressed", type = "bool" },
+  { name = "down_pressed", type = "bool" },
+  { name = "up_hovered", type = "bool" },
+  { name = "down_hovered", type = "bool" },
+  { name = "drag_allowed", type = "bool" },
+  { name = "drag_enabled", type = "bool" },
+  { name = "accepted", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.line_edit.v1.select"
+kind = "api"
+summary = "Selects characters `from`..`to` of a line edit (0, 0 deselects; `to` below 0 is the end)."
+details = "Selects columns `from`..`to` of line edit `node` (characters, not bytes) when selecting is enabled: `from` 0 and `to` 0 deselects, `to` below 0 or past the end is the end, `from` is clamped to the text and an empty range changes nothing. The caret stays where it is. Emits nothing. `NOT_FOUND` if `node` is no line edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "i32" },
+  { name = "to", type = "i32" },
+]
+returns = "luna-ui::LineEditDone"
+
+[[entry]]
+id = "luna.ui.line_edit.v1.edit"
+kind = "api"
+summary = "Puts a line edit in edit mode (`edit` 1, taking the focus and the IME) or takes it out (0)."
+details = "With `edit` 1 puts line edit `node` in edit mode (taking the focus, asking for the IME and the virtual keyboard); with 0 leaves edit mode, dropping an unfinished IME composition. Emits `editing_toggled` (`i0` 1 on) when the mode changes, cause api. `NOT_FOUND` if `node` is no line edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "edit", type = "u32" },
+]
+returns = "luna-ui::LineEditDone"
+
+[[entry]]
+id = "luna.ui.line_edit.v1.menu_option"
+kind = "api"
+summary = "Runs a line edit's context-menu action: 0 cut, 1 copy, 2 paste, 3 clear, 4 select all, 5 undo, 6 redo."
+details = "Runs context-menu action `option` on line edit `node` as its menu would: 0 cut, 1 copy, 2 paste, 3 clear, 4 select all, 5 undo, 6 redo. Actions that change the text do nothing on a field that is not editable; a changed text emits `text_changed` (payload the text), cause api. `NOT_FOUND` if `node` is no line edit, `INVALID` for another option."
+params = [
+  { name = "node", type = "entity" },
+  { name = "option", type = "u32" },
+]
+returns = "luna-ui::LineEditDone"
+
+[[entry]]
+id = "luna.ui.line_edit.v1.spin_box_apply"
+kind = "api"
+summary = "Commits a spin box's typed text: reads it as a constant arithmetic expression and sets the value, or puts the value back."
+details = "Commits the text of spin box `node`'s line edit: its prefix and suffix are left out and the rest is read as a constant arithmetic expression (`10+5`, `2*(3-1)`, `PI`), which sets the value through the range (clamped and snapped; `value_changed` with cause api when it changes); text that does not parse is replaced by the value. `NOT_FOUND` if `node` is no spin box."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::LineEditDone"
