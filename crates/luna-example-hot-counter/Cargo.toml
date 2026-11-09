@@ -16,6 +16,8 @@ wide = []
 undeclared = []
 # Takes each increment from the `counter.step.v1` API inside the increment system's chunks.
 step_api = []
+# Exports only `luna_module_abi`, reporting ABI 1, so the host refuses the library.
+old_abi = []
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }

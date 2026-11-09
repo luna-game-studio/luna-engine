@@ -151,6 +151,18 @@ fn the_counter_module_describes_its_capabilities_for_agents() {
 }
 
 #[test]
+fn a_library_built_for_another_abi_is_refused_with_a_message_naming_its_version() {
+    let path = install("old_abi", "old_abi");
+    let mut app = App::new();
+    let err = app.load_hot_module(&path).unwrap_err().to_string();
+    assert!(
+        err.contains("built for hot module ABI 1, the engine speaks 2"),
+        "{err}"
+    );
+    assert_eq!(app.module_state("counter"), None);
+}
+
+#[test]
 fn a_file_that_is_not_a_hot_module_fails_to_load_and_is_not_registered() {
     let dir = workspace().join("target/hot-modules/tests/not_a_module");
     std::fs::create_dir_all(&dir).unwrap();

@@ -20,7 +20,11 @@
 //! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature
 //! leaves `counter::Gain` out of the mirror system's declared reads; the `step_api` feature
 //! takes each increment from the `counter.step.v1` API (`step(value) -> value`), called from
-//! the increment system's chunks.
+//! the increment system's chunks; the `old_abi` feature exports only `luna_module_abi`,
+//! reporting ABI 1.
+
+// The `old_abi` build exports none of the module's code.
+#![cfg_attr(feature = "old_abi", allow(dead_code, unused_imports))]
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -634,4 +638,11 @@ impl HotModule for CounterModule {
     }
 }
 
+#[cfg(not(feature = "old_abi"))]
 luna_abi::luna_module!(CounterModule);
+
+#[cfg(feature = "old_abi")]
+#[unsafe(no_mangle)]
+pub extern "C" fn luna_module_abi() -> u32 {
+    1
+}
