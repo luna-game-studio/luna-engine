@@ -186,12 +186,12 @@
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [x] U21 LineEdit 与 SpinBox — #90
 - [x] U25 ItemList — #94
-- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
+- [x] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
-- [ ] U24 TabBar 与 TabContainer — #93
+- [x] U24 TabBar 与 TabContainer — #93
 - [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
 - [ ] U34 Tree I：模型、视图、选择 — #103
@@ -206,7 +206,7 @@
 - [x] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向 — #110
 - [ ] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
 - [ ] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
-- [ ] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
+- [x] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
 
 ### C17 开发范式与架构改造（R11，地图 #115）
 - [x] 调研：各引擎的引擎层架构范式 — #116

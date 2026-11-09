@@ -190,6 +190,20 @@ impl UiTestApp {
         self.app.update();
     }
 
+    /// Runs one frame `secs` seconds after the last one (its `Time::delta`), without input.
+    pub fn advance(&mut self, secs: f64) {
+        let d = std::time::Duration::from_secs_f64(secs);
+        self.time.delta = d;
+        self.time.elapsed += d;
+        self.time.frame += 1;
+        let frame = PlatformFrame {
+            events: vec![],
+            time: self.time,
+        };
+        self.app.world.insert_resource(frame);
+        self.app.update();
+    }
+
     /// A copy of a component of `e`; panics if it has none.
     pub fn get<T: Component>(&self, e: Entity) -> T {
         *self

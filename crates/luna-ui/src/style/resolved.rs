@@ -73,6 +73,8 @@ impl Styles {
             track::<crate::widgets::button::UiCheck>(world, Scope::Node),
             track::<crate::widgets::button::UiLink>(world, Scope::Node),
             track::<crate::widgets::foldable::UiFoldable>(world, Scope::Node),
+            track::<crate::widgets::tabs::UiTabBar>(world, Scope::Node),
+            track::<crate::widgets::tab_container::UiTabContainer>(world, Scope::Node),
             track::<crate::widgets::scroll::UiScroll>(world, Scope::Node),
             track::<crate::widgets::item_list::UiItemList>(world, Scope::Node),
             track::<crate::widgets::item_list::UiListItem>(world, Scope::Node),

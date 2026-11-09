@@ -1304,6 +1304,125 @@ params = [
 returns = "luna-ui::WindowDone"
 
 [[entry]]
+id = "luna-ui::UiTabBar"
+kind = "component"
+summary = "A tab bar: `current` is the index of the current tab among its tabs (-1 none), `offset` the first tab drawn while tabs are clipped."
+details = "A tab bar: `current` is the index of the current tab among its tabs (-1 none), `offset` the first tab drawn while tabs are clipped. Tabs wider than `max_tab_width` (0 none) are cut. `alignment` (`ALIGNMENT_*`), `close_policy` (`CLOSE_BUTTON_*`). Tabs move between bars by dragging when both have `drag_to_rearrange` and share a `rearrange_group` other than -1."
+fields = [
+  { name = "current", type = "i32" },
+  { name = "offset", type = "i32" },
+  { name = "max_tab_width", type = "i32" },
+  { name = "rearrange_group", type = "i32" },
+  { name = "alignment", type = "u8" },
+  { name = "close_policy", type = "u8" },
+  { name = "clip_tabs", type = "bool" },
+  { name = "close_with_middle_mouse", type = "bool" },
+  { name = "deselect_enabled", type = "bool" },
+  { name = "drag_to_rearrange", type = "bool" },
+  { name = "scroll_to_selected", type = "bool" },
+  { name = "scrolling_enabled", type = "bool" },
+  { name = "select_with_rmb", type = "bool" },
+  { name = "switch_on_drag_hover", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTabBarState"
+kind = "component"
+summary = "A tab bar's state, written by `luna.ui`: the `previous` current tab."
+details = "A tab bar's state, written by `luna.ui`: the `previous` current tab, the tab under the pointer (`hover`) and the one whose right button (`rb_hover`) or close button (`cb_hover`) it is over (-1 none), the offset arrow it is over (`arrow`: 0 decrement, 1 increment, -1 none), a current tab set before the bar had tabs (`queued`, -2 none), where a valid drop would land (`drop_x`, in the bar's rect space, while `drop_valid`), since when a drag hovers a tab that is not current (`hover_since`, `Time::elapsed`, -1 none), the width the offset was last kept in range for (`width`), whether the bar has been in a root's tree or had its tab count set (`initialized`), is in one (`entered`), and whether a press armed the right button (`rb_pressing`) or close button (`cb_pressing`)."
+fields = [
+  { name = "hover_since", type = "f64" },
+  { name = "previous", type = "i32" },
+  { name = "hover", type = "i32" },
+  { name = "rb_hover", type = "i32" },
+  { name = "cb_hover", type = "i32" },
+  { name = "arrow", type = "i32" },
+  { name = "queued", type = "i32" },
+  { name = "drop_x", type = "f32" },
+  { name = "width", type = "f32" },
+  { name = "initialized", type = "bool" },
+  { name = "entered", type = "bool" },
+  { name = "rb_pressing", type = "bool" },
+  { name = "cb_pressing", type = "bool" },
+  { name = "drop_valid", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTab"
+kind = "component"
+summary = "A tab of its parent tab bar (the tab's title is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob)."
+details = "A tab of its parent tab bar (the tab's title is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob): `icon` and the right button's `button_icon` are texture entities; `icon_max_width` (0 none) narrows the icon. `page` is the tab container page the tab stands for."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "button_icon", type = "entity" },
+  { name = "page", type = "entity" },
+  { name = "icon_max_width", type = "i32" },
+  { name = "disabled", type = "bool" },
+  { name = "hidden", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTabContainer"
+kind = "component"
+summary = "A tab container: its bar sits at `tabs_position` (`POSITION_*`) unless `!tabs_visible`; `popup` (a popup window) is opened by the menu button at the bar's end."
+details = "A tab container: its bar sits at `tabs_position` (`POSITION_*`) unless `!tabs_visible`; `popup` (a popup window) is opened by the menu button at the bar's end. Pages move between containers by dragging when both have `drag_to_rearrange` and their bars share a rearrange group. With `use_hidden_tabs_for_min_size` every page counts for the minimum size. Written by `luna.ui`: `setup_current` (a current tab set out of a root's tree, -2 none), `last_current` (the current tab the pages show) and `entered` (in a root's tree)."
+fields = [
+  { name = "popup", type = "entity" },
+  { name = "setup_current", type = "i32" },
+  { name = "last_current", type = "i32" },
+  { name = "tabs_position", type = "u8" },
+  { name = "tabs_visible", type = "bool" },
+  { name = "use_hidden_tabs_for_min_size", type = "bool" },
+  { name = "drag_to_rearrange", type = "bool" },
+  { name = "entered", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.tabs.v1.select"
+kind = "api"
+summary = "Makes tab `tab` of tab bar or tab container `node` current (-1: none, when deselection is enabled or no tab can be selected), as Godot's `set_current_tab`."
+details = "Makes tab `tab` of tab bar or tab container `node` current (-1: none, when deselection is enabled or no tab can be selected), as Godot's `set_current_tab`: `tab_selected`, then `tab_changed` when the tab changed (a tab container sends them again with `item` the page). A tab container out of a root's tree keeps the tab until it enters one. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range or deselection is not allowed."
+params = [
+  { name = "node", type = "entity" },
+  { name = "tab", type = "i32" },
+]
+returns = "luna-ui::TabsDone"
+
+[[entry]]
+id = "luna.ui.tabs.v1.select_available"
+kind = "api"
+summary = "Selects the next (`forward` 1) or previous (0) tab of tab bar or tab container `node` that is neither disabled nor hidden, without wrapping."
+details = "Selects the next (`forward` 1) or previous (0) tab of tab bar or tab container `node` that is neither disabled nor hidden, without wrapping, with `tab_selected` and `tab_changed`. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `FAILED` if there is no such tab."
+params = [
+  { name = "node", type = "entity" },
+  { name = "forward", type = "u32" },
+]
+returns = "luna-ui::TabsDone"
+
+[[entry]]
+id = "luna.ui.tabs.v1.move_tab"
+kind = "api"
+summary = "Moves tab `from` of tab bar `node` to index `to`; the current tab follows its tab and nothing is emitted."
+details = "Moves tab `from` of tab bar `node` to index `to`; the current tab follows its tab and nothing is emitted. On a tab container this moves the page and its tab. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `from` or `to` is out of range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "i32" },
+  { name = "to", type = "i32" },
+]
+returns = "luna-ui::TabsDone"
+
+[[entry]]
+id = "luna.ui.tabs.v1.ensure_visible"
+kind = "api"
+summary = "Scrolls the clipped tabs of tab bar or tab container `node` so that tab `tab` is drawn (Godot's `ensure_tab_visible`)."
+details = "Scrolls the clipped tabs of tab bar or tab container `node` so that tab `tab` is drawn (Godot's `ensure_tab_visible`). `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "tab", type = "i32" },
+]
+returns = "luna-ui::TabsDone"
+
+[[entry]]
 id = "luna-ui::UiMenuRow"
 kind = "component"
 summary = "What a menu item's row shows, written by `luna.ui` so the row repaints when it changes."
@@ -1794,3 +1913,49 @@ params = [
   { name = "action", type = "u32" },
 ]
 returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna-ui::UiSubViewportHost"
+kind = "component"
+summary = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it."
+details = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it. With `stretch` the root is sized to the node's size divided by `shrink` (truncated, at least 1; a UI root's target texture follows at its scale) and drawn over the whole node, and pointer positions reach it divided by `shrink`; without it the root keeps its size, is drawn at that size from the node's top-left and gives the node its minimum size. With `mouse_target` drops during a drag land on the host instead of on the root's nodes."
+fields = [
+  { name = "root", type = "entity" },
+  { name = "shrink", type = "i32" },
+  { name = "stretch", type = "bool" },
+  { name = "mouse_target", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideo"
+kind = "component"
+summary = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at playback `position` (seconds)."
+details = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at `position` (seconds), at its texture's size or, with `expand`, over the whole node; without `expand` the texture's size is the node's minimum. `speed_scale` scales the advance. `volume_db`, `audio_track`, `buffering_msec` and `bus` (a symbol) are stored for an audio module. `luna.ui` writes `texture` for image sequences and `in_tree`, `ran` and `at` (its playback state). Playback is data: `playing` true plays from `position` (the first frame does not advance), false stops there; writing `position` seeks. At the end the player stops at the length and emits `finished`, or with `looping` starts over at 0. Leaving its tree stops and rewinds it; entering one with `autoplay` and a stream plays it."
+fields = [
+  { name = "stream", type = "entity" },
+  { name = "texture", type = "entity" },
+  { name = "position", type = "f64" },
+  { name = "at", type = "f64" },
+  { name = "speed_scale", type = "f32" },
+  { name = "volume_db", type = "f32" },
+  { name = "buffering_msec", type = "i32" },
+  { name = "audio_track", type = "i32" },
+  { name = "bus", type = "u32" },
+  { name = "playing", type = "bool" },
+  { name = "paused", type = "bool" },
+  { name = "autoplay", type = "bool" },
+  { name = "expand", type = "bool" },
+  { name = "looping", type = "bool" },
+  { name = "in_tree", type = "bool" },
+  { name = "ran", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideoStream"
+kind = "component"
+summary = "A video stream `length` seconds long; with the blob `luna-ui::frames` an image sequence of `fps` frames a second."
+details = "A video stream `length` seconds long. With the blob `luna-ui::frames` (texture entities as little-endian `u64` entity bits) it is an image sequence of `fps` frames a second: `luna.ui` writes its `length` and the frame each player shows. A decoder module writes `length` and the player's `texture` itself."
+fields = [
+  { name = "length", type = "f64" },
+  { name = "fps", type = "f32" },
+]
