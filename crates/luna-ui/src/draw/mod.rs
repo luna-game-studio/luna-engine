@@ -327,6 +327,7 @@ impl Draw {
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
                 vec![
                     changed::<text::UiLabel>(world),
+                    changed::<widgets::text_edit::draw::UiTextEditPaint>(world),
                     world.track_blob_changes(text),
                     world.track_blob_changes(stops),
                 ]
@@ -442,6 +443,7 @@ impl Draw {
                     || widgets::item_list::draws(world, *e)
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
+                    || widgets::text_edit::draw::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -484,6 +486,7 @@ impl Draw {
                     || widgets::item_list::draws(world, e)
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
+                    || widgets::text_edit::draw::draws(world, e)
             }));
             textures.clear();
         }
@@ -593,6 +596,7 @@ impl Draw {
             widgets::item_list::drawing(world, e),
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
+            widgets::text_edit::draw::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
@@ -612,7 +616,11 @@ impl Draw {
         };
         let boxes = paint::paint(&behind, world, &mut place);
         // A foldable container's boxes may be drawn upside down, so they take transforms.
-        let own = widgets::foldable::drawing(world, e);
+        let own = [
+            widgets::foldable::drawing(world, e),
+            widgets::text_edit::draw::over(world, e),
+        ]
+        .concat();
         let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.

@@ -534,6 +534,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if world.get::<UiLabel>(e).is_none()
         || super::button_look::is_text_button(world, e)
         || super::item_list::is_item(world, e)
+        || super::text_edit::draw::is_text(world, e)
     {
         return vec![];
     }

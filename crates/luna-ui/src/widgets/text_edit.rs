@@ -23,6 +23,15 @@ use crate::events::{CAUSE_API, Pending, emit, event};
 use crate::text::TEXT_BLOB;
 use crate::*;
 
+pub(crate) mod draw;
+pub mod gutters;
+pub(crate) mod keys;
+pub(crate) mod mouse;
+pub mod view;
+
+pub use gutters::*;
+pub use view::*;
+
 /// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection
 /// origin line, origin column, 1 while it has a selection), the main caret first.
 pub const CARETS_BLOB: &str = "luna-ui::carets";
@@ -45,22 +54,78 @@ pub const ACTION_ADD_CARET_ABOVE: u32 = 11;
 pub const ACTION_REMOVE_SECONDARY_CARETS: u32 = 12;
 pub const ACTION_CLEAR: u32 = 13;
 
+/// `UiTextArea::wrap_mode` values (Godot's `LineWrappingMode`).
+pub const WRAP_NONE: u8 = 0;
+pub const WRAP_BOUNDARY: u8 = 1;
+/// `UiTextArea::caret_type` values (Godot's `CaretType`).
+pub const CARET_TYPE_LINE: u8 = 0;
+pub const CARET_TYPE_BLOCK: u8 = 1;
+/// `UiTextArea::selection_mode` values (Godot's `SelectionMode`).
+pub const SELECTION_MODE_NONE: u8 = 0;
+pub const SELECTION_MODE_SHIFT: u8 = 1;
+pub const SELECTION_MODE_POINTER: u8 = 2;
+pub const SELECTION_MODE_WORD: u8 = 3;
+pub const SELECTION_MODE_LINE: u8 = 4;
+
 component! {
     /// A text edit's own options (Godot's TextEdit properties beyond the shared
     /// [`UiTextEdit`]): columns per tab (`tab_size`, 0 counts as 4), several carets
     /// (`caret_multiple`), and which chars end words besides whitespace (Godot's default
-    /// separators, the `luna-ui::word_separators` blob). `luna.ui` writes the rest: the
-    /// `version` of the last edit, the version tagged as saved, and whether there is something
-    /// to undo or redo.
+    /// separators, the `luna-ui::word_separators` blob).
+    ///
+    /// The view: `wrap_mode` (`WRAP_*`) breaking lines as `autowrap_mode` (`text::AUTOWRAP_*`)
+    /// says, wrapped rows indented like their line (`indent_wrapped_lines`), scrolling past the
+    /// last line (`scroll_past_end_of_file`), smoothly at `v_scroll_speed` rows a second
+    /// (`scroll_smooth`), the minimum size growing with the text (`fit_content_width`,
+    /// `fit_content_height`), the minimap (`minimap_draw`, `minimap_width`), highlights of the
+    /// caret's line and of the selected word's occurrences, tab, space and control char marks,
+    /// and the caret's look (`caret_type`, `CARET_TYPE_*`; blinking every
+    /// `caret_blink_interval` seconds while `caret_blink`; drawn while not editable with
+    /// `caret_draw_when_editable_disabled`).
+    ///
+    /// Input: Tab types a tab while `tab_input_mode` (`ui_focus_mode` toggles it), typing
+    /// replaces chars while `overtype` (Insert toggles it), a right click moves the caret first
+    /// (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines
+    /// (`empty_selection_clipboard`); the `luna-ui::search_text` blob is highlighted as
+    /// `search_flags` (`luna_text::SEARCH_*`) say.
+    ///
+    /// `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved,
+    /// whether there is something to undo or redo, and the `selection_mode`
+    /// (`SELECTION_MODE_*`).
     pub struct UiTextArea {
         pub version: u32,
         pub saved_version: u32,
         pub tab_size: u32,
+        pub search_flags: u32,
+        pub minimap_width: i32,
+        pub v_scroll_speed: f32,
+        pub caret_blink_interval: f32,
+        pub wrap_mode: u8,
+        pub autowrap_mode: u8,
+        pub caret_type: u8,
+        pub selection_mode: u8,
         pub caret_multiple: bool,
         pub use_default_word_separators: bool,
         pub use_custom_word_separators: bool,
         pub has_undo: bool,
         pub has_redo: bool,
+        pub indent_wrapped_lines: bool,
+        pub tab_input_mode: bool,
+        pub overtype: bool,
+        pub scroll_past_end_of_file: bool,
+        pub scroll_smooth: bool,
+        pub fit_content_width: bool,
+        pub fit_content_height: bool,
+        pub minimap_draw: bool,
+        pub highlight_current_line: bool,
+        pub highlight_all_occurrences: bool,
+        pub draw_tabs: bool,
+        pub draw_spaces: bool,
+        pub draw_control_chars: bool,
+        pub caret_blink: bool,
+        pub caret_move_on_right_click: bool,
+        pub caret_draw_when_editable_disabled: bool,
+        pub empty_selection_clipboard: bool,
     }
 }
 
@@ -70,11 +135,36 @@ impl Default for UiTextArea {
             version: 0,
             saved_version: 0,
             tab_size: 4,
+            search_flags: 0,
+            minimap_width: 80,
+            v_scroll_speed: 80.0,
+            caret_blink_interval: 0.65,
+            wrap_mode: WRAP_NONE,
+            autowrap_mode: text::AUTOWRAP_WORD_SMART,
+            caret_type: CARET_TYPE_LINE,
+            selection_mode: SELECTION_MODE_NONE,
             caret_multiple: true,
             use_default_word_separators: true,
             use_custom_word_separators: false,
             has_undo: false,
             has_redo: false,
+            indent_wrapped_lines: false,
+            tab_input_mode: true,
+            overtype: false,
+            scroll_past_end_of_file: false,
+            scroll_smooth: false,
+            fit_content_width: false,
+            fit_content_height: false,
+            minimap_draw: false,
+            highlight_current_line: false,
+            highlight_all_occurrences: false,
+            draw_tabs: false,
+            draw_spaces: false,
+            draw_control_chars: false,
+            caret_blink: false,
+            caret_move_on_right_click: true,
+            caret_draw_when_editable_disabled: false,
+            empty_selection_clipboard: true,
         }
     }
 }
@@ -229,14 +319,25 @@ fn act(t: &mut MultilineEdit, action: u32) {
     }
 }
 
-/// One text edit's model and what `luna.ui` last wrote and saw.
+/// One text edit's model, what `luna.ui` last wrote and saw, and the state of its view and
+/// input.
 #[derive(Default)]
-struct Area {
-    buffer: MultilineBuffer,
+pub(crate) struct Area {
+    pub(crate) buffer: MultilineBuffer,
     cache: LineCache,
     text: Vec<u8>,
     carets: Vec<u8>,
     deselect_on_focus_loss: bool,
+    pub(crate) state: AreaState,
+}
+
+/// The view and input state of a text edit (module memory), handed to edits beside its buffer.
+#[derive(Default)]
+pub(crate) struct AreaState {
+    pub(crate) view: view::ViewState,
+    pub(crate) keys: keys::KeyState,
+    pub(crate) mouse: mouse::MouseState,
+    pub(crate) gutters: gutters::GutterState,
 }
 
 /// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
@@ -251,6 +352,8 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiTextArea>();
     world.register_blob(CARETS_BLOB);
     world.register_blob(WORD_SEPARATORS_BLOB);
+    world.register_blob(gutters::GUTTERS_BLOB);
+    world.register::<draw::UiTextEditPaint>();
 }
 
 /// Defines the kind `text_edit` when it is missing.
@@ -300,19 +403,62 @@ fn blob(world: &mut World, e: Entity, name: &str) -> Vec<u8> {
     world.blob(e, id).unwrap_or_default().to_vec()
 }
 
-/// Runs `f` on `area` with `e`'s theme font measuring its lines (one unit per char without the
-/// text cache).
+/// Runs `f` on `area` with `e`'s theme font measuring its lines, wrapped as its view says (one
+/// unit per char, never wrapped, without the text cache).
 fn run<R>(world: &World, e: Entity, area: &mut Area, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
+    measured(world, e, area, |m, b, _| match m {
+        Some(m) => f(&mut b.edit(m)),
+        None => f(&mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics)),
+    })
+}
+
+/// Runs `f` with `area`'s line metrics (`e`'s theme font, tabs and wrap; `None` without the
+/// text cache), buffer and state.
+fn measured<R>(
+    world: &World,
+    e: Entity,
+    area: &mut Area,
+    f: impl FnOnce(Option<&mut ShapedMetrics>, &mut MultilineBuffer, &mut AreaState) -> R,
+) -> R {
     let tab = area.buffer.tab_size();
+    let Area {
+        buffer,
+        cache,
+        state,
+        ..
+    } = area;
     match text::theme_font(world, e) {
         Some((t, font, size)) => {
             let db = t.db();
             let style = TextStyle::new(font, size);
-            let mut m = ShapedMetrics::new(&db, style, tab, &mut area.cache);
-            f(&mut area.buffer.edit(&mut m))
+            let wrap = view::wrap(world, e);
+            let mut m = ShapedMetrics::new(&db, style, tab, cache).wrapped(wrap);
+            f(Some(&mut m), buffer, state)
         }
-        None => f(&mut area.buffer.edit(&mut ColumnMetrics as &mut dyn LineMetrics)),
+        None => f(None, buffer, state),
     }
+}
+
+/// Runs `f` on text edit `e`'s line metrics, buffer and state (see [`measured`]) without
+/// reporting anything; `None` if `e` is no text edit.
+pub(crate) fn with_area<R>(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(Option<&mut ShapedMetrics>, &mut MultilineBuffer, &mut AreaState) -> R,
+) -> Option<R> {
+    let mut area = load(world, e)?;
+    let r = measured(world, e, &mut area, f);
+    let happened = area.buffer.take_events();
+    gutters::follow_lines(&mut area.state.gutters, &happened);
+    store(world, e, area);
+    report(world, e, happened, CAUSE_API);
+    Some(r)
+}
+
+/// Reads text edit `e`'s state; `None` if it has none yet.
+pub(crate) fn state<R>(world: &World, e: Entity, f: impl FnOnce(&AreaState) -> R) -> Option<R> {
+    let areas = world.resource::<UiTextAreas>()?;
+    areas.areas.get(&e).map(|a| f(&a.state))
 }
 
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
@@ -381,7 +527,8 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
         });
     }
     // Raw writes emit nothing.
-    area.buffer.take_events();
+    let raw = area.buffer.take_events();
+    gutters::follow_lines(&mut area.state.gutters, &raw);
     Some(area)
 }
 
@@ -421,12 +568,37 @@ pub fn text_edit<R>(
     e: Entity,
     f: impl FnOnce(&mut MultilineEdit) -> R,
 ) -> Option<R> {
+    edit_caused(world, e, CAUSE_API, |t, _| f(t))
+}
+
+/// [`text_edit`] for input: the events carry `cause`, and `f` also gets the node's state.
+pub(crate) fn edit_caused<R>(
+    world: &mut World,
+    e: Entity,
+    cause: u32,
+    f: impl FnOnce(&mut MultilineEdit, &mut AreaState) -> R,
+) -> Option<R> {
     let mut area = load(world, e)?;
-    let r = run(world, e, &mut area, f);
+    let r = measured(world, e, &mut area, |m, b, s| match m {
+        Some(m) => f(&mut b.edit(m), s),
+        None => f(&mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics), s),
+    });
     let happened = area.buffer.take_events();
+    if (happened.iter()).any(|ev| matches!(ev, TextEvent::LinesEdited(..))) {
+        area.state.keys.last_edit = Some(now(world));
+    }
+    gutters::follow_lines(&mut area.state.gutters, &happened);
     store(world, e, area);
-    report(world, e, happened, CAUSE_API);
+    report(world, e, happened, cause);
     Some(r)
+}
+
+/// Seconds since the app started.
+pub(crate) fn now(world: &World) -> f64 {
+    world
+        .find_singleton(luna_ecs::CORE)
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.elapsed)
 }
 
 /// Text edit `e`'s model, to read (Godot's TextEdit getters). `None` if `e` is no text edit.
@@ -470,6 +642,11 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
 pub(crate) fn sync(world: &mut World) {
     // shortcut: every text edit is visited each frame; follow change logs when they are many.
     for (e, _) in all::<UiTextArea>(world) {
+        if world.get::<UiNode>(e).is_some() {
+            view::parts(world, e);
+            keys::tick(world, e);
+            view::tick(world, e);
+        }
         if let Some(area) = load(world, e) {
             store(world, e, area);
         }

@@ -412,6 +412,7 @@ impl Cache {
         if widgets::scroll::after_layout(world)
             | widgets::item_list::after_layout(world)
             | widgets::subviewport::after_layout(world)
+            | widgets::text_edit::view::after_layout(world)
         {
             self.run(world);
         }
@@ -419,6 +420,7 @@ impl Cache {
             self.run(world);
         }
         widgets::tabs::paint(world);
+        widgets::text_edit::draw::after_layout(world);
         widgets::split::paint(world);
         widgets::joystick::sync(world);
     }

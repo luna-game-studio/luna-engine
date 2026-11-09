@@ -817,7 +817,9 @@ pub(crate) struct LabelStyle {
 fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *world.get::<UiLabelSettings>(s)?)));
     // A list item's text takes its list's theme.
-    let src = crate::widgets::item_list::style_source(world, e).unwrap_or(e);
+    let src = (crate::widgets::item_list::style_source(world, e))
+        .or_else(|| crate::widgets::text_edit::draw::style_source(world, e))
+        .unwrap_or(e);
     let theme = |dt, name| style::value(world, src, dt, name);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))

@@ -160,7 +160,9 @@ fn deliver(
         log.i = [r.kind as i64, seq as i64];
         emit(world, log, record_bytes(r));
     }
-    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple) {
+    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple)
+        || widgets::text_edit::keys::key(world, owner, r, payload, ev, keys.apple)
+    {
         return true;
     }
     let Some(ev) = ev else {
