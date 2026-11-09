@@ -732,3 +732,28 @@ params = [
   { name = "blob", type = "u32" },
 ]
 returns = "luna-scene::Empty"
+
+[[entry]]
+id = "luna-physics-module::SoftBodyState"
+kind = "component"
+summary = "Written by `luna.physics`: whether the entity's `SoftBody` exists (`LIVE`) or could not be made (`INVALID`, reason logged)."
+fields = [
+  { name = "status", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RagdollInput"
+kind = "component"
+summary = "How a ragdoll follows the pose in its `RAGDOLL_POSE_BLOB`: off, teleported once, kinematic every step, or by joint motors."
+details = "How a ragdoll is driven to the pose in its `RAGDOLL_POSE_BLOB`: `drive` is `RagdollInput::OFF` (motors off), `RagdollInput::TELEPORT` (put the bodies there once per write), `RagdollInput::KINEMATIC` (move them there every step) or `RagdollInput::MOTORS` (drive the joint motors to it). Each write applies it again."
+fields = [
+  { name = "drive", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::RagdollState"
+kind = "component"
+summary = "Written by `luna.physics`: whether the entity's `Ragdoll` exists (`LIVE`) or could not be made (`INVALID`, reason logged)."
+fields = [
+  { name = "status", type = "u32" },
+]

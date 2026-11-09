@@ -1808,3 +1808,49 @@ params = [
 ]
 returns = "LunaStatus"
 since = "2.5"
+
+[[entry]]
+id = "luna_commands_get"
+kind = "c_function"
+summary = "Inside a declared C system's chunk callback: points `out_ptr` at a component the system declared reading, of any entity."
+details = "Points `out_ptr` at a component of any entity (`out_len` is its size), from the chunk callback of a system registered with `luna_system_register` that declares reading it (a read term, `reads` or `writes`) and whose query does not write it. The pointer stays valid during the callback. `LUNA_ERR_DENIED` for other components, `LUNA_ERR_NOT_FOUND` if the entity lacks it."
+params = [
+  { name = "commands", type = "LunaCommands*", summary = "The deferred commands of the chunk." },
+  { name = "entity", type = "uint64_t", summary = "The entity id." },
+  { name = "component", type = "uint32_t", summary = "The component id." },
+  { name = "out_ptr", type = "const uint8_t**", summary = "Receives a pointer valid until the data changes." },
+  { name = "out_len", type = "size_t*", summary = "Receives the length in bytes." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_commands_read_events"
+kind = "c_function"
+summary = "Inside a declared C system's chunk callback: reads a channel listed in its `reads_events`, as `luna_events_read2`."
+details = "As `luna_events_read2`, from the chunk callback of a system registered with `luna_system_register` that declares the channel in `reads_events`; `LUNA_ERR_DENIED` for other channels."
+params = [
+  { name = "commands", type = "LunaCommands*", summary = "The deferred commands of the chunk." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "cursor", type = "uint64_t*", summary = "The read position; moved past the events read." },
+  { name = "out", type = "LunaBuf*", summary = "Receives the result." },
+  { name = "out_count", type = "size_t*", summary = "Receives the count." },
+]
+returns = "LunaStatus"
+since = "2.5"
+
+[[entry]]
+id = "luna_commands_send_event"
+kind = "c_function"
+summary = "Inside a declared C system's chunk callback: records sending an event on a channel listed in its `sends`."
+details = "Records sending an event (as `luna_events_send`), from the chunk callback of a system registered with `luna_system_register` that declares the channel in `sends`; events sent by a chunk land in row order when the commands apply. `LUNA_ERR_DENIED` for other channels."
+params = [
+  { name = "commands", type = "LunaCommands*", summary = "The deferred commands of the chunk." },
+  { name = "channel", type = "uint32_t", summary = "The channel id." },
+  { name = "record", type = "const uint8_t*", summary = "The event record's bytes." },
+  { name = "record_len", type = "size_t", summary = "Length of `record` in bytes." },
+  { name = "payload", type = "const uint8_t*", summary = "The event payload's bytes." },
+  { name = "payload_len", type = "size_t", summary = "Length of `payload` in bytes." },
+]
+returns = "LunaStatus"
+since = "2.5"
