@@ -34,7 +34,7 @@ pub struct LunaEventHeader2 {
 /// `LunaEventHeader2::flags`: the event was sent while a past step was simulated again.
 pub const LUNA_EVENT_RESIMULATING: u32 = 1;
 
-fn channel(world: &World, id: u32) -> Res<&ChannelDesc> {
+pub(crate) fn channel(world: &World, id: u32) -> Res<&ChannelDesc> {
     world.channel_desc(ChannelId(id)).map_or_else(
         || {
             err(
@@ -154,7 +154,8 @@ pub unsafe extern "C" fn luna_events_read(
     out_count: *mut usize,
 ) -> LunaStatus {
     guard(|| {
-        read(app, channel, cursor, out, out_count, |events| {
+        let world = &self::app(app)?.world;
+        read(world, channel, cursor, out, out_count, |events| {
             luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)))
         })
     })
@@ -173,23 +174,31 @@ pub unsafe extern "C" fn luna_events_read2(
     out: *mut LunaBuf,
     out_count: *mut usize,
 ) -> LunaStatus {
-    guard(|| {
-        read(app, channel, cursor, out, out_count, |events| {
-            let events = events.map(|e| (e.seq, e.step, e.resimulating, e.record, e.payload));
-            luna_abi::pack_read_events(events)
-        })
+    guard(|| read2(&self::app(app)?.world, channel, cursor, out, out_count))
+}
+
+/// The body of `luna_events_read2` on `world`.
+pub(crate) fn read2(
+    world: &World,
+    channel: u32,
+    cursor: *mut u64,
+    out: *mut LunaBuf,
+    out_count: *mut usize,
+) -> Res {
+    read(world, channel, cursor, out, out_count, |events| {
+        let events = events.map(|e| (e.seq, e.step, e.resimulating, e.record, e.payload));
+        luna_abi::pack_read_events(events)
     })
 }
 
 fn read<'w>(
-    app: *mut LunaApp,
+    world: &'w World,
     channel: u32,
     cursor: *mut u64,
     out: *mut LunaBuf,
     out_count: *mut usize,
     pack: impl FnOnce(&mut dyn ExactSizeIterator<Item = Event<'w>>) -> Vec<u8>,
 ) -> Res {
-    let world = &self::app(app)?.world;
     self::channel(world, channel)?;
     let since = non_null(cursor, "cursor")?;
     non_null(out_count, "out_count")?;

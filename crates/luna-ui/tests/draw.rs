@@ -428,7 +428,7 @@ fn a_roots_draw_list_is_world_data_and_ecs_get_shows_its_batches() {
     let list = &got["components"]["luna-renderer::UiDrawList"];
     assert_eq!(list["version"], 1);
     let bytes: Vec<u8> = serde_json::from_value(got["blobs"][UI_BATCHES_BLOB].clone()).unwrap();
-    assert_eq!(bytes.len(), 72, "one batch");
+    assert_eq!(bytes.len(), 80, "one batch");
     let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     assert_eq!(count, 2, "of both nodes");
 

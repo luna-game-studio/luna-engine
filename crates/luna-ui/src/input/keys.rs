@@ -63,8 +63,12 @@ pub(crate) fn key_cause(r: &InputEvent) -> u32 {
     }
 }
 
-/// The screen root holding the focus, and its owner.
+/// The root holding the focus (the focused window, else a screen root), and its owner.
 pub(crate) fn key_owner(world: &mut World) -> Option<(Entity, Entity)> {
+    // The focused window takes the keys.
+    if let Some(w) = overlay::focused_window(world) {
+        return focus_owner(world, w).map(|o| (w, o));
+    }
     hit::screens(world)
         .into_iter()
         .find_map(|r| focus_owner(world, r).map(|o| (r, o)))
@@ -160,6 +164,18 @@ fn deliver(
     };
     if widgets::panner::key(world, owner, r, ev, keys.apple) {
         return true;
+    }
+    let mut matches = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
+    widgets::range::key(world, owner, r, &mut matches);
+    if world.get::<widgets::button::UiPressable>(owner).is_some() {
+        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
+        widgets::button::key(world, owner, r, accept);
+    }
+    if world.get::<widgets::foldable::UiFoldable>(owner).is_some() {
+        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
+        if widgets::foldable::key(world, owner, r, accept) {
+            return true;
+        }
     }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();

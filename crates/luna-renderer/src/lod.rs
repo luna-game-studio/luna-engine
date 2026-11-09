@@ -60,6 +60,40 @@ pub(crate) fn perspective(fov_y: f32, width: u32, height: u32, near: f32) -> (Ma
     (proj, fov_y)
 }
 
+/// The world-space ray (origin, unit direction) through point `pixel` (pixels from the top
+/// left) of a `size` view of the main camera (in entity order, the first `Camera` with nonzero
+/// `active` and no `target`, at its `luna-scene` pose), projected as the renderer draws it.
+/// `None` without a main camera.
+pub fn camera_ray(
+    world: &mut luna_ecs::World,
+    pixel: [f32; 2],
+    size: [u32; 2],
+) -> Option<([f32; 3], [f32; 3])> {
+    let mut main = None;
+    world
+        .query::<(
+            luna_ecs::Entity,
+            &luna_scene::GlobalTransform,
+            &crate::Camera,
+        )>()
+        .for_each(world, |(e, t, c)| {
+            let first = main.is_none_or(|(m, ..): (luna_ecs::Entity, _, _)| e < m);
+            if first && c.active != 0 && c.target.is_none() {
+                main = Some((e, *t, *c));
+            }
+        });
+    let (e, pose, camera) = main?;
+    let pose = luna_scene::render_pose(world, e).unwrap_or(pose);
+    let (_, rotation, eye) = pose.to_scale_rotation_translation();
+    let [w, h] = size.map(|s| s.max(1));
+    let (_, fov_y) = perspective(camera.fov_y, w, h, camera.near.max(1e-4));
+    let (w, h) = (w as f32, h as f32);
+    let tan = (fov_y * 0.5).tan();
+    let ndc = [pixel[0] / w * 2.0 - 1.0, 1.0 - pixel[1] / h * 2.0];
+    let dir = rotation * Vec3::new(ndc[0] * tan * w / h, ndc[1] * tan, -1.0).normalize();
+    Some((eye.to_array(), dir.to_array()))
+}
+
 /// Left, right, bottom, top and near planes of a reverse-Z infinite projection, normals pointing
 /// inside: a point is inside when `dot(n, p) + w >= 0`.
 pub(crate) fn frustum_planes(clip_from_world: &Mat4) -> [Vec4; 5] {

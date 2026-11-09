@@ -171,18 +171,18 @@
 - [x] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状） — #75
 - [x] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
 - [x] U11 拖放服务（阈值状态机、类型化载荷、源与目标组件、预览层、取消、键盘拖放、跨根拖放、`luna.ui.api.v1`） — #77
-- [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
+- [x] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
 - [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
-- [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示 — #79
+- [x] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示（窗口根、堆叠与窗口焦点、移动/缩放/关闭、装饰、弹出族放置、`wrap_controls`、`luna.ui.window.v1`） — #79
 - [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
 - [x] U14 Label：段落、换行与裁剪、对齐与两端对齐、溢出省略、可见字符与比例、最大行数与跳过行、制表位、大写、样式框最小尺寸、裁剪绘制、叠加描边与阴影、BMFont 字形、期望尺寸 — #83
-- [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar） — #85
+- [x] U16 数值控件（Range 值模型：十进制吸附、取整、越界许可、指数比例、World 数据共享；Slider、ScrollBar、ProgressBar（不定进度）、TextureProgressBar（9 种填充）；`luna.ui.api.v1` `range_set`） — #85
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
-- [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
+- [x] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [ ] U18 ScrollContainer — #87
 - [x] U19 SplitContainer — #88
-- [ ] U20 FoldableContainer 与 FoldableGroup — #89
+- [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
 - [ ] U25 ItemList — #94
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
@@ -251,11 +251,11 @@
 - [x] R11-35 资源与导入器注册表 — #156
 - [x] R11-36 物理：声明式约束 — #157
 - [x] R11-37 物理：角色与载具声明式 — #158
-- [ ] R11-38 物理：软体与布娃娃声明式 — #159
+- [x] R11-38 物理：软体与布娃娃声明式 — #159
 - [ ] R11-39 物理查询 API 表，C 接口与能力改为写组件 — #160
 - [ ] R11-40 物理：头发声明式并走渲染槽位 — #161
 - [ ] R11-41 演示改为范式（模块、场景文件、资源） — #162
-- [ ] R11-42 gameplay 示例（Rust 模块、热模块、C、Agent） — #163
+- [x] R11-42 gameplay 示例（Rust 模块、热模块、C、Agent） — #163
 - [ ] R11-43 物理：通过状态 blob 存档与恢复 — #164
 - [ ] R11-45 结构化 API 与操作说明文档（按模块分开、随模块存放），引擎启动时读取并经接口提供（docs.search / docs.get，C，覆盖率测试）— #168
 - [ ] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169

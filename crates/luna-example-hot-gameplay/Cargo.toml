@@ -1,0 +1,12 @@
+[package]
+name = "luna-example-hot-gameplay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The game.combat example module as a hot module, native or wasm"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+luna-abi = { path = "../luna-abi" }

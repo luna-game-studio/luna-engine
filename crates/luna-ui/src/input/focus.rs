@@ -167,6 +167,7 @@ fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
         widgets::panner::focus_exited(world, owner);
         let exited = event(world, "focus_exited", cause, owner);
         emit(world, exited, &[]);
+        widgets::button::end_press(world, owner, cause);
     }
 }
 

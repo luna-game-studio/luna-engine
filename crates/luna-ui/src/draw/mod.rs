@@ -1,6 +1,7 @@
 //! Drawing: each node's `draw` blob becomes primitives in a persistent pool per root; a walk of
-//! every screen and window root builds its order list (z buckets, nodes behind their parent
-//! first), transform entries, clip entries and batches, and publishes them on the root as the
+//! every screen and window root, and every offscreen root with a target, builds its order list
+//! (z buckets, nodes behind their parent first, `clip_children` layers), transform entries, clip
+//! entries and batches, and publishes them on the root as the
 //! renderer's `UiDrawList` with its blobs. Only nodes whose drawing changed are painted again,
 //! and each publish lists what changed so the renderer uploads only that. Textures are published
 //! as `UiDrawTexture` entities.
@@ -12,6 +13,7 @@ mod cmd;
 mod glyphs;
 pub(crate) mod paint;
 mod svg;
+mod target;
 mod tess;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -19,12 +21,16 @@ use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
-    PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LIST_BLOBS, UI_NO_TEXTURE,
-    UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
-    ui_buffer, unpack_color, xform_flags,
+    PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE, UI_LIST_BLOBS,
+    UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim,
+    UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};
+pub use target::{
+    CLIP_CHILDREN_AND_DRAW, CLIP_CHILDREN_DISABLED, CLIP_CHILDREN_ONLY, DEFAULT_CLEAR,
+    spawn_offscreen_root,
+};
 
 use crate::*;
 
@@ -332,6 +338,19 @@ impl Draw {
                 changed::<widgets::visuals::UiTextureRect>(world),
                 changed::<widgets::joystick::UiJoystick>(world),
                 changed::<widgets::joystick::UiJoystickState>(world),
+                changed::<widgets::range::UiRange>(world),
+                changed::<widgets::range::UiSlider>(world),
+                changed::<widgets::range::UiScrollBar>(world),
+                changed::<widgets::range::UiProgress>(world),
+                changed::<widgets::range::UiTextureProgress>(world),
+                // Hover and focus light sliders and scroll bars.
+                changed::<widgets::button::UiPressable>(world),
+                changed::<widgets::button::UiButton>(world),
+                changed::<widgets::button::UiCheck>(world),
+                changed::<widgets::button::UiLink>(world),
+                changed::<widgets::button::UiTextureButton>(world),
+                changed::<widgets::foldable::UiFoldable>(world),
+                changed::<UiState>(world),
             ],
             text_logs: {
                 let mut logs = vec![
@@ -398,6 +417,9 @@ impl Draw {
                 world.get::<UiPanelBox>(*e).is_some()
                     || widgets::visuals::draws(world, *e)
                     || widgets::joystick::draws(world, *e)
+                    || widgets::range::draws(world, *e)
+                    || widgets::button::draws(world, *e)
+                    || widgets::foldable::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -430,6 +452,9 @@ impl Draw {
                     || world.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(world, e)
                     || widgets::joystick::draws(world, e)
+                    || widgets::range::draws(world, e)
+                    || widgets::button::draws(world, e)
+                    || widgets::foldable::draws(world, e)
             }));
             textures.clear();
         }
@@ -521,6 +546,8 @@ impl Draw {
             widgets::visuals::drawing(world, e),
             widgets::joystick::drawing(world, e),
             widgets::label::drawing(world, e),
+            widgets::range::drawing(world, e),
+            widgets::button::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
@@ -536,7 +563,9 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        let bytes = [bitmaps.to_bytes(), blob.to_vec()].concat();
+        // A foldable container's boxes may be drawn upside down, so they take transforms.
+        let own = widgets::foldable::drawing(world, e);
+        let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted
@@ -626,7 +655,11 @@ impl Draw {
                 cast(&pool.batches),
             ];
             let list = world.get::<UiDrawList>(root).copied();
-            if pool.changes.is_empty() && list.is_some_and(|l| l.layer == layer) {
+            let r = world.get::<UiRoot>(root).copied().unwrap_or_default();
+            let header = target::list(&r, layer);
+            if pool.changes.is_empty()
+                && list.is_some_and(|l| UiDrawList { version: 0, ..l } == header)
+            {
                 continue;
             }
             for (k, &id) in self.lists.iter().enumerate() {
@@ -640,7 +673,7 @@ impl Draw {
                 None => 1,
             };
             world.set_blob(root, self.changes, cast(&pool.changes));
-            world.insert(root, (UiDrawList { layer, version },));
+            world.insert(root, (UiDrawList { version, ..header },));
             pool.changes.clear();
         }
         let now: BTreeSet<Entity> = roots.iter().map(|r| r.0).collect();
@@ -705,7 +738,7 @@ impl Draw {
         let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(world)
             .into_iter()
             .filter(|(e, r)| {
-                matches!(r.kind, ROOT_SCREEN | ROOT_WINDOW)
+                target::drawn(r)
                     && world.get::<UiNode>(*e).is_some()
                     && tree::parent(world, *e).is_none()
             })
@@ -733,6 +766,8 @@ impl Draw {
                 aabbs: vec![None],
                 dirty: vec![],
                 items: vec![],
+                groups: vec![],
+                layers: 0,
                 misplaced: &mut misplaced,
                 snap,
                 scale,
@@ -744,7 +779,7 @@ impl Draw {
             };
             w.visit(root, inherit);
             // Stable: within a z bucket, tree order stays.
-            w.items.sort_by_key(|i| i.0);
+            w.items.sort_by_key(|i| i.z);
             let (mut order, mut batches) = (vec![], vec![]);
             batch(&w.items, w.runs, w.pool, scale, &mut order, &mut batches);
             self.drawn += w.items.len() as u32;
@@ -851,8 +886,12 @@ struct Walk<'a> {
     aabbs: Vec<Option<[f32; 4]>>,
     /// Transform entries written with new values.
     dirty: Vec<u32>,
-    /// (z, node, blend, custom material entity bits or 0) in draw order within each z.
-    items: Vec<(i32, Entity, UiBlend, u64)>,
+    /// Nodes in draw order within each z.
+    items: Vec<Item>,
+    /// The `clip_children` groups being visited, innermost last: their z and layer.
+    groups: Vec<(i32, u32)>,
+    /// Layers handed out.
+    layers: u32,
     /// Drawn nodes whose primitives are in another root's pool.
     misplaced: &'a mut Vec<Entity>,
     snap: bool,
@@ -922,12 +961,47 @@ impl Walk<'_> {
                 .is_some_and(|c| c.show_behind_parent)
         };
         let children = tree::children(world, e);
+        let z = g.z.clamp(-Z_RANGE, Z_RANGE);
+        let item = |layer, shows| Item {
+            z,
+            node: e,
+            blend,
+            material: custom,
+            layer,
+            shows,
+        };
+        // The innermost group of this z holds the node (Godot's canvas groups are per z list).
+        let layer = self
+            .groups
+            .iter()
+            .rev()
+            .find(|g| g.0 == z)
+            .map_or(0, |g| g.1);
+        if drawn && canvas.clip_children != CLIP_CHILDREN_DISABLED {
+            // Children (all of them, in tree order) draw into a layer of their own, then the
+            // node shows it through its alpha; with `AND_DRAW` the node is drawn there first.
+            self.layers += 1;
+            let k = self.layers;
+            if canvas.clip_children == CLIP_CHILDREN_AND_DRAW {
+                self.items.push(item(k, 0));
+            }
+            self.groups.push((z, k));
+            for &c in &children {
+                self.visit(c, here);
+            }
+            self.groups.pop();
+            self.items.push(Item {
+                blend: UiBlend::Mix,
+                material: 0,
+                ..item(layer, k)
+            });
+            return;
+        }
         for &c in children.iter().filter(|c| behind(c)) {
             self.visit(c, here);
         }
         if drawn {
-            self.items
-                .push((g.z.clamp(-Z_RANGE, Z_RANGE), e, blend, custom));
+            self.items.push(item(layer, 0));
         }
         for &c in children.iter().filter(|c| !behind(c)) {
             self.visit(c, here);
@@ -1024,10 +1098,25 @@ impl Walk<'_> {
     }
 }
 
+/// One node's drawing in a root's draw order.
+#[derive(Clone, Copy)]
+struct Item {
+    z: i32,
+    node: Entity,
+    blend: UiBlend,
+    /// Custom material entity bits, or 0.
+    material: u64,
+    /// The layer it draws into (0: the root's target).
+    layer: u32,
+    /// The layer its primitives show through their alpha (0: none).
+    shows: u32,
+}
+
 /// Appends a root's order entries and batches: a batch breaks on a blend mode change, a custom
-/// material change, an LCD text colour change, or a texture that does not fit its texture group.
+/// material change, an LCD text colour change, a texture that does not fit its texture group, and
+/// a change of the layer drawn into or shown.
 fn batch(
-    items: &[(i32, Entity, UiBlend, u64)],
+    items: &[Item],
     runs: &HashMap<Entity, Run>,
     pool: &Pool,
     scale: f32,
@@ -1035,17 +1124,19 @@ fn batch(
     batches: &mut Vec<UiBatch>,
 ) {
     let start = batches.len();
-    for &(_, e, node_blend, node_material) in items {
-        let run = &runs[&e];
+    let mut shown = 0;
+    for it in items {
+        let run = &runs[&it.node];
         for i in run.prims..run.prims + run.count {
             let p = &pool.prims[i as usize];
+            let lcd = p.kind_flags & 0xff == PrimKind::GlyphLcd as u32;
             // Subpixel glyphs draw with their own blend and no custom material.
-            let (blend, constant, material) = if p.kind_flags & 0xff == PrimKind::GlyphLcd as u32 {
+            let (blend, constant, material) = if lcd && it.shows == 0 {
                 let c = unpack_color(p.c0);
                 let m = pool.xforms[p.xform as usize].modulate;
                 (UiBlend::Lcd, std::array::from_fn(|k| c[k] * m[k]), 0)
             } else {
-                (node_blend, [0.0; 4], node_material)
+                (it.blend, [0.0; 4], it.material)
             };
             let blend = blend as u32;
             let fits = |b: &UiBatch| {
@@ -1054,17 +1145,29 @@ fn batch(
                     || b.textures.contains(&UI_NO_TEXTURE)
             };
             let current = batches[start..].last().filter(|b| {
-                b.blend == blend && b.constant == constant && b.material == material && fits(b)
+                b.blend == blend
+                    && b.constant == constant
+                    && b.material == material
+                    && b.layer == it.layer
+                    && shown == it.shows
+                    && fits(b)
             });
             if current.is_none() {
+                let mut textures = [UI_NO_TEXTURE; UI_BATCH_TEXTURES];
+                if it.shows != 0 {
+                    textures[0] = UI_LAYER_TEXTURE | it.shows;
+                }
+                shown = it.shows;
                 batches.push(UiBatch {
                     first: order.len() as u32,
                     count: 0,
                     blend,
                     constant,
-                    textures: [UI_NO_TEXTURE; UI_BATCH_TEXTURES],
+                    textures,
                     scale,
                     material,
+                    layer: it.layer,
+                    pad: 0,
                 });
             }
             let b = batches.last_mut().unwrap();

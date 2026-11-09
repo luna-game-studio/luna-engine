@@ -1962,7 +1962,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-example-gameplay"
+version = "0.1.0"
+dependencies = [
+ "luna-agent-link",
+ "luna-app",
+ "luna-capi",
+ "luna-ecs",
+ "luna-logic",
+ "luna-mcp",
+ "luna-physics-module",
+ "luna-scene",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "luna-example-hot-counter"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
+name = "luna-example-hot-gameplay"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
@@ -2177,6 +2200,7 @@ name = "luna-ui"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "glam 0.34.2",
  "log",
  "luna-abi",
  "luna-app",
@@ -2185,7 +2209,9 @@ dependencies = [
  "luna-platform-module",
  "luna-renderer",
  "luna-rhi",
+ "luna-scene",
  "luna-text",
+ "luna-vgeo",
  "png",
  "rayon",
  "resvg",

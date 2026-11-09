@@ -1,0 +1,10 @@
+{ "entities": [
+    { "id": 1, "components": {
+        "luna-scene::Transform": { "translation": [0, 0, 0] },
+        "luna-physics-module::RigidBody": { "shape": 2, "motion_type": 0, "layer": 0, "sensor": true,
+            "allowed_dofs": 63, "group_filter": 4294967295 },
+        "luna-example-gameplay::DamageZone": { "damage": 5 },
+        "luna-example-gameplay::Inside": {},
+        "luna-logic::Timer": { "remaining": 0.5, "period": 0.5, "flags": 1 } } },
+    { "id": 2, "parent": 1,
+      "blobs": { "luna-physics-module::shape": { "kind": "box", "half_extents": [2, 1, 2] } } } ] }

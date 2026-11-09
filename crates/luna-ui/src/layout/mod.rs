@@ -143,6 +143,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
     added
         .get(&kind)
         .copied()
+        .or_else(|| widgets::button::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
@@ -150,6 +151,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
             })
         })
         .or_else(|| widgets::visuals::measure_fn(world, e))
+        .or_else(|| widgets::range::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -292,6 +294,8 @@ impl Cache {
             track::<UiNode>(world, Source::Tree),
             track::<Hierarchy>(world, Source::Tree),
             track::<UiRoot>(world, Source::Root),
+            track::<overlay::UiWindow>(world, Source::Root),
+            track::<overlay::UiContentScale>(world, Source::Root),
             track::<UiPlace>(world, Source::Place),
             track::<UiCanvas>(world, Source::Canvas),
             track::<UiTransform>(world, Source::Visual),
@@ -305,6 +309,7 @@ impl Cache {
             track::<arrangers::UiGrid>(world, Source::Arranger),
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
+            track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -320,6 +325,16 @@ impl Cache {
             track::<widgets::visuals::UiSeparator>(world, Source::Kind),
             track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
+            track::<widgets::range::UiSlider>(world, Source::Kind),
+            track::<widgets::range::UiScrollBar>(world, Source::Kind),
+            track::<widgets::range::UiProgress>(world, Source::Kind),
+            track::<widgets::range::UiTextureProgress>(world, Source::Kind),
+            // A button's state picks the style box its minimum holds.
+            track::<widgets::button::UiPressable>(world, Source::Kind),
+            track::<widgets::button::UiButton>(world, Source::Kind),
+            track::<widgets::button::UiCheck>(world, Source::Kind),
+            track::<widgets::button::UiLink>(world, Source::Kind),
+            track::<widgets::button::UiTextureButton>(world, Source::Kind),
             // shortcut: a texture's size relayouts everything; dirty only its texture rects
             // when textures change often.
             track::<draw::UiTexture>(world, Source::Everything),
@@ -355,6 +370,8 @@ impl Cache {
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
+        widgets::range::sync(world);
+        widgets::foldable::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
@@ -872,6 +889,9 @@ fn arrange(
             if let Arranger::Split(s) = &a {
                 out.extend(widgets::split::drag_areas(world, e, s, rect.size, rtl, &ks));
             }
+            if let Arranger::Foldable(fo) = &a {
+                out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+            }
             Some(out)
         }
         _ => None,
@@ -950,9 +970,11 @@ fn place_of(world: &World, e: Entity) -> UiPlace {
     world.get::<UiPlace>(e).copied().unwrap_or_default()
 }
 
-/// The context of a root: its rect is its logical size.
+/// The context of a root: its rect is its logical size, its transform the one into the
+/// screen.
 pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
-    let size = world.get::<UiRoot>(e).map_or([0.0; 2], |r| r.size);
+    // A window's position and a content scale move the root's space within the screen.
+    let (size, xform) = overlay::root_frame(world, e);
     let p = place_of(world, e);
     let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
     let mut flags = if canvas.visible {
@@ -970,7 +992,7 @@ pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
         },
         max: [-1.0; 2],
         g: UiGlobal {
-            xform: IDENTITY,
+            xform,
             modulate: world.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color),
             z: canvas.z_index,
             clip: 0,

@@ -63,11 +63,15 @@ pub(crate) struct Lines {
 impl Lines {
     /// `e`'s lines when it is `width` wide.
     pub fn new(world: &World, e: Entity, width: f32) -> Option<Lines> {
+        Self::with_inset(world, e, width, inset(world, e))
+    }
+
+    /// `e`'s lines when it is `width` wide with the text `inset` from its edges.
+    pub fn with_inset(world: &World, e: Entity, width: f32, inset: Inset) -> Option<Lines> {
         let s = text::shape(world, e)?;
         let t = world.resource::<UiText>()?;
         let db = t.db();
         let label = s.label;
-        let inset = inset(world, e);
         let font_h = db.metrics(s.style.font, s.style.size).height;
         let max = world.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
         let wraps = label.autowrap != AUTOWRAP_OFF;
@@ -258,6 +262,9 @@ pub(crate) fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
 /// maximum allows.
 pub(crate) fn desired(world: &World, e: Entity, width: f32) -> Option<[f32; 2]> {
     world.get::<UiLabel>(e)?;
+    if super::button_look::is_text_button(world, e) {
+        return None;
+    }
     let max = world.get::<UiMeasure>(e)?.max[0];
     if max < 0.0 {
         return None;
@@ -426,7 +433,17 @@ pub(crate) fn draws(
     e: Entity,
     size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let mut l = Lines::new(world, e, size[0])?;
+    draws_with(world, e, size, inset(world, e))
+}
+
+/// What `e`'s text draws in a box of `size` with the text `inset` from its edges.
+pub(crate) fn draws_with(
+    world: &World,
+    e: Entity,
+    size: [f32; 2],
+    inset: Inset,
+) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
+    let mut l = Lines::with_inset(world, e, size[0], inset)?;
     let shown = l.fitting(size[1]);
     l.fit(&world.resource::<UiText>()?.db(), shown);
     let rtl_layout = world
@@ -514,7 +531,7 @@ pub(crate) fn draws(
 
 /// What a label draws behind its text: its `normal` style box over its rect.
 pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiLabel>(e).is_none() {
+    if world.get::<UiLabel>(e).is_none() || super::button_look::is_text_button(world, e) {
         return vec![];
     }
     let Some(b) = inset(world, e).entity else {

@@ -398,6 +398,100 @@ fn a_ragdoll_from_c_can_be_posed_and_read() {
 }
 
 #[test]
+fn c_spawns_a_soft_body_and_a_ragdoll_from_components_and_blobs() {
+    use luna_physics_module::luna_physics::soft_body::SoftBodySharedSettings;
+    let app = App::with_physics();
+    app.ground();
+    let id = |name: &str| {
+        let mut id = 0;
+        assert_eq!(
+            unsafe { luna_component_id(app.0, name.as_ptr().cast(), name.len(), &mut id) },
+            LUNA_OK
+        );
+        id
+    };
+    let transform = id("luna-scene::Transform");
+    // A root entity at `at` holding only a `Transform`.
+    let spawn = |at: [f32; 3]| {
+        let mut bytes = Vec::new();
+        for v in at.into_iter().chain([0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]) {
+            bytes.extend(v.to_le_bytes());
+        }
+        let mut e = 0;
+        let status =
+            unsafe { luna_entity_spawn(app.0, &transform, 1, bytes.as_ptr(), bytes.len(), &mut e) };
+        assert_eq!(status, LUNA_OK, "{}", last_error());
+        e
+    };
+    let set = |e: u64, component: &str, json: &str| {
+        let status = unsafe {
+            luna_entity_set_json(app.0, e, id(component), json.as_ptr().cast(), json.len())
+        };
+        assert_eq!(status, LUNA_OK, "{}", last_error());
+    };
+    // A soft cube: its settings on an entity of their own, then the soft body naming them.
+    let settings = spawn([0.0; 3]);
+    let name = "luna-physics-module::soft_settings";
+    let mut blob = 0;
+    assert_eq!(
+        unsafe { luna_blob_register(app.0, name.as_ptr().cast(), name.len(), &mut blob) },
+        LUNA_OK
+    );
+    let bytes = SoftBodySharedSettings::create_cube(3, 0.2).save_binary_state();
+    assert_eq!(
+        unsafe { luna_blob_set(app.0, settings, blob, bytes.as_ptr(), bytes.len()) },
+        LUNA_OK
+    );
+    let cube = spawn([0.0, 1.0, 0.0]);
+    set(
+        cube,
+        "luna-physics-module::SoftBody",
+        &format!(
+            r#"{{"settings": {settings}, "layer": 1, "iterations": 5, "friction": 0.2,
+                "linear_damping": 0.1, "gravity_factor": 1.0, "allow_sleeping": true}}"#
+        ),
+    );
+    // A human sharing the settings of one made by luna_physics_ragdoll_create: a root naming
+    // them and a part child per joint.
+    let made = app.create(
+        luna_physics_ragdoll_create,
+        r#"{"position": [0.0, 0.0, -4.0]}"#,
+    );
+    let mut buf = LunaBuf::default();
+    assert_eq!(
+        unsafe { luna_entity_get_json(app.0, made, id("luna-physics-module::Ragdoll"), &mut buf) },
+        LUNA_OK
+    );
+    let shared = take(buf)["settings"].as_u64().unwrap();
+    let root = spawn([3.0, 0.0, 0.0]);
+    set(
+        root,
+        "luna-physics-module::Ragdoll",
+        &format!(r#"{{"settings": {shared}}}"#),
+    );
+    let parts: Vec<u64> = (0..12)
+        .map(|joint| {
+            let p = spawn([0.0; 3]);
+            set(
+                p,
+                "luna-physics-module::RagdollPart",
+                &format!(r#"{{"joint": {joint}}}"#),
+            );
+            assert_eq!(unsafe { luna_entity_attach(app.0, p, root, 0) }, LUNA_OK);
+            p
+        })
+        .collect();
+    app.update(120);
+    let soft = app.json(luna_physics_soft_get, cube);
+    let lowest = soft["lowest"].as_f64().unwrap();
+    assert!(lowest > -0.05 && lowest < 0.1, "{soft}");
+    let doll = app.json(luna_physics_ragdoll_get, root);
+    for (j, p) in parts.iter().enumerate() {
+        assert_eq!(doll["parts"][j]["entity"], *p, "{doll}");
+    }
+}
+
+#[test]
 fn layers_and_group_filters_set_from_c_change_what_collides() {
     let app = App::with_physics();
     app.ground();

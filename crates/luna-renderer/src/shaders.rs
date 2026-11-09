@@ -1195,7 +1195,8 @@ const UI: &str = r#"
 @group(0) @binding(2) var<storage, read> ui_xforms: array<vec4u>;
 // Four vec4u per clip entry: axes, (origin, size), radii, (parent, pixels per unit, -, -).
 @group(0) @binding(3) var<storage, read> ui_clips: array<vec4u>;
-// Three vec4u per batch: its texture ids, then (root scale bits, target width, height, -).
+// Three vec4u per batch: its texture ids, then (root scale bits, target width, height, flags:
+// 1 blends in linear space; bits 8.. are one more than the slot of the layer it shows).
 @group(0) @binding(4) var<storage, read> ui_batches: array<vec4u>;
 @group(0) @binding(5) var ui_t0: texture_2d<f32>;
 @group(0) @binding(6) var ui_t1: texture_2d<f32>;
@@ -1331,6 +1332,7 @@ struct UiOut {
     @location(5) @interpolate(flat) slot: u32,
     // physical pixels per unit of the primitive's space
     @location(6) @interpolate(flat) ppu: f32,
+    @location(7) @interpolate(flat) batch: u32,
 }
 
 // Corners of the quad of two triangles a primitive draws.
@@ -1398,7 +1400,7 @@ fn ui_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) batch: u32) ->
             slot = i;
         }
     }
-    return UiOut(vec4f(ndc.x, -ndc.y, 0.0, 1.0), local, root, color, uv, index, slot, ppu);
+    return UiOut(vec4f(ndc.x, -ndc.y, 0.0, 1.0), local, root, color, uv, index, slot, ppu, batch);
 }
 
 fn ui_texel(slot: u32, p: vec2i) -> vec4f {
@@ -1645,6 +1647,15 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
     c *= vec4f(x.modulate.rgb * x.modulate.a, x.modulate.a);
     c = ui_material(UiFragment(c, uv, in.local, in.root, in.position.xy));
     c *= ui_clip(select(x.clip, p.clip, p.clip != 0u), in.root);
+    let flags = ui_batches[3u * in.batch + 2u].w;
+    if (flags & 1u) != 0u {
+        c = vec4f(srgb_to_linear(c.rgb / max(c.a, 1e-6)) * c.a, c.a);
+    }
+    // A layer shown through the primitive: its colours where the primitive covers.
+    let layer = flags >> 8u;
+    if layer != 0u {
+        c = ui_texel(layer - 1u, vec2i(in.position.xy)) * c.a;
+    }
     if blend == UI_BLEND_MULTIPLY {
         return vec4f(1.0 - c.a + c.rgb, 1.0);
     }
@@ -1652,6 +1663,20 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
         return vec4f(c.rgb / max(c.a, 1e-6), c.a);
     }
     return c;
+}
+
+// ---- linear roots: their image (texture 0, premultiplied linear) encoded over the output ----
+
+@vertex
+fn ui_composite_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn ui_composite_fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let c = textureLoad(ui_t0, vec2i(frag.xy), 0);
+    return vec4f(linear_to_srgb(max(c.rgb / max(c.a, 1e-6), vec3f(0.0))) * c.a, c.a);
 }
 
 // ---- style boxes ----
@@ -1964,7 +1989,7 @@ const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
-const UI_PARTS: &[&str] = &[PRELUDE, UI];
+const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
 const ALL_PARTS: [&[&str]; 17] = [
@@ -2060,7 +2085,7 @@ pub(crate) fn ui(v: Variant) -> Shader {
 /// The function comes first, so line `n` of `body` is line `n + 1` of the source.
 pub(crate) fn ui_material(v: Variant, body: &str) -> Shader {
     let material = format!("fn ui_material(f: UiFragment) -> vec4f {{\n{body}\n}}\n");
-    variant(v, &[&material, PRELUDE, UI])
+    variant(v, &[&material, PRELUDE, SRGB, UI])
 }
 
 /// Every pass shader of one variant, by name.

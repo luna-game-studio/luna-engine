@@ -1,6 +1,8 @@
-//! The `ui` pass: draws the UI draw lists another module (`luna.ui`) publishes on its root
-//! entities ([`UiDrawList`]) onto the frame output after tonemapping and the debug overlay,
-//! blending in sRGB-encoded space.
+//! The `ui` passes: draw the UI draw lists another module (`luna.ui`) publishes on its root
+//! entities ([`UiDrawList`]) onto the frame output after tonemapping and the debug overlay, or
+//! into their target textures before the scene, blending in sRGB-encoded space (or linear space
+//! for linear lists). A batch may draw into a layer of its root, an image that starts as a copy
+//! of what is under it and that a later batch shows through its primitives' alpha.
 //!
 //! Every primitive is one fixed 96-byte [`UiPrim`]; the vertex shader pulls it through the order
 //! list (6 vertices each) and the fragment shader evaluates its kind. One `Draw` per batch: the
@@ -13,7 +15,7 @@ use std::collections::BTreeMap;
 use bytemuck::{Pod, Zeroable};
 use luna_ecs::{BlobId, Entity, World, component};
 use luna_platform::log;
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::PIXELS_BLOB;
@@ -26,6 +28,13 @@ use crate::slots::ERROR_BLOB;
 pub const UI_NO_TEXTURE: u32 = u32::MAX;
 /// Textures one batch can sample.
 pub const UI_BATCH_TEXTURES: usize = 8;
+/// A `UiBatch::textures` id with this bit names layer `id & !UI_LAYER_TEXTURE` of its root (see
+/// [`UiBatch::layer`]): the batch draws what that layer holds through its primitives' alpha.
+pub const UI_LAYER_TEXTURE: u32 = 1 << 31;
+/// [`UiDrawList::flags`]: the list blends in linear space (its sRGB-encoded colours and
+/// textures are linearised in the shader); without a target it is drawn into a linear
+/// `Rgba16Float` image that is then composited over the output with encoding.
+pub const UI_LIST_LINEAR: u32 = 1;
 
 /// What a primitive draws: the low 8 bits of `UiPrim::kind_flags`.
 #[repr(u32)]
@@ -212,7 +221,14 @@ impl UiBlend {
 }
 
 /// One `Draw`: order list entries `first..first + count` with one blend mode, one material and
-/// up to [`UI_BATCH_TEXTURES`] textures. A record of a root's [`UI_BATCHES_BLOB`].
+/// up to [`UI_BATCH_TEXTURES`] textures, into layer `layer` of its root. A record of a root's
+/// [`UI_BATCHES_BLOB`].
+///
+/// Layer 0 is the root's target. Layer `k > 0` is an image of the target's size that starts, when
+/// a batch first draws into it or samples it, as a copy of the image the batch before drew into
+/// (Godot's back buffer copy for a canvas group). A batch whose textures include
+/// `UI_LAYER_TEXTURE | k` draws layer `k`'s colours where its primitives cover, scaled by their
+/// alpha (Godot's clip-children material).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct UiBatch {
@@ -229,17 +245,31 @@ pub struct UiBatch {
     /// The bits of the custom material's entity, whose [`UI_WGSL_BLOB`] holds its function; 0
     /// is the default material.
     pub material: u64,
+    /// The layer the batch draws into; 0 is the root's target.
+    pub layer: u32,
+    pub pad: u32,
 }
 
-const _: () = assert!(size_of::<UiBatch>() == 72);
+const _: () = assert!(size_of::<UiBatch>() == 80);
 
 component! {
-    /// A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by
-    /// `layer`, then entity). Its blobs hold the primitives ([`UI_PRIMS_BLOB`]), the order list
-    /// ([`UI_ORDER_BLOB`]), transform and clip entries ([`UI_XFORMS_BLOB`], [`UI_CLIPS_BLOB`])
-    /// and the batches ([`UI_BATCHES_BLOB`]). Every publish adds one to `version` and lists in
+    /// A UI root's draw list, published by the UI module and drawn by the `ui` passes. Its blobs
+    /// hold the primitives ([`UI_PRIMS_BLOB`]), the order list ([`UI_ORDER_BLOB`]), transform
+    /// and clip entries ([`UI_XFORMS_BLOB`], [`UI_CLIPS_BLOB`]) and the batches
+    /// ([`UI_BATCHES_BLOB`]). Every publish adds one to `version` and lists in
     /// [`UI_CHANGES_BLOB`] what it changed, so the renderer uploads only that.
-    pub struct UiDrawList { pub layer: i32, pub version: u32 }
+    ///
+    /// Without a `target` the list is drawn over the frame output after the debug overlay (roots
+    /// by `layer`, then entity). With one, a `GpuTexture` of format `RGBA8` or `RGBA16F` with
+    /// `RENDER_TARGET` usage, it is drawn into that texture, cleared to `clear` first, before the
+    /// scene passes, so materials sample it in the same frame. `flags`: [`UI_LIST_LINEAR`].
+    pub struct UiDrawList {
+        pub target: Option<Entity>,
+        pub clear: [f32; 4],
+        pub layer: i32,
+        pub version: u32,
+        pub flags: u32,
+    }
 }
 
 component! {
@@ -397,11 +427,21 @@ pub fn half(x: f32) -> u16 {
 /// One pipeline per blend mode.
 type Pipelines = [RenderPipelineHandle; 7];
 
+/// The formats UI lists draw into: the output's, and linear images.
+const FORMATS: [TextureFormat; 2] = [OUTPUT_FORMAT, TextureFormat::Rgba16Float];
+
+/// Pipelines by target format ([`FORMATS`]).
+type Formats = [Pipelines; 2];
+
+fn format_index(format: TextureFormat) -> usize {
+    usize::from(format == TextureFormat::Rgba16Float)
+}
+
 /// A custom material's function body and its shader and pipelines, or why it does not compile.
-type Material = (
-    String,
-    std::result::Result<(ShaderHandle, Pipelines), String>,
-);
+type Material = (String, std::result::Result<(ShaderHandle, Formats), String>);
+
+/// A render-slot texture as the frame graph imports it: handle, description, current state.
+pub(crate) type SlotTexture = (TextureHandle, TextureDesc, ResourceState);
 
 /// The GPU copy of one root's draw list.
 struct RootGpu {
@@ -433,13 +473,15 @@ struct Blobs {
     error: BlobId,
 }
 
-/// The `ui` pass's pipelines (one per blend mode, for the default material and each custom one)
-/// and its GPU copies of the published draw lists and textures.
+/// The `ui` passes' pipelines (per target format one per blend mode, for the default material
+/// and each custom one) and their GPU copies of the published draw lists and textures.
 pub(crate) struct UiGpu {
     layout: Layout,
     variant: Variant,
     pipeline_layout: PipelineLayoutHandle,
-    pipelines: Pipelines,
+    pipelines: Formats,
+    /// Composites a linear image over the output.
+    composite: RenderPipelineHandle,
     /// By material entity bits.
     materials: BTreeMap<u64, Material>,
     roots: BTreeMap<Entity, RootGpu>,
@@ -448,21 +490,39 @@ pub(crate) struct UiGpu {
     blobs: Blobs,
 }
 
-/// What one frame's `ui` pass draws.
+/// One root as a frame draws it.
+#[derive(Clone)]
+struct FrameRoot {
+    /// What its passes are called, and its passes drawing into a layer.
+    name: Name,
+    layer_name: Name,
+    buffers: [GpuBuffer; 5],
+    /// The batches that draw, with their index in the root's list.
+    batches: Vec<(u32, UiBatch)>,
+    /// `None`: the frame output.
+    target: Option<SlotTexture>,
+    clear: [f32; 4],
+    linear: bool,
+}
+
+/// What one frame's `ui` passes draw.
 #[derive(Clone)]
 pub(crate) struct UiFrame {
     layout: Layout,
-    pipelines: Pipelines,
+    pipelines: Formats,
+    composite: RenderPipelineHandle,
     /// The custom materials that compiled.
-    materials: BTreeMap<u64, Pipelines>,
-    /// Per root, back to front: its buffers and batches.
-    roots: Vec<([GpuBuffer; 5], Vec<UiBatch>)>,
+    materials: BTreeMap<u64, Formats>,
+    /// Offscreen roots, then the others back to front.
+    roots: Vec<FrameRoot>,
     /// Texture id → texture, view and description; `UI_NO_TEXTURE` is the placeholder.
     textures: BTreeMap<u32, (TextureHandle, TextureViewHandle, TextureDesc)>,
 }
 
 /// The state UI textures rest in.
 const SAMPLED: ResourceState = ResourceState::ShaderRead(ShaderStages::FRAGMENT);
+
+const VS_FS: ShaderStages = ShaderStages::VERTEX.union(ShaderStages::FRAGMENT);
 
 /// The roots holding a draw list, back to front.
 pub(crate) fn draw_lists(world: &mut World) -> Vec<(Entity, UiDrawList)> {
@@ -547,14 +607,15 @@ impl RootGpu {
         Ok(bytes)
     }
 
-    /// The batches that draw, cut to the order list.
-    fn batches(&self) -> Vec<UiBatch> {
-        self.batches
-            .iter()
-            .map(|&b| UiBatch {
-                count: b.count.min(self.order_len.saturating_sub(b.first)),
-                ..b
+    /// The batches that draw, cut to the order list, with their index in the list.
+    fn batches(&self) -> Vec<(u32, UiBatch)> {
+        (0..)
+            .zip(&self.batches)
+            .map(|(i, &b)| {
+                let count = b.count.min(self.order_len.saturating_sub(b.first));
+                (i, UiBatch { count, ..b })
             })
+            .filter(|(_, b)| b.count > 0)
             .collect()
     }
 
@@ -571,13 +632,16 @@ impl UiGpu {
         };
         let mut kinds = vec![READ; 5];
         kinds.extend([sampled(SampleType::UnfilterableFloat); UI_BATCH_TEXTURES]);
-        let (module, layout, pipeline_layout) = variants.layouts(
+        let (module, layout, pipeline_layout) =
+            variants.layouts(device, shaders::ui, VS_FS, &kinds)?;
+        let pipelines = formats(device, module, pipeline_layout)?;
+        let composite = pipeline(
             device,
-            shaders::ui,
-            ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-            &kinds,
+            (module, "ui_composite_vs", "ui_composite_fs"),
+            pipeline_layout,
+            OUTPUT_FORMAT,
+            BlendMode::PremultipliedAlpha,
         )?;
-        let pipelines = pipelines(device, module, pipeline_layout)?;
         let placeholder = texture(device, 1, 1, &[0; 4])?;
         let mut blob = |name| world.register_blob(name);
         let blobs = Blobs {
@@ -593,6 +657,7 @@ impl UiGpu {
             variant: variants.variant,
             pipeline_layout,
             pipelines,
+            composite,
             materials: BTreeMap::new(),
             roots: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -602,31 +667,61 @@ impl UiGpu {
     }
 
     /// Uploads what changed in the draw `lists` ([`draw_lists`]) and the UI textures, and
-    /// compiles the materials they use. `None` when there is nothing to draw.
+    /// compiles the materials they use. `size` is the frame's; `targets` finds the render-slot
+    /// texture of a list's target (a list whose target it does not find is not drawn). `None`
+    /// when there is nothing to draw.
     pub fn prepare(
         &mut self,
         device: &mut Device,
         world: &mut World,
         lists: &[(Entity, UiDrawList)],
         size: (u32, u32),
+        targets: impl Fn(Entity) -> Option<SlotTexture>,
     ) -> Result<(Option<UiFrame>, UiUploadStats)> {
         let mut bytes = 0u64;
         let mut roots = BTreeMap::new();
-        let mut frame_roots = vec![];
+        let (mut offscreen, mut screen) = (vec![], vec![]);
         for &(e, list) in lists {
+            let target = match list.target {
+                Some(t) => match targets(t) {
+                    Some(t) => Some(t),
+                    None => continue,
+                },
+                None => None,
+            };
             let mut root = match self.roots.remove(&e) {
                 Some(r) => r,
                 None => RootGpu::new(device)?,
             };
             bytes += root.sync(device, world, &self.blobs, e, list.version)?;
-            let params = batch_params(&root.batches, size);
+            let linear = list.flags & UI_LIST_LINEAR != 0;
+            let target_size = target.map_or(size, |(_, d, _)| (d.width, d.height));
+            let params = batch_params(&root.batches, target_size, linear);
             if params != root.params {
                 let data: &[u8] = bytemuck::cast_slice(&params);
                 root.buffers[ui_buffer::BATCHES as usize].write(device, data)?;
                 bytes += data.len() as u64;
                 root.params = params;
             }
-            frame_roots.push((root.buffers, root.batches()));
+            let frame_root = FrameRoot {
+                name: match target {
+                    Some(_) => Name::indexed("ui.", e.to_bits()),
+                    None => "ui".into(),
+                },
+                layer_name: match target {
+                    Some(_) => Name::indexed("ui.layer.", e.to_bits()),
+                    None => "ui.layer".into(),
+                },
+                buffers: root.buffers,
+                batches: root.batches(),
+                target,
+                clear: list.clear,
+                linear,
+            };
+            match target {
+                Some(_) => offscreen.push(frame_root),
+                None => screen.push(frame_root),
+            }
             roots.insert(e, root);
         }
         for (_, gone) in std::mem::replace(&mut self.roots, roots) {
@@ -634,16 +729,15 @@ impl UiGpu {
         }
         bytes += self.sync_textures(device, world)?;
         self.sync_materials(device, world)?;
-        let draws = frame_roots
-            .iter()
-            .flat_map(|(_, b)| b)
-            .filter(|b| b.count > 0)
-            .count() as u32;
+        offscreen.append(&mut screen);
+        let frame_roots = offscreen;
+        let draws = frame_roots.iter().map(|r| r.batches.len() as u32).sum();
         let stats = UiUploadStats {
             uploaded_bytes: bytes,
             draws,
         };
-        if draws == 0 {
+        // Offscreen targets are cleared even when nothing draws into them.
+        if draws == 0 && frame_roots.iter().all(|r| r.target.is_none()) {
             return Ok((None, stats));
         }
         let mut textures: BTreeMap<_, _> = (self.textures.iter())
@@ -653,6 +747,7 @@ impl UiGpu {
         let frame = UiFrame {
             layout: self.layout,
             pipelines: self.pipelines,
+            composite: self.composite,
             materials: self
                 .materials
                 .iter()
@@ -682,8 +777,8 @@ impl UiGpu {
             .collect();
         for id in stale {
             match self.materials.remove(&id) {
-                Some((_, Ok((module, pipelines)))) => {
-                    for p in pipelines {
+                Some((_, Ok((module, formats)))) => {
+                    for p in formats.into_iter().flatten() {
                         device.destroy(p)?;
                     }
                     device.destroy(module)?;
@@ -717,7 +812,7 @@ impl UiGpu {
         &self,
         device: &mut Device,
         body: &str,
-    ) -> std::result::Result<(ShaderHandle, Pipelines), String> {
+    ) -> std::result::Result<(ShaderHandle, Formats), String> {
         // Checked here first: backends report errors differently, the browser only later.
         let portable = shaders::ui_material(Variant::Portable, body).source;
         let module =
@@ -730,7 +825,7 @@ impl UiGpu {
         .map_err(|e| e.emit_to_string(&portable))?;
         let source = shaders::ui_material(self.variant, body).source;
         let module = device.create_shader(&source).map_err(|e| e.to_string())?;
-        match pipelines(device, module, self.pipeline_layout) {
+        match formats(device, module, self.pipeline_layout) {
             Ok(p) => Ok((module, p)),
             Err(e) => {
                 let _ = device.destroy(module);
@@ -828,32 +923,43 @@ fn destroy_texture(
     device.destroy(t)
 }
 
-/// One pipeline per blend mode of the UI shader `module`.
-fn pipelines(
+/// A pipeline of the UI shader `module`'s entries drawing into `format` with `blend`.
+fn pipeline(
+    device: &mut Device,
+    (module, vertex, fragment): (ShaderHandle, &str, &str),
+    layout: PipelineLayoutHandle,
+    format: TextureFormat,
+    blend: BlendMode,
+) -> Result<RenderPipelineHandle> {
+    device.create_render_pipeline(&RenderPipelineDesc {
+        layout,
+        vertex: ShaderEntry::new(module, vertex),
+        vertex_buffers: vec![],
+        fragment: Some(ShaderEntry::new(module, fragment)),
+        color_targets: vec![ColorTarget { format, blend }],
+        primitive: PrimitiveState {
+            cull: CullMode::None,
+            ..PrimitiveState::default()
+        },
+        depth: None,
+    })
+}
+
+/// Per target format, one pipeline per blend mode of the UI shader `module`.
+fn formats(
     device: &mut Device,
     module: ShaderHandle,
     layout: PipelineLayoutHandle,
-) -> Result<Pipelines> {
-    let mut out = [None; 7];
-    for (p, blend) in out.iter_mut().zip(UiBlend::ALL) {
-        *p = Some(device.create_render_pipeline(&RenderPipelineDesc {
-            layout,
-            vertex: ShaderEntry::new(module, "ui_vs"),
-            vertex_buffers: vec![],
-            fragment: Some(ShaderEntry::new(module, "ui_fs")),
-            color_targets: vec![ColorTarget {
-                format: OUTPUT_FORMAT,
-                blend: blend.rhi(),
-            }],
-            primitive: PrimitiveState {
-                cull: CullMode::None,
-                ..PrimitiveState::default()
-            },
-            depth: None,
-        })?);
+) -> Result<Formats> {
+    let mut out = [[None; 7]; 2];
+    for (set, format) in out.iter_mut().zip(FORMATS) {
+        for (p, blend) in set.iter_mut().zip(UiBlend::ALL) {
+            let entries = (module, "ui_vs", "ui_fs");
+            *p = Some(pipeline(device, entries, layout, format, blend.rhi())?);
+        }
     }
     // All filled above.
-    Ok(out.map(Option::unwrap))
+    Ok(out.map(|set| set.map(Option::unwrap)))
 }
 
 /// A sampled texture holding `rgba` (`width * height` texels), ready for the `ui` pass.
@@ -906,23 +1012,40 @@ fn ready(device: &mut Device, textures: &[TextureHandle]) -> Result<()> {
     })
 }
 
-/// Per batch, three `vec4u`: its texture ids, then (root scale bits, target width, height, 0).
-fn batch_params(batches: &[UiBatch], (width, height): (u32, u32)) -> Vec<u32> {
+/// `params` word 3 of a batch: blend in linear space.
+const PARAM_LINEAR: u32 = 1;
+/// `params` word 3 of a batch: from this bit, one more than the slot of the layer it shows.
+const PARAM_LAYER_SHIFT: u32 = 8;
+
+/// Per batch, three `vec4u`: its texture ids, then (root scale bits, target width, height,
+/// flags: [`PARAM_LINEAR`], the layer slot at [`PARAM_LAYER_SHIFT`]).
+fn batch_params(batches: &[UiBatch], (width, height): (u32, u32), linear: bool) -> Vec<u32> {
     batches
         .iter()
         .flat_map(|b| {
+            let layer = b
+                .textures
+                .iter()
+                .position(|t| t & UI_LAYER_TEXTURE != 0 && *t != UI_NO_TEXTURE);
+            let slot = layer.map_or(0, |s| s as u32 + 1);
+            let flags = (u32::from(linear) * PARAM_LINEAR) | (slot << PARAM_LAYER_SHIFT);
             let mut p = [0u32; 12];
             p[..8].copy_from_slice(&b.textures);
-            p[8..].copy_from_slice(&[b.scale.to_bits(), width, height, 0]);
+            p[8..].copy_from_slice(&[b.scale.to_bits(), width, height, flags]);
             p
         })
         .collect()
 }
 
+/// The graph's imports of one frame's UI data: per root its buffers, and the UI textures.
+pub(crate) struct UiImports {
+    buffers: Vec<[BufferId; 5]>,
+    textures: Vec<TextureId>,
+}
+
 impl UiFrame {
-    /// Adds the `ui` pass: loads `out` and draws every root's batches over it, back to front.
-    pub fn add_pass(self, g: &mut RenderGraph<'static>, binder: &Binder, out: TextureId) {
-        const VS_FS: ShaderStages = ShaderStages::VERTEX.union(ShaderStages::FRAGMENT);
+    /// Imports the buffers and textures every `ui` pass reads.
+    pub fn import(&self, g: &mut RenderGraph<'static>) -> UiImports {
         let names = [
             "ui_prims",
             "ui_order",
@@ -930,76 +1053,269 @@ impl UiFrame {
             "ui_clips",
             "ui_batches",
         ];
-        let ids: Vec<[BufferId; 5]> = self
-            .roots
-            .iter()
-            .map(|(buffers, _)| std::array::from_fn(|i| buffers[i].import(g, names[i])))
-            .collect();
-        let textures: Vec<TextureId> = self
-            .textures
-            .values()
-            .map(|&(t, _, desc)| g.import_texture("ui_texture", t, desc, SAMPLED, SAMPLED))
-            .collect();
-        let mut pass = g.add_pass("ui", PassKind::Render);
-        for &id in ids.iter().flatten() {
-            pass = pass.buffer(id, Access::StorageRead(VS_FS));
+        UiImports {
+            buffers: (self.roots.iter())
+                .map(|r| std::array::from_fn(|i| r.buffers[i].import(g, names[i])))
+                .collect(),
+            textures: (self.textures.values())
+                .map(|&(t, _, desc)| g.import_texture("ui_texture", t, desc, SAMPLED, SAMPLED))
+                .collect(),
         }
-        for id in textures {
-            pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
+    }
+
+    /// The render-slot textures the offscreen roots draw into.
+    pub fn targets(&self) -> impl Iterator<Item = SlotTexture> + '_ {
+        self.roots.iter().filter_map(|r| r.target)
+    }
+
+    /// Adds the passes of the roots with targets: each target is cleared and drawn into.
+    /// `import` imports a render-slot texture (once per graph).
+    pub fn add_offscreen_passes(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        imports: &UiImports,
+        mut import: impl FnMut(&mut RenderGraph<'static>, SlotTexture) -> TextureId,
+    ) {
+        for (i, root) in self.roots.iter().enumerate() {
+            let Some(target) = root.target else { continue };
+            let id = import(g, target);
+            self.add_root(g, binder, imports, i, (id, target.1), Some(root.clear));
         }
-        let binder = binder.clone();
-        pass.color_attachment(out, LoadOp::Load, StoreOp::Store)
-            .record(move |ctx| {
-                let mut pipeline = None;
-                for (ids, (_, batches)) in ids.iter().zip(&self.roots) {
-                    let buffers: Vec<BindingResource> = ids
+    }
+
+    /// Adds the passes of the roots without a target over `out`, back to front.
+    pub fn add_passes(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        imports: &UiImports,
+        out: (TextureId, TextureDesc),
+    ) {
+        for (i, root) in self.roots.iter().enumerate() {
+            if root.target.is_some() {
+                continue;
+            }
+            if !root.linear {
+                self.add_root(g, binder, imports, i, out, None);
+                continue;
+            }
+            // Drawn into a linear image first, then encoded over the output.
+            let desc = TextureDesc::d2(
+                TextureFormat::Rgba16Float,
+                out.1.width,
+                out.1.height,
+                layer_usage(),
+            );
+            let linear = g.create_texture("ui_linear", desc);
+            self.add_root(g, binder, imports, i, (linear, desc), Some([0.0; 4]));
+            let (layout, pipeline, binder) = (self.layout, self.composite, binder.clone());
+            let ids = imports.buffers[i];
+            let placeholder = self.textures[&UI_NO_TEXTURE].1;
+            let mut pass = g.add_pass("ui.composite", PassKind::Render);
+            for id in ids {
+                pass = pass.buffer(id, Access::StorageRead(VS_FS));
+            }
+            pass.texture(linear, Access::Sampled(ShaderStages::FRAGMENT))
+                .color_attachment(out.0, LoadOp::Load, StoreOp::Store)
+                .record(move |ctx| {
+                    let mut res: Vec<BindingResource> = ids
                         .iter()
                         .map(|&id| BindingResource::whole(ctx.buffer(id)))
                         .collect();
-                    let mut bound: Option<[u32; UI_BATCH_TEXTURES]> = None;
-                    for (i, b) in batches.iter().enumerate() {
-                        if b.count == 0 {
-                            continue;
-                        }
-                        let blend = UiBlend::ALL
-                            .get(b.blend as usize)
-                            .copied()
-                            .unwrap_or_default();
-                        // A material that did not compile draws with the default one.
-                        let material = Some(b.material).filter(|m| self.materials.contains_key(m));
-                        if pipeline != Some((blend, material)) {
-                            let set = material.map_or(&self.pipelines, |m| &self.materials[&m]);
-                            ctx.push(Command::SetRenderPipeline(set[blend as usize]));
-                            pipeline = Some((blend, material));
-                            // A new pipeline starts without bind groups on some backends.
-                            bound = None;
-                        }
-                        if bound != Some(b.textures) {
-                            let mut res = buffers.clone();
-                            for id in b.textures {
-                                let t = self
-                                    .textures
-                                    .get(&id)
-                                    .unwrap_or(&self.textures[&UI_NO_TEXTURE]);
-                                res.push(BindingResource::TextureView(t.1));
-                            }
-                            binder.bind(ctx, self.layout, &res)?;
-                            bound = Some(b.textures);
-                        }
-                        if blend == UiBlend::Lcd {
-                            ctx.push(Command::SetBlendConstant(b.constant));
-                        }
-                        ctx.push(Command::Draw {
-                            vertex_count: 6 * b.count,
-                            instance_count: 1,
-                            first_vertex: 6 * b.first,
-                            first_instance: i as u32,
-                        });
+                    let view = ctx.texture_view(linear, ViewDimension::D2, TextureRange::ALL)?;
+                    res.push(BindingResource::TextureView(view));
+                    res.extend(
+                        (1..UI_BATCH_TEXTURES).map(|_| BindingResource::TextureView(placeholder)),
+                    );
+                    ctx.push(Command::SetRenderPipeline(pipeline));
+                    binder.bind(ctx, layout, &res)?;
+                    ctx.push(Command::Draw {
+                        vertex_count: 3,
+                        instance_count: 1,
+                        first_vertex: 0,
+                        first_instance: 0,
+                    });
+                    Ok(())
+                });
+        }
+    }
+
+    /// Adds the passes drawing root `i` into `target`: one per run of batches drawing into one
+    /// layer, after copies that start the layers. With `clear`, the target is cleared first.
+    fn add_root(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        imports: &UiImports,
+        i: usize,
+        (target, desc): (TextureId, TextureDesc),
+        clear: Option<[f32; 4]>,
+    ) {
+        let root = &self.roots[i];
+        let format = format_index(desc.format);
+        let layer_desc = TextureDesc::d2(desc.format, desc.width, desc.height, layer_usage());
+        let mut layers: BTreeMap<u32, TextureId> = BTreeMap::new();
+        let mut clear = clear.map(|c| LoadOp::Clear(c.map(f64::from)));
+        let mut last = target;
+        for run in root.batches.chunk_by(|a, b| a.1.layer == b.1.layer) {
+            let k = run[0].1.layer;
+            let sampled = run
+                .iter()
+                .flat_map(|(_, b)| b.textures)
+                .filter(|&t| t & UI_LAYER_TEXTURE != 0 && t != UI_NO_TEXTURE)
+                .map(|t| t & !UI_LAYER_TEXTURE);
+            for n in sampled.chain((k != 0).then_some(k)) {
+                if layers.contains_key(&n) {
+                    continue;
+                }
+                if let Some(load) = clear.take() {
+                    clear_pass(g, root.name, target, load);
+                }
+                let layer = g.create_texture("ui_layer", layer_desc);
+                copy_pass(g, last, layer, layer_desc);
+                layers.insert(n, layer);
+            }
+            let into = if k == 0 { target } else { layers[&k] };
+            let load = match clear.take_if(|_| k == 0) {
+                Some(load) => load,
+                None => LoadOp::Load,
+            };
+            self.draw_pass(g, binder, imports, i, run, &layers, format, (into, load));
+            last = into;
+        }
+        if let Some(load) = clear {
+            clear_pass(g, root.name, target, load);
+        }
+    }
+
+    /// One render pass drawing `run`, batches of root `i` into one image.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pass(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        imports: &UiImports,
+        i: usize,
+        run: &[(u32, UiBatch)],
+        layers: &BTreeMap<u32, TextureId>,
+        format: usize,
+        (into, load): (TextureId, LoadOp<[f64; 4]>),
+    ) {
+        let ids = imports.buffers[i];
+        let name = match run[0].1.layer {
+            0 => self.roots[i].name,
+            _ => self.roots[i].layer_name,
+        };
+        let mut pass = g.add_pass(name, PassKind::Render);
+        for id in ids {
+            pass = pass.buffer(id, Access::StorageRead(VS_FS));
+        }
+        for &id in &imports.textures {
+            pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
+        }
+        let shown: BTreeMap<u32, TextureId> = run
+            .iter()
+            .flat_map(|(_, b)| b.textures)
+            .filter_map(|t| {
+                let n = t & !UI_LAYER_TEXTURE;
+                (t & UI_LAYER_TEXTURE != 0 && t != UI_NO_TEXTURE).then(|| (t, layers[&n]))
+            })
+            .collect();
+        for &id in shown.values() {
+            pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
+        }
+        let pipelines = self.pipelines[format];
+        let materials: BTreeMap<u64, Pipelines> = self
+            .materials
+            .iter()
+            .map(|(&m, f)| (m, f[format]))
+            .collect();
+        let textures: BTreeMap<u32, TextureViewHandle> =
+            self.textures.iter().map(|(&id, t)| (id, t.1)).collect();
+        let (layout, binder, run) = (self.layout, binder.clone(), run.to_vec());
+        pass.color_attachment(into, load, StoreOp::Store)
+            .record(move |ctx| {
+                let buffers: Vec<BindingResource> = ids
+                    .iter()
+                    .map(|&id| BindingResource::whole(ctx.buffer(id)))
+                    .collect();
+                let mut pipeline = None;
+                let mut bound: Option<[u32; UI_BATCH_TEXTURES]> = None;
+                for (i, b) in run {
+                    let blend = UiBlend::ALL
+                        .get(b.blend as usize)
+                        .copied()
+                        .unwrap_or_default();
+                    // A material that did not compile draws with the default one.
+                    let material = Some(b.material).filter(|m| materials.contains_key(m));
+                    if pipeline != Some((blend, material)) {
+                        let set = material.map_or(&pipelines, |m| &materials[&m]);
+                        ctx.push(Command::SetRenderPipeline(set[blend as usize]));
+                        pipeline = Some((blend, material));
+                        // A new pipeline starts without bind groups on some backends.
+                        bound = None;
                     }
+                    if bound != Some(b.textures) {
+                        let mut res = buffers.clone();
+                        for id in b.textures {
+                            let view = match shown.get(&id) {
+                                Some(&layer) => {
+                                    ctx.texture_view(layer, ViewDimension::D2, TextureRange::ALL)?
+                                }
+                                None => *textures.get(&id).unwrap_or(&textures[&UI_NO_TEXTURE]),
+                            };
+                            res.push(BindingResource::TextureView(view));
+                        }
+                        binder.bind(ctx, layout, &res)?;
+                        bound = Some(b.textures);
+                    }
+                    if blend == UiBlend::Lcd {
+                        ctx.push(Command::SetBlendConstant(b.constant));
+                    }
+                    ctx.push(Command::Draw {
+                        vertex_count: 6 * b.count,
+                        instance_count: 1,
+                        first_vertex: 6 * b.first,
+                        first_instance: i,
+                    });
                 }
                 Ok(())
             });
     }
+}
+
+/// Usage of the images UI roots draw into besides the output and render-slot textures.
+fn layer_usage() -> TextureUsage {
+    TextureUsage::RENDER_TARGET
+        | TextureUsage::SAMPLED
+        | TextureUsage::COPY_SRC
+        | TextureUsage::COPY_DST
+}
+
+/// A render pass that only clears `target`.
+fn clear_pass(g: &mut RenderGraph<'static>, name: Name, target: TextureId, load: LoadOp<[f64; 4]>) {
+    g.add_pass(name, PassKind::Render)
+        .color_attachment(target, load, StoreOp::Store)
+        .record(|_| Ok(()));
+}
+
+/// Copies all of `src` into `dst` (both `desc`'s size and format).
+fn copy_pass(g: &mut RenderGraph<'static>, src: TextureId, dst: TextureId, desc: TextureDesc) {
+    g.add_pass("ui.layer_copy", PassKind::Transfer)
+        .texture(src, Access::CopySrc)
+        .texture(dst, Access::CopyDst)
+        .record(move |ctx| {
+            let region = |texture| TextureRegion {
+                texture,
+                mip: 0,
+                origin: [0; 3],
+                size: [desc.width, desc.height, 1],
+            };
+            let (src, dst) = (region(ctx.texture(src)), region(ctx.texture(dst)));
+            ctx.push(Command::CopyTextureToTexture { src, dst });
+            Ok(())
+        });
 }
 
 #[cfg(test)]
