@@ -876,6 +876,14 @@ LunaStatus luna_capability_invoke(struct LunaApp *app,
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_capability_catalog(struct LunaApp *app, struct LunaBuf *out);
 
+// Writes the doc entry `id` of a loaded module to `out` as JSON, as the `docs.get` capability
+// returns it: `{entry, module, capability?, refs?}`. `LUNA_ERR_NOT_FOUND` for an id no loaded
+// module documents.
+//
+// # Safety
+// `app` must be a live App; `id` must point to `id_len` bytes; `out` valid.
+LunaStatus luna_docs_get(struct LunaApp *app, const char *id, size_t id_len, struct LunaBuf *out);
+
 // Registers a capability served by `callback` under the open C module. `desc` is the descriptor
 // JSON: `id` and `effects` (`read_only`, `mutating`, `destructive`) are required; `title`,
 // `summary`, `description`, `keywords`, `input_schema`, `output_schema`, `idempotent`,

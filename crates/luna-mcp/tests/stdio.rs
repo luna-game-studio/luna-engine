@@ -16,8 +16,6 @@ struct Bridge {
 impl Bridge {
     fn spawn() -> Bridge {
         let mut child = Command::new(env!("CARGO_BIN_EXE_luna-mcp"))
-            .arg("--docs")
-            .arg(common::docs_dir())
             .args(["--port", "0"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -81,7 +79,7 @@ fn modern_meta() -> Value {
 }
 
 #[test]
-fn legacy_client_initializes_lists_tools_and_searches_docs() {
+fn legacy_client_initializes_lists_tools_and_calls_a_tool() {
     let mut bridge = Bridge::spawn();
     let init = bridge.request(
         1,
@@ -123,11 +121,9 @@ fn legacy_client_initializes_lists_tools_and_searches_docs() {
         "tools/call",
         json!({"name": "luna_search", "arguments": {"query": "延迟渲染"}}),
     );
-    assert_eq!(
-        call["result"]["structuredContent"]["hits"][0]["id"],
-        "doc:requirements.md#r5-渲染"
-    );
-    assert_eq!(call["result"]["isError"], false);
+    assert_eq!(call["result"]["isError"], true, "{call}");
+    let text = call["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("no engine connected"), "{text}");
 }
 
 #[test]

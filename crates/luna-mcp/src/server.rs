@@ -1,6 +1,7 @@
-//! The MCP side: four static tools over the doc index and the engine link.
+//! The MCP side: four static tools over the engine link. Search and docs are served by the
+//! connected engine's `docs.search` and `docs.get`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -13,14 +14,27 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::docs::{Index, Kind, Section};
-use crate::link::{Catalog, EngineLink, InvokeError};
+use crate::link::{EngineLink, InvokeError};
 
 const INSTRUCTIONS: &str = "luna-engine exposes its features (ECS, modules, rendering, assets, ...) as \
-capabilities of a running engine, plus its design docs. Always call luna_search first to find capability \
-ids and doc sections. Call luna_describe before the first luna_invoke of a capability id to get its input \
-schema and examples. Use luna_read_doc to read a doc section from a search hit. luna_search and \
-luna_read_doc work without a running engine; luna_describe and luna_invoke need one connected.";
+capabilities of a running engine, and serves the structured docs of its loaded modules. Always call \
+luna_search first to find capability ids, components, functions and operation guides. Call luna_describe \
+before the first luna_invoke of a capability id to get its input schema and examples. Use luna_read_doc to \
+read a doc entry (`doc:<id>`) from a search hit. Every tool needs a connected engine.";
+
+/// The kinds of doc entries, as the engine's `docs.search` takes them.
+const KINDS: [&str; 10] = [
+    "api",
+    "component",
+    "singleton",
+    "channel",
+    "blob",
+    "symbols",
+    "capability",
+    "c_function",
+    "host_function",
+    "operation",
+];
 
 const DEFAULT_LIMIT: usize = 8;
 const MAX_LIMIT: usize = 25;
@@ -29,23 +43,15 @@ const MAX_CHARS: usize = 50_000;
 const LIST_TTL_MS: u64 = 3_600_000;
 
 pub struct Bridge {
-    sections: Vec<Section>,
     link: EngineLink,
-    /// The index and the catalog it was built from; rebuilt when the catalog changes.
-    index: Mutex<(Option<Arc<Catalog>>, Arc<Index>)>,
 }
 
 /// Tool results the agent reads; protocol errors are only for unknown tools.
 type ToolResult = Result<CallToolResult, ErrorData>;
 
 impl Bridge {
-    pub fn new(sections: Vec<Section>, link: EngineLink) -> Self {
-        let index = Arc::new(Index::new(&sections, &[]));
-        Bridge {
-            sections,
-            link,
-            index: Mutex::new((None, index)),
-        }
+    pub fn new(link: EngineLink) -> Self {
+        Bridge { link }
     }
 
     pub fn link(&self) -> &EngineLink {
@@ -57,12 +63,13 @@ impl Bridge {
         vec![
             tool(
                 "luna_search",
-                "Search luna-engine capabilities and doc sections by keywords. Returns short hits \
-                 (id, kind, title, summary); follow up with luna_describe (capability) or luna_read_doc (doc).",
+                "Search the connected engine's capabilities and doc entries (components, functions, \
+                 operation guides, ...) by keywords. Returns short hits (id, kind, title, summary); follow up \
+                 with luna_describe (capability) or luna_read_doc (doc).",
                 json!({"type": "object", "additionalProperties": false, "required": ["query"], "properties": {
                     "query": {"type": "string", "description": "Keywords or a short phrase, e.g. 'spawn entity', 'gbuffer format', 'hot reload module', '延迟渲染'."},
                     "kind": {"type": "string", "enum": ["any", "capability", "doc"], "default": "any"},
-                    "module": {"type": "string", "description": "Only capabilities of this module, by name or area, e.g. 'luna.renderer' or 'render'."},
+                    "module": {"type": "string", "description": "Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
@@ -99,10 +106,10 @@ impl Bridge {
             ),
             tool(
                 "luna_read_doc",
-                "Read a doc section ('doc:<path>#<slug>') or a whole doc file ('doc:<path>') as markdown. \
-                 Long text is paged: pass the offset from the truncation note to continue.",
+                "Read a doc entry ('doc:<id>') as markdown; an operation guide comes with the entries it \
+                 uses. Long text is paged: pass the offset from the truncation note to continue.",
                 json!({"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
-                    "id": {"type": "string", "description": "Doc id from luna_search, e.g. 'doc:design/modules.md#app'."},
+                    "id": {"type": "string", "description": "Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset to start at."},
                     "max_chars": {"type": "integer", "minimum": 100, "maximum": MAX_CHARS, "default": DEFAULT_MAX_CHARS}
                 }}),
@@ -113,33 +120,27 @@ impl Bridge {
 
     pub async fn call(&self, name: &str, args: Value) -> ToolResult {
         match name {
-            "luna_search" => Ok(with_args(args, |a| self.search(a))),
-            "luna_describe" => Ok(with_args(args, |a| self.describe(a))),
-            "luna_invoke" => match parse::<InvokeArgs>(args) {
-                Ok(a) => Ok(self.invoke(a).await),
-                Err(e) => Ok(e),
-            },
-            "luna_read_doc" => Ok(with_args(args, |a| self.read_doc(a))),
+            "luna_search" => Ok(match parse::<SearchArgs>(args) {
+                Ok(a) => self.search(a).await,
+                Err(e) => e,
+            }),
+            "luna_describe" => Ok(match parse::<IdArgs>(args) {
+                Ok(a) => self.describe(a).await,
+                Err(e) => e,
+            }),
+            "luna_invoke" => Ok(match parse::<InvokeArgs>(args) {
+                Ok(a) => self.invoke(a).await,
+                Err(e) => e,
+            }),
+            "luna_read_doc" => Ok(match parse::<ReadDocArgs>(args) {
+                Ok(a) => self.read_doc(a).await,
+                Err(e) => e,
+            }),
             _ => Err(ErrorData::invalid_params(
                 format!("unknown tool {name}"),
                 None,
             )),
         }
-    }
-
-    fn index(&self) -> (Option<Arc<Catalog>>, Arc<Index>) {
-        let catalog = self.link.catalog();
-        let mut cached = self.index.lock().unwrap();
-        let same = match (&cached.0, &catalog) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            let caps = catalog.as_ref().map_or(&[][..], |c| &c.capabilities[..]);
-            *cached = (catalog.clone(), Arc::new(Index::new(&self.sections, caps)));
-        }
-        (catalog, cached.1.clone())
     }
 
     fn no_engine(&self) -> String {
@@ -150,84 +151,91 @@ impl Bridge {
         )
     }
 
-    fn search(&self, a: SearchArgs) -> CallToolResult {
-        let (catalog, index) = self.index();
-        let kind = match a.kind.as_deref().unwrap_or("any") {
-            "any" => None,
-            "capability" => Some(Kind::Capability),
-            "doc" => Some(Kind::Doc),
+    /// Runs one of the engine's `docs.*` capabilities; failures are tool errors for the agent.
+    async fn docs(&self, id: &str, args: Value) -> Result<Value, CallToolResult> {
+        match self.link.invoke(id, args).await {
+            Ok(v) => Ok(v),
+            Err(InvokeError::NoEngine) => Err(error(self.no_engine())),
+            Err(InvokeError::Engine { message, .. }) => Err(error(message)),
+            Err(e) => Err(error(format!("{id} failed: {e}"))),
+        }
+    }
+
+    async fn search(&self, a: SearchArgs) -> CallToolResult {
+        let kinds: Vec<&str> = match a.kind.as_deref().unwrap_or("any") {
+            "any" => vec![],
+            "capability" => vec!["capability"],
+            "doc" => KINDS.into_iter().filter(|k| *k != "capability").collect(),
             other => {
                 return error(format!(
                     "kind must be any, capability or doc, not {other:?}"
                 ));
             }
         };
-        let wants_capabilities = kind != Some(Kind::Doc) || a.module.is_some();
-        if catalog.is_none() && (kind == Some(Kind::Capability) || a.module.is_some()) {
-            return error(format!(
-                "{}. Doc search still works: use kind \"doc\".",
-                self.no_engine()
-            ));
+        let limit = a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+        let mut args = json!({"query": a.query, "limit": limit});
+        if !kinds.is_empty() {
+            args["kind"] = json!(kinds);
         }
-        let hits = index.search(&a.query, kind, a.module.as_deref());
-        let total = hits.len();
-        let hits: Vec<_> = hits
-            .into_iter()
-            .take(a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT))
+        if let Some(m) = a.module {
+            args["module"] = json!(m);
+        }
+        let found = match self.docs("docs.search", args).await {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        let hits: Vec<Value> = found["hits"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|h| {
+                let (id, kind) = match h["kind"].as_str() {
+                    Some("capability") => {
+                        (h["id"].as_str().unwrap_or("").to_string(), "capability")
+                    }
+                    _ => (format!("doc:{}", h["id"].as_str().unwrap_or("")), "doc"),
+                };
+                json!({"id": id, "kind": kind, "title": h["title"], "summary": h["summary"],
+                       "score": h["score"]})
+            })
             .collect();
-
+        let total = found["total"].as_u64().unwrap_or(hits.len() as u64);
         let mut text: String = hits
             .iter()
             .map(|h| {
+                let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
                 format!(
                     "{} [{}] {} — {}\n",
-                    h.id,
-                    kind_name(h.kind),
-                    h.title,
-                    h.summary
+                    s("id"),
+                    s("kind"),
+                    s("title"),
+                    s("summary")
                 )
             })
             .collect();
         text.push_str(&format!("({} of {total} matches)", hits.len()));
-        let mut structured = json!({"hits": hits, "total": total});
-        if catalog.is_none() && wants_capabilities {
-            let note = format!("{}; only docs were searched", self.no_engine());
-            text.push_str(&format!("\nnote: {note}"));
-            structured["note"] = json!(note);
-        }
-        let mut result = CallToolResult::structured(structured);
+        let mut result = CallToolResult::structured(json!({"hits": hits, "total": total}));
         result.content = vec![ContentBlock::text(text)];
         result
     }
 
-    fn describe(&self, a: IdArgs) -> CallToolResult {
+    async fn describe(&self, a: IdArgs) -> CallToolResult {
         if a.id.starts_with("doc:") {
             return error(format!("{} is a doc id; read it with luna_read_doc", a.id));
         }
-        let (catalog, index) = self.index();
-        let Some(catalog) = catalog else {
-            return error(self.no_engine());
-        };
-        match catalog
-            .capabilities
-            .iter()
-            .find(|c| c.id == a.id || c.aliases.contains(&a.id))
-        {
-            Some(c) => CallToolResult::structured(c.to_json()),
-            None => error(unknown(&a.id, &index, Kind::Capability)),
+        match self.docs("docs.get", json!({"id": a.id})).await {
+            Ok(got) => match got.get("capability") {
+                Some(c) => CallToolResult::structured(c.clone()),
+                None => error(format!(
+                    "{} is a doc entry, not a capability; read it with luna_read_doc",
+                    a.id
+                )),
+            },
+            Err(e) => e,
         }
     }
 
     async fn invoke(&self, a: InvokeArgs) -> CallToolResult {
-        let (catalog, index) = self.index();
-        let desc = catalog.as_ref().and_then(|c| {
-            c.capabilities
-                .iter()
-                .find(|c| c.id == a.id || c.aliases.contains(&a.id))
-        });
-        if catalog.is_some() && desc.is_none() {
-            return error(unknown(&a.id, &index, Kind::Capability));
-        }
         match self.link.invoke(&a.id, a.args).await {
             Ok(value) if value.is_object() => CallToolResult::structured(value),
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
@@ -236,38 +244,28 @@ impl Bridge {
                 "{} failed: {e}. It may be paused or busy; the invocation may still complete.",
                 a.id
             )),
-            Err(e @ InvokeError::Engine { code: -32602, .. }) => error(format!(
-                "{} rejected its arguments: {e}\nexpected input_schema: {}",
-                a.id,
-                desc.map_or(Value::Null, |d| d.input_schema.clone())
-            )),
+            Err(e @ InvokeError::Engine { code: -32602, .. }) => {
+                let catalog = self.link.catalog();
+                let desc = catalog.as_ref().and_then(|c| {
+                    c.capabilities
+                        .iter()
+                        .find(|c| c.id == a.id || c.aliases.contains(&a.id))
+                });
+                error(format!(
+                    "{} rejected its arguments: {e}\nexpected input_schema: {}",
+                    a.id,
+                    desc.map_or(Value::Null, |d| d.input_schema.clone())
+                ))
+            }
             Err(e) => error(format!("{} failed: {e}", a.id)),
         }
     }
 
-    fn read_doc(&self, a: ReadDocArgs) -> CallToolResult {
-        let id = if a.id.starts_with("doc:") {
-            a.id.clone()
-        } else {
-            format!("doc:{}", a.id)
-        };
-        let text = if id.contains('#') {
-            self.sections
-                .iter()
-                .find(|s| s.id == id)
-                .map(|s| s.text.clone())
-        } else {
-            let prefix = format!("{id}#");
-            let parts: Vec<&str> = self
-                .sections
-                .iter()
-                .filter(|s| s.id.starts_with(&prefix))
-                .map(|s| s.text.as_str())
-                .collect();
-            (!parts.is_empty()).then(|| parts.join("\n\n"))
-        };
-        let Some(text) = text else {
-            return error(unknown(&a.id, &self.index().1, Kind::Doc));
+    async fn read_doc(&self, a: ReadDocArgs) -> CallToolResult {
+        let id = a.id.strip_prefix("doc:").unwrap_or(&a.id);
+        let text = match self.docs("docs.get", json!({"id": id})).await {
+            Ok(got) => markdown(&got),
+            Err(e) => return e,
         };
         let total = text.chars().count();
         let offset = a.offset.unwrap_or(0).min(total);
@@ -284,6 +282,119 @@ impl Bridge {
         }
         CallToolResult::success(vec![ContentBlock::text(page)])
     }
+}
+
+/// A `docs.get` result as markdown: the entry, then the entries an operation uses.
+fn markdown(got: &Value) -> String {
+    let e = &got["entry"];
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut out = format!(
+        "# {} ({}, module {})\n\n{}\n",
+        s(&e["id"]),
+        s(&e["kind"]),
+        s(&got["module"]),
+        s(&e["summary"])
+    );
+    for (key, title) in [("details", ""), ("goal", "Goal")] {
+        if !s(&e[key]).is_empty() {
+            let head = if title.is_empty() {
+                String::new()
+            } else {
+                format!("## {title}\n\n")
+            };
+            out.push_str(&format!("\n{head}{}\n", s(&e[key])));
+        }
+    }
+    let steps = list(&e["steps"]);
+    if !steps.is_empty() {
+        out.push_str("\n## Steps\n\n");
+        for (i, step) in steps.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", i + 1, s(step)));
+        }
+    }
+    for (key, title) in [("params", "Parameters"), ("fields", "Fields")] {
+        let fields = list(&e[key]);
+        if !fields.is_empty() {
+            out.push_str(&format!("\n## {title}\n\n"));
+            for f in fields {
+                let ty = [s(&f["type"]), s(&f["unit"])]
+                    .into_iter()
+                    .filter(|t| !t.is_empty());
+                let ty = ty.collect::<Vec<_>>().join(", ");
+                let ty = if ty.is_empty() {
+                    ty
+                } else {
+                    format!(" ({ty})")
+                };
+                let summary = s(&f["summary"]);
+                let summary = if summary.is_empty() {
+                    summary
+                } else {
+                    format!(": {summary}")
+                };
+                out.push_str(&format!("- `{}`{ty}{summary}\n", s(&f["name"])));
+            }
+        }
+    }
+    if !s(&e["returns"]).is_empty() {
+        out.push_str(&format!("\n## Returns\n\n{}\n", s(&e["returns"])));
+    }
+    let errors = list(&e["errors"]);
+    if !errors.is_empty() {
+        out.push_str("\n## Errors\n\n");
+        for x in errors {
+            out.push_str(&format!("- `{}`: {}\n", s(&x["status"]), s(&x["when"])));
+        }
+    }
+    let examples = list(&e["examples"]);
+    if !examples.is_empty() {
+        out.push_str("\n## Examples\n");
+        for x in examples {
+            out.push_str(&format!(
+                "\n{}\n```{}\n{}\n```\n",
+                s(&x["title"]),
+                s(&x["lang"]),
+                s(&x["code"])
+            ));
+        }
+    }
+    let mut notes = Vec::new();
+    if !s(&e["since"]).is_empty() {
+        notes.push(format!("Since {}.", s(&e["since"])));
+    }
+    if !s(&e["deprecated"]).is_empty() {
+        notes.push(format!("Deprecated: {}", s(&e["deprecated"])));
+    }
+    let see: Vec<String> = list(&e["see_also"])
+        .iter()
+        .map(|v| format!("`{}`", s(v)))
+        .collect();
+    if !see.is_empty() {
+        notes.push(format!("See also {}.", see.join(", ")));
+    }
+    if got.get("capability").is_some() {
+        notes.push(format!(
+            "Call luna_describe with `{}` for its input schema.",
+            s(&e["id"])
+        ));
+    }
+    if !notes.is_empty() {
+        out.push_str(&format!("\n{}\n", notes.join(" ")));
+    }
+    let refs = list(&got["refs"]);
+    if !refs.is_empty() {
+        out.push_str("\n## Uses\n");
+        for r in refs {
+            out.push_str(&format!(
+                "\n- `{}` ({}): {}\n",
+                s(&r["id"]),
+                s(&r["kind"]),
+                s(&r["summary"])
+            ));
+        }
+    }
+    out
 }
 
 impl ServerHandler for Bridge {
@@ -347,38 +458,8 @@ fn parse<T: DeserializeOwned>(args: Value) -> Result<T, CallToolResult> {
     serde_json::from_value(args).map_err(|e| error(format!("invalid arguments: {e}")))
 }
 
-fn with_args<T: DeserializeOwned>(
-    args: Value,
-    f: impl FnOnce(T) -> CallToolResult,
-) -> CallToolResult {
-    parse(args).map_or_else(|e| e, f)
-}
-
 fn error(message: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
-}
-
-/// "unknown id" with the three closest ids of the same kind.
-fn unknown(id: &str, index: &Index, kind: Kind) -> String {
-    let near: Vec<String> = index
-        .search(id, Some(kind), None)
-        .into_iter()
-        .take(3)
-        .map(|h| h.id)
-        .collect();
-    let what = kind_name(kind);
-    if near.is_empty() {
-        format!("unknown {what} id {id:?}; find ids with luna_search")
-    } else {
-        format!("unknown {what} id {id:?}; closest: {}", near.join(", "))
-    }
-}
-
-fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Capability => "capability",
-        Kind::Doc => "doc",
-    }
 }
 
 fn tool(

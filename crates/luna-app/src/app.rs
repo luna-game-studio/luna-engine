@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
+use crate::docs::{DocStore, Text};
 use crate::hot::{HotModule, Source};
 use crate::module::{Foreign, names_match};
 use crate::{
@@ -16,13 +17,15 @@ use crate::{
 pub(crate) struct ModuleRecord {
     pub(crate) manifest: ModuleManifest,
     plugin: Option<String>,
-    module: Box<dyn Module>,
+    pub(crate) module: Box<dyn Module>,
     /// `Enabled`, `Disabled`, `Faulted` or `Suspended`; the core is `Enabled`.
     state: ModuleState,
     /// Modules that must be enabled first: its `requires` and the providers of the APIs it uses.
     deps: Vec<String>,
     /// The components, channels and blobs its loads registered first.
     pub(crate) owned: Contract,
+    /// The singletons its loads created first.
+    pub(crate) singletons: Vec<String>,
     /// Systems registered by the module's last `load`.
     pub(crate) systems: Vec<(SystemId, String)>,
 }
@@ -34,8 +37,9 @@ pub struct App {
     pub(crate) schedule: Schedule,
     /// In dependency order: every module comes after the modules it depends on.
     pub(crate) modules: Vec<ModuleRecord>,
-    capabilities: CapabilityRegistry,
-    apis: ApiBroker,
+    pub(crate) capabilities: CapabilityRegistry,
+    pub(crate) apis: ApiBroker,
+    pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
 }
@@ -100,6 +104,7 @@ impl App {
             modules: Vec::new(),
             capabilities: CapabilityRegistry::default(),
             apis: ApiBroker::default(),
+            docs: DocStore::default(),
             requests: EventCursor {
                 channel: ChannelId(0),
                 next: 0,
@@ -204,6 +209,10 @@ impl App {
                 return Err(ModuleError::Failed(why));
             }
         };
+        if let Some(dir) = &manifest.docs {
+            let dir = sidecar.parent().unwrap_or(Path::new("")).join(dir);
+            manifest.docs = Some(dir.display().to_string());
+        }
         manifest.build = match path.extension() {
             Some(e) if e == "wasm" => Build::Wasm,
             _ => Build::Native,
@@ -276,6 +285,7 @@ impl App {
                 state: ModuleState::Disabled,
                 deps: Vec::new(),
                 owned: Contract::default(),
+                singletons: Vec::new(),
                 systems: Vec::new(),
             })
             .collect();
@@ -431,6 +441,7 @@ impl App {
             });
         }
         let before = registered(&self.world);
+        let singletons: Vec<String> = self.world.singletons().map(|(n, _)| n.into()).collect();
         let foreign = self.foreign(i);
         let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
@@ -449,6 +460,9 @@ impl App {
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);
+        let made = self.world.singletons().map(|(n, _)| n.to_string());
+        let made: Vec<String> = made.filter(|n| !singletons.contains(n)).collect();
+        rec.singletons.extend(made);
         let undeclared = rec.manifest.contract.as_ref().and_then(|c| {
             let name = c.undeclared(&rec.owned).next()?;
             Some(ModuleError::Undeclared {
@@ -465,8 +479,26 @@ impl App {
             self.modules[i].module.unload(&mut self.world);
             return Err(e);
         }
+        let rec = &self.modules[i];
+        let files: Vec<Text> = match (&rec.manifest.docs, rec.manifest.build) {
+            (Some(dir), Build::Native | Build::Wasm) => crate::docs::dir_files(Path::new(dir)),
+            _ => rec
+                .module
+                .docs()
+                .into_iter()
+                .map(|(p, t)| Text::Embedded(p, t))
+                .collect(),
+        };
+        self.docs.insert(&rec.manifest.name, files);
         self.modules[i].state = ModuleState::Enabled;
         Ok(())
+    }
+
+    /// Reads static modules' doc files from `root` (their paths are relative to it) instead of
+    /// the embedded copies, falling back to those for files it lacks; `None` uses only the
+    /// embedded copies.
+    pub fn set_docs_root(&mut self, root: Option<std::path::PathBuf>) {
+        self.docs.set_root(root);
     }
 
     /// Runs `f` with the context of an enabled module, as during its `load`: what `f` registers is
@@ -514,6 +546,7 @@ impl App {
         }
         self.capabilities.remove_module(&rec.manifest.name);
         self.apis.remove_module(&rec.manifest.name);
+        self.docs.remove(&rec.manifest.name);
     }
 
     /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
