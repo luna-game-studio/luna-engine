@@ -19,6 +19,7 @@ pub mod split;
 pub mod subviewport;
 pub mod tab_container;
 pub mod tabs;
+pub mod text_edit;
 mod texture_button;
 pub mod video;
 pub mod visuals;

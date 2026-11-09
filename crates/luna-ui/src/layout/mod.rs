@@ -404,6 +404,7 @@ impl Cache {
         widgets::item_list::sync(world);
         widgets::subviewport::sync(world);
         widgets::video::sync(world);
+        widgets::text_edit::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
