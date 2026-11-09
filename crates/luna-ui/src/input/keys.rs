@@ -189,6 +189,9 @@ fn deliver(
             return true;
         }
     }
+    if widgets::tabs::key(world, owner, r, &mut matches) {
+        return true;
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names
