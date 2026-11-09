@@ -17,6 +17,7 @@ pub use super::button_look::{
     CHECK_BOX, CHECK_SWITCH, UNDERLINE_ALWAYS, UNDERLINE_NEVER, UNDERLINE_ON_HOVER, URI_BLOB,
     UiButton, UiCheck, UiLink, set_link_uri,
 };
+pub use super::texture_button::{BITS_BLOB, UiBitMap, UiTextureButton, spawn_bitmap};
 use crate::text::{self, UiLabel};
 use crate::*;
 
@@ -94,6 +95,7 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiPressable>();
     world.register::<UiButtonGroup>();
     super::button_look::register(world);
+    super::texture_button::register(world);
 }
 
 /// Defines the button kinds when they are missing.
@@ -133,6 +135,11 @@ pub(crate) fn define_kinds(world: &mut World) {
         world.insert(e, (UiPressable::default(), UiLink::default(), mouse));
         world.insert(e, (UiLabel::default(), focus(FOCUS_ACCESSIBILITY)));
     }
+    if let Some(e) = kinds::define(world, "texture_button", "TextureButton") {
+        let b = (UiPressable::default(), UiTextureButton::default());
+        world.insert(e, b);
+        world.insert(e, (focus(FOCUS_ALL),));
+    }
 }
 
 /// How long a shortcut press shows, in seconds (Godot's
@@ -167,7 +174,9 @@ fn emit_toggled(world: &mut World, e: Entity, on: bool, cause: u32) {
 /// The buttons of group `g` (Godot's `ButtonGroup::get_buttons`), in World order.
 pub fn group_buttons(world: &mut World, g: Entity) -> Vec<Entity> {
     let all = all::<UiPressable>(world).into_iter();
-    all.filter(|(_, p)| p.group == Some(g)).map(|(e, _)| e).collect()
+    all.filter(|(_, p)| p.group == Some(g))
+        .map(|(e, _)| e)
+        .collect()
 }
 
 /// The first button of group `g` that reads pressed (Godot's `get_pressed_button`).
@@ -253,8 +262,9 @@ fn cancel(world: &mut World, e: Entity, cause: u32) {
     }
 }
 
-/// Button `e` lost the focus: a press in progress ends, with `button_up` when one is pending.
-pub(crate) fn focus_exited(world: &mut World, e: Entity, cause: u32) {
+/// Button `e` lost the focus or the pointer (a drag started from it): a press in progress
+/// ends without acting, with `button_up` when one is pending.
+pub(crate) fn end_press(world: &mut World, e: Entity, cause: u32) {
     if pressable(world, e).is_some() {
         cancel(world, e, cause);
     }
@@ -289,7 +299,9 @@ fn unpress_group(world: &mut World, e: Entity, cause: u32) {
     let Some(g) = pressable(world, e).and_then(|p| p.group) else {
         return;
     };
-    let allow = world.get::<UiButtonGroup>(g).is_some_and(|g| g.allow_unpress);
+    let allow = world
+        .get::<UiButtonGroup>(g)
+        .is_some_and(|g| g.allow_unpress);
     if !allow {
         edit(world, e, |p| {
             if p.toggle_mode {
@@ -441,7 +453,13 @@ pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, accept: bool) {
     let active = pressable(world, e).is_some_and(|p| !p.disabled);
     if active && accept && r.flags & INPUT_REPEAT == 0 {
         let cause = input::key_cause(r);
-        on_action(world, e, r.flags & INPUT_PRESSED != 0, Source::Accept, cause);
+        on_action(
+            world,
+            e,
+            r.flags & INPUT_PRESSED != 0,
+            Source::Accept,
+            cause,
+        );
     }
 }
 
@@ -493,7 +511,30 @@ fn hovered(world: &World, e: Entity) -> bool {
         .is_some_and(|s| s.flags & STATE_HOVERED != 0)
 }
 
-pub(crate) use super::button_look::{drawing, is_text_button, measure, text_color, text_draws};
+pub(crate) use super::button_look::{is_text_button, text_color, text_draws};
+pub(crate) use super::texture_button::mask_hit;
+
+/// What button `e` draws behind its text.
+pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
+    let mut out = super::button_look::drawing(world, e);
+    out.extend(super::texture_button::drawing(world, e));
+    out
+}
+
+/// The content minimum of a button kind.
+pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
+    let min = if is_text_button(world, e) {
+        super::button_look::measure
+    } else if world.get::<UiTextureButton>(e).is_some() {
+        super::texture_button::measure
+    } else {
+        return None;
+    };
+    Some(layout::MeasureFn {
+        min,
+        height_for_width: true,
+    })
+}
 
 /// The theme items a button reads.
 pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {

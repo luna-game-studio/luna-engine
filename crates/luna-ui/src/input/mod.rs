@@ -43,11 +43,11 @@ pub use focus::{
     focus_api, focus_owner, grab_focus, release_focus,
 };
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
-pub(crate) use hit::{has_point, shown_in};
 pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
+pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
 pub(crate) use keys::key_cause;
 pub use nav::{
@@ -269,6 +269,9 @@ impl Router {
         dnd::keys(world, root);
         if dnd::dragging(world) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
+            if let Some(c) = self.capture {
+                widgets::button::end_press(world, c, events::CAUSE_API);
+            }
             self.capture = None;
             self.mask = 0;
         }
@@ -457,6 +460,7 @@ impl Router {
                 .motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
         {
             // The source loses the pointer and never sees the release.
+            widgets::button::end_press(world, c, cause);
             self.capture = None;
             self.mask = 0;
         }

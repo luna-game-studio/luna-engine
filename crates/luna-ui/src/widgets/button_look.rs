@@ -208,7 +208,9 @@ fn rtl(world: &World, e: Entity) -> bool {
 
 fn focus_shown(world: &World, e: Entity) -> bool {
     let all = STATE_FOCUSED | STATE_FOCUS_VISIBLE;
-    world.get::<UiState>(e).is_some_and(|s| s.flags & all == all)
+    world
+        .get::<UiState>(e)
+        .is_some_and(|s| s.flags & all == all)
 }
 
 fn texture_size(world: &World, t: Option<Entity>) -> Option<[f32; 2]> {
@@ -669,7 +671,9 @@ fn check(world: &World, e: Entity, size: [f32; 2], ind: &Indicator, l: &mut Draw
 
 /// A link's underline in its text colour, when its mode and state ask for one.
 fn underline(world: &World, e: Entity, size: [f32; 2], l: &mut DrawList) {
-    let mode = world.get::<UiLink>(e).map_or(UNDERLINE_NEVER, |u| u.underline);
+    let mode = world
+        .get::<UiLink>(e)
+        .map_or(UNDERLINE_NEVER, |u| u.underline);
     let shown = match draw_mode(world, e) {
         DRAW_NORMAL | DRAW_DISABLED => mode == UNDERLINE_ALWAYS,
         _ => mode != UNDERLINE_NEVER,

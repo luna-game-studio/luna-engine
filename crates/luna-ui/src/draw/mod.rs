@@ -334,6 +334,7 @@ impl Draw {
                 changed::<widgets::button::UiButton>(world),
                 changed::<widgets::button::UiCheck>(world),
                 changed::<widgets::button::UiLink>(world),
+                changed::<widgets::button::UiTextureButton>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {

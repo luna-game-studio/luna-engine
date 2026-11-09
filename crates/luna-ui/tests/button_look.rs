@@ -46,7 +46,10 @@ fn an_empty_button_is_its_style_box_margins() {
 #[test]
 fn a_button_holds_its_text_inside_its_style_box() {
     let t = text_size("Hello");
-    assert_eq!(min_of("button", "Hello", |_, _| {}), [t[0] + 8.0, t[1] + 8.0]);
+    assert_eq!(
+        min_of("button", "Hello", |_, _| {}),
+        [t[0] + 8.0, t[1] + 8.0]
+    );
 }
 
 #[test]
@@ -185,7 +188,9 @@ fn kind(p: &UiPrim) -> u32 {
 }
 
 fn box_color(world: &mut World, e: Entity, name: &str) -> [f32; 4] {
-    let b = style::value(world, e, DATA_STYLEBOX, name).entity().unwrap();
+    let b = style::value(world, e, DATA_STYLEBOX, name)
+        .entity()
+        .unwrap();
     world.get::<UiStyleBoxFlat>(b).unwrap().bg_color
 }
 
@@ -251,7 +256,10 @@ fn an_icon_draws_at_the_left_margin_centred_vertically() {
         w.get_mut::<UiButton>(e).unwrap().icon = Some(t);
     });
     let ps = prims(&mut app);
-    let icon = ps.iter().find(|p| kind(p) == PrimKind::Image as u32).unwrap();
+    let icon = ps
+        .iter()
+        .find(|p| kind(p) == PrimKind::Image as u32)
+        .unwrap();
     // No text: the content box is the node less the 4-pixel margins.
     assert_eq!(icon.rect, [4.0, 15.0, 16.0, 10.0]);
 }
@@ -261,7 +269,10 @@ fn a_check_box_draws_its_indicator_at_the_left_margin() {
     let (mut app, c) = drawn("check_box", "", |_, _| {});
     let ind = icon_size(&mut app.world, c, "unchecked");
     let ps = prims(&mut app);
-    let icon = ps.iter().find(|p| kind(p) == PrimKind::Image as u32).unwrap();
+    let icon = ps
+        .iter()
+        .find(|p| kind(p) == PrimKind::Image as u32)
+        .unwrap();
     let y = ((40.0 - ind[1]) / 2.0).trunc();
     assert_eq!(icon.rect, [4.0, y, ind[0], ind[1]]);
 }

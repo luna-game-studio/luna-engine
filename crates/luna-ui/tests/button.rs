@@ -261,7 +261,10 @@ fn clicking_the_button_on_keeps_it_on_unless_the_group_allows_unpress() {
             s("button_up", a)
         ]
     );
-    ui.world().get_mut::<UiButtonGroup>(g).unwrap().allow_unpress = true;
+    ui.world()
+        .get_mut::<UiButtonGroup>(g)
+        .unwrap()
+        .allow_unpress = true;
     ui.click(at(0));
     assert_eq!(
         signals(&mut ui),
@@ -516,4 +519,24 @@ fn the_api_table_presses_and_sets_buttons() {
     let off = ui_api::button_press(&api, &mut *w, &ButtonPress { node: Some(a) });
     assert_eq!(off.err(), Some(luna_abi::status::FAILED));
     assert_eq!(signals(&mut ui), []);
+}
+
+#[test]
+fn a_drag_starting_from_a_held_button_ends_its_press_without_acting() {
+    let (mut ui, b) = button("button");
+    let kind = ui.world().intern("card").0;
+    ui.world().insert(
+        b,
+        (UiDragSource {
+            preview: None,
+            kind,
+        },),
+    );
+    ui.mouse_button(IN, LEFT, true);
+    ui.mouse_motion([IN[0] + 20.0, IN[1]]);
+    assert!(dragging(ui.world()));
+    ui.mouse_button([IN[0] + 20.0, IN[1]], LEFT, false);
+    ui.step();
+    assert_eq!(signals(&mut ui), [s("button_down", b), s("button_up", b)]);
+    assert!(!is_pressed(ui.world(), b));
 }
