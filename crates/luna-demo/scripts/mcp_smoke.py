@@ -190,7 +190,7 @@ SCENE = Path(__file__).resolve().parent / "advanced_scene.ts"
 def build_advanced_scene(bridge):
     """Builds the scene of advanced_scene.ts with one `script.eval`; returns the named entities.
     Its preset builders change the engine, so the eval asks for the physics area by name."""
-    return run_eval(bridge, SCENE.read_text(), {"invoke": ["physics"]})
+    return run_eval(bridge, SCENE.read_text(), {"world_write": ["*"], "invoke": ["physics"]})
 
 
 # Reads every object of the advanced scene; `%s` is the JSON of the named entities.

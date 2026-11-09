@@ -320,7 +320,7 @@ export interface EvalWorld extends Commands {
 }
 
 /** What `script.eval` code gets as `luna`. The code is the body of an async function and may
- *  import `luna` and the contract module of any enabled module. */
+ *  import `luna` and the contract module of any of the App's modules, enabled or not. */
 export interface EvalLuna {
   readonly world: EvalWorld;
   /** A wrapper over any API table an enabled module provides, exclusive entries included. */

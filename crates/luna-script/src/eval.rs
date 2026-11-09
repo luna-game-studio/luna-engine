@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use luna_abi::status;
-use luna_app::{App, CapError, Effects, Grants, Limits, ModuleState};
+use luna_app::{App, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, World};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
@@ -164,17 +164,13 @@ fn wrap(path: &str, code: &str) -> String {
     format!("export default async function (luna) {{{body}\n}}\n{imports}")
 }
 
-/// The contract module of `name`, which must be enabled.
+/// The contract module of `name`, enabled or not: a disabled or faulted module's data stays in
+/// the World, and an agent may repair it before enabling the module again.
 fn contract(app: &App, name: &str) -> Result<String, String> {
-    let enabled = matches!(
-        app.module_state(name),
-        Some(ModuleState::Enabled | ModuleState::Core)
-    );
-    let exports = app.exports(name).filter(|_| enabled);
-    let exports = exports.ok_or_else(|| {
+    let exports = app.exports(name).ok_or_else(|| {
         format!(
-            "script.eval imports `luna` and the contract modules of enabled modules; `{name}` \
-             is not an enabled module"
+            "script.eval imports `luna` and the contract modules of the App's modules; `{name}` \
+             is not a module of this App"
         )
     })?;
     Ok(ContractModule::new(&app.world, &exports).js())

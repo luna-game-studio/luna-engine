@@ -167,7 +167,10 @@ fn eval_turns_text_into_utf8_bytes_and_back() {
     );
 
     let bytes = [0x61, 0xc3, 0xb1, 0xe6, 0x9c, 0x88, 0xf0, 0x9f, 0x8c, 0x99];
-    assert_eq!(out.unwrap()["value"], json!({ "bytes": bytes, "text": "añ月🌙" }));
+    assert_eq!(
+        out.unwrap()["value"],
+        json!({ "bytes": bytes, "text": "añ月🌙" })
+    );
 }
 
 #[test]
@@ -246,6 +249,22 @@ fn eval_cannot_write_outputs_or_managed_components() {
     );
     assert!(wrote.is_ok(), "{wrote:?}");
     assert_eq!(u32_of(&app, e, "t.data::N"), Some(9));
+}
+
+#[test]
+fn eval_repairs_the_data_of_a_module_that_is_not_running() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let e = spawn(&mut app, &[("t.data::N", &1u32.to_ne_bytes())]);
+    app.disable_module("t.data").unwrap();
+
+    let code = format!(
+        r#"import {{ N }} from "t.data"; luna.world.set({}, N, {{ value: 7 }});"#,
+        e.to_bits()
+    );
+    let wrote = eval(&mut app, &code);
+    assert!(wrote.is_ok(), "{wrote:?}");
+    assert_eq!(u32_of(&app, e, "t.data::N"), Some(7));
 }
 
 #[test]

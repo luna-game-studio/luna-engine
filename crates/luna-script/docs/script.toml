@@ -45,7 +45,7 @@ keywords = ["run code", "script", "typescript", "javascript", "agent", "执行�
 details = """
 Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is the body of an async function: `return` gives the value and `await` works within the call. It runs between frames on QuickJS-NG in a fresh context, natively and in the browser alike, with the globals of script modules (no `Date`, `Math.random` or `eval`).
 
-It may import `luna` and the contract module of any enabled module, named after the module (`import { Transform } from \"luna.scene\"`), and gets `luna`:
+It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from \"luna.scene\"`), and gets `luna`:
 
 - `luna.world`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
 - `luna.api(table)`: a wrapper over any API table an enabled module provides (its name or a contract module's constant), exclusive entries included: `luna.api(\"luna.physics.query.v1\").raycast({ ... })`.

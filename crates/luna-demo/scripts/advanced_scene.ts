@@ -2,7 +2,7 @@
 // default camera: a jointed chain, a walking character, a cloth, a rope, a soft sphere and a soft
 // cube, a car driving in circles, a falling ragdoll and a head with hair. Returns the entities the
 // smokes check, by name. The preset builders change the engine, so the eval is granted
-// `{ "invoke": ["physics"] }`.
+// `{ "world_write": ["*"], "invoke": ["physics"] }`.
 import { blob, utf8 } from "luna";
 import {
   Character,
