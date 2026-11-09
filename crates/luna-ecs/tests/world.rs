@@ -132,7 +132,7 @@ fn an_entity_lists_the_components_it_has_in_id_order() {
     let position = world.register::<Position>();
     let velocity = world.register::<Velocity>();
     let e = world.spawn((Velocity { x: 0.0, y: 0.0 }, Position { x: 0.0, y: 0.0 }));
-    let mut both = vec![position, velocity];
+    let mut both = [position, velocity];
     both.sort();
     assert_eq!(world.component_ids(e), &both[..]);
     world.despawn(e);
