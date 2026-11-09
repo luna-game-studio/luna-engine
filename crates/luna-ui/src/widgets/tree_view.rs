@@ -1798,6 +1798,9 @@ pub fn tree_drop_section_at_position(world: &World, t: Entity, p: [f32; 2]) -> i
 fn drop_tick(world: &mut World, t: Entity) {
     let d = drag(world);
     let mut s = state(world, t);
+    if !d.dragging && s.drop_item.is_none() && s.drop_section == TREE_DROP_NONE {
+        return;
+    }
     let cfg = tree_config(world, t).unwrap();
     let at = input::drag_pointer(world);
     let p = if d.dragging {
