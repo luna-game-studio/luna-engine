@@ -337,6 +337,7 @@ impl Module for UiModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         self.caches = own_caches(ctx.world());
         init(ctx.world());
+        self.caches.push(input::own_hits(ctx.world()));
         let w = ctx.world();
         let measures = self
             .measures
@@ -414,6 +415,7 @@ fn own_caches(world: &World) -> Vec<Arc<dyn Any + Send + Sync>> {
         draw::DRAW_STATS.own(world, None),
         ALL_QUERIES.own(world, None),
         widgets::line_edit::FIELDS.own(world, None),
+        widgets::range::FOLLOW.own(world, None),
         widgets::text_edit::AREAS.own(world, None),
         widgets::file_dialog::DIALOG_EVENTS.own(world, None),
         widgets::color_picker::COLOR_EVENTS.own(world, None),

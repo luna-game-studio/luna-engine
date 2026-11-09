@@ -938,6 +938,23 @@ impl World {
         true
     }
 
+    /// Overwrites the bytes of `e`'s blob `id` from offset `at` with `bytes`, in place, and logs
+    /// the change. Returns false (writing nothing) if `e` holds no such blob or it is shorter than
+    /// `at + bytes.len()`.
+    pub fn write_blob_at(&mut self, e: Entity, id: BlobId, at: usize, bytes: &[u8]) -> bool {
+        self.check(Need::WriteBlob(id));
+        let held = self.blobs.get_mut(&e);
+        let Some((_, blob)) = held.and_then(|h| h.iter_mut().find(|(b, _)| *b == id)) else {
+            return false;
+        };
+        let Some(range) = blob.get_mut(at..at + bytes.len()) else {
+            return false;
+        };
+        range.copy_from_slice(bytes);
+        self.log_blob_change(id, e, ChangeKind::Written);
+        true
+    }
+
     /// Drops blob `id` of `e` and logs the removal. Returns false if `e` held no such blob.
     pub fn remove_blob(&mut self, e: Entity, id: BlobId) -> bool {
         self.check(Need::WriteBlob(id));

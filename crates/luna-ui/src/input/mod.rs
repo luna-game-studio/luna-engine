@@ -56,7 +56,7 @@ pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
-pub(crate) use hit::{find_in as find_in_root, has_point, shown_in};
+pub(crate) use hit::{find_in as find_in_root, has_point, own as own_hits, shown_in};
 pub use keys::CONSUMES;
 pub(crate) use keys::{action_matches, device_event, key_cause};
 pub use nav::{

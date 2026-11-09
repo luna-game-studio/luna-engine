@@ -16,9 +16,9 @@
 //! - **Context menu**: a `popup_menu` owned by the field (Cut, Copy, Paste, Select All, Clear,
 //!   Undo, Redo; item ids are the `MENU_*` options).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use luna_ecs::{Entity, EventCursor, Symbol, World, component};
+use luna_ecs::{ChangeCursor, Entity, EventCursor, Symbol, World, component};
 use luna_platform::{
     ImeArea, ImeRequest, ImeSurrounding, InputEvent as Device, KeyInput, Services, TextPurpose,
 };
@@ -305,6 +305,71 @@ pub struct UiTextFields {
     events: Option<EventCursor>,
     /// Per spin box: the number, prefix and suffix last shown.
     pub(crate) spin: HashMap<Entity, [String; 3]>,
+    follow: Option<Follow>,
+}
+
+/// What `sync` follows to visit only the line edits whose parts may need updating.
+struct Follow {
+    /// Changes of a field's own data: its components, rect, text and resolved style.
+    own: Vec<ChangeCursor>,
+    /// Changes that reach every field: fonts, style boxes, textures, settings.
+    every: Vec<ChangeCursor>,
+    /// Fields being edited or dragged, visited every frame.
+    live: HashSet<Entity>,
+}
+
+impl Follow {
+    fn new(world: &mut World) -> Self {
+        fn comp<T: luna_ecs::Component>(w: &mut World) -> ChangeCursor {
+            let id = w.register::<T>();
+            w.track_changes(id)
+        }
+        fn blob(w: &mut World, name: &str) -> ChangeCursor {
+            let id = w.register_blob(name);
+            w.track_blob_changes(id)
+        }
+        let own = vec![
+            comp::<UiLineEdit>(world),
+            comp::<UiTextEdit>(world),
+            comp::<UiNode>(world),
+            comp::<UiRect>(world),
+            comp::<UiGlobal>(world),
+            blob(world, TEXT_BLOB),
+            blob(world, PLACEHOLDER_BLOB),
+            blob(world, crate::style::RESOLVED_BLOB),
+        ];
+        let every = vec![
+            comp::<text::UiFont>(world),
+            comp::<crate::style::UiStyleBoxEmpty>(world),
+            comp::<crate::style::UiStyleBoxFlat>(world),
+            comp::<crate::style::UiStyleBoxTexture>(world),
+            comp::<crate::style::UiStyleBoxLine>(world),
+            comp::<draw::UiTexture>(world),
+            comp::<UiSettings>(world),
+            blob(world, text::FONT_DATA_BLOB),
+        ];
+        Follow {
+            own,
+            every,
+            live: HashSet::new(),
+        }
+    }
+
+    /// The line edits to visit this frame; `None` for all of them.
+    fn changed(&mut self, world: &World) -> Option<HashSet<Entity>> {
+        let mut out: HashSet<Entity> = self.live.drain().collect();
+        let mut every = false;
+        for c in &mut self.every {
+            every |= world.read_changes(c).is_none_or(|l| !l.is_empty());
+        }
+        for c in &mut self.own {
+            match world.read_changes(c) {
+                Some(l) => out.extend(l),
+                None => every = true,
+            }
+        }
+        (!every).then_some(out)
+    }
 }
 
 pub(crate) fn register(world: &mut World) {
@@ -1154,9 +1219,29 @@ fn parts(world: &mut World, e: Entity) -> (Entity, Entity) {
 /// source and drop target, and the IME of the one being edited.
 pub(crate) fn sync(world: &mut World) {
     react(world);
-    // shortcut: every line edit is visited each frame; follow change logs when they are many.
-    for (e, _) in all::<UiLineEdit>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    let mut fields = FIELDS.take(world).unwrap_or_default();
+    let kept = fields.follow.take();
+    FIELDS.put(world, fields);
+    let (mut follow, changed) = match kept {
+        Some(mut f) => {
+            let changed = f.changed(world);
+            (f, changed)
+        }
+        None => (Follow::new(world), None),
+    };
+    let fields: Vec<Entity> = match changed {
+        Some(c) => {
+            let mut c: Vec<Entity> = c.into_iter().collect();
+            c.sort_unstable();
+            c
+        }
+        None => all::<UiLineEdit>(world)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect(),
+    };
+    for e in fields {
+        if world.get::<UiNode>(e).is_none() || world.get::<UiLineEdit>(e).is_none() {
             continue;
         }
         let (clip, label) = parts(world, e);
@@ -1219,7 +1304,15 @@ pub(crate) fn sync(world: &mut World) {
             offer(world, e, &te, &b);
         }
         store(world, e, b);
+        let dragging = world.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt)
+            || world.get::<UiDragSource>(e).is_some();
+        if te.editing || dragging {
+            follow.live.insert(e);
+        }
     }
+    let mut fields = FIELDS.take(world).unwrap_or_default();
+    fields.follow = Some(follow);
+    FIELDS.put(world, fields);
 }
 
 /// Keeps line edit `e` a drop target for text while editable, and a drag source of its

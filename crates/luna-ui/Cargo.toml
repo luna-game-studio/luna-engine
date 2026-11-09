@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "The luna.ui module: self-rendered UI as POD component bundles"
+autobenches = false
 
 [features]
 default = ["module", "testing"]
@@ -47,3 +48,8 @@ luna-rhi = { path = "../luna-rhi" }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 png = "0.18"
 luna-vgeo = { path = "../luna-vgeo", features = ["builder"] }
+
+# The UI budgets, a timing gate run in release with `--ignored`.
+[[test]]
+name = "ui_bench"
+path = "benches/ui_bench.rs"

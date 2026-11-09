@@ -1,6 +1,8 @@
 //! Hit testing: the node under a point, as Godot's `gui_find_control`.
 
-use luna_ecs::{Entity, World};
+use std::collections::HashMap;
+
+use luna_ecs::{ChangeCursor, Entity, World};
 
 use crate::*;
 
@@ -111,19 +113,132 @@ pub(crate) fn has_point(world: &World, e: Entity, p: [f32; 2]) -> bool {
     })
 }
 
+/// What hit tests keep between calls until a node moves, resizes, shows or hides or the tree
+/// changes: each searched subtree's bounds and each root's searched nodes.
+pub(crate) static HITS: luna_app::Slot<Hits> = luna_app::Slot::new();
+
+pub(crate) struct Hits {
+    logs: Vec<ChangeCursor>,
+    /// The bounding box (root units: x0, y0, x1, y1) of a node's rect and its descendants'.
+    bounds: HashMap<Entity, [f32; 4]>,
+    roots: HashMap<Entity, Vec<Entity>>,
+    kids: HashMap<Entity, Vec<(Entity, [f32; 4])>>,
+}
+
+impl Hits {
+    pub(crate) fn new(world: &mut World) -> Self {
+        let ids = [
+            world.register::<UiGlobal>(),
+            world.register::<UiRect>(),
+            world.register::<UiCanvas>(),
+            world.register::<UiNode>(),
+            world.register::<luna_ecs::Hierarchy>(),
+        ];
+        let logs = ids.into_iter().map(|id| world.track_changes(id)).collect();
+        Hits {
+            logs,
+            bounds: HashMap::new(),
+            roots: HashMap::new(),
+            kids: HashMap::new(),
+        }
+    }
+
+    /// Forgets everything once anything it was computed from changed.
+    fn refresh(&mut self, world: &World) {
+        let mut changed = false;
+        for c in &mut self.logs {
+            changed |= world.read_changes(c).is_none_or(|l| !l.is_empty());
+        }
+        if changed {
+            self.bounds.clear();
+            self.roots.clear();
+            self.kids.clear();
+        }
+    }
+
+    fn bound(&mut self, world: &World, e: Entity) -> [f32; 4] {
+        if let Some(&b) = self.bounds.get(&e) {
+            return b;
+        }
+        let [a, b, c, d, x, y] = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+        let [w, h] = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+        let mut out = [x, y, x, y];
+        for [u, v] in [[w, 0.0], [0.0, h], [w, h]] {
+            let (px, py) = (a * u + c * v + x, b * u + d * v + y);
+            out = [
+                out[0].min(px),
+                out[1].min(py),
+                out[2].max(px),
+                out[3].max(py),
+            ];
+        }
+        for k in tree::children(world, e) {
+            let kb = self.bound(world, k);
+            out = [
+                out[0].min(kb[0]),
+                out[1].min(kb[1]),
+                out[2].max(kb[2]),
+                out[3].max(kb[3]),
+            ];
+        }
+        self.bounds.insert(e, out);
+        out
+    }
+
+    /// Whether nothing of `e`'s subtree can hold `p`.
+    fn misses(&mut self, world: &World, e: Entity, p: [f32; 2]) -> bool {
+        outside(self.bound(world, e), p)
+    }
+
+    /// The children of `e` a search enters (not top-level ones), last first, those whose
+    /// subtree may hold `p`.
+    fn kids(&mut self, world: &World, e: Entity, p: [f32; 2]) -> Vec<Entity> {
+        if !self.kids.contains_key(&e) {
+            let kids = tree::children(world, e).into_iter().rev();
+            let kids: Vec<_> = kids.filter(|&c| !is_top(world, c)).collect();
+            let kids = kids
+                .into_iter()
+                .map(|c| (c, self.bound(world, c)))
+                .collect();
+            self.kids.insert(e, kids);
+        }
+        let kids = self.kids[&e].iter();
+        kids.filter(|(_, b)| !outside(*b, p))
+            .map(|&(c, _)| c)
+            .collect()
+    }
+}
+
+fn outside([x0, y0, x1, y1]: [f32; 4], p: [f32; 2]) -> bool {
+    p[0] < x0 || p[1] < y0 || p[0] > x1 || p[1] > y1
+}
+
 /// The topmost node of `e`'s subtree (top-level descendants aside) under `p`.
-fn find_at(world: &World, e: Entity, p: [f32; 2], parent_enabled: bool) -> Option<Entity> {
+fn find_at(
+    world: &World,
+    e: Entity,
+    p: [f32; 2],
+    parent_enabled: bool,
+    hits: &mut Option<Hits>,
+) -> Option<Entity> {
+    if hits.as_mut().is_some_and(|h| h.misses(world, e, p)) {
+        return None;
+    }
     if !visible(world, e) || local(world, e, p).is_none() {
         return None;
     }
     let on = enabled_below(world, e, parent_enabled);
     let clips = world.get::<UiCanvas>(e).is_some_and(|c| c.clip_contents);
     if !clips || has_point(world, e, p) {
-        for c in tree::children(world, e).into_iter().rev() {
+        let kids = match hits {
+            Some(h) => h.kids(world, e, p),
+            None => tree::children(world, e).into_iter().rev().collect(),
+        };
+        for c in kids {
             if is_top(world, c) {
                 continue;
             }
-            if let Some(hit) = find_at(world, c, p, on) {
+            if let Some(hit) = find_at(world, c, p, on, hits) {
                 return Some(hit);
             }
         }
@@ -164,10 +279,32 @@ pub(crate) fn find_in(world: &World, root: Entity, p: [f32; 2]) -> Option<Entity
     if overlay::clips_input(world, root) && !has_point(world, root, p) {
         return None;
     }
-    hit_roots(world, root)
+    // Taken, not borrowed: a sub-viewport host searches its hosted root from inside the search.
+    let mut hits = HITS.take(world);
+    let searched = match &mut hits {
+        Some(h) => {
+            h.refresh(world);
+            h.roots
+                .entry(root)
+                .or_insert_with(|| hit_roots(world, root))
+                .clone()
+        }
+        None => hit_roots(world, root),
+    };
+    let found = searched
         .into_iter()
         .rev()
-        .find_map(|e| find_at(world, e, p, enabled(world, e)))
+        .find_map(|e| find_at(world, e, p, enabled(world, e), &mut hits));
+    if let Some(h) = hits {
+        HITS.put(world, h);
+    }
+    found
+}
+
+/// Gives `world` the hit test cache; the returned owner keeps it.
+pub(crate) fn own(world: &mut World) -> std::sync::Arc<dyn std::any::Any + Send + Sync> {
+    let hits = Hits::new(world);
+    HITS.own(world, Some(hits))
 }
 
 /// The screen roots, the highest layer first.

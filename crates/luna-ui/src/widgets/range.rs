@@ -448,18 +448,48 @@ pub fn unshare(world: &mut World, e: Entity) -> Result<(), String> {
 /// Before layout: clamps raw writes, mirrors each group's model into its members and runs the
 /// value widgets' own frame (drags ending with visibility, animations, parts).
 pub(crate) fn sync(world: &mut World) {
-    // shortcut: every range is visited each frame; follow the `UiRange` change log when ranges
-    // are many.
-    let ranges = all::<UiRange>(world);
-    for &(e, r) in &ranges {
-        if head(world, e) == e {
+    let kept = FOLLOW.take(world);
+    let mut f = kept.unwrap_or_else(|| Follow::new(world));
+    let ranges = match world.read_changes(&mut f.ranges) {
+        Some(list) if f.started => {
+            let mut list = list.to_vec();
+            list.sort_unstable();
+            list.dedup();
+            let ranges: Vec<_> = list
+                .into_iter()
+                .filter_map(|e| Some((e, *world.get::<UiRange>(e)?)))
+                .collect();
+            for &(e, r) in &ranges {
+                match r.share {
+                    Some(_) => f.members.insert(e),
+                    None => f.members.remove(&e),
+                };
+            }
+            ranges
+        }
+        _ => {
+            let ranges = all::<UiRange>(world);
+            let shared = ranges.iter().filter(|(_, r)| r.share.is_some());
+            f.members = shared.map(|&(e, _)| e).collect();
+            ranges
+        }
+    };
+    // Members whose group lost its head may lead now, unlogged.
+    let mut members: Vec<(Entity, UiRange)> = f
+        .members
+        .iter()
+        .filter_map(|&e| Some((e, *world.get::<UiRange>(e)?)))
+        .collect();
+    members.sort_unstable_by_key(|&(e, _)| e);
+    for &(e, r) in ranges.iter().chain(&members) {
+        if r.share.is_none() || head(world, e) == e {
             let n = r.normalized();
             if !n.same(&r) {
                 world.insert(e, (n,));
             }
         }
     }
-    for &(e, _) in &ranges {
+    for &(e, _) in &members {
         let h = head(world, e);
         if h != e {
             let m = *world.get::<UiRange>(h).unwrap();
@@ -474,9 +504,50 @@ pub(crate) fn sync(world: &mut World) {
             }
         }
     }
-    slider::sync(world);
+    let sliders = match world.read_changes(&mut f.sliders) {
+        Some(list) if f.started => {
+            let mut list = list.to_vec();
+            list.sort_unstable();
+            list.dedup();
+            list
+        }
+        _ => all::<UiSlider>(world).into_iter().map(|(e, _)| e).collect(),
+    };
+    slider::sync(world, &sliders, &mut f.dragging);
+    f.started = true;
+    FOLLOW.put(world, f);
+    // shortcut: every scroll bar and progress bar is visited each frame; follow their change
+    // logs when they are many.
     scroll_bar::sync(world);
     progress::sync(world);
+}
+
+/// What `sync` follows to visit only the ranges and sliders that changed.
+pub(crate) static FOLLOW: luna_app::Slot<Follow> = luna_app::Slot::new();
+
+pub(crate) struct Follow {
+    ranges: luna_ecs::ChangeCursor,
+    sliders: luna_ecs::ChangeCursor,
+    /// Whether a first pass visited every range.
+    started: bool,
+    /// Ranges whose `share` names another range.
+    members: std::collections::HashSet<Entity>,
+    /// Sliders being dragged.
+    dragging: std::collections::HashSet<Entity>,
+}
+
+impl Follow {
+    fn new(world: &mut World) -> Self {
+        let r = world.register::<UiRange>();
+        let s = world.register::<UiSlider>();
+        Follow {
+            ranges: world.track_changes(r),
+            sliders: world.track_changes(s),
+            started: false,
+            members: Default::default(),
+            dragging: Default::default(),
+        }
+    }
 }
 
 /// The theme items a value widget reads.

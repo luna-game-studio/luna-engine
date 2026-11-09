@@ -130,11 +130,18 @@ pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
     }
 }
 
-/// Keeps each slider's consumed actions in step with its orientation and `editable`, and ends
-/// the drag of a hidden slider.
-pub(super) fn sync(world: &mut World) {
+/// Keeps the consumed actions of each slider in `changed` in step with its orientation and
+/// `editable`, and ends the drag of a hidden slider; `dragging` holds the sliders dragged.
+pub(super) fn sync(
+    world: &mut World,
+    changed: &[Entity],
+    dragging: &mut std::collections::HashSet<Entity>,
+) {
     let blob = world.register_blob(CONSUMES);
-    for (e, s) in all::<UiSlider>(world) {
+    for &e in changed {
+        let Some(&s) = world.get::<UiSlider>(e) else {
+            continue;
+        };
         let want: &[u8] = match (s.editable, s.vertical) {
             (false, _) => b"",
             (true, false) => b"ui_left\nui_right\nui_home\nui_end",
@@ -143,7 +150,18 @@ pub(super) fn sync(world: &mut World) {
         if world.blob(e, blob).unwrap_or(&[]) != want {
             world.set_blob(e, blob, want.to_vec());
         }
-        if s.dragging && !visible(world, e) {
+        if s.dragging {
+            dragging.insert(e);
+        }
+    }
+    let mut held: Vec<Entity> = dragging.drain().collect();
+    held.sort_unstable();
+    for e in held {
+        let Some(&s) = world.get::<UiSlider>(e).filter(|s| s.dragging) else {
+            continue;
+        };
+        dragging.insert(e);
+        if !visible(world, e) {
             put(
                 world,
                 e,

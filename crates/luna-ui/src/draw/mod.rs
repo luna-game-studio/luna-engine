@@ -12,6 +12,7 @@ mod atlas;
 mod cmd;
 mod glyphs;
 pub(crate) mod paint;
+mod patch;
 mod svg;
 mod target;
 mod tess;
@@ -535,11 +536,13 @@ impl Draw {
         for b in boxes {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
+        let mut before = patch::before(self, &drawn, full || walk);
         for &e in &drawn {
             self.paint(world, e);
         }
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
+            before = None;
             let labels = text_nodes(world);
             for &e in &labels {
                 self.paint(world, e);
@@ -547,7 +550,8 @@ impl Draw {
             self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
         }
-        if full || walk || !drawn.is_empty() {
+        let patched = patch::apply(self, world, before);
+        if !patched && (full || walk || !drawn.is_empty()) {
             let (mut roots, misplaced) = self.walk(world);
             if !misplaced.is_empty() {
                 // Nodes moved to another root: their primitives move to its pool.
@@ -731,9 +735,14 @@ impl Draw {
                     pool.change(k, 0..len as u32);
                 }
             }
-            // shortcut: a changed blob is copied whole into the World (the renderer still
-            // uploads only the changed ranges); write ranges in place once blobs can be edited
-            // in place.
+            // A blob of the same length takes only the changed ranges, in place.
+            let sizes = [
+                size_of::<UiPrim>(),
+                size_of::<u32>(),
+                size_of::<UiXform>(),
+                size_of::<UiClip>(),
+                size_of::<UiBatch>(),
+            ];
             let bytes: [&[u8]; 5] = [
                 cast(&pool.prims),
                 cast(&pool.order),
@@ -750,7 +759,16 @@ impl Draw {
                 continue;
             }
             for (k, &id) in self.lists.iter().enumerate() {
-                if pool.changes.iter().any(|r| r.buffer == k as u32) {
+                let mut changed = pool.changes.iter().filter(|r| r.buffer == k as u32);
+                let same = world.blob(root, id).map(<[u8]>::len) == Some(bytes[k].len());
+                if same {
+                    for r in changed {
+                        let s = sizes[k];
+                        let at = (r.start as usize * s).min(bytes[k].len());
+                        let end = (r.end as usize * s).min(bytes[k].len());
+                        world.write_blob_at(root, id, at, &bytes[k][at..end]);
+                    }
+                } else if changed.next().is_some() {
                     world.set_blob(root, id, bytes[k]);
                 }
             }

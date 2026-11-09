@@ -117,7 +117,10 @@ pub fn emit(world: &mut World, mut ev: UiEvent, payload: &[u8]) -> u64 {
 pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
     let mut pending = std::mem::take(&mut pending.0);
     let roots = layout::roots(world);
-    let key = |e: Entity| {
+    // Each parent's children by sibling position, indexed once.
+    let mut positions: std::collections::HashMap<Entity, std::collections::HashMap<Entity, u32>> =
+        Default::default();
+    let mut key = |e: Entity| {
         // The path of sibling positions from the root; `u32::MAX` first for a detached tree.
         let mut path = Vec::new();
         let mut x = e;
@@ -127,7 +130,10 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
                 path.push(r.map_or(u32::MAX, |r| r as u32));
                 break;
             };
-            path.push(world.children(p).position(|c| c == x).unwrap_or(0) as u32);
+            let at = positions
+                .entry(p)
+                .or_insert_with(|| world.children(p).zip(0..).collect());
+            path.push(at.get(&x).copied().unwrap_or(0));
             x = p;
         }
         path.reverse();
