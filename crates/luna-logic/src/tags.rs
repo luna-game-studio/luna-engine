@@ -179,11 +179,11 @@ pub fn remove_tag(world: &mut World, e: Entity, tag: Symbol) -> bool {
 fn held(world: &World, e: Entity) -> impl Iterator<Item = u32> + Clone + '_ {
     let inline = world.get::<Tags>(e).map_or(&[][..], Tags::held);
     let blob = world.blob_id(TAGS_BLOB).and_then(|b| world.blob(e, b));
-    let more = blob.unwrap_or_default().chunks_exact(4);
+    let (more, _) = blob.unwrap_or_default().as_chunks::<4>();
     inline
         .iter()
         .copied()
-        .chain(more.map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes"))))
+        .chain(more.iter().map(|&c| u32::from_le_bytes(c)))
 }
 
 fn spilled(world: &World, e: Entity) -> Vec<u32> {

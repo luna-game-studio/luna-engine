@@ -455,11 +455,10 @@ impl Watch {
         }
         let logic = world.find_singleton(crate::LOGIC);
         if let Some(saved) = logic.and_then(|e| world.blob(e, self.blob)) {
-            for p in saved.chunks_exact(16) {
-                let word = |at: usize| u64::from_le_bytes(p[at..at + 8].try_into().unwrap());
-                let symbol = u32::try_from(word(0)).unwrap_or(NONE);
+            for &[symbol, next] in saved.as_chunks::<8>().0.as_chunks::<2>().0 {
+                let symbol = u32::try_from(u64::from_le_bytes(symbol)).unwrap_or(NONE);
                 if let Some(c) = self.channels.iter_mut().find(|c| c.0 == symbol) {
-                    c.1.next = word(8);
+                    c.1.next = u64::from_le_bytes(next);
                 }
             }
         }
