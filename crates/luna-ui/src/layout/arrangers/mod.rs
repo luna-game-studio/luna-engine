@@ -81,6 +81,7 @@ pub enum Arranger {
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
     Scroll(crate::widgets::scroll::Scroll),
+    ItemList(crate::widgets::item_list::ItemList),
 }
 
 impl Arranger {
@@ -119,6 +120,10 @@ impl Arranger {
                 world, e, s,
             )));
         }
+        if let Some(l) = world.get::<crate::widgets::item_list::UiItemList>(e) {
+            let l = crate::widgets::item_list::ItemList::of(world, e, l);
+            return Some(Arranger::ItemList(l));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -134,6 +139,7 @@ impl Arranger {
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
             Arranger::Scroll(_) => "scroll",
+            Arranger::ItemList(_) => "item_list",
         }
     }
 
@@ -189,6 +195,11 @@ impl Arranger {
                  the margins less the scroll position, floored; the room of the vertical bar is \
                  truncated to whole pixels; the child is then fitted into that slot"
             }
+            Arranger::ItemList(_) => {
+                "item_list: items keep their minimum (row heights and the content width \
+                 truncated to whole pixels), placed at the panel offset less the scroll position \
+                 (whole pixels); in one column an item reaches the list's end"
+            }
         }
     }
 
@@ -205,6 +216,7 @@ impl Arranger {
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
             Arranger::Scroll(s) => s.measure(size, kids),
+            Arranger::ItemList(l) => l.measure(size, kids),
         }
     }
 
@@ -221,6 +233,7 @@ impl Arranger {
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
+            Arranger::ItemList(l) => l.slots(size, me, kids),
         }
     }
 
@@ -228,6 +241,7 @@ impl Arranger {
     pub fn wraps_along(&self) -> Option<usize> {
         match self {
             Arranger::Flow(f) => Some(f.axis()),
+            Arranger::ItemList(_) => Some(0),
             _ => None,
         }
     }

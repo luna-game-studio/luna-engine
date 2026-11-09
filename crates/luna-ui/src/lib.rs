@@ -69,6 +69,13 @@ pub use widgets::foldable::{
     foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
     set_folded, title_bar_controls, title_label,
 };
+pub use widgets::item_list::{
+    ICON_MODE_LEFT, ICON_MODE_TOP, LIST_HINT_BOTH, LIST_HINT_BOTTOM, LIST_HINT_DISABLED,
+    LIST_HINT_TOP, LIST_SELECT_MULTI, LIST_SELECT_SINGLE, LIST_SELECT_TOGGLE, LOOK_CURSOR,
+    LOOK_FOCUS, LOOK_GUIDE, LOOK_HOVERED, UiItemList, UiItemListState, UiListItem,
+    deselect_all_items, deselect_item, ensure_current_item_visible, item_at_position,
+    item_list_api, item_list_scroll_bars, list_items, select_item, selected_items,
+};
 pub use widgets::joystick::{
     JOYSTICK_DYNAMIC, JOYSTICK_FIXED, JOYSTICK_FOLLOWING, UiJoystick, UiJoystickState,
     VISIBILITY_ALWAYS, VISIBILITY_WHEN_TOUCHED,
@@ -145,6 +152,7 @@ pub fn init(world: &mut World) {
     widgets::button::register(world);
     widgets::foldable::register(world);
     widgets::scroll::register(world);
+    widgets::item_list::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -179,6 +187,7 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
+            .provides_api(widgets::item_list::item_list_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -224,6 +233,7 @@ impl Module for UiModule {
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
+        widgets::item_list::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

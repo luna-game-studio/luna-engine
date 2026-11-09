@@ -3,6 +3,7 @@
 pub mod button;
 mod button_look;
 pub mod foldable;
+pub mod item_list;
 pub mod joystick;
 pub(crate) mod label;
 pub mod panner;

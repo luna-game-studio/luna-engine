@@ -177,6 +177,12 @@ fn deliver(
             return true;
         }
     }
+    if world.get::<widgets::item_list::UiItemList>(owner).is_some() {
+        let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
+        if widgets::item_list::key(world, owner, r, &mut is) {
+            return true;
+        }
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

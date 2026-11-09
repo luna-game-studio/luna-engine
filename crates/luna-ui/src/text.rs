@@ -816,7 +816,9 @@ pub(crate) struct LabelStyle {
 
 fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *world.get::<UiLabelSettings>(s)?)));
-    let theme = |dt, name| style::value(world, e, dt, name);
+    // A list item's text takes its list's theme.
+    let src = crate::widgets::item_list::style_source(world, e).unwrap_or(e);
+    let theme = |dt, name| style::value(world, src, dt, name);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
         .or(theme(style::DATA_FONT, "font").entity().filter(loaded))
@@ -841,7 +843,9 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
         stacked_outlines: vec![],
         stacked_shadows: vec![],
     };
-    if let Some(color) = crate::widgets::button::text_color(world, e) {
+    let state_color = crate::widgets::button::text_color(world, e)
+        .or_else(|| crate::widgets::item_list::text_color(world, e));
+    if let Some(color) = state_color {
         // A button's text has no shadows and its colour follows its state.
         return LabelStyle {
             color,

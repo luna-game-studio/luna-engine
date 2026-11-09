@@ -144,6 +144,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .get(&kind)
         .copied()
         .or_else(|| widgets::button::measure_fn(world, e))
+        .or_else(|| widgets::item_list::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
@@ -311,6 +312,8 @@ impl Cache {
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
+            track::<widgets::item_list::UiItemList>(world, Source::Arranger),
+            track::<widgets::item_list::UiListItem>(world, Source::Kind),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -374,11 +377,12 @@ impl Cache {
         widgets::range::sync(world);
         widgets::foldable::sync(world);
         widgets::scroll::sync(world);
+        widgets::item_list::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
         self.run(world);
-        if widgets::scroll::after_layout(world) {
+        if widgets::scroll::after_layout(world) | widgets::item_list::after_layout(world) {
             self.run(world);
         }
         widgets::split::paint(world);
