@@ -1,0 +1,12 @@
+[package]
+name = "bc2rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench.workspace = true
+rquickjs.workspace = true
+rt-quickjs.workspace = true
+tsjs.workspace = true

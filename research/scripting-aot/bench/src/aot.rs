@@ -46,6 +46,39 @@ impl Col {
         }
     }
 
+    /// The byte of element `row * (stride / 4) + off / 4` of the column's 4-byte view, the
+    /// element a typed-array accessor reads for a row that is not an integer.
+    #[inline(always)]
+    fn elem(self, row: f64, off: usize) -> Option<*mut u8> {
+        let e = index(row * (self.stride / 4) as f64 + (off / 4) as f64);
+        // SAFETY: an element inside the column.
+        ((e as u64) < (self.len * self.stride / 4) as u64).then(|| unsafe { self.base.add(e as usize * 4) })
+    }
+
+    pub fn f32_at(self, row: f64, off: usize) -> f64 {
+        // SAFETY: `elem` checked the element.
+        self.elem(row, off).map_or(f64::NAN, |p| unsafe { (p as *const f32).read() } as f64)
+    }
+
+    pub fn set_f32_at(self, row: f64, off: usize, v: f64) {
+        if let Some(p) = self.elem(row, off) {
+            // SAFETY: as above.
+            unsafe { (p as *mut f32).write(v as f32) }
+        }
+    }
+
+    pub fn u32_at(self, row: f64, off: usize) -> f64 {
+        // SAFETY: as above.
+        self.elem(row, off).map_or(f64::NAN, |p| unsafe { (p as *const u32).read() } as f64)
+    }
+
+    pub fn set_u32_at(self, row: f64, off: usize, v: f64) {
+        if let Some(p) = self.elem(row, off) {
+            // SAFETY: as above.
+            unsafe { (p as *mut u32).write(to_uint32(v)) }
+        }
+    }
+
     /// An `entity` field: two u32s, low then high, as one number.
     #[inline(always)]
     pub fn entity(self, i: i64, off: usize) -> f64 {
@@ -61,6 +94,22 @@ impl Col {
 #[inline(always)]
 pub fn index(v: f64) -> i64 {
     if v.fract() == 0.0 && (0.0..9007199254740992.0).contains(&v) { v as i64 } else { -1 }
+}
+
+/// Element `i` of a `Float64Array`'s elements (`undefined`, NaN to arithmetic, outside it).
+#[inline(always)]
+pub fn arr_get(a: (*mut f64, usize), i: i64) -> f64 {
+    // SAFETY: an element inside the array.
+    if (i as u64) < a.1 as u64 { unsafe { a.0.add(i as usize).read() } } else { f64::NAN }
+}
+
+/// Stores element `i`; a store outside the array does nothing.
+#[inline(always)]
+pub fn arr_set(a: (*mut f64, usize), i: i64, v: f64) {
+    if (i as u64) < a.1 as u64 {
+        // SAFETY: as above.
+        unsafe { a.0.add(i as usize).write(v) }
+    }
 }
 
 /// ECMA-262 ToUint32.

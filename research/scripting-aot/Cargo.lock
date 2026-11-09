@@ -46,6 +46,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bc2rs"
+version = "0.1.0"
+dependencies = [
+ "bench",
+ "rquickjs",
+ "rt-quickjs",
+ "tsjs",
+]
+
+[[package]]
 name = "bench"
 version = "0.1.0"
 dependencies = [
@@ -1244,6 +1254,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "rt-aot-bc"
+version = "0.1.0"
+dependencies = [
+ "bc2rs",
+ "bench",
+ "rquickjs",
+ "rt-quickjs",
+ "tsjs",
 ]
 
 [[package]]
