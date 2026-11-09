@@ -16,4 +16,4 @@ The core is the ECS, the schedule, the module host and the ABI; it is not a modu
 
 ## Status
 
-ADR 0023 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension.
+ADR 0024 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension (ADR 0023).

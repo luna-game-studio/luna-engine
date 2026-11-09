@@ -45,35 +45,79 @@ async function main() {
     await yieldToBrowser();
   }
 
+  if (has("js-realm")) {
+    // The same script in a same-origin iframe: a realm of its own whose globals a host may
+    // prune, reading the engine's memory and calling its exports across the realm boundary.
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const w = frame.contentWindow;
+    w.host_add = wasm.host_add;
+    w.eval(await (await fetch("bench.js")).text());
+    let bound = null;
+    const ops = {
+      integrate: (n, dt, pp, vp) => {
+        if (bound !== wasm.memory.buffer) {
+          bound = wasm.memory.buffer;
+          w.set_cols(new w.Float32Array(bound), new w.Float32Array(bound));
+        }
+        w.integrate(n, dt, pp >>> 2, vp >>> 2);
+      },
+      mandel: w.mandel, host_loop: w.host_loop, cb: w.cb, gc_frame: w.gc_frame,
+    };
+    push(eng.run_js("web-js-realm", ops, false, only));
+    if (!only || only.split(",").includes("callback")) {
+      globalThis.__guest_cb = w.cb;
+      push(eng.run_js("web-js-realm-import", ops, true, "callback"));
+    }
+    await yieldToBrowser();
+  }
+
+  // Glue that drives a guest instance: chunks are copied between the two memories.
+  const guestOps = (g) => ({
+    integrate: (n, dt, pp, vp) => {
+      const len = 12 * n;
+      const base = g.alloc(2 * len);
+      const gm = new Uint8Array(g.memory.buffer);
+      const em = new Uint8Array(wasm.memory.buffer);
+      gm.set(em.subarray(pp, pp + len), base);
+      gm.set(em.subarray(vp, vp + len), base + len);
+      g.integrate(n, base, base + len, dt);
+      new Uint8Array(wasm.memory.buffer).set(new Uint8Array(g.memory.buffer, base, len), pp);
+    },
+    mandel: (w, h, m) => Number(g.mandel(w, h, m)),
+    host_loop: (n) => Number(g.host_loop(n)),
+    cb: (x) => g.cb(x),
+    gc_frame: (f) => g.gc_frame(f),
+  });
+
   if (has("wasm-jit")) {
     // The guest as its own instance: the browser compiles it; its import is the engine's export.
     const t0 = performance.now();
     const { instance } = await WebAssembly.instantiate(guestBytes, { env: { host_add: wasm.host_add } });
     const startup = performance.now() - t0;
     const g = instance.exports;
-    const ops = {
-      integrate: (n, dt, pp, vp) => {
-        const len = 12 * n;
-        const base = g.alloc(2 * len);
-        const gm = new Uint8Array(g.memory.buffer);
-        const em = new Uint8Array(wasm.memory.buffer);
-        gm.set(em.subarray(pp, pp + len), base);
-        gm.set(em.subarray(vp, vp + len), base + len);
-        g.integrate(n, base, base + len, dt);
-        new Uint8Array(wasm.memory.buffer).set(new Uint8Array(g.memory.buffer, base, len), pp);
-      },
-      mandel: (w, h, m) => Number(g.mandel(w, h, m)),
-      host_loop: (n) => Number(g.host_loop(n)),
-      cb: (x) => g.cb(x),
-      gc_frame: (f) => g.gc_frame(f),
-    };
     globalThis.__guest_cb = g.cb;
     out.push({ runtime: "web-wasm-jit", bench: "startup", unit: "ms", ok: true,
       note: "WebAssembly.instantiate of the guest bytes", samples: [startup] });
-    push(eng.run_js("web-wasm-jit", ops, false, only));
+    push(eng.run_js("web-wasm-jit", guestOps(g), false, only));
     if (!only || only.split(",").includes("callback")) {
-      push(eng.run_js("web-wasm-jit-import", ops, true, "callback"));
+      push(eng.run_js("web-wasm-jit-import", guestOps(g), true, "callback"));
     }
+    await yieldToBrowser();
+  }
+
+  if (has("ts")) {
+    const src = await (await fetch("turret.ts")).text();
+    push(eng.run_ts(src, 100));
+    await yieldToBrowser();
+  }
+
+  if (has("mathbits")) {
+    // The page's JS engine and QuickJS-NG in the engine module run the same check.
+    out.push({ runtime: "web-js", bench: "mathbits", unit: "", ok: true, samples: [0],
+      note: mathbits() });
+    out.push({ runtime: "web-quickjs", bench: "mathbits", unit: "", ok: true, samples: [0],
+      note: eng.quickjs_mathbits() });
     await yieldToBrowser();
   }
 

@@ -1,0 +1,26 @@
+[package]
+name = "bench-ts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Each TypeScript stripper is a feature, so its share of the web module can be measured alone.
+[features]
+default = ["oxc", "swc"]
+oxc = ["dep:oxc_allocator", "dep:oxc_parser", "dep:oxc_semantic", "dep:oxc_span", "dep:oxc_transformer", "dep:oxc_codegen"]
+swc = ["dep:swc_ts_fast_strip", "dep:swc_common"]
+
+[dependencies]
+oxc_allocator = { version = "0.158", optional = true }
+oxc_parser = { version = "0.158", optional = true }
+oxc_semantic = { version = "0.158", optional = true }
+oxc_span = { version = "0.158", optional = true }
+oxc_transformer = { version = "0.158", optional = true }
+oxc_codegen = { version = "0.158", optional = true }
+swc_ts_fast_strip = { version = "60", optional = true }
+swc_common = { version = "27", optional = true }
+
+[[bin]]
+name = "ts-strip"
+path = "src/main.rs"

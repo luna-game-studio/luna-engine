@@ -15,4 +15,4 @@ Per-frame calls between modules (a raycast from a gameplay system, platform serv
 
 ## Status
 
-ADR 0023 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension.
+ADR 0024 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension (ADR 0023).

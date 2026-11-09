@@ -73,7 +73,7 @@ What differs between modules are three properties in the manifest:
 
 | Property | Values | Effect |
 |---|---|---|
-| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file); there are no wasm hot modules, scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
+| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
 | `grants` | permissions (§10.4) | what the module may touch; checked at the host boundary for all |
 | `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code; `native` modules reload code while running | when new code can take effect |
 
@@ -97,7 +97,7 @@ Every difference between "engine modules" and "hot modules" found in the code, a
 | D10 | Hot modules cannot call capabilities or engine services (raycast, create bodies) | API tables and `invoke_async` for every module (§10.3, §10.5) | R11-20, R11-21, R11-39 |
 | D11 | A hot module's negative status faults it; a C system's status is dropped (`luna-capi/src/ecs.rs:282-291`); a static module's panic aborts the frame | one fault rule: panic, trap, error status or limit faults the module, whatever its build (§10.6) | R11-14, R11-22 |
 | D12 | Faults do not cascade; dependents keep running (`app.rs:59-60`) | dependents are suspended while a dependency is faulted or disabled (§10.6) | R11-14 |
-| D13 | wasm modules get every host function and no limits; static modules too | grants for every module; sandbox, fuel and memory limits for `wasm` (§10.4), removed with wasm hot modules (ADR 0023) | R11-26 |
+| D13 | wasm modules get every host function and no limits; static modules too | grants for every module; sandbox, fuel and memory limits for `wasm` (§10.4), removed with wasm hot modules (ADR 0024) | R11-26 |
 | D14 | Systems outside modules: the demo adds systems straight to `app.schedule` (`luna-demo/src/lib.rs:60-65`); the facade runs input, actions, UI sizing and agent pumping outside the schedule (`luna/src/lib.rs:27-49`) | no code runs in the frame outside a module system; the runner only hands platform data to the host (§9.7) | R11-14, R11-21, R11-23 |
 | D15 | Reload moves a module's systems to the end of their stage (AUDIT §3); static modules are not reloaded, so they keep their place | order is a stable function of declarations (§9.3) | R11-10 |
 | D16 | C modules from `luna_module_begin` get version `0.0.0` and no dependencies | the same manifest as JSON (§10.1) | R11-22 |
@@ -375,10 +375,10 @@ Grants apply to every module; the build decides how strongly they are enforced.
 | `io_read`, `io_write` | file IO through the platform's services |
 
 - The App's **policy** decides which requested grants are given. By default static and native modules get what they ask for (they are trusted code), and the grant is still checked at every host and API boundary, so a request that was not granted fails with `DENIED`.
-- **There is no module sandbox.** wasm hot modules, with their fuel, memory and stack limits, are removed (ADR 0023); sandboxing and limits belong to script modules.
+- **There is no module sandbox.** wasm hot modules, with their fuel, memory and stack limits, are removed (ADR 0024); sandboxing and limits belong to sandboxed script modules (ADR 0023).
 - **Native code is not sandboxed**, and the policy treats it as trusted because it can read any memory.
 
-**As built (R11-26).** Hot modules ship their manifest as the sidecar `<stem>.toml` (`ModuleManifest::from_toml`; unknown keys are errors), read when `App::load_hot_module` registers them and resolved before their code loads. A missing sidecar gives the stem as name, version `0.0.0` and nothing else. `abi` is checked against `luna_abi::ABI_VERSION` and the generated `ABI_MINOR` at resolution (`ModuleError::Abi`). The App's policy is the default one: every module gets what its manifest asks for. Ownership is the first registration: a component or channel belongs to the module whose load registered it. For hot modules, in every build: a system declaring a write to another module's component without `world_write` naming the owner, or a send to another module's channel without `send` naming it, or a write to a managed component or an output component it did not create, fails registration with `DENIED`; `insert`, `remove`, `spawn` and `events_send` from an invoke or exclusive API call, and invoke-time `query` write terms and their chunks' writes, are `DENIED` on the same terms (a capability error, not a fault). What other modules own is taken at load. A `chunk`-class entry of a hot provider reads only components its module created (`DENIED`), since a parallel caller may write any other column; blobs and channels are written only through deferred commands. The wasm fuel, memory and stack limits and import groups built here were removed with wasm hot modules (ADR 0023). Not built: grant checks on static modules (their Rust systems write the World directly; engine modules list grants in their own tickets), blob owners, the `invoke`, `modules` and `io_*` grants (no host functions use them yet; `gpu` is built in R11-28: an owner lists components in `contract.gpu` and a module granted `gpu` may write them without `world_write`), and a policy that withholds grants; the caller of a hot chunk entry is not checked against the provider's components it writes. The hot counter's statics are caches rebuilt at every load and a per-invoke sum.
+**As built (R11-26).** Hot modules ship their manifest as the sidecar `<stem>.toml` (`ModuleManifest::from_toml`; unknown keys are errors), read when `App::load_hot_module` registers them and resolved before their code loads. A missing sidecar gives the stem as name, version `0.0.0` and nothing else. `abi` is checked against `luna_abi::ABI_VERSION` and the generated `ABI_MINOR` at resolution (`ModuleError::Abi`). The App's policy is the default one: every module gets what its manifest asks for. Ownership is the first registration: a component or channel belongs to the module whose load registered it. For hot modules, in every build: a system declaring a write to another module's component without `world_write` naming the owner, or a send to another module's channel without `send` naming it, or a write to a managed component or an output component it did not create, fails registration with `DENIED`; `insert`, `remove`, `spawn` and `events_send` from an invoke or exclusive API call, and invoke-time `query` write terms and their chunks' writes, are `DENIED` on the same terms (a capability error, not a fault). What other modules own is taken at load. A `chunk`-class entry of a hot provider reads only components its module created (`DENIED`), since a parallel caller may write any other column; blobs and channels are written only through deferred commands. The wasm fuel, memory and stack limits and import groups built here were removed with wasm hot modules (ADR 0024). Not built: grant checks on static modules (their Rust systems write the World directly; engine modules list grants in their own tickets), blob owners, the `invoke`, `modules` and `io_*` grants (no host functions use them yet; `gpu` is built in R11-28: an owner lists components in `contract.gpu` and a module granted `gpu` may write them without `world_write`), and a policy that withholds grants; the caller of a hot chunk entry is not checked against the provider's components it writes. The hot counter's statics are caches rebuilt at every load and a per-invoke sum.
 
 ### 10.5 Capabilities and the invoke boundary
 
@@ -538,10 +538,12 @@ Networking is not built. These rules are written now so simulation code is ready
 
 ## 14. Scripting host on the C ABI
 
-- A **script host is a module** (static or wasm) embedding a VM (Lua or Luau compiled to wasm, a JavaScript engine, a wasm-targeting language). It loads script assets and registers **each script as a child module** with its own manifest (from a header in the script or a sidecar) through `module_begin` / `module_end`, so scripts follow the module contract: data contract, systems with declared access, capabilities, grants, faults and reload.
+The chosen design is `docs/design/scripting.md` (ADR 0023): TypeScript script modules run by the static module `luna.script`. There is no wasm script host, since wasm hot modules are removed (ADR 0024).
+
+- A **script host is a module** (a static module) embedding a VM (a JavaScript engine). It loads script assets and registers **each script as a child module** with its own manifest (from a header in the script or a sidecar) through `module_begin` / `module_end`, so scripts follow the module contract: data contract, systems with declared access, capabilities, grants, faults and reload.
 - Script systems are VM functions bound to chunk callbacks over declared queries. Per-entity conveniences (`on_update(entity)`) are a layer the host builds over a system, never per-object virtual calls (ENG §12 "What does not fit" 12).
 - Script state lives in components and blobs the script declares; VM globals are a cache rebuilt on load. Coroutines are allowed only if the host serializes them into a blob.
-- The host speaks the same ABI as hot modules (§10.2) and calls the same API tables; a wasm script host is sandboxed with each script's grants intersected with its own.
+- The host speaks the same ABI as hot modules (§10.2) and calls the same API tables; a sandboxed script module runs with its grants, fuel, a memory cap and a stack limit (ADR 0023).
 - Code execution for agents (`script.eval`) is a `destructive` capability, off unless the App's policy grants it, and runs in the sandbox (EXT "Implications" 15).
 
 ## 15. Agents, C and errors
@@ -720,6 +722,8 @@ The workspace has no hosted CI. These checks run in each ticket's acceptance (`c
 Every ticket is test-first, leaves `cargo test --workspace`, clippy (`-D warnings`), fmt and the wasm32 builds green, and updates the design documents of what it changes ("as built"). "Gate" lines are performance thresholds asserted by `#[ignore]` release tests run in acceptance. Ids are R11-xx; GitHub issues are created from this table.
 
 ### 20.1 Tickets
+
+The tickets are a record of what was built. The wasm hot modules some of them built or tested (R11-02, 15, 20, 26, 39, 42) were removed later (ADR 0024).
 
 | Id | Title | Contents | Depends on | Crates touched | Acceptance |
 |---|---|---|---|---|---|

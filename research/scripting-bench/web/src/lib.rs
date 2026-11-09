@@ -110,6 +110,39 @@ pub fn run_quickjs(only: Option<String>) -> String {
     with_startup("web-quickjs", ms, bench_core::run("web-quickjs", &mut rt, only.as_deref()))
 }
 
+/// Times each TypeScript stripper compiled into the module on `src`, `reps` times after 5
+/// warm-up runs.
+#[cfg(any(feature = "ts-oxc", feature = "ts-swc"))]
+#[wasm_bindgen]
+pub fn run_ts(src: String, reps: u32) -> String {
+    let mut out = Vec::new();
+    for (name, f) in bench_ts::strippers() {
+        let _ = bench_ts::time(f, &src, 5, bench_core::now_ms);
+        let line = match bench_ts::time(f, &src, reps as usize, bench_core::now_ms) {
+            Ok((samples, js)) => {
+                let ok = bench_ts::check(&js);
+                let note = format!(
+                    "{} bytes -> {} bytes; {}",
+                    src.len(),
+                    js.len(),
+                    ok.as_ref().err().map_or("checked", |e| e.as_str())
+                );
+                bench_ts::record(&format!("web-{name}"), &samples, ok.is_ok(), &note)
+            }
+            Err(e) => bench_ts::record(&format!("web-{name}"), &[], false, &e),
+        };
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// `scripts/mathbits.js` run by QuickJS-NG compiled into the engine module.
+#[cfg(feature = "quickjs")]
+#[wasm_bindgen]
+pub fn quickjs_mathbits() -> String {
+    rt_quickjs::mathbits()
+}
+
 fn with_startup(name: &str, ms: f64, mut records: Vec<bench_core::Record>) -> String {
     records.insert(
         0,
