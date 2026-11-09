@@ -13,6 +13,7 @@
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+pub mod api;
 mod caps;
 mod components;
 pub mod draw;
@@ -139,7 +140,7 @@ pub fn init(world: &mut World) {
 
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION")).provides_api(api::ui_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -163,6 +164,7 @@ impl Module for UiModule {
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        api::provide(ctx)?;
         caps::register(ctx)
     }
 
@@ -218,12 +220,13 @@ pub fn settings_entity(world: &mut World) -> Option<Entity> {
     world.get::<UiSettings>(e).is_some().then_some(e)
 }
 
-/// The first screen root.
+/// The screen root of the lowest layer (the lowest entity index among equals).
 pub fn screen_root(world: &mut World) -> Option<Entity> {
     let roots = all::<UiRoot>(world);
     roots
         .into_iter()
-        .find(|(_, r)| r.kind == ROOT_SCREEN)
+        .filter(|(_, r)| r.kind == ROOT_SCREEN)
+        .min_by_key(|(e, r)| (r.layer, e.index()))
         .map(|(e, _)| e)
 }
 
