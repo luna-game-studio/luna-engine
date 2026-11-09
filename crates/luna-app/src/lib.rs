@@ -2,6 +2,7 @@
 
 mod api;
 mod app;
+mod cache;
 mod capability;
 mod core_module;
 mod docs;
@@ -13,6 +14,7 @@ pub mod testing;
 
 pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiWorld, Thread};
 pub use app::App;
+pub use cache::ModuleCache;
 pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
 };

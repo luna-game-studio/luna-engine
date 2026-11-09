@@ -45,10 +45,11 @@ fn counter(app: &App, e: Entity) -> u32 {
     unsafe { (p as *const u32).read_unaligned() }
 }
 
-/// What the reader saw each update: the counter's value, the value after adding 10, and an
-/// exclusive entry called with a shared World.
-#[derive(Debug, PartialEq)]
-struct Seen(Vec<[Result<Value, i32>; 3]>);
+thread_local! {
+    /// What the reader saw each update: the counter's value, the value after adding 10, and an
+    /// exclusive entry called with a shared World.
+    static SEEN: std::cell::RefCell<Vec<[Result<Value, i32>; 3]>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// A static module using `counter.v1` on one entity after every update.
 struct Reader(Entity);
@@ -60,7 +61,6 @@ impl Module for Reader {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let api = ctx.api("counter.v1")?;
         let entity = self.0;
-        ctx.world().insert_resource(Seen(Vec::new()));
         ctx.add_system(Stage::PostUpdate, "reader.read", move |w: &mut World| {
             let value = counter_v1::value(&api, &*w, &Ref { entity });
             let add = Add {
@@ -70,10 +70,7 @@ impl Module for Reader {
             };
             let shared = counter_v1::add(&api, &*w, &add);
             let added = counter_v1::add(&api, &mut *w, &add);
-            w.resource_mut::<Seen>()
-                .unwrap()
-                .0
-                .push([value, added, shared]);
+            SEEN.with_borrow_mut(|s| s.push([value, added, shared]));
         });
         Ok(())
     }
@@ -86,7 +83,7 @@ fn provides(test: &str, target: Target) {
     let e = spawn_counter(&mut app, 1);
     app.add_module(Reader(e)).unwrap();
     app.update();
-    let seen = &app.world.resource::<Seen>().unwrap().0;
+    let seen = &SEEN.take();
     assert_eq!(
         seen,
         &[[

@@ -83,14 +83,13 @@ fn get_mut_changes_the_stored_value() {
 }
 
 #[test]
-fn typed_resources_are_singletons() {
-    struct Gravity(f32);
-    let mut world = World::new();
-    assert!(world.resource::<Gravity>().is_none());
-    world.insert_resource(Gravity(9.8));
-    world.resource_mut::<Gravity>().unwrap().0 = 1.6;
-    assert_eq!(world.resource::<Gravity>().unwrap().0, 1.6);
-    assert_eq!(world.remove_resource::<Gravity>().map(|g| g.0), Some(1.6));
+fn every_world_has_its_own_id_and_restore_keeps_it() {
+    let (mut a, b) = (World::new(), World::new());
+    assert_ne!(a.id(), b.id());
+    let id = a.id();
+    let saved = b.snapshot(false);
+    a.restore(&saved).unwrap();
+    assert_eq!(a.id(), id);
 }
 
 #[test]

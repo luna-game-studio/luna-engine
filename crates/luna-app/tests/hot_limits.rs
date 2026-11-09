@@ -8,7 +8,9 @@ use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest
 use luna_ecs::{Entity, Stage};
 use serde_json::json;
 
-struct Ticks(u32);
+thread_local! {
+    static TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// A static module counting updates, to show the frame goes on.
 struct Ticker;
@@ -18,10 +20,8 @@ impl Module for Ticker {
         ModuleManifest::new("ticker", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().insert_resource(Ticks(0));
-        ctx.add_system(Stage::Last, "tick", |w| {
-            w.resource_mut::<Ticks>().unwrap().0 += 1
-        });
+        TICKS.set(0);
+        ctx.add_system(Stage::Last, "tick", |_| TICKS.set(TICKS.get() + 1));
         Ok(())
     }
 }
@@ -41,9 +41,9 @@ fn a_looping_wasm_module_runs_out_of_fuel_faults_and_the_frame_ends() {
     spawn_counter(&mut app, 0);
     app.update();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
-    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 1);
+    assert_eq!(TICKS.get(), 1);
     app.update();
-    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
+    assert_eq!(TICKS.get(), 2);
 
     app.enable_module("counter").unwrap();
     let r = app.invoke("counter.total", json!({}));

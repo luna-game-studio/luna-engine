@@ -70,7 +70,9 @@ fn a_wasm_hot_module_loads_unloads_and_reloads_new_code_keeping_world_data() {
     lifecycle("wasm_lifecycle", Target::Wasm);
 }
 
-struct Ticks(u32);
+thread_local! {
+    static TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// A static module counting updates, to show other modules keep running.
 struct Ticker;
@@ -80,10 +82,8 @@ impl Module for Ticker {
         ModuleManifest::new("ticker", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().insert_resource(Ticks(0));
-        ctx.add_system(Stage::Update, "tick", |w| {
-            w.resource_mut::<Ticks>().unwrap().0 += 1
-        });
+        TICKS.set(0);
+        ctx.add_system(Stage::Update, "tick", |_| TICKS.set(TICKS.get() + 1));
         Ok(())
     }
 }
@@ -99,7 +99,7 @@ fn panic_in_run_chunk(test: &str, target: Target) {
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
     assert!(app.invoke("counter.total", json!({})).is_err());
     app.update();
-    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
+    assert_eq!(TICKS.get(), 2);
     assert_eq!(counter(&app, e), u32::MAX);
 }
 
@@ -577,7 +577,7 @@ fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
     assert_eq!(mirror(&app, m).value, 0);
     app.update();
-    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
+    assert_eq!(TICKS.get(), 2);
 }
 
 #[test]
