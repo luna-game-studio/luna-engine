@@ -360,6 +360,7 @@ impl Cache {
         widgets::split::sync(world);
         self.run(world);
         widgets::split::paint(world);
+        widgets::joystick::sync(world);
     }
 
     fn run(&mut self, world: &mut World) {

@@ -44,6 +44,7 @@ pub use focus::{
 };
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
 pub(crate) use hit::local as local_point;
+pub(crate) use hit::shown_in;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
@@ -196,6 +197,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             emit(world, log, record_bytes(ev.record));
         }
         if f != MOUSE_IGNORE && widgets::split::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::joystick::touch(world, n, ev.record, ev.at) {
             return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
