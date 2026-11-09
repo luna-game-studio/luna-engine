@@ -173,7 +173,7 @@ The per-frame work budget of a Sandboxed Module; running out is `LIMIT` and faul
 _Avoid_: Gas, instruction budget
 
 **Script Realm**:
-The separate JavaScript global object Script Modules run in on the web, from which non-deterministic globals are removed.
+The separate JavaScript global object a trusted Script Module runs in on the web, one per load, from which non-deterministic globals are removed.
 _Avoid_: Sandbox (it is not one), iframe (for the concept)
 
 **Replica**:

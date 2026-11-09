@@ -34,7 +34,7 @@ examples = [
 id = "script.list"
 kind = "capability"
 summary = "Lists the script modules with their state, backend, trust, entry file and last error."
-details = "Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`, or `v8` for a trusted module in a build with the feature `v8`), `trust` (`own` or `none`) and `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null."
+details = "Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; for a trusted module `v8` in a native build with the feature `v8`, `browser` in the web build), `trust` (`own` or `none`) and `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null."
 see_also = ["script.load", "module.list"]
 
 [[entry]]
