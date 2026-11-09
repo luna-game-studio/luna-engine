@@ -55,6 +55,13 @@ fn install(test: &str, target: Target) -> PathBuf {
         dir.join("badge.toml"),
     )
     .unwrap();
+    let workspace = workspace();
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    for f in std::fs::read_dir(workspace.join("crates/luna-example-hot-ui/docs")).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
+    }
     dst
 }
 
@@ -97,4 +104,15 @@ fn a_native_hot_module_spawns_a_kind_it_defined() {
 #[test]
 fn a_wasm_hot_module_spawns_a_kind_it_defined() {
     spawns_a_kind_it_defined("wasm_ui_kind", Target::Wasm);
+}
+
+#[test]
+fn the_badge_module_documents_everything_it_registers() {
+    let path = install("badge_docs", Target::Wasm);
+    let make_app = || {
+        let mut ui = UiTestApp::new();
+        ui.app.load_hot_module(&path).unwrap();
+        ui.app
+    };
+    luna_app::testing::check_docs(make_app, "badge").unwrap();
 }

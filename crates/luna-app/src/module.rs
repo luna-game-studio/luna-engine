@@ -176,7 +176,8 @@ pub struct ModuleManifest {
     pub grants: Grants,
     #[serde(default)]
     pub limits: Limits,
-    /// The module's documentation directory, `crates/<crate>/docs` for engine modules.
+    /// The module's doc directory: `crates/<crate>/docs` for static modules (relative to the
+    /// docs root), relative to the sidecar for hot modules, which load every `*.toml` in it.
     #[serde(default)]
     pub docs: Option<String>,
 }
@@ -255,6 +256,12 @@ impl ModuleManifest {
         c.gpu.extend(names.iter().map(|n| n.to_string()));
         self
     }
+
+    /// Names the module's doc directory.
+    pub fn docs_dir(mut self, dir: impl Into<String>) -> Self {
+        self.docs = Some(dir.into());
+        self
+    }
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.
@@ -274,6 +281,11 @@ pub fn set_state_blob(world: &mut World, module: &str, blob: &str, bytes: impl I
 pub trait Module: Send + 'static {
     fn manifest(&self) -> ModuleManifest;
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError>;
+    /// The module's embedded doc files; the host loads them with the module and drops them on
+    /// unload. Hot modules' docs are read from the directory their manifest names instead.
+    fn docs(&self) -> Vec<crate::DocFile> {
+        Vec::new()
+    }
     /// Runs after the module's systems and capabilities are removed. World data stays.
     fn unload(&mut self, _world: &mut World) {}
     /// True once the module's code failed while running (a panic or an error status). The App

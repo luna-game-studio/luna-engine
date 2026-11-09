@@ -40,7 +40,14 @@ pub struct LogicModule;
 
 impl Module for LogicModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION"))
+        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION")).docs_dir("crates/luna-logic/docs")
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-logic/docs/logic.toml",
+            include_str!("../docs/logic.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -1,0 +1,24 @@
+# luna-ecs: the components, channels and singletons the World registers itself.
+
+[[entry]]
+id = "luna-ecs::Hierarchy"
+kind = "component"
+summary = "An entity's links in the hierarchy."
+details = "An entity's links in the hierarchy. Only `World::attach`, `World::detach`, `World::move_before` and despawning change them; queries cannot write them."
+fields = [
+  { name = "parent", type = "entity" },
+  { name = "first_child", type = "entity" },
+  { name = "last_child", type = "entity" },
+  { name = "next_sibling", type = "entity" },
+  { name = "prev_sibling", type = "entity" },
+]
+
+[[entry]]
+id = "luna-ecs::Prefab"
+kind = "component"
+summary = "Marks an entity of a prefab: queries skip it unless they name `Prefab`."
+
+[[entry]]
+id = "luna-ecs::Disabled"
+kind = "component"
+summary = "Marks a switched-off entity: queries skip it unless they name `Disabled`."

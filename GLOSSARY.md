@@ -186,6 +186,14 @@ The native process that speaks MCP to the agent and forwards Capability invocati
 **Engine Link**:
 The WebSocket connection a running engine opens to the MCP Bridge; the Bridge fetches the Capability Catalog and invokes Capabilities over it.
 
+**Doc Entry**:
+One structured description of a code id (a Capability, Component, Event Channel, Singleton, API Table entry, host or C function) or an Operation, kept inside its Module's `docs/` directory and served by the engine while the Module is loaded.
+_Avoid_: Doc section (the markdown design docs are for people)
+
+**Operation**:
+A Doc Entry that guides a task: its goal, the steps, the entries it uses and an example.
+_Avoid_: Recipe, tutorial
+
 ## Rendering
 
 **RHI**:

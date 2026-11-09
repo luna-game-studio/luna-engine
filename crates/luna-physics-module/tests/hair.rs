@@ -270,3 +270,8 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
     run(&mut app, 1);
     assert_eq!(f(&stats(&mut app)["strand_draws"]), 0.0);
 }
+
+#[test]
+fn the_physics_hair_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(|| app(Backend::Null).unwrap(), "luna.physics_hair").unwrap();
+}

@@ -150,6 +150,16 @@ static int physics(void) {
     CHECK(luna_physics_stats(app, &stats) == LUNA_OK);
     CHECK(stats.bodies == 2 && stats.steps == 180);
 
+    /* The engine's docs describe its C functions. */
+    LunaBuf doc = {0};
+    const char *doc_id = "luna_physics_raycast";
+    CHECK(luna_docs_get(app, doc_id, strlen(doc_id), &doc) == LUNA_OK);
+    int is_c_function = 0;
+    for (size_t i = 0; i + 12 <= doc.len; i++)
+        is_c_function |= memcmp(doc.ptr + i, "\"c_function\"", 12) == 0;
+    CHECK(is_c_function);
+    CHECK(luna_buf_free(&doc) == LUNA_OK);
+
     /* Save, throw the ball up, roll back: the ray finds it resting again. */
     LunaBuf state = {0};
     CHECK(luna_physics_save_state(app, &state) == LUNA_OK && state.len > 0);

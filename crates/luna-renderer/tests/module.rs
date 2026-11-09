@@ -875,3 +875,8 @@ fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass
     assert!(passes.contains(&"debug_draw".to_owned()), "{passes:?}");
     assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
 }
+
+#[test]
+fn the_renderer_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(scene, RENDERER).unwrap();
+}

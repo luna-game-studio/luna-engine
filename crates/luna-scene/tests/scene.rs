@@ -190,3 +190,8 @@ fn an_interpolated_entity_is_drawn_between_its_last_two_fixed_steps() {
     app.update();
     assert!(app.world.get::<RenderTransform>(e).is_none());
 }
+
+#[test]
+fn the_scene_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(app, luna_scene::SCENE).unwrap();
+}
