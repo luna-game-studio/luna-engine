@@ -12,11 +12,12 @@ const HERE = import.meta.url;
 // Realms by id; 0 is never one.
 const realms = [null];
 
-/** Makes the realm of script module `name`: prunes its globals with `prune`, binds the raw
+/** Makes the realm of script module `name`: runs `prelude` (the pruning and `luna.math`) as
+ *  its global code, binds the raw
  *  functions of `table` (`[name, kinds]`, kinds one letter per argument: `n` number, `t` text,
  *  `b` bytes, `i` ids) to the engine module's `exports`, and hands them to the runtime through
  *  `__luna_raw`. `shared` is what the engine's raw export acts on. */
-export function luna_realm_new(name, shared, exports, memory, table, statuses, prune) {
+export function luna_realm_new(name, shared, exports, memory, table, statuses, prelude) {
   const frame = document.createElement("iframe");
   frame.hidden = true;
   frame.dataset.lunaScript = name;
@@ -24,7 +25,7 @@ export function luna_realm_new(name, shared, exports, memory, table, statuses, p
   const w = frame.contentWindow;
   // Indirect: code runs as the realm's global code. Kept before the pruning removes `eval`.
   const evaluate = w.eval;
-  evaluate(prune);
+  evaluate(prelude);
   const r = {
     frame, w, evaluate, shared, exports, memory,
     code: new Map(), modules: new Map(), ns: null, out: "",

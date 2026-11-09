@@ -186,9 +186,14 @@ impl Host {
     }
 
     /// Runs `script.eval`'s code, module `entry`, with `scope`; returns the JSON of
-    /// `{ value, logs }`.
-    pub(crate) fn eval(&self, scope: &mut Scope, entry: &str) -> Result<Option<String>, Fail> {
-        self.enter(Some(scope), |e| e.script_eval(entry))
+    /// `{ value, logs }`. With `test`, runs that test of the test file `entry` instead.
+    pub(crate) fn eval(
+        &self,
+        scope: &mut Scope,
+        entry: &str,
+        test: Option<&str>,
+    ) -> Result<Option<String>, Fail> {
+        self.enter(Some(scope), |e| e.script_eval(entry, test))
     }
 
     /// Evaluates the entry module and calls its `load()`.

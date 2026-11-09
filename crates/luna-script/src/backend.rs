@@ -23,7 +23,7 @@ pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
 /// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
 /// `Function` is kept for the runtime, which takes it and removes the global before any
 /// script runs.
-pub(crate) const PRUNE: &str = r#"(() => {
+const PRUNE: &str = r#"(() => {
   Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });
   const gone = (name, use) => ({
     get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
@@ -41,6 +41,23 @@ pub(crate) const PRUNE: &str = r#"(() => {
   delete Math.random;
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
 })();"#;
+
+/// `luna.math` (`runtime/math.js`): the body of a function that returns its functions. The
+/// runtime takes it from the raw function `math_source` and compiles it when a script first
+/// uses it (QuickJS-NG spends about a millisecond on it), or as it starts in a `platform`
+/// module, whose `Math` gets it.
+pub(crate) const MATH: &str = include_str!("runtime/math.js");
+
+/// The global code every context runs before the runtime: the pruning, and in a module whose
+/// manifest says `determinism = "platform"` a global telling the runtime so.
+pub(crate) fn prelude(platform: bool) -> String {
+    let platform = if platform {
+        "Object.defineProperty(globalThis, \"__luna_platform\", { value: true, configurable: true });"
+    } else {
+        ""
+    };
+    format!("{PRUNE}\n{platform}")
+}
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once
 /// through a global it deletes before any script runs.
@@ -172,9 +189,11 @@ pub(crate) trait Engine: Send + Sync {
         exclusive: bool,
     ) -> Result<(), Fail>;
     /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
-    /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. Only the sandbox runs it.
-    fn script_eval(&self, entry: &str) -> Result<Option<String>, Fail> {
-        let _ = entry;
+    /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
+    /// script module's test file and the runtime's `script_test` runs its export `test` (or,
+    /// for "", lists its tests). Only QuickJS-NG runs them.
+    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
+        let _ = (entry, test);
         Err((status::PANIC, "script.eval runs on QuickJS-NG only".into()))
     }
     /// Refills a sandboxed module's fuel; engines without fuel ignore it.

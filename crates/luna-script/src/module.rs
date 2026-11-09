@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{Determinism, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{ComponentId, World};
 use serde_json::{Value, json};
 
@@ -51,7 +51,8 @@ impl ScriptModule {
     fn start(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
-        let program = Program::build(&self.source, &self.entry, |import| {
+        let platform = self.manifest.determinism == Determinism::Platform;
+        let program = Program::build(&self.source, &self.entry, platform, |import| {
             let exports = ctx.dependency(import).ok_or_else(|| {
                 format!(
                     "a script module imports only `luna`, its own files by relative paths and \

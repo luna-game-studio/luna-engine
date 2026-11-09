@@ -16,6 +16,34 @@ export declare class Status extends Error {
   readonly code: StatusName;
 }
 
+/** The transcendental `Math` functions computed from basic arithmetic: the same bits on every
+ *  engine and target, and as luna's Rust modules compute them (the Rust `libm`). A module
+ *  whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+export declare const math: {
+  readonly sin: (x: number) => number;
+  readonly cos: (x: number) => number;
+  readonly tan: (x: number) => number;
+  readonly asin: (x: number) => number;
+  readonly acos: (x: number) => number;
+  readonly atan: (x: number) => number;
+  readonly atan2: (y: number, x: number) => number;
+  readonly exp: (x: number) => number;
+  readonly expm1: (x: number) => number;
+  readonly log: (x: number) => number;
+  readonly log1p: (x: number) => number;
+  readonly log2: (x: number) => number;
+  readonly log10: (x: number) => number;
+  readonly pow: (x: number, y: number) => number;
+  readonly cbrt: (x: number) => number;
+  readonly hypot: (...values: number[]) => number;
+  readonly sinh: (x: number) => number;
+  readonly cosh: (x: number) => number;
+  readonly tanh: (x: number) => number;
+  readonly asinh: (x: number) => number;
+  readonly acosh: (x: number) => number;
+  readonly atanh: (x: number) => number;
+};
+
 /** A field type: one scalar of `kind`, or `count` of them. */
 export interface FieldType<K extends string = string, N extends number = number> {
   readonly kind: K;
@@ -333,4 +361,21 @@ export interface EvalLuna {
    *  grants open, a mutating or destructive one only when `grants.invoke` names its area. */
   invoke(id: string, args?: object): any;
   readonly Status: typeof Status;
+}
+
+/** What each `test_*` export of a script module's `*.test.ts` file gets: the test's App, which
+ *  has the module. Writes to `world` apply at once. */
+export interface Test {
+  readonly world: EvalWorld;
+  api<E>(table: ApiTable<E>): E;
+  api(table: string): any;
+  invoke(id: string, args?: object): any;
+  /** Runs `n` (1) frames of the App. */
+  update(n?: number): void;
+  /** Runs `n` (1) fixed steps of the App. */
+  fixed(n?: number): void;
+  /** Throws `message` unless `ok`. */
+  assert(ok: unknown, message?: string): void;
+  /** Throws unless `actual` is `expected`: the same value, or the same JSON. */
+  equal<T>(actual: T, expected: T, message?: string): void;
 }

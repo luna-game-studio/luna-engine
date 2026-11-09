@@ -2832,6 +2832,7 @@ dependencies = [
 name = "luna-script"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "luna-abi",
  "luna-app",
  "luna-ecs",

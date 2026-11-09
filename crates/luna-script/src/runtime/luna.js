@@ -7,6 +7,34 @@ delete globalThis.__luna_raw;
 const compile = globalThis.__luna_function;
 delete globalThis.__luna_function;
 
+/** `sin`, `cos`, `pow` and the other transcendental `Math` functions computed from basic
+ *  arithmetic: the same bits on every engine and target, and as luna's Rust modules compute
+ *  them. A module whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+export const math = {};
+{
+  const platform = globalThis.__luna_platform === true;
+  delete globalThis.__luna_platform;
+  const names = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "expm1", "log",
+    "log1p", "log2", "log10", "pow", "cbrt", "hypot", "sinh", "cosh", "tanh", "asinh", "acosh",
+    "atanh"];
+  // Compiled on first use: until then each name is a getter that compiles them and puts them
+  // in its place.
+  const fill = () => {
+    const f = compile(raw.math_source())();
+    for (const k of names) Object.defineProperty(math, k, { value: f[k], enumerable: true });
+    Object.freeze(math);
+    return f;
+  };
+  for (const k of names) {
+    Object.defineProperty(math, k, { get() { return fill()[k]; }, enumerable: true, configurable: true });
+  }
+  Object.preventExtensions(math);
+  if (platform) {
+    const f = fill();
+    for (const k of names) Object.defineProperty(Math, k, { value: f[k], writable: false, configurable: false });
+  }
+}
+
 const CODES = raw.statuses;
 const NAMES = {};
 for (const k in CODES) NAMES[CODES[k]] = k;
@@ -743,12 +771,48 @@ raw.script_eval = async function (fn) {
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
+  const value = await fn(Object.freeze({ world: evalWorld, api: anyApi(), invoke, Status }));
+  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+};
+
+/** `luna.api` of eval code and tests: a wrapper over any table, exclusive entries too. */
+function anyApi() {
   const tables = new Map();
-  const api = (table) => {
+  return (table) => {
     const name = tableName(table, "luna.api()");
     if (!tables.has(name)) tables.set(name, wrap(name));
     return tables.get(name);
   };
-  const value = await fn(Object.freeze({ world: evalWorld, api, invoke, Status }));
-  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+}
+
+// ---- script module tests ----
+
+const shown = (v) => JSON.stringify(v, bigints) ?? String(v);
+
+/** Runs export `name` of test file `tests` with `t`; for "", lists its `test_*` exports.
+ *  Resolves to JSON. */
+raw.script_test = async function (tests, name) {
+  if (name === "") {
+    const names = Object.keys(tests).filter((k) => k.startsWith("test_") && typeof tests[k] === "function");
+    return JSON.stringify(names);
+  }
+  const t = Object.freeze({
+    world: evalWorld,
+    api: anyApi(),
+    invoke,
+    /** Runs `n` frames of the App. */
+    update(n = 1) { check(raw.step(0, n)); },
+    /** Runs `n` fixed steps of the App. */
+    fixed(n = 1) { check(raw.step(1, n)); },
+    assert(ok, message) {
+      if (!ok) throw new Error(message ?? "assertion failed");
+    },
+    /** `actual` is `expected`: the same value, or the same JSON. */
+    equal(actual, expected, message) {
+      if (Object.is(actual, expected) || shown(actual) === shown(expected)) return;
+      throw new Error(`${message ? message + ": " : ""}${shown(actual)}, expected ${shown(expected)}`);
+    },
+  });
+  await tests[name](t);
+  return "null";
 };

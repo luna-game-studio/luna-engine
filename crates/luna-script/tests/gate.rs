@@ -14,6 +14,9 @@
 //! 2 to 24 rows), one that reads another entity's component per row with `chunk.get`, and one
 //! where a tenth of a million entities send an event that a second system reads.
 //!
+//! The math gate times `luna.math.sin` against the engine's `Math.sin` on V8 over the math
+//! fixture's 100,000 inputs, 20 passes per run.
+//!
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
 //!
@@ -561,6 +564,44 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     let median = times[times.len() / 2];
     println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
     assert!(median <= 5.0, "{median:.3} ms");
+}
+
+/// Milliseconds for `reps` passes of `luna.math.sin`, or of the engine's `Math.sin`, over the
+/// 100,000 inputs of the math fixture, median of 9 after 2 warm-up runs.
+fn sin_ms(app: &mut App, engine: bool, reps: u32) -> f64 {
+    let args = json!({ "op": "sin", "engine": engine, "reps": reps });
+    let mut run = || {
+        let t = Instant::now();
+        app.invoke("mathbits.time", args.clone()).unwrap();
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    run();
+    run();
+    let mut times: Vec<f64> = (0..9).map(|_| run()).collect();
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+#[cfg(feature = "v8")]
+fn luna_math_sin_on_v8_stays_within_3x_the_engines_math_sin() {
+    let mut app = with_backend(Backend::V8, || {
+        let mut app = app();
+        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.toml").unwrap();
+        app
+    });
+    let luna = sin_ms(&mut app, false, 20);
+    let engine = sin_ms(&mut app, true, 20);
+    let each = |ms: f64| ms * 1e6 / 2e6;
+    println!(
+        "2M sin on V8: luna.math {luna:.2} ms ({:.1} ns each), Math.sin {engine:.2} ms ({:.1} ns \
+         each), {:.2}x",
+        each(luna),
+        each(engine),
+        luna / engine
+    );
+    assert!(luna <= 3.0 * engine, "{luna:.2} ms against {engine:.2} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.

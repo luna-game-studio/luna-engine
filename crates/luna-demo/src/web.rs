@@ -211,3 +211,92 @@ pub fn script_gate() -> String {
     })
     .to_string()
 }
+
+/// An example script module's name, manifest, entry file and files, its tests among them.
+type Example = (
+    &'static str,
+    &'static str,
+    &'static str,
+    [(&'static str, &'static str); 2],
+);
+
+const EXAMPLES: [Example; 2] = [
+    (
+        "example.counter_js",
+        include_str!("../../luna-script/examples/counter/counter.toml"),
+        "counter.ts",
+        [
+            (
+                "counter.ts",
+                include_str!("../../luna-script/examples/counter/counter.ts"),
+            ),
+            (
+                "counter.test.ts",
+                include_str!("../../luna-script/examples/counter/counter.test.ts"),
+            ),
+        ],
+    ),
+    (
+        "example.orbit",
+        include_str!("../../luna-script/examples/orbit/orbit.toml"),
+        "orbit.ts",
+        [
+            (
+                "orbit.ts",
+                include_str!("../../luna-script/examples/orbit/orbit.ts"),
+            ),
+            (
+                "orbit.test.ts",
+                include_str!("../../luna-script/examples/orbit/orbit.test.ts"),
+            ),
+        ],
+    ),
+];
+
+/// An App of its own with the script host and example `e`.
+fn example_app(e: &Example) -> luna::App {
+    let mut app = luna::App::new();
+    app.add_module(luna::luna_script::ScriptHost)
+        .expect("luna.script module");
+    luna::luna_script::load_files(&mut app, e.1, e.2, e.3).expect("the example script module");
+    app
+}
+
+/// Runs the example script modules' tests on the browser backend and on QuickJS-NG in the
+/// engine module, and steps the `platform` orbit example 200 fixed steps with 300 bodies on
+/// each, hashing the snapshot of its tree (FNV-1a). Returns the JSON of `ran`, `problems` and
+/// `orbit`, the hash by backend. The browser smoke calls it from the page.
+#[wasm_bindgen]
+pub fn script_tests() -> String {
+    use luna::luna_script::testing::{Backend, run_script_tests, with_backend};
+    let mut ran = 0;
+    let mut problems = Vec::new();
+    for e in &EXAMPLES {
+        match run_script_tests(|| example_app(e), e.0, e.3) {
+            Ok(n) => ran += n,
+            Err(p) => problems.extend(p),
+        }
+    }
+    let orbit = |backend: Backend| {
+        with_backend(backend, || {
+            let mut app = example_app(&EXAMPLES[1]);
+            let args = serde_json::json!({ "count": 300 });
+            app.invoke("orbit.spawn", args).expect("bodies");
+            app.run_fixed(200);
+            let root = app.world.find_singleton("example.orbit");
+            let tree = app.world.snapshot_tree(root.expect("the orbit"));
+            let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            let hash = tree
+                .expect("a snapshot")
+                .iter()
+                .fold(0xcbf29ce484222325, fnv);
+            format!("{hash:016x}")
+        })
+    };
+    serde_json::json!({
+        "ran": ran,
+        "problems": problems,
+        "orbit": { "browser": orbit(Backend::Browser), "quickjs": orbit(Backend::QuickJs) },
+    })
+    .to_string()
+}

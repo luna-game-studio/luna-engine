@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use luna_app::testing::{check_capabilities, check_docs, check_module};
 use luna_app::{App, ModuleState};
-use luna_script::testing::check_script_module;
+use luna_script::testing::{backends, check_script_module, run_script_tests};
 use serde_json::json;
 
 fn counter_app() -> App {
@@ -23,7 +23,7 @@ fn the_script_host_keeps_the_module_contract() {
 
 #[test]
 fn a_script_module_registers_its_contract_and_systems() {
-    check_script_module(counter_app, "example.counter_js").unwrap();
+    check_script_module(counter_app, "examples/counter").unwrap();
     let app = counter_app();
     let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);
@@ -32,6 +32,52 @@ fn a_script_module_registers_its_contract_and_systems() {
         m.systems,
         ["example.counter_js.increment", "example.counter_js.scale"]
     );
+}
+
+const TESTED: &str = r#"
+import { component, system, u32 } from "luna";
+export const N = component("t.tested::N", { n: u32 });
+export function load() {
+  system({ name: "t.tested.count", stage: "fixed", query: { write: [N] }, run(chunk) {
+    const n = chunk.write(N);
+    for (let i = 0; i < chunk.len; i++) n.setN(i, n.n(i) + 1);
+  } });
+}
+"#;
+
+const TESTED_TESTS: &str = r#"import type { Test } from "luna";
+import { N } from "t.tested";
+
+export function test_counts_fixed_steps(t: Test): void {
+  const e = t.world.spawn([[N, { n: 0 }]]);
+  t.fixed(3);
+  t.equal(t.world.get(e, N)?.n, 3);
+}
+
+export function test_fails(t: Test): void {
+  const two: number = 1 + 1;
+  t.equal(two, 3, "arithmetic");
+}
+"#;
+
+#[test]
+fn a_script_test_failure_reports_its_typescript_position() {
+    let make_app = || {
+        let mut app = app();
+        ts(&mut app, "t.tested", "", TESTED).unwrap();
+        app
+    };
+    let files = [("main.ts", TESTED), ("main.test.ts", TESTED_TESTS)];
+    let problems = run_script_tests(make_app, "t.tested", files).unwrap_err();
+    let line = TESTED_TESTS
+        .lines()
+        .position(|l| l.contains("\"arithmetic\""));
+    let at = format!("main.test.ts:{}:", line.unwrap() + 1);
+    assert_eq!(problems.len(), backends().len(), "{problems:#?}");
+    for p in &problems {
+        assert!(p.contains("test_fails") && p.contains(&at), "{p}");
+        assert!(p.contains("arithmetic: 2, expected 3"), "{p}");
+    }
 }
 
 #[test]

@@ -176,6 +176,76 @@ fn contract(app: &App, name: &str) -> Result<String, String> {
     Ok(ContractModule::new(&app.world, &exports).js())
 }
 
+/// Runs `host`'s module `entry` as eval code at `app`'s invoke boundary (or its test `test`);
+/// its commands apply as it makes them.
+fn call(
+    app: &mut App,
+    host: &Host,
+    boundary: &Boundary,
+    eval: Eval,
+    entry: &str,
+    test: Option<&str>,
+) -> Result<Option<String>, Fail> {
+    let mut cmds = app.world.commands();
+    let app: *mut App = app;
+    let mut scope = Scope::Invoke {
+        // SAFETY: `app` is the caller's exclusive App; the scope's pointers are its only users
+        // until the call returns.
+        world: unsafe { &mut (*app).world },
+        app,
+        boundary,
+        cmds: &mut cmds,
+        eval: Some(eval),
+    };
+    let r = host.eval(&mut scope, entry, test);
+    drop(scope);
+    // SAFETY: the scope is done with the App.
+    let app = unsafe { &mut *app };
+    cmds.apply(&mut app.world);
+    r
+}
+
+/// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
+/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`.
+/// The test gets `t`: `luna.world`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
+/// `test` "" it returns the JSON list of the file's tests.
+pub(crate) fn test(
+    app: &mut App,
+    source: &Source,
+    file: &str,
+    test: &str,
+    platform: bool,
+) -> Result<String, String> {
+    let all = vec!["*".to_string()];
+    let everything = Grants {
+        world_write: all.clone(),
+        send: all.clone(),
+        invoke: all,
+        ..Grants::default()
+    };
+    let grants = concrete(app, everything);
+    let areas = app.capabilities().iter();
+    let mut named: Vec<String> = areas
+        .map(|(_, d)| d.id.split('.').next().unwrap_or(&d.id).to_string())
+        .collect();
+    named.sort();
+    named.dedup();
+    let boundary = app.boundary(&grants);
+    let program = Program::build(source, file, platform, |name| contract(app, name))?;
+    let program = Arc::new(program);
+    let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
+    let eval = Eval {
+        apis: Vec::new(),
+        host: None,
+        named,
+        test: true,
+    };
+    match call(app, &host, &boundary, eval, file, Some(test)) {
+        Ok(text) => Ok(text.unwrap_or_else(|| "null".into())),
+        Err((_, why)) => Err(why),
+    }
+}
+
 /// Runs `script.eval { code, lang?, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     if crate::settings(&app.world).eval != 1 {
@@ -225,7 +295,8 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let entry = format!("eval.{lang}");
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
-    let program = Program::build(&source, &entry, |name| contract(app, name)).map_err(invalid)?;
+    let program =
+        Program::build(&source, &entry, false, |name| contract(app, name)).map_err(invalid)?;
     // The sandbox, whatever backend trusted modules run on.
     let host = Host::new(
         ID,
@@ -236,28 +307,13 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     )
     .map_err(CapError::Failed)?;
 
-    let mut cmds = app.world.commands();
-    let host_singleton = app.world.find_singleton(MODULE);
-    let app: *mut App = app;
-    let mut scope = Scope::Invoke {
-        // SAFETY: `app` is the handler's exclusive App; the scope's pointers are its only users
-        // until the call returns.
-        world: unsafe { &mut (*app).world },
-        app,
-        boundary: &boundary,
-        cmds: &mut cmds,
-        eval: Some(Eval {
-            apis: Vec::new(),
-            host: host_singleton,
-            named,
-        }),
+    let eval = Eval {
+        apis: Vec::new(),
+        host: app.world.find_singleton(MODULE),
+        named,
+        test: false,
     };
-    let r = host.eval(&mut scope, &entry);
-    drop(scope);
-    // SAFETY: the scope is done with the App.
-    let app = unsafe { &mut *app };
-    cmds.apply(&mut app.world);
-    match r {
+    match call(app, &host, &boundary, eval, &entry, None) {
         Ok(Some(text)) => serde_json::from_str(&text)
             .map_err(|e| CapError::Failed(format!("the eval's result is not JSON: {e}"))),
         Ok(None) => Err(CapError::Failed("the eval returned no result".into())),

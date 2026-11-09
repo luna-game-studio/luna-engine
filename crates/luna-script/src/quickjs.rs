@@ -15,7 +15,7 @@ use rquickjs::{
     Value, qjs,
 };
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, prelude, thrown};
 use crate::raw::{Arg, Fail, Kind, RAW, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
@@ -328,7 +328,7 @@ impl QuickJs {
         let ctx = Context::full(&rt).map_err(fail)?;
         let raw = ctx.with(|ctx| {
             let r = (|| {
-                ctx.eval::<(), _>(PRUNE)?;
+                ctx.eval::<(), _>(prelude(program.platform))?;
                 let raw = Object::new(ctx.clone())?;
                 install(&ctx, &raw, &shared)?;
                 ctx.globals().set("__luna_raw", raw.clone())?;
@@ -483,14 +483,20 @@ impl Engine for QuickJs {
         )
     }
 
-    fn script_eval(&self, entry: &str) -> Result<Option<String>, Fail> {
+    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
         let code = self.program.code(entry).unwrap_or_default();
         self.call(
             |ctx, raw| {
                 let (m, done) = Module::declare(ctx.clone(), entry, code)?.eval()?;
                 done.finish::<()>()?;
-                let f = m.namespace()?.get::<_, Function>("default")?;
-                raw.get::<_, Function>("script_eval")?.call((f,))
+                let ns = m.namespace()?;
+                match test {
+                    None => {
+                        let f = ns.get::<_, Function>("default")?;
+                        raw.get::<_, Function>("script_eval")?.call((f,))
+                    }
+                    Some(name) => raw.get::<_, Function>("script_test")?.call((ns, name)),
+                }
             },
             |_, v| v.as_string().and_then(|s| s.to_string().ok()),
         )

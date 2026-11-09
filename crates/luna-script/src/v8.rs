@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, Once};
 use luna_abi::status;
 use v8::Local;
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};
 use crate::raw::{Arg, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
@@ -609,7 +609,8 @@ impl V8 {
             v8::scope!(let hs, &mut *locker);
             let context = v8::Context::new(hs, Default::default());
             let scope = &mut v8::ContextScope::new(hs, context);
-            Self::setup(scope, &heap, &bound, context).map_err(|(_, why)| why)?
+            let prelude = crate::backend::prelude(program.platform);
+            Self::setup(scope, &heap, &bound, context, &prelude).map_err(|(_, why)| why)?
         };
         Ok(V8 {
             kept: Mutex::new(kept),
@@ -626,10 +627,11 @@ impl V8 {
         heap: &Heap,
         bound: &[Bound],
         context: Local<v8::Context>,
+        prelude: &str,
     ) -> Result<Kept, Fail> {
         {
             v8::tc_scope!(let tc, &mut *scope);
-            let code = v8::String::new(tc, PRUNE).expect("the pruning script");
+            let code = v8::String::new(tc, prelude).expect("the prelude");
             let r = v8::Script::compile(tc, code, None).and_then(|s| s.run(tc));
             if r.is_none() {
                 let (e, m) = (tc.exception(), tc.message());

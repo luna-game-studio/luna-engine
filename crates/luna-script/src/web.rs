@@ -20,7 +20,7 @@ use luna_abi::status;
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, prelude, thrown};
 use crate::esm::{FunctionModule, function_module};
 use crate::raw::{Arg, Fail, Kind, RAW, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
@@ -36,7 +36,7 @@ extern "C" {
         memory: JsValue,
         table: &str,
         statuses: &str,
-        prune: &str,
+        prelude: &str,
     ) -> Result<u32, JsValue>;
     fn luna_realm_define(realm: u32, name: &str, code: &str);
     fn luna_realm_call(realm: u32, what: &str, index: u32, text: &str) -> i32;
@@ -116,7 +116,7 @@ impl Browser {
             wasm_bindgen::memory(),
             &json!(table).to_string(),
             &Json::Object(statuses).to_string(),
-            PRUNE,
+            &prelude(program.platform),
         )
         .map_err(|e| format!("cannot make the script realm: {e:?}"))?;
         let b = Browser {
