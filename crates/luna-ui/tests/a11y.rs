@@ -500,3 +500,51 @@ fn focus_changes_are_announced_without_a_reader() {
         [("OK, button".to_string(), false)]
     );
 }
+
+// Keys that serve readers.
+
+#[test]
+fn arrows_on_a_focused_split_dragger_move_its_bar() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let s = ui.spawn("hsplit", root);
+    set_size(ui.world(), s, [500.0, 500.0], false).unwrap();
+    ui.spawn("control", s);
+    ui.spawn("control", s);
+    ui.step();
+    attach(&mut ui);
+    let d = split_draggers(ui.world(), s)[0];
+    assert_eq!(node(&mut ui, d).role(), Role::Splitter);
+    let before = split_offsets(ui.world(), s)[0];
+    grab_focus(ui.world(), d).unwrap();
+    ui.action("ui_right");
+    assert!(split_offsets(ui.world(), s)[0] > before);
+    assert_eq!(
+        focus_owner(&ui.app.world, root),
+        Some(d),
+        "the arrow did not navigate"
+    );
+}
+
+#[test]
+fn the_keyboard_drag_key_is_used_up() {
+    let mut ui = UiTestApp::new();
+    let src = spawn(&mut ui, "control", "");
+    ui.get_mut::<UiFocus>(src).mode = FOCUS_ALL;
+    let source = UiDragSource {
+        preview: None,
+        kind: 0,
+    };
+    ui.world().insert(src, (source,));
+    let w = ui.world();
+    let action = luna_platform_module::action(w, "ui_accessibility_drag_and_drop").unwrap();
+    let blob = w.register_blob(luna_platform_module::BINDINGS);
+    w.set_blob(action, blob, b"F12".to_vec());
+    grab_focus(ui.world(), src).unwrap();
+    let channel = unhandled_channel(ui.world());
+    let mut cursor = ui.world().channel_cursor(channel);
+    ui.key("F12", true);
+    assert!(dragging(ui.world()));
+    let left = ui.world().read_events(&mut cursor).unwrap().count();
+    assert_eq!(left, 0, "the press is handled");
+}
