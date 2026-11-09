@@ -1057,9 +1057,9 @@ impl MultilineEdit<'_> {
             };
             let is_string_key = self.b.has_delimiter(DelimiterKind::String, &s);
             let mut offset = 1;
-            if is_string_key && cc > 0 && !is_symbol(line[cc - 1]) && post.is_none() {
-                self.insert_text_at_caret(&s, Some(i));
-            } else if cc < line.len() && !is_symbol(line[cc]) {
+            // After a word a string key opens nothing; before a word no brace closes.
+            let after_word = is_string_key && cc > 0 && !is_symbol(line[cc - 1]) && post.is_none();
+            if after_word || (cc < line.len() && !is_symbol(line[cc])) {
                 self.insert_text_at_caret(&s, Some(i));
             } else if let Some(p) = post
                 && self.b.brace_pairs()[p].1.starts_with(ch)
