@@ -225,7 +225,10 @@ fn a_platform_module_may_not_use_the_power_operator() {
     let mut app = app();
     let r = ts(&mut app, "t.pow", "determinism = \"platform\"\n", code);
     let why = r.unwrap_err().to_string();
-    assert!(why.contains("Math.pow") && why.contains("main.ts:3:3"), "{why}");
+    assert!(
+        why.contains("Math.pow") && why.contains("main.ts:3:3"),
+        "{why}"
+    );
     // Elsewhere `**` is the engine's, as any `Math` function is.
     let mut app = common::app();
     ts(&mut app, "t.pow", "", code).unwrap();

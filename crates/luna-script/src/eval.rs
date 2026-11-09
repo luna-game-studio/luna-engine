@@ -330,7 +330,8 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let entry = format!("eval.{lang}");
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
-    let program = Program::build(&source, &entry, false, |name| contract(app, name)).map_err(invalid)?;
+    let program =
+        Program::build(&source, &entry, false, |name| contract(app, name)).map_err(invalid)?;
     // The sandbox, whatever backend trusted modules run on.
     let host = Host::new(
         ID,
