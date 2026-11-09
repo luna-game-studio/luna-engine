@@ -5,5 +5,9 @@ fn main() {
     let code = ts2rs::translate(tsjs::BENCH_TS).unwrap_or_else(|e| panic!("{e}"));
     let ms = t.elapsed().as_secs_f64() * 1e3;
     std::fs::write(&out, &code).unwrap();
-    println!("{{\"translator\":\"ts2rs\",\"ms\":{ms:.3},\"bytes\":{},\"lines\":{}}}", code.len(), code.lines().count());
+    println!(
+        "{{\"translator\":\"ts2rs\",\"ms\":{ms:.3},\"bytes\":{},\"lines\":{}}}",
+        code.len(),
+        code.lines().count()
+    );
 }

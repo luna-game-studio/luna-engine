@@ -3,11 +3,7 @@
 //! system that did not translate or link, or a call whose entry check fails, runs interpreted
 //! through luna's runtime as before. `FUEL=1` counts QuickJS-NG's checkpoints in compiled code.
 
-mod rt;
-
-mod generated {
-    include!("gen.rs");
-}
+use rt_aot_bc::{generated, rt};
 
 use bench::{Bench, Chunk, Mode, Scenario, Script, SysDesc};
 use rt::{Cx, Exit};
@@ -30,7 +26,10 @@ impl<const FUEL: bool> Aot<FUEL> {
                 .enumerate()
                 .map(|(k, s)| {
                     let sys = generated::SYSTEMS.get(k)?.as_ref()?;
-                    assert_eq!(sys.name, s.name, "the generated module is for another script");
+                    assert_eq!(
+                        sys.name, s.name,
+                        "the generated module is for another script"
+                    );
                     let run = q.runs[k].clone().restore(&ctx).unwrap();
                     match rt::link(&ctx, sys, &run) {
                         Ok(cx) => Some(cx),
@@ -42,7 +41,11 @@ impl<const FUEL: bool> Aot<FUEL> {
                 })
                 .collect()
         });
-        Aot { q, cxs, fallbacks: 0 }
+        Aot {
+            q,
+            cxs,
+            fallbacks: 0,
+        }
     }
 }
 
@@ -67,7 +70,12 @@ impl<const FUEL: bool> Script for Aot<FUEL> {
 
 /// Runs `frames` frames of `scen` at `n` entities on `script` (made inside the World's load
 /// scope); returns the state hash.
-fn frames<S: Script>(scen: Scenario, n: usize, frames: usize, make: impl FnOnce() -> S) -> (u64, S) {
+fn frames<S: Script>(
+    scen: Scenario,
+    n: usize,
+    frames: usize,
+    make: impl FnOnce() -> S,
+) -> (u64, S) {
     let mut b = Bench::new(scen, n);
     let mut s = bench::with_world(b.world(), make);
     let systems = bench::with_world(b.world(), || s.systems());
@@ -110,10 +118,16 @@ fn main() {
     let js = tsjs::bench_js();
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("fuel") {
-        return fuel(&js, Scenario::parse(&args[2]).unwrap(), args[3].parse().unwrap());
+        return fuel(
+            &js,
+            Scenario::parse(&args[2]).unwrap(),
+            args[3].parse().unwrap(),
+        );
     }
     if std::env::var("FUEL").as_deref() == Ok("1") {
-        bench::main_for("aot-bc-fuel", &mut |_| Some(Box::new(Aot::<true>::new(&js))));
+        bench::main_for("aot-bc-fuel", &mut |_| {
+            Some(Box::new(Aot::<true>::new(&js)))
+        });
     } else {
         bench::main_for("aot-bc", &mut |_| Some(Box::new(Aot::<false>::new(&js))));
     }
@@ -171,7 +185,12 @@ mod tests {
     #[test]
     fn replacing_math_sqrt_sends_each_call_to_the_interpreter() {
         let js = tsjs::bench_js();
-        let patch = |q: &Qjs| q.ctx.with(|ctx| ctx.eval::<(), _>("Math.sqrt = (x) => x ** 0.5 + 1;").unwrap());
+        let patch = |q: &Qjs| {
+            q.ctx.with(|ctx| {
+                ctx.eval::<(), _>("Math.sqrt = (x) => x ** 0.5 + 1;")
+                    .unwrap()
+            })
+        };
         let (h, aot) = frames(Scenario::Frame, 3000, 4, || {
             let a = Aot::<false>::new(&js);
             patch(&a.q);
@@ -184,6 +203,10 @@ mod tests {
             q
         });
         assert_eq!(h, reference.0);
-        assert_ne!(h, interpreted(&js, Scenario::Frame), "the patched sqrt changes the result");
+        assert_ne!(
+            h,
+            interpreted(&js, Scenario::Frame),
+            "the patched sqrt changes the result"
+        );
     }
 }

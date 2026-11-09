@@ -15,13 +15,15 @@ impl Col {
     #[inline(always)]
     fn at(self, i: i64, off: usize) -> Option<*mut u8> {
         // SAFETY: a row inside the column.
-        ((i as u64) < self.len as u64).then(|| unsafe { self.base.add(i as usize * self.stride + off) })
+        ((i as u64) < self.len as u64)
+            .then(|| unsafe { self.base.add(i as usize * self.stride + off) })
     }
 
     #[inline(always)]
     pub fn f32(self, i: i64, off: usize) -> f64 {
         // SAFETY: `at` checked the row; fields are aligned.
-        self.at(i, off).map_or(f64::NAN, |p| unsafe { (p as *const f32).read() } as f64)
+        self.at(i, off)
+            .map_or(f64::NAN, |p| unsafe { (p as *const f32).read() } as f64)
     }
 
     #[inline(always)]
@@ -35,7 +37,8 @@ impl Col {
     #[inline(always)]
     pub fn u32(self, i: i64, off: usize) -> f64 {
         // SAFETY: as above.
-        self.at(i, off).map_or(f64::NAN, |p| unsafe { (p as *const u32).read() } as f64)
+        self.at(i, off)
+            .map_or(f64::NAN, |p| unsafe { (p as *const u32).read() } as f64)
     }
 
     #[inline(always)]
@@ -52,12 +55,14 @@ impl Col {
     fn elem(self, row: f64, off: usize) -> Option<*mut u8> {
         let e = index(row * (self.stride / 4) as f64 + (off / 4) as f64);
         // SAFETY: an element inside the column.
-        ((e as u64) < (self.len * self.stride / 4) as u64).then(|| unsafe { self.base.add(e as usize * 4) })
+        ((e as u64) < (self.len * self.stride / 4) as u64)
+            .then(|| unsafe { self.base.add(e as usize * 4) })
     }
 
     pub fn f32_at(self, row: f64, off: usize) -> f64 {
         // SAFETY: `elem` checked the element.
-        self.elem(row, off).map_or(f64::NAN, |p| unsafe { (p as *const f32).read() } as f64)
+        self.elem(row, off)
+            .map_or(f64::NAN, |p| unsafe { (p as *const f32).read() } as f64)
     }
 
     pub fn set_f32_at(self, row: f64, off: usize, v: f64) {
@@ -69,7 +74,8 @@ impl Col {
 
     pub fn u32_at(self, row: f64, off: usize) -> f64 {
         // SAFETY: as above.
-        self.elem(row, off).map_or(f64::NAN, |p| unsafe { (p as *const u32).read() } as f64)
+        self.elem(row, off)
+            .map_or(f64::NAN, |p| unsafe { (p as *const u32).read() } as f64)
     }
 
     pub fn set_u32_at(self, row: f64, off: usize, v: f64) {
@@ -93,14 +99,22 @@ impl Col {
 /// has (a typed array reads `undefined` there and ignores stores).
 #[inline(always)]
 pub fn index(v: f64) -> i64 {
-    if v.fract() == 0.0 && (0.0..9007199254740992.0).contains(&v) { v as i64 } else { -1 }
+    if v.fract() == 0.0 && (0.0..9007199254740992.0).contains(&v) {
+        v as i64
+    } else {
+        -1
+    }
 }
 
 /// Element `i` of a `Float64Array`'s elements (`undefined`, NaN to arithmetic, outside it).
 #[inline(always)]
 pub fn arr_get(a: (*mut f64, usize), i: i64) -> f64 {
     // SAFETY: an element inside the array.
-    if (i as u64) < a.1 as u64 { unsafe { a.0.add(i as usize).read() } } else { f64::NAN }
+    if (i as u64) < a.1 as u64 {
+        unsafe { a.0.add(i as usize).read() }
+    } else {
+        f64::NAN
+    }
 }
 
 /// Stores element `i`; a store outside the array does nothing.
@@ -115,7 +129,11 @@ pub fn arr_set(a: (*mut f64, usize), i: i64, v: f64) {
 /// ECMA-262 ToUint32.
 #[inline(always)]
 pub fn to_uint32(v: f64) -> u32 {
-    if v.is_finite() { v.trunc().rem_euclid(4294967296.0) as u32 } else { 0 }
+    if v.is_finite() {
+        v.trunc().rem_euclid(4294967296.0) as u32
+    } else {
+        0
+    }
 }
 
 /// `Math.max(a, b)`: NaN if either is, +0 over -0.
@@ -153,7 +171,11 @@ pub fn rem(a: f64, b: f64) -> f64 {
     const M: f64 = 9007199254740992.0;
     if a.fract() == 0.0 && b.fract() == 0.0 && a.abs() < M && b.abs() < M && b != 0.0 {
         let r = (a as i64 % b as i64) as f64;
-        if r == 0.0 && a.is_sign_negative() { -0.0 } else { r }
+        if r == 0.0 && a.is_sign_negative() {
+            -0.0
+        } else {
+            r
+        }
     } else {
         a % b
     }

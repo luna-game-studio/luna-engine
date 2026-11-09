@@ -25,7 +25,9 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
-use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
+use oxc_syntax::operator::{
+    AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
+};
 
 type R<T> = Result<T, String>;
 
@@ -110,7 +112,10 @@ fn coerce(code: String, from: Ty, to: Ty) -> R<String> {
 
 fn num_lit(v: f64) -> (String, Ty) {
     if v.fract() == 0.0 && v.abs() < 9007199254740992.0 && !(v == 0.0 && v.is_sign_negative()) {
-        (format!("{}i64", v as i64), if v >= 0.0 { Ty::Nat } else { Ty::Int })
+        (
+            format!("{}i64", v as i64),
+            if v >= 0.0 { Ty::Nat } else { Ty::Int },
+        )
     } else {
         (f64_lit(v), Ty::Num)
     }
@@ -120,7 +125,11 @@ fn f64_lit(v: f64) -> String {
     if v.is_nan() {
         "f64::NAN".into()
     } else if v.is_infinite() {
-        if v > 0.0 { "f64::INFINITY".into() } else { "f64::NEG_INFINITY".into() }
+        if v > 0.0 {
+            "f64::INFINITY".into()
+        } else {
+            "f64::NEG_INFINITY".into()
+        }
     } else {
         format!("{v:?}f64")
     }
@@ -173,7 +182,9 @@ impl<'a> Module<'a> {
                 Global::Const(v) => *v,
                 _ => return None,
             },
-            Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => -self.fold(&u.argument)?,
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => {
+                -self.fold(&u.argument)?
+            }
             Expression::BinaryExpression(b) => {
                 let (l, r) = (self.fold(&b.left)?, self.fold(&b.right)?);
                 match b.operator {
@@ -181,7 +192,9 @@ impl<'a> Module<'a> {
                     BinaryOperator::Subtraction => l - r,
                     BinaryOperator::Multiplication => l * r,
                     BinaryOperator::Division => l / r,
-                    BinaryOperator::ShiftLeft => ((l as i64 as i32) << ((r as i64 as u32) & 31)) as f64,
+                    BinaryOperator::ShiftLeft => {
+                        ((l as i64 as i32) << ((r as i64 as u32) & 31)) as f64
+                    }
                     _ => return None,
                 }
             }
@@ -190,27 +203,50 @@ impl<'a> Module<'a> {
     }
 
     fn layout(&self, name: &Expression, fields: &Expression) -> R<Layout> {
-        let Expression::StringLiteral(name) = name else { return self.err(name.span(), "a layout needs a string name") };
-        let Expression::ObjectExpression(o) = fields else { return self.err(fields.span(), "fields must be an object literal") };
+        let Expression::StringLiteral(name) = name else {
+            return self.err(name.span(), "a layout needs a string name");
+        };
+        let Expression::ObjectExpression(o) = fields else {
+            return self.err(fields.span(), "fields must be an object literal");
+        };
         let (mut offset, mut align, mut out) = (0usize, 1usize, Vec::new());
         for p in &o.properties {
-            let ObjectPropertyKind::ObjectProperty(p) = p else { return self.err(o.span, "no spread in a layout") };
-            let PropertyKey::StaticIdentifier(k) = &p.key else { return self.err(p.span, "field names are identifiers") };
-            let Expression::Identifier(t) = &p.value else { return self.err(p.span, "a field type is f32, u32, entity, ...") };
-            let size = type_size(t.name.as_str()).ok_or_else(|| format!("unknown field type {}", t.name))?;
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                return self.err(o.span, "no spread in a layout");
+            };
+            let PropertyKey::StaticIdentifier(k) = &p.key else {
+                return self.err(p.span, "field names are identifiers");
+            };
+            let Expression::Identifier(t) = &p.value else {
+                return self.err(p.span, "a field type is f32, u32, entity, ...");
+            };
+            let size = type_size(t.name.as_str())
+                .ok_or_else(|| format!("unknown field type {}", t.name))?;
             offset = offset.div_ceil(size) * size;
             align = align.max(size);
-            out.push(Field { name: k.name.to_string(), offset, kind: t.name.to_string() });
+            out.push(Field {
+                name: k.name.to_string(),
+                offset,
+                kind: t.name.to_string(),
+            });
             offset += size;
         }
-        Ok(Layout { name: name.value.as_str().unwrap_or_default().to_string(), size: offset.div_ceil(align) * align, fields: out })
+        Ok(Layout {
+            name: name.value.as_str().unwrap_or_default().to_string(),
+            size: offset.div_ceil(align) * align,
+            fields: out,
+        })
     }
 
     fn top(&mut self, d: &'a VariableDeclaration<'a>) -> R<()> {
         for v in &d.declarations {
-            let BindingPattern::BindingIdentifier(id) = &v.id else { return self.err(v.span, "no destructuring at top level") };
+            let BindingPattern::BindingIdentifier(id) = &v.id else {
+                return self.err(v.span, "no destructuring at top level");
+            };
             let name = id.name.to_string();
-            let Some(init) = &v.init else { return self.err(v.span, "a top-level variable needs an initializer") };
+            let Some(init) = &v.init else {
+                return self.err(v.span, "a top-level variable needs an initializer");
+            };
             let init = unwrap_ts(init);
             if let Expression::CallExpression(c) = init
                 && let Expression::Identifier(f) = &c.callee
@@ -221,19 +257,30 @@ impl<'a> Module<'a> {
                 };
                 let l = self.layout(n.to_expression(), fields.to_expression())?;
                 self.layouts.push(l);
-                self.globals.insert(name, Global::Handle(self.layouts.len() - 1));
+                self.globals
+                    .insert(name, Global::Handle(self.layouts.len() - 1));
                 continue;
             }
             if let Expression::NewExpression(n) = init
                 && let Expression::Identifier(f) = &n.callee
                 && f.name.as_str() == "Float64Array"
-                && let Some(len) = n.arguments.first().and_then(|a| self.fold(a.to_expression()))
+                && let Some(len) = n
+                    .arguments
+                    .first()
+                    .and_then(|a| self.fold(a.to_expression()))
             {
-                self.state.push((name.clone(), State::F64Array(len as usize)));
-                self.globals.insert(name, Global::F64Array(self.state.len() - 1));
+                self.state
+                    .push((name.clone(), State::F64Array(len as usize)));
+                self.globals
+                    .insert(name, Global::F64Array(self.state.len() - 1));
                 continue;
             }
-            let Some(value) = self.fold(init) else { return self.err(v.span, "a top-level value must be a constant, a layout or a Float64Array") };
+            let Some(value) = self.fold(init) else {
+                return self.err(
+                    v.span,
+                    "a top-level value must be a constant, a layout or a Float64Array",
+                );
+            };
             if d.kind == VariableDeclarationKind::Const {
                 self.globals.insert(name, Global::Const(value));
             } else {
@@ -245,14 +292,18 @@ impl<'a> Module<'a> {
     }
 
     fn handles(&self, e: &Expression) -> R<Vec<usize>> {
-        let Expression::ArrayExpression(a) = unwrap_ts(e) else { return self.err(e.span(), "an access list is an array literal of handles") };
+        let Expression::ArrayExpression(a) = unwrap_ts(e) else {
+            return self.err(e.span(), "an access list is an array literal of handles");
+        };
         a.elements
             .iter()
             .map(|x| match x {
-                ArrayExpressionElement::Identifier(id) => match self.globals.get(id.name.as_str()) {
-                    Some(Global::Handle(h)) => Ok(*h),
-                    _ => self.err(id.span, "not a component or channel of this module"),
-                },
+                ArrayExpressionElement::Identifier(id) => {
+                    match self.globals.get(id.name.as_str()) {
+                        Some(Global::Handle(h)) => Ok(*h),
+                        _ => self.err(id.span, "not a component or channel of this module"),
+                    }
+                }
                 _ => self.err(a.span, "an access list holds identifiers of handles"),
             })
             .collect()
@@ -262,22 +313,37 @@ impl<'a> Module<'a> {
         let (mut name, mut reads, mut writes, mut sends, mut reads_events, mut run) =
             (None, vec![], vec![], vec![], vec![], None);
         for p in &o.properties {
-            let ObjectPropertyKind::ObjectProperty(p) = p else { return self.err(o.span, "no spread in a system descriptor") };
-            let PropertyKey::StaticIdentifier(k) = &p.key else { return self.err(p.span, "a descriptor key is an identifier") };
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                return self.err(o.span, "no spread in a system descriptor");
+            };
+            let PropertyKey::StaticIdentifier(k) = &p.key else {
+                return self.err(p.span, "a descriptor key is an identifier");
+            };
             match k.name.as_str() {
                 "name" => match &p.value {
-                    Expression::StringLiteral(s) => name = Some(s.value.as_str().unwrap_or_default().to_string()),
+                    Expression::StringLiteral(s) => {
+                        name = Some(s.value.as_str().unwrap_or_default().to_string())
+                    }
                     _ => return self.err(p.span, "the name is a string literal"),
                 },
                 "query" => {
-                    let Expression::ObjectExpression(q) = &p.value else { return self.err(p.span, "the query is an object literal") };
+                    let Expression::ObjectExpression(q) = &p.value else {
+                        return self.err(p.span, "the query is an object literal");
+                    };
                     for t in &q.properties {
-                        let ObjectPropertyKind::ObjectProperty(t) = t else { return self.err(q.span, "no spread in a query") };
-                        let PropertyKey::StaticIdentifier(k) = &t.key else { return self.err(t.span, "a query key is an identifier") };
+                        let ObjectPropertyKind::ObjectProperty(t) = t else {
+                            return self.err(q.span, "no spread in a query");
+                        };
+                        let PropertyKey::StaticIdentifier(k) = &t.key else {
+                            return self.err(t.span, "a query key is an identifier");
+                        };
                         match k.name.as_str() {
                             "read" => reads = self.handles(&t.value)?,
                             "write" => writes = self.handles(&t.value)?,
-                            other => return self.err(t.span, &format!("query.{other} is not in the subset")),
+                            other => {
+                                return self
+                                    .err(t.span, &format!("query.{other} is not in the subset"));
+                            }
                         }
                     }
                 }
@@ -291,9 +357,21 @@ impl<'a> Module<'a> {
                 other => return self.err(p.span, &format!("system.{other} is not in the subset")),
             }
         }
-        let (Some(name), Some(run)) = (name, run) else { return self.err(o.span, "a system needs a name and run") };
-        let terms = reads.iter().map(|&r| (r, false)).chain(writes.iter().map(|&w| (w, true))).collect();
-        self.systems.push(Sys { name, terms, sends, reads_events, run });
+        let (Some(name), Some(run)) = (name, run) else {
+            return self.err(o.span, "a system needs a name and run");
+        };
+        let terms = reads
+            .iter()
+            .map(|&r| (r, false))
+            .chain(writes.iter().map(|&w| (w, true)))
+            .collect();
+        self.systems.push(Sys {
+            name,
+            terms,
+            sends,
+            reads_events,
+            run,
+        });
         Ok(())
     }
 }
@@ -320,7 +398,8 @@ struct Fx<'m, 'a> {
 
 impl<'m, 'a> Fx<'m, 'a> {
     fn err<T>(&self, span: Span, what: &str) -> R<T> {
-        self.m.err(span, &format!("in system `{}`: {what}", self.sys.name))
+        self.m
+            .err(span, &format!("in system `{}`: {what}", self.sys.name))
     }
 
     fn lookup(&self, name: &str) -> Option<usize> {
@@ -330,7 +409,10 @@ impl<'m, 'a> Fx<'m, 'a> {
     fn declare(&mut self, name: &str, ty: Ty) -> usize {
         let id = self.vars.len();
         let ty = self.prior.get(id).and_then(|&p| join(p, ty)).unwrap_or(ty);
-        self.vars.push(Var { rust: format!("v{id}_{name}"), ty });
+        self.vars.push(Var {
+            rust: format!("v{id}_{name}"),
+            ty,
+        });
         self.scopes.last_mut().unwrap().insert(name.into(), id);
         id
     }
@@ -338,7 +420,12 @@ impl<'m, 'a> Fx<'m, 'a> {
     /// Widens variable `id` to hold `ty`; the pass is repeated when a type changed.
     fn widen(&mut self, id: usize, ty: Ty, span: Span) -> R<Ty> {
         let old = self.vars[id].ty;
-        let Some(new) = join(old, ty) else { return self.err(span, &format!("`{}` holds a {old:?} and a {ty:?}", self.vars[id].rust)) };
+        let Some(new) = join(old, ty) else {
+            return self.err(
+                span,
+                &format!("`{}` holds a {old:?} and a {ty:?}", self.vars[id].rust),
+            );
+        };
         if new != old {
             self.vars[id].ty = new;
             self.changed = true;
@@ -403,7 +490,10 @@ impl<'m, 'a> Fx<'m, 'a> {
 
     fn call(&mut self, c: &CallExpression<'a>) -> R<(String, Ty)> {
         let Expression::StaticMemberExpression(callee) = unwrap_ts(&c.callee) else {
-            return self.err(c.span, "only calls of chunk, view, event and Math members are in the subset");
+            return self.err(
+                c.span,
+                "only calls of chunk, view, event and Math members are in the subset",
+            );
         };
         let method = callee.property.name.as_str();
         let args = &c.arguments[..];
@@ -412,9 +502,20 @@ impl<'m, 'a> Fx<'m, 'a> {
                 "read" | "write" => {
                     let h = self.handle(&args[0])?;
                     let write = method == "write";
-                    match self.sys.terms.iter().position(|&(l, w)| l == h && (w || !write)) {
+                    match self
+                        .sys
+                        .terms
+                        .iter()
+                        .position(|&(l, w)| l == h && (w || !write))
+                    {
                         Some(t) => Ok((String::new(), Ty::View(t))),
-                        None => self.err(c.span, &format!("the system does not {method} {} in its query", self.m.layouts[h].name)),
+                        None => self.err(
+                            c.span,
+                            &format!(
+                                "the system does not {method} {} in its query",
+                                self.m.layouts[h].name
+                            ),
+                        ),
                     }
                 }
                 "get" => {
@@ -436,7 +537,10 @@ impl<'m, 'a> Fx<'m, 'a> {
                         Some(e) => self.num(e)?,
                         None => "0.0".into(),
                     };
-                    Ok((format!("bench::host_events(m.ids[{h}], {since})"), Ty::Events(h)))
+                    Ok((
+                        format!("bench::host_events(m.ids[{h}], {since})"),
+                        Ty::Events(h),
+                    ))
                 }
                 "send" => {
                     let h = self.handle(&args[0])?;
@@ -444,20 +548,31 @@ impl<'m, 'a> Fx<'m, 'a> {
                         return self.err(c.span, "the system does not send to this channel");
                     }
                     let l = &self.m.layouts[h];
-                    let Some(Expression::ObjectExpression(o)) = args.get(1).and_then(|a| a.as_expression()) else {
+                    let Some(Expression::ObjectExpression(o)) =
+                        args.get(1).and_then(|a| a.as_expression())
+                    else {
                         return self.err(c.span, "a record is an object literal");
                     };
                     let mut code = format!("{{ let mut rec = [0u8; {}];", l.size);
                     for p in &o.properties {
-                        let ObjectPropertyKind::ObjectProperty(p) = p else { return self.err(o.span, "no spread in a record") };
-                        let PropertyKey::StaticIdentifier(k) = &p.key else { return self.err(p.span, "record keys are identifiers") };
+                        let ObjectPropertyKind::ObjectProperty(p) = p else {
+                            return self.err(o.span, "no spread in a record");
+                        };
+                        let PropertyKey::StaticIdentifier(k) = &p.key else {
+                            return self.err(p.span, "record keys are identifiers");
+                        };
                         let f = self.field(h, k.name.as_str(), p.span)?;
                         let v = self.num(&p.value)?;
                         let put = match f.kind.as_str() {
                             "f32" => "put_f32",
                             "u32" => "put_u32",
                             "entity" => "put_entity",
-                            k => return self.err(p.span, &format!("a {k} record field is not in the subset")),
+                            k => {
+                                return self.err(
+                                    p.span,
+                                    &format!("a {k} record field is not in the subset"),
+                                );
+                            }
                         };
                         write!(code, " aot::{put}(&mut rec, {}, {v});", f.offset).unwrap();
                     }
@@ -487,7 +602,15 @@ impl<'m, 'a> Fx<'m, 'a> {
                         ("fround", 1) => format!("(({}) as f32 as f64)", nums[0]),
                         ("max", 2) => format!("aot::js_max({}, {})", nums[0], nums[1]),
                         ("min", 2) => format!("aot::js_min({}, {})", nums[0], nums[1]),
-                        _ => return self.err(c.span, &format!("Math.{method} with {} arguments is not in the subset", nums.len())),
+                        _ => {
+                            return self.err(
+                                c.span,
+                                &format!(
+                                    "Math.{method} with {} arguments is not in the subset",
+                                    nums.len()
+                                ),
+                            );
+                        }
                     },
                     Ty::Num,
                 ));
@@ -503,7 +626,10 @@ impl<'m, 'a> Fx<'m, 'a> {
                         let i = self.index(args, 0, c.span)?;
                         let size = self.m.layouts[h].size;
                         let ev = self.vars[id].rust.clone();
-                        return Ok((format!("aot::rec_f32(&{ev}.records, {size}, {i}, {})", f.offset), Ty::Num));
+                        return Ok((
+                            format!("aot::rec_f32(&{ev}.records, {size}, {i}, {})", f.offset),
+                            Ty::Num,
+                        ));
                     }
                     _ => {}
                 }
@@ -512,7 +638,13 @@ impl<'m, 'a> Fx<'m, 'a> {
         self.err(c.span, "this call is not in the subset")
     }
 
-    fn view_call(&mut self, t: usize, method: &str, args: &[Argument<'a>], span: Span) -> R<(String, Ty)> {
+    fn view_call(
+        &mut self,
+        t: usize,
+        method: &str,
+        args: &[Argument<'a>],
+        span: Span,
+    ) -> R<(String, Ty)> {
         let (layout, write) = self.sys.terms[t];
         let col = format!("t{t}");
         if let Some(rest) = method.strip_prefix("set")
@@ -521,7 +653,13 @@ impl<'m, 'a> Fx<'m, 'a> {
             let name = rest[..1].to_ascii_lowercase() + &rest[1..];
             let f = self.field(layout, &name, span)?;
             if !write {
-                return self.err(span, &format!("{} is a read term; write it through chunk.write", self.m.layouts[layout].name));
+                return self.err(
+                    span,
+                    &format!(
+                        "{} is a read term; write it through chunk.write",
+                        self.m.layouts[layout].name
+                    ),
+                );
             }
             let (i, at) = self.row(args, span)?;
             let (v, vt) = self.arg(args, 1, span)?;
@@ -531,7 +669,10 @@ impl<'m, 'a> Fx<'m, 'a> {
                 "u32" => "set_u32",
                 k => return self.err(span, &format!("setting a {k} field is not in the subset")),
             };
-            return Ok((format!("{col}.{set}{at}({i}, {}, {v})", f.offset), Ty::Undef));
+            return Ok((
+                format!("{col}.{set}{at}({i}, {}, {v})", f.offset),
+                Ty::Undef,
+            ));
         }
         let f = self.field(layout, method, span)?;
         let (i, at) = self.row(args, span)?;
@@ -539,7 +680,12 @@ impl<'m, 'a> Fx<'m, 'a> {
             ("f32", _) => "f32",
             ("u32", _) => "u32",
             ("entity", "") => "entity",
-            (k, _) => return self.err(span, &format!("reading a {k} field with this row is not in the subset")),
+            (k, _) => {
+                return self.err(
+                    span,
+                    &format!("reading a {k} field with this row is not in the subset"),
+                );
+            }
         };
         Ok((format!("{col}.{get}{at}({i}, {})", f.offset), Ty::Num))
     }
@@ -574,7 +720,10 @@ impl<'m, 'a> Fx<'m, 'a> {
                     (None, "Infinity") => ("f64::INFINITY".into(), Ty::Num),
                     (None, "NaN") => ("f64::NAN".into(), Ty::Num),
                     (None, "undefined") => ("()".into(), Ty::Undef),
-                    _ => return self.err(id.span, &format!("`{name}` cannot be used as a value here")),
+                    _ => {
+                        return self
+                            .err(id.span, &format!("`{name}` cannot be used as a value here"));
+                    }
                 }
             }
             Expression::StaticMemberExpression(s) => {
@@ -584,7 +733,9 @@ impl<'m, 'a> Fx<'m, 'a> {
                         "len" => ("(c.len as i64)".into(), Ty::Nat),
                         "dt" => ("c.dt".into(), Ty::Num),
                         "step" => ("(c.step as i64)".into(), Ty::Nat),
-                        _ => return self.err(s.span, &format!("chunk.{prop} is not in the subset")),
+                        _ => {
+                            return self.err(s.span, &format!("chunk.{prop} is not in the subset"));
+                        }
                     });
                 }
                 let (obj, t) = self.expr(&s.object)?;
@@ -592,15 +743,32 @@ impl<'m, 'a> Fx<'m, 'a> {
                     Ty::Row(h) => {
                         let f = self.field(h, prop, s.span)?;
                         if f.kind != "f32" {
-                            return self.err(s.span, "only f32 fields of chunk.get's result are in the subset");
+                            return self.err(
+                                s.span,
+                                "only f32 fields of chunk.get's result are in the subset",
+                            );
                         }
                         let what = format!("TypeError: cannot read property '{prop}' of undefined");
-                        (format!("(match {obj} {{ Some(p) => aot::row_f32(p, {}), None => return Err({what:?}.into()) }})", f.offset), Ty::Num)
+                        (
+                            format!(
+                                "(match {obj} {{ Some(p) => aot::row_f32(p, {}), None => return Err({what:?}.into()) }})",
+                                f.offset
+                            ),
+                            Ty::Num,
+                        )
                     }
                     Ty::Events(h) => match prop {
-                        "len" => (format!("(({obj}).records.len() / {}) as i64", self.m.layouts[h].size), Ty::Nat),
+                        "len" => (
+                            format!(
+                                "(({obj}).records.len() / {}) as i64",
+                                self.m.layouts[h].size
+                            ),
+                            Ty::Nat,
+                        ),
                         "next" => (format!("({obj}).next"), Ty::Num),
-                        _ => return self.err(s.span, &format!("events.{prop} is not in the subset")),
+                        _ => {
+                            return self.err(s.span, &format!("events.{prop} is not in the subset"));
+                        }
                     },
                     _ => return self.err(s.span, "this member is not in the subset"),
                 }
@@ -613,7 +781,12 @@ impl<'m, 'a> Fx<'m, 'a> {
                     Ty::Num => format!("aot::index({i})"),
                     _ => return self.err(m.span, "an index must be a number"),
                 };
-                (format!("usize::try_from({i}).ok().and_then(|k| m.s{s}.get(k)).copied().unwrap_or(f64::NAN)"), Ty::Num)
+                (
+                    format!(
+                        "usize::try_from({i}).ok().and_then(|k| m.s{s}.get(k)).copied().unwrap_or(f64::NAN)"
+                    ),
+                    Ty::Num,
+                )
             }
             Expression::CallExpression(c) => self.call(c)?,
             Expression::UnaryExpression(u) => match u.operator {
@@ -627,7 +800,9 @@ impl<'m, 'a> Fx<'m, 'a> {
                 let op = match l.operator {
                     LogicalOperator::And => "&&",
                     LogicalOperator::Or => "||",
-                    LogicalOperator::Coalesce => return self.err(l.span, "?? is not in the subset"),
+                    LogicalOperator::Coalesce => {
+                        return self.err(l.span, "?? is not in the subset");
+                    }
                 };
                 let (a, at) = self.expr(&l.left)?;
                 let (b, bt) = self.expr(&l.right)?;
@@ -640,7 +815,9 @@ impl<'m, 'a> Fx<'m, 'a> {
                 let test = self.test(&c.test)?;
                 let (a, at) = self.expr(&c.consequent)?;
                 let (b, bt) = self.expr(&c.alternate)?;
-                let Some(t) = join(at, bt) else { return self.err(c.span, "the branches have different types") };
+                let Some(t) = join(at, bt) else {
+                    return self.err(c.span, "the branches have different types");
+                };
                 let a = coerce(a, at, t).or_else(|w| self.err(c.span, &w))?;
                 let b = coerce(b, bt, t).or_else(|w| self.err(c.span, &w))?;
                 (format!("(if {test} {{ {a} }} else {{ {b} }})"), t)
@@ -650,7 +827,9 @@ impl<'m, 'a> Fx<'m, 'a> {
                 let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else {
                     return self.err(u.span, "++ and -- apply to variables in the subset");
                 };
-                let Some(v) = self.lookup(id.name.as_str()) else { return self.err(u.span, "not a local variable") };
+                let Some(v) = self.lookup(id.name.as_str()) else {
+                    return self.err(u.span, "not a local variable");
+                };
                 let inc = u.operator == UpdateOperator::Increment;
                 let ty = match (self.vars[v].ty, inc) {
                     (Ty::Nat, true) => Ty::Nat,
@@ -660,7 +839,10 @@ impl<'m, 'a> Fx<'m, 'a> {
                 };
                 let one = if ty == Ty::Num { "1.0" } else { "1" };
                 let op = if inc { "+=" } else { "-=" };
-                (format!("{{ {} {op} {one}; }}", self.vars[v].rust), Ty::Undef)
+                (
+                    format!("{{ {} {op} {one}; }}", self.vars[v].rust),
+                    Ty::Undef,
+                )
             }
             _ => return self.err(e.span(), "this expression is not in the subset"),
         })
@@ -668,10 +850,12 @@ impl<'m, 'a> Fx<'m, 'a> {
 
     fn state_array(&self, e: &Expression, span: Span) -> R<usize> {
         match unwrap_ts(e) {
-            Expression::Identifier(id) if self.lookup(id.name.as_str()).is_none() => match self.m.globals.get(id.name.as_str()) {
-                Some(Global::F64Array(s)) => Ok(*s),
-                _ => self.err(span, "only the module's Float64Arrays can be indexed"),
-            },
+            Expression::Identifier(id) if self.lookup(id.name.as_str()).is_none() => {
+                match self.m.globals.get(id.name.as_str()) {
+                    Some(Global::F64Array(s)) => Ok(*s),
+                    _ => self.err(span, "only the module's Float64Arrays can be indexed"),
+                }
+            }
             _ => self.err(span, "only the module's Float64Arrays can be indexed"),
         }
     }
@@ -684,7 +868,10 @@ impl<'m, 'a> Fx<'m, 'a> {
         let span = b.span;
         let num = |s: &Self, c: String, t: Ty| coerce(c, t, Num).or_else(|w| s.err(span, &w));
         let ints = matches!(lt, Nat | Int) && matches!(rt, Nat | Int);
-        if matches!(b.operator, B::StrictEquality | B::StrictInequality | B::Equality | B::Inequality) {
+        if matches!(
+            b.operator,
+            B::StrictEquality | B::StrictInequality | B::Equality | B::Inequality
+        ) {
             let eq = matches!(b.operator, B::StrictEquality | B::Equality);
             let ne = if eq { "" } else { "!" };
             return Ok(match (lt, rt) {
@@ -692,7 +879,15 @@ impl<'m, 'a> Fx<'m, 'a> {
                 (Undef, Row(_)) => (format!("({ne}{r}.is_none())"), Bool),
                 (Bool, Bool) => (format!("({l} {} {r})", if eq { "==" } else { "!=" }), Bool),
                 _ if ints => (format!("({l} {} {r})", if eq { "==" } else { "!=" }), Bool),
-                _ => (format!("({} {} {})", num(self, l, lt)?, if eq { "==" } else { "!=" }, num(self, r, rt)?), Bool),
+                _ => (
+                    format!(
+                        "({} {} {})",
+                        num(self, l, lt)?,
+                        if eq { "==" } else { "!=" },
+                        num(self, r, rt)?
+                    ),
+                    Bool,
+                ),
             });
         }
         let cmp = match b.operator {
@@ -706,16 +901,25 @@ impl<'m, 'a> Fx<'m, 'a> {
             return Ok(if ints {
                 (format!("({l} {op} {r})"), Bool)
             } else {
-                (format!("({} {op} {})", num(self, l, lt)?, num(self, r, rt)?), Bool)
+                (
+                    format!("({} {op} {})", num(self, l, lt)?, num(self, r, rt)?),
+                    Bool,
+                )
             });
         }
-        let const_r = matches!(&b.right, Expression::NumericLiteral(_)) || r.ends_with("i64") && !r.contains(' ');
+        let const_r = matches!(&b.right, Expression::NumericLiteral(_))
+            || r.ends_with("i64") && !r.contains(' ');
         Ok(match b.operator {
-            B::Addition if ints => (format!("({l} + {r})"), if lt == Nat && rt == Nat { Nat } else { Int }),
+            B::Addition if ints => (
+                format!("({l} + {r})"),
+                if lt == Nat && rt == Nat { Nat } else { Int },
+            ),
             B::Subtraction if ints => (format!("({l} - {r})"), Int),
             B::Multiplication if lt == Nat && rt == Nat => (format!("({l} * {r})"), Nat),
             // A constant positive divisor keeps an integer result integral and its sign.
-            B::Remainder if lt == Nat && rt == Nat && const_r && r != "0i64" => (format!("({l} % {r})"), Nat),
+            B::Remainder if lt == Nat && rt == Nat && const_r && r != "0i64" => {
+                (format!("({l} % {r})"), Nat)
+            }
             B::Addition | B::Subtraction | B::Multiplication | B::Division | B::Remainder => {
                 let op = match b.operator {
                     B::Addition => "+",
@@ -725,7 +929,14 @@ impl<'m, 'a> Fx<'m, 'a> {
                     _ => "%",
                 };
                 let (x, y) = (num(self, l, lt)?, num(self, r, rt)?);
-                (if op == "%" { format!("aot::rem({x}, {y})") } else { format!("({x} {op} {y})") }, Num)
+                (
+                    if op == "%" {
+                        format!("aot::rem({x}, {y})")
+                    } else {
+                        format!("({x} {op} {y})")
+                    },
+                    Num,
+                )
             }
             _ => return self.err(span, "this operator is not in the subset"),
         })
@@ -770,7 +981,11 @@ impl<'m, 'a> Fx<'m, 'a> {
                 match self.m.globals.get(name) {
                     Some(Global::Num(s)) => {
                         let v = coerce(v, vt, Ty::Num).or_else(|w| self.err(a.span, &w))?;
-                        Ok(if op.is_empty() { format!("{{ m.s{s} = {v}; }}") } else { format!("{{ m.s{s} = m.s{s} {op} {v}; }}") })
+                        Ok(if op.is_empty() {
+                            format!("{{ m.s{s} = {v}; }}")
+                        } else {
+                            format!("{{ m.s{s} = m.s{s} {op} {v}; }}")
+                        })
                     }
                     _ => self.err(a.span, &format!("`{name}` cannot be assigned")),
                 }
@@ -784,10 +999,15 @@ impl<'m, 'a> Fx<'m, 'a> {
                     _ => return self.err(m.span, "an index must be a number"),
                 };
                 if !op.is_empty() {
-                    return self.err(a.span, "compound assignment to an array element is not in the subset");
+                    return self.err(
+                        a.span,
+                        "compound assignment to an array element is not in the subset",
+                    );
                 }
                 let v = coerce(v, vt, Ty::Num).or_else(|w| self.err(a.span, &w))?;
-                Ok(format!("{{ let v = {v}; if let Some(x) = usize::try_from({i}).ok().and_then(|k| m.s{s}.get_mut(k)) {{ *x = v; }} }}"))
+                Ok(format!(
+                    "{{ let v = {v}; if let Some(x) = usize::try_from({i}).ok().and_then(|k| m.s{s}.get_mut(k)) {{ *x = v; }} }}"
+                ))
             }
             _ => self.err(a.span, "this assignment target is not in the subset"),
         }
@@ -807,13 +1027,17 @@ impl<'m, 'a> Fx<'m, 'a> {
             return self.err(d.span, "use let or const");
         }
         for v in &d.declarations {
-            let BindingPattern::BindingIdentifier(id) = &v.id else { return self.err(v.span, "no destructuring in the subset") };
+            let BindingPattern::BindingIdentifier(id) = &v.id else {
+                return self.err(v.span, "no destructuring in the subset");
+            };
             if let Some(t) = &v.type_annotation
                 && !matches!(t.type_annotation, TSType::TSNumberKeyword(_))
             {
                 return self.err(t.span, "only `number` annotations are in the subset");
             }
-            let Some(init) = &v.init else { return self.err(v.span, "a variable needs an initializer") };
+            let Some(init) = &v.init else {
+                return self.err(v.span, "a variable needs an initializer");
+            };
             let (c, t) = self.expr(init)?;
             if t == Ty::Undef {
                 return self.err(v.span, "this value cannot be kept in a variable");
@@ -824,7 +1048,11 @@ impl<'m, 'a> Fx<'m, 'a> {
                 continue;
             }
             let c = coerce(c, t, ty).or_else(|w| self.err(v.span, &w))?;
-            let mutable = if d.kind == VariableDeclarationKind::Let { "mut " } else { "" };
+            let mutable = if d.kind == VariableDeclarationKind::Let {
+                "mut "
+            } else {
+                ""
+            };
             writeln!(out, "let {mutable}{rust}: {} = {c};", rust_ty(ty)).unwrap();
         }
         Ok(())
@@ -910,7 +1138,10 @@ fn run_fn(m: &Module, k: usize) -> R<String> {
     let sys = &m.systems[k];
     let f = sys.run;
     if f.r#async || f.generator {
-        return m.err(f.span, "async and generator functions are not in the subset");
+        return m.err(
+            f.span,
+            "async and generator functions are not in the subset",
+        );
     }
     let chunk = match f.params.items.as_slice() {
         [p] => match &p.pattern {
@@ -920,7 +1151,17 @@ fn run_fn(m: &Module, k: usize) -> R<String> {
         _ => return m.err(f.span, "run takes one parameter, the chunk"),
     };
     let body = f.body.as_ref().unwrap();
-    let mut fx = Fx { m, sys, chunk, scopes: vec![], vars: vec![], prior: vec![], changed: true, loops: vec![], next_label: 0 };
+    let mut fx = Fx {
+        m,
+        sys,
+        chunk,
+        scopes: vec![],
+        vars: vec![],
+        prior: vec![],
+        changed: true,
+        loops: vec![],
+        next_label: 0,
+    };
     let mut code = String::new();
     for _ in 0..8 {
         if !fx.changed {
@@ -935,11 +1176,24 @@ fn run_fn(m: &Module, k: usize) -> R<String> {
     }
     let mut out = String::new();
     writeln!(out, "/// `{}`", sys.name).unwrap();
-    writeln!(out, "#[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]").unwrap();
-    writeln!(out, "fn sys_{k}(m: &mut Module, c: &Chunk) -> Result<f64, String> {{").unwrap();
-    writeln!(out, "let ents = Col {{ base: c.entities as *mut u8, len: c.len, stride: 8 }};").unwrap();
+    writeln!(out, "#[inline(never)]\n#[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]").unwrap();
+    writeln!(
+        out,
+        "fn sys_{k}(m: &mut Module, c: &Chunk) -> Result<f64, String> {{"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "let ents = Col {{ base: c.entities as *mut u8, len: c.len, stride: 8 }};"
+    )
+    .unwrap();
     for (t, &(l, _)) in sys.terms.iter().enumerate() {
-        writeln!(out, "let t{t} = Col {{ base: c.cols[{t}], len: c.len, stride: {} }};", m.layouts[l].size).unwrap();
+        writeln!(
+            out,
+            "let t{t} = Col {{ base: c.cols[{t}], len: c.len, stride: {} }};",
+            m.layouts[l].size
+        )
+        .unwrap();
     }
     out.push_str(&code);
     out.push_str("Ok(0.0)\n}\n\n");
@@ -954,24 +1208,34 @@ pub fn translate(src: &str) -> R<String> {
         return Err("bench.ts: syntax error".into());
     }
     let program: &Program = allocator.alloc(parsed.program);
-    let mut m = Module { src, globals: HashMap::new(), layouts: vec![], state: vec![], systems: vec![] };
+    let mut m = Module {
+        src,
+        globals: HashMap::new(),
+        layouts: vec![],
+        state: vec![],
+        systems: vec![],
+    };
     for s in &program.body {
         match s {
             Statement::ImportDeclaration(_) => {}
             Statement::VariableDeclaration(d) => m.top(d)?,
             Statement::ExportDeclaration(e) => match &e.declaration {
                 Declaration::VariableDeclaration(d) => m.top(d)?,
-                Declaration::FunctionDeclaration(f) if f.id.as_ref().is_some_and(|id| id.name.as_str() == "load") => {
+                Declaration::FunctionDeclaration(f)
+                    if f.id.as_ref().is_some_and(|id| id.name.as_str() == "load") =>
+                {
                     for s in &f.body.as_ref().unwrap().statements {
                         if let Statement::ExpressionStatement(e) = s
                             && let Expression::CallExpression(c) = &e.expression
                             && let Expression::Identifier(callee) = &c.callee
                             && callee.name.as_str() == "system"
-                            && let Some(Expression::ObjectExpression(o)) = c.arguments.first().and_then(|a| a.as_expression())
+                            && let Some(Expression::ObjectExpression(o)) =
+                                c.arguments.first().and_then(|a| a.as_expression())
                         {
                             m.system(o)?;
                         } else {
-                            return m.err(s.span(), "load() may only register systems in the subset");
+                            return m
+                                .err(s.span(), "load() may only register systems in the subset");
                         }
                     }
                 }
@@ -993,7 +1257,11 @@ pub fn translate(src: &str) -> R<String> {
         }
     }
     out.push_str("}\n\nimpl Module {\n    /// Resolves the layouts' ids, as the module's load registers them.\n    pub fn new() -> Module {\n        Module {\n");
-    let ids: Vec<String> = m.layouts.iter().map(|l| format!("bench::host_id({:?}) as u32", l.name)).collect();
+    let ids: Vec<String> = m
+        .layouts
+        .iter()
+        .map(|l| format!("bench::host_id({:?}) as u32", l.name))
+        .collect();
     writeln!(out, "            ids: [{}],", ids.join(", ")).unwrap();
     for (k, (_, s)) in m.state.iter().enumerate() {
         match s {
@@ -1003,8 +1271,18 @@ pub fn translate(src: &str) -> R<String> {
     }
     out.push_str("        }\n    }\n\n    pub fn systems() -> Vec<SysDesc> {\n        vec![\n");
     for s in &m.systems {
-        let terms: Vec<String> = s.terms.iter().map(|&(l, w)| format!("({:?}.into(), {w})", m.layouts[l].name)).collect();
-        writeln!(out, "            SysDesc {{ name: {:?}.into(), terms: vec![{}] }},", s.name, terms.join(", ")).unwrap();
+        let terms: Vec<String> = s
+            .terms
+            .iter()
+            .map(|&(l, w)| format!("({:?}.into(), {w})", m.layouts[l].name))
+            .collect();
+        writeln!(
+            out,
+            "            SysDesc {{ name: {:?}.into(), terms: vec![{}] }},",
+            s.name,
+            terms.join(", ")
+        )
+        .unwrap();
     }
     out.push_str("        ]\n    }\n\n    pub fn run(&mut self, sys: usize, c: &Chunk) -> Result<f64, String> {\n        match sys {\n");
     for k in 0..m.systems.len() {

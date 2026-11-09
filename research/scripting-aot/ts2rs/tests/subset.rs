@@ -15,7 +15,10 @@ fn the_bench_module_translates() {
 
 #[test]
 fn a_loop_counter_stays_an_integer() {
-    let code = ts2rs::translate(&module("const p = chunk.write(P); for (let i = 0; i < chunk.len; i++) p.setX(i, 1);")).unwrap();
+    let code = ts2rs::translate(&module(
+        "const p = chunk.write(P); for (let i = 0; i < chunk.len; i++) p.setX(i, 1);",
+    ))
+    .unwrap();
     assert!(code.contains("let mut v1_i: i64 = 0i64;"), "{code}");
 }
 
@@ -27,14 +30,20 @@ fn a_variable_given_an_integer_and_a_fraction_is_a_float() {
 
 #[test]
 fn negating_an_integer_gives_a_float_so_minus_zero_survives() {
-    let code = ts2rs::translate(&module("const p = chunk.write(P); const z = 0; p.setX(0, -z);")).unwrap();
+    let code = ts2rs::translate(&module(
+        "const p = chunk.write(P); const z = 0; p.setX(0, -z);",
+    ))
+    .unwrap();
     assert!(code.contains("(-((v1_z) as f64))"), "{code}");
 }
 
 #[test]
 fn a_closure_is_rejected_with_its_position() {
     let e = ts2rs::translate(&module("const f = () => 1; return f();")).unwrap_err();
-    assert!(e.contains("bench.ts:5:") && e.contains("not in the subset"), "{e}");
+    assert!(
+        e.contains("bench.ts:5:") && e.contains("not in the subset"),
+        "{e}"
+    );
 }
 
 #[test]

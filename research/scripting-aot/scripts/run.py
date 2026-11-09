@@ -8,13 +8,16 @@ Usage: run.py [--reps N] [--paths P,...] [--scenarios S,...] [--scales N,...] [-
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 REL = ROOT / "target" / "release"
-PATHS = ["rust", "aot-ts", "aot-bc", "v8", "quickjs"]
+PATHS = ["rust", "aot-ts", "aot-bc", "aot-bc-fuel", "v8", "quickjs"]
+# Paths that are a binary run with extra environment.
+VARIANTS = {"aot-bc-fuel": ("aot-bc", {"FUEL": "1"})}
 SCENARIOS = ["integrate", "frame", "random10", "events10"]
 
 
@@ -33,7 +36,9 @@ def main():
         for rep in range(args.reps):
             for scen in args.scenarios.split(","):
                 for path in args.paths.split(","):
-                    p = subprocess.run(["taskset", "-c", "0-11", str(REL / path), scen, args.scales],
+                    binary, env = VARIANTS.get(path, (path, {}))
+                    p = subprocess.run(["taskset", "-c", "0-11", str(REL / binary), scen, args.scales],
+                                       env=dict(os.environ, **env),
                                        capture_output=True, text=True, timeout=7200)
                     for line in p.stdout.splitlines():
                         if line.startswith("{"):

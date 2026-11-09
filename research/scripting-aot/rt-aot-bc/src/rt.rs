@@ -54,7 +54,9 @@ pub struct Cx<const FUEL: bool> {
     pub limit: u64,
 }
 
-const MATH_FNS: [&str; 8] = ["sqrt", "abs", "floor", "ceil", "trunc", "fround", "min", "max"];
+const MATH_FNS: [&str; 8] = [
+    "sqrt", "abs", "floor", "ceil", "trunc", "fround", "min", "max",
+];
 
 fn ptr(v: &Value) -> *mut std::ffi::c_void {
     // SAFETY: reading the pointer of an object value.
@@ -63,7 +65,10 @@ fn ptr(v: &Value) -> *mut std::ffi::c_void {
 
 fn math<'js>(ctx: &Ctx<'js>) -> Option<(Object<'js>, Vec<Value<'js>>)> {
     let m: Object = ctx.globals().get("Math").ok()?;
-    let fs = MATH_FNS.iter().map(|f| m.get::<_, Value>(*f).ok()).collect::<Option<Vec<_>>>()?;
+    let fs = MATH_FNS
+        .iter()
+        .map(|f| m.get::<_, Value>(*f).ok())
+        .collect::<Option<Vec<_>>>()?;
     Some((m, fs))
 }
 
@@ -72,7 +77,12 @@ impl<const FUEL: bool> Cx<FUEL> {
     #[inline(always)]
     fn slot(&self, k: usize) -> *mut qjs::JSValue {
         // SAFETY: the linked closure's var_refs, alive while the module is loaded.
-        unsafe { (*self.var_refs.add(k)).add(24).cast::<*mut qjs::JSValue>().read() }
+        unsafe {
+            (*self.var_refs.add(k))
+                .add(24)
+                .cast::<*mut qjs::JSValue>()
+                .read()
+        }
     }
 
     #[inline(always)]
@@ -96,16 +106,30 @@ impl<const FUEL: bool> Cx<FUEL> {
     pub fn num(&self, k: usize) -> f64 {
         // SAFETY: see `slot`.
         let v = unsafe { *self.slot(k) };
-        if v.tag == qjs::JS_TAG_INT as i64 { unsafe { v.u.int32 as f64 } } else { unsafe { v.u.float64 } }
+        if v.tag == qjs::JS_TAG_INT as i64 {
+            unsafe { v.u.int32 as f64 }
+        } else {
+            unsafe { v.u.float64 }
+        }
     }
 
     /// Stores a number into a `let`, as QuickJS-NG stores numbers: an int32 when it is one.
     #[inline(always)]
     pub fn set_num(&mut self, k: usize, x: f64) {
-        let v = if x.fract() == 0.0 && x >= i32::MIN as f64 && x <= i32::MAX as f64 && !(x == 0.0 && x.is_sign_negative()) {
-            qjs::JSValue { u: qjs::JSValueUnion { int32: x as i32 }, tag: qjs::JS_TAG_INT as i64 }
+        let v = if x.fract() == 0.0
+            && x >= i32::MIN as f64
+            && x <= i32::MAX as f64
+            && !(x == 0.0 && x.is_sign_negative())
+        {
+            qjs::JSValue {
+                u: qjs::JSValueUnion { int32: x as i32 },
+                tag: qjs::JS_TAG_INT as i64,
+            }
         } else {
-            qjs::JSValue { u: qjs::JSValueUnion { float64: x }, tag: qjs::JS_TAG_FLOAT64 as i64 }
+            qjs::JSValue {
+                u: qjs::JSValueUnion { float64: x },
+                tag: qjs::JS_TAG_FLOAT64 as i64,
+            }
         };
         // SAFETY: the slot holds a number (checked at entry), which owns nothing to free.
         unsafe { *self.slot(k) = v };
@@ -116,7 +140,10 @@ impl<const FUEL: bool> Cx<FUEL> {
         // SAFETY: under the runtime's lock, inside a call of the module.
         let ctx = unsafe { Ctx::from_raw(std::ptr::NonNull::new(self.ctx).unwrap()) };
         match math(&ctx) {
-            Some((m, fs)) => ptr(&m.into_value()) == self.math_obj && fs.iter().zip(&self.math).all(|(f, (_, p))| ptr(f) == *p),
+            Some((m, fs)) => {
+                ptr(&m.into_value()) == self.math_obj
+                    && fs.iter().zip(&self.math).all(|(f, (_, p))| ptr(f) == *p)
+            }
             None => false,
         }
     }
@@ -141,7 +168,11 @@ impl<const FUEL: bool> Cx<FUEL> {
 }
 
 /// Builds the context of `sys` for closure `run`, or says why the system stays interpreted.
-pub fn link<'js, const FUEL: bool>(ctx: &Ctx<'js>, sys: &System, run: &Function<'js>) -> Result<Cx<FUEL>, String> {
+pub fn link<'js, const FUEL: bool>(
+    ctx: &Ctx<'js>,
+    sys: &System,
+    run: &Function<'js>,
+) -> Result<Cx<FUEL>, String> {
     let mut layouts: Vec<Layout> = Vec::new();
     let cl = bc2rs::Closure::read(ctx, run, &mut layouts)?;
     if cl.fingerprint != sys.fingerprint {
@@ -159,7 +190,11 @@ pub fn link<'js, const FUEL: bool>(ctx: &Ctx<'js>, sys: &System, run: &Function<
         match (need, cv) {
             (Need::Any, _) => {}
             (Need::Handle(name), Cv::Handle(l)) if layouts[*l].name == *name => {
-                ids[k] = v.as_object().unwrap().get::<_, u32>("id").map_err(|e| e.to_string())?;
+                ids[k] = v
+                    .as_object()
+                    .unwrap()
+                    .get::<_, u32>("id")
+                    .map_err(|e| e.to_string())?;
             }
             (Need::Const(bits), Cv::Const(x)) if x.to_bits() == *bits => {}
             (Need::Num, Cv::MutNum) => {}
@@ -170,7 +205,8 @@ pub fn link<'js, const FUEL: bool>(ctx: &Ctx<'js>, sys: &System, run: &Function<
                 // SAFETY: a Float64Array of this context; the buffer outlives the module, as
                 // the binding is a `const`.
                 unsafe {
-                    let buf = qjs::JS_GetTypedArrayBuffer(raw, v.as_raw(), &mut off, &mut len, &mut bpe);
+                    let buf =
+                        qjs::JS_GetTypedArrayBuffer(raw, v.as_raw(), &mut off, &mut len, &mut bpe);
                     let mut size = 0;
                     let data = qjs::JS_GetArrayBuffer(raw, &mut size, buf);
                     qjs::JS_FreeValue(raw, buf);
@@ -180,7 +216,11 @@ pub fn link<'js, const FUEL: bool>(ctx: &Ctx<'js>, sys: &System, run: &Function<
                     arrs[k] = (data.add(off as usize).cast::<f64>(), len as usize / 8);
                 }
             }
-            _ => return Err(format!("captured variable {k} no longer holds what was translated")),
+            _ => {
+                return Err(format!(
+                    "captured variable {k} no longer holds what was translated"
+                ));
+            }
         }
     }
     let (m, fs) = math(ctx).ok_or("no global Math")?;
@@ -189,7 +229,11 @@ pub fn link<'js, const FUEL: bool>(ctx: &Ctx<'js>, sys: &System, run: &Function<
         var_refs: cl.fun.var_refs,
         ids,
         arrs,
-        math: MATH_FNS.iter().zip(&fs).map(|(n, f)| (*n, ptr(f))).collect(),
+        math: MATH_FNS
+            .iter()
+            .zip(&fs)
+            .map(|(n, f)| (*n, ptr(f)))
+            .collect(),
         math_obj: ptr(&m.into_value()),
         counter: 10_000,
         interrupts: 0,

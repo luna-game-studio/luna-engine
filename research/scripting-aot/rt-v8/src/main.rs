@@ -21,16 +21,27 @@ fn buffer<'s>(scope: &mut v8::PinScope<'s, '_>, bytes: Vec<u8>) -> v8::Local<'s,
 
 fn as_bytes<T: Copy>(v: &[T]) -> Vec<u8> {
     // SAFETY: plain numbers.
-    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }.to_vec()
+    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+        .to_vec()
 }
 
 /// An external `ArrayBuffer` over `bytes` bytes at `p`.
-fn external<'s>(scope: &mut v8::PinScope<'s, '_>, p: *const u8, bytes: usize) -> v8::Local<'s, v8::ArrayBuffer> {
+fn external<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    p: *const u8,
+    bytes: usize,
+) -> v8::Local<'s, v8::ArrayBuffer> {
     // SAFETY: the bytes stay valid for the call; the buffer is detached after it and never frees
     // them.
-    let store =
-        unsafe { v8::ArrayBuffer::new_backing_store_from_ptr(p as *mut c_void, bytes, keep, std::ptr::null_mut()) }
-            .make_shared();
+    let store = unsafe {
+        v8::ArrayBuffer::new_backing_store_from_ptr(
+            p as *mut c_void,
+            bytes,
+            keep,
+            std::ptr::null_mut(),
+        )
+    }
+    .make_shared();
     v8::ArrayBuffer::with_backing_store(scope, &store)
 }
 
@@ -39,7 +50,11 @@ fn host_id(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv
     rv.set_int32(bench::host_id(&name));
 }
 
-fn host_get(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn host_get(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
     let e = args.get(0).number_value(scope).unwrap_or(0.0);
     let id = args.get(1).uint32_value(scope).unwrap_or(0);
     match bench::host_get(e, id) {
@@ -51,7 +66,11 @@ fn host_get(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut r
     }
 }
 
-fn host_events(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn host_events(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
     let ch = args.get(0).uint32_value(scope).unwrap_or(0);
     let since = args.get(1).number_value(scope).unwrap_or(0.0);
     let ev = bench::host_events(ch, since);
@@ -66,7 +85,11 @@ fn host_events(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mu
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-fn host_send(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn host_send(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
     let ch = args.get(0).uint32_value(scope).unwrap_or(0);
     let ab: v8::Local<v8::ArrayBuffer> = args.get(1).try_into().unwrap();
     let len = ab.byte_length();
@@ -90,9 +113,25 @@ fn resolve<'s>(
     LUNA.with(|m| m.borrow().as_ref().map(|m| v8::Local::new(scope, m)))
 }
 
-fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str, text: &str) -> Option<v8::Local<'s, v8::Module>> {
+fn compile<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    name: &str,
+    text: &str,
+) -> Option<v8::Local<'s, v8::Module>> {
     let resource = v8::String::new(scope, name).unwrap();
-    let origin = v8::ScriptOrigin::new(scope, resource.into(), 0, 0, false, 0, None, false, false, true, None);
+    let origin = v8::ScriptOrigin::new(
+        scope,
+        resource.into(),
+        0,
+        0,
+        false,
+        0,
+        None,
+        false,
+        false,
+        true,
+        None,
+    );
     let code = v8::String::new(scope, text).unwrap();
     let mut source = v8::script_compiler::Source::new(code, Some(&origin));
     v8::script_compiler::compile_module(scope, &mut source)
@@ -105,12 +144,21 @@ struct V8 {
     systems: String,
 }
 
-fn get<'s>(scope: &mut v8::PinScope<'s, '_>, o: v8::Local<'s, v8::Object>, name: &str) -> v8::Local<'s, v8::Value> {
+fn get<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    o: v8::Local<'s, v8::Object>,
+    name: &str,
+) -> v8::Local<'s, v8::Value> {
     let key = v8::String::new(scope, name).unwrap();
     o.get(scope, key.into()).unwrap()
 }
 
-fn call<'s>(scope: &mut v8::PinScope<'s, '_>, o: v8::Local<'s, v8::Object>, name: &str, args: &[v8::Local<'s, v8::Value>]) {
+fn call<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    o: v8::Local<'s, v8::Object>,
+    name: &str,
+    args: &[v8::Local<'s, v8::Value>],
+) {
     let f: v8::Local<v8::Function> = get(scope, o, name).try_into().unwrap();
     f.call(scope, o.into(), args).expect("the call returns");
 }
@@ -132,34 +180,58 @@ impl V8 {
             for (name, f) in [
                 ("__host_id", v8::Function::new(scope, host_id).unwrap()),
                 ("__host_get", v8::Function::new(scope, host_get).unwrap()),
-                ("__host_events", v8::Function::new(scope, host_events).unwrap()),
+                (
+                    "__host_events",
+                    v8::Function::new(scope, host_events).unwrap(),
+                ),
                 ("__host_send", v8::Function::new(scope, host_send).unwrap()),
             ] {
                 let key = v8::String::new(scope, name).unwrap();
                 global.set(scope, key.into(), f.into());
             }
             let code = v8::String::new(scope, tsjs::RAW_JS).unwrap();
-            v8::Script::compile(scope, code, None).unwrap().run(scope).unwrap();
+            v8::Script::compile(scope, code, None)
+                .unwrap()
+                .run(scope)
+                .unwrap();
             let raw: v8::Local<v8::Object> = get(scope, global, "__luna_raw").try_into().unwrap();
             let luna = compile(scope, "luna", &tsjs::luna_js()).expect("luna.js compiles");
-            luna.instantiate_module(scope, resolve).expect("luna.js links");
+            luna.instantiate_module(scope, resolve)
+                .expect("luna.js links");
             luna.evaluate(scope).expect("luna.js runs");
             LUNA.with(|m| *m.borrow_mut() = Some(v8::Global::new(scope, luna)));
             let module = compile(scope, tsjs_entry(), js).expect("the bench script compiles");
-            module.instantiate_module(scope, resolve).expect("the bench script links");
+            module
+                .instantiate_module(scope, resolve)
+                .expect("the bench script links");
             call(scope, raw, "begin_eval", &[]);
             module.evaluate(scope).expect("the bench script runs");
             scope.perform_microtask_checkpoint();
-            assert_eq!(module.get_status(), v8::ModuleStatus::Evaluated, "the bench script evaluates");
+            assert_eq!(
+                module.get_status(),
+                v8::ModuleStatus::Evaluated,
+                "the bench script evaluates"
+            );
             call(scope, raw, "end_eval", &[]);
             let ns = module.get_module_namespace();
             call(scope, raw, "load", &[ns]);
             let run: v8::Local<v8::Function> = get(scope, raw, "run_chunk").try_into().unwrap();
             let list = get(scope, global, "__systems");
-            let systems = v8::json::stringify(scope, list).unwrap().to_rust_string_lossy(scope);
-            (v8::Global::new(scope, context), v8::Global::new(scope, run), systems)
+            let systems = v8::json::stringify(scope, list)
+                .unwrap()
+                .to_rust_string_lossy(scope);
+            (
+                v8::Global::new(scope, context),
+                v8::Global::new(scope, run),
+                systems,
+            )
         };
-        V8 { isolate, context, run_chunk, systems }
+        V8 {
+            isolate,
+            context,
+            run_chunk,
+            systems,
+        }
     }
 }
 

@@ -130,7 +130,11 @@ fn f64_lit(v: f64) -> String {
     if v.is_nan() {
         "f64::NAN".into()
     } else if v.is_infinite() {
-        if v > 0.0 { "f64::INFINITY".into() } else { "f64::NEG_INFINITY".into() }
+        if v > 0.0 {
+            "f64::INFINITY".into()
+        } else {
+            "f64::NEG_INFINITY".into()
+        }
     } else {
         format!("{v:?}f64")
     }
@@ -139,7 +143,10 @@ fn f64_lit(v: f64) -> String {
 /// A number literal and its type.
 fn num(v: f64) -> (String, T) {
     if v.fract() == 0.0 && v.abs() < 9007199254740992.0 && !(v == 0.0 && v.is_sign_negative()) {
-        (format!("{}i64", v as i64), if v >= 0.0 { T::Nat } else { T::Int })
+        (
+            format!("{}i64", v as i64),
+            if v >= 0.0 { T::Nat } else { T::Int },
+        )
     } else {
         (f64_lit(v), T::Num)
     }
@@ -158,8 +165,17 @@ fn join_st(a: &St, b: &St) -> Option<St> {
     if a.stack.len() != b.stack.len() || !a.objs.is_empty() || !b.objs.is_empty() {
         return None;
     }
-    let stack = a.stack.iter().zip(&b.stack).map(|(&x, &y)| join(x, y)).collect::<Option<Vec<_>>>()?;
-    Some(St { stack, init: a.init & b.init, objs: BTreeMap::new() })
+    let stack = a
+        .stack
+        .iter()
+        .zip(&b.stack)
+        .map(|(&x, &y)| join(x, y))
+        .collect::<Option<Vec<_>>>()?;
+    Some(St {
+        stack,
+        init: a.init & b.init,
+        objs: BTreeMap::new(),
+    })
 }
 
 struct Tr<'a> {
@@ -184,7 +200,11 @@ struct Tr<'a> {
 enum End {
     Fall(usize),
     Jump(usize),
-    Branch { cond: String, taken: usize, not: usize },
+    Branch {
+        cond: String,
+        taken: usize,
+        not: usize,
+    },
     Return(String),
 }
 
@@ -196,7 +216,9 @@ impl<'a> Tr<'a> {
     fn widen_local(&mut self, k: usize, t: T) -> R<T> {
         let new = match self.locals[k] {
             None => t,
-            Some(old) => join(old, t).ok_or_else(|| format!("local {k} holds a {old:?} and a {t:?}"))?,
+            Some(old) => {
+                join(old, t).ok_or_else(|| format!("local {k} holds a {old:?} and a {t:?}"))?
+            }
         };
         if self.locals[k] != Some(new) {
             self.locals[k] = Some(new);
@@ -265,7 +287,10 @@ impl<'a> Tr<'a> {
 
     fn field(&self, layout: usize, name: &str) -> R<usize> {
         let l = &self.i.layouts[layout];
-        l.fields.iter().position(|f| f.0 == name).ok_or_else(|| format!("{} has no field `{name}`", l.name))
+        l.fields
+            .iter()
+            .position(|f| f.0 == name)
+            .ok_or_else(|| format!("{} has no field `{name}`", l.name))
     }
 
     /// Simulates one instruction on `st`, writing its code to `out`. Returns how the block
@@ -319,8 +344,12 @@ impl<'a> Tr<'a> {
                 let t = *st.stack.last().ok_or("stack underflow")?;
                 let lt = self.widen_local(k, t)?;
                 match t {
-                    T::Ev(_, Src::Slot(s)) => writeln!(out, "l{k} = std::mem::take(&mut s{s}e);").unwrap(),
-                    T::Ev(_, Src::Local(j)) if j != k => return Err("events copied between locals".into()),
+                    T::Ev(_, Src::Slot(s)) => {
+                        writeln!(out, "l{k} = std::mem::take(&mut s{s}e);").unwrap()
+                    }
+                    T::Ev(_, Src::Local(j)) if j != k => {
+                        return Err("events copied between locals".into());
+                    }
                     _ if kind(lt).is_some() => {
                         let c = self.rd(top - 1, t);
                         writeln!(out, "l{k} = {};", Self::coerce(c, t, lt)?).unwrap();
@@ -444,7 +473,15 @@ impl<'a> Tr<'a> {
                 let c = match t {
                     T::Undef => "true".into(),
                     T::Row(_) => format!("{}.is_none()", self.rd(top - 1, t)),
-                    T::Nat | T::Int | T::Num | T::Bool | T::Arr(_) | T::Handle(..) | T::Chunk | T::View(_) | T::Math => "false".into(),
+                    T::Nat
+                    | T::Int
+                    | T::Num
+                    | T::Bool
+                    | T::Arr(_)
+                    | T::Handle(..)
+                    | T::Chunk
+                    | T::View(_)
+                    | T::Math => "false".into(),
                     _ => return Err(format!("is_undefined_or_null of {t:?}")),
                 };
                 push!(T::Bool, c);
@@ -467,7 +504,12 @@ impl<'a> Tr<'a> {
                         }
                         let r = self.rd(top - 1, t);
                         let why = format!("cannot read property '{name}' of undefined");
-                        push!(T::Num, format!("match {r} {{ Some(p) => aot::row_f32(p, {off}), None => return Err(Exit::type_error({why:?})) }}"));
+                        push!(
+                            T::Num,
+                            format!(
+                                "match {r} {{ Some(p) => aot::row_f32(p, {off}), None => return Err(Exit::type_error({why:?})) }}"
+                            )
+                        );
                     }
                     T::Ev(l, src) => {
                         let e = match src {
@@ -475,7 +517,10 @@ impl<'a> Tr<'a> {
                             Src::Slot(s) => format!("s{s}e"),
                         };
                         match name.as_str() {
-                            "len" => push!(T::Nat, format!("({e}.records.len() / {}) as i64", self.i.layouts[l].size)),
+                            "len" => push!(
+                                T::Nat,
+                                format!("({e}.records.len() / {}) as i64", self.i.layouts[l].size)
+                            ),
                             "next" => push!(T::Num, format!("{e}.next")),
                             _ => return Err(format!("events.{name}")),
                         }
@@ -499,7 +544,9 @@ impl<'a> Tr<'a> {
                     T::View(term) => {
                         let layout = self.i.terms[term].0;
                         let (fname, set) = match name.strip_prefix("set") {
-                            Some(r) if r.starts_with(|c: char| c.is_ascii_uppercase()) => (r[..1].to_ascii_lowercase() + &r[1..], true),
+                            Some(r) if r.starts_with(|c: char| c.is_ascii_uppercase()) => {
+                                (r[..1].to_ascii_lowercase() + &r[1..], true)
+                            }
                             _ => (name.clone(), false),
                         };
                         T::Acc(term, self.field(layout, &fname)?, set)
@@ -528,38 +575,63 @@ impl<'a> Tr<'a> {
                 let ad = |k: usize| base + 2 + k;
                 match method {
                     T::ChunkMethod(m @ ("read" | "write")) => {
-                        let [T::Handle(l, _)] = args else { return Err(format!("chunk.{m} of {args:?}")) };
-                        let term = self.i.terms.iter().position(|&(tl, w)| tl == *l && (w || m == "read"));
+                        let [T::Handle(l, _)] = args else {
+                            return Err(format!("chunk.{m} of {args:?}"));
+                        };
+                        let term = self
+                            .i
+                            .terms
+                            .iter()
+                            .position(|&(tl, w)| tl == *l && (w || m == "read"));
                         match term {
                             Some(t) => st.stack.push(T::View(t)),
-                            None => return Err(format!("chunk.{m} of {} outside the query", self.i.layouts[*l].name)),
+                            None => {
+                                return Err(format!(
+                                    "chunk.{m} of {} outside the query",
+                                    self.i.layouts[*l].name
+                                ));
+                            }
                         }
                     }
                     T::ChunkMethod("get") => {
-                        let [e, T::Handle(l, cv)] = args else { return Err(format!("chunk.get of {args:?}")) };
+                        let [e, T::Handle(l, cv)] = args else {
+                            return Err(format!("chunk.get of {args:?}"));
+                        };
                         let e = self.as_num(ad(0), *e)?;
                         push!(T::Row(*l), format!("aot::get({e}, id{cv})"));
                     }
                     T::ChunkMethod("entity") => {
                         let i = match self.int(ad(0), args[0])? {
                             Some(i) => format!("ents.entity({i}, 0)"),
-                            None => format!("ents.entity(aot::index({}), 0)", self.rd(ad(0), args[0])),
+                            None => {
+                                format!("ents.entity(aot::index({}), 0)", self.rd(ad(0), args[0]))
+                            }
                         };
                         push!(T::Num, i);
                     }
                     T::ChunkMethod("events") => {
-                        let [T::Handle(l, cv), since] = args else { return Err(format!("chunk.events of {args:?}")) };
+                        let [T::Handle(l, cv), since] = args else {
+                            return Err(format!("chunk.events of {args:?}"));
+                        };
                         let s = self.as_num(ad(1), *since)?;
                         let d = st.stack.len();
-                        push!(T::Ev(*l, Src::Slot(d)), format!("bench::host_events(id{cv}, {s})"));
+                        push!(
+                            T::Ev(*l, Src::Slot(d)),
+                            format!("bench::host_events(id{cv}, {s})")
+                        );
                     }
                     T::ChunkMethod("send") => {
-                        let [T::Handle(l, cv), T::Obj(o)] = args else { return Err(format!("chunk.send of {args:?}")) };
+                        let [T::Handle(l, cv), T::Obj(o)] = args else {
+                            return Err(format!("chunk.send of {args:?}"));
+                        };
                         let fields = st.objs.remove(o).ok_or("a record built in another block")?;
                         let layout = &self.i.layouts[*l];
                         let mut code = format!("{{ let mut rec = [0u8; {}];", layout.size);
                         for (name, t) in &fields {
-                            let Some((_, off, k)) = layout.fields.iter().find(|f| &f.0 == name) else { continue };
+                            let Some((_, off, k)) = layout.fields.iter().find(|f| &f.0 == name)
+                            else {
+                                continue;
+                            };
                             let v = Self::coerce(format!("o{o}_{name}"), *t, T::Num)?;
                             let put = match k.as_str() {
                                 "f32" => "put_f32",
@@ -580,26 +652,42 @@ impl<'a> Tr<'a> {
                             if !write {
                                 return Err("a setter of a read term".into());
                             }
-                            let [it, vt] = args else { return Err("a setter takes (i, v)".into()) };
+                            let [it, vt] = args else {
+                                return Err("a setter takes (i, v)".into());
+                            };
                             let v = self.as_num(ad(1), *vt)?;
                             let call = match (k.as_str(), self.int(ad(0), *it)?) {
                                 ("f32", Some(i)) => format!("{col}.set_f32({i}, {off}, {v})"),
                                 ("u32", Some(i)) => format!("{col}.set_u32({i}, {off}, {v})"),
-                                ("f32", None) => format!("{col}.set_f32_at({}, {off}, {v})", self.rd(ad(0), *it)),
-                                ("u32", None) => format!("{col}.set_u32_at({}, {off}, {v})", self.rd(ad(0), *it)),
+                                ("f32", None) => {
+                                    format!("{col}.set_f32_at({}, {off}, {v})", self.rd(ad(0), *it))
+                                }
+                                ("u32", None) => {
+                                    format!("{col}.set_u32_at({}, {off}, {v})", self.rd(ad(0), *it))
+                                }
                                 (k, _) => return Err(format!("setting a {k} field")),
                             };
                             writeln!(out, "{call};").unwrap();
                             st.stack.push(T::Undef);
                         } else {
-                            let [it] = args else { return Err("a getter takes (i)".into()) };
+                            let [it] = args else {
+                                return Err("a getter takes (i)".into());
+                            };
                             let call = match (k.as_str(), self.int(ad(0), *it)?) {
                                 ("f32", Some(i)) => format!("{col}.f32({i}, {off})"),
                                 ("u32", Some(i)) => format!("{col}.u32({i}, {off})"),
                                 ("entity", Some(i)) => format!("{col}.entity({i}, {off})"),
-                                ("f32", None) => format!("{col}.f32_at({}, {off})", self.rd(ad(0), *it)),
-                                ("u32", None) => format!("{col}.u32_at({}, {off})", self.rd(ad(0), *it)),
-                                (k, _) => return Err(format!("reading a {k} field with a fractional index")),
+                                ("f32", None) => {
+                                    format!("{col}.f32_at({}, {off})", self.rd(ad(0), *it))
+                                }
+                                ("u32", None) => {
+                                    format!("{col}.u32_at({}, {off})", self.rd(ad(0), *it))
+                                }
+                                (k, _) => {
+                                    return Err(format!(
+                                        "reading a {k} field with a fractional index"
+                                    ));
+                                }
                             };
                             push!(T::Num, call);
                         }
@@ -609,7 +697,9 @@ impl<'a> Tr<'a> {
                         if k != "f32" {
                             return Err(format!("a {k} event field"));
                         }
-                        let [it] = args else { return Err("an event accessor takes (i)".into()) };
+                        let [it] = args else {
+                            return Err("an event accessor takes (i)".into());
+                        };
                         let i = match self.int(ad(0), *it)? {
                             Some(i) => i,
                             None => format!("aot::index({})", self.rd(ad(0), *it)),
@@ -618,10 +708,18 @@ impl<'a> Tr<'a> {
                             Src::Local(k) => format!("l{k}"),
                             Src::Slot(s) => format!("s{s}e"),
                         };
-                        push!(T::Num, format!("aot::rec_f32(&{e}.records, {}, {i}, {off})", self.i.layouts[l].size));
+                        push!(
+                            T::Num,
+                            format!(
+                                "aot::rec_f32(&{e}.records, {}, {i}, {off})",
+                                self.i.layouts[l].size
+                            )
+                        );
                     }
                     T::MathFn(f) => {
-                        let a: Vec<String> = (0..argc).map(|k| self.as_num(ad(k), args[k])).collect::<R<_>>()?;
+                        let a: Vec<String> = (0..argc)
+                            .map(|k| self.as_num(ad(k), args[k]))
+                            .collect::<R<_>>()?;
                         let c = match (f, argc) {
                             ("fround", 1) => format!("({} as f32 as f64)", a[0]),
                             ("min", 2) => format!("aot::js_min({}, {})", a[0], a[1]),
@@ -640,7 +738,9 @@ impl<'a> Tr<'a> {
             }
             "define_field" => {
                 let v = pop(st, 2)?;
-                let T::Obj(o) = v[0] else { return Err("define_field on a non-literal".into()) };
+                let T::Obj(o) = v[0] else {
+                    return Err("define_field on a non-literal".into());
+                };
                 let name = self.atom(n.atom).to_string();
                 let k = kind(v[1]).ok_or_else(|| format!("a record field of type {:?}", v[1]))?;
                 if k != 'i' && k != 'f' {
@@ -654,7 +754,9 @@ impl<'a> Tr<'a> {
             }
             "get_array_el" => {
                 let v = pop(st, 2)?;
-                let T::Arr(a) = v[0] else { return Err(format!("indexing a {:?}", v[0])) };
+                let T::Arr(a) = v[0] else {
+                    return Err(format!("indexing a {:?}", v[0]));
+                };
                 let i = match self.int(top - 1, v[1])? {
                     Some(i) => i,
                     None => format!("aot::index({})", self.rd(top - 1, v[1])),
@@ -663,7 +765,9 @@ impl<'a> Tr<'a> {
             }
             "put_array_el" => {
                 let v = pop(st, 3)?;
-                let T::Arr(a) = v[0] else { return Err(format!("storing into a {:?}", v[0])) };
+                let T::Arr(a) = v[0] else {
+                    return Err(format!("storing into a {:?}", v[0]));
+                };
                 let i = match self.int(top - 2, v[1])? {
                     Some(i) => i,
                     None => format!("aot::index({})", self.rd(top - 2, v[1])),
@@ -710,10 +814,19 @@ impl<'a> Tr<'a> {
                 let (x, y) = (self.rd(top - 2, a), self.rd(top - 1, b));
                 let const_b = y.ends_with("i64") && !y.contains(' ');
                 let (code, t) = match n.op {
-                    "add" if ints => (format!("{x} + {y}"), if a == T::Nat && b == T::Nat { T::Nat } else { T::Int }),
+                    "add" if ints => (
+                        format!("{x} + {y}"),
+                        if a == T::Nat && b == T::Nat {
+                            T::Nat
+                        } else {
+                            T::Int
+                        },
+                    ),
                     "sub" if ints => (format!("{x} - {y}"), T::Int),
                     "mul" if a == T::Nat && b == T::Nat => (format!("{x} * {y}"), T::Nat),
-                    "mod" if a == T::Nat && b == T::Nat && const_b && y != "0i64" => (format!("{x} % {y}"), T::Nat),
+                    "mod" if a == T::Nat && b == T::Nat && const_b && y != "0i64" => {
+                        (format!("{x} % {y}"), T::Nat)
+                    }
                     op => {
                         let (x, y) = (Self::coerce(x, a, T::Num)?, Self::coerce(y, b, T::Num)?);
                         let sym = match op {
@@ -723,7 +836,14 @@ impl<'a> Tr<'a> {
                             "div" => "/",
                             _ => "%",
                         };
-                        (if sym == "%" { format!("aot::rem({x}, {y})") } else { format!("{x} {sym} {y}") }, T::Num)
+                        (
+                            if sym == "%" {
+                                format!("aot::rem({x}, {y})")
+                            } else {
+                                format!("{x} {sym} {y}")
+                            },
+                            T::Num,
+                        )
                     }
                 };
                 push!(t, code);
@@ -742,13 +862,25 @@ impl<'a> Tr<'a> {
                 let neg = sym == "!=";
                 let code = match (a, b) {
                     (T::Row(_), T::Undef) | (T::Undef, T::Row(_)) if matches!(sym, "==" | "!=") => {
-                        let r = if let T::Row(_) = a { self.rd(top - 2, a) } else { self.rd(top - 1, b) };
+                        let r = if let T::Row(_) = a {
+                            self.rd(top - 2, a)
+                        } else {
+                            self.rd(top - 1, b)
+                        };
                         format!("{}{r}.is_none()", if neg { "!" } else { "" })
                     }
-                    (T::Bool, T::Bool) if matches!(sym, "==" | "!=") => format!("{} {sym} {}", self.rd(top - 2, a), self.rd(top - 1, b)),
-                    (T::Nat | T::Int, T::Nat | T::Int) => format!("{} {sym} {}", self.rd(top - 2, a), self.rd(top - 1, b)),
+                    (T::Bool, T::Bool) if matches!(sym, "==" | "!=") => {
+                        format!("{} {sym} {}", self.rd(top - 2, a), self.rd(top - 1, b))
+                    }
+                    (T::Nat | T::Int, T::Nat | T::Int) => {
+                        format!("{} {sym} {}", self.rd(top - 2, a), self.rd(top - 1, b))
+                    }
                     (T::Nat | T::Int | T::Num, T::Nat | T::Int | T::Num) => {
-                        format!("{} {sym} {}", self.as_num(top - 2, a)?, self.as_num(top - 1, b)?)
+                        format!(
+                            "{} {sym} {}",
+                            self.as_num(top - 2, a)?,
+                            self.as_num(top - 1, b)?
+                        )
                     }
                     _ => return Err(format!("{} of {a:?} and {b:?}", n.op)),
                 };
@@ -762,8 +894,16 @@ impl<'a> Tr<'a> {
             "if_true" | "if_false" => {
                 let t = pop(st, 1)?[0];
                 let c = self.truthy(top - 1, t)?;
-                let cond = if n.op == "if_true" { c } else { format!("!({c})") };
-                return Ok(Some(End::Branch { cond, taken: n.target, not: n.next }));
+                let cond = if n.op == "if_true" {
+                    c
+                } else {
+                    format!("!({c})")
+                };
+                return Ok(Some(End::Branch {
+                    cond,
+                    taken: n.target,
+                    not: n.next,
+                }));
             }
             "goto" => return Ok(Some(End::Jump(n.target))),
             "return" => {
@@ -786,7 +926,11 @@ impl<'a> Tr<'a> {
 
     /// Code moving the state's values into the variables block `to` expects.
     fn edge(&mut self, st: &St, to: usize) -> R<String> {
-        let want = self.entry.get(&to).ok_or("a jump into an unreached block")?.clone();
+        let want = self
+            .entry
+            .get(&to)
+            .ok_or("a jump into an unreached block")?
+            .clone();
         let mut code = String::new();
         for (d, (&have, &need)) in st.stack.iter().zip(&want.stack).enumerate() {
             if have != need {
@@ -849,7 +993,13 @@ impl<'a> Tr<'a> {
                 End::Branch { cond, taken, not } => {
                     let (et, en) = (self.edge(&st, taken)?, self.edge(&st, not)?);
                     let (bt, bn) = (self.block_of(taken), self.block_of(not));
-                    writeln!(out, "if {cond} {{\n{et}{}}} else {{\n{en}{}}}", goto(bt), goto(bn)).unwrap();
+                    writeln!(
+                        out,
+                        "if {cond} {{\n{et}{}}} else {{\n{en}{}}}",
+                        goto(bt),
+                        goto(bn)
+                    )
+                    .unwrap();
                 }
                 End::Return(v) => writeln!(out, "return Ok({v});").unwrap(),
             }
@@ -862,7 +1012,14 @@ impl<'a> Tr<'a> {
         for _ in 0..16 {
             self.locals_changed = false;
             self.entry.clear();
-            self.entry.insert(0, St { stack: vec![], init: 0, objs: BTreeMap::new() });
+            self.entry.insert(
+                0,
+                St {
+                    stack: vec![],
+                    init: 0,
+                    objs: BTreeMap::new(),
+                },
+            );
             let mut work = vec![0usize];
             while let Some(pc) = work.pop() {
                 let b = self.block_of(pc);
@@ -871,7 +1028,8 @@ impl<'a> Tr<'a> {
                     let new = match self.entry.get(&t) {
                         None => st,
                         Some(old) => {
-                            let j = join_st(old, &st).ok_or_else(|| format!("states that do not join at {t}"))?;
+                            let j = join_st(old, &st)
+                                .ok_or_else(|| format!("states that do not join at {t}"))?;
                             if j.stack == old.stack && j.init == old.init {
                                 continue;
                             }
@@ -994,14 +1152,28 @@ impl Cfg {
         for b in 0..n {
             merge[b] = preds[b].iter().filter(|&&p| rpo[p] < rpo[b]).count() >= 2;
         }
-        Ok(Cfg { code, rpo, children, header, merge })
+        Ok(Cfg {
+            code,
+            rpo,
+            children,
+            header,
+            merge,
+        })
     }
 
     fn tree(&self, x: usize) -> String {
-        let mut ys: Vec<usize> = self.children[x].iter().copied().filter(|&c| self.merge[c]).collect();
+        let mut ys: Vec<usize> = self.children[x]
+            .iter()
+            .copied()
+            .filter(|&c| self.merge[c])
+            .collect();
         ys.sort_by_key(|&y| std::cmp::Reverse(self.rpo[y]));
         let inner = self.within(x, &ys);
-        if self.header[x] { format!("'l{x}: loop {{\n{inner}}}\n") } else { inner }
+        if self.header[x] {
+            format!("'l{x}: loop {{\n{inner}}}\n")
+        } else {
+            inner
+        }
     }
 
     fn within(&self, x: usize, ys: &[usize]) -> String {
@@ -1077,8 +1249,12 @@ pub fn translate(i: &Input, index: usize) -> R<String> {
     let body = Cfg::new(code, &succ)?.tree(0);
     let mut out = String::new();
     writeln!(out, "/// `{}`", i.name).unwrap();
-    writeln!(out, "#[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]").unwrap();
-    writeln!(out, "pub fn sys_{index}<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {{").unwrap();
+    writeln!(out, "#[inline(never)]\n#[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]").unwrap();
+    writeln!(
+        out,
+        "pub fn sys_{index}<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {{"
+    )
+    .unwrap();
     if tr.uses_math {
         out.push_str("if !cx.math_is_builtin() { return Err(Exit::Fallback); }\n");
     }
@@ -1093,7 +1269,12 @@ pub fn translate(i: &Input, index: usize) -> R<String> {
     }
     out.push_str("let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };\n");
     for (t, &(l, _)) in i.terms.iter().enumerate() {
-        writeln!(out, "let t{t} = Col {{ base: c.cols[{t}], len: c.len, stride: {} }};", i.layouts[l].size).unwrap();
+        writeln!(
+            out,
+            "let t{t} = Col {{ base: c.cols[{t}], len: c.len, stride: {} }};",
+            i.layouts[l].size
+        )
+        .unwrap();
     }
     for (k, t) in tr.locals.iter().enumerate() {
         if let Some(t) = t {
@@ -1107,7 +1288,12 @@ pub fn translate(i: &Input, index: usize) -> R<String> {
         }
     }
     for (d, k) in &tr.slots {
-        writeln!(out, "let mut s{d}{k}: {} = Default::default();", rust_ty(*k)).unwrap();
+        writeln!(
+            out,
+            "let mut s{d}{k}: {} = Default::default();",
+            rust_ty(*k)
+        )
+        .unwrap();
     }
     for (name, k) in &tr.temps {
         writeln!(out, "let mut {name}: {} = Default::default();", rust_ty(*k)).unwrap();

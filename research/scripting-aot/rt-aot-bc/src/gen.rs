@@ -46,6 +46,7 @@ pub fn run<const FUEL: bool>(sys: usize, cx: &mut Cx<FUEL>, c: &Chunk) -> Result
 }
 
 /// `bench.integrate`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_0<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -122,6 +123,7 @@ continue 'l1;
 }
 
 /// `bench.steer`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_1<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 if !cx.math_is_builtin() { return Err(Exit::Fallback); }
@@ -260,6 +262,7 @@ continue 'l1;
 }
 
 /// `bench.flock`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_2<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id2 = cx.id(2);
@@ -564,6 +567,7 @@ continue 'l1;
 }
 
 /// `bench.bounds`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_3<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -750,6 +754,7 @@ continue 'l1;
 }
 
 /// `bench.cull`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_4<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -839,6 +844,7 @@ continue 'l1;
 }
 
 /// `bench.regen`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_5<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -934,6 +940,7 @@ continue 'l1;
 }
 
 /// `bench.cooldown`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_6<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -1007,6 +1014,7 @@ continue 'l1;
 }
 
 /// `bench.count`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_7<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -1085,6 +1093,7 @@ continue 'l1;
 }
 
 /// `bench.random`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_8<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -1171,6 +1180,7 @@ continue 'l1;
 }
 
 /// `bench.send`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_9<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 let id0 = cx.id(0);
@@ -1247,6 +1257,7 @@ continue 'l1;
 }
 
 /// `bench.read`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]
 pub fn sys_10<const FUEL: bool>(cx: &mut Cx<FUEL>, c: &Chunk) -> Result<f64, Exit> {
 if !cx.is_num(1) { return Err(Exit::Fallback); }

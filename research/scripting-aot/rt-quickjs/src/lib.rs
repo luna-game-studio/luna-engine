@@ -6,7 +6,8 @@
 use bench::{Chunk, Script, SysDesc};
 use rquickjs::loader::{Loader, Resolver};
 use rquickjs::{
-    Array, ArrayBuffer, Context, Ctx, Error, Function, Module, Object, Persistent, Runtime, Value, qjs,
+    Array, ArrayBuffer, Context, Ctx, Error, Function, Module, Object, Persistent, Runtime, Value,
+    qjs,
 };
 
 /// The script's file name in QuickJS-NG.
@@ -46,7 +47,10 @@ impl Loader for Files {
 /// The host functions luna's raw object takes from the harness.
 fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     let g = ctx.globals();
-    g.set("__host_id", Function::new(ctx.clone(), |name: String| bench::host_id(&name))?)?;
+    g.set(
+        "__host_id",
+        Function::new(ctx.clone(), |name: String| bench::host_id(&name))?,
+    )?;
     let get = |ctx: Ctx<'js>, e: f64, id: u32| -> rquickjs::Result<Value<'js>> {
         match bench::host_get(e, id) {
             Some(b) => Ok(ArrayBuffer::new(ctx, b.to_vec())?.into_value()),
@@ -81,8 +85,20 @@ fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
 /// The bytes must stay valid until the buffer is detached.
 pub unsafe fn external<'js>(ctx: &Ctx<'js>, ptr: *const u8, len: usize) -> ArrayBuffer<'js> {
     unsafe {
-        let ptr = if len == 0 { std::ptr::NonNull::dangling().as_ptr() } else { ptr as *mut u8 };
-        let v = qjs::JS_NewArrayBuffer(ctx.as_raw().as_ptr(), ptr, len as _, 0, None, std::ptr::null_mut(), false);
+        let ptr = if len == 0 {
+            std::ptr::NonNull::dangling().as_ptr()
+        } else {
+            ptr as *mut u8
+        };
+        let v = qjs::JS_NewArrayBuffer(
+            ctx.as_raw().as_ptr(),
+            ptr,
+            len as _,
+            0,
+            None,
+            std::ptr::null_mut(),
+            false,
+        );
         ArrayBuffer::from_value(Value::from_raw(ctx.clone(), v)).expect("an ArrayBuffer")
     }
 }
@@ -134,9 +150,14 @@ impl Qjs {
                 raw.get::<_, Function>("load")?.call::<_, ()>((ns,))?;
                 Ok(raw)
             })();
-            let raw = r.map_err(|e| caught(&ctx, e)).expect("the bench script loads");
+            let raw = r
+                .map_err(|e| caught(&ctx, e))
+                .expect("the bench script loads");
             let list: Array = ctx.globals().get("__runs").unwrap();
-            let runs = list.iter::<Function>().map(|f| Persistent::save(&ctx, f.unwrap())).collect();
+            let runs = list
+                .iter::<Function>()
+                .map(|f| Persistent::save(&ctx, f.unwrap()))
+                .collect();
             (Persistent::save(&ctx, raw), runs)
         });
         Qjs { raw, runs, ctx, rt }
@@ -166,7 +187,15 @@ impl Qjs {
                 cols.set(k, b.clone()).unwrap();
                 bufs.push(b);
             }
-            let r = run.call::<_, Value>((sys as u32, c.len as u32, ents, cols, Value::new_null(ctx.clone()), c.dt, c.step));
+            let r = run.call::<_, Value>((
+                sys as u32,
+                c.len as u32,
+                ents,
+                cols,
+                Value::new_null(ctx.clone()),
+                c.dt,
+                c.step,
+            ));
             for mut b in bufs {
                 b.detach();
             }

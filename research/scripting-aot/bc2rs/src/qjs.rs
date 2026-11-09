@@ -90,14 +90,24 @@ impl Function {
             let cpool_count: i32 = rd(fb, FB_CPOOL_COUNT);
             let cpool: *const qjs::JSValue = rd(fb, FB_CPOOL);
             let cvs: *const u8 = rd(fb, FB_CLOSURE_VAR);
-            if !(1..1 << 20).contains(&len) || stack_size == 0 || !(0..1 << 16).contains(&cpool_count) || buf.is_null() {
-                return Err(format!("the function's layout does not fit this QuickJS-NG (len {len}, stack {stack_size})"));
+            if !(1..1 << 20).contains(&len)
+                || stack_size == 0
+                || !(0..1 << 16).contains(&cpool_count)
+                || buf.is_null()
+            {
+                return Err(format!(
+                    "the function's layout does not fit this QuickJS-NG (len {len}, stack {stack_size})"
+                ));
             }
             let closure_vars = (0..cv_count)
                 .map(|k| {
                     let flags: u8 = rd(cvs, k * CV_SIZE);
                     let name: u32 = rd(cvs, k * CV_SIZE + 4);
-                    ClosureVar { name: atom_name(ctx, name), is_lexical: flags & 8 != 0, is_const: flags & 16 != 0 }
+                    ClosureVar {
+                        name: atom_name(ctx, name),
+                        is_lexical: flags & 8 != 0,
+                        is_const: flags & 16 != 0,
+                    }
                 })
                 .collect();
             Ok(Function {

@@ -58,6 +58,7 @@ impl Module {
 }
 
 /// `bench.integrate`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_0(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -83,6 +84,7 @@ Ok(0.0)
 }
 
 /// `bench.steer`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_1(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -117,6 +119,7 @@ Ok(0.0)
 }
 
 /// `bench.flock`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_2(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -183,6 +186,7 @@ Ok(0.0)
 }
 
 /// `bench.bounds`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_3(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -246,6 +250,7 @@ Ok(0.0)
 }
 
 /// `bench.cull`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_4(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -271,6 +276,7 @@ Ok(0.0)
 }
 
 /// `bench.regen`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_5(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -295,6 +301,7 @@ Ok(0.0)
 }
 
 /// `bench.cooldown`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_6(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -321,6 +328,7 @@ Ok(0.0)
 }
 
 /// `bench.count`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_7(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -346,6 +354,7 @@ Ok(0.0)
 }
 
 /// `bench.random`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_8(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -374,6 +383,7 @@ Ok(0.0)
 }
 
 /// `bench.send`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_9(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };
@@ -399,6 +409,7 @@ Ok(0.0)
 }
 
 /// `bench.read`
+#[inline(never)]
 #[allow(unused, unused_mut, unused_parens, unused_labels, unreachable_code, clippy::all)]
 fn sys_10(m: &mut Module, c: &Chunk) -> Result<f64, String> {
 let ents = Col { base: c.entities as *mut u8, len: c.len, stride: 8 };

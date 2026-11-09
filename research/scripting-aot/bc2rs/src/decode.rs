@@ -33,7 +33,9 @@ pub fn decode(code: &[u8], table: &[Op]) -> Result<Vec<Insn>, String> {
     let mut pc = 0;
     while pc < code.len() {
         let byte = code[pc] as usize;
-        let op = table.get(byte).ok_or_else(|| format!("opcode {byte} at {pc} is not in the table"))?;
+        let op = table
+            .get(byte)
+            .ok_or_else(|| format!("opcode {byte} at {pc} is not in the table"))?;
         let o = pc + 1;
         let mut i = Insn {
             pc,
@@ -45,11 +47,19 @@ pub fn decode(code: &[u8], table: &[Op]) -> Result<Vec<Insn>, String> {
             pop: op.pop,
             push: op.push,
         };
-        let short = |base: &str| op.name.strip_prefix(base).and_then(|d| d.parse::<i64>().ok());
+        let short = |base: &str| {
+            op.name
+                .strip_prefix(base)
+                .and_then(|d| d.parse::<i64>().ok())
+        };
         match op.fmt {
             "none" => {}
             "none_int" => {
-                i.a = if op.name == "push_minus1" { -1 } else { short("push_").unwrap() };
+                i.a = if op.name == "push_minus1" {
+                    -1
+                } else {
+                    short("push_").unwrap()
+                };
                 i.op = "push_i32";
             }
             "none_loc" | "none_arg" | "none_var_ref" => {
@@ -111,7 +121,11 @@ pub fn decode(code: &[u8], table: &[Op]) -> Result<Vec<Insn>, String> {
             "atom" | "atom_u8" | "atom_u16" => {
                 i.atom = u32_at(code, o);
                 if op.fmt != "atom" {
-                    i.a = if op.fmt == "atom_u8" { code[o + 4] as i64 } else { u16_at(code, o + 4) as i64 };
+                    i.a = if op.fmt == "atom_u8" {
+                        code[o + 4] as i64
+                    } else {
+                        u16_at(code, o + 4) as i64
+                    };
                 }
             }
             "atom_label_u8" => {

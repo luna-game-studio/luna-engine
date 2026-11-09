@@ -45,7 +45,9 @@ pub fn classify<'js>(v: &Value<'js>, is_const: bool, layouts: &mut Vec<Layout>) 
     if !is_const {
         return Cv::Other("a `let` that is not a number".into());
     }
-    let Some(o) = v.as_object() else { return Cv::Other(format!("a {}", v.type_name())) };
+    let Some(o) = v.as_object() else {
+        return Cv::Other(format!("a {}", v.type_name()));
+    };
     if let Ok(desc) = o.get::<_, Object>("desc")
         && o.get::<_, f64>("id").is_ok()
     {
@@ -57,7 +59,13 @@ pub fn classify<'js>(v: &Value<'js>, is_const: bool, layouts: &mut Vec<Layout>) 
         let fields: Vec<Object> = desc.get("fields").unwrap_or_default();
         let fields = fields
             .iter()
-            .map(|f| (f.get("name").unwrap_or_default(), f.get("offset").unwrap_or(0), f.get("kind").unwrap_or_default()))
+            .map(|f| {
+                (
+                    f.get("name").unwrap_or_default(),
+                    f.get("offset").unwrap_or(0),
+                    f.get("kind").unwrap_or_default(),
+                )
+            })
             .collect();
         layouts.push(Layout { name, size, fields });
         return Cv::Handle(layouts.len() - 1);
@@ -85,25 +93,39 @@ pub struct Closure {
 
 impl Closure {
     /// Reads closure `f` of `ctx`.
-    pub fn read<'js>(ctx: &Ctx<'js>, f: &Function<'js>, layouts: &mut Vec<Layout>) -> Result<Closure, String> {
+    pub fn read<'js>(
+        ctx: &Ctx<'js>,
+        f: &Function<'js>,
+        layouts: &mut Vec<Layout>,
+    ) -> Result<Closure, String> {
         let raw = ctx.as_raw().as_ptr();
         // SAFETY: a live function of this context, under its lock.
         let fun = unsafe { qjs::Function::read(raw, f.as_raw()) }?;
         let insns = decode::decode(&fun.code, &ops::table())?;
-        let atoms: HashMap<u32, String> =
-            insns.iter().filter(|n| n.atom != 0).map(|n| (n.atom, qjs::atom_name(raw, n.atom))).collect();
+        let atoms: HashMap<u32, String> = insns
+            .iter()
+            .filter(|n| n.atom != 0)
+            .map(|n| (n.atom, qjs::atom_name(raw, n.atom)))
+            .collect();
         let fingerprint = fingerprint(&insns, |a| atoms[&a].clone());
         let cvs = (0..fun.closure_vars.len())
             .map(|k| {
                 // SAFETY: the closure's own captured variable.
-                let v = unsafe { Value::from_raw(ctx.clone(), sys::JS_DupValue(raw, *fun.slot(k))) };
+                let v =
+                    unsafe { Value::from_raw(ctx.clone(), sys::JS_DupValue(raw, *fun.slot(k))) };
                 if v.type_of() == rquickjs::Type::Uninitialized {
                     return Cv::Other("an uninitialized binding".into());
                 }
                 classify(&v, fun.closure_vars[k].is_const, layouts)
             })
             .collect();
-        Ok(Closure { fun, insns, atoms, cvs, fingerprint })
+        Ok(Closure {
+            fun,
+            insns,
+            atoms,
+            cvs,
+            fingerprint,
+        })
     }
 }
 
@@ -127,10 +149,14 @@ pub fn generate(q: &rt_quickjs::Qjs) -> String {
                 let terms = sys
                     .terms
                     .iter()
-                    .map(|(name, w)| match layouts.iter().position(|l| &l.name == name) {
-                        Some(l) => Ok((l, *w)),
-                        None => Err(format!("the term {name} has no handle among the captured variables")),
-                    })
+                    .map(
+                        |(name, w)| match layouts.iter().position(|l| &l.name == name) {
+                            Some(l) => Ok((l, *w)),
+                            None => Err(format!(
+                                "the term {name} has no handle among the captured variables"
+                            )),
+                        },
+                    )
                     .collect::<Result<Vec<_>, String>>()?;
                 let cpool: Vec<Option<f64>> = cl
                     .fun
@@ -176,7 +202,12 @@ pub fn generate(q: &rt_quickjs::Qjs) -> String {
                     .unwrap();
                 }
                 Err(why) => {
-                    writeln!(table, "    // {}: not translated: {why}\n    None,", sys.name).unwrap();
+                    writeln!(
+                        table,
+                        "    // {}: not translated: {why}\n    None,",
+                        sys.name
+                    )
+                    .unwrap();
                 }
             }
         }

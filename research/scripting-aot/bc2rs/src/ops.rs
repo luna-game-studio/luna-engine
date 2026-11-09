@@ -18,7 +18,13 @@ pub fn table() -> Vec<Op> {
         .lines()
         .filter_map(|l| l.trim_start().strip_prefix("DEF("))
         .map(|rest| {
-            let args: Vec<&'static str> = rest.split(')').next().unwrap().split(',').map(str::trim).collect();
+            let args: Vec<&'static str> = rest
+                .split(')')
+                .next()
+                .unwrap()
+                .split(',')
+                .map(str::trim)
+                .collect();
             Op {
                 name: args[0],
                 size: args[1].parse().unwrap(),

@@ -20,7 +20,10 @@ pub const LUNA_JS: &str = include_str!("../../../../crates/luna-script/src/runti
 pub fn luna_js() -> String {
     let anchor = "  const sys = { name: d.name, run: d.run, views, chunk: null };\n";
     assert!(LUNA_JS.contains(anchor), "luna.js changed: update the hook");
-    LUNA_JS.replace(anchor, &format!("{anchor}  if (raw.on_system) raw.on_system(index, d.run);\n"))
+    LUNA_JS.replace(
+        anchor,
+        &format!("{anchor}  if (raw.on_system) raw.on_system(index, d.run);\n"),
+    )
 }
 
 /// The raw object the runtime takes, over the harness's host functions.
@@ -30,13 +33,20 @@ pub const RAW_JS: &str = include_str!("../../scripts/raw.js");
 pub fn transform(path: &str, text: &str) -> String {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, text, SourceType::ts().with_module(true)).parse();
-    assert!(parsed.diagnostics.errors().next().is_none(), "{path}: syntax error");
+    assert!(
+        parsed.diagnostics.errors().next().is_none(),
+        "{path}: syntax error"
+    );
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new().with_enum_eval(true).build(&program);
     let scoping = semantic.semantic.into_scoping();
     let options = TransformOptions::from_target("es2022").expect("es2022 is a target");
-    let done = Transformer::new(&allocator, Path::new(path), &options).build_with_scoping(scoping, &mut program);
-    assert!(done.diagnostics.errors().next().is_none(), "{path}: transform error");
+    let done = Transformer::new(&allocator, Path::new(path), &options)
+        .build_with_scoping(scoping, &mut program);
+    assert!(
+        done.diagnostics.errors().next().is_none(),
+        "{path}: transform error"
+    );
     Codegen::new().build(&program).code
 }
 
