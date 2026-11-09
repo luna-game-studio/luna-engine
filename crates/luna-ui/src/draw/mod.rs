@@ -366,6 +366,8 @@ impl Draw {
                 changed::<widgets::video::UiVideo>(world),
                 changed::<widgets::graph::UiGraphEdit>(world),
                 changed::<widgets::graph::UiGraphElement>(world),
+                changed::<widgets::graph_node::UiGraphNode>(world),
+                changed::<widgets::graph_frame::UiGraphFrame>(world),
                 {
                     let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
                     world.track_blob_changes(id)

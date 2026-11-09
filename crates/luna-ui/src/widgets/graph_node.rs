@@ -28,8 +28,25 @@ pub const GRAPH_TITLE_PART: &str = "title";
 const RECORD: usize = 64;
 
 component! {
-    /// Tag: a graph element that is a graph node (its slots, ports, title bar and drawing).
-    pub struct UiGraphNode {}
+    /// A graph element that is a graph node (its slots, ports, title bar and drawing). Its
+    /// slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`,
+    /// `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`; with
+    /// `ignore_invalid_connection_type` a dragged connection of any type may end at it.
+    pub struct UiGraphNode {
+        pub selected_slot: i32,
+        pub slots_focus_mode: u8,
+        pub ignore_invalid_connection_type: bool,
+    }
+}
+
+impl Default for UiGraphNode {
+    fn default() -> Self {
+        UiGraphNode {
+            selected_slot: -1,
+            slots_focus_mode: FOCUS_ACCESSIBILITY,
+            ignore_invalid_connection_type: false,
+        }
+    }
 }
 
 /// One slot of a graph node: a port on the left (input) and on the right (output), each
@@ -201,7 +218,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             ..UiFocus::default()
         };
         world.insert(e, super::graph::element_defaults());
-        world.insert(e, (UiGraphNode {}, focus));
+        world.insert(e, (UiGraphNode::default(), focus));
     }
 }
 
@@ -361,6 +378,112 @@ fn shown(world: &World, e: Entity) -> bool {
     world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
 }
 
+/// The child of graph node `n` that slot `slot` of its ports belongs to: its visible slot
+/// child of that index.
+pub(crate) fn port_child(world: &World, n: Entity, slot: i32) -> Option<Entity> {
+    let kids = slot_children(world, n);
+    let mut shown_kids = kids.into_iter().filter(|&k| shown(world, k));
+    shown_kids.nth(usize::try_from(slot).ok()?)
+}
+
+/// Key input of graph node `o` of graph edit `g` (Godot's `GraphNode::gui_input`): with
+/// `slots_focus_mode` `FOCUS_ALL`, `ui_up` and `ui_down` move the selected slot (leaving the
+/// slots lets focus navigation go on); `ui_left` and `ui_right` start a keyboard connection
+/// from the selected slot's input or output port, or end one there; `ui_accept` focuses the
+/// slot's child; `ui_cancel` and `ui_graph_delete` end a keyboard connection without and
+/// with its request; `ui_graph_follow_left` and `_right` focus the node at the other end of
+/// the slot's connection. Returns whether it took the record.
+pub(crate) fn key(
+    world: &mut World,
+    g: Entity,
+    o: Entity,
+    cause: u32,
+    is: &mut dyn FnMut(&mut World, &str) -> bool,
+) -> bool {
+    use super::graph_connect as gc;
+    let Some(&node) = world.get::<UiGraphNode>(o) else {
+        return false;
+    };
+    let count = slot_children(world, o)
+        .into_iter()
+        .filter(|&k| shown(world, k))
+        .count() as i32;
+    if count == 0 {
+        return false;
+    }
+    let mut took = false;
+    let mut sel = node.selected_slot;
+    if node.slots_focus_mode == FOCUS_ALL {
+        if is(world, "ui_up") {
+            sel -= 1;
+            took = sel >= 0;
+            sel = sel.max(-1);
+        } else if is(world, "ui_down") {
+            sel += 1;
+            took = sel < count;
+            if sel >= count {
+                sel = -1;
+            }
+        }
+    }
+    if sel != node.selected_slot {
+        world.get_mut::<UiGraphNode>(o).unwrap().selected_slot = sel;
+    }
+    let st = gc::gesture(world, g);
+    let slot = graph_slot(world, o, sel);
+    // The port of the selected slot on one side, by its index among that side's ports.
+    let port = |world: &World, output: bool| {
+        let on = slot.is_some_and(|s| {
+            if output {
+                s.enable_right
+            } else {
+                s.enable_left
+            }
+        });
+        let ports = graph_ports(world, o, output);
+        on.then(|| ports.iter().position(|p| p.slot == sel))
+            .flatten()
+            .map(|i| i as i32)
+    };
+    if is(world, "ui_cancel") {
+        if st.keyboard_connecting && st.connecting {
+            gc::drag_end(world, g, cause);
+            took = true;
+        }
+    } else if is(world, "ui_graph_delete") {
+        if st.keyboard_connecting {
+            gc::end_keyboard(world, g, o, -1, -1, cause);
+            took = true;
+        }
+    } else if is(world, "ui_graph_follow_left") || is(world, "ui_graph_follow_right") {
+        let output = !is(world, "ui_graph_follow_left");
+        let target =
+            port(world, output).and_then(|i| gc::connection_target(world, g, o, i, output));
+        if let Some(t) = target {
+            let _ = input::focus_grab(world, t, false, cause);
+            took = true;
+        }
+    } else if is(world, "ui_left") || is(world, "ui_right") {
+        let output = !is(world, "ui_left");
+        if let Some(i) = port(world, output) {
+            let (input, out) = if output { (-1, i) } else { (i, -1) };
+            if st.keyboard_connecting {
+                gc::end_keyboard(world, g, o, input, out, cause);
+            } else {
+                gc::start_keyboard(world, g, o, input, out, cause);
+            }
+            took = true;
+        }
+    } else if is(world, "ui_accept") && slot.is_some() {
+        if let Some(&c) = slot_children(world, o).get(sel as usize) {
+            world.get_mut::<UiGraphNode>(o).unwrap().selected_slot = -1;
+            let _ = input::focus_grab(world, c, false, cause);
+        }
+        took = true;
+    }
+    took
+}
+
 /// The input (`output` false) or output ports of graph node `n` as last laid out (Godot's
 /// port cache): over its visible slot children, each slot with that port enabled gives one at
 /// the child's vertical centre, `port_h_offset` in from its side.
@@ -445,17 +568,39 @@ fn spawn_titlebar(world: &mut World, n: Entity) -> Entity {
             part,
         },),
     );
-    world.get_mut::<UiStyle>(l).unwrap().variation = world.intern("GraphNodeTitleLabel").0;
+    let frame = world.get::<super::graph_frame::UiGraphFrame>(n).is_some();
+    let variation = if frame {
+        "GraphFrameTitleLabel"
+    } else {
+        "GraphNodeTitleLabel"
+    };
+    world.get_mut::<UiStyle>(l).unwrap().variation = world.intern(variation).0;
     world.get_mut::<UiPlace>(l).unwrap().size_flags[0] = SIZE_FILL | SIZE_EXPAND;
+    if frame {
+        world.get_mut::<text::UiLabel>(l).unwrap().h_align = text::ALIGN_H_CENTER;
+    }
     row
 }
 
-/// Keeps every graph node's title bar and its label's text.
+/// Keeps every graph node's and graph frame's title bar and its label's text; a graph node
+/// that loses the focus loses its selected slot.
 pub(crate) fn sync(world: &mut World) {
     let text = world.register_blob(TEXT_BLOB);
-    for (n, _) in all::<UiGraphNode>(world) {
-        if world.get::<UiNode>(n).is_none() {
+    for (n, _) in all::<super::graph::UiGraphElement>(world) {
+        let titled = world.get::<UiGraphNode>(n).is_some()
+            || world.get::<super::graph_frame::UiGraphFrame>(n).is_some();
+        if world.get::<UiNode>(n).is_none() || !titled {
             continue;
+        }
+        let focused = world
+            .get::<UiState>(n)
+            .is_some_and(|st| st.flags & STATE_FOCUSED != 0);
+        if !focused
+            && world
+                .get::<UiGraphNode>(n)
+                .is_some_and(|g| g.selected_slot != -1)
+        {
+            world.get_mut::<UiGraphNode>(n).unwrap().selected_slot = -1;
         }
         if graph_node_titlebar(world, n).is_none() {
             spawn_titlebar(world, n);
@@ -735,6 +880,8 @@ pub(crate) fn drawing(world: &World, n: Entity) -> Vec<u8> {
     let edge = value(world, n, DATA_CONSTANT, "port_h_offset").int();
     let theme_port = value(world, n, DATA_ICON, "port").entity();
     let slot_box = value(world, n, DATA_STYLEBOX, "slot").entity();
+    let slot_selected = value(world, n, DATA_STYLEBOX, "slot_selected").entity();
+    let selected_slot = world.get::<UiGraphNode>(n).map_or(-1, |g| g.selected_slot);
     let width = size[0] - min_of(g.panel)[0];
     let port = |l: &mut DrawList, icon: Option<Entity>, x: i32, y: i32, color| {
         let Some(icon) = icon.or(theme_port) else {
@@ -754,6 +901,20 @@ pub(crate) fn drawing(world: &World, n: Entity) -> Vec<u8> {
             if s.enable_right {
                 let x = (size[0] - edge as f32) as i32;
                 port(&mut l, s.icon_right, x, y, s.color_right);
+            }
+            if i as i32 == selected_slot
+                && let Some(b) = slot_selected
+            {
+                let m = min_of(margins(world, n, "slot_selected"));
+                for (icon, x) in [
+                    (s.icon_left, edge as f32),
+                    (s.icon_right, size[0] - edge as f32),
+                ] {
+                    let t = texture_size(world, icon.or(theme_port)).map(|v| v as f32);
+                    let sz = [(t[0] + m[0]).trunc(), (t[1] + m[1]).trunc()];
+                    let at = [(x - sz[0] * 0.5).trunc(), (y as f32 - sz[1] * 0.5).trunc()];
+                    l.style_box(b, [at[0], at[1], sz[0], sz[1]]);
+                }
             }
             let child = all.get(i).copied();
             if let (true, Some(c), Some(b)) = (s.draw_stylebox, child, slot_box)

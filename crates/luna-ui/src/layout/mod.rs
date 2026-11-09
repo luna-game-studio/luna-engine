@@ -947,6 +947,9 @@ fn arrange(
             if let Arranger::GraphNode(gn) = &a {
                 out.extend(widgets::graph_node::place_parts(world, e, gn, rect.size));
             }
+            if let Arranger::GraphFrame(gf) = &a {
+                out.extend(widgets::graph_frame::place_parts(world, e, gf, rect.size));
+            }
             if let Arranger::Dialog(dl) = &a {
                 out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));
             }

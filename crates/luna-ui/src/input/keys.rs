@@ -192,6 +192,11 @@ fn deliver(
     if widgets::tabs::key(world, owner, r, &mut matches) {
         return true;
     }
+    if widgets::graph::key(world, owner, r, &mut |w, n| {
+        action_matches(w, n, ev, true, keys.apple)
+    }) {
+        return true;
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

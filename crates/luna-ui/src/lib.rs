@@ -97,6 +97,20 @@ pub use widgets::graph::{
     set_graph_position_offset, set_graph_scroll_offset, set_graph_zoom, set_graph_zoom_custom,
     set_graph_zoom_limits, set_graph_zoom_step, set_snapping_distance,
 };
+pub use widgets::graph::{CONNECTIONS_PART, MINIMAP_PART, TOP_LAYER_PART};
+pub use widgets::graph_arrange::arrange_graph_nodes;
+pub use widgets::graph_connect::{
+    CONNECTIONS_BLOB, GraphConnection, TYPE_RULE_LEFT_DISCONNECT, TYPE_RULE_RIGHT_DISCONNECT,
+    TYPE_RULE_VALID, TYPES_BLOB, UiGraphGesture, clear_graph_connections, closest_graph_connection,
+    connect_graph_nodes, disconnect_graph_nodes, force_graph_connection_drag_end,
+    graph_connection_count, graph_connection_line, graph_connections, graph_connections_in_rect,
+    is_graph_node_connected, is_valid_graph_connection_type, set_graph_connection_activity,
+    set_graph_type_rule,
+};
+pub use widgets::graph_frame::{
+    GraphFrame, UiGraphFrame, attach_graph_element_to_frame, detach_graph_element_from_frame,
+    graph_element_frame, graph_frame_elements,
+};
 pub use widgets::graph_node::{
     GRAPH_TITLE_PART, GraphNode, GraphPort, GraphSlot, GraphSlotField, SLOTS_BLOB, TITLEBAR_PART,
     UiGraphNode, clear_graph_slot, clear_graph_slots, graph_node_title_label, graph_node_titlebar,

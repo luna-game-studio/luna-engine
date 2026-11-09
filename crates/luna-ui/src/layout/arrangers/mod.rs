@@ -89,6 +89,7 @@ pub enum Arranger {
     GraphEdit(crate::widgets::graph::GraphEdit),
     GraphElement,
     GraphNode(crate::widgets::graph_node::GraphNode),
+    GraphFrame(crate::widgets::graph_frame::GraphFrame),
 }
 
 impl Arranger {
@@ -158,6 +159,13 @@ impl Arranger {
             return Some(Arranger::GraphNode(n));
         }
         if world
+            .get::<crate::widgets::graph_frame::UiGraphFrame>(e)
+            .is_some()
+        {
+            let f = crate::widgets::graph_frame::GraphFrame::of(world, e);
+            return Some(Arranger::GraphFrame(f));
+        }
+        if world
             .get::<crate::widgets::graph::UiGraphElement>(e)
             .is_some()
         {
@@ -186,6 +194,7 @@ impl Arranger {
             Arranger::GraphEdit(_) => "graph_edit",
             Arranger::GraphElement => "graph_element",
             Arranger::GraphNode(_) => "graph_node",
+            Arranger::GraphFrame(_) => "graph_frame",
         }
     }
 
@@ -278,6 +287,10 @@ impl Arranger {
                  title bar with the separation, expanding ones sharing the free height by stretch \
                  ratio, truncated, the last one reaching the panel's bottom"
             }
+            Arranger::GraphFrame(_) => {
+                "graph_frame: child minimums are truncated to whole pixels; every child gets the \
+                 panel below the title bar, unrounded"
+            }
         }
     }
 
@@ -302,6 +315,7 @@ impl Arranger {
             Arranger::GraphEdit(g) => g.measure(),
             Arranger::GraphElement => crate::widgets::graph::element_measure(kids),
             Arranger::GraphNode(n) => n.measure(kids),
+            Arranger::GraphFrame(f) => f.measure(kids),
         }
     }
 
@@ -332,6 +346,7 @@ impl Arranger {
                 kids.len()
             ],
             Arranger::GraphNode(n) => n.slots(size, me, kids),
+            Arranger::GraphFrame(f) => f.slots(size, kids),
         }
     }
 
