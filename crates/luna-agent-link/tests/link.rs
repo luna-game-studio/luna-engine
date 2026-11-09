@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use luna_agent_link::AgentLink;
 use luna_app::testing::{check_capabilities, check_module};
 use luna_app::{App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::Entity;
 use luna_mcp::link::{EngineLink, LinkConfig};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -47,21 +46,26 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
     let mut app = app_linked_to(link.local_addr().port());
 
     run_until(&mut app, "the catalog", |_| {
-        has_capability(&link, "ecs.spawn")
+        has_capability(&link, "ecs.snapshot.save")
     });
     assert!(has_capability(&link, "agent_link.get"));
 
+    app.world.intern("only.in.this.world");
     let bridge = link.clone();
     let call = rt.spawn(async move {
         bridge
-            .invoke("ecs.spawn", json!({"components": {}}))
+            .invoke("ecs.symbol.list", json!({}))
             .await
             .map_err(|e| e.to_string())
     });
     run_until(&mut app, "the invoke", |_| call.is_finished());
     let value = rt.block_on(call).unwrap().unwrap();
-    let entity = Entity::from_bits(value["entity"].as_u64().unwrap()).unwrap();
-    assert!(app.world.contains(entity));
+    assert!(
+        value["symbols"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("only.in.this.world"))
+    );
 }
 
 struct Ping;
@@ -87,7 +91,7 @@ fn registering_a_capability_makes_the_bridge_fetch_the_catalog_again() {
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
     run_until(&mut app, "the catalog", |_| {
-        has_capability(&link, "ecs.spawn")
+        has_capability(&link, "ecs.snapshot.save")
     });
 
     app.add_module(Ping).unwrap();
@@ -116,7 +120,7 @@ fn link_connects_once_the_bridge_starts_listening() {
     let rt = Runtime::new().unwrap();
     let link = bind(&rt, port);
     run_until(&mut app, "the catalog", |_| {
-        has_capability(&link, "ecs.spawn")
+        has_capability(&link, "ecs.snapshot.save")
     });
     let status: Value = app.invoke("agent_link.get", json!({})).unwrap();
     assert_eq!(status["connected"], true);
@@ -129,7 +133,7 @@ fn disabling_the_module_disconnects_from_the_bridge() {
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
     run_until(&mut app, "the catalog", |_| {
-        has_capability(&link, "ecs.spawn")
+        has_capability(&link, "ecs.snapshot.save")
     });
 
     app.disable_module("luna.agent_link").unwrap();
@@ -158,7 +162,7 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
     run_until(&mut app, "the catalog", |_| {
-        has_capability(&link, "ecs.spawn")
+        has_capability(&link, "ecs.snapshot.save")
     });
     let bridge = std::sync::Arc::new(luna_mcp::server::Bridge::new(link));
     let mut call = |tool: &'static str, args: Value| {
@@ -168,9 +172,9 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
         rt.block_on(task).unwrap()
     };
 
-    let found = call("luna_search", json!({"query": "spawn entity"}));
+    let found = call("luna_search", json!({"query": "save world snapshot"}));
     let hits = &found.structured_content.unwrap()["hits"];
-    assert_eq!(hits[0]["id"], "ecs.spawn");
+    assert_eq!(hits[0]["id"], "ecs.snapshot.save");
 
     let found = call("luna_search", json!({"query": "hot reload", "kind": "doc"}));
     let hits = &found.structured_content.unwrap()["hits"];

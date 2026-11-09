@@ -152,7 +152,7 @@ fn modern_client_discovers_and_calls_without_a_handshake() {
         json!({
             "_meta": modern_meta(),
             "name": "luna_invoke",
-            "arguments": {"id": "ecs.spawn", "args": {}}
+            "arguments": {"id": "unit.spawn", "args": {}}
         }),
     );
     assert_eq!(call["result"]["isError"], true, "{call}");

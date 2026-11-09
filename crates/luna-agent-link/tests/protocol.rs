@@ -9,13 +9,13 @@ fn catalog_and_invoke_requests_are_read_with_their_ids() {
     assert!(matches!(r, Ok(Request::Catalog)));
 
     let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "invoke",
-                     "params": {"id": "ecs.spawn", "args": {"components": {}}}});
+                     "params": {"id": "script.eval", "args": {"code": "return 1;"}}});
     let (_, r) = request(&msg).unwrap();
     let Ok(Request::Invoke { id, args }) = r else {
         panic!("{r:?}")
     };
-    assert_eq!(id, "ecs.spawn");
-    assert_eq!(args, json!({"components": {}}));
+    assert_eq!(id, "script.eval");
+    assert_eq!(args, json!({"code": "return 1;"}));
 
     let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"id": "x.get"}});
     let Some((_, Ok(Request::Invoke { args, .. }))) = request(&msg) else {
@@ -42,20 +42,20 @@ fn error_of(app: &mut App, id: &str, args: Value) -> Value {
 
 #[test]
 fn rejected_arguments_are_invalid_params_with_the_capabilitys_message() {
-    let error = error_of(&mut App::new(), "ecs.get", json!({}));
+    let error = error_of(&mut App::new(), "ecs.snapshot.restore", json!({}));
     assert_eq!(error["code"], -32602);
     assert_eq!(
         error["message"],
-        "`entity` must be an entity id (an integer returned by ecs.spawn or ecs.query)"
+        "`snapshot` must be the array of bytes ecs.snapshot.save returned"
     );
 }
 
 #[test]
 fn unknown_capability_is_method_not_found_with_suggestions() {
-    let error = error_of(&mut App::new(), "ecs.spawm", json!({}));
+    let error = error_of(&mut App::new(), "ecs.snapshot.sav", json!({}));
     assert_eq!(error["code"], -32601);
     let message = error["message"].as_str().unwrap();
-    assert!(message.contains("ecs.spawn"), "{message}");
+    assert!(message.contains("ecs.snapshot.save"), "{message}");
 }
 
 #[test]

@@ -74,12 +74,12 @@ async fn search_limit_caps_hits_but_total_counts_all_matches() {
 #[tokio::test]
 async fn search_is_answered_by_the_engine_s_doc_store() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_search", json!({"query": "spawn entity"})).await;
+    let r = call(&b, "luna_search", json!({"query": "spawn unit"})).await;
     let s = r.structured_content.clone().unwrap();
-    assert_eq!(s["hits"][0]["id"], "ecs.spawn");
+    assert_eq!(s["hits"][0]["id"], "unit.spawn");
     assert_eq!(s["hits"][0]["kind"], "capability");
-    assert_eq!(s["hits"][0]["title"], "Spawn entity");
-    assert!(text(&r).starts_with("ecs.spawn [capability] Spawn entity — "));
+    assert_eq!(s["hits"][0]["title"], "Spawn unit");
+    assert!(text(&r).starts_with("unit.spawn [capability] Spawn unit — "));
 }
 
 #[tokio::test]
@@ -121,12 +121,12 @@ async fn bad_search_arguments_are_reported_to_the_agent() {
 #[tokio::test]
 async fn describe_returns_the_full_capability_contract() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_describe", json!({"id": "ecs.spawn"})).await;
+    let r = call(&b, "luna_describe", json!({"id": "unit.spawn"})).await;
     assert!(!is_error(&r), "{}", text(&r));
     let s = r.structured_content.unwrap();
     assert_eq!(s["effects"], "mutating");
     assert_eq!(s["input_schema"]["required"], json!(["components"]));
-    assert_eq!(s["module"], "luna.core");
+    assert_eq!(s["module"], "game.unit");
 }
 
 #[tokio::test]
@@ -140,9 +140,9 @@ async fn describe_of_a_former_id_returns_the_renamed_capability() {
 #[tokio::test]
 async fn describe_of_an_unknown_id_suggests_close_ids() {
     let (b, _engine) = bridge_with_engine().await;
-    let r = call(&b, "luna_describe", json!({"id": "ecs.spawn_entity"})).await;
+    let r = call(&b, "luna_describe", json!({"id": "unit.spawn_all"})).await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("ecs.spawn"), "{}", text(&r));
+    assert!(text(&r).contains("unit.spawn"), "{}", text(&r));
 }
 
 #[tokio::test]
@@ -159,7 +159,7 @@ async fn invoke_returns_the_capability_output() {
     let r = b
         .call(
             "luna_invoke",
-            json!({"id": "ecs.spawn", "args": {"components": {}}}),
+            json!({"id": "unit.spawn", "args": {"components": {}}}),
         )
         .await
         .unwrap();
@@ -188,7 +188,7 @@ async fn script_eval_over_the_link_returns_the_value_and_logs() {
 async fn invoke_without_an_engine_tells_the_agent_how_to_connect_one() {
     let b = bridge().await;
     let r = b
-        .call("luna_invoke", json!({"id": "ecs.spawn", "args": {}}))
+        .call("luna_invoke", json!({"id": "unit.spawn", "args": {}}))
         .await
         .unwrap();
     assert!(is_error(&r));
@@ -202,7 +202,7 @@ async fn invoke_without_an_engine_tells_the_agent_how_to_connect_one() {
 async fn invoke_with_bad_args_includes_the_expected_schema() {
     let (b, _engine) = bridge_with_engine().await;
     let r = b
-        .call("luna_invoke", json!({"id": "ecs.despawn", "args": {}}))
+        .call("luna_invoke", json!({"id": "unit.despawn", "args": {}}))
         .await
         .unwrap();
     assert!(is_error(&r));
@@ -215,11 +215,11 @@ async fn invoke_with_bad_args_includes_the_expected_schema() {
 async fn invoke_of_an_unknown_capability_suggests_close_ids() {
     let (b, _engine) = bridge_with_engine().await;
     let r = b
-        .call("luna_invoke", json!({"id": "ecs.despawn_all", "args": {}}))
+        .call("luna_invoke", json!({"id": "unit.despawn_all", "args": {}}))
         .await
         .unwrap();
     assert!(is_error(&r));
-    assert!(text(&r).contains("ecs.despawn"), "{}", text(&r));
+    assert!(text(&r).contains("unit.despawn"), "{}", text(&r));
 }
 
 #[tokio::test]

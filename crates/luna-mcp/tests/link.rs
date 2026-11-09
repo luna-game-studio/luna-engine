@@ -13,7 +13,7 @@ const LONG: Duration = Duration::from_secs(30);
 async fn without_an_engine_there_is_no_catalog_and_invoke_fails() {
     let link = bind_link(LONG).await;
     assert!(link.catalog().is_none());
-    let err = link.invoke("ecs.spawn", json!({})).await.unwrap_err();
+    let err = link.invoke("unit.spawn", json!({})).await.unwrap_err();
     assert!(matches!(err, InvokeError::NoEngine), "{err:?}");
 }
 
@@ -23,10 +23,10 @@ async fn connected_engine_serves_its_catalog_and_invocations() {
     let _engine = FakeEngine::connect(link.local_addr(), catalog_json()).await;
     let catalog = wait_for_catalog(&link, |_| true).await;
     assert_eq!(catalog.version, 1);
-    assert_eq!(catalog.capabilities[0].id, "ecs.spawn");
+    assert_eq!(catalog.capabilities[0].id, "unit.spawn");
 
     let value = link
-        .invoke("ecs.spawn", json!({"components": {}}))
+        .invoke("unit.spawn", json!({"components": {}}))
         .await
         .unwrap();
     assert_eq!(value, json!({"entity": 42}));
@@ -37,10 +37,10 @@ async fn engine_errors_are_returned_with_code_and_message() {
     let link = bind_link(LONG).await;
     let _engine = FakeEngine::connect(link.local_addr(), catalog_json()).await;
     wait_for_catalog(&link, |_| true).await;
-    match link.invoke("ecs.despawn", json!({})).await.unwrap_err() {
+    match link.invoke("unit.despawn", json!({})).await.unwrap_err() {
         InvokeError::Engine { code, message, .. } => {
             assert_eq!(code, -32602);
-            assert_eq!(message, "ecs.despawn: missing field `entity`");
+            assert_eq!(message, "unit.despawn: missing field `entity`");
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -53,7 +53,7 @@ async fn catalog_changed_refetches_the_catalog() {
     wait_for_catalog(&link, |c| c.capabilities.len() == 3).await;
     engine.change_catalog(json!([catalog_json()[0]]));
     let catalog = wait_for_catalog(&link, |c| c.capabilities.len() == 1).await;
-    assert_eq!(catalog.capabilities[0].id, "ecs.spawn");
+    assert_eq!(catalog.capabilities[0].id, "unit.spawn");
 }
 
 #[tokio::test]
@@ -90,7 +90,7 @@ async fn engine_disconnect_clears_the_catalog() {
         .expect("catalog was not cleared")
         .unwrap();
     assert!(matches!(
-        link.invoke("ecs.spawn", json!({})).await,
+        link.invoke("unit.spawn", json!({})).await,
         Err(InvokeError::NoEngine)
     ));
 }

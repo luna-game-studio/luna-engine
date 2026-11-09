@@ -30,9 +30,27 @@ impl luna_app::Module for RendererStub {
     }
 }
 
+struct UnitStub;
+
+impl luna_app::Module for UnitStub {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        luna_app::ModuleManifest::new("game.unit", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        for c in catalog_json().as_array().unwrap() {
+            if c["module"] == "game.unit" {
+                let desc = CapabilityDesc::from_json(c).unwrap();
+                ctx.capability(desc, |_, _| Ok(json!({})))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The App whose `docs.search` and `docs.get` the fake engine serves.
 pub fn docs_app() -> luna_app::App {
     let mut app = luna_app::App::new();
+    app.add_module(UnitStub).unwrap();
     app.add_module(RendererStub).unwrap();
     app
 }
@@ -51,11 +69,11 @@ pub fn script_app() -> luna_app::App {
 pub fn catalog_json() -> Value {
     json!([
         {
-            "id": "ecs.spawn",
-            "title": "Spawn entity",
-            "summary": "Create an entity with the given components and return its id.",
-            "description": "Spawns one entity. Components are given by name with field values.",
-            "keywords": ["create", "entity", "new"],
+            "id": "unit.spawn",
+            "title": "Spawn unit",
+            "summary": "Create a unit with the given components and return its id.",
+            "description": "Spawns one unit. Components are given by name with field values.",
+            "keywords": ["create", "unit", "new"],
             "input_schema": {
                 "type": "object",
                 "required": ["components"],
@@ -67,26 +85,26 @@ pub fn catalog_json() -> Value {
             "effects": "mutating",
             "idempotent": false,
             "examples": [{"args": {"components": {"Position": {"x": 0.0, "y": 0.0}}}, "note": "spawn at origin"}],
-            "docs": ["doc:design/ecs.md#entities"],
-            "module": "luna.core",
-            "aliases": ["ecs.create_entity"]
+            "docs": [],
+            "module": "game.unit",
+            "aliases": ["unit.create"]
         },
         {
-            "id": "ecs.despawn",
-            "title": "Despawn entity",
-            "summary": "Remove an entity and all its components.",
-            "description": "Despawns one entity by id.",
+            "id": "unit.despawn",
+            "title": "Despawn unit",
+            "summary": "Remove a unit.",
+            "description": "Despawns one unit by id.",
             "keywords": ["delete", "remove"],
             "input_schema": {
                 "type": "object",
                 "required": ["entity"],
-                "properties": {"entity": {"type": "integer", "description": "Entity id from ecs.spawn."}}
+                "properties": {"entity": {"type": "integer", "description": "Unit id from unit.spawn."}}
             },
             "effects": "destructive",
             "idempotent": true,
             "examples": [{"args": {"entity": 4294967296u64}, "note": ""}],
             "docs": [],
-            "module": "luna.core"
+            "module": "game.unit"
         },
         {
             "id": "render.debug_view.set",
@@ -118,9 +136,9 @@ pub fn catalog() -> Vec<CapabilityDesc> {
 }
 
 /// An engine stand-in that speaks the engine-link protocol over a real WebSocket.
-/// `ecs.spawn` answers `{"entity": 42}`, `ecs.despawn` fails with invalid params,
-/// and `test.hang` never answers. `docs.*` run on a real App with the core and a
-/// `luna.renderer` stub registering `render.debug_view.set`; `script.*` on a real App with the
+/// `unit.spawn` answers `{"entity": 42}`, `unit.despawn` fails with invalid params,
+/// and `test.hang` never answers. `docs.*` run on a real App with the core, a `game.unit`
+/// stub registering both and a `luna.renderer` stub registering `render.debug_view.set`; `script.*` on a real App with the
 /// script host.
 pub struct FakeEngine {
     notify: mpsc::UnboundedSender<Value>,
@@ -168,7 +186,7 @@ impl FakeEngine {
                     "catalog" => json!({"jsonrpc": "2.0", "id": id,
                         "result": {"version": 1, "capabilities": served.lock().unwrap().clone()}}),
                     "invoke" => match req["params"]["id"].as_str().unwrap() {
-                        "ecs.spawn" => {
+                        "unit.spawn" => {
                             json!({"jsonrpc": "2.0", "id": id, "result": {"value": {"entity": 42}}})
                         }
                         "test.hang" => continue,
