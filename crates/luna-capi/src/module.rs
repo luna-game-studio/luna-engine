@@ -218,7 +218,11 @@ pub(crate) fn next_system_id(app: &mut App) -> u64 {
 }
 
 pub(crate) fn remove_system(app: &mut App, id: u64) -> Res {
-    let regs: Vec<Regs> = state(app).modules.values().map(|m| m.regs.clone()).collect();
+    let regs: Vec<Regs> = state(app)
+        .modules
+        .values()
+        .map(|m| m.regs.clone())
+        .collect();
     for regs in regs {
         let mut regs = regs.lock().unwrap();
         if let Some(i) = regs
@@ -358,8 +362,12 @@ pub unsafe extern "C" fn luna_module_begin_manifest(
 ) -> LunaStatus {
     guard(|| {
         let json = json_arg(manifest, manifest_len, "manifest")?;
-        let manifest = serde_json::from_value(json)
-            .or_else(|e| err(LUNA_ERR_INVALID, format!("`manifest` is not a manifest: {e}")))?;
+        let manifest = serde_json::from_value(json).or_else(|e| {
+            err(
+                LUNA_ERR_INVALID,
+                format!("`manifest` is not a manifest: {e}"),
+            )
+        })?;
         begin(self::app(app)?, manifest)
     })
 }

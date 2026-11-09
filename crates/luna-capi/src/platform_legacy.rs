@@ -70,7 +70,9 @@ pub unsafe extern "C" fn luna_cursor_set_shape_image(
     hotspot_x: u32,
     hotspot_y: u32,
 ) -> LunaStatus {
-    unsafe { luna_platform_cursor_set_shape_image(app, shape, rgba, width, height, hotspot_x, hotspot_y) }
+    unsafe {
+        luna_platform_cursor_set_shape_image(app, shape, rgba, width, height, hotspot_x, hotspot_y)
+    }
 }
 
 /// Deprecated: use `luna_platform_clipboard_get_image`.

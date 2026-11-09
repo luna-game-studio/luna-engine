@@ -66,7 +66,8 @@ impl App {
 
     fn spawn(&self, id: u32, v: u32) -> u64 {
         let mut e = 0;
-        let status = unsafe { luna_entity_spawn(self.0, &id, 1, v.to_ne_bytes().as_ptr(), 4, &mut e) };
+        let status =
+            unsafe { luna_entity_spawn(self.0, &id, 1, v.to_ne_bytes().as_ptr(), 4, &mut e) };
         assert_eq!(status, LUNA_OK, "{}", last_error());
         e
     }
@@ -146,7 +147,10 @@ fn a_failing_c_system_faults_its_module_and_enabling_it_runs_it_again() {
     let e = app.spawn(s, 0);
     let failing: &'static mut LunaStatus = Box::leak(Box::new(LUNA_ERR_FAILED));
     app.begin("c.game");
-    assert_eq!(add_system(&app, "fail", s, (failing as *mut LunaStatus).cast()), LUNA_OK);
+    assert_eq!(
+        add_system(&app, "fail", s, (failing as *mut LunaStatus).cast()),
+        LUNA_OK
+    );
     assert_eq!(add_system(&app, "after", s, ptr::null_mut()), LUNA_OK);
     app.end();
     app.update();
@@ -254,7 +258,14 @@ fn a_parallel_c_system_over_few_rows_runs_on_the_calling_thread() {
     let mut id = 0;
     let user = (seen as *const Mutex<HashSet<ThreadId>>).cast_mut().cast();
     let status = unsafe {
-        luna_system_register(app.0, c(&json), json.len(), Some(note_thread), user, &mut id)
+        luna_system_register(
+            app.0,
+            c(&json),
+            json.len(),
+            Some(note_thread),
+            user,
+            &mut id,
+        )
     };
     assert_eq!(status, LUNA_OK, "{}", last_error());
     app.end();
@@ -274,7 +285,8 @@ fn events_read2_hands_out_the_step_and_flags_of_each_event() {
     assert_eq!(status, LUNA_OK, "{}", last_error());
     let mut seq = 0;
     let record = 7u32.to_ne_bytes();
-    let sent = unsafe { luna_events_send(app.0, ch, record.as_ptr(), 4, b"xy".as_ptr(), 2, &mut seq) };
+    let sent =
+        unsafe { luna_events_send(app.0, ch, record.as_ptr(), 4, b"xy".as_ptr(), 2, &mut seq) };
     assert_eq!(sent, LUNA_OK);
     let (mut cursor, mut buf, mut count) = (0u64, LunaBuf::default(), 0usize);
     let read = unsafe { luna_events_read2(app.0, ch, &mut cursor, &mut buf, &mut count) };
@@ -285,7 +297,13 @@ fn events_read2_hands_out_the_step_and_flags_of_each_event() {
     assert_eq!(bytes.len(), 32 + 8);
     let header = unsafe { (bytes.as_ptr() as *const LunaEventHeader2).read_unaligned() };
     assert_eq!(
-        (header.seq, header.step, header.record_len, header.payload_len, header.flags),
+        (
+            header.seq,
+            header.step,
+            header.record_len,
+            header.payload_len,
+            header.flags
+        ),
         (seq, 0, 4, 2, 0)
     );
     assert_eq!(&bytes[32..38], &[7, 0, 0, 0, b'x', b'y']);
@@ -308,7 +326,10 @@ fn modules_linked_into_the_library_are_added_by_name() {
     assert_eq!(add_module(&app, "luna.logic"), LUNA_OK, "{}", last_error());
     assert_eq!(app.module("luna.logic")["state"], json!("enabled"));
     let name = "luna.logic";
-    assert_eq!(unsafe { luna_module_disable(app.0, c(name), name.len()) }, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_module_disable(app.0, c(name), name.len()) },
+        LUNA_OK
+    );
     assert_eq!(add_module(&app, "luna.logic"), LUNA_OK, "{}", last_error());
     assert_eq!(app.module("luna.logic")["state"], json!("enabled"));
 }
@@ -321,7 +342,10 @@ fn a_c_module_begins_with_a_manifest_that_is_resolved_like_any_other() {
     assert_eq!(begin_manifest(&app, manifest.clone()), LUNA_ERR_FAILED);
     assert!(last_error().contains("luna.logic"), "{}", last_error());
     assert_eq!(
-        begin_manifest(&app, json!({"name": "c.x", "version": "1.0.0", "colour": 1})),
+        begin_manifest(
+            &app,
+            json!({"name": "c.x", "version": "1.0.0", "colour": 1})
+        ),
         LUNA_ERR_INVALID
     );
     assert_eq!(add_module(&app, "luna.logic"), LUNA_OK);
@@ -466,7 +490,14 @@ fn a_declared_c_system_may_write_only_what_it_declares() {
     let mut id = 0;
     let user = (insert as *mut Insert).cast();
     let status = unsafe {
-        luna_system_register(app.0, c(&json), json.len(), Some(insert_each), user, &mut id)
+        luna_system_register(
+            app.0,
+            c(&json),
+            json.len(),
+            Some(insert_each),
+            user,
+            &mut id,
+        )
     };
     assert_eq!(status, LUNA_OK, "{}", last_error());
     app.end();

@@ -36,8 +36,9 @@ impl App {
 
     fn action(&self, name: &str) -> LunaActionState {
         let mut state = LunaActionState::default();
-        let status =
-            unsafe { luna_platform_action_state(self.0, name.as_ptr().cast(), name.len(), &mut state) };
+        let status = unsafe {
+            luna_platform_action_state(self.0, name.as_ptr().cast(), name.len(), &mut state)
+        };
         assert_eq!(status, LUNA_OK);
         state
     }
@@ -132,7 +133,10 @@ fn the_ime_enables_moves_and_disables() {
         width: 2.0,
         height: 16.0,
     };
-    assert_eq!(unsafe { luna_platform_ime_update(app.0, &area) }, LUNA_ERR_FAILED);
+    assert_eq!(
+        unsafe { luna_platform_ime_update(app.0, &area) },
+        LUNA_ERR_FAILED
+    );
     assert_eq!(
         unsafe { luna_platform_ime_enable(app.0, LUNA_TEXT_PURPOSE_PASSWORD, &area) },
         LUNA_OK
@@ -161,7 +165,10 @@ fn the_virtual_keyboard_shows_and_hides() {
         app.invoke("platform.ime.get", json!({}))["virtual_keyboard"],
         "url"
     );
-    assert_eq!(unsafe { luna_platform_virtual_keyboard_hide(app.0) }, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_platform_virtual_keyboard_hide(app.0) },
+        LUNA_OK
+    );
     assert_eq!(
         app.invoke("platform.ime.get", json!({}))["virtual_keyboard"],
         json!(null)
@@ -175,7 +182,8 @@ fn simulated_input_presses_actions_on_the_next_platform_step() {
         { "type": "gamepad_axis", "gamepad": 0, "axis": "left_x", "value": 0.8 }
     ] })
     .to_string();
-    let status = unsafe { luna_platform_input_simulate(app.0, events.as_ptr().cast(), events.len()) };
+    let status =
+        unsafe { luna_platform_input_simulate(app.0, events.as_ptr().cast(), events.len()) };
     assert_eq!(status, LUNA_OK);
     assert_eq!(app.action("ui_right").pressed, 0);
     assert_eq!(unsafe { luna_platform_step(app.0, 1.0 / 60.0) }, LUNA_OK);
@@ -304,8 +312,9 @@ fn dropped_files_are_read_back_by_name() {
     );
     let read = |name: &str| {
         let mut out = LunaBuf::default();
-        let status =
-            unsafe { luna_platform_dropped_file_read(app.0, name.as_ptr().cast(), name.len(), &mut out) };
+        let status = unsafe {
+            luna_platform_dropped_file_read(app.0, name.as_ptr().cast(), name.len(), &mut out)
+        };
         let bytes = (status == LUNA_OK)
             .then(|| unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec());
         unsafe { luna_buf_free(&mut out) };

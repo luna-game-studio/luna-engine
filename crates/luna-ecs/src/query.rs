@@ -807,7 +807,10 @@ impl<Q: QueryData> QueryState<Q> {
         }
         self.match_tables(world);
         let tables = self.matched.iter();
-        tables.map(|&t| world.tables[t as usize].len()).sum::<usize>() >= PAR_MIN_ROWS
+        tables
+            .map(|&t| world.tables[t as usize].len())
+            .sum::<usize>()
+            >= PAR_MIN_ROWS
     }
 
     /// Runs `par_for_each` when the matched tables hold enough rows to gain from threads, and

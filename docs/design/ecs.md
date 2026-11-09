@@ -65,7 +65,7 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - `parent(e)`, `children(e)` (sibling order), `ancestors(e)` (up to the root) and `descendants(e)` (pre-order, without `e`) follow the links without allocating.
 - **Linked despawn.** `despawn(e)` on an entity holding `Hierarchy` unlinks it from its parent and despawns it and its subtree in pre-order, with blobs; change logs record `Despawned` in that order. A table holds `Hierarchy` iff its sorted id list starts with id 0, so `despawn` of other entities costs one comparison more. `detach` the children first to keep them.
 - `Commands::attach` / `detach` apply the same calls; an entity despawned by then is skipped, and an attach that would break the tree panics when applied.
-- A query term that writes a `MANAGED` component fails the build with `EcsError::ManagedWrite` (`World::query` panics), so systems, C and hot modules cannot write the links. `insert`, `remove` and `get_mut` do not check flags.
+- A query term that writes a `MANAGED` component fails the build with `EcsError::ManagedWrite` (`World::query` panics), so systems, C and hot modules cannot write the links. Raw writes refuse managed components too: `insert_raw` and `spawn_raw` return `ManagedWrite` and `remove_raw` (and `remove::<Hierarchy>`) returns false, so commands cannot change the links either; snapshot restore writes them through an internal path. `ManagedWrite` is `DENIED` at the capability and C boundaries. Typed `insert` and `get_mut` do not check flags (`Hierarchy`'s fields are private, so only the World builds one).
 
 ## Queries
 

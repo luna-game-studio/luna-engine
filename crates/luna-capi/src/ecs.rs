@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use luna_app::reflect;
 use luna_ecs::{
-    Access, Commands, ComponentDesc, ComponentFlags, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage,
-    SystemDesc, World,
+    Access, Commands, ComponentDesc, ComponentFlags, ComponentId, Entity, QueryDesc, QueryState,
+    RawChunk, Stage, SystemDesc, World,
 };
 
 use crate::module::{
@@ -612,7 +612,14 @@ fn for_each(
     let Some(cb) = cb else {
         return err(LUNA_ERR_INVALID, "`callback` is null");
     };
-    match run_chunks(&mut a.world, &mut q.state, cb, UserData(user), parallel, None) {
+    match run_chunks(
+        &mut a.world,
+        &mut q.state,
+        cb,
+        UserData(user),
+        parallel,
+        None,
+    ) {
         LUNA_OK => Ok(()),
         s => err(s, format!("chunk callback returned status {s}")),
     }
@@ -736,11 +743,14 @@ pub unsafe extern "C" fn luna_system_register(
     guard(|| {
         let app = self::app(app)?;
         let json = json_arg(desc, desc_len, "desc")?;
-        let desc = luna_app::parse_system(&mut app.world, &json)
-            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        let desc =
+            luna_app::parse_system(&mut app.world, &json).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         for id in declared_writes(&desc) {
             if let Some(why) = write_denied(&app.world, id) {
-                return err(LUNA_ERR_DENIED, format!("system `{}` writes {why}", desc.name));
+                return err(
+                    LUNA_ERR_DENIED,
+                    format!("system `{}` writes {why}", desc.name),
+                );
             }
         }
         let Some(cb) = callback else {

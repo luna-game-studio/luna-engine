@@ -265,11 +265,19 @@ pub unsafe extern "C" fn luna_app_update(app: *mut LunaApp) -> LunaStatus {
 type AddModule = unsafe extern "C" fn(*mut LunaApp) -> LunaStatus;
 
 unsafe extern "C" fn add_scene(app: *mut LunaApp) -> LunaStatus {
-    guard(|| add_or_enable(self::app(app)?, luna_scene::SCENE, || luna_scene::SceneModule))
+    guard(|| {
+        add_or_enable(self::app(app)?, luna_scene::SCENE, || {
+            luna_scene::SceneModule
+        })
+    })
 }
 
 unsafe extern "C" fn add_logic(app: *mut LunaApp) -> LunaStatus {
-    guard(|| add_or_enable(self::app(app)?, luna::luna_logic::LOGIC, || luna::luna_logic::LogicModule))
+    guard(|| {
+        add_or_enable(self::app(app)?, luna::luna_logic::LOGIC, || {
+            luna::luna_logic::LogicModule
+        })
+    })
 }
 
 unsafe extern "C" fn add_agent_link(app: *mut LunaApp) -> LunaStatus {
@@ -319,7 +327,10 @@ pub unsafe extern "C" fn luna_app_add_module(
                 let names: Vec<_> = MODULES.iter().map(|(n, _)| *n).collect();
                 err(
                     LUNA_ERR_NOT_FOUND,
-                    format!("no module `{name}` is linked; these are: {}", names.join(", ")),
+                    format!(
+                        "no module `{name}` is linked; these are: {}",
+                        names.join(", ")
+                    ),
                 )
             }
         }

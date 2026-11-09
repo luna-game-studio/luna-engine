@@ -10,8 +10,8 @@ use crate::schedule::{Guard, Need};
 use crate::symbol::Symbols;
 use crate::table::Table;
 use crate::{
-    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity,
-    Event, EventCursor, Missed,
+    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentFlags, ComponentId,
+    EcsError, Entity, Event, EventCursor, Missed,
 };
 
 pub struct World {
