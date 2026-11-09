@@ -53,8 +53,8 @@ pub use slots::{
 pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
 pub use ui::{
-    PrimKind, UI_BATCH_TEXTURES, UI_BATCHES_BLOB, UI_CHANGES_BLOB, UI_CLIPS_BLOB, UI_LIST_BLOBS,
-    UI_NO_TEXTURE, UI_ORDER_BLOB, UI_PRIMS_BLOB, UI_WGSL_BLOB, UI_WRITTEN_BLOB, UI_XFORMS_BLOB,
+    PrimKind, UI_BATCH_TEXTURES, UI_BATCHES_BLOB, UI_CHANGES_BLOB, UI_CLIPS_BLOB, UI_LAYER_TEXTURE,
+    UI_LIST_BLOBS, UI_LIST_LINEAR, UI_NO_TEXTURE, UI_ORDER_BLOB, UI_PRIMS_BLOB, UI_WGSL_BLOB, UI_WRITTEN_BLOB, UI_XFORMS_BLOB,
     UiBatch, UiBlend, UiClip, UiDrawData, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
     half, pack_color, prim_flags, ui_buffer, unhalf, unpack_color, xform_flags,
 };

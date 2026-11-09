@@ -12,6 +12,7 @@ mod cmd;
 mod glyphs;
 pub(crate) mod paint;
 mod svg;
+mod target;
 mod tess;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -25,6 +26,7 @@ use luna_renderer::{
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};
+pub use target::{DEFAULT_CLEAR, spawn_offscreen_root};
 
 use crate::*;
 
@@ -620,7 +622,9 @@ impl Draw {
                 cast(&pool.batches),
             ];
             let list = world.get::<UiDrawList>(root).copied();
-            if pool.changes.is_empty() && list.is_some_and(|l| l.layer == layer) {
+            let r = world.get::<UiRoot>(root).copied().unwrap_or_default();
+            let header = target::list(&r, layer);
+            if pool.changes.is_empty() && list.is_some_and(|l| UiDrawList { version: 0, ..l } == header) {
                 continue;
             }
             for (k, &id) in self.lists.iter().enumerate() {
@@ -634,7 +638,7 @@ impl Draw {
                 None => 1,
             };
             world.set_blob(root, self.changes, cast(&pool.changes));
-            world.insert(root, (UiDrawList { layer, version },));
+            world.insert(root, (UiDrawList { version, ..header },));
             pool.changes.clear();
         }
         let now: BTreeSet<Entity> = roots.iter().map(|r| r.0).collect();
@@ -699,7 +703,7 @@ impl Draw {
         let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(world)
             .into_iter()
             .filter(|(e, r)| {
-                matches!(r.kind, ROOT_SCREEN | ROOT_WINDOW)
+                target::drawn(r)
                     && world.get::<UiNode>(*e).is_some()
                     && tree::parent(world, *e).is_none()
             })
@@ -1059,6 +1063,8 @@ fn batch(
                     textures: [UI_NO_TEXTURE; UI_BATCH_TEXTURES],
                     scale,
                     material,
+                    layer: 0,
+                    pad: 0,
                 });
             }
             let b = batches.last_mut().unwrap();

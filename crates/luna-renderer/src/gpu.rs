@@ -1408,7 +1408,7 @@ impl Gpu {
             self.ensure_surface(window, (width, height))?;
         }
         self.sync_assets(world)?;
-        let slots = self.slots.prepare(&mut self.device, world)?;
+        let mut slots = self.slots.prepare(&mut self.device, world)?;
         let settings = world
             .find_singleton(RENDERER)
             .and_then(|e| world.get::<RenderSettings>(e))
@@ -1612,10 +1612,16 @@ impl Gpu {
         if self.ui.is_none() && !lists.is_empty() {
             self.ui = Some(UiGpu::new(&mut self.device, self.variants, world)?);
         }
+        let slot_data = &self.slots;
         let (ui, ui_stats) = match &mut self.ui {
-            Some(gpu) => gpu.prepare(&mut self.device, world, &lists, (width, height))?,
+            Some(gpu) => gpu.prepare(&mut self.device, world, &lists, (width, height), |e| {
+                slot_data.render_target(e)
+            })?,
             None => (None, UiUploadStats::default()),
         };
+        for t in ui.iter().flat_map(UiFrame::targets) {
+            slots.use_texture(t.0);
+        }
         let target = match &self.surface {
             Some(s) if window.is_some() => {
                 let present = s.present.ok_or(RhiError::Unsupported(
@@ -1937,6 +1943,12 @@ impl Gpu {
         targets[FrameTarget::Output as usize] = Some((out, output.desc));
         let hzb = hzb_state.import(&mut g);
         let mut imports = Imports::default();
+        // UI roots drawing into textures go first, so the scene samples them this frame.
+        let ui = ui.map(|ui| {
+            let imported = ui.import(&mut g);
+            ui.add_offscreen_passes(&mut g, binder, &imported, |g, t| imports.texture(g, t));
+            (ui, imported)
+        });
         // A slot's passes may replace frame images; later passes take the current ones.
         let mut slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets| {
             slots.add_passes(g, s, t, &mut imports);
@@ -2343,8 +2355,8 @@ impl Gpu {
         }
         slot(&mut g, Slot::Overlay, &mut targets);
 
-        if let Some(ui) = ui {
-            ui.add_pass(&mut g, binder, out);
+        if let Some((ui, imported)) = ui {
+            ui.add_passes(&mut g, binder, &imported, (out, output.desc));
         }
         slot(&mut g, Slot::Ui, &mut targets);
 
