@@ -796,12 +796,12 @@ def main():
         # The page's engine answers doc questions itself: luna_search runs its docs.search.
         found = bridge.request(
             "tools/call",
-            {"name": "luna_search", "arguments": {"query": "drop a rigid body", "kind": "capability"}},
+            {"name": "luna_search", "arguments": {"query": "drop a rigid body"}},
         )
         hits = [h["id"] for h in found["structuredContent"]["hits"]]
         report["docs_search"] = hits[:3]
-        if "physics.body.create" not in hits[:3]:
-            raise RuntimeError(f"docs.search in the page did not find physics.body.create: {hits}")
+        if "doc:op.physics.drop_body" not in hits[:3]:
+            raise RuntimeError(f"docs.search in the page did not find the guide op.physics.drop_body: {hits}")
         err, doc = bridge.invoke("docs.get", {"id": "op.render.deferred"})
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")

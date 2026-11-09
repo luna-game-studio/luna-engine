@@ -2,7 +2,7 @@
 """Runs the native demo in a window and drives it through the MCP bridge like an agent would.
 
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
-bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
+bridge's stdio: `luna_search` for the body-dropping guide, `luna_invoke` of
 `physics.body.create` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
 one step through `script.eval` (it spawns a body, the engine steps, a second eval reads the
 body's position), `render.screenshot`, `physics.debug_draw.set` with a second screenshot, then builds the advanced
@@ -485,12 +485,12 @@ def main():
             time.sleep(0.25)
         found = bridge.request(
             "tools/call",
-            {"name": "luna_search", "arguments": {"query": "drop a rigid body", "kind": "capability"}},
+            {"name": "luna_search", "arguments": {"query": "drop a rigid body"}},
         )
         hits = [h["id"] for h in found["structuredContent"]["hits"]]
         report["search"] = hits[:3]
-        if "physics.body.create" not in hits[:3]:
-            raise RuntimeError(f"luna_search did not find physics.body.create: {hits}")
+        if "doc:op.physics.drop_body" not in hits[:3]:
+            raise RuntimeError(f"luna_search did not find the guide op.physics.drop_body: {hits}")
         drops = [
             {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [0.0, 6.0, 0.0],
              "angular_velocity": [1.0, 2.0, 0.5]},
