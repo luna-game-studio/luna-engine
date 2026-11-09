@@ -2073,6 +2073,7 @@ impl Module for PhysicsModule {
     }
 
     fn unload(&mut self, world: &mut World) {
+        debug_draw::release(world);
         if let Some(physics) = world.remove_resource::<Physics>() {
             world.insert_resource(PhysicsSnapshot::save(physics));
         }
