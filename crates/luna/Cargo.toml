@@ -15,6 +15,7 @@ luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
 luna-scene = { path = "../luna-scene" }
 luna-ui = { path = "../luna-ui" }
+luna-video = { path = "../luna-video" }
 
 [features]
 vulkan = ["luna-renderer/vulkan"]

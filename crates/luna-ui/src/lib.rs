@@ -184,6 +184,10 @@ pub use widgets::visuals::{
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
+/// Labels of the systems that lay out and draw the UI; modules that feed them this frame run
+/// before them.
+pub const LAYOUT: &str = "luna.ui.layout";
+pub const DRAW: &str = "luna.ui.draw";
 
 /// The `luna.ui` module. Its cache (layout, resolved styles, the frame's coalesced events) lives
 /// in its systems and is rebuilt from the World when it loads.
@@ -293,6 +297,8 @@ impl Module for UiModule {
             .provides_api(widgets::graph::graph_api::NAME, 1)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
+            .provides_label(LAYOUT)
+            .provides_label(DRAW)
             .docs_dir("crates/luna-ui/docs")
     }
 
@@ -321,9 +327,9 @@ impl Module for UiModule {
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
-        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
+        ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
             c.lock().unwrap().frame(w)
-        });
+        })?;
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
             if overlay::after_layout(w) {
@@ -338,7 +344,7 @@ impl Module for UiModule {
         let mut a11y = a11y::A11y::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
         let mut draw = draw::Draw::new(ctx.world());
-        ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
@@ -361,6 +367,15 @@ impl Module for UiModule {
         draw::unpublish(world);
         world.remove_resource::<draw::UiDrawStats>();
         world.remove_resource::<text::UiText>();
+    }
+}
+
+/// An exclusive `PostUpdate` system named and labelled `name`.
+fn labelled(name: &str) -> luna_ecs::SystemDesc {
+    luna_ecs::SystemDesc {
+        exclusive: true,
+        labels: vec![name.into()],
+        ..luna_ecs::SystemDesc::new(name, Stage::PostUpdate)
     }
 }
 
