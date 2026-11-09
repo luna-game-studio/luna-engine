@@ -12,7 +12,7 @@
 //! - Timing, resident memory and the result check: every script run is checked against the Rust
 //!   systems run for the same number of frames on a freshly built World.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use bench_core::now_ms;
 use luna_ecs::{
@@ -38,6 +38,7 @@ const VIEW_R2: f32 = 60.0 * 60.0;
 /// Entities 0..8 are the flock's anchors.
 const ANCHORS: u32 = 8;
 /// The most rows a parallel script part holds, as in luna's module host.
+#[cfg(not(target_arch = "wasm32"))]
 const PART_ROWS: usize = 4096;
 const TAGS: usize = 12;
 
@@ -585,7 +586,7 @@ impl Bench {
     fn script_sys_par(&mut self, k: usize, make: fn() -> Box<dyn Script>) -> f64 {
         use rayon::prelude::*;
         thread_local! {
-            static RT: RefCell<Option<(Box<dyn Script>, u32)>> = const { RefCell::new(None) };
+            static RT: std::cell::RefCell<Option<(Box<dyn Script>, u32)>> = const { std::cell::RefCell::new(None) };
         }
         struct Part(u32, usize, [(*mut u8, usize); 3]);
         // SAFETY: parts cover disjoint rows of tables nobody changes during the run.

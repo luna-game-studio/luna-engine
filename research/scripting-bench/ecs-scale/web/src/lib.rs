@@ -27,7 +27,7 @@ impl Script for Js {
             // Memory growth detaches the views a running script holds; allocating and freeing
             // a reserve once the World is built lets command buffers grow without growing the
             // memory mid-chunk.
-            drop(Vec::<u8>::with_capacity(256 << 20));
+            drop(std::hint::black_box(Vec::<u8>::with_capacity(256 << 20)));
             self.reserved = true;
         }
         js_set_frame(frame, every);
