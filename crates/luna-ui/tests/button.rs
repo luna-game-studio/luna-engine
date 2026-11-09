@@ -180,3 +180,276 @@ fn a_disabled_button_ignores_input_and_shows_disabled() {
     assert_eq!(signals(&mut ui), []);
     assert_eq!(draw_mode(ui.world(), b), DRAW_DISABLED);
 }
+
+/// Three toggle buttons of one group, 50 wide side by side from (0, 0), and the group.
+fn group() -> (UiTestApp, [Entity; 3], Entity) {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let g = ui.world().spawn((UiButtonGroup::default(),));
+    let bs = [0.0, 50.0, 100.0].map(|x| {
+        let b = ui.spawn("button", root);
+        set_position(ui.world(), b, [x, 0.0], false).unwrap();
+        set_size(ui.world(), b, [50.0, 50.0], false).unwrap();
+        let p = ui.get_mut::<UiPressable>(b);
+        p.toggle_mode = true;
+        p.group = Some(g);
+        b
+    });
+    ui.step();
+    ui.events();
+    (ui, bs, g)
+}
+
+fn at(i: usize) -> [f32; 2] {
+    [25.0 + 50.0 * i as f32, 25.0]
+}
+
+#[test]
+fn a_group_keeps_one_button_on_and_reports_it_before_its_toggled() {
+    let (mut ui, [a, b, c], g) = group();
+    ui.click(at(0));
+    assert_eq!(
+        signals(&mut ui),
+        [
+            s("button_down", a),
+            s("pressed", g),
+            toggled(a, true),
+            s("pressed", a),
+            s("button_up", a)
+        ]
+    );
+    ui.click(at(1));
+    assert_eq!(
+        signals(&mut ui),
+        [
+            s("button_down", b),
+            toggled(a, false),
+            s("pressed", g),
+            toggled(b, true),
+            s("pressed", b),
+            s("button_up", b)
+        ]
+    );
+    assert_eq!(group_pressed_button(ui.world(), g), Some(b));
+    assert_eq!(group_buttons(ui.world(), g), [a, b, c]);
+    let ev = ui.events();
+    assert!(ev.is_empty());
+}
+
+#[test]
+fn the_group_event_names_the_button_as_its_item() {
+    let (mut ui, [a, _, _], g) = group();
+    ui.click(at(0));
+    let ev = ui.events();
+    let group = ev.iter().find(|(e, _)| e.source == Some(g)).unwrap();
+    assert_eq!(group.0.item, Some(a));
+}
+
+#[test]
+fn clicking_the_button_on_keeps_it_on_unless_the_group_allows_unpress() {
+    let (mut ui, [a, _, _], g) = group();
+    ui.click(at(0));
+    ui.events();
+    ui.click(at(0));
+    assert_eq!(
+        signals(&mut ui),
+        [
+            s("button_down", a),
+            s("pressed", g),
+            toggled(a, true),
+            s("pressed", a),
+            s("button_up", a)
+        ]
+    );
+    ui.world().get_mut::<UiButtonGroup>(g).unwrap().allow_unpress = true;
+    ui.click(at(0));
+    assert_eq!(
+        signals(&mut ui),
+        [
+            s("button_down", a),
+            s("pressed", g),
+            toggled(a, false),
+            s("pressed", a),
+            s("button_up", a)
+        ]
+    );
+    assert_eq!(group_pressed_button(ui.world(), g), None);
+}
+
+#[test]
+fn set_pressed_emits_the_group_and_toggled_only_when_it_changes() {
+    let (mut ui, [a, b, _], g) = group();
+    set_pressed(ui.world(), a, true);
+    assert_eq!(signals(&mut ui), [s("pressed", g), toggled(a, true)]);
+    set_pressed(ui.world(), a, true);
+    assert_eq!(signals(&mut ui), []);
+    set_pressed(ui.world(), b, true);
+    assert_eq!(
+        signals(&mut ui),
+        [toggled(a, false), s("pressed", g), toggled(b, true)]
+    );
+    set_pressed(ui.world(), b, false);
+    assert_eq!(signals(&mut ui), [toggled(b, false)]);
+}
+
+#[test]
+fn set_pressed_silent_emits_nothing_and_leaves_the_group_alone() {
+    let (mut ui, [a, b, _], _) = group();
+    set_pressed(ui.world(), a, true);
+    ui.events();
+    set_pressed_silent(ui.world(), b, true);
+    assert_eq!(signals(&mut ui), []);
+    assert!(ui.get::<UiPressable>(a).pressed && ui.get::<UiPressable>(b).pressed);
+}
+
+#[test]
+fn set_pressed_does_nothing_outside_toggle_mode() {
+    let (mut ui, b) = button("button");
+    set_pressed(ui.world(), b, true);
+    assert_eq!(signals(&mut ui), []);
+    assert!(!ui.get::<UiPressable>(b).pressed);
+}
+
+#[test]
+fn leaving_toggle_mode_turns_the_button_off_with_toggled() {
+    let (mut ui, b) = button("button");
+    set_toggle_mode(ui.world(), b, true);
+    set_pressed(ui.world(), b, true);
+    ui.events();
+    set_toggle_mode(ui.world(), b, false);
+    assert_eq!(signals(&mut ui), [toggled(b, false)]);
+    assert!(!ui.get::<UiPressable>(b).toggle_mode);
+}
+
+#[test]
+fn disabling_a_held_button_ends_the_press_with_button_up() {
+    let (mut ui, b) = button("button");
+    ui.mouse_button(IN, LEFT, true);
+    ui.events();
+    set_disabled(ui.world(), b, true);
+    assert_eq!(signals(&mut ui), [s("button_up", b)]);
+    ui.mouse_button(IN, LEFT, false);
+    assert_eq!(signals(&mut ui), []);
+}
+
+#[test]
+fn losing_the_focus_while_held_ends_the_press_with_button_up() {
+    let (mut ui, b) = button("button");
+    ui.mouse_button(IN, LEFT, true);
+    ui.events();
+    release_focus(ui.world(), b);
+    let order: Vec<String> = ui
+        .take(&["focus_exited", "button_up"])
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(order, ["focus_exited", "button_up"]);
+    ui.mouse_button(IN, LEFT, false);
+    assert_eq!(signals(&mut ui), [], "the release does not act");
+}
+
+#[test]
+fn hiding_a_held_button_ends_the_press_with_button_up() {
+    let (mut ui, b) = button("button");
+    ui.mouse_button(IN, LEFT, true);
+    ui.events();
+    ui.get_mut::<UiCanvas>(b).visible = false;
+    ui.step();
+    assert_eq!(signals(&mut ui), [s("button_up", b)]);
+    assert!(!is_pressed(ui.world(), b));
+}
+
+#[test]
+fn ui_accept_presses_the_focused_button_like_a_click() {
+    let (mut ui, b) = button("button");
+    ui.key("Enter", true);
+    assert_eq!(signals(&mut ui), [], "only the focus owner gets keys");
+    grab_focus(ui.world(), b).unwrap();
+    ui.key("Enter", true);
+    assert_eq!(signals(&mut ui), [s("button_down", b)]);
+    ui.key("Enter", false);
+    assert_eq!(signals(&mut ui), [s("pressed", b), s("button_up", b)]);
+    ui.key("shift+Enter", true);
+    assert_eq!(signals(&mut ui), [], "ui_accept matches exactly");
+}
+
+/// Button `b` with a toggle-free `ctrl+s` shortcut.
+fn with_shortcut(ui: &mut UiTestApp, b: Entity) -> Entity {
+    let w = ui.world();
+    let sc = w.spawn((UiShortcutDef {},));
+    let blob = w.register_blob(SHORTCUT_EVENTS);
+    w.set_blob(sc, blob, b"ctrl+s".to_vec());
+    w.insert(b, (UiShortcut { shortcut: Some(sc) },));
+    sc
+}
+
+#[test]
+fn a_shortcut_presses_without_down_and_up_and_shows_pressed_for_a_moment() {
+    let (mut ui, b) = button("button");
+    with_shortcut(&mut ui, b);
+    ui.key("ctrl+s", true);
+    assert_eq!(signals(&mut ui), [s("pressed", b)]);
+    assert_eq!(draw_mode(ui.world(), b), DRAW_HOVER_PRESSED);
+    ui.key("ctrl+s", false);
+    assert_eq!(draw_mode(ui.world(), b), DRAW_HOVER_PRESSED);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    ui.input(vec![]);
+    assert_eq!(draw_mode(ui.world(), b), DRAW_NORMAL);
+}
+
+#[test]
+fn a_shortcut_flips_a_toggle_button() {
+    let (mut ui, b) = button("button");
+    let p = ui.get_mut::<UiPressable>(b);
+    p.toggle_mode = true;
+    p.shortcut_feedback = false;
+    with_shortcut(&mut ui, b);
+    ui.key("ctrl+s", true);
+    assert_eq!(signals(&mut ui), [toggled(b, true), s("pressed", b)]);
+    assert_eq!(draw_mode(ui.world(), b), DRAW_PRESSED, "no feedback");
+}
+
+#[test]
+fn a_disabled_button_takes_no_shortcut() {
+    let (mut ui, b) = button("button");
+    with_shortcut(&mut ui, b);
+    set_disabled(ui.world(), b, true);
+    ui.key("ctrl+s", true);
+    assert_eq!(signals(&mut ui), []);
+    assert_eq!(ui.take(&["shortcut"]), []);
+}
+
+#[test]
+fn a_tap_presses_a_button() {
+    for emulate in [false, true] {
+        let (mut ui, b) = button("button");
+        let s_e = settings_entity(ui.world()).unwrap();
+        ui.world()
+            .get_mut::<UiSettings>(s_e)
+            .unwrap()
+            .emulate_mouse_from_touch = emulate;
+        ui.touch(0, TouchPhase::Started, IN);
+        assert_eq!(signals(&mut ui), [s("button_down", b)], "emulate {emulate}");
+        ui.touch(0, TouchPhase::Ended, IN);
+        assert_eq!(
+            signals(&mut ui),
+            [s("pressed", b), s("button_up", b)],
+            "emulate {emulate}"
+        );
+    }
+}
+
+#[test]
+fn a_finger_leaving_the_button_does_not_act() {
+    let (mut ui, b) = button("button");
+    let s_e = settings_entity(ui.world()).unwrap();
+    ui.world()
+        .get_mut::<UiSettings>(s_e)
+        .unwrap()
+        .emulate_mouse_from_touch = false;
+    ui.touch(3, TouchPhase::Started, IN);
+    ui.touch(3, TouchPhase::Moved, OUT);
+    assert_eq!(draw_mode(ui.world(), b), DRAW_NORMAL);
+    ui.touch(3, TouchPhase::Ended, OUT);
+    assert_eq!(signals(&mut ui), [s("button_down", b), s("button_up", b)]);
+}

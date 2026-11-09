@@ -11,7 +11,7 @@
 
 use luna_ecs::{Entity, World, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED};
-use luna_platform_module::{INPUT_PRESSED, INPUT_TOUCH, InputEvent};
+use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, INPUT_TOUCH, InputEvent};
 
 use crate::*;
 
@@ -216,6 +216,36 @@ fn cancel(world: &mut World, e: Entity, cause: u32) {
     }
 }
 
+/// Button `e` lost the focus: a press in progress ends, with `button_up` when one is pending.
+pub(crate) fn focus_exited(world: &mut World, e: Entity, cause: u32) {
+    if pressable(world, e).is_some() {
+        cancel(world, e, cause);
+    }
+}
+
+fn now(world: &World) -> f64 {
+    let core = world.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.elapsed)
+}
+
+/// Before each routing pass: ends shortcut feedback whose time is up, and ends the presses of
+/// buttons that were disabled, hidden or taken out of their root's tree (with `button_up`).
+pub(crate) fn sync(world: &mut World) {
+    // shortcut: every button is visited each pass; keep a list of held buttons and feedback
+    // timers when buttons are many.
+    let t = now(world);
+    for (e, p) in all::<UiPressable>(world) {
+        if p.feedback_until > 0.0 && t >= p.feedback_until {
+            edit(world, e, |p| p.feedback_until = 0.0);
+        }
+        let held = p.press_attempt || p.down || p.touch != 0;
+        if held && (p.disabled || input::shown_in(world, e).is_none()) {
+            cancel(world, e, events::CAUSE_API);
+        }
+    }
+}
+
 /// The other members of `e`'s group turn off; a toggle button in a group without
 /// `allow_unpress` stays on (Godot's `_unpress_group`).
 fn unpress_group(world: &mut World, e: Entity, cause: u32) {
@@ -360,6 +390,34 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
         _ => {}
     }
     false
+}
+
+/// A key or gamepad record delivered to focus owner `e`: `ui_accept` (matched exactly, repeats
+/// ignored) presses and releases it like the mouse. Consumes nothing, as Godot's button.
+pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, accept: bool) {
+    let active = pressable(world, e).is_some_and(|p| !p.disabled);
+    if active && accept && r.flags & INPUT_REPEAT == 0 {
+        let cause = input::key_cause(r);
+        on_action(world, e, r.flags & INPUT_PRESSED != 0, Source::Accept, cause);
+    }
+}
+
+/// Whether node `e` may take a shortcut: anything but a disabled button.
+pub(crate) fn takes_shortcut(world: &World, e: Entity) -> bool {
+    pressable(world, e).is_none_or(|p| !p.disabled)
+}
+
+/// Shortcut of button `e` fired: it acts without `button_down` and `button_up` and, with
+/// `shortcut_feedback`, shows pressed for a moment (Godot's `shortcut_input`).
+pub(crate) fn shortcut(world: &mut World, e: Entity, cause: u32) {
+    let Some(p) = pressable(world, e) else {
+        return;
+    };
+    act(world, e, cause);
+    if p.shortcut_feedback {
+        let until = now(world) + FEEDBACK_SECONDS;
+        edit(world, e, |p| p.feedback_until = until);
+    }
 }
 
 fn hovered(world: &World, e: Entity) -> bool {

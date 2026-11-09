@@ -43,12 +43,13 @@ pub use focus::{
     focus_api, focus_owner, grab_focus, release_focus,
 };
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
-pub(crate) use hit::has_point;
+pub(crate) use hit::{has_point, shown_in};
 pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
 pub use keys::CONSUMES;
+pub(crate) use keys::key_cause;
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
@@ -299,6 +300,7 @@ impl Router {
         for root in hit::screens(world) {
             focus::validate(world, root, cause);
         }
+        widgets::button::sync(world);
     }
 
     /// A record the game handled: the hover and the held buttons follow it, nothing else.

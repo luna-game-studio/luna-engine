@@ -109,11 +109,15 @@ fn try_fire(world: &mut World, n: Entity, r: &InputEvent, ev: &Device, apple: bo
     let Some(s) = world.get::<UiShortcut>(n).and_then(|s| s.shortcut) else {
         return false;
     };
-    if !visible_in_tree(world, n) || !matches(world, s, ev, apple) {
+    if !visible_in_tree(world, n)
+        || !widgets::button::takes_shortcut(world, n)
+        || !matches(world, s, ev, apple)
+    {
         return false;
     }
     let mut fired = event(world, "shortcut", key_cause(r), n);
     fired.item = Some(s);
     emit(world, fired, &[]);
+    widgets::button::shortcut(world, n, key_cause(r));
     true
 }
