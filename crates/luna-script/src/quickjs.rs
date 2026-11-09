@@ -83,7 +83,6 @@ impl Fuel {
 
 /// Resolves imports and loads modules from the script module's program, whose imports were
 /// checked when it was built.
-#[derive(Clone)]
 struct Load(Arc<Program>);
 
 impl Resolver for Load {
