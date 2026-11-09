@@ -149,6 +149,7 @@ fn scene_in(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     app.world.spawn((instance, MeshInstance { mesh, material }));
@@ -425,6 +426,7 @@ fn walled_scene(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     app.world.spawn((
@@ -878,6 +880,7 @@ fn with_and_without_backface_culling(
                 fov_y: FOV,
                 near: NEAR,
                 active: 1,
+                target: None,
             },
         ));
         for &t in instances {
@@ -1522,6 +1525,7 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
                     fov_y: FOV,
                     near: NEAR,
                     active: 1,
+                    target: None,
                 },
             ));
             app.world.spawn((DirectionalLight {
@@ -1582,6 +1586,7 @@ fn dynamic_scene(
             fov_y: FOV,
             near: NEAR,
             active: 1,
+            target: None,
         },
     ));
     if sphere {

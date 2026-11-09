@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn a_directional_light_stays_first_while_lights_come_and_go() {
         let mut l = Lights::default();
-        let e = |i| Entity::from_bits((1 << 32) | i).unwrap();
+        let e = |i: u64| Entity::from_bits((1 << 32) | i).unwrap();
         l.set((e(1), Kind::Lamp), light(false, 1.0));
         l.set((e(2), Kind::Lamp), light(false, 2.0));
         l.set((e(3), Kind::Sun), light(true, 3.0));

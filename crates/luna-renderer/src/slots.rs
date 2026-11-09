@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use luna_ecs::{BlobId, Entity, QueryState, Symbol, World, component};
 use luna_platform::log;
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::assets::Logs;
@@ -162,6 +162,18 @@ impl Slot {
             Slot::PostProcess => "post_process",
             Slot::Overlay => "overlay",
             Slot::Ui => "ui",
+        }
+    }
+
+    /// The start of the names of this slot's passes, which end in the pass entity's bits.
+    fn prefix(self) -> &'static str {
+        match self {
+            Slot::Simulate => "simulate.",
+            Slot::AfterGbuffer => "after_gbuffer.",
+            Slot::AfterLighting => "after_lighting.",
+            Slot::PostProcess => "post_process.",
+            Slot::Overlay => "overlay.",
+            Slot::Ui => "ui.",
         }
     }
 
@@ -366,7 +378,7 @@ enum Work {
 /// One pass as one frame records it.
 #[derive(Clone)]
 struct FramePass {
-    name: String,
+    name: Name,
     slot: Slot,
     pipe: Pipe,
     layout: BindGroupLayoutHandle,
@@ -547,6 +559,14 @@ impl Slots {
                 reads.push_back(read);
             }
         }
+    }
+
+    /// The texture of `GpuTexture` entity `e` when a camera can render into it (format `RGBA8`,
+    /// usage `RENDER_TARGET`), with the state it is in.
+    pub fn render_target(&self, e: Entity) -> Option<(TextureHandle, TextureDesc, ResourceState)> {
+        let t = self.textures.get(&e)?;
+        let fits = t.usage & GpuTexture::RENDER_TARGET != 0 && t.desc.format == OUTPUT_FORMAT;
+        fits.then_some((t.handle, t.desc, t.state))
     }
 
     /// The buffer of `GpuBuffer` entity `e` and its size, when it has `STORAGE` usage; it rests
@@ -876,7 +896,7 @@ impl Slots {
         }
 
         Ok(FramePass {
-            name: format!("{}.{}", slot.name(), e.to_bits()),
+            name: Name::indexed(slot.prefix(), e.to_bits()),
             slot,
             pipe,
             layout,
@@ -1157,11 +1177,27 @@ pub(crate) struct Imports {
 }
 
 impl Imports {
+    /// Texture `handle` in `g`, imported once per frame, coming in in `state` and leaving in
+    /// the shader-read state GPU data rests in.
+    pub fn texture(
+        &mut self,
+        g: &mut RenderGraph<'static>,
+        name: &'static str,
+        handle: TextureHandle,
+        desc: TextureDesc,
+        state: ResourceState,
+    ) -> TextureId {
+        *self
+            .textures
+            .entry(handle)
+            .or_insert_with(|| g.import_texture(name, handle, desc, state, REST))
+    }
+
     /// Buffer `handle` in `g`, imported once per frame, coming in and leaving in `state`.
     pub fn buffer(
         &mut self,
         g: &mut RenderGraph<'static>,
-        name: &str,
+        name: &'static str,
         handle: BufferHandle,
         desc: BufferDesc,
         state: ResourceState,
@@ -1179,6 +1215,11 @@ pub(crate) type Targets = [Option<(TextureId, TextureDesc)>; 6];
 impl SlotFrame {
     pub fn passes(&self) -> u32 {
         self.passes.len() as u32
+    }
+
+    /// Marks texture `t` as used by the frame: it rests in shader-read state afterwards.
+    pub fn uses_texture(&mut self, t: TextureHandle) {
+        self.textures.push(t);
     }
 
     /// Adds the passes of `slot`. `targets` holds the frame images; a pass that samples the
@@ -1257,7 +1298,7 @@ impl SlotFrame {
                 Pipe::Compute(_) => PassKind::Compute,
                 Pipe::Render(_) => PassKind::Render,
             };
-            let mut pass = g.add_pass(&p.name, kind);
+            let mut pass = g.add_pass(p.name, kind);
             for (i, a) in ids.iter().filter_map(|i| i.as_ref().ok()) {
                 pass = match *i {
                     Id::Buffer(b) => pass.buffer(b, *a),
