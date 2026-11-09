@@ -309,3 +309,73 @@ fn the_pointer_hovers_and_clicks_gutters() {
     set_width(&mut ui, e, 1, 20);
     assert_eq!(hovered(&mut ui), Some((1, 1)));
 }
+
+#[test]
+fn the_api_table_adds_removes_and_merges_gutters_and_runs_the_clipboard() {
+    use luna_abi::status::{INVALID, NOT_FOUND};
+    let mut ui = UiTestApp::new();
+    let e = text_edit_node(&mut ui);
+    text_edit(ui.world(), e, |t| t.set_text("one\ntwo")).unwrap();
+    ui.events();
+    let api = ui.app.api(text_edit_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    let at = |at| TextEditGutterAt { node: Some(e), at };
+    assert_eq!(
+        text_edit_api::add_gutter(&api, &mut *w, &at(-1))
+            .unwrap()
+            .index,
+        0
+    );
+    assert_eq!(
+        text_edit_api::add_gutter(&api, &mut *w, &at(0))
+            .unwrap()
+            .index,
+        0
+    );
+    assert_eq!(gutters(w, e).len(), 2);
+    let missing = TextEditGutterAt { node: None, at: 0 };
+    assert_eq!(
+        text_edit_api::add_gutter(&api, &mut *w, &missing).err(),
+        Some(NOT_FOUND)
+    );
+
+    // Merging copies the overwritable gutters' cells.
+    text_edit_set_gutter(w, e, 1, |g| g.flags |= GUTTER_OVERWRITABLE);
+    set_text_edit_line_gutter(w, e, 1, 1, |c| c.text = "x".into());
+    let lines = TextEditLines {
+        node: Some(e),
+        from_line: 1,
+        to_line: 0,
+    };
+    text_edit_api::merge_gutters(&api, &mut *w, &lines).unwrap();
+    assert_eq!(text_edit_line_gutter(w, e, 0, 1).text, "x");
+
+    let gutter = |gutter| TextEditGutter {
+        node: Some(e),
+        gutter,
+    };
+    text_edit_api::remove_gutter(&api, &mut *w, &gutter(0)).unwrap();
+    assert_eq!(gutters(w, e).len(), 1);
+    assert_eq!(
+        text_edit_api::remove_gutter(&api, &mut *w, &gutter(5)).err(),
+        Some(INVALID)
+    );
+
+    // Copy, then paste over the selection.
+    text_edit(w, e, |t| t.select((0, 0), (0, 3), 0)).unwrap();
+    let op = |op| TextEditClipboard { node: Some(e), op };
+    text_edit_api::clipboard(&api, &mut *w, &op(CLIPBOARD_COPY)).unwrap();
+    text_edit(w, e, |t| t.select((1, 0), (1, 3), 0)).unwrap();
+    text_edit_api::clipboard(&api, &mut *w, &op(CLIPBOARD_PASTE)).unwrap();
+    assert_eq!(text::text(w, e), "one\none");
+    assert_eq!(
+        text_edit_api::clipboard(&api, &mut *w, &op(9)).err(),
+        Some(INVALID)
+    );
+    let kinds: Vec<String> = (ui.events().into_iter())
+        .filter(|(ev, _)| ev.source == Some(e))
+        .map(|(ev, _)| ui.kind_name(ev.kind))
+        .filter(|k| k.starts_with("gutter"))
+        .collect();
+    assert_eq!(kinds, ["gutter_added", "gutter_added", "gutter_removed"]);
+}

@@ -134,9 +134,10 @@ pub use widgets::tabs::{
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
 };
 pub use widgets::text_edit::{
-    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditDone, TextEditRange,
-    TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
-    text_edit_buffer,
+    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditClipboard,
+    TextEditDone, TextEditGutter, TextEditGutterAt, TextEditGutterIndex, TextEditLines,
+    TextEditRange, TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit,
+    text_edit_api, text_edit_buffer,
 };
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{

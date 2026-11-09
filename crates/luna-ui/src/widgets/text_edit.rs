@@ -227,6 +227,42 @@ component! {
 }
 
 component! {
+    /// Input of `luna.ui.text_edit.v1` `add_gutter`.
+    #[derive(Default)]
+    pub struct TextEditGutterAt { pub node: Option<Entity>, pub at: i32 }
+}
+
+component! {
+    /// Output of `luna.ui.text_edit.v1` `add_gutter`: the new gutter's index.
+    #[derive(Default)]
+    pub struct TextEditGutterIndex { pub index: i32 }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `remove_gutter`.
+    #[derive(Default)]
+    pub struct TextEditGutter { pub node: Option<Entity>, pub gutter: i32 }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `merge_gutters`.
+    #[derive(Default)]
+    pub struct TextEditLines { pub node: Option<Entity>, pub from_line: i32, pub to_line: i32 }
+}
+
+component! {
+    /// Input of `luna.ui.text_edit.v1` `clipboard`: `op` is a `CLIPBOARD_*` operation.
+    #[derive(Default)]
+    pub struct TextEditClipboard { pub node: Option<Entity>, pub op: u32 }
+}
+
+/// [`TextEditClipboard`] operations.
+pub const CLIPBOARD_CUT: u32 = 0;
+pub const CLIPBOARD_COPY: u32 = 1;
+pub const CLIPBOARD_PASTE: u32 = 2;
+pub const CLIPBOARD_PASTE_PRIMARY: u32 = 3;
+
+component! {
     /// Output of the `luna.ui.text_edit.v1` entries that return nothing.
     #[derive(Default)]
     pub struct TextEditDone {}
@@ -240,6 +276,10 @@ luna_app::api_facade! {
         1 => fn add_caret(TextEditAddCaret) -> TextEditCaretIndex;
         2 => fn remove_text(TextEditRange) -> TextEditDone;
         3 => fn action(TextEditAction) -> TextEditDone;
+        4 => fn add_gutter(TextEditGutterAt) -> TextEditGutterIndex;
+        5 => fn remove_gutter(TextEditGutter) -> TextEditDone;
+        6 => fn merge_gutters(TextEditLines) -> TextEditDone;
+        7 => fn clipboard(TextEditClipboard) -> TextEditDone;
     }
 }
 
@@ -301,7 +341,35 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 return INVALID;
             }
         }
-        _ => {
+        4 => {
+            let (i, w, e) = input!(TextEditGutterAt);
+            let index = gutters::text_edit_add_gutter(w, e, i.at as i64).map_or(-1, |g| g as i32);
+            return call.output(&TextEditGutterIndex { index });
+        }
+        5 => {
+            let (i, w, e) = input!(TextEditGutter);
+            if i.gutter < 0 || !gutters::text_edit_remove_gutter(w, e, i.gutter as usize) {
+                return INVALID;
+            }
+        }
+        6 => {
+            let (i, w, e) = input!(TextEditLines);
+            if i.from_line < 0 || i.to_line < 0 {
+                return INVALID;
+            }
+            gutters::text_edit_merge_gutters(w, e, i.from_line as usize, i.to_line as usize);
+        }
+        7 => {
+            let (i, w, e) = input!(TextEditClipboard);
+            match i.op {
+                CLIPBOARD_CUT => keys::cut(w, e, CAUSE_API),
+                CLIPBOARD_COPY => keys::copy(w, e, CAUSE_API),
+                CLIPBOARD_PASTE => keys::paste(w, e, CAUSE_API),
+                CLIPBOARD_PASTE_PRIMARY => mouse::text_edit_paste_primary(w, e),
+                _ => return INVALID,
+            }
+        }
+        3 => {
             let (i, w, e) = input!(TextEditAction);
             if i.action > ACTION_CLEAR {
                 return INVALID;
@@ -312,6 +380,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 view::adjust_viewport_to_caret(w, e, 0);
             }
         }
+        _ => return INVALID,
     }
     call.output(&TextEditDone {})
 }
