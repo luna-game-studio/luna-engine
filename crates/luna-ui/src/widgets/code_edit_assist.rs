@@ -346,6 +346,11 @@ pub(crate) fn tick(world: &mut World, e: Entity) {
 
 // Keys.
 
+/// A popup selection move: (selected, options, visible lines) to the new selection.
+type Step = fn(usize, usize, usize) -> usize;
+/// A text edit the popup refilters after.
+type Edit = fn(&mut luna_text::MultilineEdit);
+
 /// A key on focused code edit `e` before its text edit sees it (Godot's CodeEdit
 /// `gui_input`): `Some` when the code edit decided (taking it or not), `None` to go on.
 pub(crate) fn key(
@@ -385,7 +390,7 @@ pub(crate) fn key(
     .unwrap_or_default();
     if active {
         let lines = completion_lines(world, e);
-        let moves: [(&str, fn(usize, usize, usize) -> usize); 4] = [
+        let moves: [(&str, Step); 4] = [
             ("ui_up", |s, n, _| if s > 0 { s - 1 } else { n - 1 }),
             ("ui_down", |s, n, _| if s + 1 < n { s + 1 } else { 0 }),
             ("ui_page_up", |s, _, l| s.saturating_sub(l)),
@@ -413,7 +418,7 @@ pub(crate) fn key(
             cancel(world, e);
             return Some(true);
         }
-        let edits: [(&str, fn(&mut luna_text::MultilineEdit)); 3] = [
+        let edits: [(&str, Edit); 3] = [
             ("ui_text_backspace", |t| t.do_backspace(false, false)),
             ("ui_left", |t| t.move_caret_left(false, false)),
             ("ui_right", |t| t.move_caret_right(false, false)),
