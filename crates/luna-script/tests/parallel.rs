@@ -246,3 +246,50 @@ fn fuel_is_shared_across_replicas() {
         assert!(error.starts_with("LIMIT: ran out of fuel"), "{error}");
     });
 }
+
+#[test]
+fn a_throw_in_a_parallel_chunk_faults_the_module_and_applies_none_of_its_commands() {
+    on_threads(8, || {
+        let mut app = app();
+        script(
+            &mut app,
+            "t.throw",
+            "",
+            r#"
+            import { component, f32, system } from "luna";
+            const C = component("t.throw::C", { v: f32 });
+            const Born = component("t.throw::Born", { v: f32 });
+            export function load() {
+              system({ name: "t.throw.spawn", parallel: true, query: { read: [C] },
+                writes: [Born], run(chunk) {
+                  const c = chunk.read(C);
+                  for (let i = 0; i < chunk.len; i++) {
+                    chunk.commands.spawn([[Born, { v: 1 }]]);
+                    if (c.v(i) === 7) throw new Error("row seven");
+                  }
+                }});
+            }
+            "#,
+        )
+        .unwrap();
+        for i in 0..ROWS {
+            let v: f32 = if i == ROWS / 2 { 7.0 } else { 0.0 };
+            spawn(&mut app, &[("t.throw::C", &v.to_ne_bytes())]);
+        }
+
+        app.update();
+
+        assert_eq!(state(&app, "t.throw"), Some(ModuleState::Faulted));
+        let error = error(&mut app, "t.throw");
+        assert!(error.contains("row seven"), "{error}");
+        let born = id(&app, "t.throw::Born");
+        let desc = luna_ecs::QueryDesc {
+            with: vec![born],
+            ..Default::default()
+        };
+        let mut q = app.world.query_dynamic(desc).unwrap();
+        let mut spawned = 0;
+        q.for_each_chunk_raw(&mut app.world, |c| spawned += c.len);
+        assert_eq!(spawned, 0);
+    });
+}
