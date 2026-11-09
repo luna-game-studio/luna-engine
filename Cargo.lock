@@ -2336,6 +2336,8 @@ dependencies = [
  "glam 0.34.2",
  "luna",
  "luna-docs-http",
+ "luna-example-hot-counter",
+ "luna-example-hot-jump",
  "luna-physics-module",
  "luna-vgeo",
  "rayon",

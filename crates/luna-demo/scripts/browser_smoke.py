@@ -8,7 +8,8 @@ hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter,
 over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.body.create` and follows it down with
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
-(`luna_search` through `docs.search`, `docs.get`), renames the page with
+(`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
+are listed with `build: linked` and run, renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), checks the demo's UI
@@ -517,6 +518,35 @@ def adapter_info(browser):
     return browser.run("eval", code).strip().strip('"')
 
 
+def check_linked(bridge):
+    """The modules the web build links in are listed with `build: linked` and run: the counter
+    module steps a counter it spawned, the jump module counts fixed steps of the `jump` action."""
+
+    def invoke(capability, args=None):
+        err, body = bridge.invoke(capability, args)
+        if err:
+            raise RuntimeError(f"{capability}: {body}")
+        return body
+
+    listed = {m["name"]: m for m in invoke("module.list")["modules"]}
+    for name in ("counter", "jump"):
+        m = listed.get(name) or {}
+        if m.get("build") != "linked" or m.get("state") != "enabled":
+            raise RuntimeError(f"linked module {name} in module.list: {m}")
+    invoke("counter.spawn")
+    total = wait_for(
+        "the linked counter module stepping its counter",
+        10,
+        lambda: (lambda t: (t > 0, t))(invoke("counter.total.get")["total"]),
+    )
+    jumps = wait_for(
+        "the linked jump module seeing fixed steps",
+        10,
+        lambda: (lambda j: (j["steps"] > 0, j))(invoke("jump.count")),
+    )
+    return {"counter_total": total, "jump": jumps}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
@@ -613,6 +643,7 @@ def main():
         err, doc = bridge.invoke("docs.get", {"id": "op.render.deferred"})
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")
+        report["linked"] = check_linked(bridge)
 
         err, stats = bridge.invoke("render.stats")
         report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}
