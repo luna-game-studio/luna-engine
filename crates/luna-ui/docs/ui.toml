@@ -634,3 +634,125 @@ summary = "The `luna.ui` singleton: holds `luna-ui::UiSettings`."
 id = "luna.ui.default_theme"
 kind = "singleton"
 summary = "The `luna.ui.default_theme` singleton: holds `luna-ecs::Hierarchy`, `luna-ui::UiTheme`, `luna-ui::UiThemeFallbacks`."
+
+[[entry]]
+id = "luna-ui::UiSplit"
+kind = "component"
+summary = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two."
+details = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two. Bar `i` sits at its default position plus offset `i` of the `split_offsets` blob, clamped to the panes' minimum and maximum sizes; `collapsed` puts every bar at its default and stops dragging. `dragger_visibility` (`DRAGGER_*`) hides the grabber or the gap. The drag area of a bar is inset by the margins across the axis and shifted by `drag_area_offset` along it."
+fields = [
+  { name = "drag_area_margin_begin", type = "i32" },
+  { name = "drag_area_margin_end", type = "i32" },
+  { name = "drag_area_offset", type = "i32" },
+  { name = "vertical", type = "bool" },
+  { name = "collapsed", type = "bool" },
+  { name = "dragging_enabled", type = "bool" },
+  { name = "dragger_visibility", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiSplitDragger"
+kind = "component"
+summary = "The drag area of bar `index` of the split it is a part of."
+details = "The drag area of bar `index` of the split it is a part of. While `dragging`, `start_offset` is the bar's offset at the press and `from` the press along the axis in the split."
+fields = [
+  { name = "index", type = "u32" },
+  { name = "start_offset", type = "i32" },
+  { name = "from", type = "i32" },
+  { name = "dragging", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiShortcutDef"
+kind = "component"
+summary = "Tag of a shortcut entity; its inputs are the `SHORTCUT_EVENTS` blob."
+
+[[entry]]
+id = "luna-ui::UiShortcut"
+kind = "component"
+summary = "On a node: the shortcut entity that triggers it."
+details = "On a node: the shortcut entity that triggers it. A press of one of the shortcut's inputs that nothing else handled, while the node is visible, emits `shortcut` (source the node, `item` the shortcut) and is handled. With `UiFocus::shortcut_context` set the node fires only while the focus owner is that node or inside it, and before nodes without a context; otherwise later nodes in tree order come first."
+fields = [
+  { name = "shortcut", type = "entity" },
+]
+
+[[entry]]
+id = "luna-ui::UiDragSource"
+kind = "component"
+summary = "A node a left-button drag can start from."
+details = "A node a left-button drag can start from. The payload is of `kind` (a symbol) with the node's `DRAG_DATA` blob as its bytes."
+fields = [
+  { name = "preview", type = "entity" },
+  { name = "kind", type = "u32" },
+]
+
+[[entry]]
+id = "luna-ui::UiDropTarget"
+kind = "component"
+summary = "A node that takes dropped payloads of one of `kinds` where the pointer lies in `area`."
+details = "A node that takes dropped payloads whose kind is one of `kinds` (symbols; 0 names nothing) where the pointer lies in `area` (x, y, width, height in the node's rect space; a zero width or height means the whole rect)."
+fields = [
+  { name = "kinds", type = "u32[4]" },
+  { name = "area", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna-ui::UiDrag"
+kind = "component"
+summary = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it."
+details = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it; `successful` tells whether the last drag ended in a drop."
+fields = [
+  { name = "source", type = "entity" },
+  { name = "preview", type = "entity" },
+  { name = "target", type = "entity" },
+  { name = "kind", type = "u32" },
+  { name = "dragging", type = "bool" },
+  { name = "successful", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiHandledInput"
+kind = "channel"
+summary = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it."
+details = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it, so the UI only keeps the hover and the held buttons up to date and leaves it out of `UnhandledInput`. Send it in `First`, after `luna.platform` sent the record and before `luna.ui.route`."
+fields = [
+  { name = "seq", type = "u64" },
+]
+
+[[entry]]
+id = "luna.ui.api.v1.drag_force"
+kind = "api"
+summary = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`."
+details = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`, shown under the pointer by `preview` unless it is 0; the next left press drops it on the pressed node. `NOT_FOUND` if `source` is not a UI node, `CONFLICT` while another drag is in progress, `INVALID` if `preview` cannot be shown (it holds `source`)."
+params = [
+  { name = "source", type = "entity" },
+  { name = "preview", type = "entity" },
+  { name = "kind", type = "u32" },
+]
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.api.v1.drag_cancel"
+kind = "api"
+summary = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful."
+details = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+returns = "luna-ui::Empty"
+
+[[entry]]
+id = "luna.ui.focus.v1.grab"
+kind = "api"
+summary = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`."
+details = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`, the root `focus_changed`, `node` `focus_entered` (cause api). `NOT_FOUND` if `node` is not in a UI root's tree, `FAILED` if its focus mode (with `behavior_recursive` applied) is none."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::FocusDone"
+
+[[entry]]
+id = "luna.ui.focus.v1.release"
+kind = "api"
+summary = "Takes the keyboard focus from `node` if it holds it; `node` gets `focus_exited`."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::FocusDone"

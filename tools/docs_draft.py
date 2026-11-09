@@ -154,7 +154,7 @@ def draft(item, apis):
     if kind == "api":
         f = apis.get(id, {})
         extra = []
-        if f.get("doc"):
+        if f.get("doc") and summary_of(f["doc"]) != clean(f["doc"]):
             extra.append(f"details = {toml_str(f['doc'])}")
         if f.get("input", {}).get("fields"):
             extra += ["params = ["] + field_lines(f["input"]["fields"], {}) + ["]"]

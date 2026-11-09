@@ -226,3 +226,25 @@ fields = [
   { name = "near", type = "f32" },
   { name = "active", type = "u32" },
 ]
+
+[[entry]]
+id = "luna-renderer::UiDrawList"
+kind = "component"
+summary = "A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by `layer`, then entity)."
+details = "A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by `layer`, then entity). Its blobs hold the primitives (`UI_PRIMS_BLOB`), the order list (`UI_ORDER_BLOB`), transform and clip entries (`UI_XFORMS_BLOB`, `UI_CLIPS_BLOB`) and the batches (`UI_BATCHES_BLOB`). Every publish adds one to `version` and lists in `UI_CHANGES_BLOB` what it changed, so the renderer uploads only that."
+fields = [
+  { name = "layer", type = "i32" },
+  { name = "version", type = "u32" },
+]
+
+[[entry]]
+id = "luna-renderer::UiDrawTexture"
+kind = "component"
+summary = "A texture UI primitives sample as texture `id`: `width * height` RGBA8 texels (sRGB-encoded, straight alpha, rows top to bottom) in `PIXELS_BLOB`."
+details = "A texture UI primitives sample as texture `id`: `width * height` RGBA8 texels (sRGB-encoded, straight alpha, rows top to bottom) in `PIXELS_BLOB`. Every publish adds one to `version` and lists the rectangles it wrote in `UI_WRITTEN_BLOB`."
+fields = [
+  { name = "id", type = "u32" },
+  { name = "width", type = "u32" },
+  { name = "height", type = "u32" },
+  { name = "version", type = "u32" },
+]
