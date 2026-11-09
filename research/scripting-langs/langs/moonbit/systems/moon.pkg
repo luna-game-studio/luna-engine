@@ -1,0 +1,14 @@
+pkgtype(kind: "foreign_library")
+
+options(
+  "native-stub": ["stub.c"],
+  targets: {
+    "native.mbt": ["native"],
+    "wasm.mbt": ["wasm"],
+  },
+  link: {
+    "wasm": {
+      "exports": ["luna_set_frame", "luna_chunk", "luna_echo", "luna_calls"],
+    },
+  },
+)
