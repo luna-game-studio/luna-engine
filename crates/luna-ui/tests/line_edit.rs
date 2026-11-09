@@ -337,10 +337,9 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
     ui.mouse_button([30.0, 25.0], MouseButton::Right, false);
     assert!(is_menu_visible(ui.world(), e));
     let menu = te(&ui, e).menu.unwrap();
-    let column = tree::children(ui.world(), menu)[0];
-    let items: Vec<Entity> = tree::children(ui.world(), column)
+    let items: Vec<Entity> = widgets::menu::menu_items(ui.world(), menu)
         .into_iter()
-        .filter(|&b| ui.world().get::<UiPart>(b).is_some())
+        .filter(|&i| !ui.get::<widgets::menu::UiMenuItem>(i).separator)
         .collect();
     let names: Vec<String> = items.iter().map(|&b| text::text(ui.world(), b)).collect();
     assert_eq!(
@@ -356,15 +355,16 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
         ]
     );
     let disabled =
-        |ui: &UiTestApp, i: usize| ui.get::<widgets::button::UiPressable>(items[i]).disabled;
+        |ui: &UiTestApp, i: usize| ui.get::<widgets::menu::UiMenuItem>(items[i]).disabled;
     assert!(!disabled(&ui, 5), "undo has a step");
     assert!(disabled(&ui, 6), "redo has none");
 
     // Select All, chosen with a click, closes the menu.
     ui.step();
-    let origin = ui.get::<UiWindow>(menu).position;
+    // Menu nodes are laid out in screen units.
     let g = ui.get::<UiGlobal>(items[3]).xform;
-    let at = [origin[0] + g[4] + 5.0, origin[1] + g[5] + 5.0];
+    let s = ui.size(items[3]);
+    let at = [g[4] + s[0] / 2.0, g[5] + s[1] / 2.0];
     ui.click(at);
     assert_eq!(selected_text(ui.world(), e), "abc");
     assert!(!is_menu_visible(ui.world(), e));

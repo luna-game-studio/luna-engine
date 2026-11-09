@@ -353,6 +353,9 @@ impl Draw {
                 changed::<widgets::line_edit::UiTextEdit>(world),
                 changed::<widgets::line_edit::UiLineEdit>(world),
                 changed::<widgets::spin_box::UiSpinBox>(world),
+                changed::<widgets::menu::UiMenuItem>(world),
+                changed::<widgets::menu::UiMenuRow>(world),
+                changed::<widgets::menu_button::UiOptionButton>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -425,6 +428,7 @@ impl Draw {
                     || widgets::foldable::draws(world, *e)
                     || widgets::line_edit::draws(world, *e)
                     || widgets::spin_box::draws(world, *e)
+                    || widgets::menu::draws(world, *e)
                     || widgets::scroll::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
@@ -463,6 +467,7 @@ impl Draw {
                     || widgets::foldable::draws(world, e)
                     || widgets::line_edit::draws(world, e)
                     || widgets::spin_box::draws(world, e)
+                    || widgets::menu::draws(world, e)
                     || widgets::scroll::draws(world, e)
             }));
             textures.clear();
@@ -559,6 +564,7 @@ impl Draw {
             widgets::button::drawing(world, e),
             widgets::line_edit::drawing(world, e),
             widgets::spin_box::drawing(world, e),
+            widgets::menu::drawing(world, e),
             widgets::scroll::drawing(world, e),
         ]
         .concat();

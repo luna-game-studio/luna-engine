@@ -53,7 +53,7 @@ pub use hit::{
 };
 pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
-pub(crate) use keys::{action_matches, key_cause};
+pub(crate) use keys::{action_matches, device_event, key_cause};
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
@@ -402,6 +402,13 @@ impl Router {
         let cause = cause_of(r);
         if let Some(handled) = self.windows(world, root, r) {
             return handled;
+        }
+        let at = match r.kind {
+            INPUT_POINTER_MOVED => to_root(world, root, [r.x, r.y]),
+            _ => self.at(world, root),
+        };
+        if widgets::menu::route(world, r, at, self.keys.apple) {
+            return true;
         }
         match r.kind {
             INPUT_POINTER_MOVED => {

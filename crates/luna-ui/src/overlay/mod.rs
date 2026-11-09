@@ -42,6 +42,7 @@ pub(crate) fn register(world: &mut World) {
 /// visibility changed, so layout runs again.
 pub(crate) fn after_layout(world: &mut World) -> bool {
     let changed = popup::place(world);
+    crate::widgets::menu::track(world);
     decor::paint(world);
     changed
 }

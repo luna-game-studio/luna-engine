@@ -151,6 +151,8 @@ pub fn init(world: &mut World) {
     widgets::foldable::register(world);
     widgets::line_edit::register(world);
     widgets::spin_box::register(world);
+    widgets::menu::register(world);
+    widgets::menu_button::register(world);
     widgets::scroll::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
@@ -186,6 +188,7 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
+            .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
@@ -232,6 +235,7 @@ impl Module for UiModule {
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
         widgets::line_edit::provide(ctx)?;
+        widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)

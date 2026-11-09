@@ -13,8 +13,8 @@
 //!   the scroll offset; shaping and glyph drawing stay the label's.
 //! - **Drawing** (under the parts): the box, the focus box, the clear button, the selection,
 //!   the caret and the composition's underline.
-//! - **Context menu**: a `popup_panel` window owned by the field with flat buttons (Cut, Copy,
-//!   Paste, Select All, Clear, Undo, Redo), parts `menu_*` of the field.
+//! - **Context menu**: a `popup_menu` owned by the field (Cut, Copy, Paste, Select All, Clear,
+//!   Undo, Redo; item ids are the `MENU_*` options).
 
 use std::collections::HashMap;
 
@@ -65,17 +65,17 @@ pub const KEYBOARD_TYPE_EMAIL_ADDRESS: u8 = 5;
 pub const KEYBOARD_TYPE_PASSWORD: u8 = 6;
 pub const KEYBOARD_TYPE_URL: u8 = 7;
 
-/// The context menu: option, item part name, item text; `None` separates groups.
-const MENU: [Option<(u32, &str, &str)>; 9] = [
-    Some((MENU_CUT, "menu_cut", "Cut")),
-    Some((MENU_COPY, "menu_copy", "Copy")),
-    Some((MENU_PASTE, "menu_paste", "Paste")),
+/// The context menu: option (the item's id) and text; `None` separates groups.
+const MENU: [Option<(u32, &str)>; 9] = [
+    Some((MENU_CUT, "Cut")),
+    Some((MENU_COPY, "Copy")),
+    Some((MENU_PASTE, "Paste")),
     None,
-    Some((MENU_SELECT_ALL, "menu_select_all", "Select All")),
-    Some((MENU_CLEAR, "menu_clear", "Clear")),
+    Some((MENU_SELECT_ALL, "Select All")),
+    Some((MENU_CLEAR, "Clear")),
     None,
-    Some((MENU_UNDO, "menu_undo", "Undo")),
-    Some((MENU_REDO, "menu_redo", "Redo")),
+    Some((MENU_UNDO, "Undo")),
+    Some((MENU_REDO, "Redo")),
 ];
 
 /// Seconds within which a second left press near the first is a double click.
@@ -1299,19 +1299,15 @@ fn react(world: &mut World) {
             continue;
         };
         match name(world, ev.kind).as_str() {
-            "pressed" => {
-                let Some(p) = world.get::<UiPart>(src).copied() else {
-                    continue;
-                };
-                let Some(owner) = p.owner.filter(|&o| world.get::<UiTextEdit>(o).is_some()) else {
-                    continue;
-                };
-                let part = name(world, p.part);
-                if let Some((option, _, _)) = MENU.iter().flatten().find(|m| m.1 == part) {
-                    if let Some(m) = world.get::<UiTextEdit>(owner).and_then(|t| t.menu) {
-                        let _ = hide_window(world, m);
-                    }
-                    menu_action(world, owner, *option, ev.cause);
+            "id_pressed" => {
+                let owner = world.get::<UiWindow>(src).and_then(|w| w.owner);
+                let field = owner.filter(|&o| {
+                    world
+                        .get::<UiTextEdit>(o)
+                        .is_some_and(|t| t.menu == Some(src))
+                });
+                if let Some(field) = field {
+                    menu_action(world, field, ev.i[0] as u32, ev.cause);
                 }
             }
             "dropped" if world.get::<UiLineEdit>(src).is_some() => {
@@ -1921,8 +1917,8 @@ pub fn is_menu_visible(world: &World, e: Entity) -> bool {
         .is_some_and(|m| world.contains(m) && is_shown(world, m))
 }
 
-/// The context menu of text field `e`, built on first use: a `popup_panel` it owns holding a
-/// column of flat buttons.
+/// The context menu of text field `e`, built on first use: a `popup_menu` it owns whose item
+/// ids are the `MENU_*` options.
 fn menu(world: &mut World, e: Entity) -> Option<Entity> {
     if let Some(m) = world
         .get::<UiTextEdit>(e)?
@@ -1931,29 +1927,17 @@ fn menu(world: &mut World, e: Entity) -> Option<Entity> {
     {
         return Some(m);
     }
-    let w = spawn(world, "popup_panel", None).ok()?;
-    world.get_mut::<UiWindow>(w)?.owner = Some(e);
-    let column = spawn(world, "vbox", Some(w)).ok()?;
+    let m = spawn(world, "popup_menu", None).ok()?;
+    world.get_mut::<UiWindow>(m)?.owner = Some(e);
     for item in MENU {
-        let Some((_, part, label)) = item else {
-            spawn(world, "hseparator", Some(column)).ok()?;
-            continue;
-        };
-        let b = spawn(world, "button", Some(column)).ok()?;
-        text::set_text(world, b, label);
-        world.get_mut::<widgets::button::UiButton>(b)?.flat = true;
-        world.get_mut::<UiLabel>(b)?.h_align = text::ALIGN_LEFT;
-        let sym = world.intern(part).0;
-        world.insert(
-            b,
-            (UiPart {
-                owner: Some(e),
-                part: sym,
-            },),
-        );
+        match item {
+            Some((option, label)) => widgets::menu::add_item(world, m, label, option as i64),
+            None => widgets::menu::add_separator(world, m, "", -1),
+        }
+        .ok()?;
     }
-    edit_te(world, e, |t| t.menu = Some(w));
-    Some(w)
+    edit_te(world, e, |t| t.menu = Some(m));
+    Some(m)
 }
 
 /// Updates the items' states (Godot's `_update_context_menu`) and pops the menu up at `at`
@@ -1962,25 +1946,26 @@ fn open_menu(world: &mut World, e: Entity, at: [f32; 2]) {
     let Some(m) = menu(world, e) else { return };
     let te = *world.get::<UiTextEdit>(e).unwrap();
     let (undo, redo) = (has_undo(world, e), has_redo(world, e));
-    let column = tree::children(world, m).into_iter().next();
-    for b in column.map_or(vec![], |c| tree::children(world, c)) {
-        let Some(p) = world.get::<UiPart>(b).copied() else {
+    for i in widgets::menu::menu_items(world, m) {
+        let Some(it) = world.get_mut::<widgets::menu::UiMenuItem>(i) else {
             continue;
         };
-        let part = world.symbol_name(Symbol(p.part)).unwrap_or("").to_string();
-        let disabled = match part.as_str() {
-            "menu_cut" | "menu_paste" | "menu_clear" => !te.editable,
-            "menu_select_all" => !te.selecting,
-            "menu_undo" => !te.editable || !undo,
-            "menu_redo" => !te.editable || !redo,
+        let disabled = match it.id as u32 {
+            _ if it.separator => continue,
+            MENU_CUT | MENU_PASTE | MENU_CLEAR => !te.editable,
+            MENU_SELECT_ALL => !te.selecting,
+            MENU_UNDO => !te.editable || !undo,
+            MENU_REDO => !te.editable || !redo,
             _ => false,
         };
-        widgets::button::set_disabled(world, b, disabled);
+        if it.disabled != disabled {
+            it.disabled = disabled;
+        }
     }
     if let Some(w) = world.get_mut::<UiWindow>(m) {
         w.position = at;
     }
-    let _ = popup(world, m, [at[0], at[1], 1.0, 1.0]);
+    let _ = widgets::menu::open_menu(world, m, None);
 }
 
 /// `ui_menu`: the menu opens at the caret, vertically centred on the field.

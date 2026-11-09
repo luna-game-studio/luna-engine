@@ -1246,6 +1246,165 @@ params = [
 returns = "luna-ui::WindowDone"
 
 [[entry]]
+id = "luna-ui::UiMenuRow"
+kind = "component"
+summary = "What a menu item's row shows, written by `luna.ui` so the row repaints when it changes."
+details = "What a menu item's row shows, written by `luna.ui` so the row repaints when it changes: whether it is lit and its menu's gutters (widest icon, check box width, whether any item has a check box, compact)."
+fields = [
+  { name = "gutters", type = "f32[4]" },
+  { name = "lit", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMenu"
+kind = "component"
+summary = "A popup menu's configuration (Godot's PopupMenu properties)."
+fields = [
+  { name = "submenu_popup_delay", type = "f32" },
+  { name = "allow_search", type = "bool" },
+  { name = "hide_on_item_selection", type = "bool" },
+  { name = "hide_on_checkable_item_selection", type = "bool" },
+  { name = "hide_on_state_item_selection", type = "bool" },
+  { name = "shrink_width", type = "bool" },
+  { name = "shrink_height", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMenuState"
+kind = "component"
+summary = "A popup menu's state, written by `luna.ui`: its highlighted item, open submenu and timers."
+details = "A popup menu's state, written by `luna.ui`. `focused` is the highlighted item (index, -1 none); `active_submenu` the item whose submenu is open; `submenu_over` the submenu item the timer runs for; `index` this menu's item in its parent menu while open as a submenu. Times are `Time::elapsed` seconds (below 0: the timer is stopped)."
+fields = [
+  { name = "submenu_since", type = "f64" },
+  { name = "suspend_since", type = "f64" },
+  { name = "exited_at", type = "f64" },
+  { name = "search_at", type = "f64" },
+  { name = "popup_at", type = "f64" },
+  { name = "autohide", type = "f32[8]" },
+  { name = "target", type = "f32[4]" },
+  { name = "last_submenu_at", type = "f32[2]" },
+  { name = "last_at", type = "f32[2]" },
+  { name = "focused", type = "i32" },
+  { name = "submenu_over", type = "i32" },
+  { name = "active_submenu", type = "i32" },
+  { name = "index", type = "i32" },
+  { name = "initial_mask", type = "u32" },
+  { name = "pad", type = "u32" },
+  { name = "open", type = "bool" },
+  { name = "grabbed", type = "bool" },
+  { name = "keyboard", type = "bool" },
+  { name = "inside", type = "bool" },
+  { name = "was_suspended", type = "bool" },
+  { name = "tested", type = "bool" },
+  { name = "target_left", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMenuItem"
+kind = "component"
+summary = "An item of the popup menu it is a child of (Godot's PopupMenu item)."
+details = "An item of the popup menu it is a child of (Godot's PopupMenu item). `id` below 0 makes the item report its index. `checkable` is `CHECKABLE_*`; `max_states` above 0 makes it a multistate item. `accel` is the symbol of a key binding (`ctrl+s`) shown and matched unless `shortcut` (a `UiShortcutDef` entity) is set. `submenu` is a `popup_menu` window it opens. Its text is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "shortcut", type = "entity" },
+  { name = "submenu", type = "entity" },
+  { name = "id", type = "i64" },
+  { name = "icon_modulate", type = "f32[4]" },
+  { name = "accel", type = "u32" },
+  { name = "icon_max_width", type = "i32" },
+  { name = "indent", type = "i32" },
+  { name = "max_states", type = "i32" },
+  { name = "state", type = "i32" },
+  { name = "checkable", type = "u8" },
+  { name = "checked", type = "bool" },
+  { name = "separator", type = "bool" },
+  { name = "disabled", type = "bool" },
+  { name = "shortcut_disabled", type = "bool" },
+  { name = "shortcut_global", type = "bool" },
+  { name = "allow_echo", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMenuButton"
+kind = "component"
+summary = "A menu button (Godot's MenuButton): `popup` is its `popup_menu` (made when missing)."
+details = "A menu button (Godot's MenuButton): `popup` is its `popup_menu` (made when missing). With `switch_on_hover`, hovering it while a sibling's menu is open opens its menu instead. With `disable_shortcuts` its menu's shortcuts do not fire."
+fields = [
+  { name = "popup", type = "entity" },
+  { name = "switch_on_hover", type = "bool" },
+  { name = "disable_shortcuts", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiOptionButton"
+kind = "component"
+summary = "An option button (Godot's OptionButton): `popup` holds its items, `selected` the selected index (-1 none)."
+details = "An option button (Godot's OptionButton): `popup` holds its items, `selected` the selected index (-1 none). With `fit_to_longest_item` it is as wide as its widest item and its menu. Written by `luna.ui`: `longest` (the widest item's text and icon) and `popup_width` (its menu's minimum width)."
+fields = [
+  { name = "popup", type = "entity" },
+  { name = "longest", type = "f32[2]" },
+  { name = "popup_width", type = "f32" },
+  { name = "selected", type = "i32" },
+  { name = "allow_reselect", type = "bool" },
+  { name = "fit_to_longest_item", type = "bool" },
+  { name = "disable_shortcuts", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiMenuBar"
+kind = "component"
+summary = "A menu bar (Godot's MenuBar): a row of the menu buttons among its children, laid out `h_separation` apart."
+details = "A menu bar (Godot's MenuBar): a row of the menu buttons among its children, laid out `h_separation` apart. Its `flat`, `switch_on_hover` and `disable_shortcuts` reach every menu button in it."
+fields = [
+  { name = "flat", type = "bool" },
+  { name = "switch_on_hover", type = "bool" },
+  { name = "disable_shortcuts", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.menu.v1.activate_item"
+kind = "api"
+summary = "Activates item `index` of popup menu `menu` as a click or `ui_accept` does: menus hide, then the menu emits `id_pressed`."
+details = "Activates item `index` of popup menu `menu` as a click or `ui_accept` does: hides the parent menus up to the first that stays open for such items, then the menu unless it stays open, then the menu emits `id_pressed` (`item` the item, `i0` its id, `i1` its index; cause api). An option button owning the menu selects the item and emits `item_selected`. Check state is left alone. `NOT_FOUND` if `menu` is no popup menu, `INVALID` if `index` is no item or a separator."
+params = [
+  { name = "menu", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::MenuDone"
+
+[[entry]]
+id = "luna.ui.menu.v1.set_focused_item"
+kind = "api"
+summary = "Highlights item `index` of popup menu `menu` (-1 clears the highlight) without emitting."
+details = "Highlights item `index` of popup menu `menu` (-1 clears the highlight) without emitting. `NOT_FOUND` if `menu` is no popup menu, `INVALID` if `index` is no item."
+params = [
+  { name = "menu", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::MenuDone"
+
+[[entry]]
+id = "luna.ui.menu.v1.show_popup"
+kind = "api"
+summary = "Pops up the menu of menu button or option button `node` below it, its selected (option button) or first enabled item highlighted."
+details = "Pops up the menu of menu button or option button `node` below it, its selected (option button) or first enabled item highlighted; a menu button emits `about_to_popup` and reads pressed while its menu is shown. A popup menu `node` pops up at its position, shrunk to its content. `NOT_FOUND` if `node` is none of these."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::MenuDone"
+
+[[entry]]
+id = "luna.ui.menu.v1.option_select"
+kind = "api"
+summary = "Selects item `index` of option button `node` (-1 none) without `item_selected`: only that item reads checked and the button shows its text and icon."
+details = "Selects item `index` of option button `node` (-1 none) without `item_selected`: only that item reads checked and the button shows its text and icon. `NOT_FOUND` if `node` is no option button, `INVALID` if `index` is no item."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::MenuDone"
+
+[[entry]]
 id = "luna-ui::UiScroll"
 kind = "component"
 summary = "A scroll container: when its bars show, wheel, finger and focus behaviour, hints, and the scroll offset and finger state luna.ui writes."

@@ -144,6 +144,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .get(&kind)
         .copied()
         .or_else(|| widgets::button::measure_fn(world, e))
+        .or_else(|| widgets::menu::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
@@ -315,6 +316,9 @@ impl Cache {
             track::<widgets::line_edit::UiLineEdit>(world, Source::Kind),
             track::<widgets::line_edit::UiTextEdit>(world, Source::Kind),
             track::<widgets::spin_box::UiSpinBox>(world, Source::Kind),
+            track::<widgets::menu::UiMenu>(world, Source::Arranger),
+            track::<widgets::menu::UiMenuItem>(world, Source::Kind),
+            track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
@@ -380,6 +384,7 @@ impl Cache {
         widgets::foldable::sync(world);
         widgets::spin_box::sync(world);
         widgets::line_edit::sync(world);
+        widgets::menu::sync(world);
         widgets::scroll::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
