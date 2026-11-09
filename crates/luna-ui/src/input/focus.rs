@@ -179,6 +179,7 @@ fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
         let exited = event(world, "focus_exited", cause, owner);
         emit(world, exited, &[]);
         widgets::line_edit::focus_exited(world, owner, cause);
+        widgets::text_edit::focus_exited(world, owner);
         widgets::button::end_press(world, owner, cause);
     }
 }

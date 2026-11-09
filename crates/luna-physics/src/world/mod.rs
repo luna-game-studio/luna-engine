@@ -156,6 +156,13 @@ impl PhysicsWorld {
             .ok()
     }
 
+    /// Makes the next bodies created without a chosen id take `ids`, in order, while their slots
+    /// are free (see [`BodyManager::plan_ids`]): characters and ragdolls made again get the ids
+    /// they had.
+    pub fn plan_body_ids(&mut self, ids: &[BodyId]) {
+        self.bodies.plan_ids(ids);
+    }
+
     /// Creates a body outside the world; `assign_body_id` brings it in, dropping it destroys it.
     pub fn create_body_without_id(&self, settings: &BodyCreationSettings) -> Body {
         Body::new(settings, &*self.bp_interface)

@@ -24,6 +24,7 @@ arboard = { version = "3.7.0", default-features = false, features = ["image-data
 gilrs = { version = "0.11.2", optional = true }
 # Screen readers natively: AT-SPI on Linux, UI Automation on Windows, NSAccessibility on macOS.
 accesskit_winit = "0.34.2"
+rfd = "0.17.2"
 
 # The text clipboard on Wayland compositors without data-control, through the window's connection;
 # wl-clipboard-rs (already under arboard) tells whether data-control is there.

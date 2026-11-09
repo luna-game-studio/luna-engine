@@ -173,6 +173,26 @@ fn bodies_can_be_created_with_chosen_ids() {
 }
 
 #[test]
+fn planned_ids_go_to_the_next_bodies_created_while_their_slots_are_free() {
+    let mut w = test_world(16);
+    let bc = box_settings(Vec3A::ZERO, MotionType::Static, layers::NON_MOVING, 1.0);
+    let first = w.create_body(&bc).unwrap();
+    w.plan_body_ids(&[BodyId::new(5, 3), first, BodyId::new(2, 7)]);
+    assert_eq!(w.create_body(&bc), Some(BodyId::new(5, 3)));
+    assert_eq!(
+        w.create_body(&bc),
+        Some(BodyId::new(4, 1)),
+        "a taken slot falls back to the next free one"
+    );
+    assert_eq!(w.create_body(&bc), Some(BodyId::new(2, 7)));
+    assert_eq!(
+        w.create_body(&bc),
+        Some(BodyId::new(3, 1)),
+        "the plan ran out"
+    );
+}
+
+#[test]
 fn user_data_comes_from_settings_and_round_trips() {
     let mut w = test_world(4);
     let mut s = box_settings(Vec3A::ZERO, MotionType::Dynamic, layers::MOVING, 1.0);

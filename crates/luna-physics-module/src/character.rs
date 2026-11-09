@@ -15,7 +15,7 @@ use luna_physics::layers::{NoFilter, ObjectLayer};
 use luna_physics::math::{Affine3A, Quat, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::shape::ShapeRef;
 use luna_physics::state::StateRecorder;
-use luna_physics::stream::StreamIn;
+use luna_physics::stream::{StreamIn, StreamOut};
 use luna_physics::world::PhysicsWorld;
 use luna_platform::log;
 use luna_scene::Transform;
@@ -162,7 +162,7 @@ impl CharacterObject {
         }
     }
 
-    fn body(&self) -> BodyId {
+    pub(crate) fn body(&self) -> BodyId {
         match &self.kind {
             Kind::Virtual(v) => v.inner_body_id(),
             Kind::Rigid(r) => r.body_id(),
@@ -303,6 +303,7 @@ fn make(
         update.walk_stairs_step_up = Vec3A::ZERO;
     }
     let layer = c.layer as ObjectLayer;
+    crate::state::plan(physics, e);
     let w = &mut physics.world;
     let support = supporting_volume(&shape);
     let kind = if c.kind == CHARACTER_VIRTUAL {
@@ -670,13 +671,14 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     }
 }
 
-/// Appends every character's state, in entity order, after the world state.
+/// Appends every character's state and unused jump, in entity order, after the world state.
 pub(crate) fn save_states(physics: &Physics, recorder: &mut StateRecorder) {
     for c in physics.objects.characters.values() {
         match &c.kind {
             Kind::Virtual(v) => v.save_state(recorder),
             Kind::Rigid(r) => r.save_state(recorder),
         }
+        (&mut *recorder as &mut dyn StreamOut).write(&c.jump);
     }
 }
 
@@ -692,6 +694,7 @@ pub(crate) fn restore_states(physics: &mut Physics, recorder: &mut StateRecorder
             }
             Kind::Rigid(r) => r.restore_state(recorder),
         }
+        (&mut *recorder as &mut dyn StreamIn).read(&mut c.jump);
     }
     !recorder.is_failed()
 }

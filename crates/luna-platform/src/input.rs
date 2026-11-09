@@ -278,6 +278,14 @@ pub enum InputEvent {
         #[serde(default)]
         data: A11yData,
     },
+    /// The events after this come from native window `window` (0: the main window), until the
+    /// next `Window`; each frame's events start in the main window.
+    Window {
+        window: u64,
+    },
+    /// The user asked to close the window (its title bar's close button); only native windows
+    /// report it, the main window closes the App.
+    CloseRequested,
 }
 
 /// What an accessibility action carries.
@@ -459,7 +467,9 @@ impl Input {
             InputEvent::MagnifyGesture { .. }
             | InputEvent::PanGesture { .. }
             | InputEvent::FilesDropped { .. }
-            | InputEvent::Accessibility { .. } => {}
+            | InputEvent::Accessibility { .. }
+            | InputEvent::Window { .. }
+            | InputEvent::CloseRequested => {}
             InputEvent::GamepadConnected { gamepad } => {
                 self.gamepads.entry(*gamepad).or_default();
             }

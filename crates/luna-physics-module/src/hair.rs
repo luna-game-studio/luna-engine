@@ -148,10 +148,9 @@ pub struct PhysicsHairSnapshot {
     restoring: BTreeMap<Entity, Arc<SavedGroom>>,
 }
 
-/// Hair states saved with `physics.save_state`, by state name and entity. World data: it
-/// survives the module being disabled.
-#[derive(Default)]
-pub struct PhysicsHairSavedStates(BTreeMap<String, BTreeMap<Entity, Arc<SavedGroom>>>);
+/// The blob of a named physics state (a `PhysicsSavedState` entity) holding the hair states
+/// saved with it, as [`save_hair_bytes`] gives them.
+pub const HAIR_STATE_BLOB: &str = "luna-physics-module::hair_state";
 
 /// The hair module's state, a World resource while `luna.physics_hair` is enabled.
 #[derive(Default)]
@@ -454,31 +453,34 @@ fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
     Ok(out)
 }
 
-/// `physics.save_state`: saves every groom's state under `name` (states saved without the module
-/// running hold no hair). Native only: elsewhere the state holds no hair.
-pub(crate) fn save_states(world: &mut World, name: &str) {
-    let saved = save_all(world).unwrap_or_else(|e| {
-        log::warn!("the hair state is not saved: {e}");
-        Vec::new()
-    });
-    if let Some(states) = world.resource_mut::<PhysicsHairSavedStates>() {
-        states
-            .0
-            .insert(name.to_owned(), saved.into_iter().collect());
+/// `physics.save_state`: saves every groom's state into the named state `slot` (states saved
+/// without the module running hold no hair). Native only: elsewhere the state holds no hair.
+pub(crate) fn save_states(world: &mut World, slot: Entity) {
+    let blob = world.register_blob(HAIR_STATE_BLOB);
+    match save_hair_bytes(world) {
+        Ok(bytes) => {
+            world.set_blob(slot, blob, bytes);
+        }
+        Err(e) => {
+            log::warn!("the hair state is not saved: {e}");
+            world.remove_blob(slot, blob);
+        }
     }
 }
 
-/// `physics.restore_state`: grooms saved under `name` continue from their saved state at their
-/// next step; others keep running.
-pub(crate) fn restore_states(world: &mut World, name: &str) {
-    let Some(saved) = world
-        .resource::<PhysicsHairSavedStates>()
-        .and_then(|s| s.0.get(name))
-        .cloned()
+/// `physics.restore_state`: grooms saved in the named state `slot` continue from their saved
+/// state at their next step; others keep running.
+pub(crate) fn restore_states(world: &mut World, slot: Entity) {
+    let Some(bytes) = world
+        .blob_id(HAIR_STATE_BLOB)
+        .and_then(|b| world.blob(slot, b))
+        .map(<[u8]>::to_vec)
     else {
         return;
     };
-    restore_saved(world, saved);
+    if let Err(e) = restore_hair_bytes(world, &bytes) {
+        log::warn!("the hair state is not restored: {e}");
+    }
 }
 
 /// Every groom's running state as bytes for [`restore_hair_bytes`]: what `physics.save_state`
@@ -817,9 +819,6 @@ impl Module for PhysicsHairModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let world = ctx.world();
         world.register::<PhysicsHair>();
-        if world.resource::<PhysicsHairSavedStates>().is_none() {
-            world.insert_resource(PhysicsHairSavedStates::default());
-        }
         let snapshot = world.remove_resource::<PhysicsHairSnapshot>();
         let (grooms, restoring) =
             snapshot.map_or_else(Default::default, |s| (s.grooms, s.restoring));

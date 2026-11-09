@@ -219,7 +219,11 @@ impl Keys {
         r: &InputEvent,
         payload: &[u8],
     ) -> bool {
-        let owner = key_owner(world);
+        // A native window's keys go to its own focus owner.
+        let owner = match overlay::is_window(world, root) {
+            true => focus_owner(world, root).map(|o| (root, o)),
+            false => key_owner(world),
+        };
         if let Some(ev) = device_event(world, r).filter(|_| is_press(r)) {
             let mut is = |w: &mut World, n: &str| action_matches(w, n, &ev, false, self.apple);
             if super::dnd::key(world, owner.map(|o| o.1), key_cause(r), &mut is) {
@@ -294,8 +298,10 @@ impl Keys {
             return true;
         }
         let shortcut = shortcuts && matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
+        let mut is = |w: &mut World, n: &str| action_matches(w, n, &ev, true, self.apple);
         shortcut
-            && (widgets::menu_button::shortcut(world, r, &ev, self.apple)
+            && (widgets::file_dialog::shortcut(world, r, &mut is)
+                || widgets::menu_button::shortcut(world, r, &ev, self.apple)
                 || shortcut::fire(world, owner.map(|o| o.1), r, &ev, self.apple))
     }
 
