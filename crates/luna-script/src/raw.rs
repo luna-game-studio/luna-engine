@@ -83,6 +83,7 @@ pub(crate) enum Scope<'a, 'c> {
     },
     /// A replica's evaluation and load: each registration returns what the module's own load
     /// got for the same call in the same order and registers nothing; other calls read `world`.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Replay {
         world: *const World,
         log: &'a [Logged],
@@ -142,6 +143,7 @@ impl Shared {
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn sibling(&self) -> Shared {
         let s = Shared::new(&self.module, self.invoke.clone());
         if let Some(apis) = self.apis.get() {

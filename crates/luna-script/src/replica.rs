@@ -73,6 +73,7 @@ static LIVE: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
 pub(crate) struct Live(String);
 
 impl Live {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn new(module: &str) -> Live {
         *LIVE.lock().unwrap().entry(module.to_string()).or_default() += 1;
         Live(module.to_string())

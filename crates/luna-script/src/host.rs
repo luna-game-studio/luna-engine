@@ -9,8 +9,8 @@ use std::thread::ThreadId;
 use luna_abi::status;
 use luna_app::{Api, ApiCall, ApiWorld, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
-    Access, CORE, Commands, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage,
-    SystemDesc, Time, World,
+    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage, SystemDesc, Time,
+    World,
 };
 use serde_json::Value as Json;
 
@@ -87,6 +87,7 @@ impl Host {
     /// module's engine that evaluates its entry and runs its `load` in replay, reading `world`.
     /// Empty when the engine makes none. A replica whose registrations differ from the
     /// module's is an error.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn replicas(&self, world: &World, n: usize) -> Result<Vec<Arc<Host>>, Fail> {
         let mut replicas = self.replicas.lock().unwrap();
         let entry = self.entry.get().expect("systems run after load");
@@ -517,7 +518,7 @@ impl ScriptSystem {
         });
         match failure.into_inner().unwrap() {
             Some(f) => host.fault(f),
-            None => Commands::apply_all(buffers, world),
+            None => luna_ecs::Commands::apply_all(buffers, world),
         }
         true
     }

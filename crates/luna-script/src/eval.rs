@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use luna_abi::status;
-use luna_app::{App, CapError, Effects, Grants, Limits};
+use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, World};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;

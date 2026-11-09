@@ -201,6 +201,7 @@ pub(crate) trait Engine: Send + Sync {
     /// A fresh context of the same module on the same engine, with the same limits and the
     /// same fuel, for a replica whose raw functions act on `shared`; `None` for an engine that
     /// runs parallel systems serially.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
         let _ = shared;
         None
