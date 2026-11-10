@@ -55,6 +55,11 @@ other component, rather than a renderer-private list of actors.
 - Effects are drawn from the block in two places: a bloom chain between the last `post_process` slot
   pass and the tonemap, and the tonemap itself (exposure, tone mapping mode, grading, vignette). A new
   effect that is not a full-screen pass over `hdr` needs a new decision, not just a field.
+- The settings block is where a deferred effect lands once its pass exists. What each waits for is
+  written in the design doc: motion vectors and a history buffer for depth of field, motion blur,
+  screen-space reflections and temporal anti-aliasing, a 3D LUT path for colour-grading LUTs, a
+  cubemap for lens flares, and — for FXAA, which needs none of those — a second full-size image per
+  view, since the tonemap writes the persistent output image.
 - Grading happens in linear light in the display primaries, without Flax's sRGB→ACEScg round trip, so
   saturated colours grade slightly differently at the edges of the gamut. A LUT pipeline is the place
   to fix that, and it is out of scope for this map.

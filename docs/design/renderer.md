@@ -207,10 +207,15 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
   answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
   main view's `post_fx` block, `post_fx_volumes` and `bloom_passes`.
-- **Not here.** Depth of field, motion blur, screen-space reflections, anti-aliasing, eye
-  adaptation, lens flares, film grain, chromatic aberration and colour-grading LUTs need motion
-  vectors, a history buffer or a 3D LUT path the frame does not have; ambient occlusion and global
-  illumination belong to the lighting pass. Custom screen effects stay where they are: `RenderPass`
+- **Not here, and what each waits for.** Depth of field, motion blur, screen-space reflections and
+  temporal or SMAA anti-aliasing need motion vectors and a history buffer; eye adaptation needs a
+  luminance histogram and a value that survives frames; lens flares need cubemaps and lens textures;
+  colour-grading LUTs need a 3D LUT texture path; film grain and chromatic aberration are image
+  passes over the tonemapped frame. Ambient occlusion and global illumination belong to the lighting
+  pass, which has to consume the occlusion term. FXAA needs none of that — it is an image pass over
+  the tonemapped frame — but it needs a second full-size image per view, because the tonemap writes
+  the persistent output image and a pass cannot read what it writes; that is the first candidate for
+  a later slice. Custom screen effects stay where they are: `RenderPass`
   entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
 
 ## Debug draw overlay
