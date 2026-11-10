@@ -13,6 +13,7 @@ luna-platform = { path = "../luna-platform" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
+luna-resource = { path = "../luna-resource" }
 luna-scene = { path = "../luna-scene" }
 luna-script = { path = "../luna-script" }
 luna-ui = { path = "../luna-ui" }

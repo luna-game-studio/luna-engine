@@ -2558,6 +2558,7 @@ dependencies = [
  "luna-platform",
  "luna-platform-module",
  "luna-renderer",
+ "luna-resource",
  "luna-scene",
  "luna-script",
  "luna-ui",
@@ -2857,6 +2858,7 @@ dependencies = [
  "luna-platform",
  "luna-platform-module",
  "luna-render-graph",
+ "luna-resource",
  "luna-rhi",
  "luna-scene",
  "luna-vgeo",
@@ -2866,6 +2868,17 @@ dependencies = [
  "resvg",
  "serde_json",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "luna-resource"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "luna-app",
+ "luna-ecs",
+ "luna-platform",
+ "serde_json",
 ]
 
 [[package]]

@@ -42,6 +42,9 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
         ("luna.logic", |app| {
             add_or_enable(app, || luna_logic::LogicModule)
         }),
+        ("luna.resource", |app| {
+            add_or_enable(app, luna_resource::ResourceModule::default)
+        }),
         ("luna.platform", |app| {
             add_or_enable(app, || luna_platform_module::PlatformModule)
         }),

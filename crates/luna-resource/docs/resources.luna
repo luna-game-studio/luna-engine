@@ -1,0 +1,38 @@
+// luna.resource: references, budgets and idle eviction for runtime resources.
+[docs]
+
+[entry op.resource.budget kind=operation]
+summary = "Bound what the engine keeps in RAM and VRAM, and let what nothing uses go after an idle time."
+keywords = ["resource", "cache", "memory", "vram", "ram", "budget", "eviction", "资源", "缓存", "显存", "内存"]
+goal = "The engine's derived runtime data (mip chains in RAM, GPU textures in VRAM) stays under the budgets and releases what has gone unused."
+steps = [
+    "Set `luna-resource::ResourceSettings` on the `luna.resource` singleton with `script.eval` and `luna.registry.set`: `ram_budget_mb`, `vram_budget_mb` and `idle_ms`. 0 disables that limit.",
+    "Read `resource.stats` for the policy and the RAM cache's entries, bytes, pins and evictions; read `render.stats` for texture residency, uploads and evictions on the GPU side.",
+    "An entry referenced by live data (a texture named by a `luna-renderer::Material`) is pinned and never evicted; when nothing names it, it stays until the idle time or the budget takes it, then reloads from its asset's blob the next time it is named.",
+]
+refs = [resource.stats, luna-resource::ResourceSettings, luna.resource]
+
+[entry luna.resource kind=singleton]
+summary = "The `luna.resource` singleton: holds `luna-resource::ResourceSettings`."
+details = "Holds the engine's resource policy, `luna-resource::ResourceSettings`. Write it like any entity's component, with `script.eval`, a C call or a Rust write; the module's RAM cache and the renderer's VRAM cache apply it on their next sweep."
+
+[entry luna-resource::ResourceSettings kind=component]
+summary = "RAM and VRAM budgets and the idle time of the engine's resource caches."
+details = "On the `luna.resource` singleton. `ram_budget_mb` and `vram_budget_mb` bound the bytes the module's RAM cache and the renderer's VRAM cache may hold, 0 for no limit; `idle_ms` is how long an entry nothing references stays before a sweep evicts it, 0 for no idle eviction. Defaults are 256 MiB, 512 MiB and 10 s. The caches evict least recently used unpinned entries while over budget, and pinned entries are never evicted."
+fields = [
+    {name = ram_budget_mb, type = u32},
+    {name = vram_budget_mb, type = u32},
+    {name = idle_ms, type = u32},
+]
+
+[example lang=eval title="A 64 MiB RAM cache and 128 MiB of textures, releasing after 5 seconds"]
+code = """
+    import { ResourceSettings } from "luna.resource";
+    const singleton = luna.registry.singleton("luna.resource");
+    luna.registry.set(singleton, ResourceSettings, { ram_budget_mb: 64, vram_budget_mb: 128, idle_ms: 5000 });
+    return luna.invoke("resource.stats", {});
+    """
+
+[entry resource.stats kind=capability]
+summary = "The resource policy and the RAM cache's entries, bytes, pins and evictions."
+details = "Read-only. Returns `ram_budget_bytes`, `vram_budget_bytes` and `idle_ms` from `luna-resource::ResourceSettings`, and `ram` with the RAM cache's `entries`, `bytes`, `pinned`, `hits`, `misses`, `inserted`, `evicted`, `evicted_idle`, `evicted_budget` and `evicted_bytes`. The renderer's VRAM counters are in `render.stats`: `texture_bytes`, `texture_uploads`, `texture_evicted` and `texture_over_budget`, since only the renderer can free GPU objects. Never waits for the GPU and never sweeps."

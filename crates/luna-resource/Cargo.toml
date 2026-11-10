@@ -1,0 +1,24 @@
+[package]
+name = "luna-resource"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.resource module: references, RAM and VRAM caches with byte budgets, LRU and idle eviction"
+
+[features]
+default = ["module"]
+# The data contract other module crates build against: components and their defaults.
+contract = []
+# The running module: its `Module` impl, which owns the RAM cache, its sweep system and its
+# capability.
+module = ["contract"]
+
+[dependencies]
+luna-app = { path = "../luna-app" }
+luna-ecs = { path = "../luna-ecs" }
+luna-platform = { path = "../luna-platform" }
+serde_json = "1"
+log = "0.4"
+
+[dev-dependencies]
+serde_json = "1"

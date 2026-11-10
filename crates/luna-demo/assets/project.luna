@@ -9,6 +9,7 @@ modules = [
     luna.scene,
     luna.assets,
     luna.renderer,
+    luna.resource,
     luna.render_import,
     luna.physics,
     luna.physics_hair,
