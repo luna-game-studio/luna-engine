@@ -238,6 +238,33 @@ pub fn load_path(world: &mut World, path: &str) -> Result<Entity, String> {
     load_file(world, &db, &path)
 }
 
+/// The binary scene of entity file `doc` ([`crate::read_scene`] with the World's codecs): the
+/// assets its `from=` and `use=` attributes name are loaded first ([`load_asset`]), so
+/// composition finds them. A reference that loads nothing is reported by the reader.
+pub(crate) fn read_doc(
+    world: &mut World,
+    doc: &luna_format::Document,
+) -> Result<Vec<u8>, Vec<luna_format::Error>> {
+    for (key, v) in doc.sections.iter().flat_map(|s| &s.attrs) {
+        if let (
+            "from" | "use",
+            luna_format::Value::Asset {
+                path, id: Some(id), ..
+            },
+        ) = (key.as_str(), v)
+            && let Ok(id) = luna_format::AssetId::parse(id)
+            && let Err(m) = load_asset(world, id.bits(), path)
+        {
+            log::warn!("luna.assets: {m}");
+        }
+    }
+    let by_id = crate::scene::assets_by_id(world);
+    let codecs = crate::api::codecs(world);
+    let world: &World = world;
+    let find = |id| find(world, id).or_else(|| by_id.get(&id).copied());
+    crate::text::read_scene(world, doc, &codecs, &find)
+}
+
 /// Reads entity file `path` and spawns it as the asset its header's id names: tagged `Prefab`
 /// for a `scene`, live for a data kind. The asset counts as loaded before its references are
 /// resolved, so files that reference each other load.
@@ -251,8 +278,7 @@ fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, Strin
         .first()
         .map_or("", |s| s.kind.as_str())
         .to_string();
-    let codecs = crate::api::codecs(world);
-    let scene = crate::text::read_scene(world, &doc, &codecs).map_err(|errors| {
+    let scene = read_doc(world, &doc).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     })?;

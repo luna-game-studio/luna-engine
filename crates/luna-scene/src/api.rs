@@ -12,7 +12,7 @@ use luna_ecs::{Entity, Symbol, World, component};
 use serde_json::{Value, json};
 
 use crate::scene::{self, AssetId, Codecs, Name, PrefabInstance, VALUE_BLOB};
-use crate::text::{read_scene, write_scene};
+use crate::text::write_scene;
 
 /// The blob in which the `load` and `save` entries of `luna.scene.v1` keep a binary scene.
 pub const SCENE_BLOB: &str = "luna-scene::scene";
@@ -195,9 +195,17 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           `@path#id:part/path` (an asset by its `luna-scene::AssetId`, loaded \
                           from the project by `luna.assets` when it is not in the World yet; an \
                           id the project does not know falls back to the path), or `none`. Every \
-                          entity gets `luna-scene::Name`. Or `scene` is a binary scene as a byte \
-                          array, or `path` names an entity file of the project (`luna.assets`), \
-                          which loads as a new tree each time. The root is attached under \
+                          entity gets `luna-scene::Name`. `[entity name from=@path#id]` (or \
+                          `@path#id:part`) copies that asset, loaded first as above, as an \
+                          instance with `luna-scene::PrefabInstance`, and the section's lines \
+                          write to the copy; `[entity name/part/path]` writes to a copied entity \
+                          by its names (`&name/part` references one), `-Component` or `-blob` \
+                          removes from a copied entity, `[remove name/part]` drops one with its \
+                          subtree, `use=@path#id` on a part's section replaces the part by that \
+                          asset, and `from=` on the header makes the file a variant whose parts \
+                          are `root/part`. Or `scene` is a binary scene as a byte array, or \
+                          `path` names an entity file of the project (`luna.assets`), which \
+                          loads as a new tree each time. The root is attached under \
                           `parent` when given. When the root carries `luna-ecs::Prefab`, every \
                           loaded entity does, so queries skip them until `luna.scene.v1` \
                           `instantiate` copies them. INVALID lists every error of the text with \
@@ -247,7 +255,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                         p => format!("{p}:{e}"),
                     };
                     let doc = luna_format::parse(&text).map_err(|e| CapError::InvalidArgs(at(&e)))?;
-                    read_scene(&app.world, &doc, &codecs(&app.world)).map_err(|errors| {
+                    crate::database::read_doc(&mut app.world, &doc).map_err(|errors| {
                         let lines: Vec<String> = errors.iter().map(at).collect();
                         CapError::InvalidArgs(lines.join("\n"))
                     })?
@@ -276,14 +284,16 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           `luna-scene::Name`s or generated unique names, fields at their default, \
                           outputs, `Hierarchy` and `Name` left out, references outside the tree \
                           as `@path#id` when they point at an asset or a named part of one (the \
-                          path where the project has the asset now), else left out. With \
-                          `binary`, the binary form as a byte array, which also keeps outputs. \
-                          With `path`, writes the text to that `.luna` file of the project \
-                          (`luna.assets`) instead and returns `{path, id}`: a file that exists \
-                          keeps its id and the comments of its sections and lines that are still \
-                          there; a new file gets the root's `luna-scene::AssetId` unless another \
-                          file has it, else a new id. NOT_FOUND for a missing entity; FAILED in \
-                          the browser, which has no project files."
+                          path where the project has the asset now), else left out. An instance \
+                          of an asset is written as `from=` and what differs from the asset: part \
+                          sections, `-Component`, `[remove]` for missing parts and `parent=` for \
+                          added entities. With `binary`, the binary form as a byte array, which \
+                          also keeps outputs. With `path`, writes the text to that `.luna` file \
+                          of the project (`luna.assets`) instead and returns `{path, id}`: a file \
+                          that exists keeps its id and the comments of its sections and lines \
+                          that are still there; a new file gets the root's `luna-scene::AssetId` \
+                          unless another file has it, else a new id. NOT_FOUND for a missing \
+                          entity; FAILED in the browser, which has no project files."
                 .into(),
             keywords: ["scene", "prefab", "save", "export", "text", "luna", "file"]
                 .map(String::from)

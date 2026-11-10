@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use luna_abi::status;
 use luna_app::{Api, ApiWorld};
 use luna_ecs::{
-    ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab, ScalarKind, Symbol,
-    World, component,
+    Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab, ScalarKind,
+    Symbol, World, component,
 };
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
@@ -58,6 +58,7 @@ component! {
 pub const ASSET_REFS_BLOB: &str = "luna-scene::asset_refs";
 
 /// One record of [`ASSET_REFS_BLOB`].
+#[derive(Clone)]
 pub(crate) struct AssetRef {
     pub component: String,
     pub field: String,
@@ -149,8 +150,8 @@ pub fn load(world: &mut World, scene: &[u8], parent: Option<Entity>) -> Result<E
 }
 
 /// Copies the tree of `prefab` with its blobs, entity fields that point inside the tree pointing
-/// at the copies and the others at the same entities, drops the [`Prefab`] tag from the copies,
-/// records [`PrefabInstance`] on the copy's root and attaches it under `parent`. Returns the
+/// at the copies and the others at the same entities, drops the [`Prefab`] tag from the copies
+/// and the asset's [`AssetId`] and `Asset` from the copy's root, records [`PrefabInstance`] on the copy's root and attaches it under `parent`. Returns the
 /// copy's root.
 pub fn instantiate(
     world: &mut World,
@@ -172,6 +173,7 @@ pub fn instantiate(
     for &e in &copies {
         world.remove::<Prefab>(e);
     }
+    unmark_copy(world, root);
     world.insert(
         root,
         (PrefabInstance {
@@ -197,7 +199,9 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
     for (i, &e) in tree.iter().enumerate() {
         let mut refs = Vec::new();
         for (id, desc) in world.components() {
-            if desc.flags.contains(ComponentFlags::TRANSIENT) {
+            if desc.flags.contains(ComponentFlags::TRANSIENT)
+                || desc.flags.contains(ComponentFlags::MANAGED)
+            {
                 continue;
             }
             let Some(p) = world.get_raw(e, id) else {
@@ -244,8 +248,46 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
     w.snapshot_tree(copies[&0])
 }
 
+/// Drops the [`AssetId`] and `Asset` a copy's root took from the asset it copies: the copy is not
+/// that asset.
+pub(crate) fn unmark_copy(world: &mut World, root: Entity) {
+    for name in [AssetId::NAME, crate::Asset::NAME] {
+        if let Some(id) = world.component_id_by_name(name) {
+            world.remove_raw(root, id);
+        }
+    }
+}
+
+/// Every entity with an [`AssetId`] by its id, prefabs included.
+pub(crate) fn assets_by_id(world: &mut World) -> BTreeMap<u64, Entity> {
+    let mut all = BTreeMap::new();
+    world
+        .query::<(Entity, &AssetId)>()
+        .for_each(world, |(e, a)| {
+            all.insert(a.id, e);
+        });
+    world
+        .query::<(Entity, &AssetId, &Prefab)>()
+        .for_each(world, |(e, a, _)| {
+            all.insert(a.id, e);
+        });
+    all
+}
+
+/// The entity below `asset` whose [`Name`] path from it is `part` (`/`-joined; empty for
+/// `asset` itself); the first child with a name wins.
+pub(crate) fn part_of(world: &World, asset: Entity, part: &str) -> Option<Entity> {
+    part.split('/')
+        .filter(|s| !s.is_empty())
+        .try_fold(asset, |at, name| {
+            world
+                .children(at)
+                .find(|&c| name_of(world, c) == Some(name))
+        })
+}
+
 /// Each element of each entity field of a component's row: field name, element, entity.
-fn entity_slots<'a>(
+pub(crate) fn entity_slots<'a>(
     desc: &'a ComponentDesc,
     bytes: &'a [u8],
 ) -> impl Iterator<Item = (&'a str, u32, Option<Entity>)> + 'a {
@@ -273,7 +315,7 @@ fn asset_of(world: &World, mut e: Entity) -> Option<(Entity, String)> {
     }
 }
 
-fn name_of(world: &World, e: Entity) -> Option<&str> {
+pub(crate) fn name_of(world: &World, e: Entity) -> Option<&str> {
     world.symbol_name(Symbol(world.get::<Name>(e)?.name))
 }
 
@@ -357,15 +399,7 @@ pub(crate) fn resolve_refs(
         for r in refs {
             let asset = resolve(world, r.id, &r.path)
                 .map_err(|m| bad(format!("no asset is {}: {m}", r.text())))?;
-            let target = r
-                .part
-                .split('/')
-                .filter(|s| !s.is_empty())
-                .try_fold(asset, |at, name| {
-                    world
-                        .children(at)
-                        .find(|&c| name_of(world, c) == Some(name))
-                });
+            let target = part_of(world, asset, &r.part);
             let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
             let at = world
                 .component_id_by_name(&r.component)

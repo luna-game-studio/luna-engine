@@ -21,7 +21,7 @@ use crate::api::{Empty, codecs};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
 use crate::scene::AssetId;
-use crate::text::{KINDS_BLOB, kinds, read_scene, write_scene};
+use crate::text::{KINDS_BLOB, kinds, write_scene};
 
 /// Name of the assets module.
 pub const ASSETS: &str = "luna.assets";
@@ -323,8 +323,8 @@ fn file_of(path: &str) -> String {
 /// against the World's descriptors, then each reference whose path hint is not where the
 /// project has the asset. With `fix`, the hints are rewritten and the fixed document returned.
 fn check_text(
-    world: &World,
-    db: &Database,
+    world: &mut World,
+    db: &Shared,
     path: &str,
     text: &str,
     fix: bool,
@@ -334,9 +334,14 @@ fn check_text(
         Err(e) => return (vec![diagnostic(path, e.line, e.col, &e.message)], None),
     };
     let mut out = Vec::new();
-    let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
+    let kind = doc
+        .sections
+        .first()
+        .map_or("", |s| s.kind.as_str())
+        .to_string();
+    let kind = kind.as_str();
     if kind == "scene" || kinds(world).iter().any(|k| k.0 == kind) {
-        if let Err(errors) = read_scene(world, &doc, &codecs(world)) {
+        if let Err(errors) = database::read_doc(world, &doc) {
             out.extend(
                 errors
                     .iter()
@@ -353,6 +358,7 @@ fn check_text(
         out.push(diagnostic(path, 1, 1, &message));
     }
     let mut stale = Vec::new();
+    let db = lock(db);
     index::edit_refs(
         &mut doc,
         &mut |at: Span, p: &mut String, id: &mut String| {
@@ -728,7 +734,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             let text = required(&args, "text")?;
-            let (errors, _) = check_text(&app.world, &lock(&d), &path, text, false);
+            let (errors, _) = check_text(&mut app.world, &d, &path, text, false);
             let errors: Vec<String> = errors
                 .iter()
                 .filter(|e| !e["message"].as_str().unwrap_or("").contains("the asset is at"))
@@ -781,10 +787,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         move |app, args| {
             let fix = args["fix"].as_bool() == Some(true);
             let path = string(&args, "path")?.map(normalize).transpose()?;
-            let mut d = lock(&d);
             if let Some(text) = string(&args, "text")? {
                 let at = path.as_deref().unwrap_or("text");
-                let (errors, fixed) = check_text(&app.world, &d, at, text, fix);
+                let (errors, fixed) = check_text(&mut app.world, &d, at, text, fix);
                 let mut out = json!({ "errors": errors, "fixed": [], "repairs": [], "hashed": 0 });
                 if fix {
                     out["text"] = json!(fixed.map_or(text.to_string(), |doc| luna_format::write(&doc)));
@@ -794,25 +799,27 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let (files, repairs, hashed) = match path {
                 Some(p) => (vec![p], vec![], 0),
                 None => {
-                    let scan = d.scan();
+                    let scan = lock(&d).scan();
                     let files = scan.index.files().keys().filter(|p| !is_source(p)).cloned().collect();
                     (files, scan.repairs, scan.hashed)
                 }
             };
             let mut errors = Vec::new();
             let mut fixed = Vec::new();
+            let root = lock(&d).root.clone();
             for p in &files {
-                let bytes = database::read(&d.root, p)?;
-                let (e, doc) = check_text(&app.world, &d, p, &String::from_utf8_lossy(&bytes), fix);
+                let bytes = database::read(&root, p)?;
+                let text = String::from_utf8_lossy(&bytes);
+                let (e, doc) = check_text(&mut app.world, &d, p, &text, fix);
                 errors.extend(e);
                 if let Some(doc) = doc {
-                    database::write(&d.root, p, luna_format::write(&doc).as_bytes())?;
-                    d.refresh(p);
+                    database::write(&root, p, luna_format::write(&doc).as_bytes())?;
+                    lock(&d).refresh(p);
                     fixed.push(p.clone());
                 }
             }
             if !fixed.is_empty() {
-                d.save_index();
+                lock(&d).save_index();
             }
             Ok(json!({ "errors": errors, "fixed": fixed, "repairs": repairs, "hashed": hashed }))
         },
