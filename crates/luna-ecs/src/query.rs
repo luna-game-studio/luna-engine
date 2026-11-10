@@ -778,6 +778,11 @@ impl<Q: QueryData> QueryState<Q> {
         n
     }
 
+    /// Hands each matching row to `f` as `Q::Item`. A `&mut T` term marks a row written when
+    /// the body writes through it, so a pass that only reads logs no change; [`Mut`] is how a
+    /// body says it wrote. Single-threaded: [`QueryState::for_each_auto`] and
+    /// [`QueryState::for_each_sys`] choose this or [`QueryState::par_for_each`] and mark the
+    /// same rows either way.
     pub fn for_each(&mut self, registry: &mut Registry, mut f: impl for<'a> FnMut(Q::Item<'a>)) {
         self.serial(registry, &mut |p, terms, run, _, _| {
             let fetch = Q::fetch(&mut terms.iter());
@@ -786,8 +791,11 @@ impl<Q: QueryData> QueryState<Q> {
         });
     }
 
-    /// Hands each run of consecutive matching rows to `f` as slices, one per term. Every row
-    /// handed out in a `&mut [T]` slice counts as written.
+    /// Hands each run of consecutive matching rows to `f` as slices, one per term.
+    ///
+    /// Every row handed out in a `&mut [T]` slice counts as written, whether or not `f` writes:
+    /// the slice is the write. A body that only reads should use [`QueryState::for_each`], which
+    /// logs nothing for it.
     pub fn for_each_chunk(
         &mut self,
         registry: &mut Registry,
@@ -820,7 +828,8 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     /// Runs `par_for_each` when the matched tables hold enough rows to gain from threads, and
-    /// `for_each` otherwise; both write and log the same rows in the same order.
+    /// `for_each` otherwise; both write and log the same rows in the same order. The marking is
+    /// [`QueryState::for_each`]'s: a `&mut T` counts only the rows the body writes.
     pub fn for_each_auto(
         &mut self,
         registry: &mut Registry,
@@ -835,7 +844,7 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// The iteration form for system bodies: with the system's `parallel` switch on it runs as
     /// [`QueryState::for_each_auto`], with it off (and outside a schedule) as `for_each`. Both
-    /// write and log the same rows in the same order.
+    /// write and log the same rows in the same order, and neither logs a row the body only read.
     pub fn for_each_sys(
         &mut self,
         registry: &mut Registry,
@@ -904,7 +913,8 @@ impl<Q: QueryData> QueryState<Q> {
         out
     }
 
-    /// Processes matching rows in parallel row ranges.
+    /// [`QueryState::for_each`] over parallel row ranges: the same items and the same marking,
+    /// with the body required to be `Send + Sync` and the row order not observable.
     pub fn par_for_each(
         &mut self,
         registry: &mut Registry,
@@ -932,12 +942,16 @@ impl<Q: QueryData> QueryState<Q> {
         Commands::apply_all(buffers, registry);
     }
 
+    /// Hands each run of consecutive matching rows to `f` as a [`RawChunk`], with the entities
+    /// in row order and a pointer per term. A term the query declares as written marks its whole
+    /// span; a term declared write-marked marks only the rows [`RawChunk::mark_changed`] named.
     pub fn for_each_chunk_raw(&mut self, registry: &mut Registry, mut f: impl FnMut(RawChunk<'_>)) {
         self.serial(registry, &mut |p, terms, run, access, bufs| unsafe {
             p.raw_chunks(0, p.len, run, access, terms, bufs, &mut f)
         });
     }
 
+    /// [`QueryState::for_each_chunk_raw`] over parallel row ranges, with the same marking rules.
     pub fn par_for_each_chunk_raw(
         &mut self,
         registry: &mut Registry,
