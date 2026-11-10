@@ -54,6 +54,7 @@ const KEEP: &[&str] = &[
     "asset.move",
     "asset.remove",
     "asset.create",
+    "asset.pack",
     "scene.load",
     "scene.save",
     // The window and the operating system.

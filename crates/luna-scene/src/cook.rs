@@ -173,7 +173,10 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
     let tags = luna_app::tags(world);
     let project = luna_app::state_blob(world, ASSETS, PROJECT_BLOB).unwrap_or_default();
     let project = String::from_utf8_lossy(project).into_owned();
-    let project_doc = luna_format::parse(&project).map_err(|e| format!("project.luna:{e}"))?;
+    let project_doc = match project.is_empty() {
+        true => Document::default(),
+        false => luna_format::parse(&project).map_err(|e| format!("project.luna:{e}"))?,
+    };
     let resolved = project_doc.resolve(&tags);
     let excluded = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
     let included = |p: &str| package.include_paths.iter().any(|g| glob(g, p));
