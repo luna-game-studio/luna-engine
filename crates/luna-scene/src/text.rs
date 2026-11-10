@@ -67,9 +67,34 @@ fn short(name: &str) -> &str {
     name.rsplit_once("::").map_or(name, |(_, s)| s)
 }
 
-/// Names that resolve full or short: a short name is known when exactly one full name has it.
+/// The full name `name` gives among `all`: itself, or the one full name whose part after `::`
+/// it is. An unknown name lists the nearest; an ambiguous one every candidate.
+fn resolve<'a, I: Iterator<Item = &'a str>>(
+    name: &str,
+    what: &str,
+    all: impl Fn() -> I,
+) -> Result<&'a str, String> {
+    if let Some(full) = all().find(|f| *f == name) {
+        return Ok(full);
+    }
+    let mut found: Vec<&str> = all().filter(|f| short(f) == name).collect();
+    found.sort();
+    found.dedup();
+    match found[..] {
+        [one] => Ok(one),
+        [] => Err(format!(
+            "no {what} is named \"{name}\"{}",
+            nearest(name, all().map(short))
+        )),
+        _ => Err(format!(
+            "\"{name}\" names several {what}s: {}; write the full name",
+            found.join(", ")
+        )),
+    }
+}
+
+/// Short names where they are unique among a set of full names.
 struct Names {
-    full: Vec<String>,
     by_short: BTreeMap<String, Vec<String>>,
 }
 
@@ -82,24 +107,7 @@ impl Names {
         for f in &full {
             by_short.entry(short(f).into()).or_default().push(f.clone());
         }
-        Names { full, by_short }
-    }
-
-    fn resolve(&self, name: &str, what: &str) -> Result<&str, String> {
-        if let Ok(i) = self.full.binary_search_by(|f| f.as_str().cmp(name)) {
-            return Ok(&self.full[i]);
-        }
-        match self.by_short.get(name).map(Vec::as_slice) {
-            Some([one]) => Ok(one),
-            Some(many) => Err(format!(
-                "\"{name}\" names several {what}s: {}; write the full name",
-                many.join(", ")
-            )),
-            None => Err(format!(
-                "no {what} is named \"{name}\"{}",
-                nearest(name, self.by_short.keys().map(String::as_str))
-            )),
-        }
+        Names { by_short }
     }
 
     /// The short name when it is unique, else the full one.
@@ -129,15 +137,9 @@ pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<
     let mut r = Reader {
         world,
         codecs,
-        components: Names::new(world.components().map(|(_, d)| d.name.clone())),
-        blobs: Names::new(
-            world
-                .blob_names()
-                .map(|(_, n)| n.to_string())
-                .chain(codecs.keys().cloned()),
-        ),
         w: World::new(),
-        ids: BTreeMap::new(),
+        comps: Vec::new(),
+        resolved: BTreeMap::new(),
         errors: Vec::new(),
     };
     let root = r.read(doc);
@@ -151,17 +153,14 @@ pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<
 struct Reader<'a> {
     world: &'a World,
     codecs: &'a Codecs,
-    components: Names,
-    blobs: Names,
     /// The scratch World the tree is built in.
     w: World,
-    /// Components of `world` by name, registered in `w`.
-    ids: BTreeMap<String, ComponentId>,
+    /// The components lines name: their ids in `w` and descriptors.
+    comps: Vec<(ComponentId, ComponentDesc)>,
+    /// Component names as written, to their place in `comps`.
+    resolved: BTreeMap<String, usize>,
     errors: Vec<Error>,
 }
-
-/// A component row being written: its scratch id and bytes.
-type Row = (ComponentId, Vec<u8>);
 
 impl Reader<'_> {
     fn read(&mut self, doc: &Document) -> Option<Entity> {
@@ -222,9 +221,9 @@ impl Reader<'_> {
         }
         if let Some((kind, component)) = kind {
             let held = self
-                .ids
-                .get(&component)
-                .is_some_and(|&id| self.w.get_raw(root, id).is_some());
+                .comps
+                .iter()
+                .any(|(id, d)| d.name == component && self.w.get_raw(root, *id).is_some());
             if !held {
                 self.errors.push(error(
                     header.span,
@@ -290,34 +289,36 @@ impl Reader<'_> {
         }
     }
 
-    /// The scratch id and descriptor of the component `name` resolves to.
-    fn component(&mut self, name: &str) -> Result<(ComponentId, ComponentDesc), String> {
-        let full = self.components.resolve(name, "component")?.to_string();
-        let desc = self
-            .world
-            .component_id_by_name(&full)
-            .and_then(|id| self.world.component_desc(id))
-            .unwrap()
-            .clone();
-        if desc.flags.contains(ComponentFlags::MANAGED) {
-            return Err(format!("`{full}` is managed by the engine and not written"));
+    /// The place in `comps` of the component `name` resolves to.
+    fn component(&mut self, name: &str) -> Result<usize, String> {
+        if let Some(&i) = self.resolved.get(name) {
+            return Ok(i);
         }
-        let id = match self.ids.get(&full) {
-            Some(&id) => id,
+        let world = self.world;
+        let all = || world.components().map(|(_, d)| d.name.as_str());
+        let full = resolve(name, "component", all)?;
+        let i = match self.comps.iter().position(|(_, d)| d.name == full) {
+            Some(i) => i,
             None => {
+                let id = self.world.component_id_by_name(full).unwrap();
+                let desc = self.world.component_desc(id).unwrap().clone();
+                if desc.flags.contains(ComponentFlags::MANAGED) {
+                    return Err(format!("`{full}` is managed by the engine and not written"));
+                }
                 let id = self
                     .w
                     .register_dynamic(desc.clone())
                     .map_err(|e| e.to_string())?;
-                self.ids.insert(full, id);
-                id
+                self.comps.push((id, desc));
+                self.comps.len() - 1
             }
         };
-        Ok((id, desc))
+        self.resolved.insert(name.to_string(), i);
+        Ok(i)
     }
 
     fn lines(&mut self, s: &Section, e: Entity, names: &BTreeMap<String, Entity>) {
-        let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+        let mut rows: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
         let mut refs = Vec::new();
         let mut blobs = Vec::new();
         for line in &s.lines {
@@ -340,10 +341,9 @@ impl Reader<'_> {
                     "`{}` names a field; give it a value, or name the component alone",
                     line.key
                 )),
-                (op, field) => self.component(name).and_then(|(id, desc)| {
-                    let row = rows
-                        .entry(desc.name.clone())
-                        .or_insert_with(|| (id, desc.default_bytes()));
+                (op, field) => self.component(name).and_then(|i| {
+                    let desc = &self.comps[i].1;
+                    let row = rows.entry(i).or_insert_with(|| desc.default_bytes());
                     match (op, field) {
                         (Op::Set(v), Some(field)) => {
                             let Some(f) = desc.fields.iter().find(|f| f.name == field) else {
@@ -359,7 +359,7 @@ impl Reader<'_> {
                                 ));
                                 return Ok(());
                             };
-                            self.field(&desc, f, v, &mut row.1, names, &mut refs)
+                            read_field(&mut self.w, desc, f, v, row, names, &mut refs)
                         }
                         _ => Ok(()),
                     }
@@ -369,8 +369,8 @@ impl Reader<'_> {
                 self.errors.push(error(line.span, 0, m));
             }
         }
-        for (id, bytes) in rows.into_values() {
-            if let Err(err) = self.w.insert_raw(e, &[(id, &bytes)]) {
+        for (i, bytes) in rows {
+            if let Err(err) = self.w.insert_raw(e, &[(self.comps[i].0, &bytes)]) {
                 self.errors.push(error(s.span, 0, err.to_string()));
             }
         }
@@ -386,7 +386,12 @@ impl Reader<'_> {
     }
 
     fn blob(&mut self, name: &str, v: &Value, e: Entity) -> Result<(), String> {
-        let full = self.blobs.resolve(name, "blob")?.to_string();
+        let (world, codecs) = (self.world, self.codecs);
+        let all = || {
+            let codecs = codecs.keys().map(String::as_str);
+            world.blob_names().map(|(_, n)| n).chain(codecs)
+        };
+        let full = resolve(name, "blob", all)?.to_string();
         let bytes = match (self.codecs.get(&full), v) {
             (_, Value::Bytes(b)) => b.clone(),
             (Some(codec), v) => {
@@ -416,138 +421,140 @@ impl Reader<'_> {
         self.w.set_blob(e, id, bytes);
         Ok(())
     }
+}
 
-    /// Writes field `f` of a component row from `v`.
-    fn field(
-        &mut self,
-        desc: &ComponentDesc,
-        f: &FieldDesc,
-        v: &Value,
-        row: &mut [u8],
-        names: &BTreeMap<String, Entity>,
-        refs: &mut Vec<AssetRef>,
-    ) -> Result<(), String> {
-        let size = f.kind.size() as usize;
-        let at = f.offset as usize;
-        let row = &mut row[at..at + size * f.count as usize];
-        let bad = |what: &str| {
-            format!(
-                "{}.{} takes {what}, not `{}`",
-                desc.name,
-                f.name,
-                v.to_text()
-            )
-        };
-        let elements: Vec<&Value> = match (v, &f.hint) {
-            (Value::Color(c, alpha), FieldHint::Color { linear }) => {
-                if *alpha && f.count == 3 && c[3] != 255 {
-                    return Err(bad("three channels"));
-                }
-                for (k, &n) in c.iter().take(f.count as usize).enumerate() {
-                    let x = channel(n, *linear && k < 3);
-                    store(f.kind, Scalar::F32(x), &mut row[k * size..(k + 1) * size])?;
-                }
-                return Ok(());
+/// Writes field `f` of a component row from `v`; symbols are interned in `w`.
+fn read_field(
+    w: &mut World,
+    desc: &ComponentDesc,
+    f: &FieldDesc,
+    v: &Value,
+    row: &mut [u8],
+    names: &BTreeMap<String, Entity>,
+    refs: &mut Vec<AssetRef>,
+) -> Result<(), String> {
+    let size = f.kind.size() as usize;
+    let at = f.offset as usize;
+    let row = &mut row[at..at + size * f.count as usize];
+    let bad = |what: &str| {
+        format!(
+            "{}.{} takes {what}, not `{}`",
+            desc.name,
+            f.name,
+            v.to_text()
+        )
+    };
+    let elements: Vec<&Value> = match (v, &f.hint) {
+        (Value::Color(c, alpha), FieldHint::Color { linear }) => {
+            if *alpha && f.count == 3 && c[3] != 255 {
+                return Err(bad("three channels"));
             }
-            (Value::List(_), FieldHint::Flags(_)) if f.count == 1 => vec![v],
-            (Value::Tuple(xs) | Value::List(xs), _) if f.count > 1 => {
-                if xs.len() != f.count as usize {
-                    return Err(bad(&format!("{} elements", f.count)));
-                }
-                xs.iter().collect()
+            for (k, &n) in c.iter().take(f.count as usize).enumerate() {
+                let x = channel(n, *linear && k < 3);
+                store(f.kind, Scalar::F32(x), &mut row[k * size..(k + 1) * size])?;
             }
-            _ if f.count > 1 => return Err(bad(&format!("{} elements", f.count))),
-            _ => vec![v],
-        };
-        for (k, x) in elements.into_iter().enumerate() {
-            let out = &mut row[k * size..(k + 1) * size];
-            if f.kind == ScalarKind::Entity {
-                let target = match x {
-                    Value::None => None,
-                    Value::Local(n) => Some(
-                        *names
-                            .get(n)
-                            .ok_or_else(|| format!("no entity of this file is named `{n}`"))?,
-                    ),
-                    Value::Asset { path, id, part } => {
-                        let id = id.as_deref().ok_or_else(|| {
-                            format!("`{}` needs the asset's id (`#…`)", x.to_text())
-                        })?;
-                        refs.push(AssetRef {
-                            component: desc.name.clone(),
-                            field: f.name.clone(),
-                            element: k as u32,
-                            id: luna_format::AssetId::parse(id)
-                                .map_err(|e| e.message)?
-                                .bits(),
-                            path: path.clone(),
-                            part: part.clone().unwrap_or_default(),
-                        });
-                        None
-                    }
-                    _ => return Err(bad("an entity (`&name`, `@path#id` or `none`)")),
-                };
-                out.copy_from_slice(&target.map_or(0, Entity::to_bits).to_ne_bytes());
-                continue;
-            }
-            let s = self.scalar(f, x).map_err(|m| match m {
-                Some(m) => format!("{}.{}: {m}", desc.name, f.name),
-                None => bad(kind_name(f)),
-            })?;
-            store(f.kind, s, out).map_err(|m| format!("{}.{}: {m}", desc.name, f.name))?;
+            return Ok(());
         }
-        Ok(())
+        (Value::List(_), FieldHint::Flags(_)) if f.count == 1 => vec![v],
+        (Value::Tuple(xs) | Value::List(xs), _) if f.count > 1 => {
+            if xs.len() != f.count as usize {
+                return Err(bad(&format!("{} elements", f.count)));
+            }
+            xs.iter().collect()
+        }
+        _ if f.count > 1 => return Err(bad(&format!("{} elements", f.count))),
+        _ => vec![v],
+    };
+    for (k, x) in elements.into_iter().enumerate() {
+        let out = &mut row[k * size..(k + 1) * size];
+        if f.kind == ScalarKind::Entity {
+            let target = match x {
+                Value::None => None,
+                Value::Local(n) => Some(
+                    *names
+                        .get(n)
+                        .ok_or_else(|| format!("no entity of this file is named `{n}`"))?,
+                ),
+                Value::Asset { path, id, part } => {
+                    let id = id
+                        .as_deref()
+                        .ok_or_else(|| format!("`{}` needs the asset's id (`#…`)", x.to_text()))?;
+                    refs.push(AssetRef {
+                        component: desc.name.clone(),
+                        field: f.name.clone(),
+                        element: k as u32,
+                        id: luna_format::AssetId::parse(id)
+                            .map_err(|e| e.message)?
+                            .bits(),
+                        path: path.clone(),
+                        part: part.clone().unwrap_or_default(),
+                    });
+                    None
+                }
+                _ => return Err(bad("an entity (`&name`, `@path#id` or `none`)")),
+            };
+            out.copy_from_slice(&target.map_or(0, Entity::to_bits).to_ne_bytes());
+            continue;
+        }
+        let s = scalar(w, f, x).map_err(|m| match m {
+            Some(m) => format!("{}.{}: {m}", desc.name, f.name),
+            None => bad(kind_name(f)),
+        })?;
+        store(f.kind, s, out).map_err(|m| format!("{}.{}: {m}", desc.name, f.name))?;
     }
+    Ok(())
+}
 
-    /// One scalar of field `f` from `v`; `Err(None)` for a value of the wrong form.
-    fn scalar(&mut self, f: &FieldDesc, v: &Value) -> Result<Scalar, Option<String>> {
-        use ScalarKind::*;
-        let unit = match &f.hint {
-            FieldHint::Unit(u) => Some(u.name()),
-            _ => None,
-        };
-        let float = matches!(f.kind, F32 | F64);
-        Ok(match (v, &f.hint) {
-            (Value::Bool(b), _) if f.kind == Bool => Scalar::Int(*b as i64),
-            (Value::Int(i), _) if f.kind != Bool => {
-                if float {
-                    Scalar::F64(*i as f64)
-                } else {
-                    Scalar::Int(*i)
-                }
+/// One scalar of field `f` from `v`; `Err(None)` for a value of the wrong form.
+fn scalar(w: &mut World, f: &FieldDesc, v: &Value) -> Result<Scalar, Option<String>> {
+    use ScalarKind::*;
+    let unit = match &f.hint {
+        FieldHint::Unit(u) => Some(u.name()),
+        _ => None,
+    };
+    let float = matches!(f.kind, F32 | F64);
+    Ok(match (v, &f.hint) {
+        (Value::Bool(b), _) if f.kind == Bool => Scalar::Int(*b as i64),
+        (Value::Int(i), _) if f.kind != Bool => {
+            if float {
+                Scalar::F64(*i as f64)
+            } else {
+                Scalar::Int(*i)
             }
-            (Value::Float { text, value }, _) if float => match f.kind {
-                F32 => Scalar::F32(text.parse().unwrap_or(*value as f32)),
-                _ => Scalar::F64(*value),
-            },
-            (Value::Number { unit: u, .. }, _) => {
-                let Some(unit) = unit else {
-                    return Err(Some(format!(
-                        "takes no unit, and `{}` has `{u}`",
-                        v.to_text()
-                    )));
-                };
-                let x = v.number_in(unit).map_err(Some)?;
-                if float {
-                    Scalar::F64(x)
-                } else {
-                    Scalar::Int(x.round() as i64)
-                }
+        }
+        (Value::Float { text, value }, _) if float => match f.kind {
+            F32 => Scalar::F32(text.parse().unwrap_or(*value as f32)),
+            _ => Scalar::F64(*value),
+        },
+        (Value::Number { unit: u, .. }, _) => {
+            let Some(unit) = unit else {
+                return Err(Some(format!(
+                    "takes no unit, and `{}` has `{u}`",
+                    v.to_text()
+                )));
+            };
+            let x = v.number_in(unit).map_err(Some)?;
+            if float {
+                Scalar::F64(x)
+            } else {
+                Scalar::Int(x.round() as i64)
             }
-            (Value::Word(w), FieldHint::Values(names)) => {
-                let found = names.iter().find(|n| n.0 == *w);
-                let n = found.ok_or_else(|| {
-                    Some(format!(
-                        "no value is named \"{w}\"{}",
-                        nearest(w, names.iter().map(|n| n.0.as_str()))
-                    ))
-                })?;
-                Scalar::Int(n.1 as i64)
-            }
-            (Value::List(xs), FieldHint::Flags(names)) => {
-                let mut bits = 0u64;
-                for x in xs {
-                    bits |= match x {
+        }
+        (Value::Word(w), FieldHint::Values(names)) => {
+            let found = names.iter().find(|n| n.0 == *w);
+            let n = found.ok_or_else(|| {
+                Some(format!(
+                    "no value is named \"{w}\"{}",
+                    nearest(w, names.iter().map(|n| n.0.as_str()))
+                ))
+            })?;
+            Scalar::Int(n.1 as i64)
+        }
+        (Value::List(xs), FieldHint::Flags(names)) => {
+            let mut bits = 0u64;
+            for x in xs {
+                bits |=
+                    match x {
                         Value::Int(i) => *i as u64,
                         Value::Word(w) => names
                             .iter()
@@ -561,15 +568,12 @@ impl Reader<'_> {
                             })?,
                         _ => return Err(None),
                     };
-                }
-                Scalar::Int(bits as i64)
             }
-            (Value::Word(s) | Value::Str(s), FieldHint::Symbol) => {
-                Scalar::Int(self.w.intern(s).0 as i64)
-            }
-            _ => return Err(None),
-        })
-    }
+            Scalar::Int(bits as i64)
+        }
+        (Value::Word(s) | Value::Str(s), FieldHint::Symbol) => Scalar::Int(w.intern(s).0 as i64),
+        _ => return Err(None),
+    })
 }
 
 /// What a field's scalar kind takes, for messages.
