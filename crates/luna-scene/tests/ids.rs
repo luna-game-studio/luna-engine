@@ -1,7 +1,7 @@
 use luna_app::App;
 use luna_ecs::{Entity, Symbol, World, component};
 use luna_scene::{ASSET_REFS_BLOB, AssetId, Name, SceneModule};
-use serde_json::{Value, json};
+use serde_json::json;
 
 component! {
     pub struct Draw { pub mesh: Option<Entity>, pub parts: [Option<Entity>; 2] }
@@ -36,38 +36,6 @@ fn named(w: &mut World, name: &str) -> Entity {
 
 fn name(w: &World, e: Entity) -> Option<&str> {
     w.symbol_name(Symbol(w.get::<Name>(e)?.name))
-}
-
-fn entity(v: &Value) -> Entity {
-    Entity::from_bits(v.as_u64().unwrap()).unwrap()
-}
-
-fn statue() -> Value {
-    json!({ "entities": [
-        { "id": 1, "components": { "luna-scene::Draw": {
-            "mesh": ROCK, "parts": [2, format!("{ROCK}:lid")]
-        } } },
-        { "id": 2, "parent": 1, "components": {} }
-    ] })
-}
-
-#[test]
-fn a_json_scene_references_an_asset_by_id_and_saves_the_id_back() {
-    let (mut app, rock, lid) = app(0);
-    let root = app
-        .invoke("scene.load", json!({ "scene": statue() }))
-        .unwrap();
-    let root = entity(&root["root"]);
-    let part = app.world.children(root).next().unwrap();
-    let draw = app.world.get::<Draw>(root).unwrap();
-    assert_eq!(draw.mesh, Some(rock));
-    assert_eq!(draw.parts, [Some(part), Some(lid)]);
-    assert_eq!(app.world.blobs_of(root).count(), 0, "no trace of the ids");
-
-    let saved = app
-        .invoke("scene.save", json!({ "root": root.to_bits() }))
-        .unwrap();
-    assert_eq!(saved, statue());
 }
 
 #[test]
@@ -134,37 +102,5 @@ fn names_survive_save_and_load() {
     let saved = b
         .invoke("scene.save", json!({ "root": loaded.to_bits() }))
         .unwrap();
-    assert_eq!(
-        saved["entities"][1]["components"]["luna-scene::Name"],
-        json!({ "name": "crate.lid" })
-    );
-}
-
-#[test]
-fn a_json_scene_naming_an_unknown_id_does_not_load() {
-    let (mut app, _, _) = app(0);
-    let before = app.world.entity_count();
-    let scene = json!({ "entities": [
-        { "id": 1, "components": { "luna-scene::Draw": { "mesh": "zzzzzzzzzz" } } }
-    ] });
-    let err = app
-        .invoke("scene.load", json!({ "scene": scene }))
-        .unwrap_err();
-    assert!(err.to_string().contains("zzzzzzzzzz"), "{err}");
-    assert_eq!(app.world.entity_count(), before);
-
-    for bad in [
-        "rock",
-        "0123456789abcdef0011223344556677",
-        "7n6g68cgg2:nope",
-    ] {
-        let scene = json!({ "entities": [
-            { "id": 1, "components": { "luna-scene::Draw": { "mesh": bad } } }
-        ] });
-        assert!(
-            app.invoke("scene.load", json!({ "scene": scene })).is_err(),
-            "{bad}"
-        );
-    }
-    assert_eq!(app.world.entity_count(), before);
+    assert_eq!(saved, json!("[scene]\n\n[entity crate.lid]\n"));
 }

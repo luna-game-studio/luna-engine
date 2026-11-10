@@ -16,15 +16,18 @@
 mod api;
 mod assets;
 mod scene;
+mod text;
 
 pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
 pub use assets::{
-    ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, importer_api, path_asset_id,
+    ASSETS, Asset, AssetsModule, Import, ImporterName, KindName, SOURCE_BLOB, assets_api,
+    importer_api, path_asset_id,
 };
 pub use scene::{
-    ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, JSON_BLOB, Name, PrefabInstance,
-    from_json, instantiate, load, save, to_json,
+    ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
+    instantiate, load, save,
 };
+pub use text::{KINDS_BLOB, read_scene, write_scene};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -237,7 +240,7 @@ impl Module for SceneModule {
                 Name::NAME,
                 PrefabInstance::NAME,
             ])
-            .contract_blobs(&[SCENE_BLOB, JSON_BLOB])
+            .contract_blobs(&[SCENE_BLOB, VALUE_BLOB])
             .provides_api(scene_api::NAME, 0)
             .provides_api(codec_api::NAME, 0)
     }

@@ -9,13 +9,25 @@ summary = "Imports a source file into an asset entity, unless it is up to date."
 id = "luna-scene::Asset"
 kind = "component"
 summary = "An imported asset."
-details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `luna-scene::AssetId` comes from its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`."
+details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `luna-scene::AssetId` comes from its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`, `path` the source's path below the asset root, which scene files write beside the id when they reference the asset (`@sphere.lvgm#1ctbmfes5h`)."
 fields = [
   { name = "importer", type = "u32" },
   { name = "version", type = "u32" },
   { name = "hash", type = "u32[4]" },
   { name = "state", type = "u32" },
+  { name = "path", type = "u32" },
 ]
+
+[[entry]]
+id = "luna.assets.v1.register_kind"
+kind = "api"
+summary = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component`."
+details = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component` (its full name): a file whose header is `[<kind> …]` loads only when its root has that component, and `scene.save` writes a root holding it with that header. The kinds are listed in blob `luna-scene::kinds` of the `luna.assets` singleton, one `kind component` per line. A later registration of the same kind replaces it. `INVALID` for `scene` or a name with a space, `NOT_FOUND` if a symbol is not interned."
+params = [
+  { name = "kind", type = "u32" },
+  { name = "component", type = "u32" },
+]
+returns = "luna-scene::Empty"
 
 [[entry]]
 id = "luna.assets.importer.v1.register"

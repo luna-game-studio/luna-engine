@@ -1,6 +1,5 @@
 use luna_ecs::{Entity, Prefab, World, component};
 use luna_scene::{Codecs, PrefabInstance, Transform};
-use serde_json::json;
 
 component! {
     /// Joins two bodies, as a physics joint does.
@@ -89,42 +88,35 @@ fn instantiate_keeps_references_outside_the_prefab() {
     );
 }
 
-fn door_json() -> serde_json::Value {
-    json!({ "entities": [
-        { "id": 1, "components": {
-            "luna-ecs::Prefab": {},
-            "luna-scene::Body": { "mass": 0.0 },
-            "luna-scene::Transform": { "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
-        } },
-        { "id": 2, "parent": 1, "components": {
-            "luna-scene::Body": { "mass": 5.0 }
-        }, "blobs": { "prefab::sound": [1, 2, 3] } },
-        { "id": 3, "parent": 1, "components": {
-            "luna-scene::Joint": { "a": 1, "b": 2 }
-        } }
-    ] })
-}
+const DOOR: &str = "\
+[scene]
+Prefab
+Body.mass = 0
+
+[entity panel]
+Body.mass = 5
+sound = base64\"AQID\"
+
+[entity hinge]
+Joint.a = &root
+Joint.b = &panel
+";
 
 fn registered() -> World {
     let mut w = World::new();
+    w.register::<Prefab>();
     w.register::<Body>();
     w.register::<Joint>();
     w.register::<Transform>();
+    w.register_blob("prefab::sound");
     w
-}
-
-#[test]
-fn a_scene_round_trips_from_json_through_binary_back_to_json() {
-    let w = registered();
-    let codecs = Codecs::new();
-    let binary = luna_scene::from_json(&w, &door_json(), &codecs).unwrap();
-    assert_eq!(luna_scene::to_json(&binary, &codecs).unwrap(), door_json());
 }
 
 #[test]
 fn a_loaded_prefab_scene_tags_every_entity_and_copies_with_remapped_references() {
     let mut w = registered();
-    let binary = luna_scene::from_json(&w, &door_json(), &Codecs::new()).unwrap();
+    let doc = luna_format::parse(DOOR).unwrap();
+    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new()).unwrap();
     let prefab = luna_scene::load(&mut w, &binary, None).unwrap();
     let parts: Vec<Entity> = w.children(prefab).collect();
     for e in [prefab, parts[0], parts[1]] {
@@ -143,16 +135,4 @@ fn a_loaded_prefab_scene_tags_every_entity_and_copies_with_remapped_references()
         }
     );
     assert_eq!(w.blob(kids[0], sound), Some(&[1u8, 2, 3][..]));
-}
-
-#[test]
-fn a_json_scene_naming_an_unknown_component_or_entity_is_refused() {
-    let w = registered();
-    let unknown = json!({ "entities": [{ "id": 1, "components": { "game::Nope": {} } }] });
-    let err = luna_scene::from_json(&w, &unknown, &Codecs::new()).unwrap_err();
-    assert!(err.contains("game::Nope"), "{err}");
-    let dangling =
-        json!({ "entities": [{ "id": 1, "components": { "luna-scene::Joint": { "a": 7 } } }] });
-    let err = luna_scene::from_json(&w, &dangling, &Codecs::new()).unwrap_err();
-    assert!(err.contains('7'), "{err}");
 }

@@ -1,0 +1,30 @@
+{
+  "api": {
+    "name": "luna.scene.codec.v2",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "register",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-scene::CodecName",
+        "size": 8,
+        "align": 4,
+        "fields": [
+          { "name": "blob", "offset": 0, "kind": "u32", "count": 1 },
+          { "name": "codec", "offset": 4, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-scene::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads one value in the text form of scene files (`{kind = box, half_extents = (2, 1, 2)}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such a value into `luna-scene::value`; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
+    }
+  ]
+}

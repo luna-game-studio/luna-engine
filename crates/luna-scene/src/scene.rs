@@ -1,27 +1,28 @@
 //! Scenes and prefabs. A scene is a tree of entities saved by [`World::snapshot_tree`] (its
-//! binary form) or written as JSON; a prefab is a scene whose entities carry the core tag
+//! binary form) or written as text (`crate::text`); a prefab is a scene whose entities carry the core tag
 //! [`Prefab`], so queries skip them, and [`instantiate`] copies it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use luna_abi::status;
-use luna_app::{Api, ApiWorld, reflect};
+use luna_app::{Api, ApiWorld};
 use luna_ecs::{
-    ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Hierarchy, Prefab, ScalarKind,
-    Symbol, World, component,
+    ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab, ScalarKind, Symbol,
+    World, component,
 };
-use serde_json::{Map, Value, json};
 
-/// The blob codec of each blob name that has one: an API table whose entry 0 decodes the JSON
-/// text in an entity's [`JSON_BLOB`] into the named blob and entry 1 encodes the other way, both
-/// taking a [`BlobRef`].
+use crate::assets::Asset;
+
+/// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
+/// text in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way,
+/// both taking a [`BlobRef`].
 pub type Codecs = BTreeMap<String, Api>;
 
-/// The blob through which codecs exchange JSON text.
-pub const JSON_BLOB: &str = "luna-scene::json";
-/// Codec entry that turns JSON text into blob bytes.
+/// The blob through which codecs exchange one value in the text form (`{kind = box}`).
+pub const VALUE_BLOB: &str = "luna-scene::value";
+/// Codec entry that turns value text into blob bytes.
 pub const DECODE: u32 = 0;
-/// Codec entry that turns blob bytes into JSON text.
+/// Codec entry that turns blob bytes into value text.
 pub const ENCODE: u32 = 1;
 
 component! {
@@ -53,22 +54,25 @@ component! {
 
 /// Blob of a binary scene's entity whose entity fields point outside the scene at an asset (an
 /// entity with an [`AssetId`]) or at a part below one (by its [`Name`] path from the asset):
-/// records of the component and field names, the array element, the id and the part path.
-/// Loading points the fields at those entities and drops the blob.
+/// records of the component and field names, the array element, the id, the asset's path (a
+/// hint for files) and the part path. Loading points the fields at those entities and drops the
+/// blob.
 pub const ASSET_REFS_BLOB: &str = "luna-scene::asset_refs";
 
 /// One record of [`ASSET_REFS_BLOB`].
-struct AssetRef {
-    component: String,
-    field: String,
-    element: u32,
-    id: u64,
+pub(crate) struct AssetRef {
+    pub component: String,
+    pub field: String,
+    pub element: u32,
+    pub id: u64,
+    /// Where the asset's file is, as far as known; empty when unknown.
+    pub path: String,
     /// `Name`s from the asset down to the entity, joined by `/`; empty for the asset itself.
-    part: String,
+    pub part: String,
 }
 
 impl AssetRef {
-    /// `id` or `id:part`, as a JSON scene writes it.
+    /// `id` or `id:part`.
     fn text(&self) -> String {
         let id = AssetId { id: self.id }.to_string();
         match self.part.as_str() {
@@ -79,8 +83,8 @@ impl AssetRef {
 }
 
 /// Records as bytes (little-endian): a count, then per record the component and field names,
-/// the element (u32), the id (u64) and the part, each name a u32 length and UTF-8.
-fn write_refs(refs: &[AssetRef]) -> Vec<u8> {
+/// the element (u32), the id (u64), the path and the part, each text a u32 length and UTF-8.
+pub(crate) fn write_refs(refs: &[AssetRef]) -> Vec<u8> {
     let mut o = Vec::new();
     let text = |o: &mut Vec<u8>, s: &str| {
         o.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -92,12 +96,13 @@ fn write_refs(refs: &[AssetRef]) -> Vec<u8> {
         text(&mut o, &r.field);
         o.extend_from_slice(&r.element.to_le_bytes());
         o.extend_from_slice(&r.id.to_le_bytes());
+        text(&mut o, &r.path);
         text(&mut o, &r.part);
     }
     o
 }
 
-fn read_refs(mut b: &[u8]) -> Option<Vec<AssetRef>> {
+pub(crate) fn read_refs(mut b: &[u8]) -> Option<Vec<AssetRef>> {
     fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
         let (a, rest) = b.split_at_checked(n)?;
         *b = rest;
@@ -115,6 +120,7 @@ fn read_refs(mut b: &[u8]) -> Option<Vec<AssetRef>> {
                 field: text(&mut b)?,
                 element: u32_(&mut b)?,
                 id: u64::from_le_bytes(take(&mut b, 8)?.try_into().ok()?),
+                path: text(&mut b)?,
                 part: text(&mut b)?,
             })
         })
@@ -202,17 +208,21 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
             // SAFETY: the row holds `desc.size` bytes of this component.
             let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
             for (field, element, target) in entity_slots(desc, bytes) {
-                let Some((id, part)) = target
+                let Some((asset, part)) = target
                     .filter(|t| !inside.contains(t))
                     .and_then(|t| asset_of(world, t))
                 else {
                     continue;
                 };
+                let path = world
+                    .get::<Asset>(asset)
+                    .and_then(|a| world.symbol_name(Symbol(a.path)));
                 refs.push(AssetRef {
                     component: desc.name.clone(),
                     field: field.to_string(),
                     element,
-                    id,
+                    id: world.get::<AssetId>(asset).unwrap().id,
+                    path: path.unwrap_or_default().to_string(),
                     part,
                 });
             }
@@ -253,13 +263,14 @@ fn entity_slots<'a>(
     })
 }
 
-/// The id of the asset `e` is or is a part of, and the [`Name`] path from the asset to `e`.
-fn asset_of(world: &World, mut e: Entity) -> Option<(u64, String)> {
+/// The asset (an entity with an [`AssetId`]) `e` is or is a part of, and the [`Name`] path
+/// from the asset to `e`.
+fn asset_of(world: &World, mut e: Entity) -> Option<(Entity, String)> {
     let mut path = Vec::new();
     loop {
-        if let Some(id) = world.get::<AssetId>(e) {
+        if world.get::<AssetId>(e).is_some() {
             path.reverse();
-            return Some((id.id, path.join("/")));
+            return Some((e, path.join("/")));
         }
         path.push(name_of(world, e)?);
         e = world.parent(e)?;
@@ -378,38 +389,6 @@ fn resolve_refs(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
     Ok(())
 }
 
-/// Moves the asset references (`id` or `id:part`) out of a component's entity fields, leaving
-/// null, and returns them as records.
-fn take_refs(desc: &ComponentDesc, value: &mut Value) -> Result<Vec<AssetRef>, String> {
-    let mut out = Vec::new();
-    for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-        let slots: Vec<&mut Value> = match value.get_mut(&f.name) {
-            Some(Value::Array(items)) => items.iter_mut().collect(),
-            Some(v) => vec![v],
-            None => vec![],
-        };
-        for (element, v) in (0..).zip(slots) {
-            let Value::String(s) = &*v else {
-                continue;
-            };
-            let s = s.clone();
-            *v = Value::Null;
-            let (id, part) = s.split_once(':').unwrap_or((&s, ""));
-            let id = luna_format::AssetId::parse(id).map_err(|_| {
-                format!("`{s}` is neither a scene-local id nor an asset id (`7n6g68cgg2`, or `7n6g68cgg2:part/path`)")
-            })?;
-            out.push(AssetRef {
-                component: desc.name.clone(),
-                field: f.name.clone(),
-                element,
-                id: id.bits(),
-                part: part.to_string(),
-            });
-        }
-    }
-    Ok(out)
-}
-
 fn check_alive(world: &World, e: Option<Entity>) -> Result<(), EcsError> {
     match e {
         Some(e) if !world.contains(e) => Err(EcsError::DeadEntity(e)),
@@ -418,7 +397,7 @@ fn check_alive(world: &World, e: Option<Entity>) -> Result<(), EcsError> {
 }
 
 /// The one loaded entity without a parent.
-fn root_of(world: &World, loaded: &[Entity]) -> Result<Entity, EcsError> {
+pub(crate) fn root_of(world: &World, loaded: &[Entity]) -> Result<Entity, EcsError> {
     let mut roots = loaded.iter().filter(|&&e| world.parent(e).is_none());
     match (roots.next(), roots.next()) {
         (Some(&r), None) => Ok(r),
@@ -429,7 +408,7 @@ fn root_of(world: &World, loaded: &[Entity]) -> Result<Entity, EcsError> {
 }
 
 /// Calls codec entry `entry` on blob `blob` of `e`; the codec reads and writes `world`.
-fn run_codec(
+pub(crate) fn run_codec(
     api: &Api,
     entry: u32,
     world: &mut World,
@@ -453,220 +432,4 @@ fn run_codec(
         )),
         _ => Ok(()),
     }
-}
-
-/// Rewrites every entity field of a component's JSON object with `f`.
-fn map_entities(
-    desc: &ComponentDesc,
-    value: &mut Value,
-    f: &mut dyn FnMut(&Value) -> Result<Value, String>,
-) -> Result<(), String> {
-    for field in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-        match value.get_mut(&field.name) {
-            Some(Value::Array(items)) => {
-                for v in items {
-                    *v = f(v)?;
-                }
-            }
-            Some(v) => *v = f(v)?,
-            None => {}
-        }
-    }
-    Ok(())
-}
-
-/// Builds a binary scene from its JSON form: `{entities: [{id, parent?, components?, blobs?}]}`
-/// with scene-local ids (positive integers), components and fields by name (entity fields hold a
-/// scene-local id, an asset id `7n6g68cgg2` or a part of one `7n6g68cgg2:part/path`, or null),
-/// and blobs as a byte array, a string (its UTF-8 bytes) or a JSON value
-/// the blob's codec in `codecs` decodes. Components are laid out as `world` registered them;
-/// exactly one entity has no parent, and siblings keep the order of `entities`.
-pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8>, String> {
-    let items = scene["entities"]
-        .as_array()
-        .ok_or("a scene needs an `entities` array")?;
-    let mut w = World::new();
-    let mut ids = BTreeMap::new();
-    for item in items {
-        let id = item["id"]
-            .as_u64()
-            .filter(|&id| id > 0)
-            .ok_or_else(|| format!("entity {item} needs a positive integer `id`"))?;
-        if ids.insert(id, w.spawn_empty()).is_some() {
-            return Err(format!("scene-local id {id} is used twice"));
-        }
-    }
-    let local = |v: &Value| -> Result<Option<Entity>, String> {
-        match v.as_u64() {
-            _ if v.is_null() => Ok(None),
-            Some(0) => Ok(None),
-            Some(id) => ids
-                .get(&id)
-                .copied()
-                .map(Some)
-                .ok_or_else(|| format!("no entity of the scene has id {id}")),
-            None => Err(format!("{v} is not a scene-local id")),
-        }
-    };
-    let mut roots = Vec::new();
-    for item in items {
-        let e = ids[&item["id"].as_u64().unwrap()];
-        let mut refs = Vec::new();
-        for (name, value) in item["components"].as_object().into_iter().flatten() {
-            let desc = world
-                .component_id_by_name(name)
-                .and_then(|id| world.component_desc(id))
-                .ok_or_else(|| format!("component `{name}` is not registered"))?;
-            if desc.flags.contains(ComponentFlags::MANAGED) {
-                return Err(format!(
-                    "component `{name}` cannot be written; use `parent`"
-                ));
-            }
-            let id = w
-                .register_dynamic(desc.clone())
-                .map_err(|e| e.to_string())?;
-            let mut value = value.clone();
-            refs.extend(take_refs(desc, &mut value)?);
-            map_entities(desc, &mut value, &mut |v| {
-                Ok(json!(local(v)?.map_or(0, Entity::to_bits)))
-            })?;
-            let mut bytes = desc.default_bytes();
-            reflect::write(&mut w, desc, &value, &mut bytes).map_err(|e| e.0)?;
-            w.insert_raw(e, &[(id, &bytes)])
-                .map_err(|e| e.to_string())?;
-        }
-        if !refs.is_empty() {
-            let blob = w.register_blob(ASSET_REFS_BLOB);
-            w.set_blob(e, blob, write_refs(&refs));
-        }
-        match local(&item["parent"])? {
-            Some(p) => w.attach(e, p, None).map_err(|e| e.to_string())?,
-            None => roots.push(e),
-        }
-    }
-    let [root] = roots[..] else {
-        return Err(format!(
-            "a scene has exactly one root, this one has {}",
-            roots.len()
-        ));
-    };
-    let scratch = w.spawn_empty();
-    for item in items {
-        let e = ids[&item["id"].as_u64().unwrap()];
-        for (name, value) in item["blobs"].as_object().into_iter().flatten() {
-            let bytes: Vec<u8> = match value {
-                Value::String(s) => s.clone().into_bytes(),
-                Value::Array(a) if a.iter().all(|b| b.as_u64().is_some_and(|b| b < 256)) => {
-                    a.iter().map(|b| b.as_u64().unwrap() as u8).collect()
-                }
-                v => {
-                    let codec = codecs
-                        .get(name)
-                        .ok_or_else(|| format!("blob `{name}` has no codec to read {v}"))?;
-                    let json = w.register_blob(JSON_BLOB);
-                    w.set_blob(scratch, json, v.to_string().into_bytes());
-                    run_codec(codec, DECODE, &mut w, scratch, name)?;
-                    let id = w.register_blob(name);
-                    w.blob(scratch, id)
-                        .ok_or_else(|| format!("the codec of blob `{name}` wrote nothing"))?
-                        .to_vec()
-                }
-            };
-            let id = w.register_blob(name);
-            w.set_blob(e, id, bytes);
-        }
-    }
-    w.despawn(scratch);
-    w.snapshot_tree(root).map_err(|e| e.to_string())
-}
-
-/// The JSON form of a binary scene (see [`from_json`]): entities in pre-order from the root with
-/// ids from 1, components by name without `Hierarchy`, outputs and, below a prefab's root, the
-/// [`Prefab`] tag, and blobs as byte arrays, or as the JSON value their codec in `codecs` encodes.
-pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
-    let mut w = World::new();
-    let loaded: Vec<Entity> = w
-        .load_remapped(scene)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|p| p.1)
-        .collect();
-    let root = root_of(&w, &loaded).map_err(|e| e.to_string())?;
-    let tree: Vec<Entity> = std::iter::once(root).chain(w.descendants(root)).collect();
-    let local: HashMap<Entity, u64> = tree.iter().zip(1..).map(|(&e, i)| (e, i)).collect();
-    let hierarchy = w.component_id::<Hierarchy>();
-    // A prefab is marked on its root; loading tags the rest.
-    let prefab = w
-        .component_id::<Prefab>()
-        .filter(|_| w.get::<Prefab>(root).is_some());
-    let asset_refs = w.blob_id(ASSET_REFS_BLOB);
-    let scratch = w.spawn_empty();
-    let mut items = Vec::new();
-    for &e in &tree {
-        let refs = match asset_refs.and_then(|b| w.blob(e, b)) {
-            Some(bytes) => read_refs(bytes).ok_or("bad asset references")?,
-            None => Vec::new(),
-        };
-        let mut item = Map::new();
-        item.insert("id".into(), json!(local[&e]));
-        if let Some(p) = w.parent(e) {
-            item.insert("parent".into(), json!(local[&p]));
-        }
-        let mut components = Map::new();
-        for (id, desc) in w.components() {
-            let below_root = e != root && Some(id) == prefab;
-            if Some(id) == hierarchy || below_root || desc.flags.contains(ComponentFlags::OUTPUT) {
-                continue;
-            }
-            let Some(p) = w.get_raw(e, id) else { continue };
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-            let mut value = reflect::read(&w, desc, bytes).map_err(|e| e.0)?;
-            map_entities(desc, &mut value, &mut |v| {
-                let target = v.as_u64().and_then(Entity::from_bits);
-                Ok(target
-                    .and_then(|t| local.get(&t))
-                    .map_or(Value::Null, |id| json!(id)))
-            })?;
-            for r in refs.iter().filter(|r| r.component == desc.name) {
-                let slot = match &mut value[&r.field] {
-                    Value::Array(vs) => vs.get_mut(r.element as usize),
-                    v => Some(v),
-                };
-                if let Some(v) = slot {
-                    *v = json!(r.text());
-                }
-            }
-            components.insert(desc.name.clone(), value);
-        }
-        item.insert("components".into(), Value::Object(components));
-        let held: Vec<(String, Vec<u8>)> = w
-            .blobs_of(e)
-            .filter(|(id, _)| Some(*id) != asset_refs)
-            .map(|(id, b)| (w.blob_name(id).unwrap().to_string(), b.to_vec()))
-            .collect();
-        let mut blobs = Map::new();
-        for (name, bytes) in held {
-            let value = match codecs.get(&name) {
-                Some(codec) => {
-                    let id = w.register_blob(&name);
-                    w.set_blob(scratch, id, bytes);
-                    run_codec(codec, ENCODE, &mut w, scratch, &name)?;
-                    let json = w.register_blob(JSON_BLOB);
-                    let text = w
-                        .blob(scratch, json)
-                        .ok_or_else(|| format!("the codec of blob `{name}` wrote nothing"))?;
-                    serde_json::from_slice(text)
-                        .map_err(|e| format!("the codec of blob `{name}` wrote bad JSON: {e}"))?
-                }
-                None => json!(bytes),
-            };
-            blobs.insert(name, value);
-        }
-        if !blobs.is_empty() {
-            item.insert("blobs".into(), Value::Object(blobs));
-        }
-        items.push(Value::Object(item));
-    }
-    Ok(json!({ "entities": items }))
 }

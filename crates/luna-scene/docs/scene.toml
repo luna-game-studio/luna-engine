@@ -8,26 +8,27 @@ keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制�
 goal = "A tree of entities becomes reusable data and comes back with its references remapped."
 steps = [
   "Build the tree in `script.eval` with `luna.world.spawn` and `luna.world.attach`; give entities `luna-scene::Transform`.",
-  "Save it with `scene.save` (the root entity); the result is the scene as JSON, or as bytes with `binary`.",
+  "Save it with `scene.save` (the root entity); the result is the scene as text (`[scene]` and `[entity name]` sections), or as bytes with `binary`.",
   "Load it under a parent with `scene.load`, or copy a prefab already in the World with `luna.scene.v1` `instantiate`.",
 ]
 refs = ["scene.save", "scene.load", "luna.scene.v1.instantiate"]
 
 [[entry.examples]]
-title = "Build a two-entity tree and save it as a JSON scene"
+title = "Build a two-entity tree, save it as text and load a copy"
 lang = "eval"
 code = '''
 import { Transform } from "luna.scene";
 const root = luna.world.spawn([[Transform, { translation: [0, 1, 0] }]]);
 luna.world.attach(luna.world.spawn([[Transform, {}]]), root);
-const saved = luna.invoke("scene.save", { root });
-return saved.entities.length;
+const text = luna.invoke("scene.save", { root });
+const copy = luna.invoke("scene.load", { scene: text }).root;
+return [text, copy];
 '''
 
 [[entry]]
 id = "scene.load"
 kind = "capability"
-summary = "Spawns a scene from its JSON or binary form and returns its root."
+summary = "Spawns a scene from its text or binary form and returns its root."
 
 [[entry]]
 id = "scene.save"
@@ -102,7 +103,7 @@ fields = [
 id = "luna-scene::Name"
 kind = "component"
 summary = "An entity's local name, a symbol unique among its siblings."
-details = "An entity's local name, a symbol unique among its siblings, so a path of names finds a part below an asset (`7n6g68cgg2:lid` in a JSON scene's entity field). Scenes keep it when saved and loaded; reflection shows it as a string."
+details = "An entity's local name, a symbol unique among its siblings, so a path of names finds a part below an asset (`@rock.lvgm#7n6g68cgg2:lid` in a scene file's entity field). Scenes keep it when saved and loaded; reflection shows it as a string."
 fields = [
   { name = "name", type = "u32" },
 ]
@@ -160,10 +161,10 @@ params = [
 returns = "luna-scene::Empty"
 
 [[entry]]
-id = "luna.scene.codec.v1.register"
+id = "luna.scene.codec.v2.register"
 kind = "api"
 summary = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files."
-details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads the JSON text in blob `luna-scene::json` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) does the reverse; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
+details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads one value in the text form of scene files (`{kind = box, half_extents = (2, 1, 2)}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such a value into `luna-scene::value`; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
 params = [
   { name = "blob", type = "u32" },
   { name = "codec", type = "u32" },

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use luna_abi::status;
 use luna_app::{
     ApiCall, ApiWorld, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext,
-    ModuleError, ModuleManifest, api_facade,
+    ModuleError, ModuleManifest, api_facade, set_state_blob,
 };
 use luna_ecs::{Component, Entity, Symbol, World, component};
 use luna_platform::{AssetError, Assets};
@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::SCENE;
 use crate::api::Empty;
 use crate::scene::AssetId;
+use crate::text::{KINDS_BLOB, kinds};
 
 /// Name of the assets module.
 pub const ASSETS: &str = "luna.assets";
@@ -29,9 +30,16 @@ component! {
     /// source path, so files name it the same in every session. `importer` is the symbol of the
     /// importer's API table name, `version` the importer version that wrote the imported form,
     /// `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state`
-    /// [`Asset::READY`] or [`Asset::FAILED`].
+    /// [`Asset::READY`] or [`Asset::FAILED`], `path` the source's path below the asset root,
+    /// which files write beside the id when they reference the asset.
     #[derive(Default)]
-    pub struct Asset { pub importer: u32, pub version: u32, pub hash: [u32; 4], pub state: u32 }
+    pub struct Asset {
+        pub importer: u32,
+        pub version: u32,
+        pub hash: [u32; 4],
+        pub state: u32,
+        #[symbol] pub path: u32,
+    }
 }
 
 impl Asset {
@@ -53,6 +61,20 @@ component! {
     /// importer's API table, and the importer's version.
     #[derive(Default)]
     pub struct ImporterName { pub extension: u32, pub importer: u32, pub version: u32 }
+}
+
+component! {
+    /// Input of `luna.assets.v1` `register_kind`: symbols naming a data kind and the component
+    /// the root of its files holds.
+    #[derive(Default)]
+    pub struct KindName { pub kind: u32, pub component: u32 }
+}
+
+api_facade! {
+    /// Typed calls into `luna.assets.v1`.
+    pub mod assets_api = "luna.assets.v1" {
+        0 => fn register_kind(KindName) -> Empty;
+    }
 }
 
 api_facade! {
@@ -90,7 +112,8 @@ impl Module for AssetsModule {
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
             .contract_components(&[Asset::NAME])
-            .contract_blobs(&[SOURCE_BLOB])
+            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB])
+            .provides_api(assets_api::NAME, 0)
             .provides_api(importer_api::NAME, 0)
     }
 
@@ -105,6 +128,8 @@ impl Module for AssetsModule {
         let world = ctx.world();
         world.register::<Asset>();
         world.register_blob(SOURCE_BLOB);
+        world.register_blob(KINDS_BLOB);
+        ctx.provide_api(include_str!("../api/luna.assets.v1.json"), register_kind)?;
         let registry = Registry::default();
         let r = registry.clone();
         ctx.provide_api(
@@ -229,6 +254,35 @@ fn register_importer(registry: &Registry, call: &mut ApiCall) -> i32 {
     status::OK
 }
 
+/// Adds a data kind to blob [`KINDS_BLOB`] of the module's singleton, replacing one of the same
+/// name.
+fn register_kind(call: &mut ApiCall) -> i32 {
+    let Ok(n) = call.input::<KindName>() else {
+        return status::INVALID;
+    };
+    let Some(w) = call.world.write() else {
+        return status::WRONG_PHASE;
+    };
+    let (Some(kind), Some(component)) = (
+        w.symbol_name(Symbol(n.kind)),
+        w.symbol_name(Symbol(n.component)),
+    ) else {
+        return status::NOT_FOUND;
+    };
+    if kind == "scene" || kind.contains(' ') || component.contains(' ') {
+        return status::INVALID;
+    }
+    let line = format!("{kind} {component}");
+    let mut kinds: Vec<String> = kinds(w)
+        .into_iter()
+        .filter(|k| k.0 != kind)
+        .map(|(k, c)| format!("{k} {c}"))
+        .collect();
+    kinds.push(line);
+    set_state_blob(w, ASSETS, KINDS_BLOB, kinds.join("\n").into_bytes());
+    status::OK
+}
+
 fn read_error(e: AssetError) -> CapError {
     match e {
         AssetError::InvalidPath(_) => CapError::InvalidArgs(e.to_string()),
@@ -265,6 +319,7 @@ fn import(
         version,
         hash: [96, 64, 32, 0].map(|s| (hash >> s) as u32),
         state: Asset::READY,
+        path: world.intern(path).0,
     };
     let mut existing = None;
     world

@@ -11,7 +11,8 @@ use luna_app::{
 use luna_ecs::{Entity, Symbol, component};
 use serde_json::{Value, json};
 
-use crate::scene::{self, AssetId, Codecs, JSON_BLOB, Name, PrefabInstance};
+use crate::scene::{self, AssetId, Codecs, Name, PrefabInstance, VALUE_BLOB};
+use crate::text::{read_scene, write_scene};
 
 /// The blob in which the `load` and `save` entries of `luna.scene.v1` keep a binary scene.
 pub const SCENE_BLOB: &str = "luna-scene::scene";
@@ -47,7 +48,7 @@ component! {
 }
 
 component! {
-    /// Input of `luna.scene.codec.v1` `register`: symbols naming a blob and its codec's table.
+    /// Input of `luna.scene.codec.v2` `register`: symbols naming a blob and its codec's table.
     #[derive(Default)]
     pub struct CodecName { pub blob: u32, pub codec: u32 }
 }
@@ -62,8 +63,8 @@ api_facade! {
 }
 
 api_facade! {
-    /// Typed calls into `luna.scene.codec.v1`.
-    pub mod codec_api = "luna.scene.codec.v1" {
+    /// Typed calls into `luna.scene.codec.v2`.
+    pub mod codec_api = "luna.scene.codec.v2" {
         0 => fn register(CodecName) -> Empty;
     }
 }
@@ -77,12 +78,12 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register::<Name>();
     world.register::<PrefabInstance>();
     world.register_blob(SCENE_BLOB);
-    world.register_blob(JSON_BLOB);
+    world.register_blob(VALUE_BLOB);
     ctx.provide_api(include_str!("../api/luna.scene.v1.json"), scene_entry)?;
     let registry = Registry::default();
     let r = registry.clone();
     ctx.provide_api(
-        include_str!("../api/luna.scene.codec.v1.json"),
+        include_str!("../api/luna.scene.codec.v2.json"),
         move |call| register_codec(&r, call),
     )?;
     capabilities(ctx, registry)
@@ -159,12 +160,8 @@ fn required(args: &Value, key: &str) -> Result<Entity, CapError> {
 }
 
 /// Shown in the capability examples: a crate with a lid.
-fn example_scene() -> Value {
-    json!({ "entities": [
-        { "id": 1, "components": { "luna-scene::Transform": { "translation": [0.0, 1.0, 0.0] } } },
-        { "id": 2, "parent": 1, "components": { "luna-scene::Visibility": { "visible": true } } }
-    ] })
-}
+const EXAMPLE_SCENE: &str =
+    "[scene]\nTransform.translation = (0, 1, 0)\n\n[entity lid]\nVisibility\n";
 
 fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), ModuleError> {
     let entity_prop = json!({ "type": "integer", "minimum": 1 });
@@ -172,27 +169,42 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
     ctx.capability(
         CapabilityDesc {
             title: "Load scene".into(),
-            summary: "Spawns a scene from its JSON or binary form and returns its root.".into(),
-            description: "`scene` is a JSON scene `{entities: [{id, parent?, components?, blobs?}]}` \
-                          (scene-local ids from 1, components and fields by name, entity fields as \
-                          scene-local ids, asset ids (`7n6g68cgg2`, or `7n6g68cgg2:lid` for the \
-                          part named `lid` below the asset) or null, blobs as byte arrays, strings or the JSON value the \
-                          blob's codec reads) or a binary scene as a byte array. Exactly one entity has \
-                          no parent; its copy is attached under `parent` when given. When the root carries \
-                          `luna-ecs::Prefab`, every loaded entity does, so queries skip them until \
-                          `luna.scene.v1` `instantiate` copies them."
+            summary: "Spawns a scene from its text or binary form and returns its root.".into(),
+            description: "`scene` is an entity file as text: the header section `[scene]` (or \
+                          `[scene id=7n6g68cgg2]`, or a data kind's header) is the root, and \
+                          `[entity name parent=…]` sections are the other entities, children of \
+                          the root unless `parent` names another. Lines set component fields \
+                          (`RigidBody.mass = 5kg`, short or full component names, missing fields \
+                          at their default), add a component with its defaults (`Camera`), or set \
+                          a blob (`shape = {kind = box, half_extents = (1, 1, 1)}` through its \
+                          codec, a string, or `base64\"…\"`). Entity fields take `&name` (an \
+                          entity of the file, `&root` for the root), `@path#id` or \
+                          `@path#id:part/path` (an asset already in the World by its \
+                          `luna-scene::AssetId`), or `none`. Every entity gets `luna-scene::Name`. \
+                          Or `scene` is a binary scene as a byte array. The root is attached under \
+                          `parent` when given. When the root carries `luna-ecs::Prefab`, every \
+                          loaded entity does, so queries skip them until `luna.scene.v1` \
+                          `instantiate` copies them. INVALID lists every error of the text with \
+                          its line and column."
                 .into(),
-            keywords: ["scene", "prefab", "level", "load", "spawn", "json"].map(String::from).to_vec(),
+            keywords: ["scene", "prefab", "level", "load", "spawn", "text", "luna"]
+                .map(String::from)
+                .to_vec(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "scene": { "type": ["object", "array"] },
+                    "scene": { "type": ["string", "array"] },
                     "parent": entity_prop,
                 },
                 "required": ["scene"],
             }),
-            output_schema: Some(json!({ "type": "object", "properties": { "root": { "type": "integer" } } })),
-            examples: vec![Example::new(json!({ "scene": example_scene() }), "a crate with a lid")],
+            output_schema: Some(
+                json!({ "type": "object", "properties": { "root": { "type": "integer" } } }),
+            ),
+            examples: vec![Example::new(
+                json!({ "scene": EXAMPLE_SCENE }),
+                "a crate with a lid",
+            )],
             ..CapabilityDesc::new("scene.load", Effects::Mutating)
         },
         move |app, args| {
@@ -202,10 +214,22 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                     .iter()
                     .map(|b| b.as_u64().filter(|&b| b < 256).map(|b| b as u8))
                     .collect::<Option<Vec<u8>>>()
-                    .ok_or_else(|| CapError::InvalidArgs("a binary scene is a byte array".into()))?,
-                v @ Value::Object(_) => scene::from_json(&app.world, v, &codecs(app, &r))
-                    .map_err(CapError::InvalidArgs)?,
-                _ => return Err(CapError::InvalidArgs("`scene` must be a JSON scene or a byte array".into())),
+                    .ok_or_else(|| {
+                        CapError::InvalidArgs("a binary scene is a byte array".into())
+                    })?,
+                Value::String(text) => {
+                    let doc = luna_format::parse(text)
+                        .map_err(|e| CapError::InvalidArgs(e.to_string()))?;
+                    read_scene(&app.world, &doc, &codecs(app, &r)).map_err(|errors| {
+                        let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+                        CapError::InvalidArgs(lines.join("\n"))
+                    })?
+                }
+                _ => {
+                    return Err(CapError::InvalidArgs(
+                        "`scene` must be scene text or a byte array".into(),
+                    ));
+                }
             };
             let root = scene::load(&mut app.world, &bytes, parent)?;
             Ok(json!({ "root": root.to_bits() }))
@@ -215,28 +239,40 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
         CapabilityDesc {
             title: "Save scene".into(),
             summary: "Writes an entity and its descendants as a scene.".into(),
-            description: "Returns the JSON form of the tree of `root` (entities in pre-order with ids \
-                          from 1; `Hierarchy` and output components left out; references outside the \
-                          tree become asset ids when they point at an asset or a named part of one, \
-                          else null), or with `binary` the binary form as a byte array, which \
-                          also keeps outputs. NOT_FOUND for a missing entity."
+            description: "Returns the tree of `root` as entity-file text in canonical form (the \
+                          form `scene.load` reads): entities in pre-order under their \
+                          `luna-scene::Name`s or generated unique names, fields at their default, \
+                          outputs, `Hierarchy` and `Name` left out, references outside the tree \
+                          as `@path#id` when they point at an asset or a named part of one, else \
+                          left out. With `binary`, the binary form as a byte array, which also \
+                          keeps outputs. NOT_FOUND for a missing entity."
                 .into(),
-            keywords: ["scene", "prefab", "save", "export", "json"].map(String::from).to_vec(),
+            keywords: ["scene", "prefab", "save", "export", "text", "luna"]
+                .map(String::from)
+                .to_vec(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "root": entity_prop, "binary": { "type": "boolean" } },
                 "required": ["root"],
             }),
             idempotent: true,
-            examples: vec![Example::new(json!({ "root": 4294967296u64 }), "save entity 0 and its subtree")],
+            examples: vec![Example::new(
+                json!({ "root": 4294967296u64 }),
+                "save entity 0 and its subtree",
+            )],
             ..CapabilityDesc::new("scene.save", Effects::ReadOnly)
         },
         move |app, args| {
-            let bytes = scene::save(&app.world, required(&args, "root")?)?;
+            let root = required(&args, "root")?;
             if args["binary"].as_bool() == Some(true) {
-                return Ok(json!(bytes));
+                return Ok(json!(scene::save(&app.world, root)?));
             }
-            scene::to_json(&bytes, &codecs(app, &registry)).map_err(CapError::Failed)
+            if !app.world.contains(root) {
+                return Err(luna_ecs::EcsError::DeadEntity(root).into());
+            }
+            let doc =
+                write_scene(&app.world, root, &codecs(app, &registry)).map_err(CapError::Failed)?;
+            Ok(json!(luna_format::write(&doc)))
         },
     )
 }
