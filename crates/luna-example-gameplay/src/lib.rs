@@ -1,12 +1,12 @@
 //! `game.combat`, an example gameplay module: damage zones.
 //!
-//! A zone is a physics sensor with a [`DamageZone`], an [`Inside`] and a repeating
-//! `luna-logic::Timer` (`damage_zone.luna` is one as a scene file). Every entity tagged
+//! A zone is a physics sensor with a [`DamageZone`] and a repeating `luna-logic::Timer`
+//! (`damage_zone.luna` is one as a scene file); the module gives it an [`Inside`]. Every entity tagged
 //! `combat.damageable` with a [`Health`] that stands inside a zone loses `damage` health each
 //! time the zone's timer fires, and a [`HitEvent`] records the hit.
 //!
 //! - `game.combat.track` (`Fixed`, after `luna.physics.events`) follows the step's
-//!   `TriggerEvent`s into each zone's [`Inside`].
+//!   `TriggerEvent`s into each zone's [`Inside`], adding it to a zone without one.
 //! - `game.combat.apply_damage` (`Fixed`, at `fixed.gameplay`) reads the step's `TimerFired`
 //!   records, damages what each firing zone holds and sends a [`HitEvent`] per hit.
 //!
@@ -123,7 +123,7 @@ impl Module for CombatModule {
         // Membership follows trigger edges, never a scan of all entities.
         let track = SystemDesc {
             after: vec!["luna.physics.events".into()],
-            reads: vec![tags],
+            reads: vec![tags, zone],
             writes: vec![inside],
             reads_events: vec![triggers],
             ..SystemDesc::new("game.combat.track", Stage::Fixed)
@@ -131,13 +131,16 @@ impl Module for CombatModule {
         ctx.system(track, move |w, _: &mut QueryState<()>| {
             for ev in records::<TriggerEvent>(w, &mut trigger_cursor) {
                 let tagged = w.get::<Tags>(ev.other).is_some_and(|t| t.has(damageable));
-                if let (true, Some(set)) = (tagged, w.get_mut::<Inside>(ev.sensor)) {
-                    if ev.kind == TriggerEvent::ENTERED {
-                        set.insert(ev.other)
-                    } else {
-                        set.remove(ev.other)
-                    }
+                if !tagged || w.get::<DamageZone>(ev.sensor).is_none() {
+                    continue;
                 }
+                let mut set = w.get::<Inside>(ev.sensor).copied().unwrap_or_default();
+                if ev.kind == TriggerEvent::ENTERED {
+                    set.insert(ev.other)
+                } else {
+                    set.remove(ev.other)
+                }
+                w.insert(ev.sensor, (set,));
             }
         })?;
 

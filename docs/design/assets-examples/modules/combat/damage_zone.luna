@@ -2,7 +2,6 @@
 // fires, every half second, with a 4 x 2 x 4 box as its shape.
 [scene id=56b0vwtj4b]
 DamageZone.damage = 5
-Inside
 Timer.remaining = 0.5
 Timer.period = 0.5
 Timer.flags = [repeat]

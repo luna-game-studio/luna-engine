@@ -9,7 +9,6 @@ import { Health, HitEvent } from "game.combat";
 function zone(t: Test, damage: number): Entity {
   const scene = `[scene]
 DamageZone.damage = ${damage}
-Inside
 Timer.remaining = 0.5
 Timer.period = 0.5
 Timer.flags = [repeat]

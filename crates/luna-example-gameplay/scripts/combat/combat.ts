@@ -38,7 +38,7 @@ export function load(): void {
   system({
     name: "game.combat.track", stage: "fixed", after: ["luna.physics.events"],
     query: { read: [FixedTime] },
-    reads: [Tags, Inside], writes: [Inside], readsEvents: [TriggerEvent],
+    reads: [Tags, DamageZone, Inside], writes: [Inside], readsEvents: [TriggerEvent],
     run(chunk: Chunk) {
       const ev = chunk.events(TriggerEvent, triggers);
       triggers = ev.next;
@@ -49,8 +49,10 @@ export function load(): void {
         const other = ev.other(i), zone = ev.sensor(i);
         const tags = chunk.get(other, Tags);
         if (!tags || !tags.ids.slice(0, tags.count).includes(damageable)) continue;
-        const set = changed.get(zone) ?? chunk.get(zone, Inside);
-        if (!set) continue;
+        if (!chunk.get(zone, DamageZone)) continue;
+        // A zone without an `Inside` gets one.
+        const set = changed.get(zone) ?? chunk.get(zone, Inside)
+          ?? { count: 0, missed: 0, entities: new Array(8).fill(0) };
         changed.set(zone, set);
         const at = set.entities.slice(0, set.count).indexOf(other);
         if (ev.kind(i) === ENTERED) {

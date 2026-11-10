@@ -14,7 +14,7 @@ Data contract of module `game.combat` (component names carry the Rust crate's na
 |---|---|---|
 | `luna-example-gameplay::Health` | component (input, rollback) | `current: f32`, `max: f32` |
 | `luna-example-gameplay::DamageZone` | component (input) | `damage: f32` |
-| `luna-example-gameplay::Inside` | component (output, rollback, on the zone) | `count: u32`, `missed: u32`, `entities: [entity; 8]` (entities entering a full zone are counted in `missed`, not tracked) |
+| `luna-example-gameplay::Inside` | component (output, rollback; `game.combat.track` adds it to a zone) | `count: u32`, `missed: u32`, `entities: [entity; 8]` (entities entering a full zone are counted in `missed`, not tracked) |
 | `luna-example-gameplay::HitEvent` | channel record (intent) | `target: entity`, `source: entity`, `amount: f32`, `health: f32` (left after the hit) |
 
 It reuses: `luna-scene::Transform`, a static sensor body (`RigidBody { sensor: true }`) and its `TriggerEvent` channel, a repeating `luna-logic::Timer` on the zone, which sets the period, and `luna-logic::Tags`.
@@ -101,7 +101,7 @@ impl Module for CombatModule {
         // Membership follows trigger edges, never a scan of all entities.
         let track = SystemDesc {
             after: vec!["luna.physics.events".into()],
-            reads: vec![tags],
+            reads: vec![tags, zone],
             writes: vec![inside],
             reads_events: vec![triggers],
             ..SystemDesc::new("game.combat.track", Stage::Fixed)
@@ -109,13 +109,16 @@ impl Module for CombatModule {
         ctx.system(track, move |w, _: &mut QueryState<()>| {
             for ev in records::<TriggerEvent>(w, &mut trigger_cursor) {
                 let tagged = w.get::<Tags>(ev.other).is_some_and(|t| t.has(damageable));
-                if let (true, Some(set)) = (tagged, w.get_mut::<Inside>(ev.sensor)) {
-                    if ev.kind == TriggerEvent::ENTERED {
-                        set.insert(ev.other)
-                    } else {
-                        set.remove(ev.other)
-                    }
+                if !tagged || w.get::<DamageZone>(ev.sensor).is_none() {
+                    continue;
                 }
+                let mut set = w.get::<Inside>(ev.sensor).copied().unwrap_or_default();
+                if ev.kind == TriggerEvent::ENTERED {
+                    set.insert(ev.other)
+                } else {
+                    set.remove(ev.other)
+                }
+                w.insert(ev.sensor, (set,));
             }
         })?;
 
@@ -188,7 +191,7 @@ Systems are declared as JSON. Both run once per fixed step on the one row of the
             stage: "fixed",
             after: &["luna.physics.events"],
             query: once_per_step(),
-            reads: &[TAGS, INSIDE],
+            reads: &[TAGS, ZONE, INSIDE],
             writes: &[INSIDE],
             reads_events: &[TRIGGER],
             ..Default::default()
@@ -222,7 +225,8 @@ The C program registers the same module through the C API: a manifest, the compo
 static const char TRACK[] =
     "{\"name\": \"game.combat.track\", \"stage\": \"fixed\", \"after\": [\"luna.physics.events\"],"
     "\"terms\": [{\"access\": \"read\", \"component\": \"luna-ecs::FixedTime\"}],"
-    "\"reads\": [\"luna-logic::Tags\", " CONTRACT "Inside\"], \"writes\": [" CONTRACT "Inside\"],"
+    "\"reads\": [\"luna-logic::Tags\", " CONTRACT "DamageZone\", " CONTRACT "Inside\"],"
+    "\"writes\": [" CONTRACT "Inside\"],"
     "\"reads_events\": [\"luna-physics-module::TriggerEvent\"]}";
 ```
 
@@ -355,7 +359,6 @@ The zone is a scene file, `damage_zone.luna`; `scene.load` spawns one zone per l
 // fires, every half second, with a 4 x 2 x 4 box as its shape.
 [scene id=56b0vwtj4b]
 DamageZone.damage = 5
-Inside
 Timer.remaining = 0.5
 Timer.period = 0.5
 Timer.flags = [repeat]
@@ -369,7 +372,7 @@ Transform
 shape = {kind = box, half_extents = (2, 1, 2)}
 ```
 
-The header section is the zone's root and `[entity zone_shape]` its child holding the shape blob, which the physics codec reads as `{kind = box, …}`. `&zone_shape` names that child; loading points the field at the new entity. Components and fields go by their short names, enums and flags by their value names (`static`, `[repeat]`), and fields left out take the component's default, so a bare `Transform` or `Inside` adds the component as it comes.
+The header section is the zone's root and `[entity zone_shape]` its child holding the shape blob, which the physics codec reads as `{kind = box, …}`. `&zone_shape` names that child; loading points the field at the new entity. Components and fields go by their short names, enums and flags by their value names (`static`, `[repeat]`), and fields left out take the component's default, so a bare `Transform` adds the component as it comes. The zone holds no `Inside`: that is the module's output, which `game.combat.track` adds to the zone when a body first enters it, and a scene file never holds an output.
 
 ## 9. State, time and randomness
 

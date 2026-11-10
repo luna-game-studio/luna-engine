@@ -129,8 +129,14 @@ static LunaStatus track_one(Combat *c, LunaCommands *cmds, const void *record, v
     memcpy(&ev, record, sizeof ev);
     LunaStatus s = LUNA_OK;
     if (!damageable(c, cmds, ev.other, &s)) return s;
+    const uint8_t *zp;
+    size_t len;
+    s = luna_commands_get(cmds, ev.sensor, c->zone, &zp, &len);
+    if (s != LUNA_OK) return s == LUNA_ERR_NOT_FOUND ? LUNA_OK : s;
     Inside *set = pending_get(state, cmds, ev.sensor, c->inside, &s);
-    if (!set) return s;
+    if (s != LUNA_OK) return s;
+    /* A zone without an `Inside` gets one. */
+    if (!set) set = memset(pending_add(state, ev.sensor), 0, sizeof(Inside));
     uint32_t i = 0;
     while (i < set->count && set->entities[i] != ev.other) i++;
     if (ev.kind == 0 && i == set->count) {
@@ -220,7 +226,8 @@ static const char HITS[] =
 static const char TRACK[] =
     "{\"name\": \"game.combat.track\", \"stage\": \"fixed\", \"after\": [\"luna.physics.events\"],"
     "\"terms\": [{\"access\": \"read\", \"component\": \"luna-ecs::FixedTime\"}],"
-    "\"reads\": [\"luna-logic::Tags\", " CONTRACT "Inside\"], \"writes\": [" CONTRACT "Inside\"],"
+    "\"reads\": [\"luna-logic::Tags\", " CONTRACT "DamageZone\", " CONTRACT "Inside\"],"
+    "\"writes\": [" CONTRACT "Inside\"],"
     "\"reads_events\": [\"luna-physics-module::TriggerEvent\"]}";
 static const char APPLY_DAMAGE[] =
     "{\"name\": \"game.combat.apply_damage\", \"stage\": \"fixed\","

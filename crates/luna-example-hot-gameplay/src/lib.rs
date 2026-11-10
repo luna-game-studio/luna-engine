@@ -34,7 +34,7 @@ struct DamageZone {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Inside {
     count: u32,
     missed: u32,
@@ -161,13 +161,15 @@ fn track(host: Host, step: u64) -> Result<(), i32> {
         }
         let at = match changed.iter().position(|c| c.0 == ev.sensor) {
             Some(i) => i,
-            None => match get::<Inside>(host, ev.sensor, id(&INSIDE_ID))? {
-                Some(set) => {
-                    changed.push((ev.sensor, set));
-                    changed.len() - 1
+            None => {
+                if get::<DamageZone>(host, ev.sensor, id(&ZONE_ID))?.is_none() {
+                    continue;
                 }
-                None => continue,
-            },
+                // A zone without an `Inside` gets one.
+                let set = get::<Inside>(host, ev.sensor, id(&INSIDE_ID))?;
+                changed.push((ev.sensor, set.unwrap_or_default()));
+                changed.len() - 1
+            }
         };
         let set = &mut changed[at].1;
         let n = set.count as usize;
@@ -290,7 +292,7 @@ impl HotModule for CombatModule {
             stage: "fixed",
             after: &["luna.physics.events"],
             query: once_per_step(),
-            reads: &[TAGS, INSIDE],
+            reads: &[TAGS, ZONE, INSIDE],
             writes: &[INSIDE],
             reads_events: &[TRIGGER],
             ..Default::default()
