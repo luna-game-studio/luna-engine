@@ -2275,7 +2275,7 @@ fn film_grain_adds_noise_without_moving_the_brightness() {
         let (m0, m1) = (mean(&without), mean(&with));
         println!("{backend:?}: {changed} pixels changed, mean {m0:.2} -> {m1:.2}");
         assert!(
-            changed > (SIZE * SIZE / 4) as u32,
+            changed > SIZE * SIZE / 4,
             "{backend:?}: grain touches most of the frame, {changed} pixels"
         );
         assert!(
