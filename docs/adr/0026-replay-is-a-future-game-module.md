@@ -1,6 +1,6 @@
-# Replay is a future game module on one World
+# Replay is a future game module
 
-luna keeps one World per App. Replay is not built. When a game needs it, replay will be one module, and other modules will not know about it. That covers watching a recording, rewinding, and a kill cam from another player's view while the live game goes on. The replay module will build on generic engine guarantees, and any engine work it needs will be generic capabilities that other features use too, never replay-specific hooks in other modules.
+Replay is not built. When a game needs it, replay will be one module, and other modules will not know about it. That covers watching a recording, rewinding, and a kill cam from another player's view while the live game goes on. The replay module will build on generic engine guarantees, and any engine work it needs will be generic capabilities that other features use too, never replay-specific hooks in other modules.
 
 The guarantees that must keep holding:
 
@@ -33,21 +33,12 @@ The engine capabilities a replay module will need and that do not exist yet, all
 - **Renderer: draw lists and offscreen views.** These draw meshes and materials that no `MeshInstance` entity backs, from a given camera into a `GpuTexture`. `DebugBatch` draws already work this way. Thumbnails, previews and character screens need them too.
 - **Renderer: visibility layers per camera.** First-person view models and bodies need these anyway.
 - **A readable journal of each step's applied commands**, only if change logs and snapshots prove too coarse.
-- **Separate id allocation for presentation and simulation spawns.** The #208 prototype showed that a presentation spawn shifts later simulation ids, so a re-simulation of the simulation alone diverges. State playback is not affected.
+- **Separate id allocation for presentation and simulation spawns.** Today a presentation spawn shifts later simulation ids, so a re-simulation of the simulation alone diverges. State playback is not affected.
 
-We chose this because:
-
-- Replay is game work. It decides what to record, how a player's first-person view looks, and when a kill cam starts. The human asked for room for it, not for it ("我现在不希望你做回放模块了，我只希望你能为未来能实现这些东西留出余地").
-- Every multi-World model studied cost more than the replay needs:
-  - **peer Worlds** (#207) need 2,119 call sites, ABI 3 and ten slices;
-  - **child Apps** (#208) need per-World renderer scene caches and copied assets;
-  - **realms** need about 400 module changes and break deterministic re-simulation by sharing the allocator.
-
-  The one case that needs two states at once is a kill cam during live play. Playing recorded state into draw lists covers it, without a second simulation.
+We chose this because replay is game work: it decides what to record, how a player's first-person view looks, and when a kill cam starts. The human asked for room for it, not for it ("我现在不希望你做回放模块了，我只希望你能为未来能实现这些东西留出余地").
 
 ## Considered options
 
-- **Several Worlds per App** (peer Worlds, sub-Worlds in one App, child Apps, realms): rejected for now; see `docs/research/multi-world.md` and `docs/research/multi-world-models.md`. Nothing here rules out child Apps later.
 - **A `Replay` tag known to physics, the renderer and other modules:** rejected. Replay must be one module.
 - **Video capture of the screen:** rejected as the base of replay. It shows one fixed view, so it cannot show the killer's view, and it cannot rewind the game.
 

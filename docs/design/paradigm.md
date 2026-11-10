@@ -541,7 +541,7 @@ Networking is not built. These rules are written now so simulation code is ready
 
 ### 13.5 Room for replay
 
-Replay is not built. A game will add it as one module on one World: watching a recording, rewinding, and a kill cam from another player's view during live play (ADR 0026). What keeps that possible:
+Replay is not built. A game will add it as one module: watching a recording, rewinding, and a kill cam from another player's view during live play (ADR 0026). What keeps that possible:
 - the rules of §13.1–§13.4;
 - every player's view held as World data;
 - change logs that any module can follow with its own cursor.
