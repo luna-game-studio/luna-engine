@@ -807,9 +807,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             );
             assets.sort();
             let state = |id: u64| {
-                let e = d.loaded.get(&id).copied().filter(|&e| {
-                    app.registry.get::<AssetId>(e).map(|a| a.id) == Some(id)
-                });
+                let e = d.loaded_entity(&app.registry, id);
                 match e.and_then(|e| app.registry.get::<Asset>(e)).map(|a| a.state) {
                     Some(Asset::FAILED) => "failed",
                     Some(_) => "ready",

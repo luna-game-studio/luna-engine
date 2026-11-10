@@ -192,6 +192,21 @@ fn a_referenced_data_asset_loads_once_and_is_shared() {
 }
 
 #[test]
+fn an_asset_entity_that_was_despawned_is_no_longer_found_by_its_id() {
+    let root = project("despawned", &[("paint/red.luna", RED_FILE)]);
+    let mut app = app(&root);
+    let text = format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n");
+    let a = load(&mut app, &text).expect("the scene loads");
+    let red = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
+    assert_eq!(luna_scene::find(&app.registry, bits(RED)), Some(red));
+
+    // The database keeps what it loaded by id; an entity that is gone must not be handed back.
+    app.registry.despawn(red);
+    assert_eq!(luna_scene::find(&app.registry, bits(RED)), None);
+    assert_eq!(luna_scene::find_path(&app.registry, "paint/red.luna"), None);
+}
+
+#[test]
 fn a_referenced_scene_loads_as_a_prefab() {
     let crate_file = "[scene id=q5p7tre7gk]\n\n[entity lid]\nDraw\n";
     let root = project("prefab", &[("prefabs/crate.luna", crate_file)]);

@@ -92,6 +92,33 @@ pub(crate) fn lock(db: &Shared) -> MutexGuard<'_, Database> {
 }
 
 impl Database {
+    /// The entity the id names, if what was loaded for it still carries that [`AssetId`]: an
+    /// entity that was despawned or given another id is not in it.
+    pub(crate) fn loaded_entity(&self, registry: &Registry, id: u64) -> Option<Entity> {
+        let e = *self.loaded.get(&id)?;
+        (registry.get::<AssetId>(e).map(|a| a.id) == Some(id)).then_some(e)
+    }
+
+    /// Records that `path` is being imported, unless it already is: then its dependencies form
+    /// a cycle, which the error names.
+    pub(crate) fn enter_import(&mut self, path: &str) -> Result<(), CapError> {
+        if let Some(at) = self.importing.iter().position(|p| p == path) {
+            let mut cycle = self.importing[at..].to_vec();
+            cycle.push(path.to_string());
+            return Err(CapError::InvalidArgs(format!(
+                "the asset dependencies of `{path}` form a cycle: {}",
+                cycle.join(" -> ")
+            )));
+        }
+        self.importing.push(path.to_string());
+        Ok(())
+    }
+
+    /// Forgets the innermost import.
+    pub(crate) fn leave_import(&mut self) {
+        self.importing.pop();
+    }
+
     /// The path of the asset with id `id`.
     pub(crate) fn path_of(&self, id: u64) -> Option<&str> {
         let mounted = self.mounts.iter().rev().find_map(|p| p.get(id));
@@ -229,8 +256,7 @@ pub(crate) fn write(root: &str, path: &str, bytes: &[u8]) -> Result<(), CapError
 /// The asset entity with id `id`, if loaded or imported.
 pub fn find(registry: &Registry, id: u64) -> Option<Entity> {
     let db = get(registry)?;
-    let e = *lock(&db).loaded.get(&id)?;
-    (registry.get::<AssetId>(e).map(|a| a.id) == Some(id)).then_some(e)
+    lock(&db).loaded_entity(registry, id)
 }
 
 /// The asset entity of the file at `path` (relative to the project root), if loaded or
