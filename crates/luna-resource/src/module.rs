@@ -1,6 +1,7 @@
 //! The running `luna.resource` module: its settings registration, the shared RAM cache, its
 //! sweep system and the `resource.stats` capability.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
@@ -40,7 +41,7 @@ fn stats(app: &App) -> Result<serde_json::Value, CapError> {
 pub struct ResourceModule {
     cache: Arc<Mutex<RamCache>>,
     started: Instant,
-    swept: Arc<Mutex<u64>>,
+    swept: Arc<AtomicU64>,
 }
 
 impl Default for ResourceModule {
@@ -52,7 +53,7 @@ impl Default for ResourceModule {
                 u64::from(settings.idle_ms),
             ))),
             started: Instant::now(),
-            swept: Arc::new(Mutex::new(0)),
+            swept: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -104,22 +105,17 @@ impl Module for ResourceModule {
         let swept = self.swept.clone();
         ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
             let settings = settings(registry);
-            // Budget pressure is checked every pass so a shrunken budget is obeyed at once;
-            // idle eviction only once per half idle time.
             let interval = if settings.idle_ms > 0 {
                 (u64::from(settings.idle_ms) / 2).max(100)
             } else {
                 1_000
             };
             let now = started.elapsed().as_millis() as u64;
-            let over = settings.ram_budget_bytes() > 0
-                && cache.lock().unwrap().bytes() > settings.ram_budget_bytes();
-            let mut swept = swept.lock().unwrap();
-            if !over && now.saturating_sub(*swept) < interval {
+            let last = swept.load(Ordering::Relaxed);
+            if now.saturating_sub(last) < interval {
                 return;
             }
-            *swept = now;
-            drop(swept);
+            swept.store(now, Ordering::Relaxed);
             let mut cache = cache.lock().unwrap();
             cache.set_policy(settings.ram_budget_bytes(), u64::from(settings.idle_ms));
             let evicted = cache.sweep(now);

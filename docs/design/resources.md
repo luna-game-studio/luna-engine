@@ -131,6 +131,6 @@ The RAM cache is a `ModuleCache` slot keyed by the Registry, like the renderer's
 
 - A 4 × 4 RGBA8 mip chain is 4·4·4 + 2·2·4 + 1·1·4 = 84 bytes; a 512 × 512 chain is 1,398,100 bytes. The cache reports the chain length, which is also what the GPU texture holds (alignment aside).
 - `crates/luna-renderer/tests/resources.rs` runs the whole cycle on the null backend in under a second: upload, pin across an idle interval, release, evict, reload. It waits 150 ms per sweep because the interval bottoms out at 100 ms; a test clock would remove the wait if sweeps become more frequent.
-- The module's settled frame costs one `ResourceSettings` read (through `find_singleton` and `get`) and, while the cache is empty, no sweep; the system returns before locking when the interval has not passed. The scan of live materials costs O(materials) once per interval, not per frame.
+- The module's settled frame costs one `ResourceSettings` read (through `find_singleton` and `get`) and one atomic load; the system returns before locking the cache when the interval has not passed. A shrunken budget is obeyed on the next interval (at most half the idle time, else 1 s). The scan of live materials costs O(materials) once per interval, not per frame.
 
 Not yet measured: the demo scene's material count and resident texture bytes under a small budget, and the portable path's array bytes. They need a benchmark scene with enough textures to cross a budget, which belongs with the next slice.
