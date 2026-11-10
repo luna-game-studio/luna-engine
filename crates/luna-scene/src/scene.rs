@@ -323,7 +323,7 @@ fn resolve_refs(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
         return Ok(());
     };
     let bad = EcsError::InvalidSnapshot;
-    let mut by_id: Option<HashMap<u64, Entity>> = None;
+    let mut by_id: Option<BTreeMap<u64, Entity>> = None;
     for &e in loaded {
         let Some(bytes) = world.blob(e, blob) else {
             continue;
@@ -331,7 +331,7 @@ fn resolve_refs(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
         let refs = read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
         world.remove_blob(e, blob);
         let by_id = by_id.get_or_insert_with(|| {
-            let mut all = HashMap::new();
+            let mut all = BTreeMap::new();
             world
                 .query::<(Entity, &AssetId)>()
                 .for_each(world, |(e, a)| {
