@@ -40,12 +40,12 @@ The question this research answers is narrower than "asset management": luna alr
 ## 4. Unity 6
 
 - **Where the data lives.** `Texture2D` and other `UnityEngine.Object`s hold native memory; the C# wrapper is a handle. Addressables loads them through `AsyncOperationHandle`s ([Addressables](https://docs.unity3d.com/Packages/com.unity.addressables@2.7/manual/index.html)).
-- **References and eviction.** Addressables counts handles per location; `Addressables.Release(handle)` drops one, and the asset unloads when the count reaches zero. `Resources.UnloadUnusedAssets` frees unreferenced objects, and `AssetBundle.Unload(true)` unloads all objects loaded from a bundle ([Addressables.Release](https://docs.unity3d.com/Packages/com.unity.addressables@2.7/manual/Addressables.Release.html), [Resources.UnloadUnusedAssets](https://docs.unity3d.com/ScriptReference/Resources.UnloadUnusedAssets.html)).
+- **References and eviction.** Addressables counts handles per location; `Addressables.Release(handle)` drops one, and the asset unloads when the count reaches zero. `Resources.UnloadUnusedAssets` frees unreferenced objects, and `AssetBundle.Unload(true)` unloads all objects loaded from a bundle ([Addressables.Release](https://docs.unity3d.com/Packages/com.unity.addressables@2.7/api/UnityEngine.AddressableAssets.Addressables.html), [Resources.UnloadUnusedAssets](https://docs.unity3d.com/ScriptReference/Resources.UnloadUnusedAssets.html)).
 - **Takeaway for luna.** Unity's "count reaches zero, then the next unused-asset sweep frees it" is the same shape as an idle sweep. There is no time budget.
 
 ## 5. O3DE
 
-- **Where the data lives.** `AZ::Data::Asset<T>` is a handle to an `AssetData`; `AssetManager` maps asset ids to data and loads them through `AssetHandler`s registered by type ([Asset](https://www.docs.o3de.org/docs/user-guide/programming/assets/asset-system/), [AssetManager API](https://www.docs.o3de.org/docs/api/frameworks/azcore/class_a_z_1_1_data_1_1_asset_manager.html)).
+- **Where the data lives.** `AZ::Data::Asset<T>` is a handle to an `AssetData`; `AssetManager` maps asset ids to data and loads them through `AssetHandler`s registered by type ([Asset](https://www.docs.o3de.org/docs/api/frameworks/azcore/class_a_z_1_1_data_1_1_asset.html), [AssetData](https://www.docs.o3de.org/docs/api/frameworks/azcore/class_a_z_1_1_data_1_1_asset_data.html), [AssetManager](https://www.docs.o3de.org/docs/api/frameworks/azcore/class_a_z_1_1_data_1_1_asset_manager.html)).
 - **References.** `Asset<T>` is intrusive-reference-counted; copying it adds a count, and the data is freed when the last handle goes. `AssetContainer` holds several for a lifetime.
 - **Takeaway for luna.** The same handle-and-count model, with ids at the centre. O3DE also keeps the loaded data in an App-wide manager rather than in any one simulation object, which is the shape luna's shared cache needs.
 
