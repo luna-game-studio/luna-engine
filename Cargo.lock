@@ -2668,6 +2668,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-format"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "luna-logic"
 version = "0.1.0"
 dependencies = [
