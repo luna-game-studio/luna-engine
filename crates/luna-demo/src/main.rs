@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `luna-demo asset <command>` is the asset tool with the demo's modules.
@@ -12,3 +13,7 @@ fn main() -> std::process::ExitCode {
         }
     }
 }
+
+// The web build is the library, started by the page with its pack; the binary is native only.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
