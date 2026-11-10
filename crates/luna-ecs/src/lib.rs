@@ -1,6 +1,7 @@
 //! Archetype ECS: POD components described by name and layout, tables per component set,
 //! row-range parallel iteration inside sequentially scheduled systems.
 
+mod change_feed;
 mod commands;
 mod component;
 mod entity;
@@ -13,6 +14,7 @@ mod snapshot;
 mod symbol;
 mod table;
 
+pub use change_feed::{ChangeFeed, ChangeLogKey, Poll};
 pub use commands::Commands;
 #[doc(hidden)]
 pub use component::__private;

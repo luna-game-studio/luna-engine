@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_ecs::{ChangeCursor, Disabled, Entity, Hierarchy, Prefab, Registry, component};
+use luna_ecs::{
+    ChangeFeed, ChangeLogKey, Disabled, Entity, Hierarchy, Poll, Prefab, Registry, component,
+};
 use luna_physics::body::{Body, BodyId};
 use luna_physics::constraints::ConstraintId;
 use luna_physics::math::{Quat, Vec3A, to_vec3a};
@@ -705,11 +707,11 @@ pub(crate) struct VehicleObject {
 /// wait for a chassis body or for valid components.
 #[derive(Default)]
 pub(crate) struct VehicleSync {
-    cursors: Option<Vec<ChangeCursor>>,
+    feed: ChangeFeed,
     waiting: BTreeMap<Entity, u32>,
 }
 
-fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
+fn track(registry: &mut Registry) -> Vec<ChangeLogKey> {
     let ids = [
         registry.register::<Vehicle>(),
         registry.register::<VehicleEngine>(),
@@ -717,13 +719,9 @@ fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
         registry.register::<VehicleWheel>(),
         registry.register::<Hierarchy>(),
     ];
-    let mut cursors: Vec<ChangeCursor> = ids
-        .into_iter()
-        .map(|id| registry.track_changes(id))
-        .collect();
-    let curves = registry.register_blob(CURVES_BLOB);
-    cursors.push(registry.track_blob_changes(curves));
-    cursors
+    let mut keys: Vec<ChangeLogKey> = ids.into_iter().map(ChangeLogKey::Component).collect();
+    keys.push(ChangeLogKey::Blob(registry.register_blob(CURVES_BLOB)));
+    keys
 }
 
 /// A chassis box of half extents `h` with its center of mass lowered to its bottom.
@@ -1084,30 +1082,15 @@ fn vehicle_mut(physics: &mut Physics, id: ConstraintId) -> &mut VehicleConstrain
 pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     prune(physics);
     let sync = &mut physics.objects.vehicle_sync;
-    let logged = match &mut sync.cursors {
-        Some(cursors) => {
-            let mut all = Vec::new();
-            let complete = cursors.iter_mut().all(|c| match registry.read_changes(c) {
-                Some(log) => {
-                    all.extend_from_slice(log);
-                    true
-                }
-                None => false,
-            });
-            complete.then_some(all)
-        }
-        None => {
-            sync.cursors = Some(track(registry));
-            None
-        }
-    };
+    let logged = sync.feed.poll(registry, track);
     let vehicles = &physics.objects.vehicles;
     let waiting = &physics.objects.vehicle_sync.waiting;
     let known = |e: &Entity| {
         registry.get::<Vehicle>(*e).is_some() || vehicles.contains_key(e) || waiting.contains_key(e)
     };
     let mut dirty: Vec<Entity> = match logged {
-        Some(logged) => {
+        Poll::Nothing => Vec::new(),
+        Poll::Changed(logged) => {
             let wheel_of: BTreeMap<Entity, Entity> = vehicles
                 .iter()
                 .flat_map(|(&v, o)| o.wheels.iter().map(move |&w| (w, v)))
@@ -1121,7 +1104,7 @@ pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
             found.retain(known);
             found
         }
-        None => {
+        Poll::Missed => {
             let mut all: Vec<Entity> = vehicles.keys().chain(waiting.keys()).copied().collect();
             registry
                 .query::<(Entity, &Vehicle)>()

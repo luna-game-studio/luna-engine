@@ -9,12 +9,11 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
-use luna_ecs::{BlobId, Entity, Registry, component};
+use luna_ecs::{BlobId, ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
-use crate::assets::Logs;
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, Variants, compute};
 use crate::shaders;
@@ -693,7 +692,7 @@ pub(crate) struct DebugGpu {
     items: GpuBuffer,
     immediate: GpuBuffer,
     /// The change logs of `DebugBatch` and its blobs.
-    logs: Logs,
+    logs: ChangeFeed,
     placed: HashMap<Entity, Placed>,
     /// Pool entries in use, including those of freed batches, and those of freed batches
     /// alone: (vertices, indices).
@@ -820,7 +819,7 @@ impl DebugGpu {
             indices: GpuBuffer::new(device, 16, STORAGE)?,
             items: GpuBuffer::new(device, 16, STORAGE)?,
             immediate: GpuBuffer::new(device, 16, STORAGE)?,
-            logs: Logs::default(),
+            logs: ChangeFeed::default(),
             placed: HashMap::new(),
             used: (0, 0),
             dead: (0, 0),
@@ -834,22 +833,25 @@ impl DebugGpu {
     fn update_pools(&mut self, device: &mut Device, registry: &mut Registry) -> Result<()> {
         let b = Blobs::new(registry);
         let id = registry.register::<DebugBatch>();
-        let logged = self.logs.changed(registry, |w| {
+        let changed = match self.logs.poll(registry, |_| {
             vec![
-                w.track_changes(id),
-                w.track_blob_changes(b.vertices),
-                w.track_blob_changes(b.indices),
+                ChangeLogKey::Component(id),
+                ChangeLogKey::Blob(b.vertices),
+                ChangeLogKey::Blob(b.indices),
             ]
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.placed.keys().copied().collect();
-            registry
-                .query::<(Entity, &DebugBatch)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.placed.keys().copied().collect();
+                registry
+                    .query::<(Entity, &DebugBatch)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         if changed.is_empty() {
             return Ok(());
         }

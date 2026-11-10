@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
-use luna_ecs::{Entity, QueryState, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
 use luna_render_graph::{
@@ -16,7 +16,7 @@ use luna_resource::{ResourceCache, ResourceRef};
 use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
-use crate::assets::{EntitySlots, Logs, RangeAlloc};
+use crate::assets::{EntitySlots, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
 use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, DynamicMesh, Packed};
@@ -990,7 +990,7 @@ pub(crate) struct Gpu {
     mesh_slots: EntitySlots,
     meshes: Vec<MeshInfo>,
     pools: [RangeAlloc; POOLS],
-    mesh_logs: Logs,
+    mesh_logs: ChangeFeed,
     /// Height of the tallest BVH tree of any mesh.
     bvh_depth: u32,
     /// Meshes and geometry bytes uploaded this frame.
@@ -1006,10 +1006,10 @@ pub(crate) struct Gpu {
     /// material entity.
     material_slots: HashMap<Entity, Vec<Option<Entity>>>,
     material_users: HashMap<Entity, Vec<Entity>>,
-    material_logs: Logs,
+    material_logs: ChangeFeed,
     /// `Texture` entities by texture index.
     texture_slots: EntitySlots,
-    texture_logs: Logs,
+    texture_logs: ChangeFeed,
     /// Material textures resident in the VRAM cache and the references live materials pin.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
@@ -1135,7 +1135,7 @@ impl Gpu {
             mesh_slots: EntitySlots::default(),
             meshes: vec![],
             pools: Default::default(),
-            mesh_logs: Logs::default(),
+            mesh_logs: ChangeFeed::default(),
             bvh_depth: 0,
             mesh_uploads: (0, 0),
             materials: vec![],
@@ -1143,9 +1143,9 @@ impl Gpu {
             material_ranges: RangeAlloc::default(),
             material_slots: HashMap::new(),
             material_users: HashMap::new(),
-            material_logs: Logs::default(),
+            material_logs: ChangeFeed::default(),
             texture_slots: EntitySlots::default(),
-            texture_logs: Logs::default(),
+            texture_logs: ChangeFeed::default(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
             known_material_textures: HashSet::new(),
@@ -1226,18 +1226,21 @@ impl Gpu {
             registry.register::<Mesh>(),
             registry.register_blob(MESH_BLOB),
         );
-        let logged = self.mesh_logs.changed(registry, |w| {
-            vec![w.track_changes(tag), w.track_blob_changes(blob)]
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.mesh_slots.entities().collect();
-            registry
-                .query::<(Entity, &Mesh)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        let changed = match self.mesh_logs.poll(registry, |_| {
+            vec![ChangeLogKey::Component(tag), ChangeLogKey::Blob(blob)]
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.mesh_slots.entities().collect();
+                registry
+                    .query::<(Entity, &Mesh)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         let mut any = false;
         for e in changed {
             if let Some(slot) = self.mesh_slots.remove(e) {
@@ -1421,26 +1424,28 @@ impl Gpu {
             registry.register_blob(PIXELS_BLOB),
         );
         let target = registry.register::<GpuTexture>();
-        let logged = self.texture_logs.changed(registry, |w| {
-            let targets = w.track_changes(target);
+        let changed = match self.texture_logs.poll(registry, |_| {
             vec![
-                w.track_changes(texture),
-                w.track_blob_changes(blob),
-                targets,
+                ChangeLogKey::Component(texture),
+                ChangeLogKey::Blob(blob),
+                ChangeLogKey::Component(target),
             ]
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.texture_slots.entities().collect();
-            registry
-                .query::<(Entity, &Texture)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            registry
-                .query::<(Entity, &GpuTexture)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.texture_slots.entities().collect();
+                registry
+                    .query::<(Entity, &Texture)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                registry
+                    .query::<(Entity, &GpuTexture)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         let mut any = !self.bindless() && self.material_array.is_none();
         let ram = luna_resource::ram(registry);
         for e in changed {
@@ -1879,8 +1884,11 @@ impl Gpu {
             registry.register::<Material>(),
             registry.register::<MaterialSlots>(),
         );
-        let logged = self.material_logs.changed(registry, |w| {
-            vec![w.track_changes(material), w.track_changes(lists)]
+        let polled = self.material_logs.poll(registry, |_| {
+            vec![
+                ChangeLogKey::Component(material),
+                ChangeLogKey::Component(lists),
+            ]
         });
         let first = self.materials.is_empty();
         if first {
@@ -1888,10 +1896,11 @@ impl Gpu {
             self.material_ranges.alloc(1);
             self.materials.push(MaterialGpu::zeroed());
         }
-        let mut changed = match logged {
+        let mut changed = match polled {
             // shortcut: a texture index change looks at every material; follow materials per
             // texture once scenes swap textures often.
-            Some(changed) if !textures_changed && !first => changed,
+            Poll::Changed(changed) if !textures_changed && !first => changed,
+            Poll::Nothing if !textures_changed && !first => Vec::new(),
             _ => {
                 let mut all: Vec<Entity> = self.material_index.keys().copied().collect();
                 registry

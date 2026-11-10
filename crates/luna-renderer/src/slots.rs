@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use luna_ecs::{BlobId, Entity, QueryState, Registry, Symbol, component};
+use luna_ecs::{
+    BlobId, ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Symbol, component,
+};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
-use crate::assets::Logs;
 use crate::bindless::{Binder, Layout};
 use crate::gpu::OUTPUT_FORMAT;
 
@@ -401,9 +402,9 @@ pub(crate) struct Slots {
     textures: HashMap<Entity, Texture>,
     /// By shader entity, pass kind and target format; `Err` for shaders that do not compile.
     programs: HashMap<(Entity, u32, Option<TextureFormat>), Result<Program, String>>,
-    buffer_logs: Logs,
-    texture_logs: Logs,
-    shader_logs: Logs,
+    buffer_logs: ChangeFeed,
+    texture_logs: ChangeFeed,
+    shader_logs: ChangeFeed,
     passes: Option<QueryState<(Entity, &'static RenderPass)>>,
     readback_query: Option<QueryState<(Entity, &'static GpuReadback)>>,
     /// Copies on their way back, oldest first, by readback entity.
@@ -452,9 +453,9 @@ impl Slots {
             buffers: HashMap::new(),
             textures: HashMap::new(),
             programs: HashMap::new(),
-            buffer_logs: Logs::default(),
-            texture_logs: Logs::default(),
-            shader_logs: Logs::default(),
+            buffer_logs: ChangeFeed::default(),
+            texture_logs: ChangeFeed::default(),
+            shader_logs: ChangeFeed::default(),
             passes: None,
             readback_query: None,
             readbacks: HashMap::new(),
@@ -590,18 +591,21 @@ impl Slots {
         b: Blobs,
     ) -> Result<()> {
         let id = registry.register::<GpuBuffer>();
-        let logged = self.buffer_logs.changed(registry, |w| {
-            vec![w.track_changes(id), w.track_blob_changes(b.data)]
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.buffers.keys().copied().collect();
-            registry
-                .query::<(Entity, &GpuBuffer)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        let changed = match self.buffer_logs.poll(registry, |_| {
+            vec![ChangeLogKey::Component(id), ChangeLogKey::Blob(b.data)]
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.buffers.keys().copied().collect();
+                registry
+                    .query::<(Entity, &GpuBuffer)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         for e in changed {
             let want = registry.get::<GpuBuffer>(e).copied().filter(|g| g.size > 0);
             let held = self.buffers.get(&e).copied();
@@ -657,18 +661,21 @@ impl Slots {
         b: Blobs,
     ) -> Result<()> {
         let id = registry.register::<GpuTexture>();
-        let logged = self.texture_logs.changed(registry, |w| {
-            vec![w.track_changes(id), w.track_blob_changes(b.pixels)]
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.textures.keys().copied().collect();
-            registry
-                .query::<(Entity, &GpuTexture)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        let changed = match self.texture_logs.poll(registry, |_| {
+            vec![ChangeLogKey::Component(id), ChangeLogKey::Blob(b.pixels)]
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.textures.keys().copied().collect();
+                registry
+                    .query::<(Entity, &GpuTexture)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         let mut uploaded = vec![];
         for e in changed {
             let want = registry.get::<GpuTexture>(e).copied().and_then(|t| {
@@ -757,9 +764,10 @@ impl Slots {
     ) -> Result<()> {
         let logged = self
             .shader_logs
-            .changed(registry, |w| vec![w.track_blob_changes(b.wgsl)]);
+            .poll(registry, |_| vec![ChangeLogKey::Blob(b.wgsl)]);
         let stale: Vec<_> = match logged {
-            Some(changed) => {
+            Poll::Nothing => Vec::new(),
+            Poll::Changed(changed) => {
                 let changed: HashSet<Entity> = changed.into_iter().collect();
                 self.programs
                     .keys()
@@ -767,7 +775,7 @@ impl Slots {
                     .copied()
                     .collect()
             }
-            None => self.programs.keys().copied().collect(),
+            Poll::Missed => self.programs.keys().copied().collect(),
         };
         for key in stale {
             if let Some(Ok(p)) = self.programs.remove(&key) {

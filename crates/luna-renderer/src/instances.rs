@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Disabled, Entity, Poll, Prefab, Registry};
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
@@ -42,7 +42,7 @@ pub(crate) struct Instances {
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
     /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `Prefab` and `Disabled`; `None`
     /// makes the next sync look at every instance.
-    cursors: Option<[ChangeCursor; 6]>,
+    feed: ChangeFeed,
     /// Entities the last sync looked at.
     pub scanned: u32,
 }
@@ -68,38 +68,35 @@ impl Instances {
     /// Treats every instance as changed at the next `sync`, e.g. after meshes or material
     /// indices changed.
     pub fn invalidate(&mut self) {
-        self.cursors = None;
+        self.feed = ChangeFeed::default();
     }
 
     /// Entities whose pose, visibility, tags or `MeshInstance` changed, was removed or despawned since
     /// the last sync, each once; every instance and every slot's entity when the change logs
     /// cannot tell.
     fn changed(&mut self, registry: &mut Registry) -> Vec<Entity> {
-        let logged = self.cursors.as_mut().and_then(|cursors| {
-            let mut all = vec![];
-            for c in cursors {
-                all.extend_from_slice(registry.read_changes(c)?);
+        let entities = match self.feed.poll(registry, |w| {
+            [
+                w.register::<GlobalTransform>(),
+                w.register::<RenderTransform>(),
+                w.register::<InheritedVisibility>(),
+                w.register::<MeshInstance>(),
+                w.register::<Prefab>(),
+                w.register::<Disabled>(),
+            ]
+            .map(ChangeLogKey::Component)
+            .to_vec()
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => return Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
+                registry
+                    .query::<(Entity, &GlobalTransform, &MeshInstance)>()
+                    .for_each(registry, |(e, _, _)| all.push(e));
+                all
             }
-            Some(all)
-        });
-        let entities = logged.unwrap_or_else(|| {
-            self.cursors = Some(
-                [
-                    registry.register::<GlobalTransform>(),
-                    registry.register::<RenderTransform>(),
-                    registry.register::<InheritedVisibility>(),
-                    registry.register::<MeshInstance>(),
-                    registry.register::<Prefab>(),
-                    registry.register::<Disabled>(),
-                ]
-                .map(|id| registry.track_changes(id)),
-            );
-            let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
-            registry
-                .query::<(Entity, &GlobalTransform, &MeshInstance)>()
-                .for_each(registry, |(e, _, _)| all.push(e));
-            all
-        });
+        };
         let mut seen = HashSet::with_capacity(entities.len());
         entities.into_iter().filter(|e| seen.insert(*e)).collect()
     }

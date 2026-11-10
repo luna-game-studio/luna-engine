@@ -46,8 +46,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, SlotOwner};
 use luna_ecs::{
-    CORE, ChangeCursor, Disabled, Entity, FIXED_ANCHOR, FixedTime, Prefab, QueryState, Registry,
-    Stage, SystemDesc, component,
+    CORE, ChangeCursor, ChangeFeed, ChangeLogKey, Disabled, Entity, FIXED_ANCHOR, FixedTime, Poll,
+    Prefab, QueryState, Registry, Stage, SystemDesc, component,
 };
 use luna_physics::body::{
     Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
@@ -486,7 +486,7 @@ pub struct Physics {
     filters: BTreeMap<u32, layers::GroupTable>,
     /// Where sync-in stopped reading the change logs of [`PhysicsGroupFilter`] and
     /// [`GROUP_FILTER_PAIRS_BLOB`]; `None` until the first sync-in.
-    filter_cursors: Option<[ChangeCursor; 2]>,
+    filter_feed: ChangeFeed,
     /// The body of each `RigidBody` entity.
     owners: BTreeMap<Entity, BodyId>,
     /// The `RigidBody` each body of a `RigidBody` entity was made from or last edited with, by
@@ -504,12 +504,12 @@ pub struct Physics {
     layers: PhysicsLayerTable,
     /// Where sync-in stopped reading the change log of `PhysicsLayerTable`; `None` until the
     /// first sync-in.
-    layer_cursor: Option<ChangeCursor>,
+    layer_feed: ChangeFeed,
     /// The shapes of shape entities that bodies were made from, read from their blobs.
     shapes: BTreeMap<Entity, ShapeRef>,
     /// Where sync-in stopped reading the change log of the shape blob; `None` until the first
     /// sync-in.
-    shape_cursor: Option<ChangeCursor>,
+    shape_feed: ChangeFeed,
     /// Shapes `spawn_body` made since the last sync-in with the bytes it wrote to their blobs;
     /// sync-in caches those whose blob still holds them, so it does not read them back.
     primed: BTreeMap<Entity, (ShapeRef, Box<[u8]>)>,
@@ -619,16 +619,16 @@ impl Physics {
             paused: false,
             settings: None,
             filters: BTreeMap::new(),
-            filter_cursors: None,
+            filter_feed: ChangeFeed::default(),
             owners: BTreeMap::new(),
             applied: Vec::new(),
             synced: Vec::new(),
             cursors: None,
             pending: Vec::new(),
             layers,
-            layer_cursor: None,
+            layer_feed: ChangeFeed::default(),
             shapes: BTreeMap::new(),
-            shape_cursor: None,
+            shape_feed: ChangeFeed::default(),
             primed: BTreeMap::new(),
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
@@ -1507,16 +1507,16 @@ pub fn sync_in(registry: &mut Registry) {
 /// read again when next asked for.
 fn edited_shapes(registry: &mut Registry, physics: &mut Physics) -> Vec<Entity> {
     let blob = registry.register_blob(SHAPE_BLOB);
-    let cursor = physics
-        .shape_cursor
-        .get_or_insert_with(|| registry.track_blob_changes(blob));
-    let mut edited: Vec<Entity> = match registry.read_changes(cursor) {
-        Some(log) => log
-            .iter()
-            .copied()
+    let mut edited: Vec<Entity> = match physics
+        .shape_feed
+        .poll(registry, |_| vec![ChangeLogKey::Blob(blob)])
+    {
+        Poll::Changed(log) => log
+            .into_iter()
             .filter(|e| physics.shapes.contains_key(e))
             .collect(),
-        None => physics.shapes.keys().copied().collect(),
+        Poll::Nothing => Vec::new(),
+        Poll::Missed => physics.shapes.keys().copied().collect(),
     };
     edited.sort_unstable_by_key(|e| e.to_bits());
     edited.dedup();

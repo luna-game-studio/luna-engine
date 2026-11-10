@@ -66,10 +66,10 @@ impl Module for BodiesModule {
             registry.component_id::<VehicleWheel>(),
         ]
         .map(|id| registry.track_changes(id.expect("luna.physics registers it")));
-        let vertices = registry.register_blob(VERTICES_BLOB);
+        registry.register_blob(VERTICES_BLOB);
         let mut logs = Logs {
             drawn,
-            vertices: registry.track_blob_changes(vertices),
+            vertices: luna::luna_ecs::ChangeFeed::default(),
             looks: registry.query::<&Looks>(),
             soft_bodies: registry.query::<(Entity, &SoftBody)>(),
             waiting: Vec::new(),
@@ -93,7 +93,7 @@ struct Logs {
     /// Inserts of `RigidBody`, `Character`, `RagdollPart` and `VehicleWheel`.
     drawn: [luna::luna_ecs::ChangeCursor; 4],
     /// Writes of soft-body vertices.
-    vertices: luna::luna_ecs::ChangeCursor,
+    vertices: luna::luna_ecs::ChangeFeed,
     looks: QueryState<&'static Looks>,
     soft_bodies: QueryState<(Entity, &'static SoftBody)>,
     /// Ragdoll parts whose body did not exist yet.
@@ -112,9 +112,14 @@ fn draw_bodies(registry: &mut Registry, logs: &mut Logs) {
             new.extend(changes.filter(|c| c.1 == ChangeKind::Inserted).map(|c| c.0));
         }
     }
-    let mut soft = match registry.read_changes(&mut logs.vertices) {
-        Some(moved) => moved.to_vec(),
-        None => {
+    let mut soft = match logs.vertices.poll(registry, |w| {
+        vec![luna::luna_ecs::ChangeLogKey::Blob(
+            w.register_blob(VERTICES_BLOB),
+        )]
+    }) {
+        luna::luna_ecs::Poll::Changed(moved) => moved,
+        luna::luna_ecs::Poll::Nothing => Vec::new(),
+        luna::luna_ecs::Poll::Missed => {
             let mut all = Vec::new();
             logs.soft_bodies.for_each(registry, |(e, _)| all.push(e));
             all

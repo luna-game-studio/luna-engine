@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use luna_ecs::{ChangeCursor, Entity, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_renderer::Texture;
 use luna_scene::{Asset, AssetId};
 use luna_text::rich::RichDoc;
@@ -18,29 +18,26 @@ use crate::text::UiFont;
 /// The assets imported since the labels last followed them.
 #[derive(Default)]
 pub(super) struct Assets {
-    changes: Option<ChangeCursor>,
+    feed: ChangeFeed,
     pending: Vec<Entity>,
 }
 
 impl Assets {
     /// Notes the assets imported since the last call (all of them the first time).
     pub(super) fn refresh(&mut self, registry: &mut Registry) {
-        let Some(id) = registry.component_id::<Asset>() else {
+        if registry.component_id::<Asset>().is_none() {
             return;
-        };
-        let read = match &mut self.changes {
-            Some(c) => registry.read_changes(c).map(<[Entity]>::to_vec),
-            None => {
-                self.changes = Some(registry.track_changes(id));
-                None
-            }
-        };
-        let changed = read.unwrap_or_else(|| {
-            crate::all::<Asset>(registry)
+        }
+        let changed = match self.feed.poll(registry, |w| {
+            vec![ChangeLogKey::Component(w.register::<Asset>())]
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => return,
+            Poll::Missed => crate::all::<Asset>(registry)
                 .into_iter()
                 .map(|(e, _)| e)
-                .collect()
-        });
+                .collect(),
+        };
         self.pending.extend(changed);
     }
 

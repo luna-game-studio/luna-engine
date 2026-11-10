@@ -59,6 +59,10 @@ _Avoid_: Scene graph, parenting (as a noun)
 A bounded, per-Component (or per-Blob-name) record of which Entities were inserted, written or removed, read with a cursor by readers whose work follows changes.
 _Avoid_: Dirty list, change events
 
+**Change Feed**:
+The set of Change Logs one reader follows, with its place in each: a poll returns the Entities changed since the last one, each once, or says the reader must look at every Entity again because it was not following them yet or a log dropped entries it had not read.
+_Avoid_: Change tracker, dirty set, listener
+
 **Write Marking**:
 Stamping only the rows a System actually wrote, so change ticks and Change Logs show real changes.
 _Avoid_: Dirty flag

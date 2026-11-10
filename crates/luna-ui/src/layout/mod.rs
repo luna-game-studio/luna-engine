@@ -21,7 +21,7 @@ pub mod place;
 use std::collections::HashMap;
 
 use arrangers::{Arranger, Me, arranged, kid, min_max};
-use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, Registry};
+use luna_ecs::{ChangeCursor, ChangeFeed, Component, Entity, Hierarchy, Registry};
 
 use crate::*;
 
@@ -290,7 +290,7 @@ pub(crate) struct Cache {
     /// Nodes left over when a frame ran out of rounds, with what they redo.
     carry: Vec<(Entity, u8)>,
     /// Where the `UiKind` log was read to turn requested kinds into nodes.
-    kinds: Option<ChangeCursor>,
+    kinds: ChangeFeed,
     styles: style::Styles,
     pub events: events::Pending,
     measures: Measures,
@@ -400,7 +400,7 @@ impl Cache {
             full: true,
             dirty: false,
             carry: Vec::new(),
-            kinds: None,
+            kinds: ChangeFeed::default(),
             styles: style::Styles::new(registry),
             events: events::Pending::default(),
             measures,

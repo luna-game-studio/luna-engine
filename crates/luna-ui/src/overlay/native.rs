@@ -9,7 +9,7 @@
 //! window. Pointer input from the OS window is moved by the window's position into the
 //! screen's space and reaches only its nodes; the main window's input never reaches it.
 
-use luna_ecs::{ChangeCursor, Component, Entity, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Component, Entity, Poll, Registry};
 use luna_platform_module::{
     InputEvent, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP,
     NATIVE_RESIZABLE, NATIVE_TRANSPARENT, NativeWindow, NativeWindows, PLATFORM, Window,
@@ -156,17 +156,20 @@ fn set<T: Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) {
 /// `luna.ui.native` (`PreUpdate`): a native window the OS resized (its `Window`, written by
 /// `luna.platform`, changed to another size than asked) takes that size, unless `luna.ui` or
 /// the game changed its size since asking.
-pub(crate) struct OsSizes(ChangeCursor);
+pub(crate) struct OsSizes(ChangeFeed);
 
 impl OsSizes {
-    pub fn new(registry: &mut Registry) -> Self {
-        let id = registry.register::<Window>();
-        OsSizes(registry.track_changes(id))
+    pub fn new() -> Self {
+        OsSizes(ChangeFeed::default())
     }
 
     pub fn run(&mut self, registry: &mut Registry) {
-        let changed = registry.read_changes(&mut self.0).map(<[Entity]>::to_vec);
-        for e in changed.unwrap_or_default() {
+        let Poll::Changed(changed) = self.0.poll(registry, |w| {
+            vec![ChangeLogKey::Component(w.register::<Window>())]
+        }) else {
+            return;
+        };
+        for e in changed {
             let (Some(&n), Some(&os)) =
                 (registry.get::<NativeWindow>(e), registry.get::<Window>(e))
             else {

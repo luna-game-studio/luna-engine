@@ -1,10 +1,10 @@
 //! Where the Registry's mesh and texture entities sit on the GPU: slots keyed by entity, ranges in
 //! the geometry pools, and the change logs the renderer follows them by.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
-use luna_ecs::{ChangeCursor, Entity, Registry};
+use luna_ecs::Entity;
 
 /// First-fit allocator of element ranges in a pool. Freed ranges merge with their neighbours;
 /// a free range at the end shrinks the pool's used length.
@@ -100,34 +100,6 @@ impl EntitySlots {
         self.entities[slot as usize] = None;
         self.free.push(slot);
         Some(slot)
-    }
-}
-
-/// Cursors on the change logs of an asset kind's components and blobs.
-#[derive(Default)]
-pub(crate) struct Logs(Option<Vec<ChangeCursor>>);
-
-impl Logs {
-    /// The entities logged since the last call, each once; `None` on the first call and after a
-    /// log dropped entries, when the caller must look at every entity of the kind. `track`
-    /// starts the cursors then.
-    pub fn changed(
-        &mut self,
-        registry: &mut Registry,
-        track: impl FnOnce(&mut Registry) -> Vec<ChangeCursor>,
-    ) -> Option<Vec<Entity>> {
-        let logged = self.0.as_mut().and_then(|cursors| {
-            let mut all = vec![];
-            for c in cursors {
-                all.extend_from_slice(registry.read_changes(c)?);
-            }
-            Some(all)
-        });
-        if logged.is_none() {
-            self.0 = Some(track(registry));
-        }
-        let mut seen = HashSet::new();
-        logged.map(|all| all.into_iter().filter(|e| seen.insert(*e)).collect())
     }
 }
 

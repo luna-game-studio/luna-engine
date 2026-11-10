@@ -49,8 +49,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    CORE, ChangeCursor, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, QueryState,
-    Registry, Stage, SystemDesc, component,
+    CORE, ChangeFeed, ChangeLogKey, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, Poll,
+    QueryState, Registry, Stage, SystemDesc, component,
 };
 
 /// Name of the scene module.
@@ -227,9 +227,9 @@ pub struct SceneModule;
 /// What the module's systems share.
 #[derive(Default)]
 struct State {
-    /// Where propagation stopped reading the change logs of `Transform`, `Hierarchy` and
-    /// `Visibility`; `None` makes the next run look at every entity.
-    cursors: Option<[ChangeCursor; 3]>,
+    /// The change logs of `Transform`, `Hierarchy` and `Visibility`, and where propagation
+    /// stopped reading them; its first poll looks at every entity.
+    feed: ChangeFeed,
     /// `GlobalTransform` of each interpolated entity after the previous and the last fixed step.
     steps: HashMap<Entity, (GlobalTransform, GlobalTransform)>,
 }
@@ -328,25 +328,20 @@ impl Module for SceneModule {
 /// once; every entity with a `Transform` or a `GlobalTransform` when the logs cannot tell.
 fn dirty(registry: &mut Registry, state: &mut State) -> Vec<Entity> {
     let mut seen = HashSet::new();
-    if let Some(cursors) = &mut state.cursors {
-        let mut out = Vec::new();
-        let complete = cursors.iter_mut().all(|c| match registry.read_changes(c) {
-            Some(es) => {
-                out.extend(es.iter().filter(|e| seen.insert(**e)));
-                true
-            }
-            None => false,
-        });
-        if complete {
-            return out;
-        }
+    let read = state.feed.poll(registry, |w| {
+        [
+            w.register::<Transform>(),
+            w.register::<Hierarchy>(),
+            w.register::<Visibility>(),
+        ]
+        .map(ChangeLogKey::Component)
+        .to_vec()
+    });
+    match read {
+        Poll::Changed(dirty) => return dirty,
+        Poll::Nothing => return Vec::new(),
+        Poll::Missed => {}
     }
-    let ids = [
-        registry.register::<Transform>(),
-        registry.register::<Hierarchy>(),
-        registry.register::<Visibility>(),
-    ];
-    state.cursors = Some(ids.map(|id| registry.track_changes(id)));
     let mut all = Vec::new();
     registry
         .query::<(Entity, &Transform)>()

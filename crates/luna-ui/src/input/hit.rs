@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{ChangeCursor, Entity, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 
 use crate::*;
 
@@ -118,7 +118,7 @@ pub(crate) fn has_point(registry: &Registry, e: Entity, p: [f32; 2]) -> bool {
 pub(crate) static HITS: luna_app::Slot<Hits> = luna_app::Slot::new();
 
 pub(crate) struct Hits {
-    logs: Vec<ChangeCursor>,
+    feed: ChangeFeed,
     /// The bounding box (root units: x0, y0, x1, y1) of a node's rect and its descendants'.
     bounds: HashMap<Entity, [f32; 4]>,
     roots: HashMap<Entity, Vec<Entity>>,
@@ -127,19 +127,13 @@ pub(crate) struct Hits {
 
 impl Hits {
     pub(crate) fn new(registry: &mut Registry) -> Self {
-        let ids = [
-            registry.register::<UiGlobal>(),
-            registry.register::<UiRect>(),
-            registry.register::<UiCanvas>(),
-            registry.register::<UiNode>(),
-            registry.register::<luna_ecs::Hierarchy>(),
-        ];
-        let logs = ids
-            .into_iter()
-            .map(|id| registry.track_changes(id))
-            .collect();
+        registry.register::<UiGlobal>();
+        registry.register::<UiRect>();
+        registry.register::<UiCanvas>();
+        registry.register::<UiNode>();
+        registry.register::<luna_ecs::Hierarchy>();
         Hits {
-            logs,
+            feed: ChangeFeed::default(),
             bounds: HashMap::new(),
             roots: HashMap::new(),
             kids: HashMap::new(),
@@ -147,11 +141,19 @@ impl Hits {
     }
 
     /// Forgets everything once anything it was computed from changed.
-    fn refresh(&mut self, registry: &Registry) {
-        let mut changed = false;
-        for c in &mut self.logs {
-            changed |= registry.read_changes(c).is_none_or(|l| !l.is_empty());
-        }
+    fn refresh(&mut self, registry: &mut Registry) {
+        let changed = matches!(
+            self.feed.poll(registry, |w| {
+                vec![
+                    ChangeLogKey::Component(w.register::<UiGlobal>()),
+                    ChangeLogKey::Component(w.register::<UiRect>()),
+                    ChangeLogKey::Component(w.register::<UiCanvas>()),
+                    ChangeLogKey::Component(w.register::<UiNode>()),
+                    ChangeLogKey::Component(w.register::<luna_ecs::Hierarchy>()),
+                ]
+            }),
+            Poll::Missed | Poll::Changed(_)
+        );
         if changed {
             self.bounds.clear();
             self.roots.clear();
@@ -218,7 +220,7 @@ fn outside([x0, y0, x1, y1]: [f32; 4], p: [f32; 2]) -> bool {
 
 /// The topmost node of `e`'s subtree (top-level descendants aside) under `p`.
 fn find_at(
-    registry: &Registry,
+    registry: &mut Registry,
     e: Entity,
     p: [f32; 2],
     parent_enabled: bool,
@@ -271,7 +273,7 @@ fn hit_roots(registry: &Registry, root: Entity) -> Vec<Entity> {
 }
 
 /// The node under `p` (root units) in `root`'s tree.
-pub(crate) fn find_in(registry: &Registry, root: Entity, p: [f32; 2]) -> Option<Entity> {
+pub(crate) fn find_in(registry: &mut Registry, root: Entity, p: [f32; 2]) -> Option<Entity> {
     let input = registry
         .get::<UiRoot>(root)
         .is_some_and(|r| r.flags & ROOT_DISABLE_INPUT == 0);

@@ -1,6 +1,6 @@
 use luna_ecs::{
-    BlobId, ChangeCursor, ChannelId, Component, Entity, EventCursor, Hierarchy, QueryState,
-    Registry, ScalarKind, Symbol, component,
+    BlobId, ChangeFeed, ChangeLogKey, ChannelId, Component, Entity, EventCursor, Hierarchy, Poll,
+    QueryState, Registry, ScalarKind, Symbol, component,
 };
 
 use crate::TimerFired;
@@ -417,11 +417,11 @@ fn number(kind: ScalarKind, b: &[u8]) -> Option<f64> {
 pub(crate) struct Watch {
     blob: BlobId,
     all_defs: QueryState<(Entity, &'static StateMachineDef)>,
-    /// Change logs of `StateMachineDef`, `Transition` and `Hierarchy`.
-    logs: [ChangeCursor; 3],
-    /// Sorted by entity; made from a full pass while `synced` is false.
+    /// The change logs of `StateMachineDef`, `Transition` and `Hierarchy`, and where they were
+    /// read to.
+    feed: ChangeFeed,
+    /// Sorted by entity; made from a full pass on the feed's first poll.
     defs: Vec<Def>,
-    synced: bool,
     /// (channel symbol, cursor, byte offset of the record's first entity field); the first is
     /// `TimerFired`.
     channels: Vec<(u32, EventCursor, Option<usize>)>,
@@ -431,18 +431,15 @@ pub(crate) struct Watch {
 
 impl Watch {
     pub(crate) fn new(registry: &mut Registry, blob: &str) -> Watch {
-        let ids = [
-            registry.register::<StateMachineDef>(),
-            registry.register::<Transition>(),
-            registry.register::<Hierarchy>(),
-        ];
+        registry.register::<StateMachineDef>();
+        registry.register::<Transition>();
+        registry.register::<Hierarchy>();
         let timers = registry.channel_cursor(crate::timer_channel(registry));
         Watch {
             blob: registry.register_blob(blob),
             all_defs: registry.query(),
-            logs: ids.map(|id| registry.track_changes(id)),
+            feed: ChangeFeed::default(),
             defs: Vec::new(),
-            synced: false,
             channels: vec![(registry.intern(TimerFired::NAME).0, timers, None)],
             pending: Vec::new(),
         }
@@ -506,23 +503,28 @@ impl Watch {
     /// Brings the cached definitions up to date: the logged entities and their parents are
     /// looked at again; after a missed log, every definition.
     fn sync(&mut self, registry: &mut Registry) {
-        let mut dirty = Vec::new();
-        let mut missed = !self.synced;
-        for log in &mut self.logs {
-            match registry.read_changes(log) {
-                Some(es) => dirty.extend_from_slice(es),
-                None => missed = true,
+        let mut dirty = match self.feed.poll(registry, |w| {
+            [
+                w.register::<StateMachineDef>(),
+                w.register::<Transition>(),
+                w.register::<Hierarchy>(),
+            ]
+            .map(ChangeLogKey::Component)
+            .to_vec()
+        }) {
+            Poll::Changed(dirty) => {
+                let parents: Vec<Entity> =
+                    dirty.iter().filter_map(|&e| registry.parent(e)).collect();
+                dirty.into_iter().chain(parents).collect()
             }
-        }
-        if missed {
-            self.defs.clear();
-            dirty.clear();
-            self.all_defs.for_each(registry, |(e, _)| dirty.push(e));
-        } else {
-            let parents: Vec<Entity> = dirty.iter().filter_map(|&e| registry.parent(e)).collect();
-            dirty.extend(parents);
-        }
-        self.synced = true;
+            Poll::Nothing => return,
+            Poll::Missed => {
+                self.defs.clear();
+                let mut all = Vec::new();
+                self.all_defs.for_each(registry, |(e, _)| all.push(e));
+                all
+            }
+        };
         dirty.sort();
         dirty.dedup();
         for e in dirty {

@@ -20,7 +20,7 @@ pub mod roles;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use luna_ecs::{ChangeCursor, Entity, Hierarchy, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Hierarchy, Poll, Registry};
 pub use luna_platform::accesskit;
 use luna_platform::accesskit::{
     Affine, Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
@@ -416,7 +416,7 @@ fn build(registry: &mut Registry, native: Option<Entity>) -> A11yTree {
 pub(crate) struct A11y {
     main: Reader,
     windows: HashMap<Entity, Reader>,
-    announcement: ChangeCursor,
+    announcement: ChangeFeed,
     /// The focus last announced through the live region (outer none: nothing yet).
     spoken: Option<Option<Entity>>,
 }
@@ -431,16 +431,16 @@ struct Reader {
     request: Option<u32>,
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
-    watch: Vec<ChangeCursor>,
+    watch: ChangeFeed,
 }
 
 impl A11y {
     pub(crate) fn new(registry: &mut Registry) -> Self {
-        let blob = registry.register_blob(ANNOUNCEMENT);
+        registry.register_blob(ANNOUNCEMENT);
         A11y {
             main: Reader::new(None),
             windows: HashMap::new(),
-            announcement: registry.track_blob_changes(blob),
+            announcement: ChangeFeed::default(),
             spoken: None,
         }
     }
@@ -451,9 +451,13 @@ impl A11y {
             .and_then(|p| registry.get::<ScreenReader>(p))
             .copied();
         let services = luna_platform_module::services(registry);
-        let announced = registry
-            .read_changes(&mut self.announcement)
-            .is_none_or(|c| !c.is_empty());
+        let announced = matches!(
+            self.announcement
+                .poll(registry, |w| vec![ChangeLogKey::Blob(
+                    w.register_blob(ANNOUNCEMENT)
+                )]),
+            Poll::Missed | Poll::Changed(_)
+        );
         self.run_windows(registry, services.as_ref());
         let (Some(reader), Some(services)) = (reader.filter(|r| r.active != 0), services) else {
             self.main = Reader::new(None);
@@ -525,7 +529,7 @@ impl Reader {
             sent: HashMap::new(),
             request: None,
             focus: WINDOW_NODE,
-            watch: Vec::new(),
+            watch: ChangeFeed::default(),
         }
     }
 
@@ -539,7 +543,7 @@ impl Reader {
     ) -> Option<TreeUpdate> {
         if self.request != Some(requests) {
             self.request = Some(requests);
-            self.watch = watch(registry);
+            self.watch.start(registry, watch);
             self.whole(registry)
         } else {
             self.changes(registry, announced)
@@ -561,13 +565,11 @@ impl Reader {
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
     fn changes(&mut self, registry: &mut Registry, announced: bool) -> Option<TreeUpdate> {
-        let mut dirty: Vec<Entity> = Vec::new();
-        for c in &mut self.watch {
-            match registry.read_changes(c) {
-                Some(list) => dirty.extend_from_slice(list),
-                None => return self.whole(registry),
-            }
-        }
+        let dirty = match self.watch.poll(registry, watch) {
+            Poll::Changed(dirty) => dirty,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => return self.whole(registry),
+        };
         // A change can show in the node, its parent's children and its children's state.
         let mut seen = HashSet::new();
         let mut check = Vec::new();
@@ -644,8 +646,8 @@ impl Reader {
     }
 }
 
-/// Cursors at the end of the change logs of everything descriptions read.
-fn watch(registry: &mut Registry) -> Vec<ChangeCursor> {
+/// The change logs of everything descriptions read.
+fn watch(registry: &mut Registry) -> Vec<ChangeLogKey> {
     let mut ids = vec![
         registry.register::<Hierarchy>(),
         registry.register::<UiNode>(),
@@ -668,10 +670,7 @@ fn watch(registry: &mut Registry) -> Vec<ChangeCursor> {
     }
     ids.sort();
     ids.dedup();
-    let mut cursors: Vec<ChangeCursor> = ids
-        .into_iter()
-        .map(|id| registry.track_changes(id))
-        .collect();
+    let mut keys: Vec<ChangeLogKey> = ids.into_iter().map(ChangeLogKey::Component).collect();
     let blobs = [
         TEXT_BLOB,
         input::TOOLTIP_BLOB,
@@ -680,8 +679,7 @@ fn watch(registry: &mut Registry) -> Vec<ChangeCursor> {
         A11Y_RELATIONS,
     ];
     for name in blobs.iter().chain(roles::BLOBS) {
-        let id = registry.register_blob(name);
-        cursors.push(registry.track_blob_changes(id));
+        keys.push(ChangeLogKey::Blob(registry.register_blob(name)));
     }
-    cursors
+    keys
 }

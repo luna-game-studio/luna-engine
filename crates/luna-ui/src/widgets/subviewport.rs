@@ -183,7 +183,7 @@ pub(crate) fn out_of(registry: &Registry, e: Entity, q: [f32; 2]) -> Option<(Ent
 }
 
 /// The node under `p` (in the units of host `h`'s root) in the root `h` routes into.
-pub(crate) fn find(registry: &Registry, h: Entity, p: [f32; 2]) -> Option<Entity> {
+pub(crate) fn find(registry: &mut Registry, h: Entity, p: [f32; 2]) -> Option<Entity> {
     let root = hosted(registry, h)?;
     input::find_in_root(registry, root, inner(registry, h, p))
 }

@@ -1,7 +1,9 @@
 //! Widget kinds are Registry data: a `UiKindDef` entity names a kind, and its other components are
 //! the values a new node of the kind starts with. Any module adds a kind by spawning one.
 
-use luna_ecs::{ChangeCursor, Component, ComponentId, Entity, Hierarchy, Registry, component};
+use luna_ecs::{
+    ChangeFeed, ChangeLogKey, Component, ComponentId, Entity, Hierarchy, Poll, Registry, component,
+};
 
 use crate::*;
 
@@ -136,32 +138,36 @@ pub(crate) fn init(registry: &mut Registry) {
 pub(crate) static DEFS: luna_app::Slot<Defs> = luna_app::Slot::new();
 
 pub(crate) struct Defs {
-    log: ChangeCursor,
+    log: ChangeFeed,
     by_name: std::collections::HashMap<u32, Entity>,
 }
 
 /// The definition of kind `name` (a symbol).
 pub fn find(registry: &mut Registry, name: u32) -> Option<Entity> {
     let mut defs = DEFS.take(registry);
-    let fresh = defs.as_mut().is_some_and(|d| {
-        let same = registry
-            .read_changes(&mut d.log)
-            .is_some_and(<[Entity]>::is_empty);
+    let mut fresh = false;
+    if let Some(d) = defs.as_mut() {
+        fresh = matches!(
+            d.log.poll(registry, |w| {
+                vec![ChangeLogKey::Component(w.register::<UiKindDef>())]
+            }),
+            Poll::Nothing
+        );
+    }
+    let fresh = fresh && {
+        let d = defs.as_ref().expect("a definition list");
         // A definition that was despawned is not logged.
         let alive = |e: &Entity| {
             registry
                 .get::<UiKindDef>(*e)
                 .is_some_and(|k| k.name == name)
         };
-        same && d.by_name.get(&name).is_none_or(alive)
-    });
+        d.by_name.get(&name).is_none_or(alive)
+    };
     let defs = match defs {
         Some(d) if fresh => d,
         kept => {
-            let log = kept.map(|d| d.log).unwrap_or_else(|| {
-                let id = registry.register::<UiKindDef>();
-                registry.track_changes(id)
-            });
+            let log = kept.map(|d| d.log).unwrap_or_default();
             let mut by_name = std::collections::HashMap::new();
             for (e, d) in all::<UiKindDef>(registry) {
                 by_name.entry(d.name).or_insert(e);
@@ -484,19 +490,17 @@ fn fill<C: Component>(
 /// Makes the entities that were given a `UiKind` but are no nodes yet nodes of that kind, from
 /// the `UiKind` change log (all of them when `cursor` is new or fell behind). An entity whose
 /// kind is not defined is left as it is.
-pub(crate) fn complete_requested(registry: &mut Registry, cursor: &mut Option<ChangeCursor>) {
-    let id = registry.register::<UiKind>();
-    let logged = match cursor {
-        Some(c) => registry.read_changes(c).map(<[Entity]>::to_vec),
-        None => None,
-    };
-    let candidates = logged.unwrap_or_else(|| {
-        *cursor = Some(registry.track_changes(id));
-        all::<UiKind>(registry)
+pub(crate) fn complete_requested(registry: &mut Registry, feed: &mut ChangeFeed) {
+    let candidates = match feed.poll(registry, |w| {
+        vec![ChangeLogKey::Component(w.register::<UiKind>())]
+    }) {
+        Poll::Changed(changed) => changed,
+        Poll::Nothing => return,
+        Poll::Missed => all::<UiKind>(registry)
             .into_iter()
             .map(|(e, _)| e)
-            .collect()
-    });
+            .collect(),
+    };
     for e in candidates {
         let Some(kind) = registry.get::<UiKind>(e).copied() else {
             continue;

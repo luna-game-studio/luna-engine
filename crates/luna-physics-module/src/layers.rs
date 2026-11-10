@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_ecs::{Entity, Registry, component};
+use luna_ecs::{ChangeLogKey, Entity, Poll, Registry, component};
 use luna_physics::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use luna_platform::log;
 use serde_json::{Value, json};
@@ -62,21 +62,20 @@ pub fn set_layers(registry: &mut Registry, layers: PhysicsLayerTable) -> Result<
 /// on the first look). A table that cannot be applied is logged and overwritten with the running
 /// layers; a removed one is put back.
 pub(crate) fn sync(registry: &mut Registry) {
-    let Some(mut cursor) = crate::physics_of_mut(registry).map(|mut p| p.layer_cursor.take())
+    let Some(mut feed) =
+        crate::physics_of_mut(registry).map(|mut p| std::mem::take(&mut p.layer_feed))
     else {
         return;
     };
-    let look = match &mut cursor {
-        Some(c) => registry.read_changes(c).is_none_or(|log| !log.is_empty()),
-        None => {
-            let id = registry.register::<PhysicsLayerTable>();
-            cursor = Some(registry.track_changes(id));
-            true
-        }
-    };
+    let look = matches!(
+        feed.poll(registry, |w| vec![ChangeLogKey::Component(
+            w.register::<PhysicsLayerTable>()
+        )]),
+        Poll::Missed | Poll::Changed(_)
+    );
     let running = {
         let mut physics = crate::physics_of_mut(registry).unwrap();
-        physics.layer_cursor = cursor;
+        physics.layer_feed = feed;
         physics.layers
     };
     if !look {
@@ -272,27 +271,19 @@ fn read_tables(registry: &mut Registry) -> Tables {
 /// Reads the [`PhysicsGroupFilter`] tables when their change logs have entries since the last
 /// look (and on the first look), and gives live bodies naming a changed table its new filter.
 pub(crate) fn sync_group_filters(registry: &mut Registry) {
-    let Some(mut cursors) = crate::physics_of_mut(registry).map(|mut p| p.filter_cursors.take())
+    let Some(mut feed) =
+        crate::physics_of_mut(registry).map(|mut p| std::mem::take(&mut p.filter_feed))
     else {
         return;
     };
-    let look = match &mut cursors {
-        Some([tables, pairs]) => {
-            let a = (registry.read_changes(tables)).is_none_or(|log| !log.is_empty());
-            let b = (registry.read_changes(pairs)).is_none_or(|log| !log.is_empty());
-            a || b
-        }
-        None => {
-            let id = registry.register::<PhysicsGroupFilter>();
-            let blob = registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
-            cursors = Some([
-                registry.track_changes(id),
-                registry.track_blob_changes(blob),
-            ]);
-            true
-        }
-    };
-    crate::physics_of_mut(registry).unwrap().filter_cursors = cursors;
+    let look = matches!(
+        feed.poll(registry, |w| vec![
+            ChangeLogKey::Component(w.register::<PhysicsGroupFilter>()),
+            ChangeLogKey::Blob(w.register_blob(GROUP_FILTER_PAIRS_BLOB)),
+        ]),
+        Poll::Missed | Poll::Changed(_)
+    );
+    crate::physics_of_mut(registry).unwrap().filter_feed = feed;
     if !look {
         return;
     }

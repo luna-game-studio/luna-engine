@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, Entity, QueryState, Registry, Stage, SystemDesc, component};
+use luna_ecs::{
+    ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Stage, SystemDesc, component,
+};
 use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
 use luna_ui::draw::{PIXELS_BLOB, UiTexture, spawn_texture};
 use luna_ui::{UI, UiVideo, UiVideoStream};
@@ -117,11 +119,10 @@ impl Module for VideoModule {
 
 /// The module's cache: parsed streams and each player's decoders, rebuilt from the Registry.
 struct Players {
-    started: bool,
     /// Streams read again since the players were last brought up to date.
     changed: BTreeSet<Entity>,
-    ogg_log: ChangeCursor,
-    video_log: ChangeCursor,
+    ogg_feed: ChangeFeed,
+    video_feed: ChangeFeed,
     streams: HashMap<Entity, Arc<Media>>,
     players: HashMap<Entity, Player>,
     all_players: QueryState<(Entity, &'static UiVideo)>,
@@ -143,14 +144,13 @@ impl Players {
     fn new(registry: &mut Registry) -> Players {
         registry.register::<VideoStream>();
         registry.register::<VideoAudio>();
-        let ogg = registry.register_blob(OGG_BLOB);
+        registry.register_blob(OGG_BLOB);
         registry.register_blob(PCM_BLOB);
-        let video = registry.register::<UiVideo>();
+        registry.register::<UiVideo>();
         Players {
-            started: false,
             changed: BTreeSet::new(),
-            ogg_log: registry.track_blob_changes(ogg),
-            video_log: registry.track_changes(video),
+            ogg_feed: ChangeFeed::default(),
+            video_feed: ChangeFeed::default(),
             streams: HashMap::new(),
             players: HashMap::new(),
             all_players: registry.query(),
@@ -159,15 +159,18 @@ impl Players {
     }
 
     fn streams(&mut self, registry: &mut Registry) {
-        let ogg = registry.register_blob(OGG_BLOB);
-        let read = match registry.read_changes(&mut self.ogg_log) {
-            Some(c) if self.started => c.to_vec(),
-            _ => {
+        let read = match self.ogg_feed.poll(registry, |w| {
+            vec![ChangeLogKey::Blob(w.register_blob(OGG_BLOB))]
+        }) {
+            Poll::Changed(c) => c,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
                 let mut all = vec![];
                 self.all_streams.for_each(registry, |(e, _)| all.push(e));
                 all
             }
         };
+        let ogg = registry.register_blob(OGG_BLOB);
         for s in read {
             if self.parse(registry, s, ogg) {
                 self.changed.insert(s);
@@ -176,10 +179,13 @@ impl Players {
     }
 
     fn players(&mut self, registry: &mut Registry) {
-        let fresh = !std::mem::replace(&mut self.started, true);
         let changed = std::mem::take(&mut self.changed);
-        let mut visit: BTreeSet<Entity> = match registry.read_changes(&mut self.video_log) {
-            Some(c) if !fresh && changed.is_empty() => c.iter().copied().collect(),
+        let read = self.video_feed.poll(registry, |w| {
+            vec![ChangeLogKey::Component(w.register::<UiVideo>())]
+        });
+        let mut visit: BTreeSet<Entity> = match read {
+            Poll::Changed(c) if changed.is_empty() => c.into_iter().collect(),
+            Poll::Nothing if changed.is_empty() => BTreeSet::new(),
             _ => {
                 let mut all = BTreeSet::new();
                 self.all_players.for_each(registry, |(e, _)| {

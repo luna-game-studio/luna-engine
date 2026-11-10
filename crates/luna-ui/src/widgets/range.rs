@@ -10,7 +10,7 @@ mod progress;
 mod scroll_bar;
 mod slider;
 
-use luna_ecs::{Entity, Registry, component};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, InputEvent};
 
 use crate::layout::MeasureFn;
@@ -451,10 +451,12 @@ pub fn unshare(registry: &mut Registry, e: Entity) -> Result<(), String> {
 /// value widgets' own frame (drags ending with visibility, animations, parts).
 pub(crate) fn sync(registry: &mut Registry) {
     let kept = FOLLOW.take(registry);
-    let mut f = kept.unwrap_or_else(|| Follow::new(registry));
-    let ranges = match registry.read_changes(&mut f.ranges) {
-        Some(list) if f.started => {
-            let mut list = list.to_vec();
+    let mut f = kept.unwrap_or_else(Follow::new);
+    let ranges = match f.ranges.poll(registry, |w| {
+        vec![ChangeLogKey::Component(w.register::<UiRange>())]
+    }) {
+        Poll::Changed(list) => {
+            let mut list = list;
             list.sort_unstable();
             list.dedup();
             let ranges: Vec<_> = list
@@ -469,7 +471,8 @@ pub(crate) fn sync(registry: &mut Registry) {
             }
             ranges
         }
-        _ => {
+        Poll::Nothing => Vec::new(),
+        Poll::Missed => {
             let ranges = all::<UiRange>(registry);
             let shared = ranges.iter().filter(|(_, r)| r.share.is_some());
             f.members = shared.map(|&(e, _)| e).collect();
@@ -506,20 +509,22 @@ pub(crate) fn sync(registry: &mut Registry) {
             }
         }
     }
-    let sliders = match registry.read_changes(&mut f.sliders) {
-        Some(list) if f.started => {
-            let mut list = list.to_vec();
+    let sliders = match f.sliders.poll(registry, |w| {
+        vec![ChangeLogKey::Component(w.register::<UiSlider>())]
+    }) {
+        Poll::Changed(list) => {
+            let mut list = list;
             list.sort_unstable();
             list.dedup();
             list
         }
-        _ => all::<UiSlider>(registry)
+        Poll::Nothing => Vec::new(),
+        Poll::Missed => all::<UiSlider>(registry)
             .into_iter()
             .map(|(e, _)| e)
             .collect(),
     };
     slider::sync(registry, &sliders, &mut f.dragging);
-    f.started = true;
     FOLLOW.put(registry, f);
     // shortcut: every scroll bar and progress bar is visited each frame; follow their change
     // logs when they are many.
@@ -531,10 +536,8 @@ pub(crate) fn sync(registry: &mut Registry) {
 pub(crate) static FOLLOW: luna_app::Slot<Follow> = luna_app::Slot::new();
 
 pub(crate) struct Follow {
-    ranges: luna_ecs::ChangeCursor,
-    sliders: luna_ecs::ChangeCursor,
-    /// Whether a first pass visited every range.
-    started: bool,
+    ranges: ChangeFeed,
+    sliders: ChangeFeed,
     /// Ranges whose `share` names another range.
     members: std::collections::HashSet<Entity>,
     /// Sliders being dragged.
@@ -542,13 +545,10 @@ pub(crate) struct Follow {
 }
 
 impl Follow {
-    fn new(registry: &mut Registry) -> Self {
-        let r = registry.register::<UiRange>();
-        let s = registry.register::<UiSlider>();
+    fn new() -> Self {
         Follow {
-            ranges: registry.track_changes(r),
-            sliders: registry.track_changes(s),
-            started: false,
+            ranges: ChangeFeed::default(),
+            sliders: ChangeFeed::default(),
             members: Default::default(),
             dragging: Default::default(),
         }

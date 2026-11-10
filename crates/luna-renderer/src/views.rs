@@ -6,10 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use luna_ecs::{Entity, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::assets::Logs;
 use crate::{Camera, DirectionalLight, PointLight};
 
 #[repr(C)]
@@ -130,7 +129,7 @@ impl Cameras {
 pub(crate) struct SceneLights {
     pub cameras: Cameras,
     pub lights: Lights,
-    logs: Logs,
+    logs: ChangeFeed,
 }
 
 impl SceneLights {
@@ -145,25 +144,28 @@ impl SceneLights {
             registry.register::<RenderTransform>(),
             registry.register::<InheritedVisibility>(),
         ];
-        let logged = self.logs.changed(registry, |w| {
-            ids.iter().map(|&id| w.track_changes(id)).collect()
-        });
-        let changed = logged.unwrap_or_else(|| {
-            let mut all: Vec<Entity> = self.cameras.by_entity.keys().copied().collect();
-            all.extend(self.lights.owners.iter().map(|(e, _)| *e));
-            registry
-                .query::<(Entity, &Camera)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            registry
-                .query::<(Entity, &DirectionalLight)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            registry
-                .query::<(Entity, &PointLight)>()
-                .for_each(registry, |(e, _)| all.push(e));
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        let changed = match self.logs.poll(registry, |_| {
+            ids.iter().map(|&id| ChangeLogKey::Component(id)).collect()
+        }) {
+            Poll::Changed(changed) => changed,
+            Poll::Nothing => Vec::new(),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.cameras.by_entity.keys().copied().collect();
+                all.extend(self.lights.owners.iter().map(|(e, _)| *e));
+                registry
+                    .query::<(Entity, &Camera)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                registry
+                    .query::<(Entity, &DirectionalLight)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                registry
+                    .query::<(Entity, &PointLight)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+        };
         for e in changed {
             self.update(registry, e);
         }
