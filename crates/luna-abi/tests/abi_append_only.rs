@@ -250,7 +250,7 @@ fn api_descriptions_round_trip_and_the_append_only_check_reads_them() {
     let files = api_files();
     assert_eq!(
         files.len(),
-        30,
+        33,
         "every table's description and lock are found"
     );
     for text in files.iter().flat_map(|(l, c)| [l, c]) {

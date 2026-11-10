@@ -995,7 +995,7 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
             let list = app.world.spawn((MaterialSlots { materials },));
             app.world
                 .query::<&mut MeshInstance>()
-                .for_each(&mut app.world, |m| m.material = Some(list));
+                .for_each(&mut app.world, |mut m| m.material = Some(list));
             if stats(&mut app)["bindless"] != json!(bindless) {
                 continue;
             }

@@ -324,7 +324,7 @@ fn source_mesh(
             Some(i) => i.into_u32().collect(),
             None => (0..count).collect(),
         };
-        if indices.len() % 3 != 0 || indices.iter().any(|&i| i >= count) {
+        if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i >= count) {
             return Err(status::INVALID);
         }
         let mut normals: Vec<[f32; 3]> = r.read_normals().map_or(vec![], Iterator::collect);
@@ -362,8 +362,8 @@ fn source_mesh(
 /// their area.
 fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut sum = vec![Vec3::ZERO; positions.len()];
-    for t in indices.chunks_exact(3) {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(positions[i as usize]));
+    for t in indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| Vec3::from_array(positions[i as usize]));
         let n = (b - a).cross(c - a);
         for &i in t {
             sum[i as usize] += n;
