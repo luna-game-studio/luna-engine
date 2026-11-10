@@ -62,13 +62,19 @@ fn description_id(text: &str) -> String {
 /// The scene, its meshes and texture referenced by asset id.
 const SCENE: &str = include_str!("../assets/scene.luna");
 
-/// The demo App: the engine modules, the `demo` plugin and the scene.
+/// The demo App: the engine modules, the `demo` plugin and the scene, with the project root
+/// `assets`.
 pub fn app(renderer: RendererConfig) -> App {
+    app_in(renderer, "assets")
+}
+
+/// The demo App over the project at `root`.
+pub fn app_in(renderer: RendererConfig, root: &str) -> App {
     let mut app = App::new();
     // `luna.assets` first, so the modules after it register their data kinds with it.
     app.add_module(luna::luna_scene::SceneModule)
         .expect("luna.scene module");
-    app.add_module(AssetsModule::default())
+    app.add_module(AssetsModule::new(root))
         .expect("luna.assets module");
     app.add_module(PlatformModule).expect("platform module");
     app.add_module(RendererModule::new(renderer))
