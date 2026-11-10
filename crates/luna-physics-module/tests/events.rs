@@ -4,9 +4,7 @@ mod common;
 
 use luna_app::App;
 use luna_ecs::{Entity, EventCursor};
-use luna_physics_module::{
-    ContactEvent, MotionType, PhysicsModule, RigidBody, ShapeDesc, TriggerEvent, Velocity,
-};
+use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity};
 use luna_scene::Transform;
 use serde_json::{Value, json};
 
@@ -96,7 +94,7 @@ fn a_ball_that_reports_contacts_begins_and_ends_touching_the_ground() {
     let began = records(&mut app, CONTACTS);
     assert_eq!(began.len(), 1, "{began:?}");
     let r = &began[0];
-    assert_eq!(r["kind"], ContactEvent::BEGAN);
+    assert_eq!(r["kind"], "began");
     assert_eq!(r["entity1"], bits(ground));
     assert_eq!(r["entity2"], bits(ball));
     assert!(r["step"].as_u64().unwrap() > 0);
@@ -110,7 +108,7 @@ fn a_ball_that_reports_contacts_begins_and_ends_touching_the_ground() {
     let all = records(&mut app, CONTACTS);
     assert_eq!(all.len(), 2, "{all:?}");
     let r = &all[1];
-    assert_eq!(r["kind"], ContactEvent::ENDED);
+    assert_eq!(r["kind"], "ended");
     assert_eq!(
         (&r["entity1"], &r["entity2"]),
         (&json!(bits(ground)), &json!(bits(ball)))
@@ -154,8 +152,8 @@ fn a_ball_falling_through_a_sensor_enters_and_exits_it() {
     assert!(records(&mut app, CONTACTS).is_empty());
     let r = records(&mut app, TRIGGERS);
     assert_eq!(r.len(), 2, "{r:?}");
-    assert_eq!(r[0]["kind"], TriggerEvent::ENTERED);
-    assert_eq!(r[1]["kind"], TriggerEvent::EXITED);
+    assert_eq!(r[0]["kind"], "entered");
+    assert_eq!(r[1]["kind"], "exited");
     for r in &r {
         assert_eq!(
             (&r["sensor"], &r["other"]),
@@ -215,15 +213,7 @@ fn a_contact_rolled_back_to_touching_ends_again() {
         .iter()
         .map(|r| r["kind"].clone())
         .collect();
-    assert_eq!(
-        kinds,
-        [
-            ContactEvent::BEGAN,
-            ContactEvent::ENDED,
-            ContactEvent::ENDED
-        ]
-        .map(|k| json!(k))
-    );
+    assert_eq!(kinds, ["began", "ended", "ended"].map(|k| json!(k)));
 }
 
 /// Every record a pile of balls dropped on the ground and through a sensor sends in `frames`
@@ -269,7 +259,7 @@ fn records_carry_the_fixed_step_they_were_sent_in() {
     common::settings(&mut app).paused = false;
     run(&mut app, 30);
     let (step, record) = &events(&mut app, CONTACTS)[0];
-    assert_eq!(record["kind"], ContactEvent::BEGAN);
+    assert_eq!(record["kind"], "began");
     assert_eq!(record["step"], *step);
     assert!(*step > 5, "{step}");
 }

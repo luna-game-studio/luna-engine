@@ -162,6 +162,44 @@ fn a_component_registered_from_json_can_be_found_and_described() {
 }
 
 #[test]
+fn json_descriptors_carry_hints_both_ways() {
+    let app = App::new();
+    let fields = json!([
+        {"name": "speed", "offset": 0, "kind": "f32", "count": 1, "hint": {"unit": "m/s"}},
+        {"name": "mode", "offset": 4, "kind": "u32", "count": 1,
+         "hint": {"values": {"walk": 0, "run": 1}}},
+        {"name": "tag", "offset": 8, "kind": "u32", "count": 1, "hint": {"symbol": true}}]);
+    let desc = json!({"name": "c::Mover", "size": 12, "align": 4, "fields": fields});
+    let id = register(&app, desc.clone());
+    let mut buf = LunaBuf::default();
+    assert_eq!(
+        unsafe { luna_component_describe(app.0, id, &mut buf) },
+        LUNA_OK
+    );
+    assert_eq!(json_of(buf), desc);
+
+    let set = r#"{"mode": "run", "tag": "hero"}"#;
+    let e = spawn(&app, &[id], &[0; 12]);
+    let status = unsafe { luna_entity_set_json(app.0, e, id, c(set), set.len()) };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    assert_eq!(
+        get_json(&app, e, id),
+        json!({"speed": 0.0, "mode": "run", "tag": "hero"})
+    );
+
+    let mut found = u32::MAX;
+    let mut other = desc.clone();
+    other["fields"][0]["hint"] = json!({"unit": "km"});
+    let other = other.to_string();
+    let status = unsafe { luna_component_register(app.0, c(&other), other.len(), &mut found) };
+    assert_eq!(status, LUNA_ERR_CONFLICT, "other hints are another layout");
+    let unfit = r#"{"name": "c::Unfit", "size": 1, "align": 1,
+        "fields": [{"name": "on", "offset": 0, "kind": "bool", "hint": {"unit": "m"}}]}"#;
+    let status = unsafe { luna_component_register(app.0, c(unfit), unfit.len(), &mut found) };
+    assert_eq!(status, LUNA_ERR_INVALID);
+}
+
+#[test]
 fn entities_are_spawned_from_packed_bytes_and_read_as_bytes_or_json() {
     let app = App::new();
     let (p, s) = (pos(&app), score(&app));

@@ -48,6 +48,7 @@ component! {
         pub sensor: Entity,
         pub other: Entity,
         pub sub_shape_other: u32,
+        #[values(entered = TriggerEvent::ENTERED, exited = TriggerEvent::EXITED)]
         pub kind: u32,
     }
 }
