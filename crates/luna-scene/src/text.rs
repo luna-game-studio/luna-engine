@@ -27,6 +27,24 @@ fn component_name(registry: &Registry, id: ComponentId) -> String {
         .unwrap_or_default()
 }
 
+/// The name prefix of the section that replaces a part of an import with another file:
+/// `[entity root/<part> use=@path#id]`. The reader takes it back in `import::used`.
+pub(crate) const PART_SECTION_ROOT: &str = "root/";
+
+/// The section that replaces part `part` of an import with the asset `to`, as the format writes
+/// it: `[entity root/<part> use=@path#id]`.
+pub(crate) fn part_use_section(part: &str, to: luna_format::Value) -> String {
+    let doc = luna_format::Document {
+        sections: vec![luna_format::Section {
+            kind: "entity".into(),
+            name: Some(format!("{PART_SECTION_ROOT}{part}")),
+            attrs: vec![("use".into(), to)],
+            ..Default::default()
+        }],
+    };
+    luna_format::write(&doc)
+}
+
 /// The asset `v` references, for attribute `key`; component and field are left empty.
 pub(crate) fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
     match v {
@@ -1536,5 +1554,35 @@ pub(crate) fn field_value(
                 Value::Tuple(xs)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The section the extraction appends must read back as the record that replaces the part:
+    /// the writer and the reader agree on the name prefix, the attribute and the quoting.
+    #[test]
+    fn a_part_section_written_by_the_format_reads_back_as_a_use_record() {
+        let id = luna_format::AssetId::new_random(|_| false);
+        let to = Value::Asset {
+            path: "paint/red.luna".into(),
+            id: Some(id.to_string()),
+            part: None,
+        };
+        let text = part_use_section("lid", to.clone());
+        assert_eq!(
+            text,
+            format!("[entity {PART_SECTION_ROOT}lid use={}]\n", to.to_text()),
+            "one section, written the way the format writes one"
+        );
+
+        let doc = luna_format::parse(&text).expect("the text it wrote");
+        let used = crate::import::used(&doc.sections);
+        assert_eq!(used.len(), 1, "the reader takes it back: {text}");
+        assert_eq!(used[0].0, "lid");
+        assert!(matches!(used[0].1.part.as_str(), ""));
+        assert_eq!(used[0].1.path, "paint/red.luna");
     }
 }

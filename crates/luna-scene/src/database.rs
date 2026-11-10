@@ -267,6 +267,16 @@ pub fn find_path(registry: &Registry, path: &str) -> Option<Entity> {
     find(registry, id)
 }
 
+/// Whether the project knows an asset by `id` or `path`, whether or not it is loaded: the
+/// difference between "no such asset" and "its import failed".
+pub fn known(registry: &Registry, id: Option<u64>, path: &str) -> bool {
+    let Some(db) = get(registry) else {
+        return false;
+    };
+    let db = lock(&db);
+    id.is_some_and(|id| db.path_of(id).is_some()) || (!path.is_empty() && db.id_of(path).is_some())
+}
+
 /// The path in the project of the asset with id `id`.
 pub fn asset_path(registry: &Registry, id: u64) -> Option<String> {
     Some(lock(&get(registry)?).path_of(id)?.to_string())

@@ -421,10 +421,13 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
         Err(m) if m.is_empty() => status::NOT_FOUND,
         Err(m) => {
             log::error!("luna.assets.v1: {m}");
-            if m.contains("no file") || m.contains("not found") {
-                status::NOT_FOUND
-            } else {
+            // Whether the project knows an asset by that id or path, rather than what the
+            // message happens to say: known means its import failed.
+            let known = database::known(call.registry.read(), id, &path);
+            if known {
                 status::FAILED
+            } else {
+                status::NOT_FOUND
             }
         }
     }
@@ -1291,8 +1294,16 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             if let Some((source, part)) = part {
                 let file = format!("{source}.luna");
                 let text = String::from_utf8_lossy(&database::read(&root_dir, &file)?).into_owned();
-                let to = luna_format::Value::Asset { path: path.clone(), id: Some(id_text(id)), part: None };
-                let text = format!("{}\n\n[entity root/{part} use={}]\n", text.trim_end(), to.to_text());
+                let to = luna_format::Value::Asset {
+                    path: path.clone(),
+                    id: Some(id_text(id)),
+                    part: None,
+                };
+                // The section's text comes from the format's writer, so the value is quoted the
+                // way the reader expects; the file before it is kept byte for byte, comments
+                // and all.
+                let section = crate::text::part_use_section(&part, to);
+                let text = format!("{}\n\n{}\n", text.trim_end(), section.trim_end());
                 database::write(&root_dir, &file, text.as_bytes())?;
                 crate::import::import(&mut app.registry, &d, &source, None, None, false)?;
             }

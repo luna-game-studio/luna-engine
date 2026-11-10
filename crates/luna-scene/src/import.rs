@@ -381,9 +381,12 @@ fn apply_parts(
 }
 
 /// The parts the sections replace with `use=`: part path below the root and the asset.
-fn used(sections: &[Section]) -> Vec<(String, AssetRef)> {
+pub(crate) fn used(sections: &[Section]) -> Vec<(String, AssetRef)> {
     let used = sections.iter().filter_map(|s| {
-        let part = s.name.as_deref()?.strip_prefix("root/")?;
+        let part = s
+            .name
+            .as_deref()?
+            .strip_prefix(crate::text::PART_SECTION_ROOT)?;
         let (_, v) = s.attrs.iter().find(|a| a.0 == "use")?;
         Some((part.to_string(), crate::text::asset_ref(v, "use").ok()?))
     });
