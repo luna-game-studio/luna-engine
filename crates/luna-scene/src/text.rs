@@ -206,26 +206,23 @@ pub(crate) fn read_parts(
         id: Some(AssetId { id }.to_string()),
         part: None,
     };
-    let header = Section {
-        kind: "scene".into(),
-        attrs: vec![("from".into(), from)],
-        ..Section::default()
-    };
-    let doc = Document {
-        sections: std::iter::once(header)
-            .chain(sections.iter().cloned())
-            .collect(),
-    };
     let find = |i| (i == id).then_some(output);
     let mut r = Reader::new(registry, codecs, &find);
-    let root = r.read(&doc);
-    if let Some(root) = root {
-        r.w.remove::<PrefabInstance>(root);
-        let mut refs = r.refs(root);
-        refs.retain(|r| r.component != PrefabInstance::NAME);
-        r.set_refs(root, refs);
-    }
-    r.finish(root)
+    let root = match r.instance(&from) {
+        Ok(root) => root,
+        Err(m) => {
+            r.errors.push(error(Span::default(), 0, m));
+            return r.finish(None);
+        }
+    };
+    let mut names = BTreeMap::new();
+    r.name_tree(root, "root", &mut names);
+    r.read_sections(root, None, sections, &mut names);
+    r.w.remove::<PrefabInstance>(root);
+    let mut refs = r.refs(root);
+    refs.retain(|r| r.component != PrefabInstance::NAME);
+    r.set_refs(root, refs);
+    r.finish(Some(root))
 }
 
 struct Reader<'a> {
@@ -299,53 +296,7 @@ impl<'a> Reader<'a> {
         let kind = self.kind(header);
         let mut names = BTreeMap::new();
         let root = self.entity(header, "root", &mut names);
-        let mut targets = vec![Target::New(root)];
-        for s in &doc.sections[1..] {
-            let target = match (s.kind.as_str(), s.name.as_deref()) {
-                ("entity" | "remove", Some(n)) if n.contains('/') => {
-                    match names.get(n).filter(|e| self.copied.contains(e)) {
-                        Some(&e) if s.kind == "remove" => Ok(Target::Remove(e)),
-                        Some(&e) => Ok(Target::Part(e)),
-                        None => Err(format!("`{n}` names no entity inside an instance")),
-                    }
-                }
-                ("entity", Some(n)) if names.contains_key(n) => {
-                    Err(format!("the local name `{n}` is used twice"))
-                }
-                ("entity", Some(n)) => Ok(Target::New(self.entity(s, n, &mut names))),
-                ("entity", None) => Err("an `[entity]` section needs a name".into()),
-                ("remove", _) => Err("`[remove]` names an entity inside an instance".into()),
-                (k, _) => Err(format!(
-                    "a scene file holds `[entity]` and `[remove]` sections, not `[{k}]`"
-                )),
-            };
-            targets.push(target.unwrap_or_else(|m| {
-                self.errors.push(error(s.span, 0, m));
-                // Its lines are still checked.
-                Target::New(self.w.spawn_empty())
-            }));
-        }
-        for (s, &t) in doc.sections.iter().zip(&targets) {
-            match t {
-                Target::New(e) => self.attrs(s, e, root, false, &names),
-                Target::Part(e) => self.attrs(s, e, root, true, &names),
-                Target::Remove(_) if !s.attrs.is_empty() || !s.lines.is_empty() => self
-                    .errors
-                    .push(error(s.span, 0, "a `[remove]` section holds nothing")),
-                Target::Remove(_) => {}
-            }
-        }
-        for (s, &t) in doc.sections.iter().zip(&targets) {
-            if let Target::New(e) | Target::Part(e) = t {
-                self.lines(s, e, &names);
-            }
-        }
-        self.replace_used(root);
-        for t in targets {
-            if let Target::Remove(e) = t {
-                self.w.despawn(e);
-            }
-        }
+        self.read_sections(root, Some(header), &doc.sections[1..], &mut names);
         if let Some((kind, component)) = kind {
             let held =
                 (self.w.component_id_by_name(&component)).is_some_and(|id| self.w.has(root, id));
@@ -360,6 +311,72 @@ impl<'a> Reader<'a> {
         Some(root)
     }
 
+    /// Reads `rest` into the tree rooted at `root`: new entities, parts of an instance by their
+    /// path, and removals, in the order the file gives them. `root_section` is the section the
+    /// root itself came from, when the file has one; a caller that already has the root (an
+    /// import applying its part sections) reads without it.
+    fn read_sections(
+        &mut self,
+        root: Entity,
+        root_section: Option<&Section>,
+        rest: &[Section],
+        names: &mut BTreeMap<String, Entity>,
+    ) {
+        let mut sections: Vec<&Section> = Vec::with_capacity(rest.len() + 1);
+        let mut targets: Vec<Target> = Vec::with_capacity(rest.len() + 1);
+        if let Some(s) = root_section {
+            sections.push(s);
+            targets.push(Target::New(root));
+        }
+        for s in rest {
+            sections.push(s);
+            let target = match (s.kind.as_str(), s.name.as_deref()) {
+                ("entity" | "remove", Some(n)) if n.contains('/') => {
+                    match names.get(n).filter(|e| self.copied.contains(e)) {
+                        Some(&e) if s.kind == "remove" => Ok(Target::Remove(e)),
+                        Some(&e) => Ok(Target::Part(e)),
+                        None => Err(format!("`{n}` names no entity inside an instance")),
+                    }
+                }
+                ("entity", Some(n)) if names.contains_key(n) => {
+                    Err(format!("the local name `{n}` is used twice"))
+                }
+                ("entity", Some(n)) => Ok(Target::New(self.entity(s, n, names))),
+                ("entity", None) => Err("an `[entity]` section needs a name".into()),
+                ("remove", _) => Err("`[remove]` names an entity inside an instance".into()),
+                (k, _) => Err(format!(
+                    "a scene file holds `[entity]` and `[remove]` sections, not `[{k}]`"
+                )),
+            };
+            targets.push(target.unwrap_or_else(|m| {
+                self.errors.push(error(s.span, 0, m));
+                // Its lines are still checked.
+                Target::New(self.w.spawn_empty())
+            }));
+        }
+        for (s, &t) in sections.iter().zip(&targets) {
+            match t {
+                Target::New(e) => self.attrs(s, e, root, false, names),
+                Target::Part(e) => self.attrs(s, e, root, true, names),
+                Target::Remove(_) if !s.attrs.is_empty() || !s.lines.is_empty() => self
+                    .errors
+                    .push(error(s.span, 0, "a `[remove]` section holds nothing")),
+                Target::Remove(_) => {}
+            }
+        }
+        for (s, &t) in sections.iter().zip(&targets) {
+            if let Target::New(e) | Target::Part(e) = t {
+                self.lines(s, e, names);
+            }
+        }
+        self.replace_used(root);
+        for t in targets {
+            if let Target::Remove(e) = t {
+                self.w.despawn(e);
+            }
+        }
+    }
+
     /// The entity of a section with local name `local`: a copy of the prefab its `from=` names,
     /// whose entities `names` gets by their paths below `local`, or a new one.
     fn entity(&mut self, s: &Section, local: &str, names: &mut BTreeMap<String, Entity>) -> Entity {
@@ -372,6 +389,17 @@ impl<'a> Reader<'a> {
             }
             None => self.w.spawn_empty(),
         };
+        self.name_tree(e, local, names)
+    }
+
+    /// Names `e` as `local` and every entity below it by its path from `e`, so sections that
+    /// name a part of an instance resolve.
+    fn name_tree(
+        &mut self,
+        e: Entity,
+        local: &str,
+        names: &mut BTreeMap<String, Entity>,
+    ) -> Entity {
         let name = self.w.intern(local).0;
         self.w.insert(e, (Name { name },));
         names.insert(local.to_string(), e);
