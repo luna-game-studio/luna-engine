@@ -21,6 +21,7 @@ luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-renderer = { path = "../luna-renderer", default-features = false, features = ["contract"] }
 luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
+luna-format = { path = "../luna-format" }
 luna-physics-hair = { path = "../luna-physics-hair" }
 luna-rhi = { path = "../luna-rhi" }
 glam = "0.34"

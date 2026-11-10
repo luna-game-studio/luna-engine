@@ -7,13 +7,13 @@ summary = "Drop a rigid body into the scene, step the simulation and read where 
 keywords = ["rigid body", "drop", "fall", "gravity", "simulate", "刚体", "物理"]
 goal = "A dynamic body falls under gravity and its pose can be read back."
 steps = [
-  "Make each shape: an entity whose `luna-scene::json` blob holds the shape's JSON form (`{kind: \"box\", half_extents}`, `sphere {radius}`, `capsule` or `cylinder {half_height, radius}`), decoded into its shape blob by `luna.physics.codec.v1` `decode`.",
+  "Make each shape: an entity whose `luna-scene::value` blob holds the shape as value text (`{kind = box, half_extents = (1, 1, 1)}`, `{kind = sphere, radius = 1}`, `capsule` or `cylinder` with `half_height` and `radius`), decoded into its shape blob by `luna.physics.codec.v2` `decode`.",
   "Spawn a static ground: `Transform` and `RigidBody` naming the shape with `motion_type` 0 on `layer` 0.",
   "Spawn a dynamic body above it: `RigidBody` naming its shape; the defaults make it dynamic on layer 1 with gravity.",
   "Advance with `physics.step` (or let frames run), then read the pose from `Transform` and the live body with `luna.physics.query.v1` `get_body`.",
   "Check the world's counters with `physics.stats`.",
 ]
-refs = ["luna-physics-module::RigidBody", "luna.physics.codec.v1.decode", "physics.step", "luna.physics.query.v1.get_body", "physics.stats"]
+refs = ["luna-physics-module::RigidBody", "luna.physics.codec.v2.decode", "physics.step", "luna.physics.query.v1.get_body", "physics.stats"]
 
 [[entry.examples]]
 title = "A ground box and a ball 4 m above it; physics.step drops the ball"
@@ -22,15 +22,15 @@ code = '''
 import { blob, utf8 } from "luna";
 import { codec, RigidBody } from "luna.physics";
 import { Transform } from "luna.scene";
-const shape = (json) => {
+const shape = (text) => {
   const s = luna.world.spawn([]);
-  luna.world.setBlob(s, blob("luna-scene::json"), utf8(JSON.stringify(json)));
+  luna.world.setBlob(s, blob("luna-scene::value"), utf8(text));
   luna.api(codec).decode({ entity: s, blob: blob("luna-physics-module::shape").id });
   return s;
 };
-const box = shape({ kind: "box", half_extents: [10, 0.5, 10] });
+const box = shape("{kind = box, half_extents = (10, 0.5, 10)}");
 const ground = luna.world.spawn([[Transform, { translation: [0, -0.5, 0] }], [RigidBody, { shape: box, motion_type: 0, layer: 0 }]]);
-const sphere = shape({ kind: "sphere", radius: 0.5 });
+const sphere = shape("{kind = sphere, radius = 0.5}");
 const ball = luna.world.spawn([[Transform, { translation: [0, 4, 0] }], [RigidBody, { shape: sphere }]]);
 luna.world.attach(box, ground);
 luna.world.attach(sphere, ball);
@@ -155,15 +155,15 @@ fields = [
 ]
 
 [[entry.examples]]
-title = "Drop a 1 m box from 5 m: a shape entity decoded from the shape's JSON form, then the body's components"
+title = "Drop a 1 m box from 5 m: a shape entity decoded from the shape's value text, then the body's components"
 lang = "eval"
 code = '''
 import { blob } from "luna";
 import { codec, RigidBody, Velocity } from "luna.physics";
 import { Transform } from "luna.scene";
 const shape = luna.world.spawn([]);
-const json = '{"kind": "box", "half_extents": [0.5, 0.5, 0.5]}';
-luna.world.setBlob(shape, blob("luna-scene::json"), Uint8Array.from(json, (c) => c.charCodeAt(0)));
+const text = "{kind = box, half_extents = (0.5, 0.5, 0.5)}";
+luna.world.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
 luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
 const box = luna.world.spawn([
   [Transform, { translation: [0, 5, 0] }],
@@ -675,8 +675,8 @@ import { blob } from "luna";
 import { codec, Character, CharacterInput } from "luna.physics";
 import { Transform } from "luna.scene";
 const shape = luna.world.spawn([]);
-const json = '{"kind": "capsule", "half_height": 0.5, "radius": 0.3}';
-luna.world.setBlob(shape, blob("luna-scene::json"), Uint8Array.from(json, (c) => c.charCodeAt(0)));
+const text = "{kind = capsule, half_height = 0.5, radius = 0.3}";
+luna.world.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
 luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
 const character = luna.world.spawn([
   [Transform, { translation: [0, 1, 3] }],
@@ -975,10 +975,10 @@ kind = "singleton"
 summary = "The `luna.physics` singleton: holds `PhysicsSettings`, `PhysicsDebugSettings` and `PhysicsLayerTable`; group filter tables and saved states are its children."
 
 [[entry]]
-id = "luna.physics.codec.v1.decode"
+id = "luna.physics.codec.v2.decode"
 kind = "api"
-summary = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there."
-details = "Reads the JSON text in blob `luna-scene::json` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive (`{kind: box, half_extents}`, `sphere {radius}`, `capsule {half_height, radius}`, `cylinder {half_height, radius}`); `luna-physics-module::path` takes `{points: [{position, tangent, normal}], looping}`. `INVALID` for JSON the blob cannot hold, `NOT_FOUND` for another blob."
+summary = "Reads the value text in blob `luna-scene::value` of `entity` into blob `blob` there."
+details = "Reads the value text in blob `luna-scene::value` of `entity` into blob `blob` there. `luna-physics-module::shape` takes a primitive as `physics.body.create` does (`{kind = box, half_extents = (1, 1, 1)}`, `{kind = sphere, radius = 1}`, `capsule` or `cylinder` with `half_height` and `radius`; lengths may carry units); `luna-physics-module::path` takes `{looping = false, points = [{normal = (1, 0, 0), position = (0, 5, 0), tangent = (0, -1, 0)}, …]}`. `INVALID` for text the blob cannot hold, `NOT_FOUND` for another blob."
 params = [
   { name = "entity", type = "entity" },
   { name = "blob", type = "u32" },
@@ -986,10 +986,10 @@ params = [
 returns = "luna-scene::Empty"
 
 [[entry]]
-id = "luna.physics.codec.v1.encode"
+id = "luna.physics.codec.v2.encode"
 kind = "api"
-summary = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads."
-details = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads; a shape that is not a primitive is written as its bytes (a JSON array, which scene files read without the codec). `INVALID` for bytes the blob cannot hold, `NOT_FOUND` for another blob."
+summary = "Writes blob `blob` of `entity` as value text into its blob `luna-scene::value`, in the form `decode` reads."
+details = "Writes blob `blob` of `entity` as value text into its blob `luna-scene::value`, in the form `decode` reads; a shape that is not a primitive is written as its bytes (`base64\"…\"`, which scene files read without the codec). `INVALID` for bytes the blob cannot hold, `NOT_FOUND` for another blob."
 params = [
   { name = "entity", type = "entity" },
   { name = "blob", type = "u32" },
