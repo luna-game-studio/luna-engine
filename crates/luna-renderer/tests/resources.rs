@@ -120,6 +120,45 @@ fn a_texture_no_material_names_is_left_to_its_consumer() {
 }
 
 #[test]
+fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
+    let mut app = app();
+    // 1 MiB of VRAM, no idle eviction: only the budget can evict.
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    {
+        let settings = app
+            .registry
+            .get_mut::<ResourceSettings>(singleton)
+            .unwrap();
+        settings.idle_ms = 0;
+        settings.vram_budget_mb = 1;
+    }
+    let mut materials = Vec::new();
+    for _ in 0..4 {
+        let tex = texture(&mut app, 256, 256);
+        materials.push(material(&mut app, Some(tex)));
+    }
+    std::thread::sleep(Duration::from_millis(1_050));
+    app.update();
+    // Everything a material names is pinned: over budget, but nothing can go.
+    let s = stats(&mut app);
+    assert!(s["texture_bytes"].as_u64().unwrap() > 1 << 20, "{s}");
+    assert_eq!(s["texture_over_budget"], true, "{s}");
+    assert_eq!(s["texture_evicted"], 0, "{s}");
+
+    // Two materials go: their textures are the oldest unpinned entries.
+    app.registry.despawn(materials[0]);
+    app.registry.despawn(materials[1]);
+    std::thread::sleep(Duration::from_millis(1_050));
+    app.update();
+    let s = stats(&mut app);
+    // Four 256 x 256 chains are 1,398,096 bytes; one eviction brings them under 1 MiB.
+    assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert!(s["texture_bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
+    assert_eq!(s["texture_over_budget"], false, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+}
+
+#[test]
 fn changed_texels_drop_the_cached_mip_chain() {
     let mut app = app();
     let tex = texture(&mut app, 4, 4);
