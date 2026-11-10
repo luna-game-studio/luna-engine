@@ -555,7 +555,7 @@ def check_linked(bridge):
     return {"counter_total": total, "jump": jumps}
 
 
-COUNTER_TS = ROOT / "crates" / "luna-script" / "examples" / "counter" / "counter.ts"
+COUNTER_TS = ROOT / "crates" / "luna-demo" / "assets" / "modules" / "counter" / "counter.ts"
 
 REALM_GLOBALS = """(() => {
   const f = document.querySelector('iframe[data-luna-script="example.counter_js"]');

@@ -77,11 +77,15 @@ const KEEP: &[&str] = &[
     "physics.vehicle.create",
     "physics.ragdoll.enable",
     "physics.ragdoll_pose.set",
+    // The example counter script module, which the project loads from its module directory.
+    "counter_js.gain.get",
+    "counter_js.gain.set",
+    "counter_js.spawn",
 ];
 
-/// The demo App with eval on.
+/// The demo App, whose project turns eval on.
 fn with_eval() -> App {
-    let mut app = luna_demo::app(RendererConfig {
+    let app = luna_demo::app(RendererConfig {
         target: Target::Offscreen {
             width: 64,
             height: 48,
@@ -90,8 +94,8 @@ fn with_eval() -> App {
         ..RendererConfig::default()
     });
     let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
-    settings.unwrap().eval = 1;
+    let settings = app.world.get::<luna::luna_script::ScriptSettings>(host);
+    assert_eq!(settings.unwrap().eval, 1);
     app
 }
 

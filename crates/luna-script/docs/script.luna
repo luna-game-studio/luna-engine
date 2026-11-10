@@ -19,8 +19,8 @@ errors = [
 ]
 see_also = [script.list, module.reload]
 
-[example lang=invoke title="Load the example counter"]
-code = "[{\"id\": \"script.load\", \"args\": {\"path\": \"examples/counter/counter.luna\"}}]"
+[example lang=invoke title="Load the example orbit module"]
+code = "[{\"id\": \"script.load\", \"args\": {\"path\": \"examples/orbit/orbit.luna\"}}]"
 
 [entry script.list kind=capability]
 summary = "Lists the script modules with their state, backend, trust, entry file and last error."

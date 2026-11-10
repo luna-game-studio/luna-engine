@@ -10,7 +10,7 @@ use serde_json::json;
 
 fn counter_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/counter/counter.luna").unwrap();
+    luna_script::load(&mut app, "../luna-demo/assets/modules/counter/counter.luna").unwrap();
     app
 }
 
@@ -23,7 +23,7 @@ fn the_script_host_keeps_the_module_contract() {
 
 #[test]
 fn a_script_module_registers_its_contract_and_systems() {
-    check_script_module(counter_app, "examples/counter").unwrap();
+    check_script_module(counter_app, "../luna-demo/assets/modules/counter").unwrap();
     let app = counter_app();
     let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);
@@ -45,7 +45,7 @@ fn a_script_module_reads_its_luna_manifest() {
         (m.limits.fuel_per_frame, m.limits.memory_mb),
         (10_000_000, 16)
     );
-    assert!(m.docs.unwrap().ends_with("examples/counter/docs"));
+    assert!(m.docs.unwrap().ends_with("modules/counter/docs"));
 }
 
 const TESTED: &str = r#"
@@ -137,7 +137,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
         state(&app, "example.counter_js"),
         Some(ModuleState::Faulted)
     );
-    let ts = include_str!("../examples/counter/counter.ts");
+    let ts = include_str!("../../luna-demo/assets/modules/counter/counter.ts");
     let line = ts
         .lines()
         .position(|l| l.contains("throw new RangeError"))

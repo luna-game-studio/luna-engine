@@ -2552,6 +2552,7 @@ dependencies = [
  "luna-app",
  "luna-docs-http",
  "luna-ecs",
+ "luna-format",
  "luna-logic",
  "luna-physics-module",
  "luna-platform",
@@ -2561,6 +2562,7 @@ dependencies = [
  "luna-script",
  "luna-ui",
  "luna-video",
+ "serde",
  "serde_json",
 ]
 

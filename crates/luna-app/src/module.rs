@@ -219,14 +219,14 @@ impl ModuleManifest {
     }
 
     /// Parses a manifest file: `[module <name>]` with the fields as lines, and a
-    /// `[requires <module> version=…]` section per requirement. `[when]` sections apply for the
-    /// platform's built-in tags. Errors start with their `line:col`.
-    pub fn from_text(text: &str) -> Result<Self, String> {
+    /// `[requires <module> version=…]` section per requirement. `[when]` sections apply for
+    /// `tags`, the active feature tags ([`tags`]). Errors start with their `line:col`.
+    pub fn from_text<T: AsRef<str>>(text: &str, tags: &[T]) -> Result<Self, String> {
         let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
         if doc.sections.first().is_none_or(|s| s.kind != "module") {
             return Err("a module manifest starts with `[module <name>]`".into());
         }
-        luna_format::from_document(&doc.resolve(&builtin_tags())).map_err(|e| e.to_string())
+        luna_format::from_document(&doc.resolve(tags)).map_err(|e| e.to_string())
     }
 
     /// The manifest file's canonical text; fields at their default are left out.
@@ -313,9 +313,13 @@ impl ModuleManifest {
     }
 }
 
-/// The feature tags every build has: `native` or `web`, the operating system, `debug` or
-/// `release`.
-pub fn builtin_tags() -> [&'static str; 3] {
+/// The blob on the `luna.core` singleton listing the feature tags an App adds to the built-in
+/// ones, one per line.
+pub const TAGS_BLOB: &str = "luna-app::tags";
+
+/// The feature tags every build has: `native` or `web`, `linux`, `windows` or `macos` when it is
+/// one of them, and `debug` or `release`.
+pub fn builtin_tags() -> Vec<&'static str> {
     let platform = if cfg!(target_arch = "wasm32") {
         "web"
     } else {
@@ -326,7 +330,26 @@ pub fn builtin_tags() -> [&'static str; 3] {
     } else {
         "release"
     };
-    [platform, std::env::consts::OS, profile]
+    let os = std::env::consts::OS;
+    let os = ["linux", "windows", "macos"].contains(&os).then_some(os);
+    [Some(platform), os, Some(profile)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The active feature tags of the App whose World is `world`: the built-in ones, then those it
+/// added (blob [`TAGS_BLOB`] on the `luna.core` singleton). `[when]` sections of the files it
+/// reads follow them.
+pub fn tags(world: &World) -> Vec<String> {
+    let added = state_blob(world, crate::CORE, TAGS_BLOB).unwrap_or_default();
+    let mut tags: Vec<String> = builtin_tags().into_iter().map(str::to_string).collect();
+    for t in std::str::from_utf8(added).unwrap_or_default().lines() {
+        if !tags.iter().any(|have| have == t) {
+            tags.push(t.to_string());
+        }
+    }
+    tags
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.

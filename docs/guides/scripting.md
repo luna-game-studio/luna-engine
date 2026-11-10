@@ -2,7 +2,7 @@
 
 How to write a module in TypeScript. A script module is a full module ([module-authoring.md](module-authoring.md)): a manifest, a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, faults and reload, with the same rules and checks as a Rust or hot module. The design is [design/scripting.md](../design/scripting.md); this guide is how to use it.
 
-Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `counter`, `turret` and `orbit` beside it, and the TypeScript gameplay module `game.combat` (`crates/luna-example-gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
+Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `turret` and `orbit` beside it, the demo's `counter` (`crates/luna-demo/assets/modules/counter/`), and the TypeScript gameplay module `game.combat` (`crates/luna-example-gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
 
 ## 1. Where scripts fit
 

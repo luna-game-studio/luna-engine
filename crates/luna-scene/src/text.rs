@@ -828,6 +828,57 @@ pub(crate) fn read_field(
     Ok(())
 }
 
+/// Writes the fields `lines` set (`Component.field = value`, components by full or short name)
+/// over the rows `e` holds, or the defaults of components it lacks. Nothing is written when a
+/// line is wrong; every wrong line is returned.
+pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Result<(), Vec<Error>> {
+    let mut rows: BTreeMap<ComponentId, Vec<u8>> = BTreeMap::new();
+    let mut errors = Vec::new();
+    for line in lines {
+        let after = line.key.find("::").map_or(0, |i| i + 2);
+        let (Op::Set(v), Some(dot)) = (&line.op, line.key[after..].find('.')) else {
+            errors.push(error(line.span, 0, format!("`{}` sets no field", line.key)));
+            continue;
+        };
+        let (name, field) = (&line.key[..after + dot], &line.key[after + dot + 1..]);
+        let all = || world.components().map(|(_, d)| d.name.as_str());
+        let full = resolve(name, "component", all).map(str::to_string);
+        let result = full.and_then(|full| {
+            let id = world.component_id_by_name(&full).unwrap();
+            let desc = world.component_desc(id).unwrap().clone();
+            let row = rows
+                .entry(id)
+                .or_insert_with(|| match world.get_raw(e, id) {
+                    // SAFETY: the row holds `desc.size` bytes of this component.
+                    Some(p) => {
+                        unsafe { std::slice::from_raw_parts(p, desc.size as usize) }.to_vec()
+                    }
+                    None => desc.default_bytes(),
+                });
+            let fields = || desc.fields.iter().map(|f| f.name.as_str());
+            let Some(f) = desc.fields.iter().find(|f| f.name == field) else {
+                return Err(format!(
+                    "{name} has no field \"{field}\"{}",
+                    nearest(field, fields())
+                ));
+            };
+            read_field(world, &desc, f, v, row, &BTreeMap::new(), &mut Vec::new())
+        });
+        if let Err(m) = result {
+            errors.push(error(line.span, 0, m));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for (id, row) in rows {
+        world
+            .insert_raw(e, &[(id, &row)])
+            .map_err(|err| vec![error(Span::default(), 0, err.to_string())])?;
+    }
+    Ok(())
+}
+
 /// One scalar of field `f` from `v`; `Err(None)` for a value of the wrong form.
 fn scalar(w: &mut World, f: &FieldDesc, v: &Value) -> Result<Scalar, Option<String>> {
     use ScalarKind::*;

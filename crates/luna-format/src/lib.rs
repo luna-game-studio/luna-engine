@@ -85,7 +85,7 @@ impl Document {
     /// Applies each `[when tags]` section to the section before it when all its tags are in
     /// `tags`, and drops it otherwise. A line of a `[when]` replaces the line with its key, so
     /// later sections win.
-    pub fn resolve(&self, tags: &[&str]) -> Document {
+    pub fn resolve<T: AsRef<str>>(&self, tags: &[T]) -> Document {
         let mut sections: Vec<Section> = Vec::new();
         for s in &self.sections {
             if s.kind != "when" {
@@ -97,7 +97,7 @@ impl Document {
                 .as_deref()
                 .unwrap_or("")
                 .split(' ')
-                .all(|t| tags.contains(&t));
+                .all(|t| tags.iter().any(|a| a.as_ref() == t));
             let Some(target) = sections.last_mut().filter(|_| active) else {
                 continue;
             };

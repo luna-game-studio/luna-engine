@@ -33,6 +33,9 @@ pub const SOURCE_BLOB: &str = "luna-scene::source";
 pub const DEPS_BLOB: &str = "luna-scene::deps";
 /// Label of the system that imports or reads again the files of loaded assets that changed.
 pub const WATCH: &str = "luna.assets.watch";
+/// Blob on the `luna.assets` singleton holding the text of the project file (`project.luna`),
+/// whose `[importer]` and `[singleton]` sections `luna.assets` applies.
+pub const PROJECT_BLOB: &str = "luna-scene::project";
 
 component! {
     /// An asset: an entity loaded from a file of the project, or imported from a source. `kind`
@@ -153,13 +156,62 @@ api_facade! {
 /// The `luna.assets` static module over the project below its root.
 pub struct AssetsModule {
     root: String,
+    project: String,
 }
 
 impl AssetsModule {
     /// The project root: a directory natively, a URL prefix in the browser. Natively the
     /// module scans it when it loads.
     pub fn new(root: impl Into<String>) -> Self {
-        AssetsModule { root: root.into() }
+        AssetsModule {
+            root: root.into(),
+            project: String::new(),
+        }
+    }
+
+    /// The text of the project file, kept in blob [`PROJECT_BLOB`]: its `[importer]` sections
+    /// are the default settings of imports, and the lines of its `[singleton <module>]`
+    /// sections are written to the module's singleton each time the module loads, `[when]`
+    /// sections applied for the App's feature tags.
+    pub fn with_project(mut self, text: impl Into<String>) -> Self {
+        self.project = text.into();
+        self
+    }
+}
+
+/// The sections of the project file of kind `kind` named `name`, `[when]` sections applied for
+/// the App's feature tags.
+pub(crate) fn project_sections(world: &World, kind: &str, name: &str) -> Vec<luna_format::Section> {
+    let Some(text) = luna_app::state_blob(world, ASSETS, PROJECT_BLOB) else {
+        return Vec::new();
+    };
+    let doc = match luna_format::parse(&String::from_utf8_lossy(text)) {
+        Ok(doc) => doc.resolve(&luna_app::tags(world)),
+        Err(e) => {
+            log::error!("luna.assets: project.luna:{e}");
+            return Vec::new();
+        }
+    };
+    let named = |s: &luna_format::Section| s.kind == kind && s.name.as_deref() == Some(name);
+    doc.sections.into_iter().filter(named).collect()
+}
+
+/// Writes the lines of the project's `[singleton <module>]` sections to the module's singleton.
+fn write_singleton(world: &mut World, module: &str) {
+    for s in project_sections(world, "singleton", module) {
+        let Some(e) = world.find_singleton(module) else {
+            log::error!(
+                "project.luna:{}:{}: `{module}` has no singleton",
+                s.span.line,
+                s.span.col
+            );
+            continue;
+        };
+        if let Err(errors) = crate::text::write_lines(world, e, &s.lines) {
+            for e in errors {
+                log::error!("project.luna:{e}");
+            }
+        }
     }
 }
 
@@ -197,7 +249,13 @@ impl Module for AssetsModule {
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
             .contract_components(&[Asset::NAME, AssetSettings::NAME])
-            .contract_blobs(&[SOURCE_BLOB, DEPS_BLOB, KINDS_BLOB, CONTRACTS_BLOB])
+            .contract_blobs(&[
+                SOURCE_BLOB,
+                DEPS_BLOB,
+                KINDS_BLOB,
+                CONTRACTS_BLOB,
+                PROJECT_BLOB,
+            ])
             .provides_label(WATCH)
             .provides_api(assets_api::NAME, 1)
             .provides_api(importer_api::NAME, 0)
@@ -226,6 +284,17 @@ impl Module for AssetsModule {
         database::publish(world, &db);
         let singleton = ctx.singleton();
         ctx.world().insert(singleton, (AssetSettings::default(),));
+        let world = ctx.world();
+        world.register_blob(PROJECT_BLOB);
+        if !self.project.is_empty() {
+            set_state_blob(
+                world,
+                ASSETS,
+                PROJECT_BLOB,
+                self.project.clone().into_bytes(),
+            );
+        }
+        ctx.on_module_enabled(|world, exports| write_singleton(world, &exports.manifest.name));
         follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {

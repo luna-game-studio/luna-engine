@@ -386,6 +386,123 @@ fn settings_resolve_default_then_preset_then_description_with_when_sections() {
     assert!(err.to_string().contains("a.txt.luna:2:"), "{err}");
 }
 
+/// An App over the project at `root` with the text importers, the project file `project` and
+/// the feature tags `tags` added to the built-in ones.
+fn app_with_project(root: &Path, project: &str, tags: &[&str]) -> App {
+    let mut app = App::new();
+    app.add_tags(tags);
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project);
+    app.add_module(assets).unwrap();
+    app.add_module(TextImporter).unwrap();
+    app
+}
+
+#[test]
+fn project_importer_defaults_sit_between_the_component_default_and_the_preset() {
+    let root = project(
+        "project-defaults",
+        &[
+            ("a.txt", "ab"),
+            ("b.txt", "ab"),
+            (
+                "presets/twice.luna",
+                "[preset id=6x7v05xdyj importer=game.text]\nTextImport.repeat = 2\n",
+            ),
+            (
+                "a.txt.luna",
+                "[import id=2jcsb9g1a3 importer=game.text preset=@presets/twice.luna#6x7v05xdyj]\n",
+            ),
+            (
+                "b.txt.luna",
+                "[import id=3k4m5n6p7q importer=game.text]\nTextImport.upper = false\n",
+            ),
+        ],
+    );
+    let project = "[project]\nname = \"defaults\"\n\n\
+                   [importer game.text]\nTextImport.upper = true\nTextImport.repeat = 5\n";
+    let mut app = app_with_project(&root, project, &[]);
+    let a = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let expected = TextImport {
+        upper: true,
+        repeat: 2,
+        limit: 0,
+    };
+    assert_eq!(*app.world.get::<TextImport>(a).unwrap(), expected);
+    let b = entity(&import(&mut app, "b.txt").unwrap()["asset"]);
+    let expected = TextImport {
+        upper: false,
+        repeat: 5,
+        limit: 0,
+    };
+    assert_eq!(*app.world.get::<TextImport>(b).unwrap(), expected);
+}
+
+#[test]
+fn when_sections_follow_the_active_tags_and_later_ones_win() {
+    let root = project(
+        "when-tags",
+        &[
+            ("a.txt", "ab"),
+            (
+                "presets/p.luna",
+                "[preset id=6x7v05xdyj importer=game.text]\nTextImport.repeat = 1\n\n\
+                 [when loud]\nTextImport.repeat = 2\n\n[when loud]\nTextImport.repeat = 3\n\n\
+                 [when quiet]\nTextImport.repeat = 9\n",
+            ),
+            (
+                "a.txt.luna",
+                "[import id=2jcsb9g1a3 importer=game.text preset=@presets/p.luna#6x7v05xdyj]\n\n\
+                 [when loud]\nTextImport.upper = true\n\n[when quiet]\nTextImport.upper = false\n",
+            ),
+        ],
+    );
+    let project = "[project]\nname = \"when\"\n\n\
+                   [importer game.text]\nTextImport.limit = 1\n\n[when loud]\nTextImport.limit = 2\n\n\
+                   [when loud native]\nTextImport.limit = 3\n\n[when web]\nTextImport.limit = 4\n\n\
+                   [singleton game.text_import]\nRuns.n = 10\n\n[when loud]\nRuns.n = 20\n";
+    let mut app = app_with_project(&root, project, &["loud"]);
+    assert!(app.tags().iter().any(|t| t == "loud"), "{:?}", app.tags());
+    assert!(app.tags().iter().any(|t| t == "native"), "{:?}", app.tags());
+    assert_eq!(luna_app::tags(&app.world), app.tags());
+    assert_eq!(runs(&app), 20);
+    let a = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let expected = TextImport {
+        upper: true,
+        repeat: 3,
+        limit: 3,
+    };
+    assert_eq!(*app.world.get::<TextImport>(a).unwrap(), expected);
+
+    let manifest = "[module game.m]\nversion = \"0.1.0\"\n\n[when loud]\nversion = \"0.2.0\"\n\n\
+                    [when quiet]\nversion = \"0.3.0\"\n";
+    let m = ModuleManifest::from_text(manifest, &app.tags()).unwrap();
+    assert_eq!(m.version, "0.2.0");
+}
+
+#[test]
+fn singleton_sections_reach_the_module_singletons_when_they_load() {
+    let root = project("singletons", &[]);
+    let project = "[project]\nname = \"singletons\"\n\n\
+                   [singleton luna.assets]\nAssetSettings.watch_ms = 0\n\n\
+                   [singleton game.text_import]\nRuns.n = 7\n";
+    let mut app = app_with_project(&root, project, &[]);
+    let assets = app.world.find_singleton(ASSETS).unwrap();
+    assert_eq!(app.world.get::<AssetSettings>(assets).unwrap().watch_ms, 0);
+    assert_eq!(runs(&app), 7);
+
+    // Loading again writes them again.
+    let s = app.world.find_singleton(MODULE).unwrap();
+    app.world.get_mut::<Runs>(s).unwrap().n = 1;
+    app.reload_module(MODULE).unwrap();
+    assert_eq!(runs(&app), 7);
+
+    // A line naming no field of the component leaves the singleton as it was.
+    let bad = "[project]\nname = \"bad\"\n\n[singleton game.text_import]\nRuns.m = 7\n";
+    let app = app_with_project(&root, bad, &[]);
+    assert_eq!(runs(&app), 0);
+}
+
 #[test]
 fn a_cache_hit_runs_no_importer_and_gives_the_same_entities() {
     let root = project("cache", &[("a.txt", "hello\nbye")]);

@@ -228,16 +228,16 @@ type Example = (
 const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
-        include_str!("../../luna-script/examples/counter/counter.luna"),
+        include_str!("../assets/modules/counter/counter.luna"),
         "counter.ts",
         [
             (
                 "counter.ts",
-                include_str!("../../luna-script/examples/counter/counter.ts"),
+                include_str!("../assets/modules/counter/counter.ts"),
             ),
             (
                 "counter.test.ts",
-                include_str!("../../luna-script/examples/counter/counter.test.ts"),
+                include_str!("../assets/modules/counter/counter.test.ts"),
             ),
         ],
         false,

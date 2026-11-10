@@ -14,22 +14,26 @@ use serde_json::json;
 const EXAMPLES: &str = "../../docs/design/assets-examples";
 const MODEL: &str = "../luna-renderer/tests/assets";
 
-/// A project with the examples' ship description, its extracted material and the red paint,
-/// beside the stand-in model.
+/// A copy of the examples' project (its ship description, the extracted material and the red
+/// paint among its files) with the stand-in model beside the description.
 fn project() -> PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for item in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(item.file_name());
+            if item.file_type().unwrap().is_dir() {
+                copy(&item.path(), &target);
+            } else {
+                std::fs::copy(item.path(), target).unwrap();
+            }
+        }
+    }
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ship-example");
     let _ = std::fs::remove_dir_all(&root);
-    for dir in ["models", "materials"] {
-        std::fs::create_dir_all(root.join(dir)).unwrap();
-    }
-    for file in [
-        "models/ship.gltf.luna",
-        "models/ship_hull_paint.luna",
-        "materials/red.luna",
-    ] {
-        std::fs::copy(here.join(EXAMPLES).join(file), root.join(file)).unwrap();
-    }
+    copy(&here.join(EXAMPLES), &root);
+    // The combat module's library is not built into the examples.
+    std::fs::remove_dir_all(root.join("modules")).unwrap();
     for file in ["ship.gltf", "ship.bin", "flag.png"] {
         let to = root.join("models").join(file);
         std::fs::copy(here.join(MODEL).join(file), to).unwrap();
