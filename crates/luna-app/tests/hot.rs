@@ -619,9 +619,14 @@ fn the_counter_module_documents_everything_it_registers() {
 /// with the `wide` feature registers it. The module, in either form, migrates it to its u32
 /// layout by field name when it loads.
 fn migrates_from_wide(form: Form) {
+    // Each caller builds the wide form in its own directory: tests run in parallel, and one
+    // test's copy must not replace a library another test is loading.
+    let wide_dir = match form {
+        Form::Loaded(test) => format!("{test}_wide"),
+        Form::Linked => "migrate_linked_wide".to_string(),
+    };
     let mut wide = App::new();
-    wide.load_hot_module(install("migrate_wide", "wide"))
-        .unwrap();
+    wide.load_hot_module(install(&wide_dir, "wide")).unwrap();
     let desc = wide
         .world
         .component_desc(counter_id(&wide))
