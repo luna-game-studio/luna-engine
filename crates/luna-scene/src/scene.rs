@@ -473,9 +473,8 @@ pub(crate) fn repoint(world: &mut World, entities: &[Entity], map: &HashMap<Enti
 
 /// Loads binary scene `scene` into the tree of `target` in place, so what references the tree
 /// keeps working: entities are matched by their [`Name`] path from the roots (the roots with
-/// each other), a matched entity takes the scene's components and blobs and drops its others
-/// (its hierarchy and [`Prefab`] tag stay, and on the root its [`AssetId`] and `Asset`),
-/// entities of the old tree without a counterpart are despawned, and the scene's other entities
+/// each other), a matched entity takes the rows and blobs of the scene's, entities of the old
+/// tree without a counterpart are despawned, and the scene's other entities
 /// join the tree where the scene has them. Entity fields that name a scene entity with a
 /// counterpart name the counterpart, and asset references are resolved with `resolve`. Returns
 /// the tree.
@@ -485,6 +484,10 @@ pub(crate) fn load_into(
     scene: &[u8],
     resolve: &mut Resolve,
 ) -> Result<Vec<Entity>, EcsError> {
+    // shortcut: a component or blob the scene's entity lacks stays on its counterpart, so data
+    // other modules keep on an asset (the UI's copy of a texture's texels) survives, and so does
+    // one a file stopped naming, until the next session; drop such data once the World can tell
+    // the two apart.
     let new = spawn_tree(world, scene)?;
     let root = root_of(world, &new)?;
     let mut map = HashMap::from([(root, target)]);
@@ -508,36 +511,21 @@ pub(crate) fn load_into(
             world.despawn(o);
         }
     }
-    let kept = [AssetId::NAME, crate::Asset::NAME];
-    let comps: Vec<(ComponentId, ComponentDesc)> = world
+    let comps: Vec<(ComponentId, u32)> = world
         .components()
         .filter(|(_, d)| !d.flags.contains(ComponentFlags::MANAGED))
-        .map(|(id, d)| (id, d.clone()))
+        .map(|(id, d)| (id, d.size))
         .collect();
     for (&n, &o) in &map {
-        for (id, desc) in &comps {
-            match world.get_raw(n, *id) {
-                Some(p) => {
-                    // SAFETY: the row holds `desc.size` bytes of this component.
-                    let row = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-                    let row = row.to_vec();
-                    world.insert_raw(o, &[(*id, &row)])?;
-                }
-                None if desc.name == Prefab::NAME => {}
-                None if o == target && kept.contains(&desc.name.as_str()) => {}
-                None => {
-                    world.remove_raw(o, *id);
-                }
+        for &(id, size) in &comps {
+            if let Some(p) = world.get_raw(n, id) {
+                // SAFETY: the row holds `size` bytes of this component.
+                let row = unsafe { std::slice::from_raw_parts(p, size as usize) }.to_vec();
+                world.insert_raw(o, &[(id, &row)])?;
             }
         }
         let blobs: Vec<(BlobId, Vec<u8>)> =
             world.blobs_of(n).map(|(b, v)| (b, v.to_vec())).collect();
-        let stale: Vec<BlobId> = (world.blobs_of(o).map(|b| b.0))
-            .filter(|b| !blobs.iter().any(|n| n.0 == *b))
-            .collect();
-        for b in stale {
-            world.remove_blob(o, b);
-        }
         for (b, bytes) in blobs {
             world.set_blob(o, b, bytes);
         }

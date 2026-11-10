@@ -1,20 +1,45 @@
 // luna.render_import: the mesh and image importers of luna.assets.
 [docs]
 
-[entry luna.render_import.mesh.v1.import kind=api]
+[entry luna.render_import.mesh.v2.import kind=api]
 summary = "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`."
-details = "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`, builds it into a virtual geometry mesh and gives `asset` the component `luna-renderer::Mesh` and the mesh as blob `luna-renderer::mesh`. `INVALID` for text that is not an OBJ mesh; `FAILED` in the browser, which has no mesh builder."
-params = [{name = asset, type = entity}, {name = source, type = entity}]
+details = "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`, scales its positions by `luna-renderer::MeshImport.scale` on `settings`, builds it into a virtual geometry mesh and gives `asset` the component `luna-renderer::Mesh` and the mesh as blob `luna-renderer::mesh`. `INVALID` for text that is not an OBJ mesh; `FAILED` in the browser, which has no mesh builder."
+params = [
+    {name = asset, type = entity},
+    {name = source, type = entity},
+    {name = settings, type = entity},
+]
 returns = "luna-scene::Empty"
 
-[entry luna.render_import.image.v1.import kind=api]
+[entry luna.render_import.image.v2.import kind=api]
 summary = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8 and makes `asset` a `luna-renderer::Texture`."
-details = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8 and gives `asset` the component `luna-renderer::Texture { width, height }` and the texels as blob `luna-renderer::pixels`. `INVALID` for bytes that are not a PNG image."
-params = [{name = asset, type = entity}, {name = source, type = entity}]
+details = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8, applies `luna-renderer::ImageImport` on `settings` (`flip_y` turns the rows upside down; a `max_size` above 0 halves the image, averaging 2 x 2 texels, until neither side exceeds it), and gives `asset` the component `luna-renderer::Texture { width, height }` and the texels as blob `luna-renderer::pixels`. `INVALID` for bytes that are not a PNG image."
+params = [
+    {name = asset, type = entity},
+    {name = source, type = entity},
+    {name = settings, type = entity},
+]
 returns = "luna-scene::Empty"
 
-[entry luna.render_import.lvgm.v1.import kind=api]
+[entry luna.render_import.lvgm.v2.import kind=api]
 summary = "Takes the cooked LVGM mesh in blob `luna-scene::source` of `source` as it is and makes `asset` a `luna-renderer::Mesh`."
-details = "Reads the cooked virtual geometry mesh (LVGM bytes, as the luna-vgeo builder writes them) in blob `luna-scene::source` of `source` and gives `asset` the component `luna-renderer::Mesh` and those bytes as blob `luna-renderer::mesh`. Works in the browser too, since nothing is built. `INVALID` for bytes that are not a valid LVGM mesh."
-params = [{name = asset, type = entity}, {name = source, type = entity}]
+details = "Reads the cooked virtual geometry mesh (LVGM bytes, as the luna-vgeo builder writes them) in blob `luna-scene::source` of `source` and gives `asset` the component `luna-renderer::Mesh` and those bytes as blob `luna-renderer::mesh`. It has no settings. Works in the browser too, since nothing is built. `INVALID` for bytes that are not a valid LVGM mesh."
+params = [
+    {name = asset, type = entity},
+    {name = source, type = entity},
+    {name = settings, type = entity},
+]
 returns = "luna-scene::Empty"
+
+[entry luna-renderer::ImageImport kind=component]
+summary = "The PNG importer's settings: a size limit and a vertical flip."
+details = "The settings of `luna.render_import.image`, written in an import description or a preset (`ImageImport.max_size = 1024px`). `max_size` (0 for no limit) halves the image, averaging 2 x 2 texels, until neither side exceeds it; `flip_y` turns the rows upside down, for tools that write them bottom to top."
+fields = [
+    {name = max_size, type = u32, unit = "px"},
+    {name = flip_y, type = bool},
+]
+
+[entry luna-renderer::MeshImport kind=component]
+summary = "The OBJ importer's settings: a scale for the positions."
+details = "The settings of `luna.render_import.mesh`, written in an import description or a preset (`MeshImport.scale = 0.01` for a file exported in centimetres). `scale` multiplies every position before the mesh is built; 1 by default."
+fields = [{name = scale, type = f32}]

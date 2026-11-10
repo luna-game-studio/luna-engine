@@ -50,8 +50,8 @@ pub use dynamic_meshes::{
 };
 pub use gpu::GpuCounters;
 pub use import::{
-    IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, LVGM_IMPORTER, LVGM_IMPORTER_VERSION, MESH_IMPORTER,
-    MESH_IMPORTER_VERSION, RENDER_IMPORT, RenderImportModule,
+    IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, ImageImport, LVGM_IMPORTER, LVGM_IMPORTER_VERSION,
+    MESH_IMPORTER, MESH_IMPORTER_VERSION, MeshImport, RENDER_IMPORT, RenderImportModule,
 };
 pub use lod::{LodProjection, camera_ray};
 pub use procedural::{

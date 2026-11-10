@@ -110,6 +110,61 @@ fn a_png_file_imports_as_an_rgba_texture() {
     );
 }
 
+/// A 2 x 2 PNG: a red row above a blue one.
+fn red_over_blue() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 2, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let rows = [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255];
+    writer.write_image_data(&rows).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+#[test]
+fn image_settings_flip_and_shrink_the_texture() {
+    let (mut app, root) = app("png-settings");
+    let image = "[import id=2jcsb9g1a3 importer=luna.render_import.image]\n";
+    std::fs::write(root.join("flip.png"), red_over_blue()).unwrap();
+    std::fs::write(
+        root.join("flip.png.luna"),
+        format!("{image}ImageImport.flip_y = true\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("small.png"), red_over_blue()).unwrap();
+    let small =
+        "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 1px\n";
+    std::fs::write(root.join("small.png.luna"), small).unwrap();
+    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+
+    let flipped = entity(&import(&mut app, "flip.png")["asset"]);
+    let blue_over_red = [
+        0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+    ];
+    assert_eq!(app.world.blob(flipped, blob), Some(&blue_over_red[..]));
+    let shrunk = entity(&import(&mut app, "small.png")["asset"]);
+    let one = Texture {
+        width: 1,
+        height: 1,
+    };
+    assert_eq!(app.world.get::<Texture>(shrunk), Some(&one));
+    assert_eq!(app.world.blob(shrunk, blob), Some(&[128, 0, 128, 255][..]));
+}
+
+#[test]
+fn mesh_settings_scale_the_mesh() {
+    let (mut app, root) = app("obj-settings");
+    std::fs::write(root.join("big.obj"), QUAD).unwrap();
+    let scaled = "[import id=14xjzccnr6 importer=luna.render_import.mesh]\nMeshImport.scale = 2\n";
+    std::fs::write(root.join("big.obj.luna"), scaled).unwrap();
+    let mesh = entity(&import(&mut app, "big.obj")["asset"]);
+    let blob = app.world.blob_id(MESH_BLOB).unwrap();
+    let built = VgMesh::from_bytes(app.world.blob(mesh, blob).unwrap()).unwrap();
+    assert_eq!(built.quantization.position_extent, [2.0, 2.0, 0.0]);
+}
+
 #[test]
 fn a_broken_source_fails_its_import() {
     let (mut app, root) = app("broken");

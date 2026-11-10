@@ -1,0 +1,17 @@
+[api luna.render_import.image.v2 minor=0]
+
+[function import since=0 thread=exclusive]
+doc = "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8, applies `luna-renderer::ImageImport` on `settings` (`flip_y` turns the rows upside down; a `max_size` above 0 halves the image, averaging 2 x 2 texels, until neither side exceeds it), and gives `asset` the component `luna-renderer::Texture { width, height }` and the texels as blob `luna-renderer::pixels`. `INVALID` for bytes that are not a PNG image."
+status = [OK, INVALID]
+input.name = luna-scene::Import
+input.size = 24
+input.align = 8
+input.fields = [
+    {name = asset, offset = 0, kind = entity, count = 1},
+    {name = source, offset = 8, kind = entity, count = 1},
+    {name = settings, offset = 16, kind = entity, count = 1},
+]
+output.name = luna-scene::Empty
+output.size = 0
+output.align = 1
+output.fields = []

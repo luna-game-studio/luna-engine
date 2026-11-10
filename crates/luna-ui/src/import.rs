@@ -12,7 +12,7 @@ use crate::text::{FONT_DATA_BLOB, UiFont};
 /// Name of the UI import module.
 pub const UI_IMPORT: &str = "luna.ui_import";
 /// The font importer's table.
-pub const FONT_IMPORTER: &str = "luna.ui_import.font.v1";
+pub const FONT_IMPORTER: &str = "luna.ui_import.font.v2";
 /// Raising it makes the fonts it imported import again.
 pub const FONT_IMPORTER_VERSION: u32 = 1;
 
@@ -39,7 +39,7 @@ impl Module for UiImportModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(
-            include_str!("../api/luna.ui_import.font.v1.luna"),
+            include_str!("../api/luna.ui_import.font.v2.luna"),
             import_font,
         )?;
         let registry = ctx.api(importer_api::NAME)?;
@@ -49,6 +49,7 @@ impl Module for UiImportModule {
                 extension: world.intern(extension).0,
                 importer: world.intern(FONT_IMPORTER).0,
                 version: FONT_IMPORTER_VERSION,
+                settings: u32::MAX,
             };
             importer_api::register(&registry, &mut *world, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
@@ -62,6 +63,7 @@ fn import_font(call: &mut ApiCall) -> i32 {
     let Ok(Import {
         asset: Some(asset),
         source: Some(source),
+        ..
     }) = call.input::<Import>()
     else {
         return status::INVALID;

@@ -503,7 +503,10 @@ fn part_sections_apply_after_every_import_and_after_a_cache_hit() {
     );
     let check = |app: &mut App| {
         let asset = entity(&import(app, "a.txt").unwrap()["asset"]);
-        assert_eq!(parts(app, asset)[..2], [("hello".into(), 9), ("stay".into(), 2)]);
+        assert_eq!(
+            parts(app, asset)[..2],
+            [("hello".into(), 9), ("stay".into(), 2)]
+        );
         let hello = app.world.children(asset).next().unwrap();
         assert_eq!(parts(app, hello), [("extra".into(), 5)]);
         asset
