@@ -78,6 +78,7 @@ component! {
         pub exposure_max: f32,
         pub adapt_up: f32,
         pub adapt_down: f32,
+        pub antialiasing: u32,
     }
 }
 
@@ -130,8 +131,9 @@ impl PostFxSettings {
     pub const EXPOSURE_MAX: u64 = 1 << 44;
     pub const ADAPT_UP: u64 = 1 << 45;
     pub const ADAPT_DOWN: u64 = 1 << 46;
+    pub const ANTIALIASING: u64 = 1 << 47;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 47;
+    pub const FIELD_COUNT: u32 = 48;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -186,6 +188,7 @@ impl PostFxSettings {
         exposure_max: 8.0,
         adapt_up: 3.0,
         adapt_down: 10.0,
+        antialiasing: 0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -250,6 +253,7 @@ impl PostFxSettings {
             "exposure_max": self.exposure_max,
             "adapt_up": self.adapt_up,
             "adapt_down": self.adapt_down,
+            "antialiasing": self.antialiasing,
         })
     }
 }
@@ -516,6 +520,9 @@ impl PostFxSettings {
             }
             if other.overrides & Self::AUTO_EXPOSURE != 0 {
                 self.auto_exposure = other.auto_exposure;
+            }
+            if other.overrides & Self::ANTIALIASING != 0 {
+                self.antialiasing = other.antialiasing;
             }
         }
         self.overrides |= other.overrides;

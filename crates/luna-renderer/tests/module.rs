@@ -1035,3 +1035,17 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
+
+#[test]
+fn anti_aliasing_adds_one_pass_after_the_tonemap() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    post_fx(&mut app).antialiasing = 1;
+    app.update();
+    let with = live_passes(&mut app);
+    let tonemap = with.iter().position(|p| p == "tonemap").unwrap();
+    assert_eq!(with[tonemap + 1], "fxaa", "right after the tonemap");
+    post_fx(&mut app).antialiasing = 0;
+    app.update();
+    assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
+}

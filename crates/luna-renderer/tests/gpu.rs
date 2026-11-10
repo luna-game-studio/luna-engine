@@ -2518,3 +2518,67 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
         assert_eq!(s["post_fx"]["auto_exposure"], json!(0), "{backend:?}");
     }
 }
+
+#[test]
+fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |antialiasing: u32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = spawn_texture(
+                &mut app.registry,
+                64,
+                64,
+                checker(64, 4, [[230, 40, 40, 255], [40, 60, 230, 255]]),
+            );
+            let material = Material {
+                base_color: [1.0; 4],
+                base_color_tex: Some(texture),
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.antialiasing = antialiasing);
+            app.update();
+            Some(app)
+        };
+        let Some(mut off) = build(0) else { continue };
+        let Some(mut on) = build(1) else { continue };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        // Aliasing is the hardest step between neighbours; smoothing trades it for intermediate
+        // pixels, so the biggest step falls and the medium ones grow.
+        let steps = |image: &Image| {
+            let (mut biggest, mut medium) = (0, 0);
+            for y in 0..SIZE {
+                for x in 1..SIZE {
+                    let a = luminance(image.pixel(x - 1, y)) as i32;
+                    let b = luminance(image.pixel(x, y)) as i32;
+                    let step = (a - b).abs();
+                    biggest = biggest.max(step);
+                    if (40..=150).contains(&step) {
+                        medium += 1;
+                    }
+                }
+            }
+            (biggest, medium)
+        };
+        let ((big0, mid0), (big1, mid1)) = (steps(&without), steps(&with));
+        println!("{backend:?}: biggest step {big0} -> {big1}, medium steps {mid0} -> {mid1}");
+        assert!(big0 >= 300, "{backend:?}: the frame has hard edges, {big0}");
+        assert!(
+            big0 * 10 > big1 * 9,
+            "{backend:?}: the hardest edge softens, {big0} -> {big1}"
+        );
+        assert!(
+            mid1 > mid0,
+            "{backend:?}: and intermediate steps appear, {mid0} -> {mid1}"
+        );
+        assert_eq!(stats(&mut on)["post_fx"]["antialiasing"], json!(1));
+    }
+}

@@ -1138,6 +1138,62 @@ fn main(@builtin(workgroup_id) block: vec3u) {
 }
 "#;
 
+const FXAA: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+// Lottes' FXAA: the luma gradient across the pixel decides the direction of the edge, and the
+// colour is blended along it. The fetches land between texels, so they are bilinear, made from
+// four loads here: the pass needs no sampler and is the same on both paths.
+fn texel(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(src));
+    return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+fn fetch(p: vec2f) -> vec3f {
+    let f = p - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let top = mix(texel(base), texel(base + vec2i(1, 0)), t.x);
+    let bottom = mix(texel(base + vec2i(0, 1)), texel(base + vec2i(1, 1)), t.x);
+    return mix(top, bottom, t.y);
+}
+
+fn luma(p: vec2f) -> f32 {
+    return luminance(fetch(p));
+}
+
+@fragment
+fn fxaa(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let p = vec2f(frag.xy);
+    let m = luma(p);
+    let l_nw = luma(p + vec2f(-1.0, -1.0));
+    let l_ne = luma(p + vec2f(1.0, -1.0));
+    let l_sw = luma(p + vec2f(-1.0, 1.0));
+    let l_se = luma(p + vec2f(1.0, 1.0));
+    let lowest = min(m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+    let highest = max(m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+    // A flat neighbourhood has no edge to smooth.
+    if (highest - lowest) < max(0.0312, highest * 0.125) {
+        return vec4f(fetch(p), 1.0);
+    }
+    var dir = vec2f(
+        -((l_nw + l_ne) - (l_sw + l_se)),
+        (l_nw + l_sw) - (l_ne + l_se),
+    );
+    let reduce = max((l_nw + l_ne + l_sw + l_se) * 0.125, 0.0078125);
+    let scale = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * scale, vec2f(-8.0), vec2f(8.0));
+    let a = 0.5 * (fetch(p + dir * (1.0 / 3.0 - 0.5)) + fetch(p + dir * (2.0 / 3.0 - 0.5)));
+    let b = a * 0.5 + 0.25 * (fetch(p + dir * -0.5) + fetch(p + dir * 0.5));
+    let blended = luminance(b);
+    // Outside the neighbourhood's range the wider blend overshot: keep the tighter one.
+    if (blended < lowest || blended > highest) {
+        return vec4f(a, 1.0);
+    }
+    return vec4f(b, 1.0);
+}
+"#;
+
 const TONEMAP: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var hdr: texture_2d<f32>;
@@ -2312,6 +2368,7 @@ const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
+const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2327,7 +2384,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 21] = [
+const ALL_PARTS: [&[&str]; 22] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2349,6 +2406,7 @@ const ALL_PARTS: [&[&str]; 21] = [
     BLOOM_DOWN_PARTS,
     BLOOM_UP_PARTS,
     EXPOSURE_MEASURE_PARTS,
+    FXAA_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2416,6 +2474,9 @@ pub(crate) fn bloom_up(v: Variant) -> Shader {
 }
 pub(crate) fn exposure_measure(v: Variant) -> Shader {
     variant(v, EXPOSURE_MEASURE_PARTS)
+}
+pub(crate) fn fxaa(v: Variant) -> Shader {
+    variant(v, FXAA_PARTS)
 }
 pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)

@@ -654,6 +654,7 @@ struct Pipelines {
     bloom_down: Compute,
     bloom_up: Compute,
     exposure_measure: Compute,
+    fxaa: Render,
     /// Back faces culled.
     raster: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -907,6 +908,20 @@ impl Pipelines {
                 shaders::exposure_measure,
                 "main",
                 &[sampled(SampleType::Float), WRITE],
+            )?,
+            fxaa: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::fxaa,
+                    vertex: "fullscreen",
+                    fragment: "fxaa",
+                    stages: FS,
+                    kinds: &[sampled(SampleType::Float)],
+                    target: OUTPUT_FORMAT,
+                    depth: None,
+                    cull: CullMode::None,
+                },
             )?,
             raster: raster(device, CullMode::Back)?,
             raster_all: raster(device, CullMode::None)?,
@@ -3861,6 +3876,21 @@ impl Gpu {
                 });
         }
 
+        // FXAA needs a second image: it reads what the tonemap wrote, so the tonemap writes a
+        // transient and the pass that follows fills the output.
+        let fxaa = plan.fx_settings.antialiasing != 0;
+        let tonemap_target = match fxaa {
+            true => g.create_texture(
+                "ldr",
+                TextureDesc::d2(
+                    OUTPUT_FORMAT,
+                    f.width,
+                    f.height,
+                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                ),
+            ),
+            false => out,
+        };
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
             .buffer(fx_buffer, Access::StorageRead(FS))
@@ -3871,7 +3901,7 @@ impl Gpu {
             .buffer(visible, Access::StorageRead(FS))
             .buffer(clusters, Access::StorageRead(FS))
             .buffer(groups, Access::StorageRead(FS))
-            .color_attachment(out, LoadOp::Clear([0.0; 4]), StoreOp::Store)
+            .color_attachment(tonemap_target, LoadOp::Clear([0.0; 4]), StoreOp::Store)
             .record({
                 let binder = binder.clone();
                 move |ctx| {
@@ -3893,6 +3923,20 @@ impl Gpu {
                     Ok(())
                 }
             });
+
+        if fxaa {
+            let binder = binder.clone();
+            g.add_pass("fxaa", PassKind::Render)
+                .texture(tonemap_target, Access::Sampled(FS))
+                .color_attachment(out, LoadOp::Clear([0.0; 4]), StoreOp::Store)
+                .record(move |ctx| {
+                    let res = [tex(ctx, tonemap_target)?];
+                    ctx.push(Command::SetRenderPipeline(p.fxaa.1));
+                    binder.bind(ctx, p.fxaa.0, &res)?;
+                    ctx.push(fullscreen());
+                    Ok(())
+                });
+        }
 
         if let Some((debug, buffers)) = debug {
             debug.add_pass(g, binder, view, buffers, out, depth);
