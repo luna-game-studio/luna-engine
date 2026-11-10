@@ -12,7 +12,10 @@ pub type AddModule = fn(&mut App) -> Result<(), ModuleError>;
 
 /// A game's own static modules and plugins by name, how a project's `modules` names them; they
 /// come before the engine's [`modules`], so a game may also replace one of those.
-pub type Linked<'a> = [(&'a str, &'a dyn Fn(&mut App) -> Result<(), ModuleError>)];
+pub type Linked<'a> = [(&'a str, AddLinked<'a>)];
+
+/// Adds one of a game's own static modules or plugins ([`Linked`]).
+pub type AddLinked<'a> = &'a dyn Fn(&mut App) -> Result<(), ModuleError>;
 
 fn add_or_enable<M: Module>(app: &mut App, make: impl FnOnce() -> M) -> Result<(), ModuleError> {
     let module = make();
@@ -178,7 +181,7 @@ impl Project {
             let game = linked.iter().find(|(n, _)| *n == name).map(|(_, f)| *f);
             game.or_else(|| {
                 let f = engine.iter().find(|(n, _)| *n == name)?;
-                Some(&f.1 as &dyn Fn(&mut App) -> Result<(), ModuleError>)
+                Some(&f.1 as AddLinked)
             })
         };
         if let Some(name) = self.modules.iter().find(|n| find(n).is_none()) {

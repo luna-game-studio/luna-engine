@@ -23,7 +23,7 @@ pub use ui::{DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
 use luna::luna_platform;
 use luna::luna_renderer::{RendererConfig, RendererModule};
 use luna::luna_scene::SOURCE_BLOB;
-use luna::{App, ModuleError, Plugin, Project};
+use luna::{AddLinked, App, ModuleError, Plugin, Project};
 use serde_json::json;
 
 /// The scene's assets by the path that names them, with their bytes and import descriptions:
@@ -106,8 +106,7 @@ pub fn app_in(renderer: RendererConfig, root: &str) -> App {
 
 fn app_of(project: &Project, renderer: RendererConfig) -> App {
     let renderer = move |app: &mut App| app.add_module(RendererModule::new(renderer));
-    let linked: [(&str, &dyn Fn(&mut App) -> Result<(), ModuleError>); 2] =
-        [("demo", &add_demo), ("luna.renderer", &renderer)];
+    let linked: [(&str, AddLinked); 2] = [("demo", &add_demo), ("luna.renderer", &renderer)];
     project.app(&linked).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -145,7 +144,7 @@ fn import_sources(app: &mut App) -> Result<(), String> {
 /// drives the frames.
 pub fn run() -> Result<(), String> {
     luna_platform::init_logging();
-    let linked: [(&str, &dyn Fn(&mut App) -> Result<(), ModuleError>); 1] = [("demo", &add_demo)];
+    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
     #[cfg(target_arch = "wasm32")]
     return project().run(&linked, &web::linked());
     #[cfg(not(target_arch = "wasm32"))]

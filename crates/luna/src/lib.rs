@@ -3,7 +3,7 @@
 
 mod project;
 
-pub use project::{AddModule, Linked, Project, modules, run_project};
+pub use project::{AddLinked, AddModule, Linked, Project, modules, run_project};
 
 pub use luna_agent_link::AgentLink;
 pub use luna_app::{
