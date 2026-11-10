@@ -1,6 +1,9 @@
 //! The `luna.render_import` module: the `luna.assets` importers of renderer assets, OBJ meshes
-//! built into virtual geometry, cooked LVGM meshes taken as they are and PNG images decoded to
-//! RGBA8 textures, with the settings components of the OBJ and PNG importers.
+//! built into virtual geometry, cooked LVGM meshes taken as they are, PNG and JPEG images
+//! decoded to RGBA8 textures and SVG images rasterized into them, with the settings components
+//! of the OBJ, image and SVG importers.
+
+mod svg;
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -15,22 +18,37 @@ pub const RENDER_IMPORT: &str = "luna.render_import";
 pub const MESH_IMPORTER: &str = "luna.render_import.mesh.v2";
 /// The `.lvgm` importer's table.
 pub const LVGM_IMPORTER: &str = "luna.render_import.lvgm.v2";
-/// The `.png` importer's table.
+/// The `.png`, `.jpg` and `.jpeg` importer's table.
 pub const IMAGE_IMPORTER: &str = "luna.render_import.image.v2";
+/// The `.svg` importer's table.
+pub const SVG_IMPORTER: &str = "luna.render_import.svg.v1";
 /// Raising an importer's version makes the assets it imported import again.
 pub const MESH_IMPORTER_VERSION: u32 = 1;
-pub const IMAGE_IMPORTER_VERSION: u32 = 1;
+pub const IMAGE_IMPORTER_VERSION: u32 = 2;
 pub const LVGM_IMPORTER_VERSION: u32 = 1;
+pub const SVG_IMPORTER_VERSION: u32 = 1;
 
 component! {
-    /// The PNG importer's settings: `max_size` (0 for no limit) halves the image until neither
-    /// side exceeds it, `flip_y` turns the rows upside down (for tools that write them bottom to
-    /// top).
+    /// The image importer's settings: `max_size` (0 for no limit) scales the image down, keeping
+    /// its aspect ratio, until its longer side is `max_size`; `flip_y` turns the rows upside
+    /// down (for tools that write them bottom to top).
     #[derive(Default)]
     pub struct ImageImport {
         #[unit(px)]
         pub max_size: u32,
         pub flip_y: bool,
+    }
+}
+
+component! {
+    /// The SVG importer's settings: the texture's size. 0 takes the document's size, or with
+    /// the other side set keeps the document's aspect ratio.
+    #[derive(Default)]
+    pub struct SvgImport {
+        #[unit(px)]
+        pub width: u32,
+        #[unit(px)]
+        pub height: u32,
     }
 }
 
@@ -56,10 +74,11 @@ impl Module for RenderImportModule {
             .docs_dir("crates/luna-renderer/docs")
             // The renderer owns the mesh and texture components the importers write.
             .requires(RENDERER, "*")
-            .contract_components(&[ImageImport::NAME, MeshImport::NAME])
+            .contract_components(&[ImageImport::NAME, MeshImport::NAME, SvgImport::NAME])
             .provides_api(MESH_IMPORTER, 0)
             .provides_api(IMAGE_IMPORTER, 0)
             .provides_api(LVGM_IMPORTER, 0)
+            .provides_api(SVG_IMPORTER, 0)
             .uses_api(importer_api::NAME, 0)
     }
 
@@ -83,10 +102,16 @@ impl Module for RenderImportModule {
             include_str!("../api/luna.render_import.lvgm.v2.luna"),
             import_lvgm,
         )?;
+        ctx.provide_api(
+            include_str!("../api/luna.render_import.svg.v1.luna"),
+            svg::import_svg,
+        )?;
         let registry = ctx.api(importer_api::NAME)?;
         let world = ctx.world();
         world.register::<ImageImport>();
         world.register::<MeshImport>();
+        world.register::<SvgImport>();
+        let image = Some(ImageImport::NAME);
         for (extension, table, version, settings) in [
             (
                 "obj",
@@ -94,13 +119,16 @@ impl Module for RenderImportModule {
                 MESH_IMPORTER_VERSION,
                 Some(MeshImport::NAME),
             ),
-            (
-                "png",
-                IMAGE_IMPORTER,
-                IMAGE_IMPORTER_VERSION,
-                Some(ImageImport::NAME),
-            ),
+            ("png", IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, image),
+            ("jpg", IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, image),
+            ("jpeg", IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, image),
             ("lvgm", LVGM_IMPORTER, LVGM_IMPORTER_VERSION, None),
+            (
+                "svg",
+                SVG_IMPORTER,
+                SVG_IMPORTER_VERSION,
+                Some(SvgImport::NAME),
+            ),
         ] {
             let name = ImporterName {
                 extension: world.intern(extension).0,
@@ -189,7 +217,7 @@ fn import_image(call: &mut ApiCall) -> i32 {
         Ok(s) => s,
         Err(s) => return s,
     };
-    let Some((mut width, mut height, mut rgba)) = decode_png(&bytes) else {
+    let Some((width, height, mut rgba)) = decode_image(&bytes) else {
         return status::INVALID;
     };
     let s = settings::<ImageImport>(w, with);
@@ -197,37 +225,81 @@ fn import_image(call: &mut ApiCall) -> i32 {
         let rows: Vec<&[u8]> = rgba.chunks_exact(width as usize * 4).rev().collect();
         rgba = rows.concat();
     }
-    // shortcut: halving can land well below `max_size` (3000 texels with 1024 gives 750); scale
-    // to the exact size when a project needs it.
-    while s.max_size > 0 && width.max(height) > s.max_size {
-        (width, height, rgba) = halve(width, height, &rgba);
-    }
-    let blob = w.register_blob(PIXELS_BLOB);
-    w.insert(asset, (Texture { width, height },));
-    w.set_blob(asset, blob, rgba);
+    let (width, height, rgba) = fit(width, height, rgba, s.max_size);
+    set_texture(w, asset, width, height, rgba);
     status::OK
 }
 
-/// RGBA8 texels at half the size (at least 1 a side), each the rounded mean of the 2 x 2
-/// texels it covers; an odd last row or column counts twice.
-fn halve(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
-    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
-    let at = |x: u32, y: u32, c: usize| {
-        let (x, y) = (x.min(width - 1), y.min(height - 1));
-        u32::from(rgba[(y * width + x) as usize * 4 + c])
+/// Makes `e` a [`Texture`] holding `rgba`.
+fn set_texture(w: &mut World, e: Entity, width: u32, height: u32, rgba: Vec<u8>) {
+    let blob = w.register_blob(PIXELS_BLOB);
+    w.insert(e, (Texture { width, height },));
+    w.set_blob(e, blob, rgba);
+}
+
+/// RGBA8 texels scaled down, keeping the aspect ratio, until the longer side is `max` (0 for
+/// no limit); each new texel is the mean of the texels it covers, weighted by how much of each.
+fn fit(width: u32, height: u32, rgba: Vec<u8>, max: u32) -> (u32, u32, Vec<u8>) {
+    let longer = width.max(height);
+    if max == 0 || longer <= max {
+        return (width, height, rgba);
+    }
+    let side = |n: u32| {
+        let (n, max, longer) = (u64::from(n), u64::from(max), u64::from(longer));
+        ((n * max + longer / 2) / longer).max(1) as u32
     };
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
+    let (w, h) = (side(width), side(height));
+    let texels: Vec<f32> = rgba.iter().map(|&c| f32::from(c)).collect();
+    let rows = resample(&texels, width, height, w, true);
+    let both = resample(&rows, w, height, h, false);
+    (w, h, both.iter().map(|&c| (c + 0.5) as u8).collect())
+}
+
+/// `width` x `height` RGBA texels resampled to `to` texels along x (`along_x`) or y, each the
+/// mean of the old texels it covers weighted by the overlap.
+fn resample(src: &[f32], width: u32, height: u32, to: u32, along_x: bool) -> Vec<f32> {
+    let (n, across) = if along_x {
+        (width, height)
+    } else {
+        (height, width)
+    };
+    let out_width = if along_x { to } else { width };
+    let step = f64::from(n) / f64::from(to);
+    let mut out = vec![0.0; (to * across * 4) as usize];
+    for i in 0..to {
+        let (start, end) = (f64::from(i) * step, f64::from(i + 1) * step);
+        let covered: Vec<(u32, f32)> = (start.floor() as u32..(end.ceil() as u32).min(n))
+            .map(|j| {
+                let overlap = end.min(f64::from(j + 1)) - start.max(f64::from(j));
+                (j, (overlap / step) as f32)
+            })
+            .collect();
+        for k in 0..across {
+            let at = |along: u32, w: u32| {
+                let (x, y) = if along_x { (along, k) } else { (k, along) };
+                ((y * w + x) * 4) as usize
+            };
             for c in 0..4 {
-                let (x2, y2) = (2 * x, 2 * y);
-                let sum =
-                    at(x2, y2, c) + at(x2 + 1, y2, c) + at(x2, y2 + 1, c) + at(x2 + 1, y2 + 1, c);
-                out.push(((sum + 2) / 4) as u8);
+                let sum = covered
+                    .iter()
+                    .map(|&(j, weight)| src[at(j, width) + c] * weight);
+                out[at(i, out_width) + c] = sum.sum();
             }
         }
     }
-    (w, h, out)
+    out
+}
+
+/// PNG or JPEG to straight-alpha RGBA8, rows top to bottom.
+fn decode_image(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if !bytes.starts_with(&[0xff, 0xd8]) {
+        return decode_png(bytes);
+    }
+    let format = image::ImageFormat::Jpeg;
+    let rgba = image::load_from_memory_with_format(bytes, format)
+        .ok()?
+        .to_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
 }
 
 /// PNG to straight-alpha RGBA8, rows top to bottom.
