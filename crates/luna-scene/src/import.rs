@@ -141,14 +141,6 @@ fn read_settings(
 /// A scratch entity holding resolved settings, and the settings component's bytes.
 type Settings = Option<(Entity, Vec<u8>)>;
 
-/// What running an import found: the asset already holds it, or the importer's output (or the
-/// cache's) for the asset entity (if any yet), with its `Asset` and whether it came from the
-/// cache.
-enum Outcome {
-    Current(Entity),
-    Made(Option<Entity>, Asset, Result<Vec<u8>, CapError>, bool),
-}
-
 /// The lines of the preset with id `id` (found by `hint` when the index lacks it) for
 /// `importer`, read alone first so its errors name its file, and its path. `file` names the
 /// file whose `preset=` names it.
@@ -405,6 +397,26 @@ fn extension(path: &str) -> String {
         .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
 }
 
+/// What a caller wants of an import: the asset in the Registry, or the binary scene a cook
+/// would write.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Asset,
+    Scene,
+}
+
+/// What planning an import produced: everything either tail needs, and nothing that says which
+/// tail runs. `output` is the imported scene, from the Import Cache or from the importer.
+struct Planned {
+    id: u64,
+    file: String,
+    sections: Vec<Section>,
+    existing: Option<Entity>,
+    asset: Asset,
+    output: Result<Vec<u8>, CapError>,
+    from_cache: bool,
+}
+
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
 /// the file, are imported by the importer the description names, with its resolved settings and
 /// the dependencies its scan names, unless the asset or the import cache already holds that
@@ -419,10 +431,41 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
-    match run(registry, db, path, bytes, id, force, false)? {
-        Done::Loaded(e, cached) => Ok((e, cached)),
-        Done::Cooked(..) => unreachable!("an import that loads"),
+    let planned = plan(registry, db, path, bytes, id, force, Wanted::Asset)?;
+    let Planned {
+        id,
+        file,
+        sections,
+        existing,
+        asset,
+        output,
+        from_cache,
+    } = planned;
+    // An asset the Registry already holds in this state, with nothing forced, is current.
+    if let Some(e) = existing
+        && !force
+        && registry.get::<Asset>(e) == Some(&asset)
+    {
+        return Ok((e, true));
     }
+    let target = existing.unwrap_or_else(|| registry.spawn((AssetId { id },)));
+    lock(db).loaded.insert(id, target);
+    lock(db).used.insert(id, used(&sections));
+    let loaded = output
+        .and_then(|output| match sections.is_empty() {
+            true => Ok(output),
+            false => apply_parts(registry, id, &output, &sections, &file),
+        })
+        .and_then(|scene| {
+            load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
+                .map_err(|e| CapError::Failed(format!("{path}: {e}")))
+        });
+    let mut asset = asset;
+    if loaded.is_err() {
+        asset.state = Asset::FAILED;
+    }
+    registry.insert(target, (AssetId { id }, asset));
+    loaded.map(|_| (target, from_cache))
 }
 
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
@@ -433,45 +476,49 @@ pub(crate) fn cook(
     db: &Shared,
     path: &str,
 ) -> Result<(Vec<u8>, bool), CapError> {
-    match run(registry, db, path, None, None, false, true)? {
-        Done::Cooked(scene, ran) => Ok((scene, ran)),
-        Done::Loaded(..) => unreachable!("an import that cooks"),
-    }
+    let planned = plan(registry, db, path, None, None, false, Wanted::Scene)?;
+    let Planned {
+        id,
+        file,
+        sections,
+        output,
+        from_cache,
+        ..
+    } = planned;
+    lock(db).used.insert(id, used(&sections));
+    let scene = output.and_then(|output| match sections.is_empty() {
+        true => Ok(output),
+        false => apply_parts(registry, id, &output, &sections, &file),
+    })?;
+    Ok((scene, !from_cache))
 }
 
-/// What [`run`] did: loaded the asset (and whether no importer ran), or cooked its binary
-/// scene (and whether an importer ran).
-enum Done {
-    Loaded(Entity, bool),
-    Cooked(Vec<u8>, bool),
-}
-
-/// Imports or cooks `path` unless it is being imported already: `asset` dependencies that form
-/// a cycle are an error naming its files.
-fn run(
+/// Plans the import of `path` unless it is being imported already: `asset` dependencies that
+/// form a cycle are an error naming its files.
+fn plan(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
     bytes: Option<Vec<u8>>,
     id: Option<u64>,
     force: bool,
-    cook: bool,
-) -> Result<Done, CapError> {
+    wanted: Wanted,
+) -> Result<Planned, CapError> {
     lock(db).enter_import(path)?;
-    let result = import_one(registry, db, path, bytes, id, force, cook);
+    let result = plan_one(registry, db, path, bytes, id, force, wanted);
     lock(db).leave_import();
     result
 }
 
-fn import_one(
+fn plan_one(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
     bytes: Option<Vec<u8>>,
     id: Option<u64>,
     force: bool,
-    cook: bool,
-) -> Result<Done, CapError> {
+    wanted: Wanted,
+) -> Result<Planned, CapError> {
     let file = format!("{path}.luna");
     let (root, has_files) = {
         let d = lock(db);
@@ -531,7 +578,7 @@ fn import_one(
         let id = described
             .or(id)
             .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()).bits());
-        if desc.is_none() && has_files && !cook {
+        if desc.is_none() && has_files && wanted == Wanted::Asset {
             let text = format!(
                 "[import id={} importer={}]\n",
                 AssetId { id },
@@ -601,13 +648,6 @@ fn import_one(
                 state: Asset::READY,
             };
             let existing = find(registry, id).or_else(|| held(registry, id));
-            if let Some(e) = existing
-                && !force
-                && !cook
-                && registry.get::<Asset>(e) == Some(&asset)
-            {
-                return Outcome::Current(e);
-            }
             let cached = (!force).then(|| cache::read(&root, id, key)).flatten();
             let from_cache = cached.is_some();
             let output = match cached {
@@ -637,38 +677,18 @@ fn import_one(
                     output
                 }
             };
-            Outcome::Made(existing, asset, output, from_cache)
+            Planned {
+                id,
+                file: file.clone(),
+                sections: sections.clone(),
+                existing,
+                asset,
+                output,
+                from_cache,
+            }
         });
     scratch.drop(registry);
-    let (existing, mut asset, output, from_cache) = match result? {
-        Outcome::Current(e) => return Ok(Done::Loaded(e, true)),
-        Outcome::Made(e, a, o, c) => (e, a, o, c),
-    };
-    if cook {
-        lock(db).used.insert(id, used(&sections));
-        let scene = output.and_then(|output| match sections.is_empty() {
-            true => Ok(output),
-            false => apply_parts(registry, id, &output, &sections, &file),
-        })?;
-        return Ok(Done::Cooked(scene, !from_cache));
-    }
-    let target = existing.unwrap_or_else(|| registry.spawn((AssetId { id },)));
-    lock(db).loaded.insert(id, target);
-    lock(db).used.insert(id, used(&sections));
-    let loaded = output
-        .and_then(|output| match sections.is_empty() {
-            true => Ok(output),
-            false => apply_parts(registry, id, &output, &sections, &file),
-        })
-        .and_then(|scene| {
-            load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
-                .map_err(|e| CapError::Failed(format!("{path}: {e}")))
-        });
-    if loaded.is_err() {
-        asset.state = Asset::FAILED;
-    }
-    registry.insert(target, (AssetId { id }, asset));
-    loaded.map(|_| Done::Loaded(target, from_cache))
+    result
 }
 
 /// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0
