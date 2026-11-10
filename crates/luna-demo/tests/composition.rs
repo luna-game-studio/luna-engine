@@ -60,6 +60,8 @@ fn project() -> App {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("composition-examples");
     let _ = std::fs::remove_dir_all(&root);
     copy(&examples(), &root);
+    // The combat module's library is not built into the examples.
+    std::fs::remove_dir_all(root.join("modules")).unwrap();
     let renderer = RendererConfig {
         target: Target::Offscreen {
             width: 64,

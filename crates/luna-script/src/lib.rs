@@ -147,8 +147,8 @@ impl Module for ScriptHost {
                     "required": ["path"],
                 }),
                 examples: vec![Example::new(
-                    json!({ "path": "examples/counter/counter.luna" }),
-                    "load the example counter script",
+                    json!({ "path": "examples/orbit/orbit.luna" }),
+                    "load the example orbit script",
                 )],
                 ..CapabilityDesc::new("script.load", Effects::Mutating)
             },
