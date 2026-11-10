@@ -122,13 +122,11 @@ impl ApiDesc {
                 return Err("an API description starts with `[api <table> minor=<n>]`".into());
             }
             let t: ApiText = luna_format::from_document(&doc).map_err(|e| e.to_string())?;
-            let (api, functions) = (
-                ApiHead {
-                    name: t.name,
-                    minor: t.minor,
-                },
-                t.functions,
-            );
+            let api = ApiHead {
+                name: t.name,
+                minor: t.minor,
+            };
+            let functions = t.functions;
             serde_json::to_value(ApiJson { api, functions }).expect("descriptions serialize")
         };
         let name = v["api"]["name"].as_str().ok_or("API needs `api.name`")?;

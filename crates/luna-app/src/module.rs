@@ -231,22 +231,24 @@ impl ModuleManifest {
 
     /// The manifest file's canonical text; fields at their default are left out.
     pub fn to_text(&self) -> String {
+        use luna_format::{Line, Op, Value};
         let doc = |m: &ModuleManifest| {
             luna_format::to_document(m, "module").expect("manifests have a text form")
         };
         let (mut out, default) = (doc(self), doc(&ModuleManifest::new("", "")));
         let lines = &mut out.sections[0].lines;
-        let empty = |l: &luna_format::Line| matches!(&l.op, luna_format::Op::Set(luna_format::Value::List(v)) if v.is_empty());
         let defaults = &default.sections[0].lines;
-        lines.retain(|l| !empty(l) && !defaults.iter().any(|d| d.key == l.key && d.op == l.op));
+        lines.retain(|l| {
+            !matches!(&l.op, Op::Set(Value::List(v)) if v.is_empty())
+                && !defaults.iter().any(|d| d.key == l.key && d.op == l.op)
+        });
         // A contract that lists nothing still limits what the module may register.
         if self.contract.is_some() && !lines.iter().any(|l| l.key.starts_with("contract.")) {
             let later = ["grants.", "limits.", "docs"];
             let at = lines
                 .iter()
                 .position(|l| later.iter().any(|k| l.key.starts_with(k)));
-            let none = luna_format::Value::List(Vec::new());
-            let line = luna_format::Line::set("contract.components", none);
+            let line = Line::set("contract.components", Value::List(Vec::new()));
             lines.insert(at.unwrap_or(lines.len()), line);
         }
         luna_format::write(&out)

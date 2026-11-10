@@ -12,7 +12,7 @@ use luna_ecs::{ComponentDesc, ComponentFlags, Entity, FieldDesc, ScalarKind};
 use serde_json::json;
 
 #[test]
-fn the_sidecar_manifest_names_versions_and_resolves_a_hot_module_before_its_code_loads() {
+fn a_hot_module_reads_its_luna_sidecar() {
     let path = install("sidecar", "");
     std::fs::write(
         path.with_extension("luna"),

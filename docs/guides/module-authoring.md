@@ -140,23 +140,19 @@ crate-type = ["cdylib", "rlib"]
 linked = []                         # no unmangled exports, for linking it natively beside others
 ```
 
-```toml
-# spin.toml, next to libspin.so
-name = "game.spin"
+```luna
+// spin.luna, next to libspin.so
+[module game.spin]
 version = "0.1.0"
 abi = "2.0"
-[[requires]]
-name = "luna.scene"
-version = "^0.1"
-[[requires]]
-name = "luna.logic"                 # registers luna-ecs::FixedTime, which the system reads
-version = "^0.1"
-[provides]
-labels = ["game.spin.rotate"]
-[contract]
-components = ["spin::Spin"]
-[grants]
-world_write = ["luna.scene"]
+provides.labels = [game.spin.rotate]
+contract.components = [spin::Spin]
+grants.world_write = [luna.scene]
+
+[requires luna.scene version="^0.1"]
+
+// registers luna-ecs::FixedTime, which the system reads
+[requires luna.logic version="^0.1"]
 ```
 
 ```rust
@@ -213,7 +209,7 @@ impl HotModule for Spin {
         Err(status::NOT_FOUND)                                      // no capabilities in this sketch
     }
 }
-luna_abi::luna_module!(Spin, manifest = "spin.toml", docs = ["docs/spin.toml"]);
+luna_abi::luna_module!(Spin, manifest = "spin.luna", docs = ["docs/spin.luna"]);
 ```
 
 - Load with `app.load_hot_module("libspin.so")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
@@ -235,7 +231,7 @@ luna_module_end(app);
 - A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module.
 - A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
 
-The same module as a TypeScript script module (`crates/luna-script/examples/guide/`; the whole path is [scripting.md](scripting.md)): `spin.toml` is a manifest like the hot module's (without `abi`: scripts do not speak the C ABI), and `spin.ts` registers the component and the system in `load`, reading and writing columns through typed views:
+The same module as a TypeScript script module (`crates/luna-script/examples/guide/`; the whole path is [scripting.md](scripting.md)): `spin.luna` is a manifest like the hot module's (without `abi`: scripts do not speak the C ABI), and `spin.ts` registers the component and the system in `load`, reading and writing columns through typed views:
 
 ```ts
 /** Radians per second about the entity's Y axis. */
@@ -248,9 +244,9 @@ export function load(): void {
     parallel: true,
 ```
 
-- `luna_script::load(&mut app, "spin.toml")` (or the capability `script.load`) adds it; `module.reload` reloads its code live. Trusted script modules run on V8 natively (feature `v8`) or the browser's engine on the web, else on QuickJS-NG; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under `[limits]`.
+- `luna_script::load(&mut app, "spin.luna")` (or the capability `script.load`) adds it; `module.reload` reloads its code live. Trusted script modules run on V8 natively (feature `v8`) or the browser's engine on the web, else on QuickJS-NG; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under the manifest's `limits`.
 - Declarations are literal values (contracts, system descriptors, tables, capabilities) and callbacks touch data only through views and API wrappers (scripting §12).
-- **Determinism.** Time, randomness and the collector are gone from a script's globals (`Date`, `Math.random`, … throw). The transcendental `Math` functions differ between engines; a manifest with `determinism = "platform"` gets `luna.math`'s for `Math` (the Rust `libm`, the same bits everywhere) and its `**` and `**=` fail the load (use `Math.pow`).
+- **Determinism.** Time, randomness and the collector are gone from a script's globals (`Date`, `Math.random`, … throw). The transcendental `Math` functions differ between engines; a manifest with `determinism = platform` gets `luna.math`'s for `Math` (the Rust `libm`, the same bits everywhere) and its `**` and `**=` fail the load (use `Math.pow`).
 - **No async callbacks on the web.** The browser runs promises only after the frame, so there a `load`, `run`, capability or API entry that returns a promise faults the module. Write callbacks as plain functions.
 - A script system with `parallel: true` runs its chunks on the job pool natively, each worker thread on its own replica of the script module: its own context with its own module-level variables. So a parallel `run` writes nothing at module level (a counter or cache there would differ per thread and per thread count); what it keeps goes into components. A replica runs the module's `load` again and must register the same things in the same order, so `load` depends on nothing but its own source. On the web, parallel systems run serially.
 
@@ -258,10 +254,10 @@ export function load(): void {
 
 Use capabilities for agents and tools (JSON, between frames). Use API tables for per-frame calls.
 
-- **Provide**: describe the table in `api/<name>.json` (`{api: {name, minor}, functions: [{name, since, thread, input, output, status, doc}]}`, `input` and `output` as component layout descriptors, thread class `chunk`, `exclusive` or `any`; an entry's index is its id) with a copy as `api/<name>.lock.json`, add it to `provides.apis`, and implement the entries against your cache. Entries are append-only: `crates/luna-abi/tests/abi_append_only.rs` checks the description against its lock.
+- **Provide**: describe the table in `api/<name>.luna` (`[api <name> minor=<n>]`, then a `[function <name> since=<n> thread=<class>]` section per entry with `doc`, `status` and the `input` and `output` component layouts as `input.name`, `input.size`, `input.align` and `input.fields` lines; thread class `chunk`, `exclusive` or `any`; an entry's index is its id, so sections are in id order) with a copy as `api/<name>.lock.luna`, add it to `provides.apis`, and implement the entries against your cache. Entries are append-only: `crates/luna-abi/tests/abi_append_only.rs` checks the description against its lock.
 
 ```rust
-ctx.provide_api(include_str!("../api/game.nav.v1.json"), |call: &mut ApiCall| match call.entry {
+ctx.provide_api(include_str!("../api/game.nav.v1.luna"), |call: &mut ApiCall| match call.entry {
     0 => match call.input::<PathQuery>() {
         Ok(q) => {
             let found = find_path(call.world.read(), &q);

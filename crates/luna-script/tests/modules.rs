@@ -34,6 +34,17 @@ fn a_script_module_registers_its_contract_and_systems() {
     );
 }
 
+#[test]
+fn a_script_module_reads_its_luna_manifest() {
+    let app = counter_app();
+    let m = app.module("example.counter_js").unwrap().manifest;
+    assert_eq!(m.version, "0.1.0");
+    let contract = m.contract.unwrap();
+    assert_eq!(contract.channels, ["example.counter_js::Stepped"]);
+    assert_eq!((m.limits.fuel_per_frame, m.limits.memory_mb), (10_000_000, 16));
+    assert!(m.docs.unwrap().ends_with("examples/counter/docs"));
+}
+
 const TESTED: &str = r#"
 import { component, system, u32 } from "luna";
 export const N = component("t.tested::N", { n: u32 });
