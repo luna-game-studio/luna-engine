@@ -347,26 +347,64 @@ fn a_volume_without_a_pose_is_skipped() {
 #[test]
 fn every_field_reaches_the_gpu_block() {
     // One volume that marks everything, so a field left out of the fold is caught here rather
-    // than in an image test.
+    // than in an image test. Every field gets a value no other field has, and none of them is
+    // the neutral one.
     let mut registry = Registry::new();
-    let all = PostFxSettings {
+    let mut all = PostFxSettings {
         overrides: PostFxSettings::ALL,
-        bloom_intensity: 3.0,
-        bloom_threshold: 2.0,
-        bloom_threshold_knee: 0.25,
-        bloom_clamp: 4.0,
-        bloom_base_mix: 0.7,
-        bloom_high_mix: 0.9,
-        exposure: 1.5,
-        tonemap: 2,
-        saturation: 0.5,
-        contrast: 1.25,
-        gamma: 0.8,
-        gain: 1.1,
-        offset: 0.05,
-        vignette: 0.3,
-        vignette_shape: 0.2,
+        ..PostFxSettings::NEUTRAL
     };
+    let mut n = 0.0;
+    let mut next = || {
+        n += 0.25;
+        n
+    };
+    for field in [
+        &mut all.bloom_intensity,
+        &mut all.bloom_threshold,
+        &mut all.bloom_threshold_knee,
+        &mut all.bloom_clamp,
+        &mut all.bloom_base_mix,
+        &mut all.bloom_high_mix,
+        &mut all.exposure,
+        &mut all.saturation,
+        &mut all.contrast,
+        &mut all.gamma,
+        &mut all.gain,
+        &mut all.offset,
+        &mut all.vignette,
+        &mut all.vignette_shape,
+        &mut all.saturation_shadows,
+        &mut all.contrast_shadows,
+        &mut all.gamma_shadows,
+        &mut all.gain_shadows,
+        &mut all.offset_shadows,
+        &mut all.saturation_midtones,
+        &mut all.contrast_midtones,
+        &mut all.gamma_midtones,
+        &mut all.gain_midtones,
+        &mut all.offset_midtones,
+        &mut all.saturation_highlights,
+        &mut all.contrast_highlights,
+        &mut all.gamma_highlights,
+        &mut all.gain_highlights,
+        &mut all.offset_highlights,
+        &mut all.shadows_max,
+        &mut all.highlights_min,
+        &mut all.grain,
+        &mut all.grain_size,
+        &mut all.grain_speed,
+        &mut all.chromatic_aberration,
+        &mut all.fade,
+        &mut all.fog_density,
+        &mut all.fog_start,
+        &mut all.fog_height_falloff,
+        &mut all.sky_sun,
+    ] {
+        *field = next();
+    }
+    all.tonemap = 2;
+    all.fog_color = [0.1, 0.2, 0.3];
     volume(
         &mut registry,
         [0.0; 3],
@@ -379,9 +417,22 @@ fn every_field_reaches_the_gpu_block() {
     // And every bit is distinct and inside ALL.
     let mut seen = 0;
     for bit in 0..PostFxSettings::FIELD_COUNT {
-        let bit = 1u32 << bit;
+        let bit = 1u64 << bit;
         assert_eq!(seen & bit, 0);
         seen |= bit;
     }
     assert_eq!(seen, PostFxSettings::ALL);
+}
+
+#[test]
+fn every_component_field_has_an_overrides_bit() {
+    // The block's mask must be able to name every setting it holds: a field added without a bit
+    // can never be blended from a volume, and that is invisible until someone tries.
+    use luna_ecs::Component;
+    let fields = PostFxSettings::descriptor().fields.len() as u32;
+    assert_eq!(
+        fields,
+        PostFxSettings::FIELD_COUNT + 1,
+        "every field but `overrides` has a bit"
+    );
 }

@@ -159,9 +159,9 @@ code = """
 
 [entry luna-renderer::PostFxSettings kind=component]
 summary = "What the renderer's post-process effects do to the image: the project's default block on the `luna.renderer` singleton, or what one `PostFxVolume` blends in."
-details = "On the `luna.renderer` singleton every field is in effect and is where a view starts; on an entity with a `luna-renderer::PostFxVolume` only the fields whose bit `overrides` sets are blended in, so a volume changes one effect without restating the rest of the look. `overrides` holds the `PostFxSettings::BLOOM_INTENSITY` ... `PostFxSettings::VIGNETTE_SHAPE` bits (`FIELD_COUNT` of them, `ALL` for every field); it is ignored on the singleton. Bloom is off at `bloom_intensity` 0 and otherwise runs a threshold with `bloom_threshold`, a soft knee `bloom_threshold_knee`, a highlight cap `bloom_clamp` and `bloom_base_mix` / `bloom_high_mix` for its wide and tight mips. `exposure` shifts exposure in EV steps (`2^exposure`); `tonemap` is 0 ACES, 1 Neutral, 2 None; `saturation`, `contrast`, `gamma` and `gain` are neutral at 1 and `offset` at 0; `vignette` is off at 0 and `vignette_shape` narrows it. Read the answer a view gets with `render.stats` (`post_fx`), or ask for one eye with `luna_renderer::post_fx_at`."
+details = "On the `luna.renderer` singleton every field is in effect and is where a view starts; on an entity with a `luna-renderer::PostFxVolume` only the fields whose bit `overrides` sets are blended in, so a volume changes one effect without restating the rest of the look. `overrides` holds the `PostFxSettings::BLOOM_INTENSITY` ... `PostFxSettings::SKY_SUN` bits (`FIELD_COUNT` of them, `ALL` for every field); it is ignored on the singleton. Bloom is off at `bloom_intensity` 0 and otherwise runs a threshold with `bloom_threshold`, a soft knee `bloom_threshold_knee`, a highlight cap `bloom_clamp` and `bloom_base_mix` / `bloom_high_mix` for its wide and tight mips. `exposure` shifts exposure in EV (`2^exposure`); `tonemap` is 0 ACES, 1 Neutral, 2 None. Grading is a master pass over the whole image (`saturation`, `contrast`, `gamma`, `gain`, neutral at 1, `offset` at 0) and then the same five parameters per tonal range (`*_shadows`, `*_midtones`, `*_highlights`), weighted by luma with the cutoffs `shadows_max` and `highlights_min`. `vignette` is off at 0 and `vignette_shape` narrows it; `grain` / `grain_size` / `grain_speed` add animated film grain; `chromatic_aberration` splits the colour channels towards the edges; `fade` takes the frame to black. `fog_density` (0 off), `fog_start`, `fog_height_falloff` and `fog_color` mix distance and height fog into the lighting, and `sky_sun` brightens the sky around the sun. Read the block a view gets with `render.stats` (`post_fx`), or ask for one eye with `luna_renderer::post_fx_at`."
 fields = [
-    {name = overrides, type = u32},
+    {name = overrides, type = u64},
     {name = bloom_intensity, type = f32},
     {name = bloom_threshold, type = f32},
     {name = bloom_threshold_knee, type = f32},
@@ -177,6 +177,33 @@ fields = [
     {name = offset, type = f32},
     {name = vignette, type = f32},
     {name = vignette_shape, type = f32},
+    {name = saturation_shadows, type = f32},
+    {name = contrast_shadows, type = f32},
+    {name = gamma_shadows, type = f32},
+    {name = gain_shadows, type = f32},
+    {name = offset_shadows, type = f32},
+    {name = saturation_midtones, type = f32},
+    {name = contrast_midtones, type = f32},
+    {name = gamma_midtones, type = f32},
+    {name = gain_midtones, type = f32},
+    {name = offset_midtones, type = f32},
+    {name = saturation_highlights, type = f32},
+    {name = contrast_highlights, type = f32},
+    {name = gamma_highlights, type = f32},
+    {name = gain_highlights, type = f32},
+    {name = offset_highlights, type = f32},
+    {name = shadows_max, type = f32},
+    {name = highlights_min, type = f32},
+    {name = grain, type = f32},
+    {name = grain_size, type = f32},
+    {name = grain_speed, type = f32},
+    {name = chromatic_aberration, type = f32},
+    {name = fade, type = f32},
+    {name = fog_density, type = f32},
+    {name = fog_start, type = f32},
+    {name = fog_height_falloff, type = f32},
+    {name = fog_color, type = "f32[3]"},
+    {name = sky_sun, type = f32},
 ]
 
 [example lang=eval title="Raise the project's bloom, then read the block a view renders with"]

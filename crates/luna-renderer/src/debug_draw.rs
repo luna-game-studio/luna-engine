@@ -797,6 +797,7 @@ impl DebugGpu {
             })
         };
         let shadow_pipelines = [shadow_pipeline(true)?, shadow_pipeline(false)?];
+        // The post-process block keeps its place; the map sits after it.
         let mut lighting_kinds = LIGHTING_KINDS.to_vec();
         lighting_kinds.push(BindingKind::SampledTexture {
             sample_type: SampleType::Depth,

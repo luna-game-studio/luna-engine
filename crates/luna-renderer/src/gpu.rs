@@ -488,7 +488,7 @@ impl ViewState {
             true => self.ensure_bloom(device, width, height)?.desc.mip_count,
             false => 0,
         };
-        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1));
+        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1), common.time);
         let fx = match mips {
             0 => PostFxGpu {
                 bloom: [0.0; 4],
@@ -527,6 +527,8 @@ struct ViewCommon {
     materials: u32,
     /// The debug shadow map's view, for the main view.
     shadow: Option<crate::debug_draw::ShadowView>,
+    /// Seconds since the renderer started; only the film grain's clock reads it.
+    time: f32,
 }
 
 /// Where a view's tonemapped image goes.
@@ -596,12 +598,13 @@ const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
 };
 /// The bindings of the lighting shader.
-pub(crate) const LIGHTING_KINDS: [BindingKind; 7] = [
+pub(crate) const LIGHTING_KINDS: [BindingKind; 8] = [
     UNIFORM,
     sampled(SampleType::Depth),
     sampled(SampleType::Float),
     sampled(SampleType::Float),
     sampled(SampleType::Float),
+    READ,
     READ,
     storage_texture(TextureFormat::Rgba16Float),
 ];
@@ -953,13 +956,31 @@ pub(crate) struct PostFxGpu {
     pub tone: [f32; 4],
     /// Gamma, gain, offset, vignette intensity.
     pub grade: [f32; 4],
-    /// Vignette shape.
-    pub extra: [f32; 4],
+    /// Vignette shape, film grain, grain particle size, grain speed.
+    pub artifacts: [f32; 4],
+    /// Chromatic aberration, screen fade, time in seconds, unused.
+    pub lens: [f32; 4],
+    /// Shadow range: saturation, contrast, gamma, gain.
+    pub shadows: [f32; 4],
+    /// Shadow range: offset, luma where shadows end, unused, unused.
+    pub shadows_end: [f32; 4],
+    /// Midtone range: saturation, contrast, gamma, gain.
+    pub midtones: [f32; 4],
+    /// Midtone range: offset, unused, unused, unused.
+    pub midtones_extra: [f32; 4],
+    /// Highlight range: saturation, contrast, gamma, gain.
+    pub highlights: [f32; 4],
+    /// Highlight range: offset, luma where highlights start, unused, unused.
+    pub highlights_start: [f32; 4],
+    /// Fog density, distance it starts at, height falloff, sky sun term.
+    pub fog: [f32; 4],
+    /// Fog colour, unused.
+    pub fog_color: [f32; 4],
 }
 
 impl PostFxGpu {
     /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
-    fn new(s: &PostFxSettings, bloom_width: u32, mips: u32) -> PostFxGpu {
+    fn new(s: &PostFxSettings, bloom_width: u32, mips: u32, time: f32) -> PostFxGpu {
         PostFxGpu {
             bloom: [
                 s.bloom_intensity.max(0.0),
@@ -975,7 +996,52 @@ impl PostFxGpu {
             ],
             tone: [s.exposure, s.tonemap as f32, s.saturation, s.contrast],
             grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
-            extra: [s.vignette_shape, 0.0, 0.0, 0.0],
+            artifacts: [
+                s.vignette_shape,
+                s.grain.max(0.0),
+                s.grain_size.max(0.01),
+                s.grain_speed,
+            ],
+            // The grain needs the clock; the frame writes the block again when it moves.
+            lens: [
+                s.chromatic_aberration.max(0.0),
+                s.fade.clamp(0.0, 1.0),
+                if s.grain > 0.0 { time } else { 0.0 },
+                0.0,
+            ],
+            shadows: [
+                s.saturation_shadows,
+                s.contrast_shadows,
+                s.gamma_shadows,
+                s.gain_shadows,
+            ],
+            shadows_end: [s.offset_shadows, s.shadows_max.max(1e-3), 0.0, 0.0],
+            midtones: [
+                s.saturation_midtones,
+                s.contrast_midtones,
+                s.gamma_midtones,
+                s.gain_midtones,
+            ],
+            midtones_extra: [s.offset_midtones, 0.0, 0.0, 0.0],
+            highlights: [
+                s.saturation_highlights,
+                s.contrast_highlights,
+                s.gamma_highlights,
+                s.gain_highlights,
+            ],
+            highlights_start: [
+                s.offset_highlights,
+                s.highlights_min.clamp(0.0, 1.0),
+                0.0,
+                0.0,
+            ],
+            fog: [
+                s.fog_density.max(0.0),
+                s.fog_start.max(0.0),
+                s.fog_height_falloff.max(0.0),
+                s.sky_sun.max(0.0),
+            ],
+            fog_color: [s.fog_color[0], s.fog_color[1], s.fog_color[2], 0.0],
         }
     }
 
@@ -2542,6 +2608,7 @@ impl Gpu {
             mesh_slots: self.mesh_slots.capacity(),
             materials: material_count,
             shadow: None,
+            time: self.started.elapsed().as_secs_f32(),
         };
         let wanted: Vec<_> = self
             .extract
@@ -3104,6 +3171,8 @@ impl Gpu {
             materials,
         } = *scene;
         let view = state.view.import(g, "view");
+        // The post-process block the lighting (fog, sky) and tonemap passes read.
+        let fx_buffer = state.fx.import(g, "post_fx");
         // Pass 1 queues each node at most once from 0; from `f.nodes` pass 1 leaves (or pass 2
         // seeds) each node at most once.
         let node_queue = g.create_buffer(
@@ -3529,6 +3598,7 @@ impl Gpu {
             .texture(normal, Access::Sampled(CS))
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
+            .buffer(fx_buffer, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(map) = shadow_map {
             lighting_pass = lighting_pass.texture(map, Access::Sampled(CS));
@@ -3541,6 +3611,7 @@ impl Gpu {
                     res.push(tex(ctx, t)?);
                 }
                 res.push(BindingResource::whole(ctx.buffer(lights)));
+                res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                 res.push(tex(ctx, hdr)?);
                 if let Some(map) = shadow_map {
                     res.push(tex(ctx, map)?);
@@ -3561,7 +3632,6 @@ impl Gpu {
         // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an
         // upsample chain the tonemap adds back. A view whose bloom intensity is 0 records none
         // of these passes.
-        let fx_buffer = state.fx.import(g, "post_fx");
         let bloom = match (state.bloom, plan.mips) {
             (Some(bloom), mips) if mips > 0 => {
                 let down = bloom.import(g, "bloom_downsample", bloom.downsample);

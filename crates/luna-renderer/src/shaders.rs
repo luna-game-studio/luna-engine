@@ -54,8 +54,26 @@ struct PostFx {
     tone: vec4f,
     // gamma, gain, offset, vignette intensity
     grade: vec4f,
-    // vignette shape, unused, unused, unused
-    extra: vec4f,
+    // vignette shape, film grain, grain particle size, grain speed
+    artifacts: vec4f,
+    // chromatic aberration, screen fade, time in seconds, unused
+    lens: vec4f,
+    // shadow range: saturation, contrast, gamma, gain
+    shadows: vec4f,
+    // shadow range: offset, luma where shadows end, unused, unused
+    shadows_end: vec4f,
+    // midtone range: saturation, contrast, gamma, gain
+    midtones: vec4f,
+    // midtone range: offset, unused, unused, unused
+    midtones_extra: vec4f,
+    // highlight range: saturation, contrast, gamma, gain
+    highlights: vec4f,
+    // highlight range: offset, luma where highlights start, unused, unused
+    highlights_start: vec4f,
+    // fog density, distance fog starts at, height falloff, sun term of the sky
+    fog: vec4f,
+    // fog colour, unused
+    fog_color: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -930,7 +948,8 @@ const LIGHTING: &str = r#"
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var emissive: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
-@group(0) @binding(6) var hdr: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var<storage, read> post: PostFx;
+@group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
 
 const AMBIENT: f32 = 0.03;
 
@@ -965,7 +984,19 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     let z = textureLoad(depth, gid.xy, 0);
     if z <= 0.0 {
-        textureStore(hdr, gid.xy, vec4f(view.sky.rgb, 1.0));
+        // Sky: the constant colour, brighter around the sun.
+        var sky = view.sky.rgb;
+        let ndc = vec2f(
+            (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+            1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
+        );
+        let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
+        let direction = normalize(far.xyz / far.w - view.eye.xyz);
+        if view.counts.y > 0u && lights[0].position.w == 0.0 {
+            let sun = -normalize(lights[0].position.xyz);
+            sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
+        }
+        textureStore(hdr, gid.xy, vec4f(sky, 1.0));
         return;
     }
     let ndc = vec2f(
@@ -996,6 +1027,23 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a);
         }
     }
+    // Fog: optical depth along the ray to this pixel, thinned by height, then mixed in.
+    if post.fog.x > 0.0 {
+        let distance = length(position - view.eye.xyz);
+        let travel = max(distance - post.fog.y, 0.0);
+        let k = post.fog.z;
+        var density = 1.0;
+        if k > 0.0 {
+            let dy = position.y - view.eye.y;
+            density = select(
+                exp(-k * view.eye.y),
+                (exp(-k * view.eye.y) - exp(-k * position.y)) / (k * dy),
+                abs(dy) > 1e-3,
+            );
+        }
+        let amount = 1.0 - exp(-post.fog.x * density * travel);
+        color = mix(color, post.fog_color.rgb, amount);
+    }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }
 "#;
@@ -1009,7 +1057,7 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 
 /// Lighting with the first directional light blocked by the debug shadow casters.
 const SHADOWED: &str = r#"
-@group(0) @binding(7) var debug_shadow: texture_depth_2d;
+@group(0) @binding(8) var debug_shadow: texture_depth_2d;
 
 // The share of the first directional light reaching `position` past the shadow casters, from the
 // shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
@@ -1100,20 +1148,49 @@ fn tone_map(x: vec3f, mode: u32) -> vec3f {
     }
 }
 
-// Colour grading in linear light before tone mapping: saturation about the luma, contrast about
+// One tonal range's colour correction in linear light: saturation about the luma, contrast about
 // middle grey, then gamma, gain and offset.
-fn grade(c: vec3f) -> vec3f {
+fn correct(c: vec3f, sat: f32, contrast: f32, gamma: f32, gain: f32, offset: f32) -> vec3f {
     let l = luminance(c);
-    var x = max(mix(vec3f(l), c, post.tone.z), vec3f(0.0));
-    x = pow(x * (1.0 / 0.18), vec3f(post.tone.w)) * 0.18;
-    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(post.grade.x, 1e-4)));
-    return x * post.grade.y + post.grade.z;
+    var x = max(mix(vec3f(l), c, sat), vec3f(0.0));
+    x = pow(x * (1.0 / 0.18), vec3f(contrast)) * 0.18;
+    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(gamma, 1e-4)));
+    return x * gain + offset;
+}
+
+// The whole image first, then the shadow, midtone and highlight ranges blended by luma as Flax
+// does: neutral ranges leave the image untouched whatever the weights are.
+fn grade(c: vec3f) -> vec3f {
+    let x = correct(c, post.tone.z, post.tone.w, post.grade.x, post.grade.y, post.grade.z);
+    let l = luminance(x);
+    let w_shadows = 1.0 - smoothstep(0.0, max(post.shadows_end.y, 1e-3), l);
+    let w_highlights = smoothstep(min(post.highlights_start.y, 1.0), 1.0, l);
+    let w_midtones = max(1.0 - w_shadows - w_highlights, 0.0);
+    let shadows = correct(x, post.shadows.x, post.shadows.y, post.shadows.z, post.shadows.w, post.shadows_end.x);
+    let midtones = correct(x, post.midtones.x, post.midtones.y, post.midtones.z, post.midtones.w, post.midtones_extra.x);
+    let highlights = correct(x, post.highlights.x, post.highlights.y, post.highlights.z, post.highlights.w, post.highlights_start.x);
+    return shadows * w_shadows + midtones * w_midtones + highlights * w_highlights;
+}
+
+fn hash21(p: vec2f) -> f32 {
+    return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
+}
+
+// Film grain: noise on an animated grid, faded out where the image is already bright.
+fn grain(c: vec3f, px: vec2f) -> vec3f {
+    if post.artifacts.y <= 0.0 {
+        return c;
+    }
+    let t = post.lens.z * post.artifacts.w;
+    let size = max(post.artifacts.z, 0.01);
+    let n = hash21(px * size + vec2f(t, -t)) - 0.5;
+    return c + n * post.artifacts.y * saturate(1.0 - luminance(c));
 }
 
 // Darkens towards the corners: 1 in the middle, `1 - intensity` in the corners.
 fn vignette(uv: vec2f) -> f32 {
     let c = uv * (vec2f(1.0) - uv);
-    let shape = pow(max(c.x * c.y * 16.0, 0.0), max(post.extra.x, 1e-3));
+    let shape = pow(max(c.x * c.y * 16.0, 0.0), max(post.artifacts.x, 1e-3));
     return mix(1.0, shape, clamp(post.grade.w, 0.0, 1.0));
 }
 
@@ -1132,6 +1209,16 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let id = textureLoad(vis, p, 0).r;
     var color = textureLoad(hdr, p, 0).rgb;
     if view.counts.z == 0u {
+        // Chromatic aberration: the red and blue channels are read slightly apart, growing with
+        // the distance from the middle of the image.
+        if post.lens.x > 0.0 {
+            let size = vec2i(textureDimensions(hdr));
+            let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
+            let offset = uv * post.lens.x * 8.0;
+            let red = vec2u(clamp(vec2i(p) + vec2i(offset), vec2i(0), size - vec2i(1)));
+            let blue = vec2u(clamp(vec2i(p) - vec2i(offset), vec2i(0), size - vec2i(1)));
+            color = vec3f(textureLoad(hdr, red, 0).r, color.g, textureLoad(hdr, blue, 0).b);
+        }
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
@@ -1141,6 +1228,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = tone_map(color, u32(post.tone.y));
         let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
         color *= vignette(uv);
+        color = grain(color, vec2f(p));
+        // Screen fade, for transitions: everything to black.
+        color = mix(color, vec3f(0.0), post.lens.y);
     } else {
         color = aces(color);
         if id != NO_TRIANGLE {

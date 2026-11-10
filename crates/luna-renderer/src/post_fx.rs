@@ -30,7 +30,7 @@ component! {
     /// ACES, 1 Neutral, 2 None; grading's `saturation`, `contrast`, `gamma` and `gain` are
     /// neutral at 1 and `offset` at 0; `vignette` is off at 0.
     pub struct PostFxSettings {
-        pub overrides: u32,
+        pub overrides: u64,
         pub bloom_intensity: f32,
         pub bloom_threshold: f32,
         pub bloom_threshold_knee: f32,
@@ -46,30 +46,84 @@ component! {
         pub offset: f32,
         pub vignette: f32,
         pub vignette_shape: f32,
+        pub saturation_shadows: f32,
+        pub contrast_shadows: f32,
+        pub gamma_shadows: f32,
+        pub gain_shadows: f32,
+        pub offset_shadows: f32,
+        pub saturation_midtones: f32,
+        pub contrast_midtones: f32,
+        pub gamma_midtones: f32,
+        pub gain_midtones: f32,
+        pub offset_midtones: f32,
+        pub saturation_highlights: f32,
+        pub contrast_highlights: f32,
+        pub gamma_highlights: f32,
+        pub gain_highlights: f32,
+        pub offset_highlights: f32,
+        pub shadows_max: f32,
+        pub highlights_min: f32,
+        pub grain: f32,
+        pub grain_size: f32,
+        pub grain_speed: f32,
+        pub chromatic_aberration: f32,
+        pub fade: f32,
+        pub fog_density: f32,
+        pub fog_start: f32,
+        pub fog_height_falloff: f32,
+        pub fog_color: [f32; 3],
+        pub sky_sun: f32,
     }
 }
 
 impl PostFxSettings {
     /// The `overrides` bit of `bloom_intensity`, and so on, in field order.
-    pub const BLOOM_INTENSITY: u32 = 1 << 0;
-    pub const BLOOM_THRESHOLD: u32 = 1 << 1;
-    pub const BLOOM_THRESHOLD_KNEE: u32 = 1 << 2;
-    pub const BLOOM_CLAMP: u32 = 1 << 3;
-    pub const BLOOM_BASE_MIX: u32 = 1 << 4;
-    pub const BLOOM_HIGH_MIX: u32 = 1 << 5;
-    pub const EXPOSURE: u32 = 1 << 6;
-    pub const TONEMAP: u32 = 1 << 7;
-    pub const SATURATION: u32 = 1 << 8;
-    pub const CONTRAST: u32 = 1 << 9;
-    pub const GAMMA: u32 = 1 << 10;
-    pub const GAIN: u32 = 1 << 11;
-    pub const OFFSET: u32 = 1 << 12;
-    pub const VIGNETTE: u32 = 1 << 13;
-    pub const VIGNETTE_SHAPE: u32 = 1 << 14;
+    pub const BLOOM_INTENSITY: u64 = 1 << 0;
+    pub const BLOOM_THRESHOLD: u64 = 1 << 1;
+    pub const BLOOM_THRESHOLD_KNEE: u64 = 1 << 2;
+    pub const BLOOM_CLAMP: u64 = 1 << 3;
+    pub const BLOOM_BASE_MIX: u64 = 1 << 4;
+    pub const BLOOM_HIGH_MIX: u64 = 1 << 5;
+    pub const EXPOSURE: u64 = 1 << 6;
+    pub const TONEMAP: u64 = 1 << 7;
+    pub const SATURATION: u64 = 1 << 8;
+    pub const CONTRAST: u64 = 1 << 9;
+    pub const GAMMA: u64 = 1 << 10;
+    pub const GAIN: u64 = 1 << 11;
+    pub const OFFSET: u64 = 1 << 12;
+    pub const VIGNETTE: u64 = 1 << 13;
+    pub const VIGNETTE_SHAPE: u64 = 1 << 14;
+    pub const SATURATION_SHADOWS: u64 = 1 << 15;
+    pub const CONTRAST_SHADOWS: u64 = 1 << 16;
+    pub const GAMMA_SHADOWS: u64 = 1 << 17;
+    pub const GAIN_SHADOWS: u64 = 1 << 18;
+    pub const OFFSET_SHADOWS: u64 = 1 << 19;
+    pub const SATURATION_MIDTONES: u64 = 1 << 20;
+    pub const CONTRAST_MIDTONES: u64 = 1 << 21;
+    pub const GAMMA_MIDTONES: u64 = 1 << 22;
+    pub const GAIN_MIDTONES: u64 = 1 << 23;
+    pub const OFFSET_MIDTONES: u64 = 1 << 24;
+    pub const SATURATION_HIGHLIGHTS: u64 = 1 << 25;
+    pub const CONTRAST_HIGHLIGHTS: u64 = 1 << 26;
+    pub const GAMMA_HIGHLIGHTS: u64 = 1 << 27;
+    pub const GAIN_HIGHLIGHTS: u64 = 1 << 28;
+    pub const OFFSET_HIGHLIGHTS: u64 = 1 << 29;
+    pub const SHADOWS_MAX: u64 = 1 << 30;
+    pub const HIGHLIGHTS_MIN: u64 = 1 << 31;
+    pub const GRAIN: u64 = 1 << 32;
+    pub const GRAIN_SIZE: u64 = 1 << 33;
+    pub const GRAIN_SPEED: u64 = 1 << 34;
+    pub const CHROMATIC_ABERRATION: u64 = 1 << 35;
+    pub const FADE: u64 = 1 << 36;
+    pub const FOG_DENSITY: u64 = 1 << 37;
+    pub const FOG_START: u64 = 1 << 38;
+    pub const FOG_HEIGHT_FALLOFF: u64 = 1 << 39;
+    pub const FOG_COLOR: u64 = 1 << 40;
+    pub const SKY_SUN: u64 = 1 << 41;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 15;
+    pub const FIELD_COUNT: u32 = 42;
     /// Every field marked.
-    pub const ALL: u32 = (1 << Self::FIELD_COUNT) - 1;
+    pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -90,10 +144,37 @@ impl PostFxSettings {
         offset: 0.0,
         vignette: 0.0,
         vignette_shape: 0.125,
+        saturation_shadows: 1.0,
+        contrast_shadows: 1.0,
+        gamma_shadows: 1.0,
+        gain_shadows: 1.0,
+        offset_shadows: 0.0,
+        saturation_midtones: 1.0,
+        contrast_midtones: 1.0,
+        gamma_midtones: 1.0,
+        gain_midtones: 1.0,
+        offset_midtones: 0.0,
+        saturation_highlights: 1.0,
+        contrast_highlights: 1.0,
+        gamma_highlights: 1.0,
+        gain_highlights: 1.0,
+        offset_highlights: 0.0,
+        shadows_max: 0.09,
+        highlights_min: 0.5,
+        grain: 0.0,
+        grain_size: 1.6,
+        grain_speed: 1.0,
+        chromatic_aberration: 0.0,
+        fade: 0.0,
+        fog_density: 0.0,
+        fog_start: 10.0,
+        fog_height_falloff: 0.0,
+        fog_color: [0.6, 0.7, 0.8],
+        sky_sun: 0.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
-    pub fn overriding(fields: &[u32]) -> PostFxSettings {
+    pub fn overriding(fields: &[u64]) -> PostFxSettings {
         let mut settings = PostFxSettings::NEUTRAL;
         for &f in fields {
             settings.overrides |= f;
@@ -290,51 +371,71 @@ impl PostFxSettings {
     /// Folds `other` into this block: the fields `other` marks, by `weight`, and its tone mapping
     /// mode once the weight reaches one half.
     fn blend(&mut self, other: &PostFxSettings, weight: f32) {
-        let bit = |f: u32| other.overrides & f != 0;
-        let lerp = |dst: &mut f32, src: f32, f: u32| {
-            if bit(f) {
-                *dst += (src - *dst) * weight;
+        macro_rules! lerp {
+            ($($field:ident => $bit:ident),* $(,)?) => {
+                $(
+                    if other.overrides & Self::$bit != 0 {
+                        // A full weight is an assignment, so a volume that fully wins is exact.
+                        self.$field = match weight >= 1.0 {
+                            true => other.$field,
+                            false => self.$field + (other.$field - self.$field) * weight,
+                        };
+                    }
+                )*
+            };
+        }
+        lerp!(
+            bloom_intensity => BLOOM_INTENSITY,
+            bloom_threshold => BLOOM_THRESHOLD,
+            bloom_threshold_knee => BLOOM_THRESHOLD_KNEE,
+            bloom_clamp => BLOOM_CLAMP,
+            bloom_base_mix => BLOOM_BASE_MIX,
+            bloom_high_mix => BLOOM_HIGH_MIX,
+            exposure => EXPOSURE,
+            saturation => SATURATION,
+            contrast => CONTRAST,
+            gamma => GAMMA,
+            gain => GAIN,
+            offset => OFFSET,
+            vignette => VIGNETTE,
+            vignette_shape => VIGNETTE_SHAPE,
+            saturation_shadows => SATURATION_SHADOWS,
+            contrast_shadows => CONTRAST_SHADOWS,
+            gamma_shadows => GAMMA_SHADOWS,
+            gain_shadows => GAIN_SHADOWS,
+            offset_shadows => OFFSET_SHADOWS,
+            saturation_midtones => SATURATION_MIDTONES,
+            contrast_midtones => CONTRAST_MIDTONES,
+            gamma_midtones => GAMMA_MIDTONES,
+            gain_midtones => GAIN_MIDTONES,
+            offset_midtones => OFFSET_MIDTONES,
+            saturation_highlights => SATURATION_HIGHLIGHTS,
+            contrast_highlights => CONTRAST_HIGHLIGHTS,
+            gamma_highlights => GAMMA_HIGHLIGHTS,
+            gain_highlights => GAIN_HIGHLIGHTS,
+            offset_highlights => OFFSET_HIGHLIGHTS,
+            shadows_max => SHADOWS_MAX,
+            highlights_min => HIGHLIGHTS_MIN,
+            grain => GRAIN,
+            grain_size => GRAIN_SIZE,
+            grain_speed => GRAIN_SPEED,
+            chromatic_aberration => CHROMATIC_ABERRATION,
+            fade => FADE,
+            fog_density => FOG_DENSITY,
+            fog_start => FOG_START,
+            fog_height_falloff => FOG_HEIGHT_FALLOFF,
+            sky_sun => SKY_SUN,
+        );
+        if other.overrides & Self::FOG_COLOR != 0 {
+            for i in 0..3 {
+                self.fog_color[i] = match weight >= 1.0 {
+                    true => other.fog_color[i],
+                    false => self.fog_color[i] + (other.fog_color[i] - self.fog_color[i]) * weight,
+                };
             }
-        };
-        lerp(
-            &mut self.bloom_intensity,
-            other.bloom_intensity,
-            Self::BLOOM_INTENSITY,
-        );
-        lerp(
-            &mut self.bloom_threshold,
-            other.bloom_threshold,
-            Self::BLOOM_THRESHOLD,
-        );
-        lerp(
-            &mut self.bloom_threshold_knee,
-            other.bloom_threshold_knee,
-            Self::BLOOM_THRESHOLD_KNEE,
-        );
-        lerp(&mut self.bloom_clamp, other.bloom_clamp, Self::BLOOM_CLAMP);
-        lerp(
-            &mut self.bloom_base_mix,
-            other.bloom_base_mix,
-            Self::BLOOM_BASE_MIX,
-        );
-        lerp(
-            &mut self.bloom_high_mix,
-            other.bloom_high_mix,
-            Self::BLOOM_HIGH_MIX,
-        );
-        lerp(&mut self.exposure, other.exposure, Self::EXPOSURE);
-        lerp(&mut self.saturation, other.saturation, Self::SATURATION);
-        lerp(&mut self.contrast, other.contrast, Self::CONTRAST);
-        lerp(&mut self.gamma, other.gamma, Self::GAMMA);
-        lerp(&mut self.gain, other.gain, Self::GAIN);
-        lerp(&mut self.offset, other.offset, Self::OFFSET);
-        lerp(&mut self.vignette, other.vignette, Self::VIGNETTE);
-        lerp(
-            &mut self.vignette_shape,
-            other.vignette_shape,
-            Self::VIGNETTE_SHAPE,
-        );
-        if bit(Self::TONEMAP) && weight >= 0.5 {
+        }
+        // The tone mapping mode cannot lerp: the volume's mode wins from a weight of one half.
+        if other.overrides & Self::TONEMAP != 0 && weight >= 0.5 {
             self.tonemap = other.tonemap;
         }
         self.overrides |= other.overrides;

@@ -2212,3 +2212,226 @@ fn a_bounded_volume_changes_the_view_that_stands_in_it() {
         );
     }
 }
+
+#[test]
+fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Lit from behind: a dark sphere against a bright sky, one pixel of each.
+        let Some(mut neutral) = scene(backend, 3.0, [0.0, 0.0, 1.0]) else {
+            continue;
+        };
+        let Some(mut graded) = scene(backend, 3.0, [0.0, 0.0, 1.0]) else {
+            continue;
+        };
+        set_fx(&mut graded, |fx| {
+            fx.gain_shadows = 0.2;
+            fx.shadows_max = 0.2;
+        });
+        graded.update();
+        let (a, b) = (frame(&mut neutral), frame(&mut graded));
+        let (sphere_a, sphere_b) = (center(&a), center(&b));
+        let corner = (2, 2);
+        let (sky_a, sky_b) = (a.pixel(corner.0, corner.1), b.pixel(corner.0, corner.1));
+        println!(
+            "{backend:?}: dark sphere {sphere_a:?} -> {sphere_b:?}, sky {sky_a:?} -> {sky_b:?}"
+        );
+        assert!(
+            luminance(sphere_b) < luminance(sphere_a),
+            "{backend:?}: gain 0.2 in the shadows darkens the dark sphere"
+        );
+        assert_eq!(
+            sky_a, sky_b,
+            "{backend:?}: the bright sky is outside the shadows range"
+        );
+    }
+}
+
+#[test]
+fn film_grain_adds_noise_without_moving_the_brightness() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut on) = post_fx_scene(backend, |fx| {
+            fx.grain = 0.15;
+            fx.grain_size = 1.0;
+            fx.grain_speed = 1.0;
+        }) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let changed = differing(&without, &with);
+        let mean = |i: &Image| {
+            let mut sum = 0u64;
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    sum += u64::from(luminance(i.pixel(x, y)));
+                }
+            }
+            sum as f64 / f64::from(SIZE * SIZE)
+        };
+        let (m0, m1) = (mean(&without), mean(&with));
+        println!("{backend:?}: {changed} pixels changed, mean {m0:.2} -> {m1:.2}");
+        assert!(
+            changed > (SIZE * SIZE / 4) as u32,
+            "{backend:?}: grain touches most of the frame, {changed} pixels"
+        );
+        assert!(
+            (m0 - m1).abs() < 6.0,
+            "{backend:?}: grain has no bias, {m0:.2} vs {m1:.2}"
+        );
+    }
+}
+
+#[test]
+fn chromatic_aberration_shifts_the_colour_channels_apart() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A checkerboard gives the channels something to disagree about: a flat sky would not.
+        let Some(mut off) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let texture = spawn_texture(
+            &mut off.registry,
+            64,
+            64,
+            checker(64, 4, [[230, 40, 40, 255], [40, 60, 230, 255]]),
+        );
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(texture),
+            ..Material::default()
+        };
+        let mut off = scene_in(
+            off,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        let mut on = new_app(backend, SIZE).unwrap();
+        let texture = spawn_texture(
+            &mut on.registry,
+            64,
+            64,
+            checker(64, 4, [[230, 40, 40, 255], [40, 60, 230, 255]]),
+        );
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(texture),
+            ..Material::default()
+        };
+        let mut on = scene_in(
+            on,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        set_fx(&mut on, |fx| fx.chromatic_aberration = 6.0);
+        on.update();
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let changed = differing(&without, &with);
+        println!("{backend:?}: {changed} pixels show a fringe");
+        assert!(
+            changed > 200,
+            "{backend:?}: the checker edges fringe, {changed} pixels changed"
+        );
+    }
+}
+
+#[test]
+fn a_screen_fade_takes_the_frame_to_black() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut half) = post_fx_scene(backend, |fx| fx.fade = 0.5) else {
+            continue;
+        };
+        let Some(mut black) = post_fx_scene(backend, |fx| fx.fade = 1.0) else {
+            continue;
+        };
+        let (neutral, half) = {
+            let Some(mut n) = post_fx_scene(backend, |_| {}) else {
+                continue;
+            };
+            (frame(&mut n), frame(&mut half))
+        };
+        let black = frame(&mut black);
+        let (n, h, z) = (center(&neutral), center(&half), center(&black));
+        println!("{backend:?}: {n:?} -> half {h:?} -> black {z:?}");
+        assert!(
+            luminance(h) < luminance(n),
+            "{backend:?}: half a fade is darker"
+        );
+        assert_eq!(z, [0, 0, 0, 255], "{backend:?}: a full fade is black");
+    }
+}
+
+#[test]
+fn fog_fills_the_distance_with_its_colour() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut on) = post_fx_scene(backend, |fx| {
+            fx.fog_density = 0.35;
+            fx.fog_start = 0.0;
+            fx.fog_color = [0.9, 0.9, 1.0];
+        }) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        // The sphere is three meters off, the sky is at infinity: fog reaches the sphere and
+        // leaves the pixels no geometry covers alone.
+        let (s0, s1) = (center(&without), center(&with));
+        let corner = (2, 2);
+        let (k0, k1) = (
+            without.pixel(corner.0, corner.1),
+            with.pixel(corner.0, corner.1),
+        );
+        println!("{backend:?}: sphere {s0:?} -> {s1:?}, sky {k0:?} -> {k1:?}");
+        assert_ne!(s0, s1, "{backend:?}: fog mixes into the geometry");
+        assert_eq!(k0, k1, "{backend:?}: the sky keeps its own colour");
+    }
+}
+
+#[test]
+fn the_sky_brightens_around_the_sun() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A sun to the left of the view, so its glow and the far side are both on screen.
+        let light = [0.8, -0.2, 1.0];
+        let Some(mut off) = scene(backend, 3.0, light) else {
+            continue;
+        };
+        let Some(mut on) = scene(backend, 3.0, light) else {
+            continue;
+        };
+        set_fx(&mut on, |fx| fx.sky_sun = 1.5);
+        on.update();
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let left = (4, SIZE / 2);
+        let right = (SIZE - 5, SIZE / 2);
+        let (l0, l1) = (without.pixel(left.0, left.1), with.pixel(left.0, left.1));
+        let (r0, r1) = (
+            without.pixel(right.0, right.1),
+            with.pixel(right.0, right.1),
+        );
+        println!("{backend:?}: left {l0:?} -> {l1:?}, right {r0:?} -> {r1:?}");
+        assert_eq!(l0, r0, "{backend:?}: without the term both sides match");
+        let (near, far) = (luminance(l1) - luminance(l0), luminance(r1) - luminance(r0));
+        assert!(
+            near > 20,
+            "{backend:?}: the sky glows towards the sun: {l0:?} -> {l1:?}"
+        );
+        assert!(
+            near > far + 20,
+            "{backend:?}: and much more than away from it: {near} vs {far}"
+        );
+    }
+}
