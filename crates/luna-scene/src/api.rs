@@ -233,11 +233,24 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         },
         move |app, args| {
             let parent = entity(&args, "parent")?;
+            let mut binary = None;
             let text = match (&args["scene"], &args["path"]) {
                 (Value::Null, Value::String(path)) => {
-                    let root = crate::database::lock(&project(app)?).root.clone();
+                    let db = project(app)?;
                     let path = crate::database::normalize(path)?;
-                    let bytes = crate::database::read(&root, &path)?;
+                    let mounted = crate::database::lock(&db).mounted_path(&path);
+                    let bytes = match mounted {
+                        // A packed asset is its binary scene.
+                        Some((id, scene)) if id != 0 => {
+                            binary = Some(scene);
+                            Vec::new()
+                        }
+                        Some((_, bytes)) => bytes,
+                        None => {
+                            let root = crate::database::lock(&db).root.clone();
+                            crate::database::read(&root, &path)?
+                        }
+                    };
                     Some((String::from_utf8_lossy(&bytes).into_owned(), path))
                 }
                 (Value::String(text), Value::Null) => Some((text.clone(), String::new())),
@@ -249,6 +262,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 }
             };
             let bytes = match text {
+                _ if binary.is_some() => binary.unwrap(),
                 Some((text, path)) => {
                     let at = |e: &luna_format::Error| match path.as_str() {
                         "" => e.to_string(),

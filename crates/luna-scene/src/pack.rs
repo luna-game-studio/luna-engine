@@ -107,6 +107,13 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
+impl std::fmt::Debug for Pack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.index.len();
+        write!(f, "Pack {{ {n} entries, {} bytes }}", self.bytes.len())
+    }
+}
+
 impl Pack {
     /// Reads a pack's index, checking that every offset, size and string lies inside it and
     /// that the index is sorted; an error says what is wrong.

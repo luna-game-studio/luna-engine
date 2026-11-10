@@ -587,15 +587,9 @@ impl App {
 
     /// Adds feature tags (a project's `tags`) to the active ones, for files read from now on.
     pub fn add_tags(&mut self, tags: &[&str]) {
-        let builtin = crate::builtin_tags();
-        let mut added = self.tags().split_off(builtin.len());
-        for t in tags {
-            if !builtin.contains(t) && !added.iter().any(|a| a == t) {
-                added.push(t.to_string());
-            }
-        }
-        let added = added.join("\n").into_bytes();
-        crate::set_state_blob(&mut self.world, CORE, crate::TAGS_BLOB, added);
+        let mut set = self.tags();
+        set.extend(tags.iter().map(|t| t.to_string()));
+        crate::set_tags(&mut self.world, &set);
     }
 
     /// Reads static modules' doc files from `root` (their paths are relative to it) instead of

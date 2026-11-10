@@ -313,8 +313,8 @@ impl ModuleManifest {
     }
 }
 
-/// The blob on the `luna.core` singleton listing the feature tags an App adds to the built-in
-/// ones, one per line.
+/// The blob on the `luna.core` singleton listing an App's active feature tags, one per line,
+/// once it changed them; until then the built-in ones are active.
 pub const TAGS_BLOB: &str = "luna-app::tags";
 
 /// The feature tags every build has: `native` or `web`, `linux`, `windows` or `macos` when it is
@@ -338,18 +338,30 @@ pub fn builtin_tags() -> Vec<&'static str> {
         .collect()
 }
 
-/// The active feature tags of the App whose World is `world`: the built-in ones, then those it
-/// added (blob [`TAGS_BLOB`] on the `luna.core` singleton). `[when]` sections of the files it
-/// reads follow them.
+/// The active feature tags of the App whose World is `world`: blob [`TAGS_BLOB`] on the
+/// `luna.core` singleton, one per line, else the built-in ones. `[when]` sections of the files
+/// it reads follow them.
 pub fn tags(world: &World) -> Vec<String> {
-    let added = state_blob(world, crate::CORE, TAGS_BLOB).unwrap_or_default();
-    let mut tags: Vec<String> = builtin_tags().into_iter().map(str::to_string).collect();
-    for t in std::str::from_utf8(added).unwrap_or_default().lines() {
-        if !tags.iter().any(|have| have == t) {
-            tags.push(t.to_string());
+    match state_blob(world, crate::CORE, TAGS_BLOB) {
+        Some(set) => std::str::from_utf8(set)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect(),
+        None => builtin_tags().into_iter().map(str::to_string).collect(),
+    }
+}
+
+/// Makes `tags` the whole active set, built-in ones included: cooking a package for another
+/// platform replaces them with the package's.
+pub fn set_tags<T: AsRef<str>>(world: &mut World, tags: &[T]) {
+    let mut set: Vec<&str> = Vec::new();
+    for t in tags.iter().map(AsRef::as_ref) {
+        if !set.contains(&t) {
+            set.push(t);
         }
     }
-    tags
+    set_state_blob(world, crate::CORE, TAGS_BLOB, set.join("\n").into_bytes());
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.

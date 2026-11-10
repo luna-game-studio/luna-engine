@@ -13,9 +13,10 @@ pub fn linked() -> [LinkedModule; 2] {
     ]
 }
 
-#[wasm_bindgen(start)]
-pub fn start() -> Result<(), wasm_bindgen::JsValue> {
-    crate::run().map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+/// Runs the demo from its web pack, which the page fetched (`pkg/demo.lpk`).
+#[wasm_bindgen]
+pub fn start(pack: Vec<u8>) -> Result<(), wasm_bindgen::JsValue> {
+    crate::run_pack(pack).map_err(|e| wasm_bindgen::JsValue::from_str(&e))
 }
 
 /// The timing gate's script system: three f32 velocity fields times `dt` added to three

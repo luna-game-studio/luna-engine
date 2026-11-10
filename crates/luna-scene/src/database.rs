@@ -12,6 +12,7 @@ use luna_platform::{AssetError, Assets};
 
 use crate::assets::Asset;
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
+use crate::pack::Pack;
 use crate::scene::{AssetId, AssetRef, load_into, resolve_refs, root_of, spawn_tree};
 
 /// What `luna.assets` knows about its project.
@@ -34,6 +35,11 @@ pub(crate) struct Database {
     pub watched: HashMap<u64, Watched>,
     /// When the watch system looks at the files next.
     pub next_watch: Option<std::time::Instant>,
+    /// The mounted packs, oldest first: a later one wins for the same id or path, and every
+    /// one over the project's files.
+    pub mounts: Vec<Pack>,
+    /// The text of the package being cooked: its `[importer]` sections replace the project's.
+    pub package: Option<String>,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -85,14 +91,33 @@ pub(crate) fn lock(db: &Shared) -> MutexGuard<'_, Database> {
 impl Database {
     /// The path of the asset with id `id`.
     pub(crate) fn path_of(&self, id: u64) -> Option<&str> {
+        let mounted = self.mounts.iter().rev().find_map(|p| p.get(id));
         let imported = || self.imported.get(&id).map(String::as_str);
-        self.index.path(id).or_else(imported)
+        let found = mounted.map(|e| e.path).or_else(|| self.index.path(id));
+        found.or_else(imported)
     }
 
     /// The id of the asset at `path`.
     pub(crate) fn id_of(&self, path: &str) -> Option<u64> {
+        let mounted = self.mounts.iter().rev().find_map(|p| p.get_path(path));
+        if let Some(e) = mounted {
+            return (e.id != 0).then_some(e.id);
+        }
         let imported = || self.imported.iter().find(|i| i.1 == path).map(|i| *i.0);
         self.index.id(path).or_else(imported)
+    }
+
+    /// The newest mounted entry with asset id `id`: kind, path and binary scene.
+    pub(crate) fn mounted(&self, id: u64) -> Option<(String, String, Vec<u8>)> {
+        let e = self.mounts.iter().rev().find_map(|p| p.get(id))?;
+        Some((e.kind.to_string(), e.path.to_string(), e.data.to_vec()))
+    }
+
+    /// The newest mounted entry at `path`: its id (0 for a raw or text file) and bytes (an
+    /// asset's binary scene).
+    pub(crate) fn mounted_path(&self, path: &str) -> Option<(u64, Vec<u8>)> {
+        let e = self.mounts.iter().rev().find_map(|p| p.get_path(path))?;
+        Some((e.id, e.data.to_vec()))
     }
 
     /// Scans the project again (natively; nothing in the browser) and writes the index.
@@ -276,6 +301,10 @@ pub fn load_asset(world: &mut World, id: u64, hint: &str) -> Result<Entity, Stri
     let Some(db) = db else {
         return Err(format!("no entity holds the asset id {}", id_text(id)));
     };
+    let mounted = lock(&db).mounted(id);
+    if let Some(entry) = mounted {
+        return load_mounted(world, &db, id, entry);
+    }
     let path = lock(&db).path_of(id).map(str::to_string);
     match path {
         Some(path) => load_path(world, &path),
@@ -302,6 +331,10 @@ pub fn load_path(world: &mut World, path: &str) -> Result<Entity, String> {
     {
         lock(&db).loaded.insert(id, e);
         return Ok(e);
+    }
+    let mounted = id.and_then(|id| Some((id, lock(&db).mounted(id)?)));
+    if let Some((id, entry)) = mounted {
+        return load_mounted(world, &db, id, entry);
     }
     let description = lock(&db)
         .index
@@ -427,6 +460,55 @@ pub(crate) fn load_file(
         return Err(format!("{path}: {e}"));
     }
     Ok(root)
+}
+
+/// Loads the mounted entry of asset `id` (its kind, path and binary scene) as that asset, as
+/// [`load_file`] loads a file: spawned with its `AssetId` and an `Asset` (an import's entry
+/// holds its own), tagged `Prefab` for a `scene`, counted as loaded, then its references
+/// resolved.
+fn load_mounted(
+    world: &mut World,
+    db: &Shared,
+    id: u64,
+    (kind, path, scene): (String, String, Vec<u8>),
+) -> Result<Entity, String> {
+    let loaded = spawn_tree(world, &scene).map_err(|e| format!("{path}: {e}"))?;
+    let root = root_of(world, &loaded).map_err(|e| format!("{path}: {e}"))?;
+    if world.get::<Asset>(root).is_none() {
+        let asset = Asset {
+            kind: world.intern(&kind).0,
+            importer: u32::MAX,
+            state: Asset::READY,
+            ..Asset::default()
+        };
+        world.insert(root, (asset,));
+    }
+    world.insert(root, (AssetId { id },));
+    if kind == "scene" {
+        for &e in &loaded {
+            world.insert(e, (Prefab {},));
+        }
+    }
+    lock(db).loaded.insert(id, root);
+    let resolved = resolve_refs(world, &loaded, &mut |w, id, hint| load_asset(w, id, hint));
+    if let Err(e) = resolved {
+        lock(db).loaded.remove(&id);
+        for &e in &loaded {
+            world.despawn(e);
+        }
+        return Err(format!("{path}: {e}"));
+    }
+    Ok(root)
+}
+
+/// Mounts the pack `bytes`: from now on its entries win over the project's files and earlier
+/// mounts for the same id or path. An error says why the pack was refused; nothing is loaded
+/// then.
+pub fn mount(world: &World, bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<(), String> {
+    let db = get(world).ok_or("luna.assets is not loaded")?;
+    let pack = Pack::read(bytes)?;
+    lock(&db).mounts.push(pack);
+    Ok(())
 }
 
 /// Size and modification time of file `path` below `root`; none when it is missing, and in the

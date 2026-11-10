@@ -206,20 +206,20 @@ fn settings(
     desc: Option<&Description>,
     file: &str,
 ) -> Result<(Settings, Option<String>), CapError> {
-    const PROJECT: &str = "project.luna";
+    let (sections, from) = importer_defaults(world, db, importer.name());
     let mut lines = Vec::new();
-    for s in crate::assets::project_sections(world, "importer", importer.name()) {
+    for s in sections {
         for (key, v) in &s.attrs {
             let (line, col) = (s.span.line, s.span.col);
             if key != "preset" {
                 let m = format!("`{key}=` is not an attribute of an `[importer]` section");
-                return Err(invalid(PROJECT, line, col, m));
+                return Err(invalid(from, line, col, m));
             }
             let r =
-                crate::text::asset_ref(v, "preset").map_err(|m| invalid(PROJECT, line, col, m))?;
-            lines.extend(preset_lines(world, db, importer, (r.id, r.path), PROJECT)?.0);
+                crate::text::asset_ref(v, "preset").map_err(|m| invalid(from, line, col, m))?;
+            lines.extend(preset_lines(world, db, importer, (r.id, r.path), from)?.0);
         }
-        check_alone(world, importer, &s.lines, PROJECT)?;
+        check_alone(world, importer, &s.lines, from)?;
         lines.extend(s.lines);
     }
     let mut preset = None;
@@ -239,6 +239,19 @@ fn settings(
         return Ok((None, preset));
     };
     Ok((Some(read_settings(world, component, &lines, file)?), preset))
+}
+
+/// The `[importer <name>]` sections that give an importer's defaults, `[when]` sections applied
+/// for the App's tags, and the file they are in: the package being cooked, else the project.
+fn importer_defaults(world: &World, db: &Shared, name: &str) -> (Vec<Section>, &'static str) {
+    let Some(text) = lock(db).package.clone() else {
+        let found = crate::assets::project_sections(world, "importer", name);
+        return (found, "project.luna");
+    };
+    let doc = luna_format::parse(&text).unwrap_or_default();
+    let doc = doc.resolve(&luna_app::tags(world));
+    let named = |s: &Section| s.kind == "importer" && s.name.as_deref() == Some(name);
+    (doc.sections.into_iter().filter(named).collect(), "package")
 }
 
 /// What one import holds while it runs: the source entity with its dependencies, the settings
@@ -403,6 +416,38 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
+    match run(world, db, path, bytes, id, force, false)? {
+        Done::Loaded(e, cached) => Ok((e, cached)),
+        Done::Cooked(..) => unreachable!("an import that loads"),
+    }
+}
+
+/// The binary scene of source `path` imported as [`import`] does with the App's tags (the
+/// import cache's entry when it holds the key), its part sections applied, without touching
+/// its asset entity; and whether an importer ran.
+pub(crate) fn cook(world: &mut World, db: &Shared, path: &str) -> Result<(Vec<u8>, bool), CapError> {
+    match run(world, db, path, None, None, false, true)? {
+        Done::Cooked(scene, ran) => Ok((scene, ran)),
+        Done::Loaded(..) => unreachable!("an import that cooks"),
+    }
+}
+
+/// What [`run`] did: loaded the asset (and whether no importer ran), or cooked its binary
+/// scene (and whether an importer ran).
+enum Done {
+    Loaded(Entity, bool),
+    Cooked(Vec<u8>, bool),
+}
+
+fn run(
+    world: &mut World,
+    db: &Shared,
+    path: &str,
+    bytes: Option<Vec<u8>>,
+    id: Option<u64>,
+    force: bool,
+    cook: bool,
+) -> Result<Done, CapError> {
     let file = format!("{path}.luna");
     let (root, has_files) = {
         let d = lock(db);
@@ -462,7 +507,7 @@ pub(crate) fn import(
         let id = described
             .or(id)
             .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()).bits());
-        if desc.is_none() && has_files {
+        if desc.is_none() && has_files && !cook {
             let text = format!(
                 "[import id={} importer={}]\n",
                 AssetId { id },
@@ -534,6 +579,7 @@ pub(crate) fn import(
             let existing = find(world, id).or_else(|| held(world, id));
             if let Some(e) = existing
                 && !force
+                && !cook
                 && world.get::<Asset>(e) == Some(&asset)
             {
                 return Outcome::Current(e);
@@ -570,9 +616,17 @@ pub(crate) fn import(
         });
     scratch.drop(world);
     let (existing, mut asset, output, from_cache) = match result? {
-        Outcome::Current(e) => return Ok((e, true)),
+        Outcome::Current(e) => return Ok(Done::Loaded(e, true)),
         Outcome::Made(e, a, o, c) => (e, a, o, c),
     };
+    if cook {
+        lock(db).used.insert(id, used(&sections));
+        let scene = output.and_then(|output| match sections.is_empty() {
+            true => Ok(output),
+            false => apply_parts(world, id, &output, &sections, &file),
+        })?;
+        return Ok(Done::Cooked(scene, !from_cache));
+    }
     let target = existing.unwrap_or_else(|| world.spawn((AssetId { id },)));
     lock(db).loaded.insert(id, target);
     lock(db).used.insert(id, used(&sections));
@@ -589,7 +643,7 @@ pub(crate) fn import(
         asset.state = Asset::FAILED;
     }
     world.insert(target, (AssetId { id }, asset));
-    loaded.map(|_| (target, from_cache))
+    loaded.map(|_| Done::Loaded(target, from_cache))
 }
 
 /// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0

@@ -135,6 +135,12 @@ component! {
     pub struct AssetEntity { pub asset: Option<Entity> }
 }
 
+component! {
+    /// Input of `luna.assets.v1` `mount`: the pack's bytes are blob [`SOURCE_BLOB`] of `source`.
+    #[derive(Default)]
+    pub struct Mount { pub source: Option<Entity> }
+}
+
 api_facade! {
     /// Typed calls into `luna.assets.v1`.
     pub mod assets_api = "luna.assets.v1" {
@@ -143,6 +149,7 @@ api_facade! {
         2 => fn find_path(AssetPath) -> AssetEntity;
         3 => fn load(AssetKey) -> AssetEntity;
         4 => fn load_path(AssetPath) -> AssetEntity;
+        5 => fn mount(Mount) -> Empty;
     }
 }
 
@@ -157,6 +164,7 @@ api_facade! {
 pub struct AssetsModule {
     root: String,
     project: String,
+    packs: Vec<crate::Pack>,
 }
 
 impl AssetsModule {
@@ -166,7 +174,15 @@ impl AssetsModule {
         AssetsModule {
             root: root.into(),
             project: String::new(),
+            packs: Vec::new(),
         }
+    }
+
+    /// The packs of a packaged build, mounted in this order when the module loads instead of
+    /// scanning the root.
+    pub fn with_packs(mut self, packs: Vec<crate::Pack>) -> Self {
+        self.packs = packs;
+        self
     }
 
     /// The text of the project file, kept in blob [`PROJECT_BLOB`]: its `[importer]` sections
@@ -257,7 +273,7 @@ impl Module for AssetsModule {
                 PROJECT_BLOB,
             ])
             .provides_label(WATCH)
-            .provides_api(assets_api::NAME, 1)
+            .provides_api(assets_api::NAME, 2)
             .provides_api(importer_api::NAME, 0)
     }
 
@@ -280,7 +296,10 @@ impl Module for AssetsModule {
             ..Database::default()
         }));
         world.register_blob(CONTRACTS_BLOB);
-        lock(&db).scan();
+        if self.packs.is_empty() {
+            lock(&db).scan();
+        }
+        lock(&db).mounts.clone_from(&self.packs);
         database::publish(world, &db);
         let singleton = ctx.singleton();
         ctx.world().insert(singleton, (AssetSettings::default(),));
@@ -315,6 +334,25 @@ impl Module for AssetsModule {
 
 fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
     let entry = call.entry;
+    if entry == 5 {
+        let Ok(Mount { source: Some(source) }) = call.input::<Mount>() else {
+            return status::INVALID;
+        };
+        let Some(w) = call.world.write() else {
+            return status::WRONG_PHASE;
+        };
+        let bytes = w.blob_id(SOURCE_BLOB).and_then(|b| w.blob(source, b));
+        let Some(bytes) = bytes.map(<[u8]>::to_vec) else {
+            return status::NOT_FOUND;
+        };
+        return match database::mount(w, bytes) {
+            Ok(()) => status::OK,
+            Err(m) => {
+                log::error!("luna.assets.v1: mount: {m}");
+                status::INVALID
+            }
+        };
+    }
     if entry == 0 {
         let Ok(n) = call.input::<KindName>() else {
             return status::INVALID;
@@ -706,8 +744,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             description: "Every asset of the project as `{id, path, kind, state}`: entity files \
                           (`scene` and data kinds), presets and sources with a description \
                           (`import`), from the index of the last scan (when `luna.assets` loaded, \
-                          or `asset.check` without `path` and `text`), and sources imported \
-                          without one. `state` is `ready` or `failed` for an asset in the World, \
+                          or `asset.check` without `path` and `text`), the assets of mounted \
+                          packs (which win for the same id), and sources imported without one. \
+                          `state` is `ready` or `failed` for an asset in the World, \
                           else `unloaded`. `kind` keeps only that kind; `under` only paths below \
                           that directory. Sorted by path."
                 .into(),
@@ -739,7 +778,16 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     (p.to_string(), e.kind.clone(), e.id)
                 })
                 .collect();
-            let known: BTreeSet<u64> = assets.iter().map(|a| a.2).collect();
+            let mut known: BTreeSet<u64> = BTreeSet::new();
+            let mut mounted = Vec::new();
+            for e in d.mounts.iter().rev().flat_map(|p| p.entries()) {
+                if e.id != 0 && known.insert(e.id) {
+                    mounted.push((e.path.to_string(), e.kind.to_string(), e.id));
+                }
+            }
+            assets.retain(|a| !known.contains(&a.2));
+            assets.extend(mounted);
+            known.extend(assets.iter().map(|a| a.2));
             assets.extend(
                 d.imported
                     .iter()
@@ -1083,6 +1131,84 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             d.save_index();
             let dangling = id.map(|id| referencing(&d, id)).unwrap_or_default();
             Ok(json!({ "removed": removed, "dangling": dangling }))
+        },
+    )?;
+
+    let d = db.clone();
+    ctx.capability(
+        CapabilityDesc {
+            title: "Pack package".into(),
+            summary: "Cooks a package of the project into its pack file.".into(),
+            description: "Cooks the package named `package` (the `.luna` file of kind `package` \
+                          whose header is `[package <name>]`, conventionally \
+                          `packages/<name>.luna`) into one pack (`.lpk`) and writes it to the \
+                          package's `output`, relative to the project root. While cooking, the \
+                          package's feature tags are active (its platform's, its profile and its \
+                          `tags`) and its `[importer]` sections replace the project's. The pack \
+                          holds the binary scene of the project's `main_scene`, of the package's \
+                          `include` references and of the assets its `include_paths` globs \
+                          match, and of everything they reference; the other files those globs \
+                          match, raw; the project file (with the package's `[singleton]` \
+                          sections added), the manifests, API descriptions and script sources of \
+                          the modules below the project's `module_dirs`, and their docs when \
+                          `docs = true`. `exclude_paths` globs win. Sources, import descriptions, \
+                          presets and settings never ship. Imports reuse the import cache's \
+                          entries whose key matches. Returns `{output, entries, imported}`: the \
+                          pack's path, its entry count and the sources whose importer ran. \
+                          NOT_FOUND for an unknown package; INVALID for errors in it or the files \
+                          it ships; FAILED in the browser, which has no project files."
+                .into(),
+            keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
+                .map(String::from)
+                .to_vec(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "package": { "type": "string" } },
+                "required": ["package"],
+            }),
+            examples: vec![Example::new(json!({ "package": "web" }), "cook the web build")],
+            ..CapabilityDesc::new("asset.pack", Effects::Mutating)
+        },
+        move |app, args| {
+            let name = required(&args, "package")?;
+            if cfg!(target_arch = "wasm32") {
+                return Err(CapError::Failed("no project files in the browser".into()));
+            }
+            let (root, packages) = {
+                let d = lock(&d);
+                let files = d.index.files().iter();
+                let packages: Vec<String> = files
+                    .filter(|(_, e)| e.kind == "package")
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                (d.root.clone(), packages)
+            };
+            let mut found = None;
+            for p in &packages {
+                let text = String::from_utf8_lossy(&database::read(&root, p)?).into_owned();
+                let head = luna_format::parse(&text).ok().and_then(|d| d.sections.into_iter().next());
+                if head.and_then(|h| h.name).as_deref() == Some(name) {
+                    found = Some((p.clone(), text));
+                }
+            }
+            let Some((file, text)) = found else {
+                return Err(CapError::NotFound(format!(
+                    "no package is named `{name}`; package files: {}",
+                    packages.join(", ")
+                )));
+            };
+            let package = crate::Package::from_text(&text)
+                .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
+            let cooked = crate::cook(&mut app.world, &package).map_err(CapError::InvalidArgs)?;
+            let entries = crate::Pack::read(cooked.pack.clone()).map_err(CapError::Failed)?;
+            let out = Path::new(&root).join(&package.output);
+            database::write_whole(&out, &cooked.pack)
+                .map_err(|e| CapError::Failed(format!("writing {}: {e}", out.display())))?;
+            Ok(json!({
+                "output": out.to_string_lossy(),
+                "entries": entries.entries().count(),
+                "imported": cooked.imported,
+            }))
         },
     )?;
 

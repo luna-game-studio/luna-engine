@@ -1,0 +1,135 @@
+//! `luna-asset`: checks, imports and packs a project's assets headless, through the same
+//! capabilities agents use, in the App the project builds (with the null renderer backend, no
+//! window and no main scene).
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use luna_app::App;
+use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+use serde_json::{Value, json};
+
+use crate::{AddLinked, Linked, Project};
+
+const USAGE: &str = "usage: luna-asset [--project <project.luna>] <command>
+commands:
+  check [fix]      check every file of the project; `fix` rewrites stale path hints
+  import           import every asset whose import cache entry is stale
+  pack <package>   cook the package `[package <package>]` into its pack
+  id               print a new asset id";
+
+/// Runs the asset tool's command `args` (`--project <file>` picks another project than
+/// `project`) over the App the project builds with the game's modules `linked`. Exits with 1
+/// when the command fails or finds errors, 2 for a bad command line.
+pub fn asset_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode {
+    let mut args = args.to_vec();
+    let mut project = project.to_path_buf();
+    if let Some(i) = args.iter().position(|a| a == "--project") {
+        let Some(p) = args.get(i + 1) else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        };
+        project = p.into();
+        args.drain(i..i + 2);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !matches!(args[..], ["check"] | ["check", "fix"] | ["import"] | ["pack", _] | ["id"]) {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let mut app = match headless(&project, linked) {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("luna-asset: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match run(&mut app, &args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("luna-asset: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The App of the project at `path` with the null renderer backend, without its main scene.
+fn headless(path: &Path, linked: &Linked) -> Result<App, String> {
+    let mut project = Project::open(path)?;
+    project.main_scene = None;
+    let renderer = |app: &mut App| {
+        app.add_module(RendererModule::new(RendererConfig {
+            target: Target::Offscreen {
+                width: 1,
+                height: 1,
+            },
+            backend: Backend::Null,
+            ..RendererConfig::default()
+        }))
+    };
+    let mut all: Vec<(&str, AddLinked)> = vec![("luna.renderer", &renderer)];
+    all.extend(linked.iter().map(|(n, f)| (*n, *f)));
+    project.app(&all)
+}
+
+/// Runs one command; false when it found errors.
+fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
+    let mut invoke = |id: &str, args: Value| app.invoke(id, args).map_err(|e| e.to_string());
+    match args {
+        ["check", rest @ ..] => {
+            let out = invoke("asset.check", json!({ "fix": !rest.is_empty() }))?;
+            for r in out["repairs"].as_array().into_iter().flatten() {
+                println!("repaired: {}", r.as_str().unwrap_or_default());
+            }
+            for f in out["fixed"].as_array().into_iter().flatten() {
+                println!("fixed {}", f.as_str().unwrap_or_default());
+            }
+            let errors = out["errors"].as_array().cloned().unwrap_or_default();
+            for e in &errors {
+                let text = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+                eprintln!("{}:{}:{}: {}", text("path"), e["line"], e["col"], text("message"));
+            }
+            Ok(errors.is_empty())
+        }
+        ["import"] => {
+            let list = invoke("asset.list", json!({ "kind": "import" }))?;
+            let mut ok = true;
+            for a in list.as_array().into_iter().flatten() {
+                let path = a["path"].as_str().unwrap_or_default();
+                match invoke("asset.import", json!({ "path": path })) {
+                    Ok(out) if out["cached"] == false => println!("imported {path}"),
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("{path}: {e}");
+                        ok = false;
+                    }
+                }
+            }
+            Ok(ok)
+        }
+        ["pack", package] => {
+            let out = invoke("asset.pack", json!({ "package": package }))?;
+            for p in out["imported"].as_array().into_iter().flatten() {
+                println!("imported {}", p.as_str().unwrap_or_default());
+            }
+            let output = out["output"].as_str().unwrap_or_default();
+            println!("{output}: {} entries", out["entries"]);
+            Ok(true)
+        }
+        _ => {
+            let list = invoke("asset.list", json!({}))?;
+            let taken: Vec<&str> = list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a["id"].as_str())
+                .collect();
+            let id = luna_format::AssetId::new_random(|b| {
+                taken.iter().any(|t| luna_format::AssetId::parse(t).is_ok_and(|i| i.bits() == b))
+            });
+            println!("{id}");
+            Ok(true)
+        }
+    }
+}

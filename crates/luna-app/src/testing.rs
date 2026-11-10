@@ -209,6 +209,8 @@ pub const VERBS: &[&str] = &[
     "stats",
     // Validating without an effect is neither a get nor a describe.
     "check",
+    // Cooking files into a pack is none of the verbs above.
+    "pack",
 ];
 
 /// Areas named other than their module's short name, and the module that owns each.

@@ -73,3 +73,89 @@ fn a_truncated_or_malformed_pack_is_refused() {
         }
     }
 }
+
+mod mounts {
+    use luna_abi::status;
+    use luna_app::App;
+    use luna_ecs::{Entity, Prefab};
+    use luna_scene::{
+        AssetsModule, Mount, Pack, PackEntry, SOURCE_BLOB, SceneModule, Transform, assets_api,
+        write_pack,
+    };
+    use serde_json::json;
+
+    const ID: &str = "2jcsb9g1a3";
+
+    /// An App with `luna.assets` over a root that has no files.
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_module(SceneModule).unwrap();
+        let root = concat!(env!("CARGO_TARGET_TMPDIR"), "/no-such-project");
+        app.add_module(AssetsModule::new(root)).unwrap();
+        app
+    }
+
+    /// The binary scene of an asset whose root sits at `x`.
+    fn scene_at(x: f32) -> Vec<u8> {
+        let mut app = app();
+        let text = format!("[scene id={ID}]\nTransform.translation = ({x}, 0, 0)\n");
+        let root = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+        let root = Entity::from_bits(root["root"].as_u64().unwrap()).unwrap();
+        luna_scene::save(&app.world, root).unwrap()
+    }
+
+    fn pack_at(x: f32) -> Vec<u8> {
+        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        write_pack(vec![PackEntry {
+            id,
+            kind: "scene".into(),
+            path: "a.luna".into(),
+            data: scene_at(x),
+        }])
+    }
+
+    /// Mounts `bytes` through `luna.assets.v1` `mount`.
+    fn mount(app: &mut App, bytes: Vec<u8>) -> Result<(), i32> {
+        let blob = app.world.register_blob(SOURCE_BLOB);
+        let source = app.world.spawn_empty();
+        app.world.set_blob(source, blob, bytes);
+        let api = luna_app::provided_api(&app.world, assets_api::NAME).unwrap();
+        let input = Mount {
+            source: Some(source),
+        };
+        let done = assets_api::mount(&api, &mut app.world, &input).map(drop);
+        app.world.despawn(source);
+        done
+    }
+
+    #[test]
+    fn a_later_mount_overrides_an_asset_of_an_earlier_one() {
+        let mut app = app();
+        mount(&mut app, pack_at(1.0)).unwrap();
+        mount(&mut app, pack_at(2.0)).unwrap();
+        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        let path = luna_scene::asset_path(&app.world, id);
+        assert_eq!(path.as_deref(), Some("a.luna"));
+        let asset = luna_scene::load_path(&mut app.world, "a.luna").unwrap();
+        assert_eq!(luna_scene::load_asset(&mut app.world, id, "").unwrap(), asset);
+        assert_eq!(luna_scene::find_path(&app.world, "a.luna"), Some(asset));
+        let t = app.world.get::<Transform>(asset).unwrap();
+        assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
+        assert!(app.world.get::<Prefab>(asset).is_some(), "a scene asset is a prefab");
+    }
+
+    #[test]
+    fn a_truncated_or_malformed_pack_is_refused_before_anything_loads() {
+        let mut app = app();
+        let good = pack_at(1.0);
+        assert!(Pack::read(good.clone()).is_ok());
+        let before = app.world.entity_count();
+        let cut = [good[..good.len() - 1].to_vec(), good[..40].to_vec()];
+        for bad in cut.into_iter().chain([b"LUNAPACK".to_vec()]) {
+            assert_eq!(mount(&mut app, bad), Err(status::INVALID));
+        }
+        assert_eq!(app.world.entity_count(), before, "nothing loads");
+        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        assert_eq!(luna_scene::asset_path(&app.world, id), None);
+    }
+}

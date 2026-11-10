@@ -104,10 +104,10 @@ pub struct Project {
     /// The project root.
     #[serde(skip)]
     pub root: PathBuf,
-    /// Files of the project the binary carries, by path relative to the root, read instead of
-    /// the root's files when there are any: for the browser, which has no files to read.
+    /// The packs of a packaged build, oldest first: the App mounts them instead of reading the
+    /// root's files, and module manifests and scripts are read from them.
     #[serde(skip)]
-    pub files: Vec<(&'static str, &'static str)>,
+    pub packs: Vec<luna_scene::Pack>,
     /// The file's text: `luna.assets` applies its `[singleton]` and `[importer]` sections.
     #[serde(skip)]
     text: String,
@@ -158,14 +158,33 @@ impl Project {
     }
 
     /// Reads the project file at `path` for the build's built-in feature tags; its directory is
-    /// the root.
+    /// the root. A pack (`.lpk`) is a packaged build's project instead ([`Project::from_pack`]).
     pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
         let path = path.as_ref();
+        if path.extension().is_some_and(|e| e == "lpk") {
+            let bytes =
+                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            return Project::from_pack(bytes).map_err(|e| format!("{}: {e}", path.display()));
+        }
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let mut project = Project::from_text(&text, &luna_app::builtin_tags())
             .map_err(|e| format!("{}:{e}", path.display()))?;
         project.root = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        Ok(project)
+    }
+
+    /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
+    /// feature tags, with the pack mounted and no root to read files from.
+    pub fn from_pack(bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<Project, String> {
+        let pack = luna_scene::Pack::read(bytes)?;
+        let text = pack
+            .get_path("project.luna")
+            .map(|e| String::from_utf8_lossy(e.data).into_owned())
+            .ok_or("the pack holds no `project.luna`")?;
+        let mut project = Project::from_text(&text, &luna_app::builtin_tags())
+            .map_err(|e| format!("project.luna:{e}"))?;
+        project.packs = vec![pack];
         Ok(project)
     }
 
@@ -200,7 +219,9 @@ impl Project {
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         app.add_tags(&tags);
         let root = self.root.to_string_lossy();
-        let assets = luna_scene::AssetsModule::new(root).with_project(self.text.clone());
+        let assets = luna_scene::AssetsModule::new(root)
+            .with_project(self.text.clone())
+            .with_packs(self.packs.clone());
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
@@ -233,24 +254,28 @@ impl Project {
         crate::run(app).map_err(|e| e.to_string())
     }
 
-    /// The text of the project file `path`: from [`Project::files`] when it has any, else read
-    /// below the root.
+    /// The text of the project file `path`: from the newest of [`Project::packs`] holding it
+    /// when there are any, else read below the root.
     fn read(&self, path: &str) -> Option<String> {
-        if !self.files.is_empty() {
-            let found = self.files.iter().find(|f| f.0 == path);
-            return found.map(|f| f.1.to_string());
+        if !self.packs.is_empty() {
+            let found = self.packs.iter().rev().find_map(|p| p.get_path(path));
+            return found.map(|e| String::from_utf8_lossy(e.data).into_owned());
         }
         std::fs::read_to_string(self.root.join(path)).ok()
     }
 
-    /// The `.luna` files below `dir`: from [`Project::files`] when it has any, else found
-    /// below the root.
-    fn luna_files(&self, dir: &str) -> Vec<String> {
+    /// The files below `dir`: from [`Project::packs`] when there are any, else found below the
+    /// root.
+    fn files_below(&self, dir: &str) -> Vec<String> {
         let dir = dir.trim_end_matches('/');
-        if !self.files.is_empty() {
+        if !self.packs.is_empty() {
             let below = |p: &&str| p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
-            let found = self.files.iter().map(|f| f.0).filter(below);
-            return found.map(str::to_string).collect();
+            let mut found: Vec<String> = (self.packs.iter())
+                .flat_map(|p| p.entries().map(|e| e.path).filter(below).map(str::to_string))
+                .collect();
+            found.sort();
+            found.dedup();
+            return found;
         }
         fn walk(root: &Path, dir: &str, out: &mut Vec<String>) {
             for item in std::fs::read_dir(root.join(dir))
@@ -277,7 +302,7 @@ impl Project {
     fn load_module_dirs(&self, app: &mut App) -> Result<(), String> {
         let mut pending: Vec<(String, String)> = Vec::new();
         for dir in &self.module_dirs {
-            for path in self.luna_files(dir) {
+            for path in self.files_below(dir) {
                 let Some(text) = path.ends_with(".luna").then(|| self.read(&path)).flatten() else {
                     continue;
                 };
@@ -316,14 +341,16 @@ impl Project {
             .into_iter()
             .find(|entry| self.read(&format!("{dir}/{entry}")).is_some());
         if let Some(entry) = script {
-            if self.files.is_empty() {
+            if self.packs.is_empty() {
                 return luna_script::load(app, self.root.join(path));
             }
             let prefix = format!("{dir}/");
-            let files = self
-                .files
-                .iter()
-                .filter_map(|(p, t)| Some((p.strip_prefix(&prefix)?, *t)));
+            let files: Vec<(String, String)> = self
+                .files_below(dir)
+                .into_iter()
+                .filter_map(|p| Some((p.strip_prefix(&prefix)?.to_string(), self.read(&p)?)))
+                .collect();
+            let files = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
             return luna_script::load_files(app, text, &entry, files);
         }
         let (prefix, ext) = (
@@ -333,7 +360,7 @@ impl Project {
         let library = [format!("{prefix}{stem}.{ext}"), format!("{stem}.{ext}")]
             .into_iter()
             .map(|f| self.root.join(dir).join(f))
-            .find(|f| self.files.is_empty() && f.is_file());
+            .find(|f| self.packs.is_empty() && f.is_file());
         match library {
             Some(library) => app.load_hot_module(library),
             None => Err(ModuleError::Failed(format!(
@@ -345,7 +372,7 @@ impl Project {
     }
 
     /// Loads `main_scene`, when there is one, as a new live tree: the file the project's index
-    /// holds for its id, or else its path.
+    /// or a mounted pack holds for its id, or else its path.
     fn load_main_scene(&self, app: &mut App) -> Result<(), String> {
         let Some(scene) = &self.main_scene else {
             return Ok(());
@@ -361,11 +388,7 @@ impl Project {
         };
         let id = luna_format::AssetId::parse(&id).map_err(|_| bad())?.bits();
         let path = luna_scene::asset_path(&app.world, id).unwrap_or(path);
-        let args = match self.files.iter().find(|f| f.0 == path) {
-            Some((_, text)) => serde_json::json!({ "scene": text }),
-            None => serde_json::json!({ "path": path }),
-        };
-        app.invoke("scene.load", args)
+        app.invoke("scene.load", serde_json::json!({ "path": path }))
             .map(drop)
             .map_err(|e| format!("loading the main scene `{path}`: {e}"))
     }

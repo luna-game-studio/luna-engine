@@ -15,10 +15,12 @@
   <canvas id="luna-canvas" tabindex="0"></canvas>
   <div id="help">WASD fly · drag to look · wheel to move · ?luna_mcp=&lt;port&gt; picks the bridge port</div>
   <script type="module">
-    import init from "./pkg/luna_demo.js";
+    import init, { start } from "./pkg/luna_demo.js";
     if (!navigator.gpu) console.error("luna-demo: this browser has no WebGPU (navigator.gpu is missing)");
     document.getElementById("luna-canvas").focus();
-    init();
+    // The demo runs from its web pack, fetched before anything loads.
+    const [, pack] = await Promise.all([init(), fetch("./pkg/demo.lpk").then((r) => r.arrayBuffer())]);
+    start(new Uint8Array(pack));
   </script>
 </body>
 </html>

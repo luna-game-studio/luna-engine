@@ -842,3 +842,188 @@ fn source_bytes_can_be_given_as_a_blob_of_a_source_entity() {
         .unwrap_err();
     assert_eq!(err.status(), status::NOT_FOUND, "{err}");
 }
+
+/// A project whose main scene references a text import and a `line` data file, with files no
+/// reference reaches, a preset, a script module, and the package `web`.
+fn cooking_project(test: &str, package: &str) -> PathBuf {
+    project(
+        test,
+        &[
+            (
+                "scenes/main.luna",
+                "[scene id=4nqfxpn5nv]\n\n[entity holder]\nPointer.at = @a.txt#2jcsb9g1a3\n\n\
+                 [entity other]\nPointer.at = @lines/one.luna#5k6m7n8p9q\n",
+            ),
+            ("a.txt", "hello\nword"),
+            (
+                "a.txt.luna",
+                "[import id=2jcsb9g1a3 importer=game.text preset=@presets/loud.luna#6x7v05xdyj]\n\n\
+                 [when release]\nTextImport.limit = 7\n",
+            ),
+            (
+                "presets/loud.luna",
+                "[preset id=6x7v05xdyj importer=game.text]\nTextImport.upper = true\n",
+            ),
+            ("b.txt", "unused"),
+            ("b.txt.luna", "[import id=3k4m5n6p7q importer=game.text]\n"),
+            ("lines/one.luna", "[line id=5k6m7n8p9q]\nLine.number = 1\n"),
+            ("lines/two.luna", "[line id=8r9s0t1v2w]\nLine.number = 2\n"),
+            ("lines/hidden.luna", "[line id=9x0y1z2a3b]\nLine.number = 3\n"),
+            ("docs/readme.md", "read me"),
+            ("docs/hidden.md", "hidden"),
+            ("modules/m/m.luna", "[module m]\nversion = \"0.1.0\"\n"),
+            ("modules/m/m.ts", "export function load() {}\n"),
+            ("modules/m/docs/m.luna", "[docs]\n"),
+            ("packages/web.luna", package),
+        ],
+    )
+}
+
+const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = @scenes/main.luna#4nqfxpn5nv\n\
+                       module_dirs = [\"modules\"]\n\n\
+                       [importer game.text]\nTextImport.repeat = 2\n\n\
+                       [when web]\nTextImport.repeat = 3\n";
+
+const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
+
+/// Cooks package `web` of the project at `root` through `asset.pack`: the pack and the sources
+/// whose importer ran.
+fn cook(app: &mut App, root: &Path) -> (luna_scene::Pack, Vec<String>) {
+    let out = app.invoke("asset.pack", json!({ "package": "web" })).unwrap();
+    let bytes = std::fs::read(root.join("out/web.lpk")).unwrap();
+    let pack = luna_scene::Pack::read(bytes).unwrap();
+    assert_eq!(out["entries"], pack.entries().count());
+    let imported = out["imported"].as_array().unwrap().iter();
+    (pack, imported.map(|p| p.as_str().unwrap().into()).collect())
+}
+
+fn id(text: &str) -> u64 {
+    luna_format::AssetId::parse(text).unwrap().bits()
+}
+
+#[test]
+fn cooking_collects_the_main_scene_and_everything_it_references() {
+    let root = cooking_project("cook-closure", WEB);
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, imported) = cook(&mut app, &root);
+    let kinds: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("modules/m/m.luna", "module"),
+            ("modules/m/m.ts", "raw"),
+            ("project.luna", "project"),
+            ("a.txt", "import"),
+            ("scenes/main.luna", "scene"),
+            ("lines/one.luna", "line"),
+        ],
+        "the main scene, what it references, the project and its module; no docs"
+    );
+    assert_eq!(pack.get(id("2jcsb9g1a3")).unwrap().path, "a.txt");
+    assert_eq!(imported, ["a.txt"]);
+    let project = std::str::from_utf8(pack.get_path("project.luna").unwrap().data).unwrap();
+    assert!(project.starts_with("[project]\nname = \"cook\"\n"), "{project}");
+
+    let mut again = app_with_project(&root, COOKING, &[]);
+    let (_, imported) = cook(&mut again, &root);
+    assert!(imported.is_empty(), "an unchanged project imports nothing: {imported:?}");
+}
+
+#[test]
+fn include_paths_add_raw_files_and_exclude_paths_win() {
+    let package = format!(
+        "{WEB}include = [@lines/two.luna#8r9s0t1v2w]\n\
+         include_paths = [\"docs/**\", \"lines/*.luna\"]\n\
+         exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = true\n"
+    );
+    let root = cooking_project("cook-paths", &package);
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, imported) = cook(&mut app, &root);
+    let readme = pack.get_path("docs/readme.md").unwrap();
+    assert_eq!((readme.kind, readme.data), ("raw", &b"read me"[..]));
+    assert_eq!(pack.get(id("8r9s0t1v2w")).unwrap().path, "lines/two.luna");
+    assert_eq!(pack.get_path("modules/m/docs/m.luna").unwrap().kind, "docs");
+    for gone in ["docs/hidden.md", "lines/hidden.luna", "a.txt"] {
+        assert!(pack.get_path(gone).is_none(), "{gone} is excluded");
+    }
+    assert!(imported.is_empty(), "{imported:?}");
+}
+
+#[test]
+fn sources_descriptions_and_settings_are_not_in_the_pack() {
+    let root = cooking_project("cook-sources", WEB);
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    for e in pack.entries() {
+        let p = e.path;
+        let described = p.ends_with(".txt.luna") || p.starts_with("presets/");
+        assert!(!described && !p.starts_with("packages/"), "{p}");
+    }
+    let bytes = std::fs::read(root.join("out/web.lpk")).unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    assert!(!has(b"hello\nword"), "the source");
+    assert!(has(b"HELLO\nWORD"), "the import");
+    assert!(!has(b"TextImport.upper"), "the preset");
+    assert!(!has(b"TextImport.limit"), "the description");
+    assert!(!has(b"[importer"), "the project's importer defaults");
+}
+
+/// An App with the text importers and `pack` mounted, over a root without files.
+fn packed_app(pack: luna_scene::Pack) -> App {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-such-project");
+    let assets = AssetsModule::new(nowhere.to_str().unwrap()).with_packs(vec![pack]);
+    app.add_module(assets).unwrap();
+    app.add_module(TextImporter).unwrap();
+    app
+}
+
+#[test]
+fn package_tags_select_when_sections_and_importer_defaults() {
+    let package = format!(
+        "{WEB}\n[importer game.text]\nTextImport.repeat = 4\n\n\
+         [when debug]\nTextImport.repeat = 5\n"
+    );
+    let root = cooking_project("cook-tags", &package);
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let dev = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let before = app.tags();
+    let (pack, _) = cook(&mut app, &root);
+    assert_eq!(app.tags(), before, "the App's tags come back");
+    assert_eq!(text(&app, dev), "HELLO\nWORD".repeat(2), "the loaded asset is untouched");
+
+    let mut packed = packed_app(pack);
+    let a = luna_scene::load_asset(&mut packed.world, id("2jcsb9g1a3"), "").unwrap();
+    // The package's defaults replace the project's (2, or 3 for `web`), its `[when debug]` is
+    // off in a release build, and the description's `[when release]` is on.
+    let settings = TextImport {
+        upper: true,
+        repeat: 4,
+        limit: 7,
+    };
+    assert_eq!(*packed.world.get::<TextImport>(a).unwrap(), settings);
+    assert_eq!(text(&packed, a), "HELLO\nWORD".repeat(4));
+}
+
+#[test]
+fn a_packaged_scene_loads_into_the_same_world_as_its_text() {
+    // The same settings as the project's for `web` and `release`, which this App adds.
+    let package = format!("{WEB}\n[importer game.text]\nTextImport.repeat = 3\n");
+    let root = cooking_project("cook-same", &package);
+    let mut app = app_with_project(&root, COOKING, &["web", "release"]);
+    let (pack, _) = cook(&mut app, &root);
+    let saved = |app: &mut App| {
+        let out = app.invoke("scene.load", json!({ "path": "scenes/main.luna" }));
+        let root = out.unwrap()["root"].clone();
+        app.invoke("scene.save", json!({ "root": root })).unwrap()
+    };
+    let from_text = saved(&mut app);
+    let mut packed = packed_app(pack);
+    assert_eq!(saved(&mut packed), from_text);
+    let a = |app: &mut App| {
+        let e = luna_scene::load_asset(&mut app.world, id("2jcsb9g1a3"), "").unwrap();
+        (text(app, e), parts(app, e))
+    };
+    assert_eq!(a(&mut packed), a(&mut app));
+}

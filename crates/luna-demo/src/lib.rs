@@ -1,8 +1,10 @@
 //! The luna demo: a field of high-poly spheres on a ground slab (those on the diagonal
 //! checker-textured) next to a pyramid of boxes that two thrown balls knock over, all driven by
 //! `luna.physics`, lit by a sun and colored point lights and seen through a fly camera, with the
-//! agent link open. The same project runs natively (`main.rs`) and in the browser (the wasm32
-//! `start` entry in `web.rs`, which also links in the example modules listed there).
+//! agent link open. The same project runs natively (`main.rs`) and in the browser from its web
+//! pack, `packages/web.luna` cooked (the wasm32 `start` entry in `web.rs`, which also links in
+//! the example modules listed there). `luna-demo asset <command>` is the asset tool with the
+//! demo's modules.
 //!
 //! The game is data: `assets/project.luna` lists its modules, its module directory (the example
 //! counter script module in `assets/modules/counter`), its settings and its first scene,
@@ -21,14 +23,18 @@ pub use camera::CameraModule;
 pub use ui::{DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
 
 use luna::luna_platform;
+#[cfg(not(target_arch = "wasm32"))]
 use luna::luna_renderer::{RendererConfig, RendererModule};
+#[cfg(not(target_arch = "wasm32"))]
 use luna::luna_scene::SOURCE_BLOB;
 use luna::{AddLinked, App, ModuleError, Plugin, Project};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
-/// The scene's assets by the path that names them, with their bytes and import descriptions:
-/// a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1), both cooked
+/// Natively, the scene's assets by the path that names them, with their bytes and import
+/// descriptions: a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1), both cooked
 /// by `build.rs`, the checker texture and the font the UI panel's rich text shows.
+#[cfg(not(target_arch = "wasm32"))]
 const ASSETS: [(&str, &[u8], &str); 4] = [
     (
         "sphere.lvgm",
@@ -53,6 +59,7 @@ const ASSETS: [(&str, &[u8], &str); 4] = [
 ];
 
 /// The `id=` of an import description's header.
+#[cfg(not(target_arch = "wasm32"))]
 fn description_id(text: &str) -> String {
     let doc = luna_format::parse(text).expect("an import description");
     let id = doc.sections[0].attrs.iter().find(|a| a.0 == "id");
@@ -61,64 +68,46 @@ fn description_id(text: &str) -> String {
 
 /// The demo's project file: its directory is the project root.
 #[cfg(not(target_arch = "wasm32"))]
-const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/project.luna");
+pub const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/project.luna");
 
-/// The files of the project the browser build carries, since the browser has none to read: the
-/// main scene and the example counter script module.
-#[cfg(target_arch = "wasm32")]
-const FILES: [(&str, &str); 3] = [
-    ("scene.luna", include_str!("../assets/scene.luna")),
-    (
-        "modules/counter/counter.luna",
-        include_str!("../assets/modules/counter/counter.luna"),
-    ),
-    (
-        "modules/counter/counter.ts",
-        include_str!("../assets/modules/counter/counter.ts"),
-    ),
-];
-
-/// The demo's project: natively its file, in the browser its text and [`FILES`].
+/// The demo's project, natively its file.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn project() -> Project {
-    #[cfg(not(target_arch = "wasm32"))]
-    return Project::open(PROJECT).unwrap_or_else(|e| panic!("the demo's project: {e}"));
-    #[cfg(target_arch = "wasm32")]
-    {
-        let text = include_str!("../assets/project.luna");
-        let tags = luna::luna_app::builtin_tags();
-        let mut project = Project::from_text(text, &tags).expect("the demo's project");
-        project.root = "assets".into();
-        project.files = FILES.to_vec();
-        project
-    }
+    Project::open(PROJECT).unwrap_or_else(|e| panic!("the demo's project: {e}"))
 }
 
 /// The App the demo's project builds, with `renderer`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn app(renderer: RendererConfig) -> App {
     app_of(&project(), renderer)
 }
 
 /// The App the project at `root` builds with the demo's modules and `renderer`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn app_in(renderer: RendererConfig, root: &str) -> App {
     let project = Project::open(std::path::Path::new(root).join("project.luna"));
     app_of(&project.unwrap_or_else(|e| panic!("{e}")), renderer)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn app_of(project: &Project, renderer: RendererConfig) -> App {
     let renderer = move |app: &mut App| app.add_module(RendererModule::new(renderer));
     let linked: [(&str, AddLinked); 2] = [("demo", &add_demo), ("luna.renderer", &renderer)];
     project.app(&linked).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The game's own modules: the `demo` plugin, which also imports the sources its binary
-/// carries, so the main scene finds them.
+/// The game's own modules: the `demo` plugin, which natively also imports the sources its
+/// binary carries, so the main scene finds them; in the browser they come from the pack.
 fn add_demo(app: &mut App) -> Result<(), ModuleError> {
     let demo = Plugin::new("demo").with(CameraModule).with(BodiesModule);
     app.add_plugin(demo.with(UiPanelModule))?;
-    import_sources(app).map_err(ModuleError::Failed)
+    #[cfg(not(target_arch = "wasm32"))]
+    import_sources(app).map_err(ModuleError::Failed)?;
+    Ok(())
 }
 
 /// Imports the sources the binary carries, through the capability an agent would use.
+#[cfg(not(target_arch = "wasm32"))]
 fn import_sources(app: &mut App) -> Result<(), String> {
     let blob = app
         .world
@@ -139,14 +128,27 @@ fn import_sources(app: &mut App) -> Result<(), String> {
 }
 
 /// Opens the window and runs the demo's project with the agent link, natively also with the
-/// docs server unless the environment turns it off, on wasm32 with the web build's linked
-/// modules. Natively it blocks until the window closes; on wasm32 it returns and the browser
-/// drives the frames.
+/// docs server unless the environment turns it off. It blocks until the window closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
     luna_platform::init_logging();
     let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
-    #[cfg(target_arch = "wasm32")]
-    return project().run(&linked, &web::linked());
-    #[cfg(not(target_arch = "wasm32"))]
     project().run(&linked, &[])
+}
+
+/// Runs the demo's web pack `pack` (`packages/web.luna` cooked) with the web build's linked
+/// modules; it returns and the browser drives the frames.
+#[cfg(target_arch = "wasm32")]
+pub fn run_pack(pack: Vec<u8>) -> Result<(), String> {
+    luna_platform::init_logging();
+    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    Project::from_pack(pack)?.run(&linked, &web::linked())
+}
+
+/// The asset tool (`luna-demo asset <command>`, the commands of `luna-asset`) over the demo's
+/// project with the demo's own modules.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn asset_tool(args: &[String]) -> std::process::ExitCode {
+    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    luna::asset_tool(args, std::path::Path::new(PROJECT), &linked)
 }

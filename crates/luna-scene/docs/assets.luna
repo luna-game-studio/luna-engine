@@ -42,6 +42,9 @@ summary = "Moves or renames a project file with its description and rewrites pat
 [entry asset.remove kind=capability]
 summary = "Deletes a project file with its description and reports references left dangling."
 
+[entry asset.pack kind=capability]
+summary = "Cooks a package of the project into its pack file."
+
 [entry asset.create kind=capability]
 summary = "Extracts an entity and its subtree into a new data-asset file and points references at it."
 
@@ -85,6 +88,12 @@ summary = "The asset of a project path, loaded or imported when it is not in the
 details = "The asset of the file at the path named by symbol `path` (relative to the project root), loaded or imported as `load` does when it is not in the World. `NOT_FOUND` when no file is there; `FAILED` when it does not load, with the reason in the log."
 params = [{name = path, type = u32}]
 returns = "luna-scene::AssetEntity"
+
+[entry luna.assets.v1.mount kind=api]
+summary = "Mounts a pack, whose assets and files then win over the project's files and earlier mounts."
+details = "Mounts the pack (`.lpk`) whose bytes are blob `luna-scene::source` of entity `source`: from then on `find`, `find_path`, `load` and `load_path` find its assets by id and path, and `scene.load` its scenes and files by path, newest mount first and before the project's files, so a later pack overrides an asset of an earlier one. A pack entry loads as its file would: a `scene` as a prefab, a data kind live, an import as its imported entities. A truncated or malformed pack is refused before anything loads. `INVALID` for such a pack or a missing `source`, `NOT_FOUND` when `source` holds no such blob. A packaged build mounts the packs it ships when `luna.assets` loads, and scans no files."
+params = [{name = source, type = entity}]
+returns = "luna-scene::Empty"
 
 [entry luna.assets.importer.v2.register kind=api]
 summary = "Registers the API table named by symbol `importer` as an importer with a version and a settings component, and as the default importer of an extension."

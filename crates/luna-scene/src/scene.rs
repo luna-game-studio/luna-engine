@@ -376,6 +376,23 @@ pub(crate) fn spawn_tree(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>,
         .collect())
 }
 
+/// The asset references a binary scene holds: the records of its [`ASSET_REFS_BLOB`] blobs.
+pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
+    let mut w = World::new();
+    let loaded = spawn_tree(&mut w, scene)?;
+    let Some(blob) = w.blob_id(ASSET_REFS_BLOB) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for e in loaded {
+        if let Some(bytes) = w.blob(e, blob) {
+            let refs = read_refs(bytes);
+            out.extend(refs.ok_or_else(|| EcsError::InvalidSnapshot("bad asset references".into()))?);
+        }
+    }
+    Ok(out)
+}
+
 /// Finds the asset of an id and a path hint, loading it if needed; the message says why not.
 pub(crate) type Resolve<'a> = dyn FnMut(&mut World, u64, &str) -> Result<Entity, String> + 'a;
 

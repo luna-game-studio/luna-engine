@@ -1,0 +1,355 @@
+//! Cooking: a package (kind `package`) describes one build, and [`cook`] turns the project into
+//! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
+//! assets its `include_paths` match) and everything they reference become binary scenes;
+//! files its `include_paths` match that are no asset ship raw; the project file, the module
+//! manifests below its `module_dirs` and their sources (and docs, with `docs`) ship as text.
+//! Sources, import descriptions, presets and settings never ship.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use luna_ecs::World;
+use luna_format::{Document, Op, Section, Value};
+use serde::Deserialize;
+
+use crate::assets::{ASSETS, PROJECT_BLOB};
+use crate::database::{self, Shared, find, has_id, lock, read, read_doc};
+use crate::index::is_source;
+use crate::pack::{PackEntry, write_pack};
+use crate::scene::{AssetId, refs_in, save};
+
+/// A package file (kind `package`): one build of the project.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    /// The header's name (`web`).
+    pub name: String,
+    /// `linux`, `windows`, `macos` or `web`.
+    pub platform: String,
+    /// `debug` or `release`.
+    pub profile: String,
+    /// Custom feature tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// References (`@path#id`) to roots beyond the project's `main_scene`.
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// Globs of project paths to ship: assets with what they reference, other files raw.
+    #[serde(default)]
+    pub include_paths: Vec<String>,
+    /// Globs of project paths never shipped; they win over everything else.
+    #[serde(default)]
+    pub exclude_paths: Vec<String>,
+    /// Ship the docs of the modules below the project's `module_dirs`.
+    #[serde(default)]
+    pub docs: bool,
+    /// Where the pack is written, relative to the project root.
+    pub output: String,
+    /// The file's text: its `[importer]` sections replace the project's while cooking, and its
+    /// `[singleton]` sections add to the project's in the pack.
+    #[serde(skip)]
+    text: String,
+}
+
+impl Package {
+    /// Reads a package file's text, `[when]` sections applied for the package's own tags.
+    /// Errors start with their `line:col`.
+    pub fn from_text(text: &str) -> Result<Package, String> {
+        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+        let Some(head) = doc.sections.first().filter(|s| s.kind == "package") else {
+            return Err("a package file starts with `[package <name>]`".into());
+        };
+        let header = |s: &Section| -> Result<Package, String> {
+            let only = Document {
+                sections: vec![s.clone()],
+            };
+            luna_format::from_document(&only).map_err(|e| e.to_string())
+        };
+        let own = header(head)?;
+        let at = |s: &Section, m: String| {
+            let e = luna_format::Error {
+                line: s.span.line,
+                col: s.span.col,
+                message: m,
+            };
+            e.to_string()
+        };
+        if !["linux", "windows", "macos", "web"].contains(&own.platform.as_str()) {
+            let m = format!("`platform` is linux, windows, macos or web, not `{}`", own.platform);
+            return Err(at(head, m));
+        }
+        if !["debug", "release"].contains(&own.profile.as_str()) {
+            let m = format!("`profile` is debug or release, not `{}`", own.profile);
+            return Err(at(head, m));
+        }
+        let doc = doc.resolve(&own.feature_tags());
+        for s in doc.sections.iter().skip(1) {
+            if !matches!(s.kind.as_str(), "singleton" | "importer") || s.name.is_none() {
+                let m = format!(
+                    "`[{}]` is not a section of a package; it has `[importer <importer>]` and \
+                     `[singleton <module>]`",
+                    s.kind
+                );
+                return Err(at(s, m));
+            }
+        }
+        let mut package = header(&doc.sections[0])?;
+        package.text = text.to_string();
+        Ok(package)
+    }
+
+    /// The feature tags active while cooking: `web`, or `native` and the platform's; the
+    /// profile; the custom tags.
+    pub fn feature_tags(&self) -> Vec<String> {
+        let mut tags = match self.platform.as_str() {
+            "web" => vec!["web".to_string()],
+            os => vec!["native".to_string(), os.to_string()],
+        };
+        tags.push(self.profile.clone());
+        tags.extend(self.tags.iter().cloned());
+        tags
+    }
+}
+
+/// A cooked package: the pack's bytes and the sources whose importer ran (none when the import
+/// cache held them all).
+#[derive(Debug)]
+pub struct Cooked {
+    pub pack: Vec<u8>,
+    pub imported: Vec<String>,
+}
+
+/// Whether `path` matches `glob`: `*` any characters but `/`, `?` one of them, `**` any
+/// characters, and `**/` also no directory at all.
+pub(crate) fn glob(glob: &str, path: &str) -> bool {
+    fn at(g: &[u8], p: &[u8]) -> bool {
+        match g {
+            [] => p.is_empty(),
+            [b'*', b'*', rest @ ..] => {
+                let zero_dirs = rest.strip_prefix(b"/").is_some_and(|r| at(r, p));
+                zero_dirs || (0..=p.len()).any(|i| at(rest, &p[i..]))
+            }
+            [b'*', rest @ ..] => (0..=p.len())
+                .take_while(|&i| i == 0 || p[i - 1] != b'/')
+                .any(|i| at(rest, &p[i..])),
+            [b'?', rest @ ..] => p.first().is_some_and(|&c| c != b'/') && at(rest, &p[1..]),
+            [c, rest @ ..] => p.first() == Some(c) && at(rest, &p[1..]),
+        }
+    }
+    at(glob.as_bytes(), path.as_bytes())
+}
+
+/// Cooks `package` from the project of `luna.assets` in `world` into a pack, with the
+/// package's feature tags active and its `[importer]` sections in place of the project's;
+/// the App's tags are put back after. Imports reuse the import cache's entries whose key
+/// matches.
+pub fn cook(world: &mut World, package: &Package) -> Result<Cooked, String> {
+    let db = database::get(world).ok_or("luna.assets is not loaded")?;
+    let before = luna_app::tags(world);
+    luna_app::set_tags(world, &package.feature_tags());
+    lock(&db).package = Some(package.text.clone());
+    let cooked = cook_in(world, &db, package);
+    lock(&db).package = None;
+    luna_app::set_tags(world, &before);
+    cooked
+}
+
+/// The value of header line `key` of `doc`.
+fn header_value<'a>(doc: &'a Document, key: &str) -> Option<&'a Value> {
+    let line = doc.sections.first()?.lines.iter().find(|l| l.key == key)?;
+    match &line.op {
+        Op::Set(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// `.luna` text in canonical form.
+fn canonical(path: &str, text: &str) -> Result<String, String> {
+    let doc = luna_format::parse(text).map_err(|e| format!("{path}:{e}"))?;
+    Ok(luna_format::write(&doc))
+}
+
+fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, String> {
+    let tags = luna_app::tags(world);
+    let project = luna_app::state_blob(world, ASSETS, PROJECT_BLOB).unwrap_or_default();
+    let project = String::from_utf8_lossy(project).into_owned();
+    let project_doc = luna_format::parse(&project).map_err(|e| format!("project.luna:{e}"))?;
+    let resolved = project_doc.resolve(&tags);
+    let excluded = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
+    let included = |p: &str| package.include_paths.iter().any(|g| glob(g, p));
+    let (root, files) = {
+        let d = lock(db);
+        (d.root.clone(), d.index.files().clone())
+    };
+
+    let mut entries = Vec::new();
+    let mut roots = Vec::new();
+    let reference = |v: &Value, key| {
+        let r = crate::text::asset_ref(v, key)?;
+        Ok::<_, String>((r.id, r.path))
+    };
+    if let Some(v) = header_value(&resolved, "main_scene") {
+        roots.push(reference(v, "main_scene").map_err(|m| format!("project.luna: {m}"))?);
+    }
+    for r in &package.include {
+        let v = Value::parse_one(r).map_err(|e| format!("package `include`: {e}"))?;
+        roots.push(reference(&v, "include").map_err(|m| format!("package `include`: {m}"))?);
+    }
+    for (path, e) in &files {
+        if !included(path) || excluded(path) {
+            continue;
+        }
+        if !is_source(path) {
+            if has_id(world, &e.kind) && !matches!(e.kind.as_str(), "import" | "preset") {
+                roots.push((e.id, path.clone()));
+            }
+            continue;
+        }
+        match lock(db).index.id(path) {
+            Some(id) => roots.push((id, path.clone())),
+            None => entries.push(PackEntry {
+                id: 0,
+                kind: "raw".into(),
+                path: path.clone(),
+                data: read(&root, path).map_err(|e| e.to_string())?,
+            }),
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut imported = Vec::new();
+    while let Some((id, hint)) = roots.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let path = lock(db).path_of(id).map(str::to_string);
+        let path = path
+            .or_else(|| (!hint.is_empty()).then_some(hint))
+            .ok_or_else(|| format!("no file of the project has the id {}", AssetId { id }))?;
+        if excluded(&path) {
+            continue;
+        }
+        let (kind, scene) = if is_source(&path) {
+            let (scene, ran) = cook_import(world, db, id, &path)?;
+            if ran {
+                imported.push(path.clone());
+            }
+            ("import".to_string(), scene)
+        } else {
+            let bytes = read(&root, &path).map_err(|e| e.to_string())?;
+            let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
+                .map_err(|e| format!("{path}:{e}"))?;
+            let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
+            let scene = read_doc(world, &doc).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
+                lines.join("\n")
+            })?;
+            (kind.to_string(), scene)
+        };
+        for r in refs_in(&scene).map_err(|e| format!("{path}: {e}"))? {
+            if let Some(to) = database::used(world, r.id, &r.part) {
+                roots.push((to.id, to.path));
+            }
+            roots.push((r.id, r.path));
+        }
+        entries.push(PackEntry {
+            id,
+            kind,
+            path,
+            data: scene,
+        });
+    }
+
+    let text = |path: &str, text: String, kind: &str| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data: text.into_bytes(),
+    };
+    if !project.is_empty() {
+        // The header and its `[when]` sections, then the singleton sections of the project and
+        // the package's; importer defaults are for cooking only.
+        let header = project_doc.sections.iter().skip(1);
+        let header = header.take_while(|s| s.kind == "when").cloned();
+        let mut doc = Document {
+            sections: project_doc.sections.iter().take(1).cloned().chain(header).collect(),
+        };
+        doc.sections.extend(sections_of(&project_doc, "singleton"));
+        let package_doc = luna_format::parse(&package.text).unwrap_or_default();
+        doc.sections.extend(sections_of(&package_doc, "singleton"));
+        entries.push(text("project.luna", luna_format::write(&doc), "project"));
+    }
+    let dirs: Vec<String> = match header_value(&resolved, "module_dirs") {
+        Some(Value::List(l)) => l
+            .iter()
+            .filter_map(|v| match v {
+                Value::Str(s) | Value::Word(s) => Some(s.trim_end_matches('/').to_string()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let in_dirs = |p: &str| {
+        dirs.iter()
+            .any(|d| p.strip_prefix(d.as_str()).is_some_and(|r| r.starts_with('/')))
+    };
+    for (path, e) in files.iter().filter(|(p, _)| in_dirs(p) && !excluded(p)) {
+        let ships = match e.kind.as_str() {
+            "module" | "api" => true,
+            "docs" => package.docs,
+            _ => path.ends_with(".ts") || path.ends_with(".js"),
+        };
+        if !ships {
+            continue;
+        }
+        let bytes = read(&root, path).map_err(|e| e.to_string())?;
+        let body = String::from_utf8_lossy(&bytes).into_owned();
+        entries.push(match e.kind.as_str() {
+            "" => text(path, body, "raw"),
+            kind => text(path, canonical(path, &body)?, kind),
+        });
+    }
+    let mut paths = HashSet::new();
+    entries.retain(|e| paths.insert(e.path.clone()));
+    imported.sort();
+    Ok(Cooked {
+        pack: write_pack(entries),
+        imported,
+    })
+}
+
+/// The binary scene of the import of source `path` (asset `id`) for the active tags, and
+/// whether an importer ran.
+fn cook_import(
+    world: &mut World,
+    db: &Shared,
+    id: u64,
+    path: &str,
+) -> Result<(Vec<u8>, bool), String> {
+    let root = lock(db).root.clone();
+    if !Path::new(&root).join(path).is_file() {
+        // shortcut: a source imported from bytes the binary carries has no file to import
+        // again with the package's settings, so its asset ships as loaded; give such sources
+        // files if one needs per-package settings.
+        let e = find(world, id)
+            .ok_or_else(|| format!("`{path}` is neither a file nor an imported asset"))?;
+        return Ok((save(world, e).map_err(|e| e.to_string())?, false));
+    }
+    crate::import::cook(world, db, path).map_err(|e| e.to_string())
+}
+
+/// The sections of `doc` after the header whose kind is `kind`, each with the `[when]` sections
+/// after it.
+fn sections_of(doc: &Document, kind: &str) -> Vec<Section> {
+    let mut keep = false;
+    let mut out = Vec::new();
+    for s in doc.sections.iter().skip(1) {
+        if s.kind != "when" {
+            keep = s.kind == kind;
+        }
+        if keep {
+            out.push(s.clone());
+        }
+    }
+    out
+}
