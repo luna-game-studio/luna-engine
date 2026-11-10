@@ -151,8 +151,8 @@ fn a_module_cannot_change_the_layout_of_a_component_it_does_not_own() {
 
     let wide = install("layout_intruder", "wide");
     std::fs::write(
-        wide.with_extension("toml"),
-        "name = \"intruder\"\nversion = \"0.1.0\"\n",
+        wide.with_extension("luna"),
+        "[module intruder]\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     let err = app.load_hot_module(&wide).unwrap_err().to_string();

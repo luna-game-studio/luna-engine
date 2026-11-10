@@ -215,8 +215,8 @@ impl App {
     }
 
     /// Loads a hot module from a native shared library (`.so`, `.dll`, `.dylib`) and enables it;
-    /// returns its name. Its manifest is the sidecar `<stem>.toml` beside the file, where the
-    /// stem drops a `lib` prefix (`libfoo.so` reads `foo.toml`), resolved before any of its code
+    /// returns its name. Its manifest is the file `<stem>.luna` beside the library, where the
+    /// stem drops a `lib` prefix (`libfoo.so` reads `foo.luna`), resolved before any of its code
     /// loads. Without a sidecar the module is named after the stem, at version `0.0.0`, with no
     /// requirements, APIs or grants. A module that fails to load is not registered. The web
     /// build refuses every file: it links source modules statically and extends further
@@ -232,9 +232,9 @@ impl App {
         }
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let stem = stem.strip_prefix("lib").unwrap_or(&stem);
-        let sidecar = path.with_file_name(format!("{stem}.toml"));
+        let sidecar = path.with_file_name(format!("{stem}.luna"));
         let mut manifest = match std::fs::read_to_string(&sidecar) {
-            Ok(text) => ModuleManifest::from_toml(&text)
+            Ok(text) => ModuleManifest::from_text(&text)
                 .map_err(|e| ModuleError::Failed(format!("{}: {e}", sidecar.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ModuleManifest::new(stem, "0.0.0")
@@ -261,7 +261,7 @@ impl App {
         &mut self,
         linked: crate::LinkedModule,
     ) -> Result<String, ModuleError> {
-        let mut manifest = ModuleManifest::from_toml(linked.manifest)
+        let mut manifest = ModuleManifest::from_text(linked.manifest)
             .map_err(|e| ModuleError::Failed(format!("a linked module's manifest: {e}")))?;
         manifest.build = Build::Linked;
         self.add_hot(manifest, Source::Linked(linked))

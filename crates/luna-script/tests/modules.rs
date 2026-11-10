@@ -10,7 +10,7 @@ use serde_json::json;
 
 fn counter_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/counter/counter.toml").unwrap();
+    luna_script::load(&mut app, "examples/counter/counter.luna").unwrap();
     app
 }
 
@@ -32,6 +32,20 @@ fn a_script_module_registers_its_contract_and_systems() {
         m.systems,
         ["example.counter_js.increment", "example.counter_js.scale"]
     );
+}
+
+#[test]
+fn a_script_module_reads_its_luna_manifest() {
+    let app = counter_app();
+    let m = app.module("example.counter_js").unwrap().manifest;
+    assert_eq!(m.version, "0.1.0");
+    let contract = m.contract.unwrap();
+    assert_eq!(contract.channels, ["example.counter_js::Stepped"]);
+    assert_eq!(
+        (m.limits.fuel_per_frame, m.limits.memory_mb),
+        (10_000_000, 16)
+    );
+    assert!(m.docs.unwrap().ends_with("examples/counter/docs"));
 }
 
 const TESTED: &str = r#"
@@ -175,8 +189,8 @@ fn reload_keeps_world_state_and_drops_module_variables() {
 fn a_changed_layout_migrates_on_reload() {
     let dir = std::env::temp_dir().join(format!("luna-script-migrate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let manifest = dir.join("grow.toml");
-    std::fs::write(&manifest, "name = \"t.grow\"\nversion = \"0.1.0\"\n").unwrap();
+    let manifest = dir.join("grow.luna");
+    std::fs::write(&manifest, "[module t.grow]\nversion = \"0.1.0\"\n").unwrap();
     let js = dir.join("grow.js");
     let v1 = r#"
         import { component, u32 } from "luna";
@@ -238,7 +252,7 @@ fn imports_reach_only_luna_and_the_modules_own_files() {
         ),
         ("lib/math.js", "export const twice = (x) => 2 * x;"),
     ];
-    let manifest = "name = \"t.files\"\nversion = \"0.1.0\"\n";
+    let manifest = "[module t.files]\nversion = \"0.1.0\"\n";
     luna_script::load_files(&mut app, manifest, "main.js", files).unwrap();
 
     let outside = script(&mut app, "t.out", "", "import \"../other/x.js\";");

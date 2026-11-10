@@ -5,7 +5,7 @@
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
 //! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
-//! `<dir>` (a `<stem>.toml` beside its `<stem>.ts` or `<stem>.js`); a game writes the same files
+//! `<dir>` (a `<stem>.luna` beside its `<stem>.ts` or `<stem>.js`); a game writes the same files
 //! from its own App with `luna_script::declarations`.
 
 use std::fs;
@@ -24,7 +24,7 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in paths {
         if p.is_dir() {
             manifests(&p, out);
-        } else if p.extension().is_some_and(|e| e == "toml")
+        } else if p.extension().is_some_and(|e| e == "luna")
             && ["ts", "js"].iter().any(|e| p.with_extension(e).is_file())
         {
             out.push(p);

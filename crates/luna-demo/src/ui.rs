@@ -106,8 +106,8 @@ impl Module for UiPanelModule {
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![(
-            "crates/luna-demo/docs/ui.toml",
-            include_str!("../docs/ui.toml"),
+            "crates/luna-demo/docs/ui.luna",
+            include_str!("../docs/ui.luna"),
         )]
     }
 

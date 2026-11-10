@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_abi::status;
 use luna_app::{
-    Api, ApiWorld, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ, SystemAccess,
-    WRITE,
+    Api, ApiDesc, ApiWorld, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ,
+    SystemAccess, WRITE,
 };
 use luna_ecs::{
     BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Symbol,
@@ -61,7 +61,7 @@ pub(crate) enum Scope<'a, 'c> {
         /// The components the module's registrations created, kept across reloads.
         owned: &'a mut Vec<ComponentId>,
         host: Arc<Host>,
-        /// Where `api/<name>.json` of a table the module provides is read from.
+        /// Where `api/<name>.luna` of a table the module provides is read from.
         source: &'a Source,
         /// The tables `api.use` took, by handle.
         apis: Vec<Api>,
@@ -391,8 +391,8 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Provides the table described by `api/<name>.json`; calls of its entries go to the
-    /// runtime's table `index`. Returns the description.
+    /// Provides the table described by `api/<name>.luna`; calls of its entries go to the
+    /// runtime's table `index`. Returns the description in JSON.
     fn provide_api(&mut self, name: &str, index: u32) -> Result<String, Fail> {
         let Scope::Load {
             ctx, host, source, ..
@@ -403,20 +403,20 @@ impl Scope<'_, '_> {
         if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
             return Err(invalid(format!("`{name}` is not an API table name")));
         }
-        let path = format!("api/{name}.json");
+        let path = format!("api/{name}.luna");
         let text = source.read(&path).map_err(|why| {
             let why = format!("api.provide(`{name}`): {why}; a provided table is described in {path} beside the module's manifest");
             (status::NOT_FOUND, why)
         })?;
-        let described = parse(&text)?;
-        if described["api"]["name"] != name {
-            let other = &described["api"]["name"];
-            return Err(invalid(format!("{path} describes the table {other}")));
+        let described = ApiDesc::parse(&text).map_err(|e| invalid(format!("{path}: {e}")))?;
+        if described.name != name {
+            let other = &described.name;
+            return Err(invalid(format!("{path} describes the table `{other}`")));
         }
         let host = host.clone();
         ctx.provide_api(&text, move |call| host.serve(index, call))
             .map_err(|e| cap(e.into()))?;
-        Ok(text)
+        Ok(described.description().to_string())
     }
 
     /// A handle to table `name`, which the manifest's `uses` lists (an eval takes any table an

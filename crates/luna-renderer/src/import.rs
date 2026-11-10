@@ -40,22 +40,22 @@ impl Module for RenderImportModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-renderer/docs/import.toml",
-            include_str!("../docs/import.toml"),
+            "crates/luna-renderer/docs/import.luna",
+            include_str!("../docs/import.luna"),
         )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(
-            include_str!("../api/luna.render_import.mesh.v1.json"),
+            include_str!("../api/luna.render_import.mesh.v1.luna"),
             import_mesh,
         )?;
         ctx.provide_api(
-            include_str!("../api/luna.render_import.image.v1.json"),
+            include_str!("../api/luna.render_import.image.v1.luna"),
             import_image,
         )?;
         ctx.provide_api(
-            include_str!("../api/luna.render_import.lvgm.v1.json"),
+            include_str!("../api/luna.render_import.lvgm.v1.luna"),
             import_lvgm,
         )?;
         let registry = ctx.api(importer_api::NAME)?;

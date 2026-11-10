@@ -57,16 +57,19 @@ export function load() {
 }
 "#;
 
-const DOUBLE: &str = r#"{
-  "api": {"name": "check.p.v1", "minor": 0},
-  "functions": [
-    {"name": "double", "since": 0, "thread": "chunk",
-     "input": {"name": "Number", "size": 4, "align": 4,
-               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
-     "output": {"name": "Number", "size": 4, "align": 4,
-                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}}
-  ]
-}"#;
+const DOUBLE: &str = r#"
+[api check.p.v1 minor=0]
+
+[function double since=0 thread=chunk]
+input.name = Number
+input.size = 4
+input.align = 4
+input.fields = [{name = value, offset = 0, kind = u32, count = 1}]
+output.name = Number
+output.size = 4
+output.align = 4
+output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
+"#;
 
 /// Provides `check.p.v1`.
 const PROVIDER: &str = r#"import { api } from "luna";
@@ -109,12 +112,12 @@ pub fn script_paths() -> String {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "name = \"check.p\"\nversion = \"0.1.0\"\n\
-                    [provides]\napis = [{ name = \"check.p.v1\", minor = 0 }]\n";
-    let files = [("p.js", PROVIDER), ("api/check.p.v1.json", DOUBLE)];
+    let manifest = "[module check.p]\nversion = \"0.1.0\"\n\
+                    provides.apis = [{name = \"check.p.v1\", minor = 0}]\n";
+    let files = [("p.js", PROVIDER), ("api/check.p.v1.luna", DOUBLE)];
     luna::luna_script::load_files(&mut app, manifest, "p.js", files).expect("the provider");
-    let manifest = "name = \"check.u\"\nversion = \"0.1.0\"\n\
-                    [uses]\napis = [{ name = \"check.p.v1\", minor = 0 }]\n";
+    let manifest = "[module check.u]\nversion = \"0.1.0\"\n\
+                    uses.apis = [{name = \"check.p.v1\", minor = 0}]\n";
     luna::luna_script::load_files(&mut app, manifest, "u.js", [("u.js", USER)]).expect("the user");
     let r = app
         .world
@@ -141,7 +144,7 @@ pub fn script_memory_growth() -> String {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "name = \"grow\"\nversion = \"0.1.0\"\n";
+    let manifest = "[module grow]\nversion = \"0.1.0\"\n";
     luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
         .expect("the growth script module");
     let x = app
@@ -171,7 +174,7 @@ pub fn script_gate() -> String {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "name = \"gate\"\nversion = \"0.1.0\"\n";
+    let manifest = "[module gate]\nversion = \"0.1.0\"\n";
     luna::luna_script::load_files(&mut app, manifest, "gate.js", [("gate.js", GATE)])
         .expect("the gate script module");
     let id = |name| app.world.component_id_by_name(name).expect("registered");
@@ -225,7 +228,7 @@ type Example = (
 const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
-        include_str!("../../luna-script/examples/counter/counter.toml"),
+        include_str!("../../luna-script/examples/counter/counter.luna"),
         "counter.ts",
         [
             (
@@ -241,7 +244,7 @@ const EXAMPLES: [Example; 3] = [
     ),
     (
         "example.orbit",
-        include_str!("../../luna-script/examples/orbit/orbit.toml"),
+        include_str!("../../luna-script/examples/orbit/orbit.luna"),
         "orbit.ts",
         [
             (
@@ -257,7 +260,7 @@ const EXAMPLES: [Example; 3] = [
     ),
     (
         "game.combat",
-        include_str!("../../luna-example-gameplay/scripts/combat/combat.toml"),
+        include_str!("../../luna-example-gameplay/scripts/combat/combat.luna"),
         "combat.ts",
         [
             (

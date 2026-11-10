@@ -32,14 +32,14 @@ impl Module for UiImportModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-ui/docs/ui_import.toml",
-            include_str!("../docs/ui_import.toml"),
+            "crates/luna-ui/docs/ui_import.luna",
+            include_str!("../docs/ui_import.luna"),
         )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(
-            include_str!("../api/luna.ui_import.font.v1.json"),
+            include_str!("../api/luna.ui_import.font.v1.luna"),
             import_font,
         )?;
         let registry = ctx.api(importer_api::NAME)?;

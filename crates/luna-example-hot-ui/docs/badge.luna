@@ -1,0 +1,14 @@
+// The badge example module: a UI widget kind defined by a hot module.
+[docs]
+
+[entry badge.define kind=capability]
+summary = "Spawns the `game.badge` kind definition."
+details = "Spawns a `luna-ui::UiKindDef` entity named `game.badge` whose other components are the kind's defaults: at least 40 × 20, ignoring the mouse, themed as a Label. Needs `world_write = [\"luna.ui\"]`."
+since = "0.1.0"
+see_also = [badge.spawn, luna-ui::UiKindDef]
+
+[entry badge.spawn kind=capability]
+summary = "Spawns an entity holding only `luna-ui::UiKind` of `game.badge`."
+details = "`luna.ui` makes it a badge node in its next layout."
+since = "0.1.0"
+see_also = [badge.define, luna-ui::UiKind]

@@ -89,9 +89,9 @@ impl Module for Provider {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let health = "[[entry]]\nid = \"t-prov::Health\"\nkind = \"component\"\n\
+        let health = "[docs]\n\n[entry t-prov::Health kind=component]\n\
                       summary = \"Hit points and where they show.\"\n";
-        vec![("crates/t-prov/docs/prov.toml", health)]
+        vec![("crates/t-prov/docs/prov.luna", health)]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -128,7 +128,7 @@ export function load(): void {
 fn a_script_imports_the_contract_of_a_module_it_requires() {
     let mut app = app();
     app.add_module(Provider).unwrap();
-    let requires = "[[requires]]\nname = \"t.prov\"\nversion = \"*\"\n";
+    let requires = "\n[requires t.prov version=\"*\"]\n";
     ts(&mut app, "t.user", requires, USER).unwrap();
 
     let got = app.invoke("user.contract.get", json!({})).unwrap();
@@ -142,7 +142,7 @@ fn a_script_imports_the_contract_of_a_module_it_requires() {
     );
 
     // Using one of its API tables makes it a dependency too.
-    let uses = "[uses]\napis = [{ name = \"t.prov.stats.v1\", minor = 0 }]\n";
+    let uses = "uses.apis = [{name = \"t.prov.stats.v1\", minor = 0}]\n";
     let user = USER.replace("user.contract.get", "user2.contract.get");
     ts(&mut app, "t.user2", uses, &user).unwrap();
 }
@@ -153,7 +153,7 @@ fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
     app.add_module(Provider).unwrap();
     let why = ts(&mut app, "t.user", "", USER).unwrap_err().to_string();
     assert!(
-        why.contains("main.ts imports `t.prov`") && why.contains("[[requires]]"),
+        why.contains("main.ts imports `t.prov`") && why.contains("[requires t.prov]"),
         "{why}"
     );
     assert_eq!(state(&app, "t.user"), Some(ModuleState::Disabled));
@@ -163,7 +163,7 @@ fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
 fn contract_views_read_another_modules_components() {
     let mut app = app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    let requires = "[[requires]]\nname = \"luna.scene\"\nversion = \"*\"\n";
+    let requires = "\n[requires luna.scene version=\"*\"]\n";
     ts(
         &mut app,
         "t.seen",
@@ -219,7 +219,7 @@ export function load(): void {
             "import { twice } from \"./math\"; export const label = `x${twice(3)}`;",
         ),
     ];
-    let manifest = "name = \"t.both\"\nversion = \"0.1.0\"\n";
+    let manifest = "[module t.both]\nversion = \"0.1.0\"\n";
     luna_script::load_files(&mut app, manifest, "main.ts", files).unwrap();
     let got = app.invoke("files.both.get", json!({})).unwrap();
     assert_eq!(got, json!({ "four": 4, "label": "x6" }));

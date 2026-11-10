@@ -47,7 +47,7 @@ const OPS: &[(&str, Libm)] = &[
 fn mathbits_app(backend: Backend) -> App {
     with_backend(backend, || {
         let mut app = app();
-        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.toml").unwrap();
+        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.luna").unwrap();
         app
     })
 }
@@ -165,7 +165,7 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
 fn the_example_orbit_keeps_the_module_contract_and_passes_its_tests() {
     let orbit_app = || {
         let mut app = app();
-        luna_script::load(&mut app, "examples/orbit/orbit.toml").unwrap();
+        luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
         app
     };
     check_script_module(orbit_app, "examples/orbit").unwrap();
@@ -180,7 +180,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
-const ORBIT_TOML: &str = include_str!("../examples/orbit/orbit.toml");
+const ORBIT: &str = include_str!("../examples/orbit/orbit.luna");
 const ORBIT_TS: &str = include_str!("../examples/orbit/orbit.ts");
 
 /// The hash of the orbit singleton's tree after 200 fixed steps of 300 bodies on `backend`,
@@ -188,8 +188,8 @@ const ORBIT_TS: &str = include_str!("../examples/orbit/orbit.ts");
 fn orbit_hash(backend: Backend, platform: bool) -> u64 {
     with_backend(backend, || {
         let mut app = app();
-        let plain = ORBIT_TOML.replace("determinism = \"platform\"", "");
-        let manifest = if platform { ORBIT_TOML } else { &plain };
+        let plain = ORBIT.replace("determinism = platform", "");
+        let manifest = if platform { ORBIT } else { &plain };
         let files = [("orbit.ts", ORBIT_TS)];
         luna_script::load_files(&mut app, manifest, "orbit.ts", files).unwrap();
         app.invoke("orbit.spawn", json!({ "count": 300 })).unwrap();

@@ -134,17 +134,19 @@ fn rows_of_small_and_large_chunks_are_written_on_every_backend() {
     }
 }
 
-const TABLE: &str = r#"{
-  "api": {"name": "t.add.v1", "minor": 0},
-  "functions": [
-    {"name": "add", "since": 0, "thread": "chunk",
-     "input": {"name": "Pair", "size": 8, "align": 4, "fields": [
-       {"name": "a", "offset": 0, "kind": "u32", "count": 1},
-       {"name": "b", "offset": 4, "kind": "u32", "count": 1}]},
-     "output": {"name": "Sum", "size": 4, "align": 4, "fields": [
-       {"name": "sum", "offset": 0, "kind": "u32", "count": 1}]}}
-  ]
-}"#;
+const TABLE: &str = r#"
+[api t.add.v1 minor=0]
+
+[function add since=0 thread=chunk]
+input.name = Pair
+input.size = 8
+input.align = 4
+input.fields = [{name = a, offset = 0, kind = u32, count = 1}, {name = b, offset = 4, kind = u32, count = 1}]
+output.name = Sum
+output.size = 4
+output.align = 4
+output.fields = [{name = sum, offset = 0, kind = u32, count = 1}]
+"#;
 
 /// A provider script on `provider` and a user script on `user` that calls it from a chunk and
 /// from a capability.
@@ -154,12 +156,12 @@ fn script_to_script(provider: Backend, user: Backend) {
         script_with(
             &mut app,
             "t.add",
-            "[provides]\napis = [{ name = \"t.add.v1\", minor = 0 }]\n",
+            "provides.apis = [{name = \"t.add.v1\", minor = 0}]\n",
             r#"
             import { api } from "luna";
             export function load() { api.provide("t.add.v1", { add: (cx, { a, b }) => ({ sum: a + b }) }); }
             "#,
-            &[("api/t.add.v1.json", TABLE)],
+            &[("api/t.add.v1.luna", TABLE)],
         )
         .unwrap()
     });
@@ -180,7 +182,7 @@ fn script_to_script(provider: Backend, user: Backend) {
         script(
             &mut app,
             "t.user",
-            "[uses]\napis = [{ name = \"t.add.v1\", minor = 0 }]\n",
+            "uses.apis = [{name = \"t.add.v1\", minor = 0}]\n",
             user_js,
         )
         .unwrap()

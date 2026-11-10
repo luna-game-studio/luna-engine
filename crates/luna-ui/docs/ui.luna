@@ -1,0 +1,2457 @@
+// luna.ui: retained UI nodes as entities, layout, styles, text, events and drawing.
+[docs]
+
+[entry op.ui.build kind=operation]
+summary = "Build a UI from nodes: spawn widgets under the screen root, set their props and check the layout."
+keywords = ["ui", "widget", "button", "label", "layout", "界面", "控件"]
+goal = "A laid-out UI tree an agent can inspect and click."
+steps = [
+    "In `script.eval`, spawn an entity with `luna-ui::UiKind` (the kind's symbol, `luna.world.symbol(\"button\")`) and attach it under a node with `luna.world.attach`; the next frame makes it a node of that kind with its components.",
+    "Change props with `luna.world.set` on its `luna-ui::*` components (`UiPlace`, `UiCanvas`, ...); move nodes with `luna.world.attach` and `luna.world.detach`.",
+    "Read the tree by walking `Hierarchy` from `luna.world.query(UiRoot, UiNode)` and the laid-out rects from `luna-ui::UiRect`; `ui.layout.explain` says why a node got its size.",
+    "Click with `ui.input.click` and read the resulting events with `luna.world.events(UiEvent, since)`.",
+]
+refs = [
+    luna-ui::UiKind,
+    luna-ui::UiPlace,
+    luna-ui::UiRoot,
+    luna-ui::UiRect,
+    ui.layout.explain,
+    ui.input.click,
+    luna-ui::UiEvent,
+]
+
+[example lang=eval title="A button on the screen; the next frame makes it a node and lays it out"]
+code = """
+    import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
+    const screen = luna.world.query(UiRoot, UiNode)[0];
+    const button = luna.world.spawn([
+      [UiKind, { kind: luna.world.symbol("button") }],
+      [UiPlace, { offsets: [10, 10, 130, 40] }],
+    ]);
+    luna.world.attach(button, screen);
+    return { button, stats: luna.invoke("ui.stats", {}) };
+    """
+
+[entry ui.input.click kind=capability]
+summary = "Queues a pointer move and a button press and release over a node or a point."
+
+[entry ui.layout.explain kind=capability]
+summary = "Explains why a UI node has its rect: placement, measure, arranger slot and rounding."
+
+[entry ui.screenshot kind=capability]
+summary = "Writes the last frame cropped to a node's rect as a PNG file (native only)."
+
+[entry ui.stats kind=capability]
+summary = "Reports how much UI work the last frame did: nodes measured, arranged and painted, primitives, batches, draws, uploaded bytes, time."
+
+[entry luna-ui::UiNode kind=component]
+summary = "Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`."
+fields = [{name = flags, type = u32}]
+
+[example lang=eval title="Move a node under another one, in front of its first child; detach takes it out"]
+code = """
+    import { UiKind, UiNode, UiRoot } from "luna.ui";
+    import { Hierarchy } from "luna.core";
+    const screen = luna.world.query(UiRoot, UiNode)[0];
+    const box = luna.world.spawn([[UiKind, { kind: luna.world.symbol("vbox") }]]);
+    const label = luna.world.spawn([[UiKind, { kind: luna.world.symbol("label") }]]);
+    luna.world.attach(box, screen);
+    luna.world.attach(label, box);
+    const button = luna.world.spawn([[UiKind, { kind: luna.world.symbol("button") }]]);
+    luna.world.attach(button, box, label);
+    return luna.world.get(box, Hierarchy).first_child === button;
+    """
+
+[entry luna-ui::UiPart kind=component]
+summary = "An internal part of `owner` (a scroll bar of a scroll container), named `part`."
+fields = [{name = owner, type = entity}, {name = part, type = u32}]
+
+[entry luna-ui::UiRoot kind=component]
+summary = "A tree root: the screen, an embedded window, an offscreen target or a world panel."
+details = "A tree root: the screen, an embedded window, an offscreen target or a world panel. `size` is logical; `luna.ui` writes it for the screen."
+fields = [
+    {name = target, type = entity},
+    {name = size, type = "f32[2]"},
+    {name = scale, type = f32},
+    {name = layer, type = i32},
+    {name = flags, type = u32},
+    {name = kind, type = u8},
+]
+
+[example lang=eval title="The UI nodes in tree order with kind, depth and rect, from every root"]
+code = """
+    import { UiKind, UiNode, UiRect, UiRoot } from "luna.ui";
+    import { Hierarchy } from "luna.core";
+    const nodes = [];
+    const walk = (e, depth) => {
+      const kind = luna.world.get(e, UiKind);
+      nodes.push({ entity: e, depth, kind: kind && luna.world.symbolName(kind.kind), rect: luna.world.get(e, UiRect) });
+      for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+        if (luna.world.get(c, UiNode)) walk(c, depth + 1);
+      }
+    };
+    for (const root of luna.world.query(UiRoot, UiNode)) walk(root, 0);
+    return nodes.slice(0, 50);
+    """
+
+[entry luna-ui::UiPlace kind=component]
+summary = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags."
+details = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags, custom minimum and maximum (-1 = none)."
+fields = [
+    {name = anchors, type = "f32[4]"},
+    {name = offsets, type = "f32[4]"},
+    {name = min_size, type = "f32[2]"},
+    {name = max_size, type = "f32[2]"},
+    {name = stretch_ratio, type = f32},
+    {name = grow, type = "u8[2]"},
+    {name = size_flags, type = "u8[2]"},
+    {name = propagate_max, type = bool},
+    {name = layout_dir, type = u8},
+]
+
+[entry luna-ui::UiTransform kind=component]
+summary = "Rotation (radians), scale and pivot applied after layout; never changes the rect."
+fields = [
+    {name = rotation, type = f32},
+    {name = scale, type = "f32[2]"},
+    {name = pivot, type = "f32[2]"},
+    {name = pivot_ratio, type = "f32[2]"},
+]
+
+[entry luna-ui::UiOffsetTransform kind=component]
+summary = "An extra transform around a pivot; `visual_only` keeps it out of hit testing."
+fields = [
+    {name = position, type = "f32[2]"},
+    {name = position_ratio, type = "f32[2]"},
+    {name = scale, type = "f32[2]"},
+    {name = pivot, type = "f32[2]"},
+    {name = pivot_ratio, type = "f32[2]"},
+    {name = rotation, type = f32},
+    {name = visual_only, type = bool},
+]
+
+[entry luna-ui::UiCanvas kind=component]
+summary = "Drawing flags."
+fields = [
+    {name = material, type = entity},
+    {name = z_index, type = i32},
+    {name = visible, type = bool},
+    {name = clip_contents, type = bool},
+    {name = clip_children, type = u8},
+    {name = show_behind_parent, type = bool},
+    {name = z_relative, type = bool},
+    {name = texture_filter, type = u8},
+    {name = texture_repeat, type = u8},
+]
+
+[example lang=eval title="Hide a node and give it half-transparent colors; the next frame lays it out again"]
+code = """
+    import { UiCanvas, UiModulate, UiNode, UiRoot } from "luna.ui";
+    const root = luna.world.query(UiRoot, UiNode)[0];
+    luna.world.set(root, UiCanvas, { visible: false });
+    luna.world.insert(root, UiModulate, { color: [1, 1, 1, 0.5], self_color: [1, 1, 1, 1] });
+    return luna.world.get(root, UiCanvas).visible;
+    """
+
+[entry luna-ui::UiModulate kind=component]
+summary = "`color` multiplies the node and its children, `self_color` only the node."
+fields = [{name = color, type = "f32[4]"}, {name = self_color, type = "f32[4]"}]
+
+[entry luna-ui::UiMouse kind=component]
+summary = "Mouse filter (0 stop, 1 pass, 2 ignore), whether the wheel passes a stopping node (default on) and cursor shape."
+fields = [
+    {name = filter, type = u8},
+    {name = force_pass_scroll, type = bool},
+    {name = behavior_recursive, type = u8},
+    {name = cursor, type = u8},
+]
+
+[entry luna-ui::UiFocus kind=component]
+summary = "Focus mode (0 none, 1 click, 2 all, 3 accessibility) and focus neighbours."
+fields = [
+    {name = next, type = entity},
+    {name = prev, type = entity},
+    {name = neighbors, type = "entity[4]"},
+    {name = shortcut_context, type = entity},
+    {name = mode, type = u8},
+    {name = behavior_recursive, type = u8},
+]
+
+[entry luna-ui::UiStyle kind=component]
+summary = "Theme type and variation (interned names) and the node's own theme."
+fields = [
+    {name = theme, type = entity},
+    {name = type_name, type = u32},
+    {name = variation, type = u32},
+]
+
+[entry luna-ui::UiKind kind=component]
+summary = "The widget kind (an interned name)."
+fields = [{name = kind, type = u32}]
+
+[example lang=eval title="A 100 x 30 control at (10, 10) on the screen root: it gets its kind's components next frame"]
+code = """
+    import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
+    const screen = luna.world.query(UiRoot, UiNode)[0];
+    const control = luna.world.spawn([
+      [UiKind, { kind: luna.world.symbol("control") }],
+      [UiPlace, { offsets: [10, 10, 110, 40] }],
+    ]);
+    luna.world.attach(control, screen);
+    return control;
+    """
+
+[entry luna-ui::UiA11y kind=component]
+summary = "Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the node's components give), `live` how changes are spoken (`a11y::LIVE_*`)."
+fields = [{name = role, type = u32}, {name = live, type = u8}]
+
+[entry luna-ui::UiMeasure kind=component]
+summary = "Written by `luna.ui`: combined minimum, desired and maximum size (-1 = none)."
+fields = [
+    {name = min, type = "f32[2]"},
+    {name = desired, type = "f32[2]"},
+    {name = max, type = "f32[2]"},
+]
+
+[entry luna-ui::UiRect kind=component]
+summary = "Written by `luna.ui`: the rect in the parent's space (before the node's transform)."
+fields = [{name = position, type = "f32[2]"}, {name = size, type = "f32[2]"}]
+
+[example lang=eval title="Read a node's placement, transform and laid-out rect"]
+code = """
+    import { UiNode, UiPlace, UiRect, UiRoot, UiTransform } from "luna.ui";
+    const root = luna.world.query(UiRoot, UiNode)[0];
+    return {
+      place: luna.world.get(root, UiPlace),
+      transform: luna.world.get(root, UiTransform),
+      rect: luna.world.get(root, UiRect),
+    };
+    """
+
+[entry luna-ui::UiGlobal kind=component]
+summary = "Written by `luna.ui`: root-space affine `xform` (x axis, y axis, origin), accumulated modulate, z and `GLOBAL_*` flags."
+fields = [
+    {name = xform, type = "f32[6]"},
+    {name = modulate, type = "f32[4]"},
+    {name = z, type = i32},
+    {name = clip, type = u32},
+    {name = flags, type = u32},
+]
+
+[entry luna-ui::UiState kind=component]
+summary = "Written by `luna.ui`: `STATE_*` flags."
+fields = [{name = flags, type = u32}]
+
+[entry luna-ui::UiSettings kind=component]
+summary = "UI settings, on one entity spawned by `luna.ui`."
+details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name. `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2). `embed_subwindows` (default true) off shows every window as its own OS window where the platform opens them (Godot's `display/window/subwindows/embed_subwindows`)."
+fields = [
+    {name = project_theme, type = entity},
+    {name = default_font, type = entity},
+    {name = tooltip_offset, type = "f32[2]"},
+    {name = tooltip_delay, type = f32},
+    {name = drag_threshold, type = f32},
+    {name = theme_scale, type = f32},
+    {name = locale, type = u32},
+    {name = snap_controls_to_pixels, type = bool},
+    {name = show_focus_on_pointer, type = u8},
+    {name = root_layout_direction, type = u8},
+    {name = emulate_mouse_from_touch, type = bool},
+    {name = emulate_touch_from_mouse, type = bool},
+    {name = swap_cancel_ok, type = u8},
+    {name = embed_subwindows, type = bool},
+]
+
+[entry luna-ui::UiBox kind=component]
+summary = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`)."
+details = "Lays children out in a row, or a column when `vertical`, `separation` pixels apart (-1: the theme's `separation`). `alignment` (`ALIGN_*`) places them when none expands."
+fields = [
+    {name = separation, type = i32},
+    {name = vertical, type = bool},
+    {name = alignment, type = u8},
+]
+
+[entry luna-ui::UiCenter kind=component]
+summary = "Centres each child at its minimum size; with `use_top_left` centres it on the top-left corner (the top-right one under RTL) and measures as zero."
+fields = [{name = use_top_left, type = bool}]
+
+[entry luna-ui::UiPanelBox kind=component]
+summary = "Lays every child over the node inside its `panel` style box's content margins and draws the box."
+
+[entry luna-ui::UiPanel kind=component]
+summary = "Draws the theme's `panel` style box over the node."
+
+[entry luna-ui::UiColorRect kind=component]
+summary = "Fills the node with `color`."
+fields = [{name = color, type = "f32[4]"}]
+
+[entry luna-ui::UiReferenceRect kind=component]
+summary = "Outlines the node with `border_color`, `border_width` wide (below 0 draws as 0), unless `editor_only`."
+fields = [
+    {name = border_color, type = "f32[4]"},
+    {name = border_width, type = f32},
+    {name = editor_only, type = bool},
+]
+
+[entry luna-ui::UiSeparator kind=component]
+summary = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size."
+details = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size; `separation` is the minimum thickness."
+fields = [{name = vertical, type = bool}]
+
+[entry luna-ui::UiNinePatch kind=component]
+summary = "A nine-patch of texture entity `texture`: `region` in texels, `patch_margins` drawn unscaled, the centre stretched or tiled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `patch_margins` (left, top, right, bottom) drawn unscaled and making the minimum size, the middle bands stretched or tiled per axis (`style::AXIS_*`, horizontal then vertical). Change the texture with `set_nine_patch_texture` to emit `texture_changed`."
+fields = [
+    {name = texture, type = entity},
+    {name = region, type = "f32[4]"},
+    {name = patch_margins, type = "i32[4]"},
+    {name = axis_stretch, type = "u8[2]"},
+    {name = draw_center, type = bool},
+]
+
+[entry luna-ui::UiTextureRect kind=component]
+summary = "Draws texture entity `texture`: `expand_mode` (`EXPAND_*`) sets the minimum size, `stretch_mode` (`STRETCH_*`) the drawn rect; flips mirror it in place."
+fields = [
+    {name = texture, type = entity},
+    {name = expand_mode, type = u8},
+    {name = stretch_mode, type = u8},
+    {name = flip_h, type = bool},
+    {name = flip_v, type = bool},
+]
+
+[entry luna-ui::UiMargin kind=component]
+summary = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom`."
+details = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom` (not mirrored under RTL; negative values enlarge)."
+
+[entry luna-ui::UiAspect kind=component]
+summary = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum."
+details = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum, aligned in the node by `align_h` and `align_v` (`ALIGN_*`; horizontally mirrored under RTL)."
+fields = [
+    {name = ratio, type = f32},
+    {name = stretch, type = u8},
+    {name = align_h, type = u8},
+    {name = align_v, type = u8},
+]
+
+[entry luna-ui::UiGrid kind=component]
+summary = "Lays children out in a grid of `columns` (at least 1), filled row by row, the theme's `h_separation` and `v_separation` apart."
+fields = [{name = columns, type = i32}]
+
+[entry luna-ui::UiFlow kind=component]
+summary = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart."
+details = "Lays children out in rows (columns when `vertical`) that wrap at the node's edge, the theme's `h_separation` and `v_separation` apart. `alignment` (`ALIGN_*`) places each line's children, `last_wrap_alignment` (`LAST_WRAP_*`) lines the last line up with the one above, and `reverse_fill` stacks the lines from the bottom (the right when vertical)."
+fields = [
+    {name = vertical, type = bool},
+    {name = alignment, type = u8},
+    {name = last_wrap_alignment, type = u8},
+    {name = reverse_fill, type = bool},
+]
+
+[entry luna-ui::UiInputLog kind=component]
+summary = "Tag: the node's routed input is appended to the event log as `input` events."
+details = "Tag: the node's routed input is appended to the event log as `input` events (`i0` the `INPUT_*` kind, `i1` the record's sequence number in the `InputEvent` channel, `f0`, `f1` the pointer in the node's rect space, payload the `InputEvent` record bytes)."
+
+[entry luna-ui::UiWindowFocus kind=component]
+summary = "On a root: the node holding its keyboard focus, and whether its focus style is hidden."
+details = "On a root: the node holding its keyboard focus, and whether its focus style is hidden (focus taken by a click hides it unless `UiSettings::show_focus_on_pointer` is always)."
+fields = [{name = owner, type = entity}, {name = hidden, type = bool}]
+
+[entry luna-ui::UiTexture kind=component]
+summary = "A texture resource entity; its pixels are the `pixels` blob (`width * height * 4` bytes)."
+fields = [{name = width, type = u32}, {name = height, type = u32}]
+
+[entry luna-ui::UiMaterial kind=component]
+summary = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`)."
+details = "A material resource entity, referenced by `UiCanvas::material`: how the node's drawing blends (`BLEND_*`). Its `wgsl` blob, when it has one, is a custom fragment function."
+fields = [{name = blend, type = u8}]
+
+[entry luna-ui::UiStyleBoxEmpty kind=component]
+summary = "A style box that draws nothing."
+fields = [{name = content_margins, type = "f32[4]"}]
+
+[entry luna-ui::UiStyleBoxFlat kind=component]
+summary = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow."
+details = "A rounded rectangle with per-side borders, per-corner radii, skew and a drop shadow. `corner_detail` (1..20) is the number of segments per corner arc; `aa_size` (0.01..10) the width of the anti-aliased edge in physical pixels. Sharp unskewed boxes are never anti-aliased."
+fields = [
+    {name = bg_color, type = "f32[4]"},
+    {name = border_color, type = "f32[4]"},
+    {name = shadow_color, type = "f32[4]"},
+    {name = content_margins, type = "f32[4]"},
+    {name = expand_margins, type = "f32[4]"},
+    {name = border_widths, type = "i32[4]"},
+    {name = corner_radii, type = "i32[4]"},
+    {name = skew, type = "f32[2]"},
+    {name = shadow_offset, type = "f32[2]"},
+    {name = aa_size, type = f32},
+    {name = corner_detail, type = i32},
+    {name = shadow_size, type = i32},
+    {name = draw_center, type = bool},
+    {name = border_blend, type = bool},
+    {name = anti_aliasing, type = bool},
+]
+
+[entry luna-ui::UiStyleBoxTexture kind=component]
+summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled."
+details = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled, the centre bands stretched or tiled per axis (`AXIS_*`, horizontal then vertical)."
+fields = [
+    {name = texture, type = entity},
+    {name = modulate, type = "f32[4]"},
+    {name = content_margins, type = "f32[4]"},
+    {name = texture_margins, type = "f32[4]"},
+    {name = expand_margins, type = "f32[4]"},
+    {name = region, type = "f32[4]"},
+    {name = axis_stretch, type = "u8[2]"},
+    {name = draw_center, type = bool},
+]
+
+[entry luna-ui::UiStyleBoxLine kind=component]
+summary = "A solid bar `thickness` thick along the top (or, `vertical`, the left) edge of the rect, extended by `grow_begin` and `grow_end` past its ends."
+fields = [
+    {name = color, type = "f32[4]"},
+    {name = content_margins, type = "f32[4]"},
+    {name = grow_begin, type = f32},
+    {name = grow_end, type = f32},
+    {name = thickness, type = i32},
+    {name = vertical, type = bool},
+]
+
+[entry luna-ui::UiTheme kind=component]
+summary = "A theme resource entity."
+details = "A theme resource entity. `default_font` answers every font a non-variation type looks up in this theme; `default_font_size` (when > 0) every font size; `default_base_scale` (when > 0) is the scale the theme was made for."
+fields = [
+    {name = default_font, type = entity},
+    {name = default_font_size, type = i32},
+    {name = default_base_scale, type = f32},
+]
+
+[entry luna-ui::UiThemeFallbacks kind=component]
+summary = "What any theme answers for a missing icon or style box; held by the default theme."
+fields = [{name = icon, type = entity}, {name = stylebox, type = entity}]
+
+[entry luna-ui::UiFont kind=component]
+summary = "A font resource entity (Godot's FontFile and FontVariation)."
+details = "A font resource entity (Godot's FontFile and FontVariation). Its faces come from the `font_data` blob, or from `base` (another font entity) with these settings on top."
+fields = [
+    {name = base, type = entity},
+    {name = face, type = u32},
+    {name = oversampling, type = f32},
+    {name = embolden, type = f32},
+    {name = transform, type = "f32[4]"},
+    {name = spacing, type = "f32[4]"},
+    {name = baseline_offset, type = f32},
+    {name = msdf_pixel_range, type = u32},
+    {name = msdf_size, type = u32},
+    {name = antialiasing, type = u8},
+    {name = hinting, type = u8},
+    {name = subpixel, type = u8},
+    {name = msdf, type = bool},
+    {name = force_autohinter, type = bool},
+    {name = embedded_bitmaps, type = bool},
+]
+
+[entry luna-ui::UiLabel kind=component]
+summary = "A label: its text is the `text` blob."
+fields = [
+    {name = settings, type = entity},
+    {name = h_align, type = u8},
+    {name = autowrap, type = u8},
+    {name = overrun, type = u8},
+    {name = text_direction, type = u8},
+    {name = clip_text, type = bool},
+    {name = auto_translate, type = bool},
+    {name = v_align, type = u8},
+    {name = uppercase, type = bool},
+    {name = justification, type = u16},
+    {name = trim_flags, type = u16},
+    {name = lines_skipped, type = i32},
+    {name = max_lines_visible, type = i32},
+    {name = visible_characters, type = i32},
+    {name = visible_ratio, type = f32},
+    {name = visible_behavior, type = u8},
+    {name = ellipsis_char, type = u32},
+]
+
+[entry luna-ui::UiLabelSettings kind=component]
+summary = "Label settings resource entity (Godot's LabelSettings)."
+fields = [
+    {name = font, type = entity},
+    {name = font_color, type = "f32[4]"},
+    {name = font_size, type = f32},
+    {name = line_spacing, type = f32},
+    {name = paragraph_spacing, type = f32},
+    {name = outline_size, type = f32},
+    {name = outline_color, type = "f32[4]"},
+    {name = shadow_size, type = f32},
+    {name = shadow_color, type = "f32[4]"},
+    {name = shadow_offset, type = "f32[2]"},
+]
+
+[entry luna-ui::UiTranslation kind=component]
+summary = "A translation catalog for one locale (an interned name); its pairs are the `translations` blob."
+fields = [{name = locale, type = u32}]
+
+[entry luna-ui::UiKindDef kind=component]
+summary = "A widget kind named `name` (a symbol)."
+details = "A widget kind named `name` (a symbol). The entity's other components are the kind's defaults: a new node gets a copy of each, then `UiBase` for what is still missing."
+fields = [{name = name, type = u32}]
+
+[entry luna-ui::UiEvent kind=channel]
+summary = "One UI event."
+details = "One UI event. `kind` is an interned name (`pressed`, `resized`, ...), `source` the node that emits it; `item`, `other`, `i` and `f` carry the kind's arguments. Strings and lists travel as the event's payload."
+fields = [
+    {name = seq, type = u64},
+    {name = frame, type = u64},
+    {name = kind, type = u32},
+    {name = cause, type = u32},
+    {name = source, type = entity},
+    {name = item, type = entity},
+    {name = other, type = entity},
+    {name = i, type = "i64[2]"},
+    {name = f, type = "f64[4]"},
+]
+
+[example lang=eval title="Read UI events (pressed, toggled, resized, ...) from a cursor; keep `next` for the next read"]
+code = """
+    import { UiEvent } from "luna.ui";
+    const events = luna.world.events(UiEvent, 0);
+    const out = [];
+    for (let i = 0; i < events.len; i++) {
+      out.push({ kind: luna.world.symbolName(events.kind(i)), source: events.source(i), frame: events.frame(i) });
+    }
+    return { events: out.slice(-20), next: events.next };
+    """
+
+[entry luna-ui::UnhandledInput kind=channel]
+summary = "Input records no UI node handled, copied here for the game."
+fields = [
+    {name = kind, type = u32},
+    {name = code, type = u32},
+    {name = key, type = u32},
+    {name = flags, type = u32},
+    {name = cause, type = u32},
+    {name = buttons, type = u32},
+    {name = id, type = u64},
+    {name = x, type = f32},
+    {name = y, type = f32},
+    {name = dx, type = f32},
+    {name = dy, type = f32},
+]
+
+[entry luna.ui kind=singleton]
+summary = "The `luna.ui` singleton: holds `luna-ui::UiSettings`."
+
+[entry luna.ui.default_theme kind=singleton]
+summary = "The `luna.ui.default_theme` singleton: holds `luna-ecs::Hierarchy`, `luna-ui::UiTheme`, `luna-ui::UiThemeFallbacks`."
+
+[entry luna-ui::UiSplit kind=component]
+summary = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two."
+details = "Lays the visible children out as panes along a row (a column when `vertical`), a bar of the theme's `separation` (at least the grabber icon) between each two. Bar `i` sits at its default position plus offset `i` of the `split_offsets` blob, clamped to the panes' minimum and maximum sizes; `collapsed` puts every bar at its default and stops dragging. `dragger_visibility` (`DRAGGER_*`) hides the grabber or the gap. The drag area of a bar is inset by the margins across the axis and shifted by `drag_area_offset` along it."
+fields = [
+    {name = drag_area_margin_begin, type = i32},
+    {name = drag_area_margin_end, type = i32},
+    {name = drag_area_offset, type = i32},
+    {name = vertical, type = bool},
+    {name = collapsed, type = bool},
+    {name = dragging_enabled, type = bool},
+    {name = dragger_visibility, type = u8},
+]
+
+[entry luna-ui::UiSplitDragger kind=component]
+summary = "The drag area of bar `index` of the split it is a part of."
+details = "The drag area of bar `index` of the split it is a part of. While `dragging`, `start_offset` is the bar's offset at the press and `from` the press along the axis in the split."
+fields = [
+    {name = index, type = u32},
+    {name = start_offset, type = i32},
+    {name = from, type = i32},
+    {name = dragging, type = bool},
+]
+
+[entry luna-ui::UiShortcutDef kind=component]
+summary = "Tag of a shortcut entity; its inputs are the `SHORTCUT_EVENTS` blob."
+
+[entry luna-ui::UiShortcut kind=component]
+summary = "On a node: the shortcut entity that triggers it."
+details = "On a node: the shortcut entity that triggers it. A press of one of the shortcut's inputs that nothing else handled, while the node is visible, emits `shortcut` (source the node, `item` the shortcut) and is handled. With `UiFocus::shortcut_context` set the node fires only while the focus owner is that node or inside it, and before nodes without a context; otherwise later nodes in tree order come first."
+fields = [{name = shortcut, type = entity}]
+
+[entry luna-ui::UiDragSource kind=component]
+summary = "A node a left-button drag can start from."
+details = "A node a left-button drag can start from. The payload is of `kind` (a symbol) with the node's `DRAG_DATA` blob as its bytes."
+fields = [{name = preview, type = entity}, {name = kind, type = u32}]
+
+[entry luna-ui::UiDropTarget kind=component]
+summary = "A node that takes dropped payloads of one of `kinds` where the pointer lies in `area`."
+details = "A node that takes dropped payloads whose kind is one of `kinds` (symbols; 0 names nothing) where the pointer lies in `area` (x, y, width, height in the node's rect space; a zero width or height means the whole rect)."
+fields = [{name = kinds, type = "u32[4]"}, {name = area, type = "f32[4]"}]
+
+[entry luna-ui::UiDrag kind=component]
+summary = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it."
+details = "The drag in progress, on the `luna.ui` singleton: its `source`, payload `kind`, `preview` and the `target` under the pointer that takes it; `successful` tells whether the last drag ended in a drop."
+fields = [
+    {name = source, type = entity},
+    {name = preview, type = entity},
+    {name = target, type = entity},
+    {name = kind, type = u32},
+    {name = dragging, type = bool},
+    {name = successful, type = bool},
+]
+
+[entry luna-ui::UiHandledInput kind=channel]
+summary = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it."
+details = "A record of the `luna-ui::UiHandledInput` channel: the game handled the `luna-platform-module::InputEvent` record `seq` before the UI routes it, so the UI only keeps the hover and the held buttons up to date and leaves it out of `UnhandledInput`. Send it in `First`, after `luna.platform` sent the record and before `luna.ui.route`."
+fields = [{name = seq, type = u64}]
+
+[entry luna.ui.api.v1.drag_force kind=api]
+summary = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`."
+details = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`, shown under the pointer by `preview` unless it is 0; the next left press drops it on the pressed node. `NOT_FOUND` if `source` is not a UI node, `CONFLICT` while another drag is in progress, `INVALID` if `preview` cannot be shown (it holds `source`)."
+params = [
+    {name = source, type = entity},
+    {name = preview, type = entity},
+    {name = kind, type = u32},
+]
+returns = "luna-ui::Empty"
+
+[entry luna.ui.api.v1.drag_cancel kind=api]
+summary = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful."
+details = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+returns = "luna-ui::Empty"
+
+[entry luna.ui.focus.v1.grab kind=api]
+summary = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`."
+details = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`, the root `focus_changed`, `node` `focus_entered` (cause api). `NOT_FOUND` if `node` is not in a UI root's tree, `FAILED` if its focus mode (with `behavior_recursive` applied) is none."
+params = [{name = node, type = entity}]
+returns = "luna-ui::FocusDone"
+
+[entry luna.ui.focus.v1.release kind=api]
+summary = "Takes the keyboard focus from `node` if it holds it; `node` gets `focus_exited`."
+params = [{name = node, type = entity}]
+returns = "luna-ui::FocusDone"
+
+[entry luna-ui::UiJoystick kind=component]
+summary = "A virtual joystick's configuration (Godot's `VirtualJoystick`)."
+details = "A virtual joystick's configuration (Godot's `VirtualJoystick`). The actions are symbols naming `luna.platform` actions (`ui_left`, `ui_right`, `ui_up`, `ui_down` by default). `joystick_size` and `tip_size` are the base's and the tip's diameters; the clamp zone's radius is `joystick_size / 2 × clampzone_ratio`, the dead zone's `deadzone_ratio` of it."
+fields = [
+    {name = action_left, type = u32},
+    {name = action_right, type = u32},
+    {name = action_up, type = u32},
+    {name = action_down, type = u32},
+    {name = initial_offset_ratio, type = "f32[2]"},
+    {name = joystick_size, type = f32},
+    {name = tip_size, type = f32},
+    {name = deadzone_ratio, type = f32},
+    {name = clampzone_ratio, type = f32},
+    {name = mode, type = u8},
+    {name = visibility, type = u8},
+]
+
+[entry luna-ui::UiJoystickState kind=component]
+summary = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space)."
+details = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space), the input vector (scaled past the dead zone, length up to 1) and the raw one (the tip's offset over the clamp radius), and whether it is pressed, gives input, has moved since the press and went back into the dead zone after giving input."
+fields = [
+    {name = touch, type = u64},
+    {name = base, type = "f32[2]"},
+    {name = tip, type = "f32[2]"},
+    {name = rest, type = "f32[2]"},
+    {name = input, type = "f32[2]"},
+    {name = raw, type = "f32[2]"},
+    {name = pressed, type = bool},
+    {name = has_input, type = bool},
+    {name = has_moved, type = bool},
+    {name = flick_canceled, type = bool},
+]
+
+[entry luna-ui::UiViewPanner kind=component]
+summary = "A view panner's configuration and state."
+details = "A view panner's configuration and state. `shortcut` is the `UiShortcutDef` entity of the hold-to-pan key (none: Space). `scroll_speed` is the pan per wheel line, below 1 counting as 1; `scroll_zoom_factor` the zoom per wheel step, at most 1 counting as 1.1. `enable_rmb` lets the right button drag, `force_drag` the left one; with `simple_panning` the pan key alone pans. Written by the interpreter: `drag` (`PAN_DRAG_*`), `pan_key` (held), `zoom_origin` (a drag zoom's fixed point), `last` (the pointer as last seen), `finger` (the touch driving a pan, its id + 1; 0 none) and `finger_at` (where it was)."
+fields = [
+    {name = shortcut, type = entity},
+    {name = finger, type = u64},
+    {name = zoom_origin, type = "f32[2]"},
+    {name = last, type = "f32[2]"},
+    {name = finger_at, type = "f32[2]"},
+    {name = scroll_speed, type = i32},
+    {name = scroll_zoom_factor, type = f32},
+    {name = scheme, type = u8},
+    {name = pan_axis, type = u8},
+    {name = zoom_style, type = u8},
+    {name = enable_rmb, type = bool},
+    {name = simple_panning, type = bool},
+    {name = force_drag, type = bool},
+    {name = drag, type = u8},
+    {name = pan_key, type = bool},
+]
+
+[entry luna-ui::UiRange kind=component]
+summary = "A value between `min` and `max` with step, page and rounding, shared by sliders, scroll bars and progress bars."
+details = "A value between `min` and `max` (Godot's Range). Setting the value snaps it to whole `step`s from `min` (when `step` > 0, in decimal), rounds it when `rounded`, then clamps it to `max - page` and to `min` unless `allow_greater` / `allow_lesser`. A range whose `share` names another range joins that range's group: one model (every field but `share` and `rounded`) that `luna.ui` mirrors into each member."
+fields = [
+    {name = share, type = entity},
+    {name = min, type = f64},
+    {name = max, type = f64},
+    {name = step, type = f64},
+    {name = page, type = f64},
+    {name = value, type = f64},
+    {name = exp_ratio, type = bool},
+    {name = rounded, type = bool},
+    {name = allow_greater, type = bool},
+    {name = allow_lesser, type = bool},
+]
+
+[entry luna-ui::UiSlider kind=component]
+summary = "A slider over the node's `UiRange`; the minimum is at the left, or at the bottom when `vertical`."
+details = "A slider over the node's `UiRange` (Godot's Slider; the minimum is at the left, or at the bottom when `vertical`). While `editable`: a left press jumps the value under the pointer and drags it (`drag_started`, `value_changed` even when the value stays, then `value_changed` per move, `drag_ended` with `i0` 1 when the value moved), the wheel steps it while `scrollable`, and the focused slider steps it with `ui_left` / `ui_right` (or `ui_up` / `ui_down`) by `custom_step` (the range's step while below 0) and jumps to the ends with `ui_home` / `ui_end`; it consumes those actions. `tick_count` ticks (2 or more) are drawn at `ticks_position` (`TICK_POSITION_*`), the end ones only with `ticks_on_borders`. `luna.ui` writes `dragging`, `grab_pos`, `grab_ratio`, `ratio_before` and `held`."
+fields = [
+    {name = custom_step, type = f64},
+    {name = grab_ratio, type = f64},
+    {name = ratio_before, type = f64},
+    {name = grab_pos, type = f32},
+    {name = tick_count, type = i32},
+    {name = vertical, type = bool},
+    {name = editable, type = bool},
+    {name = scrollable, type = bool},
+    {name = ticks_on_borders, type = bool},
+    {name = ticks_position, type = u8},
+    {name = dragging, type = bool},
+    {name = held, type = u8},
+]
+
+[entry luna-ui::UiScrollBar kind=component]
+summary = "A scroll bar over the node's `UiRange`; the grabber is as long as the page."
+details = "A scroll bar over the node's `UiRange` (Godot's ScrollBar; the minimum is at the left, or the top when `vertical`); the grabber is as long as the page. A left press on the `decrement` / `increment` buttons steps by `custom_step` (the range's step while below 0), before or after the grabber pages (smoothly at 500 units a second with `smooth_scroll`), on the grabber drags it; the wheel scrolls an eighth of the page (a sixteenth of the range without one) per line; the focused bar steps with its arrows and jumps with `ui_home` / `ui_end` without consuming them. Each change from these emits `scrolling` after `value_changed`. `luna.ui` writes `target`, `drag_ratio`, `drag_from`, `dragging`, `scrolling`, `incr_active`, `decr_active`, `highlight` and `held`."
+fields = [
+    {name = custom_step, type = f64},
+    {name = target, type = f64},
+    {name = drag_ratio, type = f64},
+    {name = drag_from, type = f32},
+    {name = vertical, type = bool},
+    {name = smooth_scroll, type = bool},
+    {name = dragging, type = bool},
+    {name = scrolling, type = bool},
+    {name = incr_active, type = bool},
+    {name = decr_active, type = bool},
+    {name = highlight, type = u8},
+    {name = held, type = u8},
+]
+
+[entry luna-ui::UiProgress kind=component]
+summary = "A progress bar over the node's `UiRange`: a fill as far as the value, an optional percentage, or an indeterminate sweep."
+details = "A progress bar over the node's `UiRange` (Godot's ProgressBar): the theme's `background` box, then its `fill` box as far as the value (`FILL_BEGIN_TO_END`, `_END_TO_BEGIN`, `_TOP_TO_BOTTOM`, `_BOTTOM_TO_TOP`), and the rounded percentage in the part label `percentage` while `show_percentage`. While `indeterminate` a fill twice the bar's thickness sweeps along it at least 200 units a second instead; `offset` is how far (written by `luna.ui`)."
+fields = [
+    {name = offset, type = f32},
+    {name = fill_mode, type = u8},
+    {name = show_percentage, type = bool},
+    {name = indeterminate, type = bool},
+]
+
+[entry luna-ui::UiTextureProgress kind=component]
+summary = "A progress bar drawn from textures over the node's `UiRange`: `under`, `progress` filled to the value by `fill_mode`, then `over`."
+details = "A texture progress bar over the node's `UiRange` (Godot's TextureProgressBar): texture entity `under` at the origin, `progress` filled to the value by `fill_mode` (`FILL_*`, from `progress_offset`; the radial modes sweep `radial_fill_degrees` from `radial_initial_angle`, clockwise from the top, around the texture's centre moved by `radial_center_offset`), then `over`, each tinted. With `nine_patch_stretch` the textures stretch over the node keeping `stretch_margins` (left, top, right, bottom) unscaled. Set the angles with `set_radial_initial_angle` and `set_fill_degrees`."
+fields = [
+    {name = under, type = entity},
+    {name = progress, type = entity},
+    {name = over, type = entity},
+    {name = tint_under, type = "f32[4]"},
+    {name = tint_progress, type = "f32[4]"},
+    {name = tint_over, type = "f32[4]"},
+    {name = progress_offset, type = "f32[2]"},
+    {name = radial_center_offset, type = "f32[2]"},
+    {name = radial_initial_angle, type = f32},
+    {name = radial_fill_degrees, type = f32},
+    {name = stretch_margins, type = "i32[4]"},
+    {name = fill_mode, type = u8},
+    {name = nine_patch_stretch, type = bool},
+]
+
+[entry luna-ui::UiPressable kind=component]
+summary = "Press and toggle behaviour of a button: `pressed` is the toggle state, `group` a `UiButtonGroup`; the rest is written by `luna.ui`."
+details = "Press and toggle behaviour (Godot's BaseButton). `pressed` is the toggle state; `group` a `UiButtonGroup` entity whose toggle members are exclusive. Written by `luna.ui`: `press_attempt` (a press is held), `pressing_inside` (the pointer is over the button while held), `down` (a `button_down` awaits its `button_up`), `touch` (the finger holding the press, its id + 1; 0 none) and `feedback_until` (`Time::elapsed` until which a shortcut press shows; 0 none)."
+fields = [
+    {name = group, type = entity},
+    {name = feedback_until, type = f64},
+    {name = touch, type = u64},
+    {name = button_mask, type = u32},
+    {name = action_mode, type = u8},
+    {name = toggle_mode, type = bool},
+    {name = pressed, type = bool},
+    {name = disabled, type = bool},
+    {name = keep_pressed_outside, type = bool},
+    {name = shortcut_feedback, type = bool},
+    {name = press_attempt, type = bool},
+    {name = pressing_inside, type = bool},
+    {name = down, type = bool},
+]
+
+[entry luna-ui::UiButtonGroup kind=component]
+summary = "A group of toggle buttons (those naming it in `UiPressable::group`) of which at most one is on."
+details = "A button group (Godot's ButtonGroup): at most one of the toggle buttons naming it in `UiPressable::group` is on; with `allow_unpress` that one may be turned off."
+fields = [{name = allow_unpress, type = bool}]
+
+[entry luna-ui::UiButton kind=component]
+summary = "A themed button with text and an icon."
+details = "A themed button with text and an icon (Godot's Button). Its text is the `text` blob laid out by its `UiLabel` (`h_align` is Godot's `alignment`; autowrap, overrun, clipping, trim flags and direction as a label's). `icon` is a texture entity (none: the theme's `icon`, if any); `icon_align` and `v_icon_align` take the label's `ALIGN_*` and `VALIGN_*` values; `expand_icon` fits the icon to the room the text leaves."
+fields = [
+    {name = icon, type = entity},
+    {name = flat, type = bool},
+    {name = icon_align, type = u8},
+    {name = v_icon_align, type = u8},
+    {name = expand_icon, type = bool},
+]
+
+[entry luna-ui::UiCheck kind=component]
+summary = "A check indicator beside a button's text (`CHECK_*`): a box before it (a radio button while the button is in a group) or a switch after it."
+fields = [{name = style, type = u8}]
+
+[entry luna-ui::UiLink kind=component]
+summary = "A link button: its text underlined by `underline` (`UNDERLINE_*`); pressing it opens the URI in its `URI_BLOB`."
+fields = [{name = underline, type = u8}]
+
+[entry luna-ui::UiTextureButton kind=component]
+summary = "A button drawn from one texture per state, with an optional `UiBitMap` click mask."
+details = "A button drawn from textures (Godot's TextureButton): one per state (none falls back as Godot's do), `focused` drawn over it while the focus shows; `click_mask` a `UiBitMap` whose set bits are the only places the button is hit; `stretch_mode` takes the texture rect's `STRETCH_*` values."
+fields = [
+    {name = normal, type = entity},
+    {name = pressed, type = entity},
+    {name = hover, type = entity},
+    {name = disabled, type = entity},
+    {name = focused, type = entity},
+    {name = click_mask, type = entity},
+    {name = stretch_mode, type = u8},
+    {name = ignore_texture_size, type = bool},
+    {name = flip_h, type = bool},
+    {name = flip_v, type = bool},
+]
+
+[entry luna-ui::UiBitMap kind=component]
+summary = "A `width` x `height` bit map in its `BITS_BLOB`, used as a texture button's click mask."
+fields = [{name = width, type = u32}, {name = height, type = u32}]
+
+[entry luna-ui::UiFoldable kind=component]
+summary = "A foldable container: its content shows while it is not `folded`."
+details = "A foldable container: its content shows while it is not `folded`. `group` is a `UiFoldableGroup` entity it belongs to. The title bar is at `title_position` (`TITLE_*`); the title text has `title_alignment` (`text::ALIGN_LEFT`, `_H_CENTER`, `_RIGHT`), `title_text_direction` (`text::TEXT_DIR_*`) and `title_overrun` (`text::OVERRUN_*`). `hovered` (written by `luna.ui`) is whether the pointer is over the title bar."
+fields = [
+    {name = group, type = entity},
+    {name = folded, type = bool},
+    {name = title_position, type = u8},
+    {name = title_alignment, type = u8},
+    {name = title_text_direction, type = u8},
+    {name = title_overrun, type = u8},
+    {name = hovered, type = bool},
+]
+
+[entry luna-ui::UiFoldableGroup kind=component]
+summary = "A foldable group: of the foldable containers whose `group` is this entity, at most one is expanded, and one always is unless `allow_folding_all`."
+fields = [{name = allow_folding_all, type = bool}]
+
+[entry luna-ui::UiWorldPanel kind=component]
+summary = "Shows UI root `root` on this entity's quad and routes the pointer to it."
+details = "Shows UI root `root` on this entity's quad and routes the pointer to it. The quad is `size` (local units) centred on the entity's origin in its local XY plane, +Y up: the root's top-left corner is at local `(-size.x / 2, size.y / 2)`, its bottom-right at `(size.x / 2, -size.y / 2)`, so a quad mesh with texture coordinates (0, 0) at the top left whose material samples the root's target texture shows the root as it is routed. The pose is the entity's `luna-scene` one; the root is normally an offscreen root."
+fields = [{name = root, type = entity}, {name = size, type = "f32[2]"}]
+
+[entry luna-ui::UiWindow kind=component]
+summary = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags."
+details = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags. `owner` is the node it belongs to: the window holding `owner` is its parent window (none: the screen). A window is shown while its root's `UiCanvas::visible` is set. `luna.ui` writes `position` and `size` when it places, fits, moves or resizes the window. `force_native` shows it as its own OS window where the platform opens them (Godot's `force_native`); elsewhere it stays embedded."
+fields = [
+    {name = owner, type = entity},
+    {name = position, type = "f32[2]"},
+    {name = size, type = "f32[2]"},
+    {name = min_size, type = "f32[2]"},
+    {name = max_size, type = "f32[2]"},
+    {name = flags, type = u32},
+    {name = initial_position, type = u8},
+    {name = exclusive, type = bool},
+    {name = wrap_controls, type = bool},
+    {name = clamp_to_embedder, type = bool},
+    {name = force_native, type = bool},
+]
+
+[entry luna-ui::UiContentScale kind=component]
+summary = "How a root's content is scaled into its size: the stretch settings of a screen root or a window."
+fields = [
+    {name = size, type = "f32[2]"},
+    {name = factor, type = f32},
+    {name = mode, type = u8},
+    {name = aspect, type = u8},
+    {name = stretch, type = u8},
+]
+
+[entry luna-ui::UiPopup kind=component]
+summary = "Tag: the window is a popup; it closes when a parent window takes the window focus, on `ui_cancel` and on a close request."
+details = "Tag: the window is a popup (Godot's `Popup`): it closes when one of its parent windows takes the window focus, on `ui_cancel` and on a close request, and reports `popup_hidden`."
+
+[entry luna-ui::UiWindowState kind=component]
+summary = "Written by `luna.ui` on each window root: the popup safe rect, pending placement, whether it is shown and its popup state."
+details = "Written by `luna.ui` on each window root: the popup safe rect (empty while hidden), a placement waiting for layout, whether the window is shown (registered with the manager), a popup's state (popped up, closing at the end of the frame, why it hid) and whether a press on its close button is held there."
+fields = [
+    {name = safe_rect, type = "f32[4]"},
+    {name = request, type = "f32[4]"},
+    {name = shown, type = bool},
+    {name = popped_up, type = bool},
+    {name = closing, type = bool},
+    {name = close_pressed, type = bool},
+    {name = pending, type = u8},
+    {name = hide_reason, type = u8},
+]
+
+[entry luna-ui::UiOverlays kind=component]
+summary = "On the `luna.ui` singleton: the window holding the window focus (keys go to its focus owner); none while the screen holds it."
+fields = [{name = focused, type = entity}]
+
+[entry luna.ui.api.v1.range_set kind=api]
+summary = "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says."
+details = "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says. Unless `silent`, a change emits `value_changed` (`f0` the value) from each of them. `NOT_FOUND` if `node` is not a UI node with a range."
+params = [{name = node, type = entity}, {name = value, type = f64}, {name = silent, type = bool}]
+returns = "luna-ui::Empty"
+
+[entry luna.ui.api.v1.button_press kind=api]
+summary = "Presses button `node` as an accessibility click does."
+details = "Presses button `node` as an accessibility click does: a toggle button flips (turning on, it unpresses the rest of its group, which emits `pressed` with `item` the button) and emits `toggled`, then the button emits `pressed`; no `button_down` or `button_up`. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`, `FAILED` if it is disabled."
+params = [{name = node, type = entity}]
+returns = "luna-ui::Empty"
+
+[entry luna.ui.api.v1.button_set_pressed kind=api]
+summary = "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode."
+details = "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode. Unless `silent` is 1, a change emits `toggled`, and turning on first unpresses the rest of its group, whose `pressed` names the button. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`."
+params = [{name = node, type = entity}, {name = pressed, type = u32}, {name = silent, type = u32}]
+returns = "luna-ui::Empty"
+
+[entry luna.ui.foldable.v1.set_folded kind=api]
+summary = "Folds foldable container `node` (`folded` 1) or expands it (0) with its group's rules."
+details = "Folds foldable container `node` (`folded` 1) or expands it (0) with its group's rules: expanding folds the group's other members (silently) after the group emits `expanded` (`item` the container); folding the group's expanded container does nothing unless the group allows folding all. With `report` 1 the container then emits `folding_changed` (`i0` 1 folded) with the state it is in, even when nothing changed (Godot's `fold` and `expand`); with 0 it emits nothing (Godot's `set_folded`). Cause api. `NOT_FOUND` if `node` is no foldable container."
+params = [{name = node, type = entity}, {name = folded, type = u32}, {name = report, type = u32}]
+returns = "luna-ui::FoldableDone"
+
+[entry luna.ui.foldable.v1.set_group kind=api]
+summary = "Moves foldable container `node` into the `luna-ui::UiFoldableGroup` entity `group` (0: out of any group)."
+details = "Moves foldable container `node` into the `luna-ui::UiFoldableGroup` entity `group` (0: out of any group). Joining folded where nothing is expanded and folding all is not allowed expands it; joining expanded where a member is expanded folds it. Emits nothing. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `group` is no foldable group."
+params = [{name = node, type = entity}, {name = group, type = entity}]
+returns = "luna-ui::FoldableDone"
+
+[entry luna.ui.foldable.v1.set_allow_folding_all kind=api]
+summary = "Sets whether every member of foldable group `group` may be folded (`allow` 1)."
+details = "Sets whether every member of foldable group `group` may be folded (`allow` 1). Disallowing it while every member is folded expands the first member (lowest entity index), with the group's `expanded`. `NOT_FOUND` if `group` is no foldable group."
+params = [{name = group, type = entity}, {name = allow, type = u32}]
+returns = "luna-ui::FoldableDone"
+
+[entry luna.ui.foldable.v1.title_bar_control kind=api]
+summary = "With `add` 1 moves UI node `control` into the title bar of foldable container `node`, after its other title-bar controls (a part `title_bar` of `node`)."
+details = "With `add` 1 moves UI node `control` into the title bar of foldable container `node`, after its other title-bar controls (a part `title_bar` of `node`); with 0 takes it out, leaving it without a parent. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `control` cannot be added (not a UI node, or it holds `node`) or removed (not in the title bar)."
+params = [{name = node, type = entity}, {name = control, type = entity}, {name = add, type = u32}]
+returns = "luna-ui::FoldableDone"
+
+[entry luna-ui::UiDialog kind=component]
+summary = "An accept or confirmation dialog (a window root of kind `accept_dialog` or `confirmation_dialog`) with a message, content and a row of buttons."
+details = "An accept or confirmation dialog (a window root of kind `accept_dialog` or `confirmation_dialog`). Its message is its `luna-ui::text` blob, shown by its label part `message`; the game adds content as children; its buttons are in the hbox part `buttons`. `hide_on_ok` hides it when OK is pressed (then `confirmed`), `close_on_escape` cancels it on `ui_close_dialog` (Escape) while it holds the window focus, `autowrap` wraps the message by words. `with_cancel` gives it a Cancel button when its parts are made (set for a confirmation dialog). Cancel, Escape and a close request emit `canceled` and hide it at the end of the frame."
+fields = [
+    {name = hide_on_ok, type = bool},
+    {name = close_on_escape, type = bool},
+    {name = autowrap, type = bool},
+    {name = with_cancel, type = bool},
+]
+
+[entry luna-ui::UiDialogButton kind=component]
+summary = "A button in the row of `dialog`: its `role` (`DIALOG_BUTTON_OTHER` 0, `_OK` 1, `_CANCEL` 2), its spacer and its action."
+details = "A button in the row of `dialog`: its `role` (`DIALOG_BUTTON_OTHER` 0, `_OK` 1, `_CANCEL` 2), the spacer shown and hidden with it, and the action (a symbol; 0 none) its press reports in the dialog's `custom_action`. Query it to find a dialog's OK and Cancel buttons."
+fields = [
+    {name = dialog, type = entity},
+    {name = spacer, type = entity},
+    {name = action, type = u32},
+    {name = role, type = u8},
+]
+
+[entry luna.ui.dialog.v1.add_button kind=api]
+summary = "Adds a button to the row of dialog `dialog`: first, or last with `right` 1, beside a spacer of its own."
+details = "Adds a button to the row of dialog `dialog`: first, or last with `right` 1, beside a spacer of its own that shows and hides with it. Its text is its `luna-ui::text` blob (empty until set). With `action` (a symbol; 0 none) its press makes the dialog emit `custom_action` (`item` the button, payload the action's name) and leaves the dialog shown. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+params = [{name = dialog, type = entity}, {name = action, type = u32}, {name = right, type = u32}]
+returns = "luna-ui::DialogButton"
+
+[entry luna.ui.dialog.v1.add_cancel_button kind=api]
+summary = "Adds a Cancel button showing \"Cancel\" to the row of dialog `dialog`, first or, when `UiSettings::swap_cancel_ok` puts OK first, last."
+details = "Adds a Cancel button showing \"Cancel\" to the row of dialog `dialog`: first, or last when `luna-ui::UiSettings::swap_cancel_ok` puts OK first. Its press makes the dialog emit `canceled` and hide at the end of the frame. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+params = [{name = dialog, type = entity}]
+returns = "luna-ui::DialogButton"
+
+[entry luna.ui.dialog.v1.remove_button kind=api]
+summary = "Takes button `button` out of the row of dialog `dialog`, leaving it without a parent, and despawns its spacer."
+details = "Takes button `button` out of the row of dialog `dialog`, leaving it without a parent, and despawns its spacer. `NOT_FOUND` if `dialog` is no dialog, `INVALID` if `button` is the OK button or no button of the dialog."
+params = [{name = dialog, type = entity}, {name = button, type = entity}]
+returns = "luna-ui::DialogDone"
+
+[entry luna.ui.window.v1.popup kind=api]
+summary = "Shows window root `window` at `rect` (an empty rect keeps its rect), taking the window focus unless it has `WINDOW_NO_FOCUS`."
+details = "Shows window root `window` at `rect` (x, y, width, height in the screen's logical units; an empty rect keeps its rect): `about_to_popup`, then the window shows (taking the window focus unless it has `WINDOW_NO_FOCUS`) and emits `visibility_changed`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `NOT_FOUND` if `window` is not a window root."
+params = [{name = window, type = entity}, {name = rect, type = "f32[4]"}]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.popup_centered kind=api]
+summary = "Shows window root `window` centred in the screen, at least `size` big (zero: its own size), as `popup`."
+details = "Shows window root `window` centred in the screen, at least `size` big (zero: its own size), as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `ratio` is unused. `NOT_FOUND` if `window` is not a window root."
+params = [
+    {name = window, type = entity},
+    {name = size, type = "f32[2]"},
+    {name = ratio, type = f32},
+]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.popup_centered_ratio kind=api]
+summary = "Shows window root `window` centred in the screen at `ratio` of the screen's size, as `popup`."
+details = "Shows window root `window` centred in the screen at `ratio` of the screen's size, as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `size` is unused. `NOT_FOUND` if `window` is not a window root, `INVALID` unless 0 < `ratio` <= 1."
+params = [
+    {name = window, type = entity},
+    {name = size, type = "f32[2]"},
+    {name = ratio, type = f32},
+]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.popup_centered_clamped kind=api]
+summary = "Shows window root `window` centred in the screen at `size` (zero: its own size) but at most `ratio` of the screen, as `popup`."
+details = "Shows window root `window` centred in the screen at `size` (zero: its own size) but at most `ratio` of the screen, as `popup`. After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. `NOT_FOUND` if `window` is not a window root."
+params = [
+    {name = window, type = entity},
+    {name = size, type = "f32[2]"},
+    {name = ratio, type = f32},
+]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.hide kind=api]
+summary = "Hides window root `window` at once: a held window focus goes to its parent window (or the screen), a popup emits `popup_hidden`."
+details = "Hides window root `window` at once: a held window focus goes to its parent window (or the screen), a popup emits `popup_hidden`, then the window `visibility_changed`. `NOT_FOUND` if `window` is not a window root."
+params = [{name = window, type = entity}]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.grab_focus kind=api]
+summary = "Gives window root `window` the window focus, which `luna-ui::UiOverlays` on the `luna.ui` singleton shows, and raises it."
+details = "Gives window root `window` the window focus, which `luna-ui::UiOverlays` on the `luna.ui` singleton shows, and raises it: the window losing it emits `window_focus_exited`, `window` `window_focus_entered`, and popups below `window` close at the end of the frame. A window with `WINDOW_NO_FOCUS` is only raised and the focused window loses the focus. `NOT_FOUND` if `window` is not a window root."
+params = [{name = window, type = entity}]
+returns = "luna-ui::WindowDone"
+
+[entry luna.ui.window.v1.set_popup_safe_rect kind=api]
+summary = "Sets the popup safe rect of shown window root `window`, read from `safe_rect` of `luna-ui::UiWindowState` on the root."
+details = "Sets the popup safe rect of shown window root `window`, read from `safe_rect` of `luna-ui::UiWindowState` on the root; it reads empty again once the window hides. `NOT_FOUND` if `window` is not a window root, `FAILED` if it is not shown."
+params = [{name = window, type = entity}, {name = rect, type = "f32[4]"}]
+returns = "luna-ui::WindowDone"
+
+[entry luna-ui::UiTabBar kind=component]
+summary = "A tab bar: `current` is the index of the current tab among its tabs (-1 none), `offset` the first tab drawn while tabs are clipped."
+details = "A tab bar: `current` is the index of the current tab among its tabs (-1 none), `offset` the first tab drawn while tabs are clipped. Tabs wider than `max_tab_width` (0 none) are cut. `alignment` (`ALIGNMENT_*`), `close_policy` (`CLOSE_BUTTON_*`). Tabs move between bars by dragging when both have `drag_to_rearrange` and share a `rearrange_group` other than -1."
+fields = [
+    {name = current, type = i32},
+    {name = offset, type = i32},
+    {name = max_tab_width, type = i32},
+    {name = rearrange_group, type = i32},
+    {name = alignment, type = u8},
+    {name = close_policy, type = u8},
+    {name = clip_tabs, type = bool},
+    {name = close_with_middle_mouse, type = bool},
+    {name = deselect_enabled, type = bool},
+    {name = drag_to_rearrange, type = bool},
+    {name = scroll_to_selected, type = bool},
+    {name = scrolling_enabled, type = bool},
+    {name = select_with_rmb, type = bool},
+    {name = switch_on_drag_hover, type = bool},
+]
+
+[entry luna-ui::UiTabBarState kind=component]
+summary = "A tab bar's state, written by `luna.ui`: the `previous` current tab."
+details = "A tab bar's state, written by `luna.ui`: the `previous` current tab, the tab under the pointer (`hover`) and the one whose right button (`rb_hover`) or close button (`cb_hover`) it is over (-1 none), the offset arrow it is over (`arrow`: 0 decrement, 1 increment, -1 none), a current tab set before the bar had tabs (`queued`, -2 none), where a valid drop would land (`drop_x`, in the bar's rect space, while `drop_valid`), since when a drag hovers a tab that is not current (`hover_since`, `Time::elapsed`, -1 none), the width the offset was last kept in range for (`width`), whether the bar has been in a root's tree or had its tab count set (`initialized`), is in one (`entered`), and whether a press armed the right button (`rb_pressing`) or close button (`cb_pressing`)."
+fields = [
+    {name = hover_since, type = f64},
+    {name = previous, type = i32},
+    {name = hover, type = i32},
+    {name = rb_hover, type = i32},
+    {name = cb_hover, type = i32},
+    {name = arrow, type = i32},
+    {name = queued, type = i32},
+    {name = drop_x, type = f32},
+    {name = width, type = f32},
+    {name = initialized, type = bool},
+    {name = entered, type = bool},
+    {name = rb_pressing, type = bool},
+    {name = cb_pressing, type = bool},
+    {name = drop_valid, type = bool},
+]
+
+[entry luna-ui::UiTab kind=component]
+summary = "A tab of its parent tab bar (the tab's title is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob)."
+details = "A tab of its parent tab bar (the tab's title is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob): `icon` and the right button's `button_icon` are texture entities; `icon_max_width` (0 none) narrows the icon. `page` is the tab container page the tab stands for."
+fields = [
+    {name = icon, type = entity},
+    {name = button_icon, type = entity},
+    {name = page, type = entity},
+    {name = icon_max_width, type = i32},
+    {name = disabled, type = bool},
+    {name = hidden, type = bool},
+]
+
+[entry luna-ui::UiTabContainer kind=component]
+summary = "A tab container: its bar sits at `tabs_position` (`POSITION_*`) unless `!tabs_visible`; `popup` (a popup window) is opened by the menu button at the bar's end."
+details = "A tab container: its bar sits at `tabs_position` (`POSITION_*`) unless `!tabs_visible`; `popup` (a popup window) is opened by the menu button at the bar's end. Pages move between containers by dragging when both have `drag_to_rearrange` and their bars share a rearrange group. With `use_hidden_tabs_for_min_size` every page counts for the minimum size. Written by `luna.ui`: `setup_current` (a current tab set out of a root's tree, -2 none), `last_current` (the current tab the pages show) and `entered` (in a root's tree)."
+fields = [
+    {name = popup, type = entity},
+    {name = setup_current, type = i32},
+    {name = last_current, type = i32},
+    {name = tabs_position, type = u8},
+    {name = tabs_visible, type = bool},
+    {name = use_hidden_tabs_for_min_size, type = bool},
+    {name = drag_to_rearrange, type = bool},
+    {name = entered, type = bool},
+]
+
+[entry luna.ui.tabs.v1.select kind=api]
+summary = "Makes tab `tab` of tab bar or tab container `node` current (-1: none, when deselection is enabled or no tab can be selected), as Godot's `set_current_tab`."
+details = "Makes tab `tab` of tab bar or tab container `node` current (-1: none, when deselection is enabled or no tab can be selected), as Godot's `set_current_tab`: `tab_selected`, then `tab_changed` when the tab changed (a tab container sends them again with `item` the page). A tab container out of a root's tree keeps the tab until it enters one. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range or deselection is not allowed."
+params = [{name = node, type = entity}, {name = tab, type = i32}]
+returns = "luna-ui::TabsDone"
+
+[entry luna.ui.tabs.v1.select_available kind=api]
+summary = "Selects the next (`forward` 1) or previous (0) tab of tab bar or tab container `node` that is neither disabled nor hidden, without wrapping."
+details = "Selects the next (`forward` 1) or previous (0) tab of tab bar or tab container `node` that is neither disabled nor hidden, without wrapping, with `tab_selected` and `tab_changed`. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `FAILED` if there is no such tab."
+params = [{name = node, type = entity}, {name = forward, type = u32}]
+returns = "luna-ui::TabsDone"
+
+[entry luna.ui.tabs.v1.move_tab kind=api]
+summary = "Moves tab `from` of tab bar `node` to index `to`; the current tab follows its tab and nothing is emitted."
+details = "Moves tab `from` of tab bar `node` to index `to`; the current tab follows its tab and nothing is emitted. On a tab container this moves the page and its tab. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `from` or `to` is out of range."
+params = [{name = node, type = entity}, {name = from, type = i32}, {name = to, type = i32}]
+returns = "luna-ui::TabsDone"
+
+[entry luna.ui.tabs.v1.ensure_visible kind=api]
+summary = "Scrolls the clipped tabs of tab bar or tab container `node` so that tab `tab` is drawn (Godot's `ensure_tab_visible`)."
+details = "Scrolls the clipped tabs of tab bar or tab container `node` so that tab `tab` is drawn (Godot's `ensure_tab_visible`). `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range."
+params = [{name = node, type = entity}, {name = tab, type = i32}]
+returns = "luna-ui::TabsDone"
+
+[entry luna-ui::UiMenuRow kind=component]
+summary = "What a menu item's row shows, written by `luna.ui` so the row repaints when it changes."
+details = "What a menu item's row shows, written by `luna.ui` so the row repaints when it changes: whether it is lit and its menu's gutters (widest icon, check box width, whether any item has a check box, compact)."
+fields = [{name = gutters, type = "f32[4]"}, {name = lit, type = bool}]
+
+[entry luna-ui::UiMenu kind=component]
+summary = "A popup menu's configuration (Godot's PopupMenu properties)."
+fields = [
+    {name = submenu_popup_delay, type = f32},
+    {name = allow_search, type = bool},
+    {name = hide_on_item_selection, type = bool},
+    {name = hide_on_checkable_item_selection, type = bool},
+    {name = hide_on_state_item_selection, type = bool},
+    {name = shrink_width, type = bool},
+    {name = shrink_height, type = bool},
+]
+
+[entry luna-ui::UiMenuState kind=component]
+summary = "A popup menu's state, written by `luna.ui`: its highlighted item, open submenu and timers."
+details = "A popup menu's state, written by `luna.ui`. `focused` is the highlighted item (index, -1 none); `active_submenu` the item whose submenu is open; `submenu_over` the submenu item the timer runs for; `index` this menu's item in its parent menu while open as a submenu. Times are `Time::elapsed` seconds (below 0: the timer is stopped)."
+fields = [
+    {name = submenu_since, type = f64},
+    {name = suspend_since, type = f64},
+    {name = exited_at, type = f64},
+    {name = search_at, type = f64},
+    {name = popup_at, type = f64},
+    {name = autohide, type = "f32[8]"},
+    {name = target, type = "f32[4]"},
+    {name = last_submenu_at, type = "f32[2]"},
+    {name = last_at, type = "f32[2]"},
+    {name = focused, type = i32},
+    {name = submenu_over, type = i32},
+    {name = active_submenu, type = i32},
+    {name = index, type = i32},
+    {name = initial_mask, type = u32},
+    {name = pad, type = u32},
+    {name = open, type = bool},
+    {name = grabbed, type = bool},
+    {name = keyboard, type = bool},
+    {name = inside, type = bool},
+    {name = was_suspended, type = bool},
+    {name = tested, type = bool},
+    {name = target_left, type = bool},
+]
+
+[entry luna-ui::UiMenuItem kind=component]
+summary = "An item of the popup menu it is a child of (Godot's PopupMenu item)."
+details = "An item of the popup menu it is a child of (Godot's PopupMenu item). `id` below 0 makes the item report its index. `checkable` is `CHECKABLE_*`; `max_states` above 0 makes it a multistate item. `accel` is the symbol of a key binding (`ctrl+s`) shown and matched unless `shortcut` (a `UiShortcutDef` entity) is set. `submenu` is a `popup_menu` window it opens. Its text is its `luna-ui::text` blob, its tooltip its `luna-ui::tooltip` blob."
+fields = [
+    {name = icon, type = entity},
+    {name = shortcut, type = entity},
+    {name = submenu, type = entity},
+    {name = id, type = i64},
+    {name = icon_modulate, type = "f32[4]"},
+    {name = accel, type = u32},
+    {name = icon_max_width, type = i32},
+    {name = indent, type = i32},
+    {name = max_states, type = i32},
+    {name = state, type = i32},
+    {name = checkable, type = u8},
+    {name = checked, type = bool},
+    {name = separator, type = bool},
+    {name = disabled, type = bool},
+    {name = shortcut_disabled, type = bool},
+    {name = shortcut_global, type = bool},
+    {name = allow_echo, type = bool},
+]
+
+[entry luna-ui::UiMenuButton kind=component]
+summary = "A menu button (Godot's MenuButton): `popup` is its `popup_menu` (made when missing)."
+details = "A menu button (Godot's MenuButton): `popup` is its `popup_menu` (made when missing). With `switch_on_hover`, hovering it while a sibling's menu is open opens its menu instead. With `disable_shortcuts` its menu's shortcuts do not fire."
+fields = [
+    {name = popup, type = entity},
+    {name = switch_on_hover, type = bool},
+    {name = disable_shortcuts, type = bool},
+]
+
+[entry luna-ui::UiOptionButton kind=component]
+summary = "An option button (Godot's OptionButton): `popup` holds its items, `selected` the selected index (-1 none)."
+details = "An option button (Godot's OptionButton): `popup` holds its items, `selected` the selected index (-1 none). With `fit_to_longest_item` it is as wide as its widest item and its menu. Written by `luna.ui`: `longest` (the widest item's text and icon) and `popup_width` (its menu's minimum width)."
+fields = [
+    {name = popup, type = entity},
+    {name = longest, type = "f32[2]"},
+    {name = popup_width, type = f32},
+    {name = selected, type = i32},
+    {name = allow_reselect, type = bool},
+    {name = fit_to_longest_item, type = bool},
+    {name = disable_shortcuts, type = bool},
+]
+
+[entry luna-ui::UiMenuBar kind=component]
+summary = "A menu bar (Godot's MenuBar): a row of the menu buttons among its children, laid out `h_separation` apart."
+details = "A menu bar (Godot's MenuBar): a row of the menu buttons among its children, laid out `h_separation` apart. Its `flat`, `switch_on_hover` and `disable_shortcuts` reach every menu button in it."
+fields = [
+    {name = flat, type = bool},
+    {name = switch_on_hover, type = bool},
+    {name = disable_shortcuts, type = bool},
+]
+
+[entry luna.ui.menu.v1.activate_item kind=api]
+summary = "Activates item `index` of popup menu `menu` as a click or `ui_accept` does: menus hide, then the menu emits `id_pressed`."
+details = "Activates item `index` of popup menu `menu` as a click or `ui_accept` does: hides the parent menus up to the first that stays open for such items, then the menu unless it stays open, then the menu emits `id_pressed` (`item` the item, `i0` its id, `i1` its index; cause api). An option button owning the menu selects the item and emits `item_selected`. Check state is left alone. `NOT_FOUND` if `menu` is no popup menu, `INVALID` if `index` is no item or a separator."
+params = [{name = menu, type = entity}, {name = index, type = i32}]
+returns = "luna-ui::MenuDone"
+
+[entry luna.ui.menu.v1.set_focused_item kind=api]
+summary = "Highlights item `index` of popup menu `menu` (-1 clears the highlight) without emitting."
+details = "Highlights item `index` of popup menu `menu` (-1 clears the highlight) without emitting. `NOT_FOUND` if `menu` is no popup menu, `INVALID` if `index` is no item."
+params = [{name = menu, type = entity}, {name = index, type = i32}]
+returns = "luna-ui::MenuDone"
+
+[entry luna.ui.menu.v1.show_popup kind=api]
+summary = "Pops up the menu of menu button or option button `node` below it, its selected (option button) or first enabled item highlighted."
+details = "Pops up the menu of menu button or option button `node` below it, its selected (option button) or first enabled item highlighted; a menu button emits `about_to_popup` and reads pressed while its menu is shown. A popup menu `node` pops up at its position, shrunk to its content. `NOT_FOUND` if `node` is none of these."
+params = [{name = node, type = entity}]
+returns = "luna-ui::MenuDone"
+
+[entry luna.ui.menu.v1.option_select kind=api]
+summary = "Selects item `index` of option button `node` (-1 none) without `item_selected`: only that item reads checked and the button shows its text and icon."
+details = "Selects item `index` of option button `node` (-1 none) without `item_selected`: only that item reads checked and the button shows its text and icon. `NOT_FOUND` if `node` is no option button, `INVALID` if `index` is no item."
+params = [{name = node, type = entity}, {name = index, type = i32}]
+returns = "luna-ui::MenuDone"
+
+[entry luna-ui::UiScroll kind=component]
+summary = "A scroll container: when its bars show, wheel, finger and focus behaviour, hints, and the scroll offset and finger state luna.ui writes."
+details = "A scroll container. `horizontal_mode` and `vertical_mode` (`SCROLL_MODE_*`) decide when each bar shows, whether it reserves room and whether the content's minimum reaches the container's; `custom_step` (x, y) is the bars' step (below 0: theirs); `deadzone` is how far a finger moves before it scrolls; with `horizontal_by_default` the wheel scrolls sideways (Shift swaps back). `follow_focus` scrolls a focused descendant into view; `draw_focus_border` draws the `focus` box over the content while the container or a descendant shows the focus (and keeps the content inside its margins). `hint_mode` (`SCROLL_HINT_MODE_*`) shows shadows at the edges with more content, tiled with `tile_hint`. Written by `luna.ui`: `scroll` (the whole-pixel offset the content is placed at, the bars' values truncated), `followed` (the focused descendant last seen) and the finger drag state: `finger` (its id + 1; 0 none), `drag_at`, `drag_from`, `drag_accum`, `last_accum`, `drag_speed`, `since_motion`, `touching`, `decelerating` (flung) and `beyond_deadzone`."
+fields = [
+    {name = followed, type = entity},
+    {name = finger, type = u64},
+    {name = custom_step, type = "f32[2]"},
+    {name = drag_at, type = "f32[2]"},
+    {name = drag_from, type = "f32[2]"},
+    {name = drag_accum, type = "f32[2]"},
+    {name = last_accum, type = "f32[2]"},
+    {name = drag_speed, type = "f32[2]"},
+    {name = scroll, type = "i32[2]"},
+    {name = deadzone, type = i32},
+    {name = since_motion, type = f32},
+    {name = horizontal_mode, type = u8},
+    {name = vertical_mode, type = u8},
+    {name = hint_mode, type = u8},
+    {name = tile_hint, type = bool},
+    {name = follow_focus, type = bool},
+    {name = horizontal_by_default, type = bool},
+    {name = draw_focus_border, type = bool},
+    {name = touching, type = bool},
+    {name = decelerating, type = bool},
+    {name = beyond_deadzone, type = bool},
+]
+
+[entry luna.ui.scroll.v1.set_scroll kind=api]
+summary = "Scrolls scroll container `node` horizontally (`vertical` 0) or vertically (1) to `value` pixels."
+details = "Scrolls scroll container `node` horizontally (`vertical` 0) or vertically (1) to `value` pixels, clamped to its scroll bar's range (Godot's `set_h_scroll` and `set_v_scroll`). The bar emits `value_changed` when it moved; a finger drag or fling of the container ends, with `scroll_ended` when it had scrolled. Cause api. `NOT_FOUND` if `node` is no scroll container."
+params = [{name = node, type = entity}, {name = value, type = i32}, {name = vertical, type = u32}]
+returns = "luna-ui::ScrollDone"
+
+[entry luna.ui.scroll.v1.ensure_visible kind=api]
+summary = "Scrolls scroll container `node` by the least that shows its descendant `control` whole, from the last layout (Godot's `ensure_control_visible`)."
+details = "Scrolls scroll container `node` by the least that shows its descendant `control` whole, from the last layout (Godot's `ensure_control_visible`); a control larger than the view shows its right and bottom end. Axes whose bar cannot move stay. `NOT_FOUND` if `node` is no scroll container, `INVALID` if `control` is not inside it."
+params = [{name = node, type = entity}, {name = control, type = entity}]
+returns = "luna-ui::ScrollDone"
+
+[entry luna-ui::UiTextEdit kind=component]
+summary = "A text field's settings (editable, max length, secret, features) and the caret, selection and edit mode luna.ui writes."
+details = "What text fields share (Godot's LineEdit properties): whether the text can be changed (`editable`), at most `max_length` chars (0: any), shown as `secret_char`s while `secret`, and which features are on. `luna.ui` writes the state below: `editing` (edit mode, apart from focus), the `caret` column, the `selection` (`[from, to]`, nothing when equal) and its `anchor`, and the context `menu` window once shown."
+keywords = ["text", "input", "caret", "selection", "ime", "文本框", "输入"]
+fields = [
+    {name = menu, type = entity},
+    {name = max_length, type = u32},
+    {name = secret_char, type = u32},
+    {name = caret, type = u32},
+    {name = selection, type = "u32[2]"},
+    {name = anchor, type = u32},
+    {name = virtual_keyboard_type, type = u8},
+    {name = editable, type = bool},
+    {name = secret, type = bool},
+    {name = select_all_on_focus, type = bool},
+    {name = context_menu, type = bool},
+    {name = shortcut_keys, type = bool},
+    {name = selecting, type = bool},
+    {name = deselect_on_focus_loss, type = bool},
+    {name = drag_and_drop, type = bool},
+    {name = middle_mouse_paste, type = bool},
+    {name = virtual_keyboard, type = bool},
+    {name = caret_mid_grapheme, type = bool},
+    {name = backspace_composite, type = bool},
+    {name = caret_force_displayed, type = bool},
+    {name = editing, type = bool},
+]
+
+[entry luna-ui::UiLineEdit kind=component]
+summary = "A single-line text field: alignment, clear button, flat look, submit behaviour, and the scroll and press state luna.ui writes."
+details = "A line edit: the text's `alignment` (`text::ALIGN_*`), a `clear_button` while it has text, a minimum as wide as the text (`expand_to_text_length`), no box (`flat`), and whether submitting keeps edit mode. `luna.ui` writes the rest: the `scroll` offset (≤ 0) fitted to `width`, and the press state (a selection being made, the last clicks, a drag attempt, the clear button held)."
+keywords = ["line edit", "text field", "entry", "单行输入"]
+fields = [
+    {name = last_click, type = f64},
+    {name = last_double, type = f64},
+    {name = scroll, type = f32},
+    {name = width, type = f32},
+    {name = click_at, type = "f32[2]"},
+    {name = double_at, type = "f32[2]"},
+    {name = alignment, type = u8},
+    {name = clear_button, type = bool},
+    {name = expand_to_text_length, type = bool},
+    {name = flat, type = bool},
+    {name = keep_editing_on_submit, type = bool},
+    {name = creating, type = bool},
+    {name = double_click, type = bool},
+    {name = drag_attempt, type = bool},
+    {name = clear_pressed, type = bool},
+    {name = clear_inside, type = bool},
+    {name = pending_select_all, type = bool},
+]
+
+[entry luna-ui::UiSpinBox kind=component]
+summary = "A number field over its `UiRange`: arrow step and rounding, settings handed to its line edit, and the button, repeat and drag state luna.ui writes."
+details = "A spin box (its value is its `UiRange`): the arrows step by `custom_arrow_step` (0: the range's step), snapped to it with `custom_arrow_round`; `alignment`, `editable` and `select_all_on_focus` are its line edit's; with `update_on_text_changed` every edit commits. `luna.ui` writes the rest: the buttons' pressed and hovered states, the held arrow's next repeat (`repeat_at`, `Time::elapsed`; 0 none), the drag adjusting the value (`drag_allowed` from a press at `capture`, `drag_enabled` once it moved past 2 units, from `drag_base` by `drag_diff` units down), the pointer's last point, and whether the text was committed (`accepted`)."
+keywords = ["spin box", "number input", "stepper", "数字输入"]
+fields = [
+    {name = custom_arrow_step, type = f64},
+    {name = drag_base, type = f64},
+    {name = repeat_at, type = f64},
+    {name = drag_diff, type = f32},
+    {name = capture, type = "f32[2]"},
+    {name = mouse, type = "f32[2]"},
+    {name = alignment, type = u8},
+    {name = custom_arrow_round, type = bool},
+    {name = editable, type = bool},
+    {name = select_all_on_focus, type = bool},
+    {name = update_on_text_changed, type = bool},
+    {name = up_pressed, type = bool},
+    {name = down_pressed, type = bool},
+    {name = up_hovered, type = bool},
+    {name = down_hovered, type = bool},
+    {name = drag_allowed, type = bool},
+    {name = drag_enabled, type = bool},
+    {name = accepted, type = bool},
+]
+
+[entry luna.ui.line_edit.v1.select kind=api]
+summary = "Selects characters `from`..`to` of a line edit (0, 0 deselects; `to` below 0 is the end)."
+details = "Selects columns `from`..`to` of line edit `node` (characters, not bytes) when selecting is enabled: `from` 0 and `to` 0 deselects, `to` below 0 or past the end is the end, `from` is clamped to the text and an empty range changes nothing. The caret stays where it is. Emits nothing. `NOT_FOUND` if `node` is no line edit."
+params = [{name = node, type = entity}, {name = from, type = i32}, {name = to, type = i32}]
+returns = "luna-ui::LineEditDone"
+
+[entry luna.ui.line_edit.v1.edit kind=api]
+summary = "Puts a line edit in edit mode (`edit` 1, taking the focus and the IME) or takes it out (0)."
+details = "With `edit` 1 puts line edit `node` in edit mode (taking the focus, asking for the IME and the virtual keyboard); with 0 leaves edit mode, dropping an unfinished IME composition. Emits `editing_toggled` (`i0` 1 on) when the mode changes, cause api. `NOT_FOUND` if `node` is no line edit."
+params = [{name = node, type = entity}, {name = edit, type = u32}]
+returns = "luna-ui::LineEditDone"
+
+[entry luna.ui.line_edit.v1.menu_option kind=api]
+summary = "Runs a line edit's context-menu action: 0 cut, 1 copy, 2 paste, 3 clear, 4 select all, 5 undo, 6 redo."
+details = "Runs context-menu action `option` on line edit `node` as its menu would: 0 cut, 1 copy, 2 paste, 3 clear, 4 select all, 5 undo, 6 redo. Actions that change the text do nothing on a field that is not editable; a changed text emits `text_changed` (payload the text), cause api. `NOT_FOUND` if `node` is no line edit, `INVALID` for another option."
+params = [{name = node, type = entity}, {name = option, type = u32}]
+returns = "luna-ui::LineEditDone"
+
+[entry luna.ui.line_edit.v1.spin_box_apply kind=api]
+summary = "Commits a spin box's typed text: reads it as a constant arithmetic expression and sets the value, or puts the value back."
+details = "Commits the text of spin box `node`'s line edit: its prefix and suffix are left out and the rest is read as a constant arithmetic expression (`10+5`, `2*(3-1)`, `PI`), which sets the value through the range (clamped and snapped; `value_changed` with cause api when it changes); text that does not parse is replaced by the value. `NOT_FOUND` if `node` is no spin box."
+params = [{name = node, type = entity}]
+returns = "luna-ui::LineEditDone"
+
+[entry luna-ui::UiItemList kind=component]
+summary = "An item list's settings (selection, icons, columns, text lines, auto size, wrapping, scroll hints) and the scroll position luna.ui writes."
+details = "An item list's configuration. `select_mode` (`LIST_SELECT_*`); `icon_mode` (`ICON_MODE_*`); `max_columns` (0: as many as fit); `max_text_lines` (at least 1) lines of text under a top icon; `fixed_column_width` (0: the item's own); `fixed_icon_size` (both axes above 0 to apply) and `icon_scale`; `same_column_width`; `auto_width` and `auto_height` make the content the list's minimum; `wraparound_items` wraps items into rows (else one row scrolls sideways); `text_overrun` (`text::OVERRUN_*`); `scroll_hint_mode` (`LIST_HINT_*`) tiled with `tile_scroll_hint`; `allow_reselect`, `allow_rmb_select`, `allow_search`. Written by `luna.ui`: `scroll`, the whole-pixel scroll position (the bars' values, truncated)."
+fields = [
+    {name = fixed_icon_size, type = "i32[2]"},
+    {name = scroll, type = "i32[2]"},
+    {name = icon_scale, type = f32},
+    {name = fixed_column_width, type = i32},
+    {name = max_columns, type = i32},
+    {name = max_text_lines, type = i32},
+    {name = select_mode, type = u8},
+    {name = icon_mode, type = u8},
+    {name = text_overrun, type = u8},
+    {name = scroll_hint_mode, type = u8},
+    {name = allow_reselect, type = bool},
+    {name = allow_rmb_select, type = bool},
+    {name = allow_search, type = bool},
+    {name = auto_width, type = bool},
+    {name = auto_height, type = bool},
+    {name = same_column_width, type = bool},
+    {name = wraparound_items, type = bool},
+    {name = tile_scroll_hint, type = bool},
+]
+
+[entry luna-ui::UiItemListState kind=component]
+summary = "What an item list remembers between inputs: its current, hovered and Shift-anchor items, a press awaiting its release, the last click and the type-ahead time."
+details = "What an item list remembers between inputs, written by `luna.ui` (and `current` by the selection functions): the `current` item (the keyboard cursor), the `hovered` one, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), a pending `ensure_visible`, and `layout_key`, the item settings the items were last measured with."
+fields = [
+    {name = current, type = entity},
+    {name = hovered, type = entity},
+    {name = shift_anchor, type = entity},
+    {name = deferred, type = entity},
+    {name = click_time, type = f64},
+    {name = search_time, type = f64},
+    {name = layout_key, type = u64},
+    {name = click_at, type = "f32[2]"},
+    {name = clicked, type = bool},
+    {name = ensure_visible, type = bool},
+]
+
+[entry luna-ui::UiListItem kind=component]
+summary = "An item of the item list it is a child of; its text is its `luna-ui::text` blob."
+details = "An item of the item list it is a child of; its text is its `luna-ui::text` blob. `icon` is a texture entity drawn with `icon_modulate`, cut to `icon_region` (x, y, width, height; a zero size takes the whole texture) and drawn sideways when `icon_transposed`. `custom_fg` replaces the text colour and `custom_bg` fills the item when their alpha is above 0. Only `selectable` items that are not `disabled` can be selected; a disabled item ignores clicks and draws at half alpha. `look` (`LOOK_*`) is written by `luna.ui`."
+fields = [
+    {name = icon, type = entity},
+    {name = icon_region, type = "f32[4]"},
+    {name = icon_modulate, type = "f32[4]"},
+    {name = custom_fg, type = "f32[4]"},
+    {name = custom_bg, type = "f32[4]"},
+    {name = selectable, type = bool},
+    {name = selected, type = bool},
+    {name = disabled, type = bool},
+    {name = icon_transposed, type = bool},
+    {name = look, type = u8},
+]
+
+[entry luna.ui.item_list.v1.select kind=api]
+summary = "Selects `item` of item list `node`, alone and as the current item with `single` 1 or in single select mode, else in addition."
+details = "Selects `item` of item list `node` (Godot's `select`): with `single` 1, or in single select mode, it becomes the only selected item and the list's current one; else it joins the selection. An item that is not selectable or is disabled stays as it is. Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
+params = [{name = node, type = entity}, {name = item, type = entity}, {name = single, type = u32}]
+returns = "luna-ui::ItemListDone"
+
+[entry luna.ui.item_list.v1.deselect kind=api]
+summary = "Deselects `item` of item list `node`, or with `item` 0 every item."
+details = "Deselects `item` of item list `node` (Godot's `deselect`; in single select mode the list then has no current item), or with `item` 0 every item, leaving no current item (Godot's `deselect_all`). Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
+params = [{name = node, type = entity}, {name = item, type = entity}]
+returns = "luna-ui::ItemListDone"
+
+[entry luna-ui::UiTextArea kind=component]
+summary = "A text edit's own options (tab size, carets, wrapping, scrolling, minimap, highlights, caret look, input modes) and the version and undo state luna.ui writes."
+details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The view: `wrap_mode` (`WRAP_*`) breaking lines as `autowrap_mode` says, wrapped rows indented like their line (`indent_wrapped_lines`), scrolling past the last line (`scroll_past_end_of_file`), smoothly at `v_scroll_speed` rows a second (`scroll_smooth`), the minimum size growing with the text (`fit_content_width`, `fit_content_height`), the minimap (`minimap_draw`, `minimap_width`), highlights of the carets' lines and of the selected word's occurrences, tab and space marks, and the caret's look (`caret_type`: 0 line, 1 block; blinking every `caret_blink_interval` seconds while `caret_blink`; drawn while not editable with `caret_draw_when_editable_disabled`). Input: Tab types a tab while `tab_input_mode`, typing replaces chars while `overtype`, a right click moves the caret first (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines (`empty_selection_clipboard`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected); the `luna-ui::search_text` blob is highlighted as `search_flags` say (1 match case, 2 whole words) and the `luna-ui::highlights` blob colours the text (records of line, column and RGBA, each colouring its line from its column). Gutters are the `luna-ui::gutters` blob (16 bytes each: name symbol, type 0 string 1 icon 2 custom, width, flags 1 drawn 2 clickable 4 overwritable), what lines show in them the `luna-ui::line_gutters` blob and line colours the `luna-ui::line_backgrounds` blob, both moved with their lines. `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, whether there is something to undo or redo, and the `selection_mode` (0 none, 1 shift, 2 pointer, 3 word, 4 line)."
+keywords = ["text edit", "multi-line", "editor", "undo", "gutter", "minimap", "多行文本", "编辑器"]
+fields = [
+    {name = version, type = u32},
+    {name = saved_version, type = u32},
+    {name = tab_size, type = u32},
+    {name = search_flags, type = u32},
+    {name = minimap_width, type = i32},
+    {name = v_scroll_speed, type = f32},
+    {name = caret_blink_interval, type = f32},
+    {name = wrap_mode, type = u8},
+    {name = autowrap_mode, type = u8},
+    {name = caret_type, type = u8},
+    {name = selection_mode, type = u8},
+    {name = caret_multiple, type = bool},
+    {name = use_default_word_separators, type = bool},
+    {name = use_custom_word_separators, type = bool},
+    {name = has_undo, type = bool},
+    {name = has_redo, type = bool},
+    {name = indent_wrapped_lines, type = bool},
+    {name = tab_input_mode, type = bool},
+    {name = overtype, type = bool},
+    {name = scroll_past_end_of_file, type = bool},
+    {name = scroll_smooth, type = bool},
+    {name = fit_content_width, type = bool},
+    {name = fit_content_height, type = bool},
+    {name = minimap_draw, type = bool},
+    {name = highlight_current_line, type = bool},
+    {name = highlight_all_occurrences, type = bool},
+    {name = draw_tabs, type = bool},
+    {name = draw_spaces, type = bool},
+    {name = draw_control_chars, type = bool},
+    {name = caret_blink, type = bool},
+    {name = caret_move_on_right_click, type = bool},
+    {name = caret_draw_when_editable_disabled, type = bool},
+    {name = empty_selection_clipboard, type = bool},
+]
+
+[entry luna.ui.text_edit.v1.select kind=api]
+summary = "Selects from an origin to a caret position with one caret of a text edit (clamped to the text; nothing when they meet)."
+details = "Selects from (`origin_line`, `origin_column`) to (`caret_line`, `caret_column`) with caret `caret` of text edit `node` (Godot's `select`; lines and columns in characters, clamped to the text), moving the caret there; nothing is selected when the two meet or selecting is off. Emits `caret_changed` at the end of the frame when the caret moved, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no caret `caret`."
+params = [
+    {name = node, type = entity},
+    {name = origin_line, type = i32},
+    {name = origin_column, type = i32},
+    {name = caret_line, type = i32},
+    {name = caret_column, type = i32},
+    {name = caret, type = i32},
+]
+returns = "luna-ui::TextEditDone"
+
+[entry luna.ui.text_edit.v1.add_caret kind=api]
+summary = "Adds a caret to a text edit at a line and column and returns its index (-1 where a caret or selection already is)."
+details = "Adds a caret to text edit `node` at (`line`, `column`), clamped to the text, and returns its `index`; -1 while multiple carets are off or where a caret or selection already is. Emits `caret_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit."
+params = [{name = node, type = entity}, {name = line, type = i32}, {name = column, type = i32}]
+returns = "luna-ui::TextEditCaretIndex"
+
+[entry luna.ui.text_edit.v1.remove_text kind=api]
+summary = "Removes a range of a text edit's text as one undoable step; carets inside go to its start, carets after it move back."
+details = "Removes the text of text edit `node` from (`from_line`, `from_column`) to (`to_line`, `to_column`) as one undoable step, also while not editable (Godot's `remove_text`): carets inside go to its start, carets after it move back. Emits `lines_edited_from` (`i0` `to_line`, `i1` `from_line`) at once and `text_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for a position outside the text or an end before the start."
+params = [
+    {name = node, type = entity},
+    {name = from_line, type = i32},
+    {name = from_column, type = i32},
+    {name = to_line, type = i32},
+    {name = to_column, type = i32},
+]
+returns = "luna-ui::TextEditDone"
+
+[entry luna.ui.text_edit.v1.action kind=api]
+summary = "Runs an editing action on a text edit: undo, redo, history, selection, next occurrence, carets above or below, clear."
+details = "Runs editing action `action` on text edit `node` with every caret, as Godot's method of that name: 0 undo, 1 redo (both nothing while not editable), 2 clear the undo history, 3 tag the saved version, 4 select all, 5 deselect, 6 delete the selections, 7 select the word under each caret, 8 add a selection for the next occurrence, 9 skip to the next occurrence, 10 add a caret below each caret, 11 above, 12 remove the secondary carets, 13 clear the text. Emits what the action does (`lines_edited_from`, `text_set`; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another action."
+params = [{name = node, type = entity}, {name = action, type = u32}]
+returns = "luna-ui::TextEditDone"
+
+[entry luna-ui::UiColorPicker kind=component]
+summary = "A colour picker: its colour (may be overbright), the old colour shown beside it with `display_old_color`, the slider mode (`MODE_*`) and shape (`SHAPE_*`)."
+details = "A colour picker: its colour (may be overbright), the old colour shown beside it with `display_old_color`, the slider mode (`MODE_*`) and shape (`SHAPE_*`), and Godot's toggles."
+fields = [
+    {name = color, type = "f32[4]"},
+    {name = old_color, type = "f32[4]"},
+    {name = mode, type = u8},
+    {name = shape, type = u8},
+    {name = edit_alpha, type = bool},
+    {name = edit_intensity, type = bool},
+    {name = deferred_mode, type = bool},
+    {name = can_add_swatches, type = bool},
+    {name = sampler_visible, type = bool},
+    {name = color_modes_visible, type = bool},
+    {name = sliders_visible, type = bool},
+    {name = hex_visible, type = bool},
+    {name = presets_visible, type = bool},
+    {name = colorize_sliders, type = bool},
+    {name = display_old_color, type = bool},
+]
+
+[entry luna-ui::UiColorPickerState kind=component]
+summary = "Written by `luna.ui`: the colour the controls show (`shown`; a different `UiColorPicker::color` was written from outside)."
+details = "Written by `luna.ui`: the colour the controls show (`shown`; a different `UiColorPicker::color` was written from outside), its normalised part and intensity in stops, the HSV and OKHSL kept so hue survives grey, the hue and saturation each mode keeps (HSV, OKHSL), the colour before the eyedropper, the key repeat factor, which shape control is dragged (1 main, 2 bar), and the mode and shape the parts were built for."
+fields = [
+    {name = shown, type = "f32[4]"},
+    {name = normalized, type = "f32[4]"},
+    {name = pre_pick, type = "f32[4]"},
+    {name = hsv, type = "f32[3]"},
+    {name = okhsl, type = "f32[3]"},
+    {name = cached, type = "f32[4]"},
+    {name = intensity, type = f32},
+    {name = echo, type = f32},
+    {name = dragging, type = u8},
+    {name = built_mode, type = u8},
+    {name = built_shape, type = u8},
+    {name = spinning, type = bool},
+    {name = slider_drag, type = bool},
+    {name = cursor_editing, type = bool},
+    {name = wheel_square, type = bool},
+    {name = picking, type = bool},
+    {name = text_changed, type = bool},
+    {name = built, type = bool},
+    {name = styled, type = bool},
+    {name = colorized, type = bool},
+]
+
+[entry luna-ui::UiColorPickerParts kind=component]
+summary = "The controls a colour picker is built from, made by `luna.ui` before its first layout."
+details = "The controls a colour picker is built from, made by `luna.ui` before its first layout: the shape's `main` control and side `bar`, the rows and their buttons, the slider grid (`labels`, `slider`, `spin` per row: three of the mode, intensity, alpha), the hex field, the swatch lists, the open eyedropper popup and the empty `track` box of colorized sliders. They are plain children of the picker, laid out by their containers."
+fields = [
+    {name = margin, type = entity},
+    {name = shape_box, type = entity},
+    {name = main, type = entity},
+    {name = bar, type = entity},
+    {name = sample_row, type = entity},
+    {name = pick, type = entity},
+    {name = sample, type = entity},
+    {name = shape_button, type = entity},
+    {name = mode_row, type = entity},
+    {name = mode_button, type = entity},
+    {name = sliders, type = entity},
+    {name = hex_row, type = entity},
+    {name = hex_label, type = entity},
+    {name = hex_type, type = entity},
+    {name = hex, type = entity},
+    {name = hex_copy, type = entity},
+    {name = swatches, type = entity},
+    {name = presets_toggle, type = entity},
+    {name = presets, type = entity},
+    {name = add_preset, type = entity},
+    {name = recent_toggle, type = entity},
+    {name = recents, type = entity},
+    {name = eyedropper, type = entity},
+    {name = track, type = entity},
+    {name = modes, type = "entity[3]"},
+    {name = labels, type = "entity[5]"},
+    {name = slider, type = "entity[5]"},
+    {name = spin, type = "entity[5]"},
+]
+
+[entry luna-ui::UiColorSwatch kind=component]
+summary = "A swatch button of a picker's swatches (or, `recent`, its recent colours): pressing it picks `color`."
+fields = [
+    {name = picker, type = entity},
+    {name = color, type = "f32[4]"},
+    {name = recent, type = bool},
+]
+
+[entry luna-ui::UiColorEyedropper kind=component]
+summary = "The eyedropper's full-screen node: it samples `CAPTURE_BLOB` (`size` pixels) for `picker` under the pointer."
+fields = [{name = picker, type = entity}, {name = size, type = "u32[2]"}]
+
+[entry luna-ui::UiColorPickerButton kind=component]
+summary = "A colour picker button: its colour, the picker's alpha and intensity toggles, and its popup and picker once made (on the first press)."
+details = "A colour picker button: its colour, the picker's alpha and intensity toggles, and its popup and picker once made (on the first press). `luna.ui` writes `shown` (the colour the picker was last given) and `placing` (the popup waits for its rect)."
+fields = [
+    {name = popup, type = entity},
+    {name = picker, type = entity},
+    {name = color, type = "f32[4]"},
+    {name = shown, type = "f32[4]"},
+    {name = edit_alpha, type = bool},
+    {name = edit_intensity, type = bool},
+    {name = placing, type = bool},
+]
+
+[entry luna.ui.color_picker.v1.add_preset kind=api]
+summary = "Adds swatch `color` to colour picker `picker`, or moves it to the end of the swatches when it is there (Godot's `add_preset`)."
+details = "Adds swatch `color` to colour picker `picker`, or moves it to the end of the swatches when it is there (Godot's `add_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [{name = picker, type = entity}, {name = color, type = "f32[4]"}]
+returns = "luna-ui::ColorPickerDone"
+
+[entry luna.ui.color_picker.v1.erase_preset kind=api]
+summary = "Removes swatch `color` from colour picker `picker` (Godot's `erase_preset`)."
+details = "Removes swatch `color` from colour picker `picker` (Godot's `erase_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [{name = picker, type = entity}, {name = color, type = "f32[4]"}]
+returns = "luna-ui::ColorPickerDone"
+
+[entry luna.ui.color_picker.v1.add_recent_preset kind=api]
+summary = "Adds `color` to the recent colours of colour picker `picker`, dropping the oldest past nine; a colour already there stays (Godot's `add_recent_preset`)."
+details = "Adds `color` to the recent colours of colour picker `picker`, dropping the oldest past nine; a colour already there stays (Godot's `add_recent_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [{name = picker, type = entity}, {name = color, type = "f32[4]"}]
+returns = "luna-ui::ColorPickerDone"
+
+[entry luna.ui.color_picker.v1.erase_recent_preset kind=api]
+summary = "Removes `color` from the recent colours of colour picker `picker` (Godot's `erase_recent_preset`)."
+details = "Removes `color` from the recent colours of colour picker `picker` (Godot's `erase_recent_preset`). Emits nothing. `NOT_FOUND` if `picker` is no colour picker."
+params = [{name = picker, type = entity}, {name = color, type = "f32[4]"}]
+returns = "luna-ui::ColorPickerDone"
+
+[entry luna.ui.color_picker.v1.button_picker kind=api]
+summary = "The colour picker and popup of colour picker button `node`."
+details = "The colour picker and popup of colour picker button `node`, made on first use with the button's colour and toggles (Godot's `get_picker` and `get_popup`; making them emits `picker_created`). `NOT_FOUND` if `node` is no colour picker button."
+params = [{name = node, type = entity}]
+returns = "luna-ui::ColorPickerOf"
+
+[entry luna-ui::UiSubViewportHost kind=component]
+summary = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it."
+details = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it. With `stretch` the root is sized to the node's size divided by `shrink` (truncated, at least 1; a UI root's target texture follows at its scale) and drawn over the whole node, and pointer positions reach it divided by `shrink`; without it the root keeps its size, is drawn at that size from the node's top-left and gives the node its minimum size. With `mouse_target` drops during a drag land on the host instead of on the root's nodes."
+fields = [
+    {name = root, type = entity},
+    {name = shrink, type = i32},
+    {name = stretch, type = bool},
+    {name = mouse_target, type = bool},
+]
+
+[entry luna-ui::UiVideo kind=component]
+summary = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at playback `position` (seconds)."
+details = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at `position` (seconds), at its texture's size or, with `expand`, over the whole node; without `expand` the texture's size is the node's minimum. `speed_scale` scales the advance. `volume_db`, `audio_track`, `buffering_msec` and `bus` (a symbol) are stored for an audio module. `luna.ui` writes `texture` for image sequences and `in_tree`, `ran` and `at` (its playback state). Playback is data: `playing` true plays from `position` (the first frame does not advance), false stops there; writing `position` seeks. At the end the player stops at the length and emits `finished`, or with `looping` starts over at 0. Leaving its tree stops and rewinds it; entering one with `autoplay` and a stream plays it."
+fields = [
+    {name = stream, type = entity},
+    {name = texture, type = entity},
+    {name = position, type = f64},
+    {name = at, type = f64},
+    {name = speed_scale, type = f32},
+    {name = volume_db, type = f32},
+    {name = buffering_msec, type = i32},
+    {name = audio_track, type = i32},
+    {name = bus, type = u32},
+    {name = playing, type = bool},
+    {name = paused, type = bool},
+    {name = autoplay, type = bool},
+    {name = expand, type = bool},
+    {name = looping, type = bool},
+    {name = in_tree, type = bool},
+    {name = ran, type = bool},
+]
+
+[entry luna-ui::UiVideoStream kind=component]
+summary = "A video stream `length` seconds long; with the blob `luna-ui::frames` an image sequence of `fps` frames a second."
+details = "A video stream `length` seconds long. With the blob `luna-ui::frames` (texture entities as little-endian `u64` entity bits) it is an image sequence of `fps` frames a second: `luna.ui` writes its `length` and the frame each player shows. A decoder module writes `length` and the player's `texture` itself."
+fields = [{name = length, type = f64}, {name = fps, type = f32}]
+
+[entry luna-ui::UiTree kind=component]
+summary = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows)."
+details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`, `drop_mode_flags` (`TREE_DROP_*`: where a drag over it would drop, shown while one is in progress) and `enable_drag_unfolding` (a drag resting on a folded row unfolds it). Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
+fields = [
+    {name = content, type = "f32[2]"},
+    {name = scroll, type = "i32[2]"},
+    {name = title_height, type = f32},
+    {name = columns, type = i32},
+    {name = select_mode, type = u8},
+    {name = scroll_hint_mode, type = u8},
+    {name = drop_mode_flags, type = u8},
+    {name = column_titles_visible, type = bool},
+    {name = hide_root, type = bool},
+    {name = hide_folding, type = bool},
+    {name = enable_recursive_folding, type = bool},
+    {name = allow_reselect, type = bool},
+    {name = allow_rmb_select, type = bool},
+    {name = allow_search, type = bool},
+    {name = scroll_horizontal_enabled, type = bool},
+    {name = scroll_vertical_enabled, type = bool},
+    {name = tile_scroll_hint, type = bool},
+    {name = enable_drag_unfolding, type = bool},
+]
+
+[entry luna-ui::UiTreeState kind=component]
+summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
+details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on an editable cell waiting for its release to edit it (`edit_press` on `edit_item`, `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next step at `range_time`), whether the tree had the focus before this frame's input (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the item under the pointer since `drop_since`). Columns and buttons are -1 for none."
+fields = [
+    {name = cursor, type = entity},
+    {name = drop_item, type = entity},
+    {name = drop_since, type = f64},
+    {name = drop_section, type = i32},
+    {name = editor, type = entity},
+    {name = option_menu, type = entity},
+    {name = edit_item, type = entity},
+    {name = range_item, type = entity},
+    {name = range_value, type = f64},
+    {name = range_time, type = f64},
+    {name = edit_at, type = "f32[2]"},
+    {name = edit_column, type = i32},
+    {name = range_column, type = i32},
+    {name = edit_press, type = bool},
+    {name = range_drag, type = bool},
+    {name = range_up, type = bool},
+    {name = focus_seen, type = bool},
+    {name = hovered, type = entity},
+    {name = shift_anchor, type = entity},
+    {name = deferred, type = entity},
+    {name = pressed_item, type = entity},
+    {name = scroll_to, type = entity},
+    {name = click_time, type = f64},
+    {name = search_time, type = f64},
+    {name = click_at, type = "f32[2]"},
+    {name = pressed_at, type = "f32[2]"},
+    {name = cursor_column, type = i32},
+    {name = hovered_column, type = i32},
+    {name = hovered_button, type = i32},
+    {name = hovered_title, type = i32},
+    {name = deferred_column, type = i32},
+    {name = pressed_column, type = i32},
+    {name = pressed_button, type = i32},
+    {name = pressed_id, type = i32},
+    {name = pressed_title, type = i32},
+    {name = clicked, type = bool},
+    {name = ensure_visible, type = bool},
+    {name = scroll_center, type = bool},
+]
+
+[entry luna-ui::UiTreeItem kind=component]
+summary = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item."
+details = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item. A `collapsed` item hides its children; a hidden one (`visible` false) hides its subtree; `disable_folding` removes its fold arrow; its row is at least `custom_min_height` tall. Its cells are its `luna-ui::cells`, `luna-ui::cell_text` and `luna-ui::cell_buttons` blobs."
+fields = [
+    {name = custom_min_height, type = i32},
+    {name = collapsed, type = bool},
+    {name = visible, type = bool},
+    {name = disable_folding, type = bool},
+]
+
+[entry luna-ui::UiTreeCell kind=component]
+summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
+details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable string cell with `edit_multiline` edits in a text edit; an editable custom cell with `custom_button` draws as a button and pops up only from its arrow; a custom cell draws the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw callback); `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
+fields = [
+    {name = icon, type = entity},
+    {name = value, type = f64},
+    {name = min, type = f64},
+    {name = max, type = f64},
+    {name = step, type = f64},
+    {name = icon_region, type = "f32[4]"},
+    {name = icon_modulate, type = "f32[4]"},
+    {name = color, type = "f32[4]"},
+    {name = bg_color, type = "f32[4]"},
+    {name = icon_max_width, type = i32},
+    {name = mode, type = u8},
+    {name = text_alignment, type = u8},
+    {name = overrun, type = u8},
+    {name = text_direction, type = u8},
+    {name = selectable, type = bool},
+    {name = selected, type = bool},
+    {name = editable, type = bool},
+    {name = checked, type = bool},
+    {name = indeterminate, type = bool},
+    {name = expand_right, type = bool},
+    {name = custom_color, type = bool},
+    {name = custom_bg, type = bool},
+    {name = bg_outline, type = bool},
+    {name = edit_multiline, type = bool},
+    {name = custom_button, type = bool},
+    {name = custom_draw, type = entity},
+]
+
+[entry luna-ui::UiTreeButton kind=component]
+summary = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order."
+details = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order, drawn from the cell's end. `texture` drawn with `color` (half alpha while `disabled`), `id` reported by `button_clicked`."
+fields = [
+    {name = texture, type = entity},
+    {name = color, type = "f32[4]"},
+    {name = column, type = i32},
+    {name = id, type = i32},
+    {name = disabled, type = bool},
+]
+
+[entry luna-ui::UiTreeColumn kind=component]
+summary = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide."
+details = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide; with `expand` it shares the room left by `expand_ratio`; with `clip_content` its cells do not widen it; its title (in `luna-ui::column_titles`) is aligned by `title_alignment` (`text::ALIGN_*`, not fill) in direction `title_direction` (`text::TEXT_DIR_*`)."
+fields = [
+    {name = custom_min_width, type = i32},
+    {name = expand_ratio, type = i32},
+    {name = expand, type = bool},
+    {name = clip_content, type = bool},
+    {name = title_alignment, type = u8},
+    {name = title_direction, type = u8},
+]
+
+[entry luna-ui::UiTreeText kind=component]
+summary = "A label part of a tree showing a cell's or a column title's text, written by `luna.ui`: the text colour for the cell's state."
+fields = [{name = color, type = "f32[4]"}]
+
+[entry luna.ui.tree.v1.create_item kind=api]
+summary = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last)."
+details = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last); with `parent` 0 the root when the tree has none, else a child of the root. Returns the new item. `NOT_FOUND` if `node` is no tree or `parent` is no item of it."
+params = [{name = node, type = entity}, {name = parent, type = entity}, {name = index, type = i32}]
+returns = "luna-ui::TreeItemOut"
+
+[entry luna.ui.tree.v1.select kind=api]
+summary = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`)."
+details = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`), with `add` 1 as Godot's `TreeItem.select` (in multi select mode the cell joins the selection and takes the cursor silently). Outside multi mode, and for `set_selected` in it, the tree emits its selection events. With `item` 0 every cell is deselected and the cursor forgotten (Godot's `deselect_all`, silent). `NOT_FOUND` if `node` is no tree, `item` is no item of it or `column` is out of range."
+params = [
+    {name = node, type = entity},
+    {name = item, type = entity},
+    {name = column, type = i32},
+    {name = add, type = u32},
+]
+returns = "luna-ui::TreeDone"
+
+[entry luna.ui.tree.v1.set_collapsed kind=api]
+summary = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`)."
+details = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`): a cursor inside the folded subtree moves to the item, and each change emits `item_collapsed`. `NOT_FOUND` if `item` is no item of a tree."
+params = [
+    {name = item, type = entity},
+    {name = collapsed, type = u32},
+    {name = recursive, type = u32},
+]
+returns = "luna-ui::TreeDone"
+
+[entry luna.ui.tree.v1.propagate_check kind=api]
+summary = "Godot's `propagate_check`: spreads the check state of `item` in `column` down its subtree and settles the items above it."
+details = "Godot's `propagate_check`: the items below `item` take its check state in `column`, the items above it become checked, unchecked or indeterminate from their children. With `report` 1 the tree emits `check_propagated_to_item` for `item`, each item below it in pre-order, then each item above it. `NOT_FOUND` if `item` is no item of a tree or `column` is out of range."
+params = [{name = item, type = entity}, {name = column, type = i32}, {name = report, type = u32}]
+returns = "luna-ui::TreeDone"
+
+[entry luna.ui.tree.v1.scroll_to_item kind=api]
+summary = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`)."
+details = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`). `NOT_FOUND` if `item` is no item of a tree."
+params = [{name = item, type = entity}, {name = center, type = u32}]
+returns = "luna-ui::TreeDone"
+
+[entry luna-ui::UiFileDialog kind=component]
+summary = "A file dialog (a window root of kind `file_dialog`) that browses the file system and picks a file, files or a folder, or hands the choice to the OS's dialog."
+details = "A file dialog (a window root of kind `file_dialog`, a confirmation dialog that stays shown on OK). `file_mode` is `FILE_MODE_OPEN_FILE` 0, `_OPEN_FILES` 1, `_OPEN_DIR` 2, `_OPEN_ANY` 3 or `_SAVE_FILE` 4 (the default); `display_mode` `DISPLAY_THUMBNAILS` 0 or `DISPLAY_LIST` 1; `sort` `SORT_NAME` 0, `_NAME_REVERSE`, `_TYPE`, `_TYPE_REVERSE`, `_MODIFIED` (newest first), `_MODIFIED_REVERSE`; `customization` holds the `CUSTOMIZE_*` bits of the tools it shows (hidden files, create folder, file name filter, sort, favourites, recent, layout, overwrite warning; all by default). `show_hidden` lists hidden files, `show_filename_filter` shows the file name filter row (hiding it clears the filter). With `use_native`, showing it opens the OS's file dialog instead when the platform has one and the dialog has no options. Its folder is the blob `luna-ui::current_dir`, its filters the blob `luna-ui::filters` (one `patterns ; description` per line), its file name filter `luna-ui::filename_filter`, the folder it cannot leave `luna-ui::root`; favourite and recent folders are the blobs `luna-ui::file_favorites` and `luna-ui::file_recents` on the `luna.ui` singleton. Results are its events after it hides: `file_selected`, `files_selected` (one path per line), `dir_selected`; `filename_filter_changed` carries the filter."
+fields = [
+    {name = customization, type = u32},
+    {name = file_mode, type = u8},
+    {name = display_mode, type = u8},
+    {name = sort, type = u8},
+    {name = show_hidden, type = bool},
+    {name = show_filename_filter, type = bool},
+    {name = use_native, type = bool},
+]
+
+[entry luna-ui::UiFileDialogState kind=component]
+summary = "What a file dialog remembers, written by `luna.ui`: keys of what its lists show, its place in the history and whether a native dialog is open for it."
+details = "What a file dialog remembers, written by `luna.ui`: keys of what its file list (`listed`), favourite and recent lists (`places`), filter button (`filters`) and path field (`dir`) show (a changed key lists again; 0 asks for it), its place in the history held by the blob `luna-ui::history` (`history_pos`, -1 empty), whether a native dialog is open for it (`native`) and whether the file name filter asked to select the first item (`select_first`)."
+fields = [
+    {name = listed, type = u64},
+    {name = places, type = u64},
+    {name = filters, type = u64},
+    {name = dir, type = u64},
+    {name = history_pos, type = i32},
+    {name = native, type = bool},
+    {name = select_first, type = bool},
+]
+
+[entry luna-ui::UiFileDialogParts kind=component]
+summary = "The widgets a file dialog is made of, written by `luna.ui` when it first syncs; agents click and read them."
+details = "The widgets a file dialog is made of, written by `luna.ui` when it first syncs: the `main` vbox (its content), the toolbar's `back`, `forward`, `up`, `path` field, `refresh`, `favorite` toggle and `new_folder` buttons, the `places` split with the `favorites` list (in `favorites_box`, with `favorite_up` and `favorite_down`) and the `recents` list (in `recents_box`), the `hidden`, `thumbnails`, `list` and `find` toggles and the `sort` menu button, the `files` item list with its `message` label, the `filename_filter` field in `filename_filter_row`, the `filename` field and `filter` option button in `file_row`, the option containers `checks` and `selects`, and four window roots it owns: `confirm_save` (overwrite), `invalid` (bad name), `make_dir` with its `make_dir_name` field, and `make_dir_error`."
+fields = [
+    {name = main, type = entity},
+    {name = back, type = entity},
+    {name = forward, type = entity},
+    {name = up, type = entity},
+    {name = path, type = entity},
+    {name = refresh, type = entity},
+    {name = favorite, type = entity},
+    {name = new_folder, type = entity},
+    {name = places, type = entity},
+    {name = favorites_box, type = entity},
+    {name = favorites, type = entity},
+    {name = favorite_up, type = entity},
+    {name = favorite_down, type = entity},
+    {name = recents_box, type = entity},
+    {name = recents, type = entity},
+    {name = hidden, type = entity},
+    {name = thumbnails, type = entity},
+    {name = list, type = entity},
+    {name = find, type = entity},
+    {name = sort, type = entity},
+    {name = files, type = entity},
+    {name = message, type = entity},
+    {name = filename_filter_row, type = entity},
+    {name = filename_filter, type = entity},
+    {name = file_row, type = entity},
+    {name = filename, type = entity},
+    {name = filter, type = entity},
+    {name = checks, type = entity},
+    {name = selects, type = entity},
+    {name = confirm_save, type = entity},
+    {name = invalid, type = entity},
+    {name = make_dir, type = entity},
+    {name = make_dir_name, type = entity},
+    {name = make_dir_error, type = entity},
+]
+
+[entry luna-ui::UiFileEntry kind=component]
+summary = "An item of a file dialog's file list: a folder when `dir`, else a file; its text is the name."
+fields = [{name = dir, type = bool}]
+
+[entry luna.ui.file_dialog.v1.invalidate kind=api]
+summary = "Lists the folder of file dialog `dialog` again before the next layout, with its favourite and recent folders."
+details = "Lists the folder of file dialog `dialog` again before the next layout, with its favourite and recent folders (Godot's `invalidate`); this is how a dialog notices files that changed on disk. `NOT_FOUND` if `dialog` is no file dialog."
+params = [{name = dialog, type = entity}]
+returns = "luna-ui::FileDialogDone"
+
+[entry luna.ui.file_dialog.v1.deselect_all kind=api]
+summary = "Deselects every item of file dialog `dialog`'s file list; OK then shows the mode's own text again."
+details = "Deselects every item of file dialog `dialog`'s file list (Godot's `deselect_all`); OK then shows the mode's own text again. Emits nothing. `NOT_FOUND` if `dialog` is no file dialog."
+params = [{name = dialog, type = entity}]
+returns = "luna-ui::FileDialogDone"
+
+[entry luna-ui::UiTextEditPaint kind=component]
+summary = "On a text edit's text part: a digest of what it draws, written when that changes so the part draws again."
+fields = [{name = key, type = u64}]
+
+[entry luna.ui.text_edit.v1.add_gutter kind=api]
+summary = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`)."
+details = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`): a drawn string gutter 24 units wide whose lines show nothing, the cells of later gutters moving right with theirs. Returns its `index` and emits `gutter_added`, cause api. Its name, type, width and flags are the `luna-ui::gutters` blob. `NOT_FOUND` if `node` is no text edit."
+params = [{name = node, type = entity}, {name = at, type = i32}]
+returns = "luna-ui::TextEditGutterIndex"
+
+[entry luna.ui.text_edit.v1.remove_gutter kind=api]
+summary = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs."
+details = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs. Emits `gutter_removed`, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no gutter `gutter`."
+params = [{name = node, type = entity}, {name = gutter, type = i32}]
+returns = "luna-ui::TextEditDone"
+
+[entry luna.ui.text_edit.v1.merge_gutters kind=api]
+summary = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`)."
+details = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`): text and colour, icon and colour, metadata, and clickable when set. Nothing when the lines are the same or one is past the end. `NOT_FOUND` if `node` is no text edit, `INVALID` for a negative line."
+params = [
+    {name = node, type = entity},
+    {name = from_line, type = i32},
+    {name = to_line, type = i32},
+]
+returns = "luna-ui::TextEditDone"
+
+[entry luna.ui.text_edit.v1.clipboard kind=api]
+summary = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would."
+details = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would: 0 cut and 1 copy the selections (whole lines without one while `empty_selection_clipboard`), 2 paste the clipboard, 3 paste the primary selection at the pointer (one caret) or at every caret and take the focus. Cutting and pasting do nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another operation."
+params = [{name = node, type = entity}, {name = op, type = u32}]
+returns = "luna-ui::TextEditDone"
+
+[entry luna-ui::UiGraphEdit kind=component]
+summary = "A graph edit: a pannable, zoomable canvas whose elements sit at `position_offset × zoom − scroll_offset`, scaled by `zoom`, over a grid they snap to."
+details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`. Connections are curves (`connection_lines_curvature`, 0 straight) `thickness` wide; `right_disconnects` lets a press on any connected input port detach its connection. The minimap is `minimap_size` big at `minimap_opacity`."
+fields = [
+    {name = scroll_offset, type = "f32[2]"},
+    {name = drag_accum, type = "f32[2]"},
+    {name = drag_last, type = "f32[2]"},
+    {name = minimap_size, type = "f32[2]"},
+    {name = connection_lines_curvature, type = f32},
+    {name = connection_lines_thickness, type = f32},
+    {name = minimap_opacity, type = f32},
+    {name = zoom, type = f32},
+    {name = zoom_min, type = f32},
+    {name = zoom_max, type = f32},
+    {name = zoom_step, type = f32},
+    {name = snapping_distance, type = i32},
+    {name = snapping_enabled, type = bool},
+    {name = show_grid, type = bool},
+    {name = grid_pattern, type = u8},
+    {name = minimap_enabled, type = bool},
+    {name = show_menu, type = bool},
+    {name = show_zoom_label, type = bool},
+    {name = show_zoom_buttons, type = bool},
+    {name = show_grid_buttons, type = bool},
+    {name = show_minimap_button, type = bool},
+    {name = show_arrange_button, type = bool},
+    {name = dragging, type = bool},
+    {name = moving, type = bool},
+    {name = just_selected, type = bool},
+    {name = connection_lines_antialiased, type = bool},
+    {name = right_disconnects, type = bool},
+]
+
+[entry luna-ui::UiGraphElement kind=component]
+summary = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum)."
+details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then), `box_was` (selected when a box selection began). `frame` is the graph frame it is attached to."
+fields = [
+    {name = frame, type = entity},
+    {name = position_offset, type = "f32[2]"},
+    {name = size, type = "f32[2]"},
+    {name = drag_from, type = "f32[2]"},
+    {name = resize_from, type = "f32[2]"},
+    {name = resize_size, type = "f32[2]"},
+    {name = selected, type = bool},
+    {name = selectable, type = bool},
+    {name = draggable, type = bool},
+    {name = resizable, type = bool},
+    {name = resizing, type = bool},
+    {name = box_was, type = bool},
+]
+
+[entry luna-ui::UiGraphNode kind=component]
+summary = "A graph element that is a graph node (its slots, ports, title bar and drawing)."
+details = "A graph element that is a graph node (its slots, ports, title bar and drawing). Its slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`, `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`, or `FOCUS_ACCESSIBILITY` while a screen reader is attached; with `ignore_invalid_connection_type` a dragged connection of any type may end at it."
+fields = [
+    {name = selected_slot, type = i32},
+    {name = slots_focus_mode, type = u8},
+    {name = ignore_invalid_connection_type, type = bool},
+]
+
+[entry luna.ui.graph.v1.set_zoom kind=api]
+summary = "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`."
+details = "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`, keeping the graph point under `center` (its rect space; with `custom` 0 its centre) where it is while the graph edit shows (Godot's `set_zoom_custom` and `set_zoom`). A change emits `scroll_offset_changed` (`f0`, `f1` the scroll offset), cause api. `NOT_FOUND` if `node` is no graph edit."
+params = [
+    {name = node, type = entity},
+    {name = center, type = "f32[2]"},
+    {name = zoom, type = f32},
+    {name = custom, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.set_scroll_offset kind=api]
+summary = "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`)."
+details = "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`). Emits nothing. `NOT_FOUND` if `node` is no graph edit."
+params = [{name = node, type = entity}, {name = at, type = "f32[2]"}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.set_position_offset kind=api]
+summary = "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api."
+details = "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api. `NOT_FOUND` if `node` is no graph element."
+params = [{name = node, type = entity}, {name = at, type = "f32[2]"}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.set_selected kind=api]
+summary = "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`)."
+details = "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`): a change emits `node_selected` or `node_deselected` from it, then the same from its graph edit with `item` the element, cause api. `NOT_FOUND` if `node` is no graph element."
+params = [{name = node, type = entity}, {name = selected, type = u32}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.select_only kind=api]
+summary = "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first."
+details = "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first, with the events of `set_selected` (Godot's `GraphEdit.set_selected`). `NOT_FOUND` if `node` is no graph edit, `INVALID` if `element` is no graph element."
+params = [{name = node, type = entity}, {name = element, type = entity}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.set_slot kind=api]
+summary = "Sets slot `index` of graph node `node` (Godot's `set_slot`): its ports' enabling, types, colours and icons and whether its `slot` box is drawn."
+details = "Sets slot `index` of graph node `node` (Godot's `set_slot`): its left (input) and right (output) ports' enabling, type, colour and icon (0: the theme's `port`) and whether the `slot` box is drawn. It emits `slot_updated` (`i0` the index), cause api; a blank slot (both ports off, types 0, white, no icons) is erased instead, silently. `NOT_FOUND` if `node` is no graph node, `INVALID` for a negative index."
+params = [
+    {name = node, type = entity},
+    {name = icon_left, type = entity},
+    {name = icon_right, type = entity},
+    {name = color_left, type = "f32[4]"},
+    {name = color_right, type = "f32[4]"},
+    {name = index, type = i32},
+    {name = type_left, type = i32},
+    {name = type_right, type = i32},
+    {name = enable_left, type = u32},
+    {name = enable_right, type = u32},
+    {name = draw_stylebox, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.clear_slot kind=api]
+summary = "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`)."
+details = "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`). Emits nothing. `NOT_FOUND` if `node` is no graph node."
+params = [{name = node, type = entity}, {name = index, type = i32}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.port kind=api]
+summary = "Input port (`output` 0) or output port `index` of graph node `node` as last laid out: its position, slot, type and colour."
+details = "Port `index` of graph node `node` as last laid out: an input port (`output` 0) or an output port, numbered among the enabled ports of that side over its visible children (Godot's `get_input_port_*` and `get_output_port_*`). Returns its `position` in the node's space (unscaled, whole pixels), the `slot` it belongs to, its `kind` (the slot's type) and `color`. `NOT_FOUND` if `node` is no graph node, `INVALID` if it has no such port."
+params = [{name = node, type = entity}, {name = index, type = u32}, {name = output, type = u32}]
+returns = "luna-ui::GraphPort"
+
+[entry luna-ui::UiTreeEditor kind=component]
+summary = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`)."
+details = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`), its parts (the `line` edit, the multi-line `text` edit, the `slider` of a numeric range; none for a menu), whether this edit was `committed`, and whether it was `placed` over the cell after its parts were measured."
+fields = [
+    {name = tree, type = entity},
+    {name = item, type = entity},
+    {name = line, type = entity},
+    {name = text, type = entity},
+    {name = slider, type = entity},
+    {name = column, type = i32},
+    {name = committed, type = bool},
+    {name = placed, type = bool},
+]
+
+[entry luna.ui.tree.v1.edit_selected kind=api]
+summary = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`."
+details = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`; an editable string cell or numeric range opens its inline editor over the cell, an option range its option menu below it, a custom cell emits `custom_popup_edited` then `item_edited`. Returns `edited` 1 when the cell edits. `NOT_FOUND` if `node` is no tree or nothing is selected."
+params = [{name = node, type = entity}]
+returns = "luna-ui::TreeEdited"
+
+[entry luna.ui.tree.v1.drop_target kind=api]
+summary = "Where a drag at point (`x`, `y`) of tree `node` would drop: the item and its drop section (Godot's `get_drop_section_at_position`)."
+details = "Where a drag at point (`x`, `y`) of tree `node`'s rect space would drop with the tree's `drop_mode_flags` (Godot's `get_drop_section_at_position` with the item there): the `item` and its `section`, -1 before it, 0 on it, 1 after it, 2 as its first child; no item and `section` -100 where it would not drop or without a drop mode. `NOT_FOUND` if `node` is no tree."
+params = [{name = node, type = entity}, {name = x, type = f32}, {name = y, type = f32}]
+returns = "luna-ui::TreeDropTarget"
+
+[entry luna-ui::UiGraphGesture kind=component]
+summary = "What `luna.ui` keeps of a graph edit's gestures."
+details = "What `luna.ui` keeps of a graph edit's gestures. A connection drag (`connecting`, from the keyboard while `keyboard_connecting`) starts at port `connecting_port` of `connecting_from` (an output port when `from_output`) of type `connecting_type` and colour `connecting_color`; its line ends at `connecting_to` (the graph edit's rect space), at the port of `connecting_target` and `target_port` while `target_valid`. `connecting_valid` once the pointer left the port by 20 graph units from `click_pos` (or the drag detached a connection, `just_disconnected`); `port_pressed` while the left button held since a press on a port. Box selection (`box_selecting`) spans `box_from` to `box_to`, selecting (`box_additive`) or deselecting. `hovered` is the index of the connection under the pointer (-1 none). The minimap is `minimap_pressing` (moving the view) or `minimap_resizing` from `minimap_last`."
+fields = [
+    {name = connecting_from, type = entity},
+    {name = connecting_target, type = entity},
+    {name = connecting_color, type = "f32[4]"},
+    {name = connecting_to, type = "f32[2]"},
+    {name = click_pos, type = "f32[2]"},
+    {name = box_from, type = "f32[2]"},
+    {name = box_to, type = "f32[2]"},
+    {name = minimap_last, type = "f32[2]"},
+    {name = connecting_port, type = i32},
+    {name = connecting_type, type = i32},
+    {name = target_port, type = i32},
+    {name = hovered, type = i32},
+    {name = connecting, type = bool},
+    {name = keyboard_connecting, type = bool},
+    {name = connecting_valid, type = bool},
+    {name = target_valid, type = bool},
+    {name = just_disconnected, type = bool},
+    {name = from_output, type = bool},
+    {name = port_pressed, type = bool},
+    {name = box_selecting, type = bool},
+    {name = box_additive, type = bool},
+    {name = minimap_pressing, type = bool},
+    {name = minimap_resizing, type = bool},
+]
+
+[entry luna-ui::UiGraphFrame kind=component]
+summary = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing)."
+details = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing); the pointer takes it by its title bar, its resizer or a `drag_margin` band along its edges. With `tint_color_enabled` its body is `tint_color`."
+fields = [
+    {name = tint_color, type = "f32[4]"},
+    {name = autoshrink_margin, type = i32},
+    {name = drag_margin, type = i32},
+    {name = autoshrink_enabled, type = bool},
+    {name = tint_color_enabled, type = bool},
+]
+
+[entry luna.ui.graph.v1.connect kind=api]
+summary = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already."
+details = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already (Godot's `connect_node`); `keep_alive` 1 keeps the connection while a node is missing. Emits nothing and checks neither the nodes, the ports nor their types. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+    {name = node, type = entity},
+    {name = from, type = entity},
+    {name = to, type = entity},
+    {name = from_port, type = i32},
+    {name = to_port, type = i32},
+    {name = activity, type = f32},
+    {name = keep_alive, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.disconnect kind=api]
+summary = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`)."
+details = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`). Emits nothing. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+    {name = node, type = entity},
+    {name = from, type = entity},
+    {name = to, type = entity},
+    {name = from_port, type = i32},
+    {name = to_port, type = i32},
+    {name = activity, type = f32},
+    {name = keep_alive, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.set_connection_activity kind=api]
+summary = "Sets the `activity` (0..1) of a connection of graph edit `node` (Godot's `set_connection_activity`)."
+details = "Sets the `activity` (0..1, how far the connection's colours go toward the theme's `activity`) of the connection from port `from_port` of `from` to port `to_port` of `to` in graph edit `node` (Godot's `set_connection_activity`). `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+    {name = node, type = entity},
+    {name = from, type = entity},
+    {name = to, type = entity},
+    {name = from_port, type = i32},
+    {name = to_port, type = i32},
+    {name = activity, type = f32},
+    {name = keep_alive, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.connection kind=api]
+summary = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`)."
+details = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`). `NOT_FOUND` if `node` is no graph edit, `INVALID` past the last one."
+params = [{name = node, type = entity}, {name = index, type = u32}]
+returns = "luna-ui::GraphLink"
+
+[entry luna.ui.graph.v1.closest_connection kind=api]
+summary = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`)."
+details = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when none is that close."
+params = [
+    {name = node, type = entity},
+    {name = at, type = "f32[2]"},
+    {name = max_distance, type = f32},
+]
+returns = "luna-ui::GraphLink"
+
+[entry luna.ui.graph.v1.set_type_rule kind=api]
+summary = "Adds (`on` 1) or removes a type rule of graph edit `node`."
+details = "Adds (`on` 1) or removes a type rule of graph edit `node`: with `rule` 0 an output of type `a` may connect to an input of type `b` (Godot's `add_valid_connection_type`); with 1 or 2 a press on a connected output or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, `add_valid_right_disconnect_type`). `NOT_FOUND` if `node` is no graph edit, `INVALID` for another rule."
+params = [
+    {name = node, type = entity},
+    {name = rule, type = u32},
+    {name = a, type = i32},
+    {name = b, type = i32},
+    {name = on, type = u32},
+]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.attach_to_frame kind=api]
+summary = "Attaches graph element `node` to graph frame `frame` of the same graph edit."
+details = "Attaches graph element `node` to graph frame `frame` of the same graph edit, which then fits around it with `frame_rect_changed` (Godot's `attach_graph_element_to_frame`), or with `frame` 0 detaches it (`detach_graph_element_from_frame`). `NOT_FOUND` if `node` is no graph element, `INVALID` if `frame` is no frame of its graph edit, is `node` or is attached to it."
+params = [{name = node, type = entity}, {name = frame, type = entity}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.arrange kind=api]
+summary = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections."
+details = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections, the same way each time (Godot's `arrange_nodes`): `begin_node_move`, per node `position_offset_changed` and `dragged`, then `end_node_move`, cause api. `NOT_FOUND` if `node` is no graph edit."
+params = [{name = node, type = entity}]
+returns = "luna-ui::GraphDone"
+
+[entry luna.ui.graph.v1.end_connection_drag kind=api]
+summary = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`)."
+details = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when no connection is being dragged."
+params = [{name = node, type = entity}]
+returns = "luna-ui::GraphDone"
+
+[entry luna-ui::UiRichText kind=component]
+summary = "A rich text label's settings: BBCode, paragraph defaults, line breaking, alignment, fit content, scrolling, selecting, links and background layout."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out. With `selection_enabled` (focus mode all) presses and drags select characters, a double click a word and a triple click a paragraph, and the primary selection takes the selected text; `shortcut_keys` let `ui_copy` copy and `ui_text_select_all` select all; `context_menu` opens a `popup_menu` (Copy, Select All) on the right button and `ui_menu`; `deselect_on_focus_loss` drops the selection when the focus leaves. Links (`[url]`) emit `meta_hover_started`, `meta_hover_ended` and `meta_clicked` with the link as text, and show a pointing hand; `meta_underlined` underlines them as their mode says, `hint_underlined` dashes under hints; a hint's description, an image's tooltip or a link's tooltip is the label's tooltip while the pointer is over it. `threaded` lays out 4096 characters per frame, drawing the paragraphs done, and shows the ProgressBar `background` and `fill` boxes along the bottom after `progress_bar_delay` milliseconds; `finished` follows the last paragraph. `[img]` and `[font=…]` paths name assets imported by `asset.import` (images by `luna.render_import`, fonts by `luna.ui_import`); a label follows them when they are imported later or again, and a path without an imported asset adds nothing and logs an error."
+fields = [
+    {name = language, type = u32},
+    {name = tab_size, type = i32},
+    {name = justification, type = u16},
+    {name = trim_flags, type = u16},
+    {name = autowrap, type = u8},
+    {name = h_align, type = u8},
+    {name = v_align, type = u8},
+    {name = text_direction, type = u8},
+    {name = st_parser, type = u8},
+    {name = bbcode, type = bool},
+    {name = fit_content, type = bool},
+    {name = scroll_active, type = bool},
+    {name = scroll_following, type = bool},
+    {name = selection_enabled, type = bool},
+    {name = context_menu, type = bool},
+    {name = shortcut_keys, type = bool},
+    {name = deselect_on_focus_loss, type = bool},
+    {name = meta_underlined, type = bool},
+    {name = hint_underlined, type = bool},
+    {name = threaded, type = bool},
+    {name = progress_bar_delay, type = i32},
+]
+
+[entry luna-ui::UiRichTextState kind=component]
+summary = "A rich text label's layout, written by `luna.ui`: content size, scroll, wrap width, counts, selection, hovered link, effect time, progress."
+details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows; the `selection` (Godot's `get_selection_from` and `get_selection_to`: first and last character, -1 for none), the `hovered` link item (-1 for none), the effects' time `fx_time` in seconds (it runs while the label shows, has effects and is laid out), how much is laid out (`loaded`, 1 when finished) and the context `menu` once made."
+fields = [
+    {name = content, type = "f32[2]"},
+    {name = scroll, type = f32},
+    {name = wrap, type = f32},
+    {name = lines, type = u32},
+    {name = paragraphs, type = u32},
+    {name = chars, type = u32},
+    {name = following, type = bool},
+    {name = bar, type = bool},
+    {name = selection, type = "i32[2]"},
+    {name = hovered, type = i32},
+    {name = fx_time, type = f32},
+    {name = loaded, type = f32},
+    {name = menu, type = entity},
+]
+
+[entry luna.ui.rich_text.v1.append_text kind=api]
+summary = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`)."
+details = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`); tags left open stay open for the next append. The `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.clear kind=api]
+summary = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is."
+details = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.pop kind=api]
+summary = "Closes the innermost tag of rich text label `node`'s document, those up to its innermost context, or all of them."
+details = "Closes tags of rich text label `node`'s document: with `mode` 0 the innermost one (Godot's `pop`), 1 those up to and including the innermost context (`pop_context`), 2 all of them (`pop_all`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}, {name = mode, type = u32}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.scroll_to kind=api]
+summary = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`)."
+details = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`): 0 and below to the top, past the last to the end. Emits `value_changed` of its scroll bar when it moves. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}, {name = index, type = i32}, {name = paragraph, type = u32}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna-ui::UiTextEffect kind=component]
+summary = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol)."
+details = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol); tags naming no effect stay literal text, and labels parse their text again only when it changes. After each layout `luna.ui` writes one 72-byte `RichFxGlyph` record per glyph under such an item (innermost item first) to the label's `luna-ui::fx` blob: `effect` (u64 entity bits), `item`, `glyph` (its place in the label's draw order), `range` (u32[2], document characters), `relative_index`, `glyph_index`, `glyph_flags`, `glyph_count` (u32 each), `elapsed` (f32, the label's effect seconds), `visible` (u32), `offset` (f32[2]), `color` (f32[4], its colour from its tags and fade). A module's system ordered after `luna.ui.layout` and before `luna.ui.draw` rewrites them: `offset` is added to the glyph's position, `color` replaces its colour, `visible` 0 hides it and `glyph_index` swaps the glyph; the built-in effects apply after. Each effect item's options are a line of the label's `luna-ui::fx_env` blob: the item, then tab-separated `key=value` pairs."
+fields = [{name = name, type = u32}]
+
+[entry luna.ui.rich_text.v1.select_all kind=api]
+summary = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`."
+details = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.deselect kind=api]
+summary = "Clears the selection of rich text label `node` (Godot's `deselect`)."
+details = "Clears the selection of rich text label `node` (Godot's `deselect`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.selected_text kind=api]
+summary = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`) to its `luna-ui::rich_selected` blob."
+details = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`: text, a newline per paragraph end, a space per image) to its `luna-ui::rich_selected` blob; empty without a selection or with `selection_enabled` off. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna.ui.rich_text.v1.menu_option kind=api]
+summary = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies, 1 selects all."
+details = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies the selection to the clipboard, or all the text without tags when nothing is selected; 1 selects all. Other options do nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [{name = node, type = entity}, {name = option, type = u32}]
+returns = "luna-ui::RichTextDone"
+
+[entry luna-ui::UiCodeEdit kind=component]
+summary = "A code edit's options (Godot's CodeEdit properties): indentation, auto indent, brace completion, line folding and which gutters draw."
+details = "A code edit's options (Godot's CodeEdit properties): columns per indent and tab (`indent_size`, 0 counts as 4), indents of spaces (`indent_use_spaces`), indenting a new line after an auto indent prefix (`auto_indent`), typing the close key of a brace pair after its open key (`auto_brace_completion`), folding lines (`line_folding`); and the gutters: breakpoints (also clickable), bookmarks (Shift-click) and executing lines in the main gutter, line numbers at least `line_numbers_min_digits` wide (padded with zeros while `zero_pad_line_numbers`), and the fold gutter. Assistance: completion on request (`code_completion`; `luna.ui` writes the option selected in its popup to `completion_selected`, -1 while closed), the code hint below the caret's line or above it (`code_hint_draw_below`), Ctrl over a symbol emitting `symbol_validate` (`symbol_lookup_on_click`), and the pointer resting on one emitting `symbol_hovered` (`symbol_tooltip_on_hover`)."
+fields = [
+    {name = indent_size, type = u32},
+    {name = line_numbers_min_digits, type = i32},
+    {name = completion_selected, type = i32},
+    {name = indent_use_spaces, type = bool},
+    {name = auto_indent, type = bool},
+    {name = auto_brace_completion, type = bool},
+    {name = line_folding, type = bool},
+    {name = draw_breakpoints, type = bool},
+    {name = draw_bookmarks, type = bool},
+    {name = draw_executing_lines, type = bool},
+    {name = draw_line_numbers, type = bool},
+    {name = zero_pad_line_numbers, type = bool},
+    {name = draw_fold_gutter, type = bool},
+    {name = code_completion, type = bool},
+    {name = code_hint_draw_below, type = bool},
+    {name = symbol_lookup_on_click, type = bool},
+    {name = symbol_tooltip_on_hover, type = bool},
+]
+
+[entry luna-ui::UiCodeHighlighter kind=component]
+summary = "On a text edit: `luna.ui` colours its text as Godot's CodeHighlighter does, with these colours and the `luna-ui::highlight_rules` blob."
+details = "On a text edit: its text is coloured as Godot's CodeHighlighter does, with these colours for numbers, symbols, function names (words before `(`) and member variables (words after `.`), numbers taking a `u` suffix while `uint_suffix`, and the rules of the `luna-ui::highlight_rules` blob; the rest in the text edit's `font_color`."
+fields = [
+    {name = number_color, type = "f32[4]"},
+    {name = symbol_color, type = "f32[4]"},
+    {name = function_color, type = "f32[4]"},
+    {name = member_variable_color, type = "f32[4]"},
+    {name = uint_suffix, type = bool},
+]
+
+[entry luna.ui.code_edit.v1.set_marker kind=api]
+summary = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) of line `line` of code edit `node` on (`on` 1) or off (0)."
+details = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) of line `line` of code edit `node` on (`on` 1) or off (0), as the line's main gutter metadata (Godot's `set_line_as_breakpoint`, `set_line_as_bookmarked`, `set_line_as_executing`). A breakpoint emits `breakpoint_toggled` (`i0` the line), cause api, even when it was already so. `NOT_FOUND` if `node` is no code edit, `INVALID` for no marker, another bit or a line past the last."
+params = [
+    {name = node, type = entity},
+    {name = line, type = i32},
+    {name = marker, type = u32},
+    {name = on, type = u32},
+]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna.ui.code_edit.v1.clear_markers kind=api]
+summary = "Turns the main gutter markers `marker` off on every line of code edit `node` (Godot's `clear_breakpointed_lines` and its twins)."
+details = "Turns the main gutter markers `marker` (bits: 1 breakpoint, 2 bookmark, 4 executing line) off on every line of code edit `node` (Godot's `clear_breakpointed_lines` and its twins); each breakpoint emits `breakpoint_toggled` (`i0` the line), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another bit."
+params = [{name = node, type = entity}, {name = marker, type = u32}]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna.ui.code_edit.v1.fold kind=api]
+summary = "Folds, unfolds or toggles a line of code edit `node`, every line, or the carets' lines, while `line_folding`."
+details = "Folds lines of code edit `node` while `line_folding`: `op` 0 folds line `line` (what is indented deeper below it, a block of whole-line comments or strings, or a code region; carets inside move to its end), 1 unfolds it, 2 toggles it, 3 folds every line, 4 unfolds every line, 5 toggles the lines the carets are on (`line` unused from 3). The hidden lines are the `luna-ui::hidden_lines` blob. Emits `caret_changed` at the end of the frame when carets moved, cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation or, for 0 to 2, a line out of range."
+params = [{name = node, type = entity}, {name = line, type = i32}, {name = op, type = u32}]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna.ui.code_edit.v1.edit kind=api]
+summary = "Indents, unindents, converts indentation, creates a code region or duplicates selections of code edit `node` as its carets say."
+details = "Edits code edit `node` as its carets and selections say: `op` 0 indents (Godot's `do_indent`: the selected lines, else an indent at each caret), 1 indents the carets' lines, 2 unindents them, 3 converts every line's indentation to tabs or spaces as `indent_use_spaces` says, 4 wraps the selected lines in a new code region and folds it (`create_code_region`), 5 duplicates each selection after itself, or the caret's line without one. Nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation."
+params = [{name = node, type = entity}, {name = op, type = u32}]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna.ui.code_edit.v1.query kind=api]
+summary = "The string or comment region around (`line`, `column`) of code edit `node`, where it starts and ends, and the line's folding flags."
+details = "Reads code edit `node` at (`line`, `column`): the index of the string and comment delimiter whose region it is in (-1 for none; Godot's `is_in_string`, `is_in_comment`), where that region starts and ends (Godot's `get_delimiter_start_position` and `_end_position`; -1 when it does not), and the line's `flags`: 1 can fold, 2 folded, 4 hidden, 8 starts a code region, 16 ends one. Emits nothing. `NOT_FOUND` if `node` is no code edit, `INVALID` for a position past the text."
+params = [{name = node, type = entity}, {name = line, type = i32}, {name = column, type = i32}]
+returns = "luna-ui::CodeEditLineInfo"
+
+[entry luna.ui.code_edit.v1.lines kind=api]
+summary = "Moves the lines of code edit `node`'s carets and selections up or down, deletes them or duplicates them."
+details = "Runs a line command on the lines of code edit `node`'s carets and selections (a selection ending at column 0 leaves that line out), unfolding what it touches: `op` 0 swaps them with the line above (Godot's `move_lines_up`), 1 with the line below (`move_lines_down`), 2 removes them and deselects (`delete_lines`), 3 inserts a copy of them above themselves (`duplicate_lines`). Carets and selections go with their text. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation."
+params = [{name = node, type = entity}, {name = op, type = u32}]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna.ui.code_edit.v1.completion kind=api]
+summary = "Requests, confirms, cancels or moves code edit `node`'s completion."
+details = "Drives code edit `node`'s completion: `op` 0 emits `code_completion_requested` when the caret is after a word char, inside a string or after a completion prefix (Godot's `request_code_completion`), 1 emits it always (unless the options shown are all paths or all signals), 2 inserts the selected option over the text typed (`confirm_code_completion`), 3 also replaces the rest of the word or string, 4 closes the popup (`cancel_code_completion`), 5 selects option `index` of the open popup (`set_code_completion_selected_index`; nothing while closed). Candidates come from the `luna-ui::completion_options` blob; the options shown are the `luna-ui::completion_shown` blob and the selected one `UiCodeEdit::completion_selected`. Confirming emits what the edit does, cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation or an index outside the open popup's options."
+params = [{name = node, type = entity}, {name = op, type = u32}, {name = index, type = i32}]
+returns = "luna-ui::CodeEditDone"
+
+[entry luna-ui::UiCompletionOption kind=component]
+summary = "An option of a code edit's open completion popup, as a screen reader reads it; written by `luna.ui`."
+details = "An option of a code edit's open completion popup, as a screen reader reads it; written by `luna.ui`. A plain entity (no UI node) under the code edit's `completion` part, one per option shown, best first, its text (the option's display text) the `luna-ui::text` blob. `index` is its place among the options shown, `selected` whether it is the selected one (`UiCodeEdit::completion_selected`). While options exist the part reads as a list box inside the code edit, which controls it and has the selected option as its active descendant; a reader's focus on an option selects it and a click accepts it. The options go when the popup closes."
+fields = [{name = index, type = u32}, {name = selected, type = bool}]

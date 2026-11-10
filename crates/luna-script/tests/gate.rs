@@ -485,7 +485,7 @@ fn api_call_us(backend: Backend) -> f64 {
         script(
             &mut app,
             "t.calls",
-            "[uses]\napis = [{ name = \"t.math.v1\", minor = 0 }]\n",
+            "uses.apis = [{name = \"t.math.v1\", minor = 0}]\n",
             r#"
             import { api, component, f32, system } from "luna";
             const N = component("t.calls::N", { value: f32 });
@@ -588,7 +588,7 @@ fn sin_ms(app: &mut App, engine: bool, reps: u32) -> f64 {
 fn luna_math_sin_on_v8_stays_within_3x_the_engines_math_sin() {
     let mut app = with_backend(Backend::V8, || {
         let mut app = app();
-        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.toml").unwrap();
+        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.luna").unwrap();
         app
     });
     let luna = sin_ms(&mut app, false, 20);

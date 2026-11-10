@@ -1,4 +1,0 @@
-# A script module that runs `luna.math` over fixed inputs, so tests compare its bits across
-# backends and with the Rust libm.
-name = "test.mathbits"
-version = "0.1.0"

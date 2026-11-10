@@ -1,0 +1,105 @@
+// luna.logic: timers, state machines, app states, tags and randomness as POD data.
+[docs]
+
+[entry op.logic.timer kind=operation]
+summary = "Run something on a timer: spawn a `Timer` and read its `TimerFired` events."
+keywords = ["timer", "delay", "cooldown", "repeat", "every n seconds", "计时器"]
+goal = "A gameplay system reacts every period, on the same fixed steps in every run."
+steps = [
+    "Spawn an entity with `luna-logic::Timer` (in `script.eval`, `luna.world.spawn`): `remaining`, `period` and `flags` (1 repeat, 2 paused, 4 count in steps instead of seconds).",
+    "Let fixed steps run; `luna.logic.timers` ticks every timer before `fixed.gameplay`.",
+    "Read the `luna-logic::TimerFired` channel (`luna.world.events(TimerFired, since)`): one record per firing with the entity and how often it fired.",
+]
+refs = [luna-logic::Timer, luna-logic::TimerFired]
+
+[example lang=eval title="A timer firing every two fixed steps; read its firings in a later eval"]
+code = """
+    import { Timer, TimerFired } from "luna.logic";
+    const timer = luna.world.spawn([[Timer, { remaining: 2, period: 2, flags: 5 }]]);
+    const fired = luna.world.events(TimerFired, 0);
+    return { timer, firings: fired.len, next: fired.next };
+    """
+
+[entry op.logic.state_machine kind=operation]
+summary = "Drive an entity through states with a data-defined state machine and read its changes."
+keywords = ["state machine", "fsm", "states", "transition", "状态机"]
+goal = "An entity's state changes by rules held in components, and every change is an event."
+steps = [
+    "Spawn a `luna-logic::StateMachineDef` entity and its `luna-logic::Transition` children (from, to, condition: a timer fired, an event, a tag present or absent, a field compare).",
+    "Give the entity a `luna-logic::StateMachine` naming the definition and its start state.",
+    "Read the `luna-logic::StateChanged` channel (`luna.world.events(StateChanged, since)` in `script.eval`); entities with `luna-logic::StateScoped` are despawned when the app leaves their state.",
+]
+refs = [
+    luna-logic::StateMachineDef,
+    luna-logic::Transition,
+    luna-logic::StateMachine,
+    luna-logic::StateChanged,
+]
+
+[entry luna-logic::Timer kind=component]
+summary = "A countdown ticked once per fixed step by `luna.logic.timers` with `FixedTime.dt` (or by one with `TIMER_STEPS`)."
+details = "A countdown ticked once per fixed step by `luna.logic.timers` with `FixedTime.dt` (or by one with `TIMER_STEPS`). When `remaining` runs out the timer fires: `fired` grows and a `TimerFired` record is sent. A repeating timer adds `period` to `remaining` (firing once per period that ended this step, or once per step for a `period` of 0 or less); a one-shot timer sets `TIMER_DONE`."
+fields = [
+    {name = remaining, type = f32},
+    {name = period, type = f32},
+    {name = flags, type = u32},
+    {name = fired, type = u32},
+]
+
+[entry luna-logic::StateMachine kind=component]
+summary = "A state machine instance."
+details = "A state machine instance. `def` names the entity holding its `StateMachineDef`; `state` and `previous` are state symbols, `entered_step` the fixed step it entered `state`. Writing a state symbol to `next` requests that state: it is entered at the next evaluation, before any transition. A machine without a state enters its definition's initial state."
+fields = [
+    {name = def, type = entity},
+    {name = entered_step, type = u64},
+    {name = state, type = u32},
+    {name = previous, type = u32},
+    {name = next, type = u32},
+]
+
+[entry luna-logic::StateMachineDef kind=component]
+summary = "A state machine definition: the initial state symbol."
+details = "A state machine definition: the initial state symbol. Its transitions are the `Transition` components of its children, in sibling order."
+fields = [{name = initial, type = u32}]
+
+[entry luna-logic::Transition kind=component]
+summary = "One transition of a definition, on a child of the definition entity."
+details = "One transition of a definition, on a child of the definition entity: from `from` (or any state for `NONE`, 4294967295) to `to` when the condition `on` holds: 0 `ON_TIMER` (a `TimerFired` for the machine's entity since the last evaluation), 1 `ON_EVENT` (an event aimed at the machine on the channel whose record name is the symbol `channel`), 2 `ON_TAG` and 3 `ON_NO_TAG` (the machine's entity holds a tag, or none, in the subtree of the symbol `tag`, spilled tags included), 4 `ON_FIELD` (the field named by the symbol `field` of the component named by the symbol `component` on the machine's entity compares to `value` by `op`: 0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=; false without the component or a numeric scalar field of that name). Among the transitions that hold, the highest `priority` wins, then the first in sibling order. Edits apply from the next evaluation."
+fields = [
+    {name = from, type = u32},
+    {name = to, type = u32},
+    {name = on, type = u32},
+    {name = channel, type = u32},
+    {name = priority, type = i32},
+    {name = tag, type = u32},
+    {name = component, type = u32},
+    {name = field, type = u32},
+    {name = op, type = u32},
+    {name = value, type = f64},
+]
+
+[entry luna-logic::StateScoped kind=component]
+summary = "Despawned (with its subtree) when the app state `state` is left."
+fields = [{name = state, type = u32}]
+
+[entry luna-logic::Tags kind=component]
+summary = "An entity's tags: symbols with dotted names (`status.burning`), the first `count` of `ids`, sorted."
+details = "An entity's tags: symbols with dotted names (`status.burning`), the first `count` of `ids`, sorted. Adding or removing a tag writes this component and never moves the entity between tables. With all 15 places taken, more tags spill into the blob `luna-logic::tags` on the entity (their symbols as sorted little-endian u32s); removing an inline tag moves a spilled one into its place. In Rust, `add_tag`, `remove_tag`, `has_tag`, `tags_of` and `TagQuery::matches_entity` see both; `Tags::insert`, `remove`, `has` and `TagQuery::matches` the inline ones only."
+fields = [{name = count, type = u32}, {name = ids, type = "u32[15]"}]
+
+[entry luna-logic::Rng kind=component]
+summary = "A xoshiro128** generator."
+details = "A xoshiro128** generator. The `luna.logic` singleton holds one (seed 0 unless the game writes another); entities may hold their own, from `Rng::for_entity`."
+fields = [{name = state, type = "u32[4]"}]
+
+[entry luna-logic::TimerFired kind=channel]
+summary = "Sent to the `luna-logic::TimerFired` channel when `entity`'s timer fires: `count` periods ended in this step, `fired` is the timer's total after it."
+fields = [{name = entity, type = entity}, {name = count, type = u32}, {name = fired, type = u32}]
+
+[entry luna-logic::StateChanged kind=channel]
+summary = "Sent to the `luna-logic::StateChanged` channel when `entity`'s machine leaves `from` (`NONE` when it had no state) for `to`."
+fields = [{name = entity, type = entity}, {name = from, type = u32}, {name = to, type = u32}]
+
+[entry luna.logic kind=singleton]
+summary = "The `luna.logic` singleton: holds `luna-logic::StateMachine`, `luna-logic::Rng` and the state machines' channel positions."
+details = "The `luna.logic` singleton: holds the app state's `luna-logic::StateMachine`, the shared `luna-logic::Rng`, and the blobs `luna-logic::state_cursors` and `luna-logic::app_state_cursors`: where `luna.logic.states` and `luna.logic.app_state` read each channel, as pairs of little-endian u64s (the symbol of the channel's record name, the sequence number of the next event to read). Being World data, a restored snapshot rewinds them with the machines, so a rolled-back step sees its events again."

@@ -51,8 +51,8 @@ impl Module for BodiesModule {
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![(
-            "crates/luna-demo/docs/bodies.toml",
-            include_str!("../docs/bodies.toml"),
+            "crates/luna-demo/docs/bodies.luna",
+            include_str!("../docs/bodies.luna"),
         )]
     }
 

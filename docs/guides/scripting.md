@@ -11,7 +11,7 @@ luna has three ways to add a module (ADR 0023): a Rust crate built as a native s
 A game adds its script modules at startup, natively from their directory, in the web build from their text (`luna_script::load_files`, without docs):
 
 ```rust
-    luna_script::load(&mut app, "examples/guide/spin.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
 ```
 
 Agents and tools add one with the capability `script.load { path }` and list them with `script.list` (backend, trust, entry file and the last error with its TypeScript position).
@@ -22,43 +22,33 @@ A module is one directory:
 
 ```text
 crates/luna-script/examples/guide/
-  spin.toml          the manifest, read before any code runs
+  spin.luna          the manifest, read before any code runs
   spin.ts            the entry module: exports load (and optionally unload)
   spin.test.ts       its tests (§13)
-  docs/spin.toml     structured docs, as for any module
-  api/<table>.json   API tables it provides, with their .lock.json (§7)
+  docs/spin.luna     structured docs, as for any module
+  api/<table>.luna   API tables it provides, with their .lock.luna (§7)
 ```
 
-The manifest is the module manifest in TOML, the same keys as a hot module's sidecar; the entry file is its stem with `.ts` (or `.js`). `[limits]` applies only when the module runs sandboxed (§10):
+The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.ts` (or `.js`). `limits` applies only when the module runs sandboxed (§10):
 
-```toml
-# The example spin script module's manifest, read before any of its code runs. Its entry file is
-# `spin.ts` beside it.
-name = "game.spin"
+```luna
+// The example spin script module's manifest, read before any of its code runs. Its entry file is
+// `spin.ts` beside it.
+[module game.spin]
 version = "0.1.0"
+provides.labels = [game.spin.rotate]
+contract.components = [game.spin::Spin]
+// Transform is an input of luna.scene.
+grants.world_write = [luna.scene]
+// Applied when luna.script sandboxes its script modules.
+limits.fuel_per_frame = 10000000
+limits.memory_mb = 16
 docs = "docs"
 
-[[requires]]
-name = "luna.scene"
-version = "^0.1"
-
-[provides]
-labels = ["game.spin.rotate"]
-
-[contract]
-components = ["game.spin::Spin"]
-
-# Transform is an input of luna.scene.
-[grants]
-world_write = ["luna.scene"]
-
-# Applied when luna.script sandboxes its script modules.
-[limits]
-fuel_per_frame = 10_000_000
-memory_mb = 16
+[requires luna.scene version="^0.1"]
 ```
 
-Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (in `[[requires]]`, or the provider of a table in `[uses]`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
+Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (a `[requires]` section, or the provider of a table in `uses.apis`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
 
 ```ts
 import { component, f32, system } from "luna";
@@ -110,7 +100,7 @@ export const Gain = component("example.counter_js::Gain", { value: u32 }, { defa
 export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
 ```
 
-Names follow `<module>::<Type>` and the manifest's `[contract]` lists them; `check_module` compares the list with what `load` registered. A script can register the contract of a module written in another language under that module's names, as `game.combat` does with `luna-example-gameplay::Health`, so the two are swappable implementations of one contract. Reloading with a changed layout of the module's own component migrates its rows by field name; registering another module's component with a different layout is `CONFLICT`.
+Names follow `<module>::<Type>` and the manifest's `contract.*` lines list them; `check_module` compares the list with what `load` registered. A script can register the contract of a module written in another language under that module's names, as `game.combat` does with `luna-example-gameplay::Health`, so the two are swappable implementations of one contract. Reloading with a changed layout of the module's own component migrates its rows by field name; registering another module's component with a different layout is `CONFLICT`.
 
 `singleton(name)` creates or finds the module's singleton entity (created in `load` and in capabilities, found in a chunk), `symbol(name)` interns a symbol and `symbolName(id)` reads it back, `blob(name)` names a blob. `utf8` and `fromUtf8` turn text into blob bytes and back.
 
@@ -163,14 +153,11 @@ Everything that must persist is in the World: components, blobs, singletons. Mod
 
 ## 7. API tables
 
-A table's description lives beside the manifest in `api/<name>.json` with its lock file `api/<name>.lock.json`, the format every module uses, and `crates/luna-abi/tests/abi_append_only.rs` checks it append-only. The manifest lists what it provides and uses:
+A table's description lives beside the manifest in `api/<name>.luna` with its lock file `api/<name>.lock.luna`, the format every module uses (`[api <name> minor=<n>]` and a `[function]` section per entry), and `crates/luna-abi/tests/abi_append_only.rs` checks it append-only. The manifest lists what it provides and uses:
 
-```toml
-[provides]
-apis = [{ name = "game.turret.v1", minor = 0 }]
-
-[uses]
-apis = [{ name = "luna.physics.query.v1", minor = 0 }]
+```luna
+provides.apis = [{name = game.turret.v1, minor = 0}]
+uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 ```
 
 **Use.** `api.use(table)` in `load` takes the contract module's constant (or the table's name) and returns a wrapper whose entries take the input record and return the output record (reused by the next call of the same entry); a negative status throws `luna.Status`. The host knows the call in progress, so the wrapper takes no chunk. An `exclusive` entry called from a chunk throws `WRONG_PHASE`; a chunk calls `chunk` entries:
@@ -182,7 +169,7 @@ apis = [{ name = "luna.physics.query.v1", minor = 0 }]
         });
 ```
 
-**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.json`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.world.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
+**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.world.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
 
 ```ts
   api.provide("game.turret.v1", {
@@ -240,7 +227,7 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 |---|---|---|
 | grants | what the manifest asks for | the same, except `modules` and `io_write` |
 | checks | every call against the declaration, grants and ownership | the same |
-| limits | none: a module that loops hangs the frame, as native code would | `[limits]`: `fuel_per_frame` interpreter checkpoints per frame, `memory_mb`, a 512 KiB stack; out of any is `LIMIT` |
+| limits | none: a module that loops hangs the frame, as native code would | the manifest's `limits`: `fuel_per_frame` interpreter checkpoints per frame, `memory_mb`, a 512 KiB stack; out of any is `LIMIT` |
 | backend | the browser's JS engine on the web, V8 natively with `luna-script`'s feature `v8`, else QuickJS-NG | QuickJS-NG, natively and in the web build |
 
 `script.eval` always runs sandboxed on QuickJS-NG. The same source runs on every backend, and a module's tests run it on each one built (§13).
@@ -261,11 +248,10 @@ Every backend removes the globals that read time, randomness or the collector be
 
 The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) differ between engines, and even between QuickJS-NG natively and in the web build. A module that must give the same bits everywhere says so in its manifest:
 
-```toml
-name = "example.orbit"
+```luna
+[module example.orbit]
 version = "0.1.0"
-docs = "docs"
-determinism = "platform"
+determinism = platform
 ```
 
 Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic.
@@ -305,7 +291,7 @@ The Rust side runs them with `luna_script::testing::check_script_module(make_app
 fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/spin.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
     app
 }
 

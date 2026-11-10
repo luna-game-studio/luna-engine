@@ -766,8 +766,8 @@ impl Module for RendererModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-renderer/docs/renderer.toml",
-            include_str!("../docs/renderer.toml"),
+            "crates/luna-renderer/docs/renderer.luna",
+            include_str!("../docs/renderer.luna"),
         )]
     }
 
@@ -811,7 +811,7 @@ impl Module for RendererModule {
             handle.with(|r| r.frame(world));
         });
         ctx.provide_api(
-            include_str!("../api/luna.renderer.procedural.v1.json"),
+            include_str!("../api/luna.renderer.procedural.v1.luna"),
             procedural::serve,
         )?;
         caps::register(ctx, &self.handle)

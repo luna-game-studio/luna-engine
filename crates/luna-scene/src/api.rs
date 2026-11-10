@@ -79,11 +79,11 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register::<PrefabInstance>();
     world.register_blob(SCENE_BLOB);
     world.register_blob(VALUE_BLOB);
-    ctx.provide_api(include_str!("../api/luna.scene.v1.json"), scene_entry)?;
+    ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
     let registry = Registry::default();
     let r = registry.clone();
     ctx.provide_api(
-        include_str!("../api/luna.scene.codec.v2.json"),
+        include_str!("../api/luna.scene.codec.v2.luna"),
         move |call| register_codec(&r, call),
     )?;
     capabilities(ctx, registry)

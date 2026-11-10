@@ -1,0 +1,8 @@
+// The jump module's manifest, read by the host before the module's code loads. It sits beside
+// the built file as `jump.luna` (next to `libjump.so`).
+[module jump]
+version = "0.1.0"
+abi = "2.4"
+docs = "docs"
+
+[requires luna.platform version="*"]

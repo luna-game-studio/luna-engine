@@ -55,7 +55,7 @@ impl Module for Math {
     }
 }
 
-const USES_MATH: &str = "[uses]\napis = [{ name = \"t.math.v1\", minor = 0 }]\n";
+const USES_MATH: &str = "uses.apis = [{name = \"t.math.v1\", minor = 0}]\n";
 
 #[test]
 fn a_script_calls_a_chunk_entry_from_a_chunk_and_an_exclusive_one_from_a_capability() {
@@ -151,7 +151,7 @@ fn a_script_calls_a_native_modules_api() {
     script(
         &mut app,
         "t.watch",
-        "[uses]\napis = [{ name = \"counter.v1\", minor = 0 }]\n",
+        "uses.apis = [{name = \"counter.v1\", minor = 0}]\n",
         r#"
         import { api, capability, component, entity, system, u32 } from "luna";
         import { counter, Counter } from "counter";
@@ -195,16 +195,19 @@ fn a_script_calls_a_native_modules_api() {
     assert_eq!(u32_of(&app, counted, "counter::Counter"), Some(now + 10));
 }
 
-const BOOM: &str = r#"{
-  "api": {"name": "t.boom.v1", "minor": 0},
-  "functions": [
-    {"name": "poke", "since": 0, "thread": "chunk",
-     "input": {"name": "Number", "size": 4, "align": 4,
-               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
-     "output": {"name": "Number", "size": 4, "align": 4,
-                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}}
-  ]
-}"#;
+const BOOM: &str = r#"
+[api t.boom.v1 minor=0]
+
+[function poke since=0 thread=chunk]
+input.name = Number
+input.size = 4
+input.align = 4
+input.fields = [{name = value, offset = 0, kind = u32, count = 1}]
+output.name = Number
+output.size = 4
+output.align = 4
+output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
+"#;
 
 luna_app::api_facade! {
     mod boom = "t.boom.v1" {
@@ -240,7 +243,7 @@ fn the_provider_script_faulting_suspends_its_users() {
     script_with(
         &mut app,
         "t.boom",
-        "[provides]\napis = [{ name = \"t.boom.v1\", minor = 0 }]\n",
+        "provides.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
         r#"
         import { api } from "luna";
         export function load() {
@@ -252,14 +255,14 @@ fn the_provider_script_faulting_suspends_its_users() {
           });
         }
         "#,
-        &[("api/t.boom.v1.json", BOOM)],
+        &[("api/t.boom.v1.luna", BOOM)],
     )
     .unwrap();
     app.add_module(Poker).unwrap();
     script(
         &mut app,
         "t.also",
-        "[uses]\napis = [{ name = \"t.boom.v1\", minor = 0 }]\n",
+        "uses.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
         r#"import { api } from "luna"; export function load() { api.use("t.boom.v1"); }"#,
     )
     .unwrap();
@@ -284,11 +287,11 @@ fn a_provided_table_needs_its_description_beside_the_manifest() {
     let r = script(
         &mut app,
         "t.boom",
-        "[provides]\napis = [{ name = \"t.boom.v1\", minor = 0 }]\n",
+        "provides.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
         r#"import { api } from "luna"; export function load() { api.provide("t.boom.v1", {}); }"#,
     );
     let why = r.unwrap_err().to_string();
-    assert!(why.contains("api/t.boom.v1.json"), "{why}");
+    assert!(why.contains("api/t.boom.v1.luna"), "{why}");
 }
 
 #[test]
@@ -297,7 +300,7 @@ fn a_capability_invokes_capabilities_its_grants_open() {
     script(
         &mut app,
         "t.inv",
-        "[grants]\ninvoke = [\"script\", \"inv\"]\n",
+        "grants.invoke = [\"script\", \"inv\"]\n",
         r#"
         import { capability } from "luna";
         export function load() {

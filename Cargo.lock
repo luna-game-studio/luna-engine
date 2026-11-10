@@ -2547,12 +2547,12 @@ dependencies = [
  "luna-abi",
  "luna-ecs",
  "luna-example-hot-counter",
+ "luna-format",
  "parking_lot",
  "rayon",
  "semver",
  "serde",
  "serde_json",
- "toml",
 ]
 
 [[package]]

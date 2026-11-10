@@ -9,9 +9,10 @@
 
 Sources: capability descriptors (summary, since), component and channel layouts (fields and
 kinds) with the Rust doc comments of their structs, API table descriptions (`crates/*/api/
-*.json`: `doc`, input and output fields), and `abi.json` with the comments of `luna.h` for host
-and C functions. Each draft is appended to the module's first doc file, or for a component named
-`<crate>::X` to that crate's first doc file.
+*.luna`: `doc`, input and output fields), and `abi.json` with the comments of `luna.h` for host
+and C functions. Each draft is an `[entry <id> kind=…]` section appended to the module's first
+doc file (a new file starts with `[docs]`), or for a component named `<crate>::X` to that
+crate's first doc file.
 """
 
 import json
@@ -23,8 +24,17 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_SUMMARY = 160
 
 
-def toml_str(s):
+WORD = re.compile(r"^[A-Za-z_]([A-Za-z0-9_.\-]|::(?=.))*$")
+
+
+def text_str(s):
+    """A string value of the text format; JSON's escapes are a subset of its own."""
     return json.dumps(s, ensure_ascii=False)
+
+
+def name_str(s):
+    """A name: a word when it is one, else a string."""
+    return s if WORD.match(s) and s not in ("true", "false", "none", "inf", "nan") else text_str(s)
 
 
 def clean(text):
@@ -112,38 +122,55 @@ def field_lines(fields, docs):
         if f.get("count", 1) != 1:
             ty += f"[{f['count']}]"
         s = docs.get(f["name"])
-        s = f", summary = {toml_str(clean(s))}" if s else ""
-        out.append(f"  {{ name = {toml_str(f['name'])}, type = {toml_str(ty)}{s} }},")
+        s = f", summary = {text_str(clean(s))}" if s else ""
+        out.append(f"    {{name = {name_str(f['name'])}, type = {name_str(ty)}{s}}},")
     return out
 
 
 def entry(id, kind, summary, extra=()):
-    lines = ["", "[[entry]]", f"id = {toml_str(id)}", f"kind = {toml_str(kind)}", f"summary = {toml_str(summary)}"]
+    head = f"[entry {id} kind={kind}]" if WORD.match(id) else f"[entry kind={kind}]\nid = {text_str(id)}"
+    lines = ["", head, f"summary = {text_str(summary)}"]
     return "\n".join(lines + list(extra)) + "\n"
 
 
 def api_docs():
-    """`{"<table>.<entry>": function description}` from every API table description."""
+    """`{"<table>.<entry>": {doc, input, output}}` from every API table description, with each
+    layout's name and fields (`{name, kind, count}`)."""
     out = {}
-    for path in ROOT.glob("crates/*/api/*.json"):
-        if path.name.endswith(".lock.json"):
+    for path in ROOT.glob("crates/*/api/*.luna"):
+        if path.name.endswith(".lock.luna"):
             continue
-        d = json.loads(path.read_text())
-        for f in d["functions"]:
-            out[f"{d['api']['name']}.{f['name']}"] = f
+        text = path.read_text()
+        table = re.search(r"^\[api (\S+)", text, re.M).group(1)
+        for sec in re.split(r"^(?=\[function )", text, flags=re.M)[1:]:
+            doc = re.search(r'^doc = (".*")$', sec, re.M)
+            f = {"doc": json.loads(doc.group(1)) if doc else ""}
+            for io in ("input", "output"):
+                name = re.search(rf"^{io}\.name = (\S+)$", sec, re.M)
+                found = re.search(rf"^{io}\.fields = \[(.*?)\]$", sec, re.M | re.S)
+                fields = re.findall(
+                    r"\{name = (\S+?), offset = \d+, kind = (\S+?), count = (\d+)\}",
+                    found.group(1) if found else "",
+                )
+                f[io] = {
+                    "name": name.group(1) if name else "",
+                    "fields": [{"name": n, "kind": k, "count": int(c)} for n, k, c in fields],
+                }
+            entry_name = re.match(r"\[function (\S+)", sec).group(1)
+            out[f"{table}.{entry_name}"] = f
     return out
 
 
 def draft(item, apis):
     kind, id, desc = item["kind"], item["id"], item.get("descriptor") or {}
     if kind == "capability":
-        extra = [f"since = {toml_str(desc['since'])}"] if desc.get("since") else []
+        extra = [f"since = {text_str(desc['since'])}"] if desc.get("since") else []
         return entry(id, kind, desc.get("summary") or "TODO", extra)
     if kind in ("component", "channel"):
         doc, fdocs = struct_doc(id)
         extra = []
         if doc and summary_of(doc) != clean(doc):
-            extra.append(f"details = {toml_str(clean(doc))}")
+            extra.append(f"details = {text_str(clean(doc))}")
         if desc.get("fields"):
             extra += ["fields = ["] + field_lines(desc["fields"], fdocs) + ["]"]
         return entry(id, kind, summary_of(doc) if doc else "TODO", extra)
@@ -155,11 +182,11 @@ def draft(item, apis):
         f = apis.get(id, {})
         extra = []
         if f.get("doc") and summary_of(f["doc"]) != clean(f["doc"]):
-            extra.append(f"details = {toml_str(f['doc'])}")
+            extra.append(f"details = {text_str(f['doc'])}")
         if f.get("input", {}).get("fields"):
             extra += ["params = ["] + field_lines(f["input"]["fields"], {}) + ["]"]
         if f.get("output", {}).get("name"):
-            extra.append(f"returns = {toml_str(f['output']['name'])}")
+            extra.append(f"returns = {text_str(f['output']['name'])}")
         return entry(id, kind, summary_of(f.get("doc", "TODO")), extra)
     return entry(id, kind, "TODO")
 
@@ -283,15 +310,25 @@ def header_comments():
 def existing_ids(files):
     ids = set()
     for f in files:
-        ids |= set(re.findall(r'^id = "([^"]+)"', f.read_text(), re.M))
+        text = f.read_text()
+        ids |= set(re.findall(r"^\[entry ([^ \]=]+)[ \]]", text, re.M))
+        ids |= set(re.findall(r'^id = "([^"]+)"', text, re.M))
     return ids
+
+
+def append(path, entries):
+    """Appends draft sections to a doc file, starting a new file with `[docs]`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = "" if path.exists() else "[docs]\n"
+    with open(path, "a") as fh:
+        fh.write(head + "".join(entries))
 
 
 def draft_abi():
     """Appends host and C function drafts missing from crates/luna-abi/docs."""
     abi = json.loads((ROOT / "crates/luna-abi/abi.json").read_text())
     docs = ROOT / "crates/luna-abi/docs"
-    have = existing_ids(docs.glob("*.toml"))
+    have = existing_ids(docs.glob("*.luna"))
     header = header_comments()
     out = {"host": [], "capi": []}
     for f in abi["functions"]:
@@ -300,21 +337,20 @@ def draft_abi():
         surface = f["surfaces"][0]
         text = f.get("doc") or header.get(f["name"], "")
         params = [
-            f"  {{ name = {toml_str(p['name'])}, type = {toml_str(p['type'])}, summary = {toml_str(param_summary(p['name']))} }},"
+            f"    {{name = {name_str(p['name'])}, type = {name_str(p['type'])}, summary = {text_str(param_summary(p['name']))}}},"
             for p in f["params"]
         ]
-        extra = [f"details = {toml_str(text)}"] if text and summary_of(text) != text else []
+        extra = [f"details = {text_str(text)}"] if text and summary_of(text) != text else []
         extra += ["params = ["] + params + ["]"] if params else []
-        extra += [f"returns = {toml_str(f['result'])}", f"since = \"2.{f['since']}\""]
+        extra += [f"returns = {text_str(f['result'])}", f"since = \"2.{f['since']}\""]
         if f.get("deprecated"):
-            extra.append(f"deprecated = {toml_str(f['deprecated'])}")
+            extra.append(f"deprecated = {text_str(f['deprecated'])}")
         kind = "host_function" if surface == "host" else "c_function"
         out[surface].append(entry(f["name"], kind, summary_of(text) if text else "TODO", extra))
     for surface, entries in out.items():
         if entries:
-            with open(docs / f"{surface}.toml", "a") as fh:
-                fh.write("".join(entries))
-            print(f"{len(entries)} drafts -> crates/luna-abi/docs/{surface}.toml")
+            append(docs / f"{surface}.luna", entries)
+            print(f"{len(entries)} drafts -> crates/luna-abi/docs/{surface}.luna")
 
 
 def main():
@@ -339,14 +375,11 @@ def main():
         if target is None:
             print(f"no doc file for {item['module']}: {key}", file=sys.stderr)
             continue
-        if not target.endswith(".toml"):
-            target += "/" + item["module"].rsplit(".", 1)[-1] + ".toml"
+        if not target.endswith(".luna"):
+            target += "/" + item["module"].rsplit(".", 1)[-1] + ".luna"
         by_file.setdefault(target, []).append(draft(item, apis))
     for target, entries in sorted(by_file.items()):
-        path = ROOT / target
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a") as fh:
-            fh.write("".join(entries))
+        append(ROOT / target, entries)
         print(f"{len(entries)} drafts -> {target}")
 
 

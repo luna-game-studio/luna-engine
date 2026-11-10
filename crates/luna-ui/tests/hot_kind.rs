@@ -33,8 +33,8 @@ fn install(test: &str) -> PathBuf {
     let dst = dir.join(format!("badge.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
     std::fs::copy(
-        workspace().join("crates/luna-example-hot-ui/badge.toml"),
-        dir.join("badge.toml"),
+        workspace().join("crates/luna-example-hot-ui/badge.luna"),
+        dir.join("badge.luna"),
     )
     .unwrap();
     let workspace = workspace();

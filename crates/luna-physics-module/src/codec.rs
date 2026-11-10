@@ -15,7 +15,7 @@ pub const CODEC: &str = "luna.physics.codec.v2";
 
 /// Provides the codec table and registers it for both blobs.
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../api/luna.physics.codec.v2.json"), codec)?;
+    ctx.provide_api(include_str!("../api/luna.physics.codec.v2.luna"), codec)?;
     let registry = ctx.api(codec_api::NAME)?;
     let world = ctx.world();
     let codec = world.intern(CODEC).0;

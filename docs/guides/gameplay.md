@@ -76,8 +76,8 @@ impl Module for CombatModule {
 
     fn docs(&self) -> Vec<DocFile> {
         vec![(
-            "crates/luna-example-gameplay/docs/combat.toml",
-            include_str!("../docs/combat.toml"),
+            "crates/luna-example-gameplay/docs/combat.luna",
+            include_str!("../docs/combat.luna"),
         )]
     }
 
@@ -155,35 +155,29 @@ impl Module for CombatModule {
 
 A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
-The module ships its docs in `docs/combat.toml`: an entry for each component and the channel, and an operation (`op.combat.damage_zone`) whose `invoke` example the docs check runs. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same entries beside its manifest.
+The module ships its docs in `docs/combat.luna` (kind `docs`: an `[entry <id> kind=…]` section per entry, each followed by its `[example]` sections): an entry for each component and the channel, and an operation (`op.combat.damage_zone`) whose `invoke` example the docs check runs. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same entries beside its manifest.
 
 ## 4. As a hot module
 
-Same data contract, same systems, built against `luna-abi` only, as a native shared library. `combat.toml` sits next to `libcombat.so`:
+Same data contract, same systems, built against `luna-abi` only, as a native shared library. `combat.luna` sits next to `libcombat.so`:
 
-```toml
-# The combat module's manifest, read by the host before the module's code loads. It sits beside
-# the built file as `combat.toml` (next to `libcombat.so`).
-name = "game.combat"
+```luna
+// The combat module's manifest, read by the host before the module's code loads. It sits beside
+// the built file as `combat.luna` (next to `libcombat.so`).
+[module game.combat]
 version = "0.1.0"
 abi = "2.5"
+contract.components = [
+    luna-example-gameplay::Health,
+    luna-example-gameplay::DamageZone,
+    luna-example-gameplay::Inside,
+]
+contract.channels = [luna-example-gameplay::HitEvent]
 docs = "docs"
 
-[[requires]]
-name = "luna.physics"
-version = "^0.1"
+[requires luna.physics version="^0.1"]
 
-[[requires]]
-name = "luna.logic"
-version = "^0.1"
-
-[contract]
-components = [
-    "luna-example-gameplay::Health",
-    "luna-example-gameplay::DamageZone",
-    "luna-example-gameplay::Inside",
-]
-channels = ["luna-example-gameplay::HitEvent"]
+[requires luna.logic version="^0.1"]
 ```
 
 Systems are declared as JSON. Both run once per fixed step on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton) and reach other entities with `get` and channels with `read_events`, as declared:
@@ -270,12 +264,10 @@ The script host does the same on behalf of a script module (§6): it adds the sc
 
 ## 6. As a TypeScript script module
 
-Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.toml`, is the hot module's without `abi` (scripts do not speak the C ABI) and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
+Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.luna`, is the hot module's without `abi` (scripts do not speak the C ABI) and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
 
-```toml
-[[requires]]
-name = "luna.core"
-version = "*"
+```luna
+[requires luna.core version="*"]
 ```
 
 The contract is declared with the runtime's field types under the Rust names, and the systems take the other modules' handles from their contract modules:

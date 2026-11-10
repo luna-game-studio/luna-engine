@@ -62,7 +62,7 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 /// `refs` name loaded entries; `errors` use status names of the status table; operations have a
 /// goal and steps; `invoke` examples run on a fresh App from `make_app`, and so do `eval`
 /// examples, through `script.eval`, when that App has it (with eval on). For a static module,
-/// the `*.toml` files in its doc directories are exactly the files it embeds.
+/// the `*.luna` files in its doc directories are exactly the files it embeds.
 ///
 /// With `LUNA_DOCS_DRAFT` set to a file path, each missing entry is appended to that file as one
 /// JSON line `{module, kind, id, descriptor}` for `tools/docs_draft.py`.

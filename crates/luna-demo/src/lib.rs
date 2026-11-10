@@ -119,7 +119,7 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
 /// Adds the example counter script module from its text, which works the same in the browser,
 /// where there are no files to read.
 fn load_example_script(app: &mut App) {
-    let manifest = include_str!("../../luna-script/examples/counter/counter.toml");
+    let manifest = include_str!("../../luna-script/examples/counter/counter.luna");
     let ts = include_str!("../../luna-script/examples/counter/counter.ts");
     luna::luna_script::load_files(app, manifest, "counter.ts", [("counter.ts", ts)])
         .expect("the example counter script module");

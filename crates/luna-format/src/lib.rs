@@ -16,7 +16,7 @@ use std::fmt;
 pub use de::from_document;
 pub use id::AssetId;
 pub use parse::parse;
-pub use ser::to_document;
+pub use ser::{attr, attr_word, to_document, word};
 pub use value::Value;
 pub use write::write;
 

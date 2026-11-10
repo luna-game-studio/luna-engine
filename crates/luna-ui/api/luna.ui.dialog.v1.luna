@@ -1,0 +1,44 @@
+[api luna.ui.dialog.v1 minor=0]
+
+[function add_button since=0 thread=exclusive]
+doc = "Adds a button to the row of dialog `dialog`: first, or last with `right` 1, beside a spacer of its own that shows and hides with it. Its text is its `luna-ui::text` blob (empty until set). With `action` (a symbol; 0 none) its press makes the dialog emit `custom_action` (`item` the button, payload the action's name) and leaves the dialog shown. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+status = [OK, NOT_FOUND]
+input.name = luna-ui::DialogAddButton
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = dialog, offset = 0, kind = entity, count = 1},
+    {name = action, offset = 8, kind = u32, count = 1},
+    {name = right, offset = 12, kind = u32, count = 1},
+]
+output.name = luna-ui::DialogButton
+output.size = 8
+output.align = 8
+output.fields = [{name = button, offset = 0, kind = entity, count = 1}]
+
+[function add_cancel_button since=0 thread=exclusive]
+doc = "Adds a Cancel button showing \"Cancel\" to the row of dialog `dialog`: first, or last when `luna-ui::UiSettings::swap_cancel_ok` puts OK first. Its press makes the dialog emit `canceled` and hide at the end of the frame. Returns the button. `NOT_FOUND` if `dialog` is no dialog."
+status = [OK, NOT_FOUND]
+input.name = luna-ui::DialogNode
+input.size = 8
+input.align = 8
+input.fields = [{name = dialog, offset = 0, kind = entity, count = 1}]
+output.name = luna-ui::DialogButton
+output.size = 8
+output.align = 8
+output.fields = [{name = button, offset = 0, kind = entity, count = 1}]
+
+[function remove_button since=0 thread=exclusive]
+doc = "Takes button `button` out of the row of dialog `dialog`, leaving it without a parent, and despawns its spacer. `NOT_FOUND` if `dialog` is no dialog, `INVALID` if `button` is the OK button or no button of the dialog."
+status = [OK, NOT_FOUND, INVALID]
+input.name = luna-ui::DialogButtonOf
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = dialog, offset = 0, kind = entity, count = 1},
+    {name = button, offset = 8, kind = entity, count = 1},
+]
+output.name = luna-ui::DialogDone
+output.size = 0
+output.align = 1
+output.fields = []

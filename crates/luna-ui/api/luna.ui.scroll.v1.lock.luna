@@ -1,0 +1,32 @@
+[api luna.ui.scroll.v1 minor=0]
+
+[function set_scroll since=0 thread=exclusive]
+doc = "Scrolls scroll container `node` horizontally (`vertical` 0) or vertically (1) to `value` pixels, clamped to its scroll bar's range (Godot's `set_h_scroll` and `set_v_scroll`). The bar emits `value_changed` when it moved; a finger drag or fling of the container ends, with `scroll_ended` when it had scrolled. Cause api. `NOT_FOUND` if `node` is no scroll container."
+status = [OK, NOT_FOUND]
+input.name = luna-ui::ScrollSet
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = value, offset = 8, kind = i32, count = 1},
+    {name = vertical, offset = 12, kind = u32, count = 1},
+]
+output.name = luna-ui::ScrollDone
+output.size = 0
+output.align = 1
+output.fields = []
+
+[function ensure_visible since=0 thread=exclusive]
+doc = "Scrolls scroll container `node` by the least that shows its descendant `control` whole, from the last layout (Godot's `ensure_control_visible`); a control larger than the view shows its right and bottom end. Axes whose bar cannot move stay. `NOT_FOUND` if `node` is no scroll container, `INVALID` if `control` is not inside it."
+status = [OK, NOT_FOUND, INVALID]
+input.name = luna-ui::ScrollEnsure
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = control, offset = 8, kind = entity, count = 1},
+]
+output.name = luna-ui::ScrollDone
+output.size = 0
+output.align = 1
+output.fields = []

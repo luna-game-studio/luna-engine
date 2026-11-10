@@ -1,0 +1,272 @@
+// luna.renderer: the GPU-driven deferred pipeline, its components, settings and capabilities.
+[docs]
+
+[entry op.render.deferred kind=operation]
+summary = "How a frame is drawn: GPU cluster culling, a visibility buffer, material resolve into a G-buffer, lighting, tonemap."
+details = "Every opaque mesh is drawn as clusters of a `luna-vgeo` mesh. Culling runs on the GPU (instances, then a BVH down to clusters, with the LOD cut, frustum, back-face and two-pass HZB occlusion tests). Rasterization writes only a visibility buffer (cluster and triangle id) and depth; a compute material resolve rebuilds each pixel's surface into the G-buffer (`albedo_metal`, `normal_rough`, `emissive`), a compute lighting pass shades it into HDR, and a tonemap writes the output. Modules add GPU work as `RenderPass` entities in render slots."
+keywords = [
+    "deferred rendering",
+    "延迟渲染",
+    "visibility buffer",
+    "gbuffer",
+    "pipeline",
+    "frame",
+    "virtual geometry",
+    "渲染",
+]
+goal = "Know what the renderer draws each frame and which switches change it."
+steps = [
+    "Spawn `Camera`, `DirectionalLight` / `PointLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
+    "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
+    "Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod) and tune culling (`lod_threshold_px`, `occlusion`, `backface_culling`) by setting `luna-renderer::RenderSettings` on the `luna.renderer` singleton with `script.eval`.",
+    "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.frame.describe`.",
+]
+refs = [render.stats, luna-renderer::RenderSettings, render.screenshot, render.frame.describe]
+
+[example lang=eval title="Show normals, then read the frame's counters"]
+code = """
+    import { RenderSettings } from "luna.renderer";
+    luna.world.set(luna.world.singleton("luna.renderer"), RenderSettings, { debug_view: 2 });
+    return luna.invoke("render.stats", {});
+    """
+
+[entry op.render.scene kind=operation]
+summary = "Build a small lit scene for the renderer from data: a mesh, a material, an instance, a camera and a light."
+keywords = ["scene", "mesh", "material", "camera", "light", "draw something"]
+goal = "Something visible on screen, built only from entity edits and API calls in one eval."
+steps = [
+    "In `script.eval`, make a mesh with `luna.renderer.procedural.v1` `sphere` and a texture with its `checker`.",
+    "Spawn a `luna-renderer::Material` entity naming the texture in `base_color_tex`.",
+    "Spawn an entity with `luna-renderer::MeshInstance` (mesh, material) and `luna-scene::Transform`.",
+    "Make sure a `luna-renderer::Camera` and a `luna-renderer::DirectionalLight` exist, then check `render.stats` for visible instances.",
+]
+refs = [
+    luna.renderer.procedural.v1.sphere,
+    luna.renderer.procedural.v1.checker,
+    luna-renderer::Material,
+    luna-renderer::MeshInstance,
+    render.stats,
+]
+
+[example lang=eval title="A checkered ball three meters up"]
+code = """
+    import { procedural, Material, MeshInstance } from "luna.renderer";
+    import { Transform } from "luna.scene";
+    const renderer = luna.api(procedural);
+    const mesh = renderer.sphere({ subdivisions: 8 }).mesh;
+    const texture = renderer.checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [1, 1, 1, 1] }).texture;
+    const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], roughness: 0.5, base_color_tex: texture }]]);
+    return luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh, material }]]);
+    """
+
+[entry render.frame.describe kind=capability]
+summary = "The last frame's render graph: passes, resource uses, barriers and lifetimes."
+
+[entry render.screenshot kind=capability]
+summary = "Writes the last frame as a PNG file and returns its path (native only)."
+
+[entry render.stats kind=capability]
+summary = "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles."
+details = "Never waits for the GPU. Besides the instance, mesh, material, debug, strand, dynamic mesh, slot and UI counts it reports `uploaded_bytes` (bytes the last frame wrote to GPU buffers and textures: 0 for a frame where nothing changed), `graph_build_us` (microseconds spent building and compiling the frame's render graph) and `views` (the main view plus one per camera with a target texture). `visible_*` and the other cull counts are the main view's, from a recent frame."
+
+[entry luna-renderer::MeshInstance kind=component]
+summary = "Draws mesh entity `mesh` with material entity `material` at the entity's pose."
+details = "Draws mesh entity `mesh` with material entity `material` (none: the default material) at the entity's `luna-scene` pose (`RenderTransform`, else `GlobalTransform`) while it is visible. Cluster slot `s` of the mesh draws slot `s` of the material (see `Material`)."
+fields = [{name = mesh, type = entity}, {name = material, type = entity}]
+
+[entry luna-renderer::DirectionalLight kind=component]
+summary = "Light arriving from infinitely far along `direction` (the way it travels)."
+fields = [
+    {name = direction, type = "f32[3]"},
+    {name = color, type = "f32[3]"},
+    {name = illuminance, type = f32},
+]
+
+[entry luna-renderer::PointLight kind=component]
+summary = "Light emitted from the entity's `GlobalTransform` position, fading out at `range`."
+fields = [
+    {name = color, type = "f32[3]"},
+    {name = intensity, type = f32},
+    {name = range, type = f32},
+]
+
+[entry luna-renderer::Mesh kind=component]
+summary = "A mesh asset; its geometry is the entity's `luna-renderer::mesh` blob (LVGM). Despawning it frees the mesh on the GPU."
+
+[entry luna-renderer::Material kind=component]
+summary = "Surface parameters and textures (Texture entities) for clusters drawn with this material entity."
+fields = [
+    {name = base_color, type = "f32[4]"},
+    {name = metallic, type = f32},
+    {name = roughness, type = f32},
+    {name = emissive, type = "f32[3]"},
+    {name = base_color_tex, type = entity},
+    {name = normal_tex, type = entity},
+    {name = metal_rough_tex, type = entity},
+]
+
+[example lang=eval title="Spawn a light grey material, then make it shinier"]
+code = """
+    import { Material } from "luna.renderer";
+    const m = luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
+    luna.world.set(m, Material, { metallic: 1, roughness: 0.1 });
+    return { material: m, fields: luna.world.get(m, Material) };
+    """
+
+[entry luna-renderer::Texture kind=component]
+summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
+details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its mips."
+fields = [{name = width, type = u32}, {name = height, type = u32}]
+
+[entry luna-renderer::RenderSettings kind=component]
+summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.world.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
+fields = [
+    {name = debug_view, type = u32},
+    {name = lod_threshold_px, type = f32},
+    {name = occlusion, type = bool},
+    {name = backface_culling, type = bool},
+]
+
+[example lang=eval title="Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"]
+code = """
+    import { RenderSettings } from "luna.renderer";
+    const renderer = luna.world.singleton("luna.renderer");
+    luna.world.set(renderer, RenderSettings, { debug_view: 3 });
+    return luna.world.get(renderer, RenderSettings);
+    """
+
+[example lang=eval title="Tune culling: coarser LODs, no occlusion or back-face culling"]
+code = """
+    import { RenderSettings } from "luna.renderer";
+    const renderer = luna.world.singleton("luna.renderer");
+    luna.world.set(renderer, RenderSettings, { lod_threshold_px: 4, occlusion: false, backface_culling: false });
+    return luna.world.get(renderer, RenderSettings);
+    """
+
+[entry luna-renderer::GpuBuffer kind=component]
+summary = "A buffer the renderer keeps across frames."
+fields = [{name = size, type = u32}, {name = usage, type = u32}]
+
+[entry luna-renderer::GpuTexture kind=component]
+summary = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`."
+details = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`: `GpuTexture::SAMPLED`, `GpuTexture::STORAGE` and `GpuTexture::RENDER_TARGET`, or-ed. Its optional `luna-renderer::pixels` blob (texels rows top to bottom, exactly `width * height` of them) is uploaded whenever it is set."
+fields = [
+    {name = width, type = u32},
+    {name = height, type = u32},
+    {name = format, type = u32},
+    {name = usage, type = u32},
+]
+
+[entry luna-renderer::GpuReadback kind=component]
+summary = "Copies `size` bytes (a multiple of 4) from byte `offset` of `GpuBuffer` entity `source` back every frame, after the frame's passes ran."
+details = "Copies `size` bytes (a multiple of 4) from byte `offset` of `GpuBuffer` entity `source` back every frame, after the frame's passes ran. Each copy lands in this entity's `READBACK_BLOB` some frames later; the newest that arrived replaces the blob."
+fields = [{name = source, type = entity}, {name = offset, type = u32}, {name = size, type = u32}]
+
+[entry luna-renderer::RenderPass kind=component]
+summary = "GPU work recorded every frame at slot `slot` (the symbol of a `Slot` name), in `order` among the slot's passes (then by entity)."
+details = "GPU work recorded every frame at slot `slot` (the symbol of a `Slot` name), in `order` among the slot's passes (then by entity). `shader` names an entity whose `WGSL_BLOB` holds the WGSL; the pass's `BINDINGS_BLOB` says what its group 0 bindings bind. `kind` is `RenderPass::COMPUTE` (entry `main`, dispatching `groups` workgroups, or the arguments at `args_offset` of `GpuBuffer` `args` when set), `RenderPass::FULLSCREEN` (entry `fs_main` drawn over every pixel of the target) or `RenderPass::INDIRECT_DRAW` (entries `vs_main` and `fs_main`, one indirect draw with the arguments at `args_offset` of `args`). Draws go into `GpuTexture` `target`, or without one into the slot's frame image (`Slot::target`). A pass that samples the frame image it draws into sees the image as it was before the pass."
+fields = [
+    {name = shader, type = entity},
+    {name = args, type = entity},
+    {name = target, type = entity},
+    {name = slot, type = u32},
+    {name = kind, type = u32},
+    {name = order, type = i32},
+    {name = groups, type = "u32[3]"},
+    {name = args_offset, type = u32},
+]
+
+[entry luna.renderer kind=singleton]
+summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`."
+
+[entry luna-renderer::Camera kind=component]
+summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."
+details = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead. Nonzero `active` marks a camera that renders: without `target` it is the main camera (the first such one in entity order), drawn to the frame output; with `target`, a `luna-renderer::GpuTexture` entity of format `RGBA8` and usage `RENDER_TARGET`, it renders a view of its own into that texture every frame, sized to it (the scene only: no overlay, UI or slot passes). Passes and UI drawing later in the frame sample the finished view. `render.stats` counts the views in `views`."
+fields = [
+    {name = fov_y, type = f32},
+    {name = near, type = f32},
+    {name = active, type = u32},
+    {name = target, type = entity},
+]
+
+[entry luna-renderer::UiDrawList kind=component]
+summary = "A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by `layer`, then entity)."
+details = "A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by `layer`, then entity). Its blobs hold the primitives (`UI_PRIMS_BLOB`), the order list (`UI_ORDER_BLOB`), transform and clip entries (`UI_XFORMS_BLOB`, `UI_CLIPS_BLOB`) and the batches (`UI_BATCHES_BLOB`). Every publish adds one to `version` and lists in `UI_CHANGES_BLOB` what it changed, so the renderer uploads only that."
+fields = [{name = layer, type = i32}, {name = version, type = u32}]
+
+[entry luna-renderer::UiDrawTexture kind=component]
+summary = "A texture UI primitives sample as texture `id`: `width * height` RGBA8 texels (sRGB-encoded, straight alpha, rows top to bottom) in `PIXELS_BLOB`."
+details = "A texture UI primitives sample as texture `id`: `width * height` RGBA8 texels (sRGB-encoded, straight alpha, rows top to bottom) in `PIXELS_BLOB`. Every publish adds one to `version` and lists the rectangles it wrote in `UI_WRITTEN_BLOB`."
+fields = [
+    {name = id, type = u32},
+    {name = width, type = u32},
+    {name = height, type = u32},
+    {name = version, type = u32},
+]
+
+[entry luna-renderer::LineSet kind=component]
+summary = "Debug geometry drawn over the lit frame every frame until it changes or the entity is despawned: the entity's `LINES_BLOB`, `TRIANGLES_BLOB`."
+details = "Debug geometry drawn over the lit frame every frame until it changes or the entity is despawned: the entity's `LINES_BLOB`, `TRIANGLES_BLOB`, `TEXT_BLOB` and `BATCH_DRAWS_BLOB`. Colors are sRGB RGBA8, alpha blended. `depth_test` hides what is behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow from the first directional light onto the scene (its lines cast none and are not drawn)."
+fields = [{name = depth_test, type = bool}, {name = cast_shadow, type = bool}]
+
+[entry luna-renderer::DebugBatch kind=component]
+summary = "Triangles kept for the batch draws of line sets: `BATCH_VERTICES_BLOB` and `BATCH_INDICES_BLOB`."
+details = "Triangles kept for the batch draws of line sets: `BATCH_VERTICES_BLOB` and `BATCH_INDICES_BLOB`. A batch with an index past its vertices or a count that is not a multiple of 3 is not drawn. Despawning it frees it."
+
+[entry luna-renderer::DynamicMesh kind=component]
+summary = "A triangle mesh drawn every frame from the entity's `DYNAMIC_VERTICES_BLOB` and `DYNAMIC_INDICES_BLOB` with `Material` entity `material`."
+details = "A triangle mesh drawn every frame from the entity's `DYNAMIC_VERTICES_BLOB` and `DYNAMIC_INDICES_BLOB` with `Material` entity `material` (none: the default material; its textures are not sampled: dynamic meshes have no texture coordinates). A mesh with an index past its vertices, or a count that is not a multiple of three, is not drawn."
+fields = [{name = material, type = entity}]
+
+[entry luna-renderer::StrandSet kind=component]
+summary = "Strands drawn from two `GpuBuffer` entities with `STORAGE` usage: `positions` holds packed little-endian `f32` x, y, z per vertex in local space."
+details = "Strands drawn from two `GpuBuffer` entities with `STORAGE` usage: `positions` holds packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per segment, the first of the two consecutive vertices it joins (its size sets the segment count). `world_from_local` is column major; `color` linear RGB; `width` the ribbon width in meters (never drawn thinner than 1.5 pixels)."
+fields = [
+    {name = positions, type = entity},
+    {name = segments, type = entity},
+    {name = world_from_local, type = "f32[16]"},
+    {name = color, type = "f32[3]"},
+    {name = width, type = f32},
+]
+
+[entry luna-renderer::UiDrawTarget kind=component]
+summary = "On a `UiDrawTexture` entity: the UI samples render target `texture` (a `GpuTexture`) as drawn this frame instead of a pixels blob."
+details = "On a `UiDrawTexture` entity: its texels are those of `GpuTexture` entity `texture`, an `RGBA8` or `RGBA16F` render target (another root's target, a camera's), as drawn this frame, not a pixels blob. A list drawing into that same texture samples nothing there."
+fields = [{name = texture, type = entity}]
+
+[entry luna.renderer.procedural.v1.sphere kind=api]
+summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity and its triangle, cluster and level counts."
+details = "`subdivisions` grid cells per cube face edge, 1..=128 (0 for 16): 12 * n^2 triangles. Draw it with a `luna-renderer::MeshInstance` whose `mesh` is the entity; despawning the entity frees the mesh. `INVALID` for more than 128 subdivisions, `FAILED` in the web build, which has no mesh builder."
+params = [{name = subdivisions, type = u32}]
+returns = "luna-renderer::MadeMesh"
+see_also = [luna-renderer::MeshInstance]
+
+[example lang=eval title="Build a 768-triangle sphere and draw it with a mesh instance"]
+code = """
+    import { procedural, MeshInstance } from "luna.renderer";
+    import { Transform } from "luna.scene";
+    const made = luna.api(procedural).sphere({ subdivisions: 8 });
+    const ball = luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
+    return { ball, mesh: made.mesh, triangles: made.triangles };
+    """
+
+[entry luna.renderer.procedural.v1.checker kind=api]
+summary = "Spawns a texture entity holding a procedural checkerboard in two colors; returns the entity."
+details = "`size` texels per edge (0 for 256, at most 4096), `cells` squares per edge (0 for 8, at most `size`), sRGB colors `color_a` (top-left) and `color_b` as RGBA in 0..=1 (both all zero: light and dark grey). Put the entity in a `luna-renderer::Material`'s `base_color_tex`; textures are mipmapped on upload. `INVALID` for sizes or colors out of range."
+params = [
+    {name = size, type = u32, unit = "px"},
+    {name = cells, type = u32},
+    {name = color_a, type = "f32[4]"},
+    {name = color_b, type = "f32[4]"},
+]
+returns = "luna-renderer::MadeTexture"
+see_also = [luna-renderer::Material]
+
+[example lang=eval title="A red and white checkerboard on a new material"]
+code = """
+    import { procedural, Material } from "luna.renderer";
+    const made = luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [0.95, 0.95, 0.95, 1] });
+    const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
+    return { texture: made.texture, material };
+    """

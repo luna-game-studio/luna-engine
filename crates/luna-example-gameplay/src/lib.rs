@@ -98,8 +98,8 @@ impl Module for CombatModule {
 
     fn docs(&self) -> Vec<DocFile> {
         vec![(
-            "crates/luna-example-gameplay/docs/combat.toml",
-            include_str!("../docs/combat.toml"),
+            "crates/luna-example-gameplay/docs/combat.luna",
+            include_str!("../docs/combat.luna"),
         )]
     }
 

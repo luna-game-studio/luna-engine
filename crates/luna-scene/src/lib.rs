@@ -247,8 +247,8 @@ impl Module for SceneModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-scene/docs/scene.toml",
-            include_str!("../docs/scene.toml"),
+            "crates/luna-scene/docs/scene.luna",
+            include_str!("../docs/scene.luna"),
         )]
     }
 

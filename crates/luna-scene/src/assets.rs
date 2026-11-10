@@ -119,8 +119,8 @@ impl Module for AssetsModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-scene/docs/assets.toml",
-            include_str!("../docs/assets.toml"),
+            "crates/luna-scene/docs/assets.luna",
+            include_str!("../docs/assets.luna"),
         )]
     }
 
@@ -129,11 +129,11 @@ impl Module for AssetsModule {
         world.register::<Asset>();
         world.register_blob(SOURCE_BLOB);
         world.register_blob(KINDS_BLOB);
-        ctx.provide_api(include_str!("../api/luna.assets.v1.json"), register_kind)?;
+        ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), register_kind)?;
         let registry = Registry::default();
         let r = registry.clone();
         ctx.provide_api(
-            include_str!("../api/luna.assets.importer.v1.json"),
+            include_str!("../api/luna.assets.importer.v1.luna"),
             move |call| register_importer(&r, call),
         )?;
         let root = self.root.clone();

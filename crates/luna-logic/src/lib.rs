@@ -49,8 +49,8 @@ impl Module for LogicModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-logic/docs/logic.toml",
-            include_str!("../docs/logic.toml"),
+            "crates/luna-logic/docs/logic.luna",
+            include_str!("../docs/logic.luna"),
         )]
     }
 

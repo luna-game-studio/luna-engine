@@ -13,7 +13,7 @@ use luna_script::testing::check_script_module;
 fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/spin.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
     app
 }
 
@@ -61,7 +61,7 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
         .filter_map(|p| std::fs::read_to_string(p).ok())
         .collect();
     let guide = blocks(&root, "docs/guides/scripting.md", |lang| lang != "text");
-    // The module-authoring guide's other blocks are sketches in Rust, C and TOML.
+    // The module-authoring guide's other blocks are sketches in Rust, C and the text format.
     let authoring = blocks(&root, "docs/guides/module-authoring.md", |lang| {
         lang == "ts"
     });

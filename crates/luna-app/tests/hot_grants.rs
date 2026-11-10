@@ -1,4 +1,4 @@
-//! A hot module's sidecar manifest (`<stem>.toml` beside its file) is resolved before its code
+//! A hot module's sidecar manifest (`<stem>.luna` beside its file) is resolved before its code
 //! loads, and its grants are checked at the host and API boundaries.
 
 mod common;
@@ -12,14 +12,14 @@ use luna_ecs::{ComponentDesc, ComponentFlags, Entity, FieldDesc, ScalarKind};
 use serde_json::json;
 
 #[test]
-fn the_sidecar_manifest_names_versions_and_resolves_a_hot_module_before_its_code_loads() {
+fn a_hot_module_reads_its_luna_sidecar() {
     let path = install("sidecar", "");
     std::fs::write(
-        path.with_extension("toml"),
+        path.with_extension("luna"),
         common::manifest_text("").replace(
-            "name = \"counter\"\nversion = \"0.1.0\"",
-            "name = \"game.counter\"\nversion = \"1.2.0\"",
-        ) + "\n[[requires]]\nname = \"game.rules\"\nversion = \"^1\"\n",
+            "[module counter]\nversion = \"0.1.0\"",
+            "[module game.counter]\nversion = \"1.2.0\"",
+        ) + "\n\n[requires game.rules version=\"^1\"]\n",
     )
     .unwrap();
     let mut app = App::new();
@@ -54,7 +54,7 @@ impl Module for Rules {
 fn a_sidecar_needing_a_newer_host_abi_is_refused_before_the_code_loads() {
     let path = install("sidecar_abi", "");
     std::fs::write(
-        path.with_extension("toml"),
+        path.with_extension("luna"),
         common::manifest_text("").replace("abi = \"2.4\"", "abi = \"2.999\""),
     )
     .unwrap();
@@ -68,8 +68,8 @@ fn a_sidecar_needing_a_newer_host_abi_is_refused_before_the_code_loads() {
 fn a_hot_module_providing_an_api_its_manifest_does_not_list_fails_to_load() {
     let path = install("sidecar_provides", "");
     std::fs::write(
-        path.with_extension("toml"),
-        "name = \"counter\"\nversion = \"0.1.0\"\n",
+        path.with_extension("luna"),
+        "[module counter]\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     let mut app = App::new();
@@ -126,7 +126,7 @@ fn a_hot_system_writing_another_modules_component_needs_a_world_write_grant() {
     );
     assert_eq!(app.module_state("counter"), None);
 
-    manifest(&path, "\n[grants]\nworld_write = [\"counter.data\"]\n");
+    manifest(&path, "\ngrants.world_write = [\"counter.data\"]\n");
     let mut app = App::new();
     app.add_module(owner()).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -164,7 +164,7 @@ fn a_linked_module_with_an_ungranted_write_is_denied() {
     );
     assert_eq!(app.module_state("counter"), None);
 
-    let granted = common::manifest_text("\n[grants]\nworld_write = [\"counter.data\"]\n");
+    let granted = common::manifest_text("\ngrants.world_write = [\"counter.data\"]\n");
     let linked = luna_app::LinkedModule {
         manifest: granted.leak(),
         ..luna_example_hot_counter::linked()
@@ -193,7 +193,7 @@ fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an
     let id = app.world.component_id_by_name("counter::Gain").unwrap();
     assert!(app.world.get_raw(input, id).is_none());
 
-    manifest(&path, "\n[grants]\nworld_write = [\"counter.input\"]\n");
+    manifest(&path, "\ngrants.world_write = [\"counter.input\"]\n");
     let mut app = App::new();
     app.add_module(gain(ComponentFlags::NONE)).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -240,7 +240,7 @@ fn the_gpu_grant_opens_the_components_their_owner_lists_for_it() {
     let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
 
-    manifest(&path, "\n[grants]\ngpu = true\n");
+    manifest(&path, "\ngrants.gpu = true\n");
     let mut app = App::new();
     app.add_module(GpuOwner).unwrap();
     app.load_hot_module(&path).unwrap();

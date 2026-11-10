@@ -2,7 +2,7 @@
 //! the module's singleton entity a 16-word `luna-renderer::GpuBuffer`, a compute
 //! `luna-renderer::RenderPass` in the `simulate` slot whose shader adds `i + 1` to word `i` every
 //! frame, and a `luna-renderer::GpuReadback` of the buffer. `gpu_counter.read` returns the words
-//! of the newest readback. Its manifest, `gpu_counter.toml`, asks for the grant `gpu`.
+//! of the newest readback. Its manifest, `gpu_counter.luna`, asks for the grant `gpu`.
 
 use luna_abi::{Capability, Chunk, Host, HotModule, bytes_of, status};
 
@@ -154,6 +154,6 @@ impl HotModule for GpuCounter {
 
 luna_abi::luna_module!(
     GpuCounter,
-    manifest = "gpu_counter.toml",
-    docs = ["docs/gpu_counter.toml"]
+    manifest = "gpu_counter.luna",
+    docs = ["docs/gpu_counter.luna"]
 );

@@ -584,8 +584,8 @@ impl Module for PlatformModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-platform-module/docs/platform.toml",
-            include_str!("../docs/platform.toml"),
+            "crates/luna-platform-module/docs/platform.luna",
+            include_str!("../docs/platform.luna"),
         )]
     }
 

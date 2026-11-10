@@ -72,8 +72,8 @@ fn layout<T: Component>() -> Value {
 
 #[test]
 fn the_table_describes_the_entries_rust_calls() {
-    let table: Value =
-        serde_json::from_str(include_str!("../api/luna.physics.query.v1.json")).unwrap();
+    let desc = luna_app::ApiDesc::parse(include_str!("../api/luna.physics.query.v1.luna"));
+    let table: Value = desc.unwrap().description().clone();
     let f = &table["functions"];
     let shape = layout::<ShapeQuery>();
     let push = layout::<BodyPush>();

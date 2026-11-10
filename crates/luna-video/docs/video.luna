@@ -1,0 +1,36 @@
+// luna.video: Ogg Theora video and Vorbis audio for the UI's video player.
+[docs]
+
+[entry op.video.play_ogv kind=operation]
+summary = "Play an Ogg Theora (.ogv) file in a `video_player`: put the file on a stream entity and point the player at it."
+keywords = ["video", "ogv", "theora", "vorbis", "movie", "cutscene", "VideoStreamPlayer", "视频"]
+goal = "A video player shows the file's frame at its position, frame-exact, natively and in the browser."
+steps = [
+    "Spawn a stream entity with `luna-ui::UiVideoStream` and give it the file's bytes as blob `luna-video::ogg`.",
+    "`luna.video` reads it: it writes `UiVideoStream.length` and `fps` and `luna-video::VideoStream` (picture size, frames, audio format, or `failed`).",
+    "Set the player's `luna-ui::UiVideo.stream` to the stream entity; `luna.video` gives the player a texture of the picture's size and keeps the frame at `position` (`floor(position * fps)`) in it.",
+    "Play, pause, seek, loop and change `speed_scale` through `UiVideo` as for any stream.",
+    "An audio module reads the player's `luna-video::VideoAudio` and blob `luna-video::pcm` every frame.",
+]
+refs = [luna-video::VideoStream, luna-video::VideoAudio, luna-ui::UiVideo, luna-ui::UiVideoStream]
+
+[entry luna-video::VideoStream kind=component]
+summary = "What `luna.video` found in a stream's Ogg file (blob `luna-video::ogg`): picture size, frames, audio format, or `failed`."
+details = "What `luna.video` found in a stream entity's Ogg file, the blob `luna-video::ogg`, which it reads again whenever the blob changes: `width` and `height` of the Theora picture region and its `frames`, `sample_rate` and `channels` of the Vorbis track (0 without one), and `failed` when the file holds neither or its headers do not decode. It also writes the stream's `luna-ui::UiVideoStream`: `fps` from the Theora header and `length` (frames / fps, or the audio's length without video)."
+fields = [
+    {name = width, type = u32},
+    {name = height, type = u32},
+    {name = frames, type = u32},
+    {name = sample_rate, type = u32},
+    {name = channels, type = u32},
+    {name = failed, type = bool},
+]
+
+[entry luna-video::VideoAudio kind=component]
+summary = "The audio a video player covered this frame: blob `luna-video::pcm` holds interleaved 16-bit samples from sample `start`."
+details = "On a video player whose stream has a Vorbis track: the player's blob `luna-video::pcm` holds the interleaved 16-bit little-endian samples it covered this frame, from per-channel sample `start` at `sample_rate` and `channels`, for an audio module to play. While the player plays the chunks follow one another; a seek or a loop starts the next chunk at the new position (`start` jumps), the frame the player stops at the end holds the rest up to the last sample, and the blob is empty while the player is stopped, paused or outside a tree."
+fields = [
+    {name = start, type = u64},
+    {name = sample_rate, type = u32},
+    {name = channels, type = u32},
+]

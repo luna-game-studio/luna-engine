@@ -815,8 +815,8 @@ impl Module for PhysicsHairModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-physics-module/docs/hair.toml",
-            include_str!("../docs/hair.toml"),
+            "crates/luna-physics-module/docs/hair.luna",
+            include_str!("../docs/hair.luna"),
         )]
     }
 

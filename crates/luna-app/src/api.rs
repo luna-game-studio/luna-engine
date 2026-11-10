@@ -1,6 +1,6 @@
 //! API tables: per-frame calls between modules, brokered by the host. A module provides a table
-//! from its JSON description; users get an [`Api`] handle and call entries by index with POD
-//! input and output bytes.
+//! from its description (an `api/<table>.luna` file); users get an [`Api`] handle and call
+//! entries by index with POD input and output bytes.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use luna_abi::status;
 use luna_ecs::{Component, World};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ModuleError;
@@ -30,6 +31,74 @@ struct Entry {
     output: usize,
 }
 
+/// An API description file: `[api <table> minor=<n>]`, then a `[function <name> since=<n>
+/// thread=<class>]` section per entry, in id order.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiText {
+    name: String,
+    #[serde(serialize_with = "luna_format::attr")]
+    minor: u32,
+    #[serde(default)]
+    functions: Vec<Function>,
+}
+
+/// The same description in JSON, as C callers give it and agents and scripts see it.
+#[derive(Serialize, Deserialize)]
+struct ApiJson {
+    api: ApiHead,
+    functions: Vec<Function>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ApiHead {
+    name: String,
+    minor: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "function", deny_unknown_fields)]
+struct Function {
+    name: String,
+    #[serde(serialize_with = "luna_format::attr")]
+    since: u32,
+    #[serde(serialize_with = "luna_format::attr_word")]
+    thread: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deprecated: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    doc: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "luna_format::word"
+    )]
+    status: Vec<String>,
+    input: Layout,
+    output: Layout,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    #[serde(serialize_with = "luna_format::word")]
+    name: String,
+    size: u32,
+    align: u32,
+    fields: Vec<LayoutField>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayoutField {
+    #[serde(serialize_with = "luna_format::word")]
+    name: String,
+    offset: u32,
+    #[serde(serialize_with = "luna_format::word")]
+    kind: String,
+    count: u32,
+}
+
 /// A parsed API table description: `{api: {name, minor}, functions: [{name, since, thread,
 /// input, output, status, doc}]}` with `input` and `output` as layout descriptors. An entry's
 /// index in `functions` is its id.
@@ -38,13 +107,28 @@ pub struct ApiDesc {
     pub name: String,
     pub minor: u32,
     entries: Vec<Entry>,
-    /// The description as the provider gave it.
+    /// The description in its JSON form.
     description: Value,
 }
 
 impl ApiDesc {
-    pub fn parse(json: &str) -> Result<ApiDesc, String> {
-        let v: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
+    /// Parses a description file's text (kind `api`), or the JSON form C callers give.
+    pub fn parse(text: &str) -> Result<ApiDesc, String> {
+        let v: Value = if text.trim_start().starts_with('{') {
+            serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?
+        } else {
+            let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+            if doc.sections.first().is_none_or(|s| s.kind != "api") {
+                return Err("an API description starts with `[api <table> minor=<n>]`".into());
+            }
+            let t: ApiText = luna_format::from_document(&doc).map_err(|e| e.to_string())?;
+            let api = ApiHead {
+                name: t.name,
+                minor: t.minor,
+            };
+            let functions = t.functions;
+            serde_json::to_value(ApiJson { api, functions }).expect("descriptions serialize")
+        };
         let name = v["api"]["name"].as_str().ok_or("API needs `api.name`")?;
         let minor = v["api"]["minor"].as_u64().ok_or("API needs `api.minor`")? as u32;
         let size = |f: &Value, key: &str| {
@@ -73,6 +157,24 @@ impl ApiDesc {
             entries,
             description: v.clone(),
         })
+    }
+
+    /// The description in its JSON form.
+    pub fn description(&self) -> &Value {
+        &self.description
+    }
+
+    /// The description file's canonical text.
+    pub fn to_text(&self) -> Result<String, String> {
+        let j: ApiJson = serde_json::from_value(self.description.clone())
+            .map_err(|e| format!("API `{}`: {e}", self.name))?;
+        let t = ApiText {
+            name: j.api.name,
+            minor: j.api.minor,
+            functions: j.functions,
+        };
+        let doc = luna_format::to_document(&t, "api").map_err(|e| e.to_string())?;
+        Ok(luna_format::write(&doc))
     }
 }
 

@@ -13,23 +13,18 @@ use luna_docs_http::{DocsHttp, MODULE};
 use serde_json::{Value, json};
 
 const SPIN_DOCS: &str = r#"
-[[entry]]
-id = "spin.get"
-kind = "capability"
+[docs]
+
+[entry spin.get kind=capability]
 summary = "Reads how fast the wheel spins."
-see_also = ["game.spin.speed_up"]
+see_also = [game.spin.speed_up]
+errors = [{status = NOT_FOUND, when = "There is no wheel."}]
 
-[[entry.errors]]
-status = "NOT_FOUND"
-when = "There is no wheel."
-
-[[entry]]
-id = "game.spin.speed_up"
-kind = "operation"
+[entry game.spin.speed_up kind=operation]
 summary = "Make the wheel spin <faster>."
 goal = "The wheel turns twice as fast."
 steps = ["Read the speed with `spin.get`.", "Double it."]
-refs = ["spin.get"]
+refs = [spin.get]
 "#;
 
 struct Spin;
@@ -39,7 +34,7 @@ impl Module for Spin {
         ModuleManifest::new("game.spin", "0.2.0").docs_dir("crates/game-spin/docs")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-spin/docs/spin.toml", SPIN_DOCS)]
+        vec![("crates/game-spin/docs/spin.luna", SPIN_DOCS)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(
