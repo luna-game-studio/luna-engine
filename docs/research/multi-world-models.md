@@ -1,5 +1,7 @@
 # Research: the simplest multi-World model
 
+> **Outcome:** luna keeps one World. Replay will be a future module on one World (ADR 0026). This research stays as the reference for that decision.
+
 This research serves #208 under map #206. The question: what is the simplest multi-World model for luna that still meets its goals? The goals are several independent simulations in one App, the same gameplay and script code in each of them, and room for a later replay World. That replay World runs beside the live one, is re-simulated from a recording and is drawn in a viewport. The first design (#207, branch `worktree-agent-abeb075c1a8fa0af7`, `docs/design/worlds.md`) made every World a peer. The human found it too complex ("多world还是太复杂了，有没有更好的设计方案"). This document treats it as candidate 1, develops three other candidates as seriously, measures what each one touches in this repo, and recommends one.
 
 Notes: researched 2026-11-10. The prior-art citations build on the #207 research (`docs/research/multi-world.md` on that branch). Its sources are Bevy 0.20.1, Flecs 4.2.0, Unity Entities 1.3, Unreal 5.8.4 and Godot 4 stable. Bevy's `SubApp` and Quantum's replay page were checked again for this document. Unreal source links need a GitHub account linked to an Epic account. The counts in §5 come from `research/multi-world-models/scripts/measure.sh` at commit `a8884c5f`. The prototype and its numbers are in `research/multi-world-models/` (§7).
