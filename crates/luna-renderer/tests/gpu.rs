@@ -16,8 +16,8 @@ use luna_vgeo::{VgMesh, builder, select_cut};
 use serde_json::json;
 
 fn set(app: &mut App, f: impl FnOnce(&mut RenderSettings)) {
-    let singleton = app.world.singleton(RENDERER);
-    f(app.world.get_mut::<RenderSettings>(singleton).unwrap());
+    let singleton = app.registry.singleton(RENDERER);
+    f(app.registry.get_mut::<RenderSettings>(singleton).unwrap());
 }
 
 const SIZE: u32 = 96;
@@ -146,9 +146,9 @@ fn scene_in(
     distance: f32,
     light: [f32; 3],
 ) -> App {
-    let mesh = Some(spawn_mesh(&mut app.world, &mesh));
-    let material = Some(app.world.spawn((material,)));
-    app.world.spawn((
+    let mesh = Some(spawn_mesh(&mut app.registry, &mesh));
+    let material = Some(app.registry.spawn((material,)));
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, distance]),
         Camera {
             fov_y: FOV,
@@ -157,8 +157,8 @@ fn scene_in(
             target: None,
         },
     ));
-    app.world.spawn((instance, MeshInstance { mesh, material }));
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((instance, MeshInstance { mesh, material }));
+    app.registry.spawn((DirectionalLight {
         direction: light,
         color: [1.0; 3],
         illuminance: 3.0,
@@ -169,7 +169,7 @@ fn scene_in(
 
 /// Runs `f` on the App's renderer.
 fn renderer<R>(app: &App, f: impl FnOnce(&mut Renderer) -> R) -> R {
-    let handle = luna_renderer::renderer_handle(&app.world).unwrap();
+    let handle = luna_renderer::renderer_handle(&app.registry).unwrap();
     handle.with(f).unwrap()
 }
 
@@ -256,10 +256,10 @@ fn a_lit_sphere_is_bright_in_the_center_and_the_corner_shows_the_sky() {
 
         // Move the sphere out of view: every pixel is sky.
         let mut instance = vec![];
-        let mut query = front.world.query::<(luna_ecs::Entity, &MeshInstance)>();
-        query.for_each(&mut front.world, |(e, _)| instance.push(e));
+        let mut query = front.registry.query::<(luna_ecs::Entity, &MeshInstance)>();
+        query.for_each(&mut front.registry, |(e, _)| instance.push(e));
         front
-            .world
+            .registry
             .get_mut::<Transform>(instance[0])
             .unwrap()
             .translation = [100.0, 0.0, 0.0];
@@ -413,15 +413,15 @@ fn walled_scene(
 ) -> Option<(App, luna_ecs::Entity, luna_ecs::Entity)> {
     let mut app = new_app(backend, WALL_SIZE)?;
     set(&mut app, |s| s.occlusion = occlusion);
-    let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
+    let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
     let wall_mesh = builder::build(&builder::cube_sphere(2));
-    let wall_mesh = Some(spawn_mesh(&mut app.world, &wall_mesh));
-    let wall_material = Some(app.world.spawn((Material::default(),)));
-    let ball_material = Some(app.world.spawn((Material {
+    let wall_mesh = Some(spawn_mesh(&mut app.registry, &wall_mesh));
+    let wall_material = Some(app.registry.spawn((Material::default(),)));
+    let ball_material = Some(app.registry.spawn((Material {
         base_color: [0.2, 0.7, 0.3, 1.0],
         ..Material::default()
     },)));
-    let camera = app.world.spawn((
+    let camera = app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 6.0]),
         Camera {
             fov_y: FOV,
@@ -430,7 +430,7 @@ fn walled_scene(
             target: None,
         },
     ));
-    app.world.spawn((
+    app.registry.spawn((
         Transform {
             scale: [wall_radius, wall_radius, 0.3],
             ..Transform::IDENTITY
@@ -443,7 +443,7 @@ fn walled_scene(
     let mut ball = None;
     for i in 0..100 {
         let (x, y) = ((i % 10) as f32 * 1.5 - 6.75, (i / 10) as f32 * 1.5 - 6.75);
-        let e = app.world.spawn((
+        let e = app.registry.spawn((
             Transform {
                 translation: [x, y, -3.0],
                 scale: [0.6; 3],
@@ -456,7 +456,7 @@ fn walled_scene(
         ));
         ball.get_or_insert(e);
     }
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.3, -0.5, -1.0],
         color: [1.0; 3],
         illuminance: 3.0,
@@ -534,9 +534,9 @@ fn occlusion_culling_never_changes_the_image_while_the_camera_and_a_ball_move() 
                 (&mut on, camera_on, ball_on),
                 (&mut off, camera_off, ball_off),
             ] {
-                app.world.get_mut::<Transform>(camera).unwrap().translation =
+                app.registry.get_mut::<Transform>(camera).unwrap().translation =
                     [-4.0 + 8.0 * t, 1.0 - 2.0 * t, 6.0];
-                app.world.get_mut::<Transform>(ball).unwrap().translation =
+                app.registry.get_mut::<Transform>(ball).unwrap().translation =
                     [-6.75 + 9.0 * t, -6.75 + 6.0 * t, -3.0];
                 app.update();
             }
@@ -599,10 +599,10 @@ fn a_despawned_instance_is_no_longer_drawn() {
         };
         let sky = frame(&mut app).pixel(0, 0);
         let mut instance = vec![];
-        app.world
+        app.registry
             .query::<(luna_ecs::Entity, &MeshInstance)>()
-            .for_each(&mut app.world, |(e, _)| instance.push(e));
-        app.world.despawn(instance[0]);
+            .for_each(&mut app.registry, |(e, _)| instance.push(e));
+        app.registry.despawn(instance[0]);
         app.update();
         assert_eq!(center(&frame(&mut app)), sky, "{backend:?}");
         let s = stats(&mut app);
@@ -781,12 +781,12 @@ fn every_path_records_the_same_frame_for_one_and_for_a_hundred_instances() {
             app.update();
             let one = stats(&mut app)["commands"].clone();
             let mut first = None;
-            app.world
+            app.registry
                 .query::<&MeshInstance>()
-                .for_each(&mut app.world, |m| first = Some(*m));
+                .for_each(&mut app.registry, |m| first = Some(*m));
             for i in 1..100 {
                 let (x, y) = ((i % 10) as f32 - 5.0, (i / 10) as f32 - 5.0);
-                app.world.spawn((
+                app.registry.spawn((
                     Transform::from_translation([x * 2.0, y * 2.0, -4.0]),
                     first.unwrap(),
                 ));
@@ -824,7 +824,7 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
             continue;
         };
         // 4 x 4 cells over each cube face of the sphere.
-        let texture = spawn_texture(&mut app.world, 64, 64, checker(64, 4, [red, blue]));
+        let texture = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
         let material = Material {
             base_color: [1.0; 4],
             base_color_tex: Some(texture),
@@ -866,12 +866,12 @@ fn with_and_without_backface_culling(
     let mut out = vec![];
     for culling in [true, false] {
         let mut app = new_app(backend, 512)?;
-        let mesh = Some(spawn_mesh(&mut app.world, &mesh));
-        let material = Some(app.world.spawn((Material {
+        let mesh = Some(spawn_mesh(&mut app.registry, &mesh));
+        let material = Some(app.registry.spawn((Material {
             base_color: [0.9, 0.6, 0.2, 1.0],
             ..Material::default()
         },)));
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation([0.4, 0.3, 3.0]),
             Camera {
                 fov_y: FOV,
@@ -881,9 +881,9 @@ fn with_and_without_backface_culling(
             },
         ));
         for &t in instances {
-            app.world.spawn((t, MeshInstance { mesh, material }));
+            app.registry.spawn((t, MeshInstance { mesh, material }));
         }
-        app.world.spawn((DirectionalLight {
+        app.registry.spawn((DirectionalLight {
             direction: [-0.3, -0.5, -1.0],
             color: [1.0; 3],
             illuminance: 3.0,
@@ -982,20 +982,20 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
                 ..Transform::IDENTITY
             };
             let mut app = scene_in(app, mesh.clone(), red, instance, 3.0, [0.0, 0.0, -1.0]);
-            let blue = app.world.spawn((Material {
+            let blue = app.registry.spawn((Material {
                 base_color: [0.1, 0.2, 0.9, 1.0],
                 ..Material::default()
             },));
             let mut red = None;
-            app.world
+            app.registry
                 .query::<&MeshInstance>()
-                .for_each(&mut app.world, |m| red = m.material);
+                .for_each(&mut app.registry, |m| red = m.material);
             let mut materials = [None; MAX_MATERIAL_SLOTS];
             (materials[0], materials[1]) = (red, Some(blue));
-            let list = app.world.spawn((MaterialSlots { materials },));
-            app.world
+            let list = app.registry.spawn((MaterialSlots { materials },));
+            app.registry
                 .query::<&mut MeshInstance>()
-                .for_each(&mut app.world, |mut m| m.material = Some(list));
+                .for_each(&mut app.registry, |mut m| m.material = Some(list));
             if stats(&mut app)["bindless"] != json!(bindless) {
                 continue;
             }
@@ -1072,17 +1072,17 @@ fn sphere_with_debug(
 }
 
 /// Writes what `draw` adds into new line sets.
-fn overlay(app: &mut App, draw: impl Fn(&mut luna_ecs::World, &mut DebugDraw)) {
+fn overlay(app: &mut App, draw: impl Fn(&mut luna_ecs::Registry, &mut DebugDraw)) {
     let mut d = DebugDraw::default();
-    draw(&mut app.world, &mut d);
-    d.write(&mut app.world, &mut vec![]);
+    draw(&mut app.registry, &mut d);
+    d.write(&mut app.registry, &mut vec![]);
 }
 
 /// A camera at distance 3 on +Z seeing only sky (the scene's sphere is out of view), with
-/// `draw` adding debug geometry (and batches to the World) before the frame.
+/// `draw` adding debug geometry (and batches to the Registry) before the frame.
 fn sky_with(
     backend: Backend,
-    draw: impl Fn(&mut luna_ecs::World, &mut DebugDraw),
+    draw: impl Fn(&mut luna_ecs::Registry, &mut DebugDraw),
 ) -> Option<Image> {
     let mut app = scene_with(
         backend,
@@ -1168,13 +1168,13 @@ fn a_debug_batch_lands_where_its_transform_puts_it_and_wireframe_draws_its_edges
         };
         let sky = sky.pixel(0, 0);
         let draw = |wireframe: bool| {
-            move |world: &mut luna_ecs::World, d: &mut DebugDraw| {
+            move |registry: &mut luna_ecs::Registry, d: &mut DebugDraw| {
                 let v = |x: f32, y: f32| DebugDrawVertex {
                     position: Vec3::new(x, y, 0.0),
                     color: [255; 4],
                 };
                 let vertices = [v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)];
-                let batch = spawn_debug_batch(world, &vertices, &[0, 1, 2]);
+                let batch = spawn_debug_batch(registry, &vertices, &[0, 1, 2]);
                 let m = glam::Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
                 d.draw_batch(batch, m, GREEN, DebugCull::Back, wireframe, true);
             }
@@ -1228,7 +1228,7 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
                 color,
             };
             let vertices = [v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)];
-            spawn_debug_batch(&mut app.world, &vertices, &[0, 1, 2])
+            spawn_debug_batch(&mut app.registry, &vertices, &[0, 1, 2])
         };
         let mut sets = vec![];
         let blue = [0, 0, 255, 255];
@@ -1238,7 +1238,7 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
             let mut d = DebugDraw::default();
             d.draw_batch(left, at(-1.0), [255; 4], DebugCull::None, false, false);
             d.draw_batch(right, at(1.0), [255; 4], DebugCull::None, false, false);
-            d.write(&mut app.world, &mut sets);
+            d.write(&mut app.registry, &mut sets);
             app.update();
             stats(app);
             let image = frame(app);
@@ -1258,10 +1258,10 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
         assert_eq!(draw(&mut app, a, b), (RED, blue), "{backend:?}");
         // Appended after the others.
         let c = make(&mut app, GREEN);
-        app.world.despawn(a);
+        app.registry.despawn(a);
         assert_eq!(draw(&mut app, b, c), (blue, GREEN), "{backend:?}");
         // Most of the pool is freed batches now: written again without them.
-        app.world.despawn(b);
+        app.registry.despawn(b);
         let e = make(&mut app, RED);
         assert_eq!(draw(&mut app, c, e), (GREEN, RED), "{backend:?}");
     }
@@ -1446,19 +1446,19 @@ fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
         [0.0, 0.0, -1.0],
     );
     if let Some(z) = z {
-        let data = app.world.register_blob(DATA_BLOB);
+        let data = app.registry.register_blob(DATA_BLOB);
         let mut buffer = |bytes: &[u8]| {
             let size = bytes.len() as u32;
             let usage = GpuBuffer::STORAGE;
-            let e = app.world.spawn((GpuBuffer { size, usage },));
-            app.world.set_blob(e, data, bytes);
+            let e = app.registry.spawn((GpuBuffer { size, usage },));
+            app.registry.set_blob(e, data, bytes);
             Some(e)
         };
         let points: Vec<[f32; 3]> = (0..9).map(|i| [0.0, -2.0 + 0.5 * i as f32, 0.0]).collect();
         let positions = buffer(bytemuck::cast_slice(&points));
         let segments = buffer(bytemuck::cast_slice(&(0..8u32).collect::<Vec<_>>()));
         let at = glam::Mat4::from_translation(Vec3::new(0.0, 0.0, z));
-        app.world.spawn((StrandSet {
+        app.registry.spawn((StrandSet {
             positions,
             segments,
             world_from_local: at.to_cols_array(),
@@ -1518,7 +1518,7 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
             let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
                 continue;
             };
-            app.world.spawn((
+            app.registry.spawn((
                 Transform::from_translation([0.0, 0.0, 3.0]),
                 Camera {
                     fov_y: FOV,
@@ -1527,7 +1527,7 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
                     target: None,
                 },
             ));
-            app.world.spawn((DirectionalLight {
+            app.registry.spawn((DirectionalLight {
                 direction: [0.0, 0.0, -1.0],
                 color: [1.0; 3],
                 illuminance: 3.0,
@@ -1540,7 +1540,7 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
             let sky = image.pixel(0, 0);
             assert_eq!(not_sky(&image, sky), 0, "{backend:?} bindless {bindless}");
             // A mesh asset that no instance draws changes nothing.
-            spawn_mesh(&mut app.world, &sphere_mesh());
+            spawn_mesh(&mut app.registry, &sphere_mesh());
             app.update();
             stats(&mut app);
             assert_eq!(not_sky(&frame(&mut app), sky), 0, "{backend:?}");
@@ -1570,15 +1570,15 @@ fn dynamic_scene(
 ) -> Option<Image> {
     let mut app = new_app_with(backend, SIZE, bindless)?;
     set(&mut app, |s| s.lod_threshold_px = 0.02);
-    let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
-    let material = Some(app.world.spawn((RED_MATERIAL,)));
+    let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let material = Some(app.registry.spawn((RED_MATERIAL,)));
     let n = meshes.len();
     for ((vertices, indices), m) in meshes {
-        let material = Some(app.world.spawn((m,)));
-        let e = app.world.spawn((DynamicMesh { material },));
-        set_dynamic_mesh(&mut app.world, e, &vertices, &indices);
+        let material = Some(app.registry.spawn((m,)));
+        let e = app.registry.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.registry, e, &vertices, &indices);
     }
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera {
             fov_y: FOV,
@@ -1588,10 +1588,10 @@ fn dynamic_scene(
         },
     ));
     if sphere {
-        app.world
+        app.registry
             .spawn((Transform::IDENTITY, MeshInstance { mesh, material }));
     }
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: light,
         color: [1.0; 3],
         illuminance: 3.0,
@@ -1730,20 +1730,20 @@ fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same(
         };
         let reference = frame(&mut app);
         let mut instance = None;
-        app.world
+        app.registry
             .query::<(luna_ecs::Entity, &MeshInstance)>()
-            .for_each(&mut app.world, |(e, m)| instance = Some((e, *m)));
+            .for_each(&mut app.registry, |(e, m)| instance = Some((e, *m)));
         let (instance, first) = instance.unwrap();
         // A larger mesh grows every pool (a copy on the GPU) ...
-        spawn_mesh(&mut app.world, &builder::build(&builder::cube_sphere(48)));
+        spawn_mesh(&mut app.registry, &builder::build(&builder::cube_sphere(48)));
         app.update();
         // ... then the sphere is replaced: a small mesh takes the start of its freed ranges,
         // so the new sphere lands after the larger mesh, growing the pools again.
-        app.world.despawn(first.mesh.unwrap());
-        spawn_mesh(&mut app.world, &builder::build(&builder::cube_sphere(2)));
+        app.registry.despawn(first.mesh.unwrap());
+        spawn_mesh(&mut app.registry, &builder::build(&builder::cube_sphere(2)));
         app.update();
-        let sphere = spawn_mesh(&mut app.world, &sphere_mesh());
-        app.world.get_mut::<MeshInstance>(instance).unwrap().mesh = Some(sphere);
+        let sphere = spawn_mesh(&mut app.registry, &sphere_mesh());
+        app.registry.get_mut::<MeshInstance>(instance).unwrap().mesh = Some(sphere);
         app.update();
         let s = stats(&mut app);
         assert_eq!((&s["meshes"], &s["instances"]), (&json!(3), &json!(1)));
@@ -1758,16 +1758,16 @@ fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same(
 
 /// Spawns a pass of `kind` at `slot` running `wgsl` over `bindings`.
 fn slot_pass(app: &mut App, slot: Slot, kind: u32, wgsl: &str, bindings: &[Binding]) {
-    let world = &mut app.world;
-    let shader = spawn_shader(world, wgsl);
-    let slot = slot.symbol(world);
-    let pass = world.spawn((RenderPass {
+    let registry = &mut app.registry;
+    let shader = spawn_shader(registry, wgsl);
+    let slot = slot.symbol(registry);
+    let pass = registry.spawn((RenderPass {
         slot,
         kind,
         shader: Some(shader),
         ..RenderPass::default()
     },));
-    set_pass_bindings(world, pass, bindings);
+    set_pass_bindings(registry, pass, bindings);
 }
 
 #[test]
@@ -1833,15 +1833,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let Some(mut app) = new_app(backend, 16) else {
             continue;
         };
-        let world = &mut app.world;
-        let data = world.spawn((GpuBuffer {
+        let registry = &mut app.registry;
+        let data = registry.spawn((GpuBuffer {
             size: 256,
             usage: GpuBuffer::STORAGE,
         },));
         // Starts from the uploaded data blob.
-        let blob = world.register_blob(DATA_BLOB);
-        world.set_blob(data, blob, [7u8, 0, 0, 0].repeat(64));
-        let readback = world.spawn((GpuReadback {
+        let blob = registry.register_blob(DATA_BLOB);
+        registry.set_blob(data, blob, [7u8, 0, 0, 0].repeat(64));
+        let readback = registry.spawn((GpuReadback {
             source: Some(data),
             offset: 0,
             size: 256,
@@ -1854,11 +1854,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             ADD_ONE,
             &bindings,
         );
-        let blob = app.world.register_blob(READBACK_BLOB);
+        let blob = app.registry.register_blob(READBACK_BLOB);
         let mut seen = vec![];
         for _ in 0..20 {
             app.update();
-            if let Some(bytes) = app.world.blob(readback, blob) {
+            if let Some(bytes) = app.registry.blob(readback, blob) {
                 let words: Vec<u32> = bytes
                     .as_chunks::<4>()
                     .0
@@ -1905,24 +1905,24 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
         // The main camera turns its back on the sphere; a second camera where it stood renders
         // into a texture that an overlay pass shows.
         let mut main = None;
-        app.world
+        app.registry
             .query::<(luna_ecs::Entity, &Camera)>()
-            .for_each(&mut app.world, |(e, _)| main = Some(e));
+            .for_each(&mut app.registry, |(e, _)| main = Some(e));
         let turned = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
-        app.world
+        app.registry
             .get_mut::<Transform>(main.unwrap())
             .unwrap()
             .rotation = turned;
         app.update();
         let away = frame(&mut app);
         assert_ne!(center(&away), center(&expected), "{backend:?}: sky behind");
-        let target = app.world.spawn((GpuTexture {
+        let target = app.registry.spawn((GpuTexture {
             width: SIZE,
             height: SIZE,
             format: GpuTexture::RGBA8,
             usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
         },));
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation([0.0, 0.0, 3.0]),
             Camera {
                 fov_y: FOV,

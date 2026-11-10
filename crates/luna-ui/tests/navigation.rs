@@ -12,7 +12,7 @@ use luna_ui::*;
 
 fn owner(ui: &mut UiTestApp) -> Option<Entity> {
     let root = ui.root;
-    focus_owner(ui.world(), root)
+    focus_owner(ui.registry(), root)
 }
 
 fn control(ui: &mut UiTestApp, parent: Entity, mode: u8) -> Entity {
@@ -48,7 +48,7 @@ fn scene(mode: u8) -> Scene {
     let root = ui.root;
     let intermediate = control(&mut ui, root, FOCUS_NONE);
     let ctrl = top_level(&mut ui, intermediate, mode);
-    grab_focus(ui.world(), ctrl).unwrap();
+    grab_focus(ui.registry(), ctrl).unwrap();
     Scene {
         ui,
         intermediate,
@@ -72,7 +72,7 @@ fn the_roots_children_cycle_into_one_another() {
     let c1 = control(&mut s.ui, root, FOCUS_ALL);
     let c2 = control(&mut s.ui, root, FOCUS_ALL);
     let c3 = control(&mut s.ui, c2, FOCUS_ALL);
-    grab_focus(s.ui.world(), c1).unwrap();
+    grab_focus(s.ui.registry(), c1).unwrap();
     let next = "ui_focus_next";
     walk(&mut s.ui, &[(next, c2), (next, c3), (next, c1)]);
     let prev = "ui_focus_prev";
@@ -112,7 +112,7 @@ fn a_sibling_root_control_is_reached_only_through_next_and_prev() {
                         Some(want),
                         "ctrl mode {mode}, other mode {other_mode}, {link}, {action}"
                     );
-                    grab_focus(s.ui.world(), c).unwrap();
+                    grab_focus(s.ui.registry(), c).unwrap();
                 }
             }
         }
@@ -204,7 +204,7 @@ fn a_top_level_subtree_is_its_own_cycle() {
     walk(&mut t.s.ui, &[(NEXT, c1), (PREV, ctrl)]);
 
     let (c00, c02) = (t.kids[0][0], t.kids[0][2]);
-    grab_focus(t.s.ui.world(), c0).unwrap();
+    grab_focus(t.s.ui.registry(), c0).unwrap();
     walk(&mut t.s.ui, &[(NEXT, c00), (PREV, c0)]);
     walk(&mut t.s.ui, &[(PREV, c02), (NEXT, c0)]);
 }
@@ -230,9 +230,9 @@ fn next_follows_the_next_overrides() {
         &mut t.s.ui,
         &[(NEXT, c21), (NEXT, c10), (NEXT, c0), (PREV, c02)],
     );
-    grab_focus(t.s.ui.world(), c10).unwrap();
+    grab_focus(t.s.ui.registry(), c10).unwrap();
     walk(&mut t.s.ui, &[(PREV, c1)]);
-    grab_focus(t.s.ui.world(), c21).unwrap();
+    grab_focus(t.s.ui.registry(), c21).unwrap();
     walk(&mut t.s.ui, &[(PREV, c21)]);
 
     let mut t = tree(true);
@@ -264,9 +264,9 @@ fn prev_follows_the_prev_overrides() {
         &mut t.s.ui,
         &[(PREV, c02), (PREV, c11), (PREV, c20), (NEXT, c20)],
     );
-    grab_focus(t.s.ui.world(), c11).unwrap();
+    grab_focus(t.s.ui.registry(), c11).unwrap();
     walk(&mut t.s.ui, &[(NEXT, c12)]);
-    grab_focus(t.s.ui.world(), c02).unwrap();
+    grab_focus(t.s.ui.registry(), c02).unwrap();
     walk(&mut t.s.ui, &[(NEXT, c0)]);
 
     let mut t = tree(true);
@@ -292,7 +292,7 @@ fn grid() -> (UiTestApp, Vec<Vec<Entity>>) {
     let root = ui.root;
     let page = control(&mut ui, root, FOCUS_NONE);
     set_anchors_and_offsets_preset(
-        ui.world(),
+        ui.registry(),
         page,
         LayoutPreset::FullRect,
         PresetMode::MinSize,
@@ -306,8 +306,8 @@ fn grid() -> (UiTestApp, Vec<Vec<Entity>>) {
                 .map(|col| {
                     let e = control(&mut ui, root, FOCUS_ALL);
                     let at = [100.0 + 60.0 * col as f32, 100.0 + 60.0 * row as f32];
-                    set_position(ui.world(), e, at, false).unwrap();
-                    set_size(ui.world(), e, [40.0, 40.0], false).unwrap();
+                    set_position(ui.registry(), e, at, false).unwrap();
+                    set_size(ui.registry(), e, [40.0, 40.0], false).unwrap();
                     e
                 })
                 .collect()
@@ -320,7 +320,7 @@ fn grid() -> (UiTestApp, Vec<Vec<Entity>>) {
 #[test]
 fn arrows_move_to_the_nearest_node_in_their_direction() {
     let (mut ui, g) = grid();
-    grab_focus(ui.world(), g[1][1]).unwrap();
+    grab_focus(ui.registry(), g[1][1]).unwrap();
     walk(
         &mut ui,
         &[
@@ -338,7 +338,7 @@ fn arrows_move_to_the_nearest_node_in_their_direction() {
 fn neighbor_overrides_win_and_pass_over_nodes_that_take_no_focus() {
     let (mut ui, g) = grid();
     let root = ui.root;
-    grab_focus(ui.world(), g[1][1]).unwrap();
+    grab_focus(ui.registry(), g[1][1]).unwrap();
     ui.get_mut::<UiFocus>(g[1][1]).neighbors[SIDE_LEFT] = Some(g[2][2]);
     walk(&mut ui, &[("ui_left", g[2][2])]);
     let n = control(&mut ui, root, FOCUS_NONE);
@@ -353,11 +353,11 @@ fn a_focusable_container_around_the_owner_is_no_target() {
     let root = ui.root;
     let center = ui.spawn("center", root);
     ui.get_mut::<UiFocus>(center).mode = FOCUS_ALL;
-    set_size(ui.world(), center, [200.0, 200.0], false).unwrap();
+    set_size(ui.registry(), center, [200.0, 200.0], false).unwrap();
     let a = control(&mut ui, center, FOCUS_ALL);
     ui.place(a).min_size = [40.0, 40.0];
     ui.step();
-    grab_focus(ui.world(), a).unwrap();
+    grab_focus(ui.registry(), a).unwrap();
     walk(&mut ui, &[("ui_down", a), ("ui_right", a)]);
 }
 
@@ -380,8 +380,8 @@ fn an_arrow_finding_no_node_shows_the_hidden_focus() {
 #[test]
 fn a_focused_node_consuming_arrows_keeps_them_from_navigating() {
     let (mut ui, g) = grid();
-    grab_focus(ui.world(), g[1][1]).unwrap();
-    let w = ui.world();
+    grab_focus(ui.registry(), g[1][1]).unwrap();
+    let w = ui.registry();
     let blob = w.register_blob(CONSUMES);
     w.set_blob(g[1][1], blob, b"ui_left\nui_right".to_vec());
     walk(&mut ui, &[("ui_left", g[1][1]), ("ui_right", g[1][1])]);
@@ -391,7 +391,7 @@ fn a_focused_node_consuming_arrows_keeps_them_from_navigating() {
 #[test]
 fn navigation_needs_the_exact_modifiers_and_follows_key_repeat() {
     let (mut ui, g) = grid();
-    grab_focus(ui.world(), g[1][1]).unwrap();
+    grab_focus(ui.registry(), g[1][1]).unwrap();
     ui.key("shift+ArrowLeft", true);
     assert_eq!(owner(&mut ui), Some(g[1][1]));
     ui.key("ArrowLeft", false);
@@ -411,7 +411,7 @@ fn navigation_needs_the_exact_modifiers_and_follows_key_repeat() {
 #[test]
 fn a_stick_moves_the_focus_once_per_push() {
     let (mut ui, g) = grid();
-    grab_focus(ui.world(), g[1][2]).unwrap();
+    grab_focus(ui.registry(), g[1][2]).unwrap();
     let axis = |value| luna_platform::InputEvent::GamepadAxis {
         gamepad: 0,
         axis: luna_platform::GamepadAxis::LeftX,

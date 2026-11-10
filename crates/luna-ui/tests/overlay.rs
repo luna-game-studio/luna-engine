@@ -10,14 +10,14 @@ use luna_ui::*;
 
 fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Entity {
     let e = ui.spawn("control", parent);
-    set_position(ui.world(), e, at, false).unwrap();
-    set_size(ui.world(), e, size, false).unwrap();
+    set_position(ui.registry(), e, at, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     e
 }
 
 /// A window root of `kind` at `at`, `size` big.
 fn window(ui: &mut UiTestApp, kind: &str, at: [f32; 2], size: [f32; 2]) -> Entity {
-    let w = spawn(ui.world(), kind, None).unwrap();
+    let w = spawn(ui.registry(), kind, None).unwrap();
     let win = ui.get_mut::<UiWindow>(w);
     win.position = at;
     win.size = size;
@@ -29,7 +29,7 @@ fn the_black_bars_of_a_letterboxed_window_hide_its_controls() {
     let mut ui = UiTestApp::new();
     ui.step();
     let w = window(&mut ui, "window", [0.0, 0.0], [400.0, 200.0]);
-    ui.world().insert(
+    ui.registry().insert(
         w,
         (UiContentScale {
             size: [200.0, 200.0],
@@ -57,10 +57,10 @@ struct Popup {
 fn popped() -> Popup {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     let inside = add(&mut ui, p, [0.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiMouse>(inside).filter = MOUSE_STOP;
-    popup(ui.world(), p, [100.0, 100.0, 50.0, 50.0]).unwrap();
+    popup(ui.registry(), p, [100.0, 100.0, 50.0, 50.0]).unwrap();
     ui.step();
     ui.events();
     Popup {
@@ -85,11 +85,11 @@ fn opening_a_popup_announces_it_then_focuses_and_shows_it() {
     let mut ui = UiTestApp::new();
     ui.step();
     let root = ui.root;
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     ui.step();
     assert!(!ui.get::<UiCanvas>(p).visible, "popups start hidden");
     ui.events();
-    popup(ui.world(), p, [100.0, 100.0, 50.0, 50.0]).unwrap();
+    popup(ui.registry(), p, [100.0, 100.0, 50.0, 50.0]).unwrap();
     assert_events!(
         ui,
         [
@@ -99,7 +99,7 @@ fn opening_a_popup_announces_it_then_focuses_and_shows_it() {
             ("visibility_changed", p)
         ]
     );
-    assert_eq!(focused_window(ui.world()), Some(p));
+    assert_eq!(focused_window(ui.registry()), Some(p));
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn an_outside_click_closes_a_popup_with_popup_hidden_before_visibility_changed()
             ("visibility_changed", p)
         ]
     );
-    assert_eq!(focused_window(s.ui.world()), None);
+    assert_eq!(focused_window(s.ui.registry()), None);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn escape_closes_the_focused_popup_as_canceled() {
 fn hiding_a_popup_from_code_reports_it_canceled_at_once() {
     let mut s = popped();
     let (p, root) = (s.popup, s.ui.root);
-    hide_window(s.ui.world(), p).unwrap();
+    hide_window(s.ui.registry(), p).unwrap();
     assert!(!s.visible());
     assert_eq!(s.reason(), HIDE_REASON_CANCELED);
     assert_events!(
@@ -163,31 +163,31 @@ fn a_popup_closes_when_its_parent_window_takes_the_focus() {
     ui.step();
     let w = window(&mut ui, "window", [300.0, 300.0], [200.0, 200.0]);
     let opener = add(&mut ui, w, [0.0, 0.0], [10.0, 10.0]);
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     ui.get_mut::<UiWindow>(p).owner = Some(opener);
     ui.step();
-    popup(ui.world(), p, [10.0, 10.0, 50.0, 50.0]).unwrap();
+    popup(ui.registry(), p, [10.0, 10.0, 50.0, 50.0]).unwrap();
     ui.step();
-    assert_eq!(parent_window(ui.world(), p), Some(w));
+    assert_eq!(parent_window(ui.registry(), p), Some(w));
     ui.click([400.0, 400.0]);
     assert!(!ui.get::<UiCanvas>(p).visible);
-    assert_eq!(focused_window(ui.world()), Some(w));
+    assert_eq!(focused_window(ui.registry()), Some(w));
 }
 
 #[test]
 fn a_window_takes_the_theme_of_its_owner() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let theme = style::spawn_theme(ui.world());
+    let theme = style::spawn_theme(ui.registry());
     let wide = style::ThemeValue::Constant(42);
-    style::set_item(ui.world(), theme, "separation", "BoxContainer", wide).unwrap();
+    style::set_item(ui.registry(), theme, "separation", "BoxContainer", wide).unwrap();
     let opener = add(&mut ui, root, [0.0, 0.0], [10.0, 10.0]);
     ui.get_mut::<UiStyle>(opener).theme = Some(theme);
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     ui.get_mut::<UiWindow>(p).owner = Some(opener);
     let b = ui.spawn("vbox", p);
     ui.step();
-    let sep = style::value(ui.world(), b, style::DATA_CONSTANT, "separation");
+    let sep = style::value(ui.registry(), b, style::DATA_CONSTANT, "separation");
     assert_eq!(sep.int(), 42);
 }
 
@@ -195,8 +195,8 @@ fn a_window_takes_the_theme_of_its_owner() {
 fn a_popup_moves_inside_the_screen() {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup", None).unwrap();
-    popup(ui.world(), p, [1900.0, 1070.0, 100.0, 50.0]).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
+    popup(ui.registry(), p, [1900.0, 1070.0, 100.0, 50.0]).unwrap();
     ui.step();
     let win = ui.get::<UiWindow>(p);
     assert_eq!((win.position, win.size), ([1820.0, 1030.0], [100.0, 50.0]));
@@ -207,10 +207,10 @@ fn a_popup_moves_inside_the_screen() {
 fn a_window_wrapping_its_controls_grows_to_their_minimum() {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     let c = add(&mut ui, p, [10.0, 20.0], [0.0, 0.0]);
     ui.place(c).min_size = [200.0, 100.0];
-    popup(ui.world(), p, [0.0, 0.0, 0.0, 0.0]).unwrap();
+    popup(ui.registry(), p, [0.0, 0.0, 0.0, 0.0]).unwrap();
     ui.step();
     assert_eq!(ui.get::<UiWindow>(p).size, [210.0, 120.0]);
     assert_eq!(
@@ -224,14 +224,14 @@ fn a_window_wrapping_its_controls_grows_to_their_minimum() {
 fn a_popup_panel_wraps_its_content_and_panel() {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup_panel", None).unwrap();
+    let p = spawn(ui.registry(), "popup_panel", None).unwrap();
     let c = ui.spawn("control", p);
     ui.place(c).min_size = [200.0, 100.0];
-    popup(ui.world(), p, [0.0, 0.0, 0.0, 0.0]).unwrap();
+    popup(ui.registry(), p, [0.0, 0.0, 0.0, 0.0]).unwrap();
     ui.step();
     let size = ui.get::<UiWindow>(p).size;
-    let panel = style::value(ui.world(), p, style::DATA_STYLEBOX, "panel").entity();
-    let min = style::StyleBox::get(ui.world(), panel.unwrap())
+    let panel = style::value(ui.registry(), p, style::DATA_STYLEBOX, "panel").entity();
+    let min = style::StyleBox::get(ui.registry(), panel.unwrap())
         .unwrap()
         .min_size();
     assert_eq!(size, [200.0 + min[0], 100.0 + min[1]]);
@@ -242,21 +242,21 @@ fn a_popup_panel_wraps_its_content_and_panel() {
 fn centred_popups_follow_godots_sizes() {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     let rect = |ui: &UiTestApp| {
         let w = ui.get::<UiWindow>(p);
         [w.position[0], w.position[1], w.size[0], w.size[1]]
     };
-    popup_centered(ui.world(), p, [300.0, 200.0]).unwrap();
+    popup_centered(ui.registry(), p, [300.0, 200.0]).unwrap();
     ui.step();
     assert_eq!(rect(&ui), [810.0, 440.0, 300.0, 200.0]);
-    popup_centered_ratio(ui.world(), p, 0.5).unwrap();
+    popup_centered_ratio(ui.registry(), p, 0.5).unwrap();
     ui.step();
     assert_eq!(rect(&ui), [480.0, 270.0, 960.0, 540.0]);
-    popup_centered_clamped(ui.world(), p, [2000.0, 300.0], 0.75).unwrap();
+    popup_centered_clamped(ui.registry(), p, [2000.0, 300.0], 0.75).unwrap();
     ui.step();
     assert_eq!(rect(&ui), [240.0, 390.0, 1440.0, 300.0]);
-    assert!(popup_centered_ratio(ui.world(), p, 0.0).is_err());
+    assert!(popup_centered_ratio(ui.registry(), p, 0.0).is_err());
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn a_shown_window_stacks_above_and_a_click_raises_the_other() {
     let layer = |ui: &UiTestApp, w| ui.get::<UiRoot>(w).layer;
     assert!(layer(&ui, b) > layer(&ui, a));
     assert!(layer(&ui, a) >= WINDOW_LAYER);
-    assert_eq!(focused_window(ui.world()), Some(b));
+    assert_eq!(focused_window(ui.registry()), Some(b));
     ui.events();
     ui.click([110.0, 110.0]);
     assert!(layer(&ui, a) > layer(&ui, b));
@@ -304,7 +304,7 @@ fn modal() -> Modal {
     let root = ui.root;
     let behind = add(&mut ui, root, [0.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiFocus>(behind).mode = FOCUS_ALL;
-    ui.world().insert(behind, (UiInputLog {},));
+    ui.registry().insert(behind, (UiInputLog {},));
     ui.step();
     let dialog = window(&mut ui, "window", [500.0, 500.0], [100.0, 100.0]);
     let win = ui.get_mut::<UiWindow>(dialog);
@@ -319,12 +319,12 @@ fn modal() -> Modal {
 fn an_exclusive_window_blocks_the_input_of_its_parent() {
     let mut m = modal();
     let root = m.ui.root;
-    assert!(blocked(m.ui.world(), root));
+    assert!(blocked(m.ui.registry(), root));
     m.ui.click([10.0, 10.0]);
     assert!(m.ui.take(&["input"]).is_empty(), "the screen gets no input");
-    assert_eq!(focus_owner(m.ui.world(), root), None);
+    assert_eq!(focus_owner(m.ui.registry(), root), None);
     assert!(m.ui.hovered(m.behind).0, "hover still follows the pointer");
-    hide_window(m.ui.world(), m.dialog).unwrap();
+    hide_window(m.ui.registry(), m.dialog).unwrap();
     m.ui.click([10.0, 10.0]);
     assert!(!m.ui.take(&["input"]).is_empty());
 }
@@ -340,10 +340,10 @@ fn a_blocked_window_ignores_close_requests() {
     ui.get_mut::<UiWindow>(child).exclusive = true;
     ui.step();
     ui.events();
-    request_close(ui.world(), parent, events::CAUSE_API);
+    request_close(ui.registry(), parent, events::CAUSE_API);
     assert_events!(ui, "close_requested", []);
-    hide_window(ui.world(), child).unwrap();
-    request_close(ui.world(), parent, events::CAUSE_API);
+    hide_window(ui.registry(), child).unwrap();
+    request_close(ui.registry(), parent, events::CAUSE_API);
     assert_events!(ui, "close_requested", [parent]);
 }
 
@@ -358,7 +358,7 @@ fn an_exclusive_child_stacks_just_above_its_parent() {
     ui.get_mut::<UiWindow>(child).exclusive = true;
     let other = window(&mut ui, "window", [900.0, 100.0], [100.0, 100.0]);
     ui.step();
-    raise(ui.world(), parent);
+    raise(ui.registry(), parent);
     let layer = |ui: &UiTestApp, w| ui.get::<UiRoot>(w).layer;
     assert_eq!(layer(&ui, child), layer(&ui, parent) + 1);
     assert!(layer(&ui, parent) > layer(&ui, other));
@@ -404,7 +404,7 @@ fn releasing_on_the_close_button_requests_closing() {
 fn dragging_a_resize_margin_resizes_the_window() {
     let (mut ui, w) = decorated();
     ui.mouse_motion([202.0, 150.0]);
-    let platform = ui.world().find_singleton(PLATFORM).unwrap();
+    let platform = ui.registry().find_singleton(PLATFORM).unwrap();
     assert_eq!(
         ui.get::<PointerCursor>(platform).shape,
         10,
@@ -420,13 +420,13 @@ fn dragging_a_resize_margin_resizes_the_window() {
 #[test]
 fn the_safe_rect_of_a_window_is_dropped_when_it_hides() {
     let mut ui = UiTestApp::new();
-    let w = spawn(ui.world(), "window", None).unwrap();
+    let w = spawn(ui.registry(), "window", None).unwrap();
     ui.step();
-    set_popup_safe_rect(ui.world(), w, [10.0, 10.0, 10.0, 10.0]).unwrap();
-    assert_eq!(popup_safe_rect(ui.world(), w), [10.0, 10.0, 10.0, 10.0]);
-    hide_window(ui.world(), w).unwrap();
-    assert_eq!(popup_safe_rect(ui.world(), w), [0.0; 4]);
-    assert!(set_popup_safe_rect(ui.world(), w, [1.0; 4]).is_err());
+    set_popup_safe_rect(ui.registry(), w, [10.0, 10.0, 10.0, 10.0]).unwrap();
+    assert_eq!(popup_safe_rect(ui.registry(), w), [10.0, 10.0, 10.0, 10.0]);
+    hide_window(ui.registry(), w).unwrap();
+    assert_eq!(popup_safe_rect(ui.registry(), w), [0.0; 4]);
+    assert!(set_popup_safe_rect(ui.registry(), w, [1.0; 4]).is_err());
 }
 
 #[test]
@@ -460,23 +460,23 @@ const CAN_DROP: u32 = 7;
 fn embedded() -> Embedded {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let item = ui.world().intern("item").0;
+    let item = ui.registry().intern("item").0;
     let source = |ui: &mut UiTestApp, e: Entity| {
         let preview = None;
-        ui.world().insert(
+        ui.registry().insert(
             e,
             (UiDragSource {
                 kind: item,
                 preview,
             },),
         );
-        let blob = ui.world().register_blob(DRAG_DATA);
-        ui.world().set_blob(e, blob, b"Drag Data".to_vec());
+        let blob = ui.registry().register_blob(DRAG_DATA);
+        ui.registry().set_blob(e, blob, b"Drag Data".to_vec());
     };
     let target = |ui: &mut UiTestApp, e: Entity| {
         let kinds = [item, 0, 0, 0];
         let area = [0.0; 4];
-        ui.world().insert(e, (UiDropTarget { kinds, area },));
+        ui.registry().insert(e, (UiDropTarget { kinds, area },));
     };
     let a = add(&mut ui, root, [0.0, 0.0], [30.0, 30.0]);
     source(&mut ui, a);
@@ -500,7 +500,7 @@ fn embedded() -> Embedded {
 
 impl Embedded {
     fn cursor(&mut self) -> u32 {
-        let platform = self.ui.world().find_singleton(PLATFORM).unwrap();
+        let platform = self.ui.registry().find_singleton(PLATFORM).unwrap();
         self.ui.get::<PointerCursor>(platform).shape
     }
 
@@ -508,7 +508,7 @@ impl Embedded {
     fn drag(&mut self, from: [f32; 2], to: [f32; 2]) -> Vec<(Entity, Option<Entity>)> {
         self.ui.mouse_button(from, Left, true);
         self.ui.mouse_motion([from[0] + 11.0, from[1]]);
-        assert!(dragging(self.ui.world()));
+        assert!(dragging(self.ui.registry()));
         self.ui.mouse_motion(to);
         assert_eq!(self.cursor(), CAN_DROP);
         self.ui.mouse_button(to, Left, false);
@@ -545,12 +545,12 @@ fn keys_go_to_the_focus_owner_of_the_focused_window() {
     let in_window = add(&mut ui, w, [0.0, 0.0], [50.0, 50.0]);
     for e in [on_screen, in_window] {
         ui.get_mut::<UiFocus>(e).mode = FOCUS_ALL;
-        ui.world().insert(e, (UiInputLog {},));
+        ui.registry().insert(e, (UiInputLog {},));
     }
     ui.step();
-    grab_focus(ui.world(), on_screen).unwrap();
-    grab_focus(ui.world(), in_window).unwrap();
-    let owner = focus_owner(ui.world(), root);
+    grab_focus(ui.registry(), on_screen).unwrap();
+    grab_focus(ui.registry(), in_window).unwrap();
+    let owner = focus_owner(ui.registry(), root);
     assert_eq!(owner, Some(on_screen), "windows keep their own owner");
     ui.events();
     ui.key("a", true);
@@ -565,23 +565,23 @@ fn keys_go_to_the_focus_owner_of_the_focused_window() {
 fn tooltip_scene(at: [f32; 2]) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let s = settings_entity(ui.world()).unwrap();
+    let s = settings_entity(ui.registry()).unwrap();
     ui.get_mut::<UiSettings>(s).tooltip_delay = 0.0;
     let node = add(&mut ui, root, at, [50.0, 50.0]);
-    let blob = ui.world().register_blob(TOOLTIP_BLOB);
-    ui.world().set_blob(node, blob, b"  Hello ".to_vec());
+    let blob = ui.registry().register_blob(TOOLTIP_BLOB);
+    ui.registry().set_blob(node, blob, b"  Hello ".to_vec());
     ui.step();
     (ui, node)
 }
 
 /// The shown tooltip window and its label's text.
 fn tooltip(ui: &mut UiTestApp) -> Option<(Entity, String)> {
-    let w = windows(ui.world())
+    let w = windows(ui.registry())
         .into_iter()
         .find(|&w| ui.get::<UiWindow>(w).flags & WINDOW_MOUSE_PASSTHROUGH != 0)?;
-    let label = tree::children(ui.world(), w)[0];
-    let blob = ui.world().register_blob(text::TEXT_BLOB);
-    let text = ui.world().blob(label, blob).unwrap().to_vec();
+    let label = tree::children(ui.registry(), w)[0];
+    let blob = ui.registry().register_blob(text::TEXT_BLOB);
+    let text = ui.registry().blob(label, blob).unwrap().to_vec();
     Some((w, String::from_utf8(text).unwrap()))
 }
 
@@ -594,8 +594,8 @@ fn resting_on_a_node_shows_its_tooltip_at_the_pointer() {
     let win = ui.get::<UiWindow>(w);
     assert_eq!(win.position, [120.0, 120.0]);
     assert!(win.size[0] > 1.0 && win.size[1] > 1.0, "sized to its label");
-    assert_eq!(focused_window(ui.world()), None, "a tooltip takes no focus");
-    let panel = ui.world().intern("TooltipPanel").0;
+    assert_eq!(focused_window(ui.registry()), None, "a tooltip takes no focus");
+    let panel = ui.registry().intern("TooltipPanel").0;
     assert_eq!(ui.get::<UiStyle>(w).variation, panel);
 }
 
@@ -624,8 +624,8 @@ fn a_press_closes_a_tooltip_and_a_node_without_text_shows_none() {
 fn escape_closes_a_tooltip_and_goes_no_further() {
     let (mut ui, node) = tooltip_scene([100.0, 100.0]);
     ui.get_mut::<UiFocus>(node).mode = FOCUS_ALL;
-    ui.world().insert(node, (UiInputLog {},));
-    grab_focus(ui.world(), node).unwrap();
+    ui.registry().insert(node, (UiInputLog {},));
+    grab_focus(ui.registry(), node).unwrap();
     ui.mouse_motion([110.0, 110.0]);
     assert!(tooltip(&mut ui).is_some());
     ui.events();
@@ -638,9 +638,9 @@ fn escape_closes_a_tooltip_and_goes_no_further() {
 fn any_module_opens_and_hides_windows_through_the_window_table() {
     let mut ui = UiTestApp::new();
     ui.step();
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     let api = ui.app.api(window_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let rect = PopupRect {
         window: Some(p),
         rect: [10.0, 20.0, 30.0, 40.0],
@@ -657,7 +657,7 @@ fn any_module_opens_and_hides_windows_through_the_window_table() {
     ui.step();
     let win = ui.get::<UiWindow>(p);
     assert_eq!((win.position, win.size), ([10.0, 20.0], [30.0, 40.0]));
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let node = WindowNode { window: Some(p) };
     window_api::hide(&api, &mut *w, &node).unwrap();
     assert!(!w.get::<UiCanvas>(p).unwrap().visible);
@@ -671,13 +671,13 @@ fn any_module_opens_and_hides_windows_through_the_window_table() {
 #[test]
 fn a_decorated_window_draws_its_border_and_close_button() {
     let (mut ui, w) = decorated();
-    let p = spawn(ui.world(), "popup", None).unwrap();
-    popup(ui.world(), p, [400.0, 400.0, 50.0, 50.0]).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
+    popup(ui.registry(), p, [400.0, 400.0, 50.0, 50.0]).unwrap();
     ui.step();
-    let blob = ui.world().register_blob(draw::DRAW_BLOB);
-    let decor = ui.world().blob(w, blob).map(<[u8]>::to_vec);
+    let blob = ui.registry().register_blob(draw::DRAW_BLOB);
+    let decor = ui.registry().blob(w, blob).map(<[u8]>::to_vec);
     assert!(decor.is_some_and(|b| !b.is_empty()));
-    assert!(ui.world().blob(p, blob).is_none(), "popups are borderless");
+    assert!(ui.registry().blob(p, blob).is_none(), "popups are borderless");
 }
 
 #[test]
@@ -719,7 +719,7 @@ fn content_scale_follows_godots_stretch_modes() {
 fn a_letterboxed_screen_maps_the_pointer_into_its_content() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    ui.world().insert(
+    ui.registry().insert(
         root,
         (UiContentScale {
             size: [960.0, 960.0],

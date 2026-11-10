@@ -14,23 +14,23 @@ impl Ui {
     fn new() -> Self {
         let mut app = App::new();
         app.add_module(UiModule::default()).unwrap();
-        let root = screen_root(&mut app.world).unwrap();
-        app.world.get_mut::<UiRoot>(root).unwrap().size = [1024.0, 600.0];
+        let root = screen_root(&mut app.registry).unwrap();
+        app.registry.get_mut::<UiRoot>(root).unwrap().size = [1024.0, 600.0];
         Ui { app, root }
     }
 
     fn control(&mut self, parent: Entity) -> Entity {
-        spawn(&mut self.app.world, "control", Some(parent)).unwrap()
+        spawn(&mut self.app.registry, "control", Some(parent)).unwrap()
     }
 
     fn place(&mut self, e: Entity) -> &mut UiPlace {
-        self.app.world.get_mut::<UiPlace>(e).unwrap()
+        self.app.registry.get_mut::<UiPlace>(e).unwrap()
     }
 
     /// The rect after a frame's layout, as (x, y, width, height).
     fn rect(&mut self, e: Entity) -> [f32; 4] {
         self.app.update();
-        let r = self.app.world.get::<UiRect>(e).unwrap();
+        let r = self.app.registry.get::<UiRect>(e).unwrap();
         [r.position[0], r.position[1], r.size[0], r.size[1]]
     }
 
@@ -58,13 +58,13 @@ fn custom_minimum_size_bounds_the_size_from_below() {
     ui.place(c).min_size = [4.0, 2.0];
     assert_approx!(ui.size(c), [4.0, 2.0]);
 
-    set_size(&mut ui.app.world, c, [5.0, 4.0], false).unwrap();
+    set_size(&mut ui.app.registry, c, [5.0, 4.0], false).unwrap();
     assert_approx!(ui.size(c), [5.0, 4.0]);
-    set_size(&mut ui.app.world, c, [1.0, 1.0], false).unwrap();
+    set_size(&mut ui.app.registry, c, [1.0, 1.0], false).unwrap();
     assert_approx!(ui.size(c), [4.0, 2.0]);
-    set_size(&mut ui.app.world, c, [3.0, 3.0], false).unwrap();
+    set_size(&mut ui.app.registry, c, [3.0, 3.0], false).unwrap();
     assert_approx!(ui.size(c), [4.0, 3.0]);
-    set_size(&mut ui.app.world, c, [10.0, 0.1], false).unwrap();
+    set_size(&mut ui.app.registry, c, [10.0, 0.1], false).unwrap();
     assert_approx!(ui.size(c), [10.0, 2.0]);
 }
 
@@ -80,7 +80,7 @@ fn custom_maximum_size_bounds_the_size_from_above_and_wins_over_the_minimum() {
         ([5.0, 1.0], [4.0, 1.0]),
         ([3.0, 3.0], [3.0, 2.0]),
     ] {
-        set_size(&mut ui.app.world, c, asked, false).unwrap();
+        set_size(&mut ui.app.registry, c, asked, false).unwrap();
         assert_approx!(ui.size(c), got);
     }
     ui.place(c).min_size = [5.0, 3.0];
@@ -95,21 +95,21 @@ fn a_parent_propagating_its_maximum_bounds_its_children() {
     let child = ui.control(c);
     ui.app.update();
     assert_eq!(
-        ui.app.world.get::<UiMeasure>(child).unwrap().max,
+        ui.app.registry.get::<UiMeasure>(child).unwrap().max,
         [-1.0, -1.0]
     );
-    set_size(&mut ui.app.world, child, [5.0, 3.0], false).unwrap();
+    set_size(&mut ui.app.registry, child, [5.0, 3.0], false).unwrap();
     assert_approx!(ui.size(child), [5.0, 3.0]);
 
     ui.place(c).propagate_max = true;
     ui.app.update();
     assert_eq!(
-        ui.app.world.get::<UiMeasure>(child).unwrap().max,
+        ui.app.registry.get::<UiMeasure>(child).unwrap().max,
         [4.0, 2.0]
     );
-    set_size(&mut ui.app.world, child, [5.0, 3.0], false).unwrap();
+    set_size(&mut ui.app.registry, child, [5.0, 3.0], false).unwrap();
     assert_approx!(ui.size(child), [4.0, 2.0]);
-    set_size(&mut ui.app.world, child, [3.0, 1.0], false).unwrap();
+    set_size(&mut ui.app.registry, child, [3.0, 1.0], false).unwrap();
     assert_approx!(ui.size(child), [3.0, 1.0]);
 }
 
@@ -126,7 +126,7 @@ fn growing_to_the_minimum_moves_the_edges_the_grow_direction_names() {
         let mut ui = UiTestApp::new();
         let c = ui.spawn("control", ui.root);
         assert_eq!(ui.place(c).grow, [GROW_END, GROW_END]);
-        set_size(ui.world(), c, [1.0, 1.0], false).unwrap();
+        set_size(ui.registry(), c, [1.0, 1.0], false).unwrap();
         ui.step();
         assert_events!(ui, "minimum_size_changed", []);
         ui.place(c).grow[axis] = grow;
@@ -143,12 +143,12 @@ fn anchoring() -> (Ui, Entity, Entity) {
     let mut ui = Ui::new();
     let c = ui.control(ui.root);
     let child = ui.control(c);
-    set_size(&mut ui.app.world, c, [2.0, 2.0], false).unwrap();
+    set_size(&mut ui.app.registry, c, [2.0, 2.0], false).unwrap();
     (ui, c, child)
 }
 
 fn anchor(ui: &mut Ui, e: Entity, side: usize, value: f32) {
-    set_anchor(&mut ui.app.world, e, side, value, true, true).unwrap();
+    set_anchor(&mut ui.app.registry, e, side, value, true, true).unwrap();
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn anchored_rects_follow_the_parent_size() {
         anchor(&mut ui, child, side, a);
     }
     assert_approx!(ui.rect(child), [0.45, 1.2, 0.1, 0.6]);
-    set_size(&mut ui.app.world, c, [4.0, 1.0], false).unwrap();
+    set_size(&mut ui.app.registry, c, [4.0, 1.0], false).unwrap();
     assert_approx!(ui.rect(child), [0.85, 0.65, 0.3, 0.3]);
 }
 
@@ -198,32 +198,32 @@ fn rotation_scale_and_pivot_apply_after_layout_and_carry_to_children() {
     let child = ui.control(c);
     let global = |ui: &mut Ui, e| {
         ui.app.update();
-        ui.app.world.get::<UiGlobal>(e).unwrap().xform
+        ui.app.registry.get::<UiGlobal>(e).unwrap().xform
     };
-    set_position(&mut ui.app.world, c, [1.0, 1.0], false).unwrap();
+    set_position(&mut ui.app.registry, c, [1.0, 1.0], false).unwrap();
     assert_approx!(global(&mut ui, c), [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_approx!(global(&mut ui, child), [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-    set_position(&mut ui.app.world, c, [2.0, 2.0], false).unwrap();
+    set_position(&mut ui.app.registry, c, [2.0, 2.0], false).unwrap();
     let t = UiTransform {
         scale: [4.0, 4.0],
         ..UiTransform::default()
     };
-    ui.app.world.insert(c, (t,));
+    ui.app.registry.insert(c, (t,));
     assert_approx!(global(&mut ui, c), [4.0, 0.0, 0.0, 4.0, 2.0, 2.0]);
     let t = UiTransform {
         rotation: std::f32::consts::FRAC_PI_2,
         ..UiTransform::default()
     };
-    ui.app.world.insert(c, (t,));
+    ui.app.registry.insert(c, (t,));
     assert_approx!(global(&mut ui, c), [0.0, 1.0, -1.0, 0.0, 2.0, 2.0]);
-    ui.app.world.get_mut::<UiTransform>(c).unwrap().pivot = [1.0, 0.0];
+    ui.app.registry.get_mut::<UiTransform>(c).unwrap().pivot = [1.0, 0.0];
     assert_approx!(global(&mut ui, c), [0.0, 1.0, -1.0, 0.0, 3.0, 1.0]);
     assert_approx!(ui.rect(c), [2.0, 2.0, 0.0, 0.0]);
 }
 
 fn sized(ui: &mut Ui, size: [f32; 2]) -> Entity {
     let c = ui.control(ui.root);
-    set_size(&mut ui.app.world, c, size, false).unwrap();
+    set_size(&mut ui.app.registry, c, size, false).unwrap();
     c
 }
 
@@ -231,13 +231,13 @@ fn sized(ui: &mut Ui, size: [f32; 2]) -> Entity {
 fn presets_place_the_node_at_the_parent_center_or_corner_with_matching_grow() {
     let mut ui = Ui::new();
     let c = sized(&mut ui, [10.0, 20.0]);
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     set_anchors_and_offsets_preset(w, c, LayoutPreset::Center, PresetMode::KeepSize, 0).unwrap();
     set_grow_direction_preset(w, c, LayoutPreset::Center).unwrap();
     assert_eq!(ui.place(c).grow, [GROW_BOTH, GROW_BOTH]);
     assert_approx!(ui.rect(c), [507.0, 290.0, 10.0, 20.0]);
 
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let preset = LayoutPreset::BottomRight;
     set_anchors_and_offsets_preset(w, c, preset, PresetMode::KeepSize, 4).unwrap();
     set_grow_direction_preset(w, c, preset).unwrap();
@@ -246,7 +246,7 @@ fn presets_place_the_node_at_the_parent_center_or_corner_with_matching_grow() {
     assert_eq!(ui.place(c).grow, [GROW_BEGIN, GROW_BEGIN]);
     assert_approx!(ui.rect(c), [1010.0, 576.0, 10.0, 20.0]);
 
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let preset = LayoutPreset::FullRect;
     set_anchors_and_offsets_preset(w, c, preset, PresetMode::MinSize, 0).unwrap();
     assert_approx!(ui.rect(c), [0.0, 0.0, 1024.0, 600.0]);
@@ -256,12 +256,12 @@ fn presets_place_the_node_at_the_parent_center_or_corner_with_matching_grow() {
 fn an_anchors_preset_without_keeping_offsets_keeps_the_rect_in_place() {
     let mut ui = Ui::new();
     let c = sized(&mut ui, [5.0, 5.0]);
-    set_position(&mut ui.app.world, c, [10.0, 10.0], false).unwrap();
-    set_anchors_preset(&mut ui.app.world, c, LayoutPreset::TopRight, false).unwrap();
+    set_position(&mut ui.app.registry, c, [10.0, 10.0], false).unwrap();
+    set_anchors_preset(&mut ui.app.registry, c, LayoutPreset::TopRight, false).unwrap();
     assert_eq!(ui.place(c).anchors, [1.0, 0.0, 1.0, 0.0]);
     assert_approx!(ui.rect(c), [10.0, 10.0, 5.0, 5.0]);
     // The rect now follows the right edge.
-    ui.app.world.get_mut::<UiRoot>(ui.root).unwrap().size = [1000.0, 600.0];
+    ui.app.registry.get_mut::<UiRoot>(ui.root).unwrap().size = [1000.0, 600.0];
     assert_approx!(ui.rect(c), [-14.0, 10.0, 5.0, 5.0]);
 }
 
@@ -269,7 +269,7 @@ fn an_anchors_preset_without_keeping_offsets_keeps_the_rect_in_place() {
 fn set_position_keeping_offsets_moves_the_anchors() {
     let mut ui = Ui::new();
     let c = sized(&mut ui, [24.0, 12.0]);
-    set_position(&mut ui.app.world, c, [512.0, 300.0], true).unwrap();
+    set_position(&mut ui.app.registry, c, [512.0, 300.0], true).unwrap();
     assert_approx!(ui.place(c).anchors, [0.5, 0.5, 0.5, 0.5]);
     assert_approx!(ui.rect(c), [512.0, 300.0, 24.0, 12.0]);
 }
@@ -283,22 +283,22 @@ fn set_rect_resets_anchors_to_the_top_left() {
         position: [3.0, 4.0],
         size: [5.0, 6.0],
     };
-    set_rect(&mut ui.app.world, c, r).unwrap();
+    set_rect(&mut ui.app.registry, c, r).unwrap();
     assert_eq!(ui.place(c).anchors, [0.0; 4]);
     assert_approx!(ui.rect(c), [3.0, 4.0, 5.0, 6.0]);
 }
 
 fn rtl(ui: &mut Ui, e: Entity) -> bool {
     ui.app.update();
-    ui.app.world.get::<UiGlobal>(e).unwrap().flags & GLOBAL_RTL != 0
+    ui.app.registry.get::<UiGlobal>(e).unwrap().flags & GLOBAL_RTL != 0
 }
 
 #[test]
 fn right_to_left_mirrors_rects_inside_the_parent() {
     let mut ui = Ui::new();
-    let s = settings_entity(&mut ui.app.world).unwrap();
+    let s = settings_entity(&mut ui.app.registry).unwrap();
     ui.app
-        .world
+        .registry
         .get_mut::<UiSettings>(s)
         .unwrap()
         .root_layout_direction = DIR_RTL;
@@ -306,7 +306,7 @@ fn right_to_left_mirrors_rects_inside_the_parent() {
     ui.place(c).offsets = [10.0, 0.0, 30.0, 20.0];
     assert!(rtl(&mut ui, c));
     assert_approx!(ui.rect(c), [994.0, 0.0, 20.0, 20.0]);
-    set_position(&mut ui.app.world, c, [100.0, 5.0], false).unwrap();
+    set_position(&mut ui.app.registry, c, [100.0, 5.0], false).unwrap();
     assert_approx!(ui.rect(c), [100.0, 5.0, 20.0, 20.0]);
     assert_approx!(ui.place(c).offsets, [904.0, 5.0, 924.0, 25.0]);
 
@@ -321,9 +321,9 @@ fn a_right_to_left_locale_makes_the_layout_right_to_left() {
     let mut ui = Ui::new();
     let c = ui.control(ui.root);
     assert!(!rtl(&mut ui, c));
-    let s = settings_entity(&mut ui.app.world).unwrap();
-    let ar = ui.app.world.intern("ar_EG").0;
-    ui.app.world.get_mut::<UiSettings>(s).unwrap().locale = ar;
+    let s = settings_entity(&mut ui.app.registry).unwrap();
+    let ar = ui.app.registry.intern("ar_EG").0;
+    ui.app.registry.get_mut::<UiSettings>(s).unwrap().locale = ar;
     assert!(rtl(&mut ui, c));
 }
 
@@ -331,14 +331,14 @@ fn a_right_to_left_locale_makes_the_layout_right_to_left() {
 fn a_top_level_node_is_placed_against_the_root_and_ignores_its_parent_transform() {
     let mut ui = Ui::new();
     let c = sized(&mut ui, [10.0, 10.0]);
-    set_position(&mut ui.app.world, c, [50.0, 50.0], false).unwrap();
+    set_position(&mut ui.app.registry, c, [50.0, 50.0], false).unwrap();
     ui.place(c).max_size = [10.0, 10.0];
     ui.place(c).propagate_max = true;
     let child = ui.control(c);
     ui.place(child).anchors = [0.0, 0.0, 1.0, 1.0];
-    ui.app.world.get_mut::<UiNode>(child).unwrap().flags |= NODE_TOP_LEVEL;
+    ui.app.registry.get_mut::<UiNode>(child).unwrap().flags |= NODE_TOP_LEVEL;
     assert_approx!(ui.rect(child), [0.0, 0.0, 1024.0, 600.0]);
-    let g = ui.app.world.get::<UiGlobal>(child).unwrap();
+    let g = ui.app.registry.get::<UiGlobal>(child).unwrap();
     assert_eq!(g.xform, IDENTITY);
 }
 
@@ -347,8 +347,8 @@ fn hiding_a_node_hides_its_subtree() {
     let mut ui = Ui::new();
     let c = ui.control(ui.root);
     let child = ui.control(c);
-    ui.app.world.get_mut::<UiCanvas>(c).unwrap().visible = false;
+    ui.app.registry.get_mut::<UiCanvas>(c).unwrap().visible = false;
     ui.app.update();
-    let g = ui.app.world.get::<UiGlobal>(child).unwrap();
+    let g = ui.app.registry.get::<UiGlobal>(child).unwrap();
     assert_eq!(g.flags & GLOBAL_VISIBLE_IN_TREE, 0);
 }

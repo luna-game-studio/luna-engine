@@ -3,9 +3,9 @@
 
 use luna_abi::status;
 use luna_app::{
-    ApiCall, ApiWorld, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
+    ApiCall, ApiRegistry, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{Stage, World};
+use luna_ecs::{Stage, Registry};
 
 luna_ecs::component! {
     #[derive(Default)]
@@ -53,10 +53,10 @@ fn math(call: &mut ApiCall) -> i32 {
     let value = match call.entry {
         0 => n.value * 2,
         _ => {
-            let Some(world) = call.world.write() else {
+            let Some(registry) = call.registry.write() else {
                 return status::WRONG_PHASE;
             };
-            let _ = world;
+            let _ = registry;
             TOTAL.set(TOTAL.get() + n.value);
             TOTAL.get()
         }
@@ -83,7 +83,7 @@ impl Module for User {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let api = ctx.api("game.math.v1")?;
-        ctx.add_system(Stage::Update, "user.double", move |w: &mut World| {
+        ctx.add_system(Stage::Update, "user.double", move |w: &mut Registry| {
             let r = math::double(&api, &*w, &Number { value: 21 });
             DOUBLED.with_borrow_mut(|d| d.push(r));
         });
@@ -101,22 +101,22 @@ fn a_module_calls_another_modules_api_through_its_typed_facade() {
 }
 
 #[test]
-fn an_exclusive_entry_called_with_a_shared_world_is_a_wrong_phase() {
+fn an_exclusive_entry_called_with_a_shared_registry_is_a_wrong_phase() {
     let mut app = App::new();
     app.add_module(Math("game.math")).unwrap();
     let api = app.api("game.math.v1").unwrap();
     let one = Number { value: 1 };
-    assert_eq!(math::add(&api, &app.world, &one), Err(status::WRONG_PHASE));
+    assert_eq!(math::add(&api, &app.registry, &one), Err(status::WRONG_PHASE));
     assert_eq!(
-        math::add(&api, &mut app.world, &one),
+        math::add(&api, &mut app.registry, &one),
         Ok(Number { value: 1 })
     );
     assert_eq!(
-        math::add(&api, &mut app.world, &one),
+        math::add(&api, &mut app.registry, &one),
         Ok(Number { value: 2 })
     );
     assert_eq!(
-        math::double(&api, &mut app.world, &one),
+        math::double(&api, &mut app.registry, &one),
         Ok(Number { value: 2 }),
         "a chunk entry may also be called exclusively"
     );
@@ -128,7 +128,7 @@ fn input_and_output_buffers_must_fit_the_described_layouts() {
     app.add_module(Math("game.math")).unwrap();
     let api = app.api("game.math.v1").unwrap();
     let call = |entry, input: &[u8], out: &mut [u8]| {
-        api.call_raw(entry, ApiWorld::Chunk(&app.world), input, out)
+        api.call_raw(entry, ApiRegistry::Chunk(&app.registry), input, out)
     };
     let mut out = [0u8; 8];
     assert_eq!(call(0, &[1, 0, 0], &mut out), status::INVALID);
@@ -194,9 +194,9 @@ fn a_panicking_provider_returns_panic_to_its_caller_and_faults() {
     let mut app = App::new();
     app.add_module(Panics).unwrap();
     let api = app.api("game.math.v1").unwrap();
-    let r = math::double(&api, &app.world, &Number { value: 1 });
+    let r = math::double(&api, &app.registry, &Number { value: 1 });
     assert_eq!(r, Err(status::PANIC));
-    let again = math::double(&api, &app.world, &Number { value: 1 });
+    let again = math::double(&api, &app.registry, &Number { value: 1 });
     assert_eq!(again, Err(status::FAILED));
     app.update();
     assert_eq!(app.module_state("game.panics"), Some(ModuleState::Faulted));

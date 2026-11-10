@@ -31,15 +31,15 @@ fn inputs(ui: &mut UiTestApp) -> Vec<(Entity, i64)> {
 
 /// The kinds of the records the game was left, read from the start.
 fn unhandled(ui: &mut UiTestApp) -> Vec<u32> {
-    let channel = unhandled_channel(ui.world());
+    let channel = unhandled_channel(ui.registry());
     let mut cursor = EventCursor { channel, next: 0 };
-    let read = ui.world().read_events(&mut cursor).unwrap();
+    let read = ui.registry().read_events(&mut cursor).unwrap();
     read.map(|e| InputEvent::from_bytes(e.record).kind)
         .collect()
 }
 
 fn set_text_blob(ui: &mut UiTestApp, e: Entity, name: &str, text: &str) {
-    let w = ui.world();
+    let w = ui.registry();
     let blob = w.register_blob(name);
     w.set_blob(e, blob, text.as_bytes().to_vec());
 }
@@ -51,11 +51,11 @@ fn keys_and_text_go_to_the_focus_owner_alone() {
     let parent = control(&mut ui, root, FOCUS_NONE);
     let child = control(&mut ui, parent, FOCUS_ALL);
     for e in [parent, child] {
-        ui.world().insert(e, (UiInputLog {},));
+        ui.registry().insert(e, (UiInputLog {},));
     }
     ui.key("a", true);
     assert_eq!(inputs(&mut ui), [], "no owner, no delivery");
-    grab_focus(ui.world(), child).unwrap();
+    grab_focus(ui.registry(), child).unwrap();
     ui.key("a", true);
     ui.text("a");
     let (key, text) = (INPUT_KEY as i64, INPUT_TEXT as i64);
@@ -68,7 +68,7 @@ fn what_the_owner_and_navigation_leave_goes_to_the_game() {
     let root = ui.root;
     let a = control(&mut ui, root, FOCUS_ALL);
     let _b = control(&mut ui, root, FOCUS_ALL);
-    grab_focus(ui.world(), a).unwrap();
+    grab_focus(ui.registry(), a).unwrap();
     set_text_blob(&mut ui, a, CONSUMES, "ui_accept");
     ui.key("Enter", true);
     ui.action("ui_focus_next");
@@ -90,10 +90,10 @@ struct Shortcuts {
 fn shortcuts() -> Shortcuts {
     let mut ui = ready();
     let root = ui.root;
-    let save = ui.world().spawn((UiShortcutDef {},));
+    let save = ui.registry().spawn((UiShortcutDef {},));
     set_text_blob(&mut ui, save, SHORTCUT_EVENTS, "ctrl+s\naction:ui_cancel");
     let a = control(&mut ui, root, FOCUS_ALL);
-    ui.world().insert(
+    ui.registry().insert(
         a,
         (UiShortcut {
             shortcut: Some(save),
@@ -167,7 +167,7 @@ fn context_shortcuts_fire_first_and_only_with_the_focus_inside() {
     let field = control(&mut s.ui, panel, FOCUS_ALL);
     let b = control(&mut s.ui, panel, FOCUS_NONE);
     let save = s.save;
-    s.ui.world().insert(
+    s.ui.registry().insert(
         b,
         (UiShortcut {
             shortcut: Some(save),
@@ -182,7 +182,7 @@ fn context_shortcuts_fire_first_and_only_with_the_focus_inside() {
         [("shortcut".into(), a)],
         "focus outside the context"
     );
-    grab_focus(s.ui.world(), field).unwrap();
+    grab_focus(s.ui.registry(), field).unwrap();
     s.ui.key("ctrl+s", true);
     assert_eq!(
         fired(&mut s.ui),
@@ -197,7 +197,7 @@ fn among_nodes_without_a_context_the_later_one_fires() {
     let root = s.ui.root;
     let save = s.save;
     let later = control(&mut s.ui, root, FOCUS_NONE);
-    s.ui.world().insert(
+    s.ui.registry().insert(
         later,
         (UiShortcut {
             shortcut: Some(save),
@@ -211,20 +211,20 @@ fn among_nodes_without_a_context_the_later_one_fires() {
 fn a_shortcut_comes_after_the_owner_and_navigation() {
     let mut s = shortcuts();
     let a = s.a;
-    let tab = s.ui.world().spawn((UiShortcutDef {},));
+    let tab = s.ui.registry().spawn((UiShortcutDef {},));
     set_text_blob(&mut s.ui, tab, SHORTCUT_EVENTS, "Tab");
-    s.ui.world().insert(
+    s.ui.registry().insert(
         a,
         (UiShortcut {
             shortcut: Some(tab),
         },),
     );
-    grab_focus(s.ui.world(), a).unwrap();
+    grab_focus(s.ui.registry(), a).unwrap();
     let root = s.ui.root;
     let _b = control(&mut s.ui, root, FOCUS_ALL);
     s.ui.key("Tab", true);
     assert_eq!(fired(&mut s.ui), [], "Tab navigated");
-    grab_focus(s.ui.world(), a).unwrap();
+    grab_focus(s.ui.registry(), a).unwrap();
     set_text_blob(&mut s.ui, a, CONSUMES, "ui_focus_next");
     s.ui.key("Tab", true);
     assert_eq!(fired(&mut s.ui), [], "the owner consumed Tab");
@@ -270,11 +270,11 @@ fn input_the_game_handled_first_never_reaches_the_ui() {
     let root = ui.root;
     let a = control(&mut ui, root, FOCUS_ALL);
     let b = control(&mut ui, root, FOCUS_ALL);
-    ui.world().insert(a, (UiInputLog {},));
-    grab_focus(ui.world(), a).unwrap();
+    ui.registry().insert(a, (UiInputLog {},));
+    grab_focus(ui.registry(), a).unwrap();
     ui.action("ui_focus_next");
     ui.text("t");
-    assert_eq!(focus_owner(ui.world(), root), Some(a));
+    assert_eq!(focus_owner(ui.registry(), root), Some(a));
     assert_eq!(inputs(&mut ui), [(a, INPUT_TEXT as i64)]);
     assert_eq!(
         unhandled(&mut ui),
@@ -288,13 +288,13 @@ fn input_the_game_handled_first_never_reaches_the_ui() {
 fn screen_roots_share_one_focus_owner() {
     let mut ui = ready();
     let root = ui.root;
-    let second = spawn_root(ui.world(), ROOT_SCREEN, [1920.0, 1080.0]);
+    let second = spawn_root(ui.registry(), ROOT_SCREEN, [1920.0, 1080.0]);
     let a = control(&mut ui, root, FOCUS_ALL);
     let b = control(&mut ui, second, FOCUS_ALL);
-    grab_focus(ui.world(), a).unwrap();
+    grab_focus(ui.registry(), a).unwrap();
     ui.events();
-    grab_focus(ui.world(), b).unwrap();
-    assert_eq!(focus_owner(ui.world(), root), None);
-    assert_eq!(focus_owner(ui.world(), second), Some(b));
+    grab_focus(ui.registry(), b).unwrap();
+    assert_eq!(focus_owner(ui.registry(), root), None);
+    assert_eq!(focus_owner(ui.registry(), second), Some(b));
     assert_events!(ui, [("focus_exited", a), ("focus_entered", b)]);
 }

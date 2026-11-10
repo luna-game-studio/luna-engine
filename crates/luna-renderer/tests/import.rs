@@ -54,13 +54,13 @@ fn an_obj_file_imports_as_a_virtual_geometry_mesh_once() {
     std::fs::write(root.join("quad.obj"), QUAD).unwrap();
     let out = import(&mut app, "quad.obj");
     let mesh = entity(&out["asset"]);
-    assert!(app.world.get::<Mesh>(mesh).is_some());
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
-    let built = VgMesh::from_bytes(app.world.blob(mesh, blob).unwrap()).unwrap();
+    assert!(app.registry.get::<Mesh>(mesh).is_some());
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
+    let built = VgMesh::from_bytes(app.registry.blob(mesh, blob).unwrap()).unwrap();
     let triangles: u32 = built.clusters.iter().map(|c| c.triangle_count as u32).sum();
     assert!(triangles >= 2, "{triangles}");
     assert_eq!(
-        app.world.get::<Asset>(mesh).unwrap().version,
+        app.registry.get::<Asset>(mesh).unwrap().version,
         MESH_IMPORTER_VERSION
     );
     assert_eq!(import(&mut app, "quad.obj")["cached"], true);
@@ -72,9 +72,9 @@ fn a_cooked_lvgm_file_imports_as_the_mesh_it_holds() {
     let cooked = luna_vgeo::builder::build(&luna_vgeo::obj::parse(QUAD).unwrap()).to_bytes();
     std::fs::write(root.join("quad.LVGM"), &cooked).unwrap();
     let mesh = entity(&import(&mut app, "quad.LVGM")["asset"]);
-    assert!(app.world.get::<Mesh>(mesh).is_some());
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
-    assert_eq!(app.world.blob(mesh, blob).unwrap(), cooked.as_slice());
+    assert!(app.registry.get::<Mesh>(mesh).is_some());
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
+    assert_eq!(app.registry.blob(mesh, blob).unwrap(), cooked.as_slice());
 
     std::fs::write(root.join("bad.lvgm"), "not cooked").unwrap();
     let err = app
@@ -97,15 +97,15 @@ fn a_png_file_imports_as_an_rgba_texture() {
 
     let texture = entity(&import(&mut app, "red_blue.PNG")["asset"]);
     assert_eq!(
-        app.world.get::<Texture>(texture),
+        app.registry.get::<Texture>(texture),
         Some(&Texture {
             width: 2,
             height: 1
         })
     );
-    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
     assert_eq!(
-        app.world.blob(texture, blob),
+        app.registry.blob(texture, blob),
         Some(&[255, 0, 0, 255, 0, 0, 255, 255][..])
     );
 }
@@ -137,20 +137,20 @@ fn image_settings_flip_and_shrink_the_texture() {
     let small =
         "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 1px\n";
     std::fs::write(root.join("small.png.luna"), small).unwrap();
-    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let flipped = entity(&import(&mut app, "flip.png")["asset"]);
     let blue_over_red = [
         0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255,
     ];
-    assert_eq!(app.world.blob(flipped, blob), Some(&blue_over_red[..]));
+    assert_eq!(app.registry.blob(flipped, blob), Some(&blue_over_red[..]));
     let shrunk = entity(&import(&mut app, "small.png")["asset"]);
     let one = Texture {
         width: 1,
         height: 1,
     };
-    assert_eq!(app.world.get::<Texture>(shrunk), Some(&one));
-    assert_eq!(app.world.blob(shrunk, blob), Some(&[128, 0, 128, 255][..]));
+    assert_eq!(app.registry.get::<Texture>(shrunk), Some(&one));
+    assert_eq!(app.registry.blob(shrunk, blob), Some(&[128, 0, 128, 255][..]));
 }
 
 /// A `width` x `height` RGB PNG whose texel at (x, y) is `texel(x, y)`.
@@ -181,19 +181,19 @@ fn max_size_scales_the_image_to_fit_the_limit() {
     let wide =
         "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 256px\n";
     std::fs::write(root.join("wide.png.luna"), wide).unwrap();
-    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let fit = entity(&import(&mut app, "rgb.png")["asset"]);
     let size = |width, height| Some(Texture { width, height });
-    assert_eq!(app.world.get::<Texture>(fit).copied(), size(2, 1));
+    assert_eq!(app.registry.get::<Texture>(fit).copied(), size(2, 1));
     // Each texel covers one and a half: red and half of green, then half of green and blue.
     assert_eq!(
-        app.world.blob(fit, blob),
+        app.registry.blob(fit, blob),
         Some(&[170, 85, 0, 255, 0, 85, 170, 255][..])
     );
     let wide = entity(&import(&mut app, "wide.png")["asset"]);
-    assert_eq!(app.world.get::<Texture>(wide).copied(), size(256, 128));
-    let texels = app.world.blob(wide, blob).unwrap();
+    assert_eq!(app.registry.get::<Texture>(wide).copied(), size(256, 128));
+    let texels = app.registry.blob(wide, blob).unwrap();
     assert!(texels.chunks(4).all(|t| t == [9, 9, 9, 255]));
 }
 
@@ -221,17 +221,17 @@ fn a_jpeg_imports_as_a_texture() {
     let small =
         "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 4px\n";
     std::fs::write(root.join("small.JPEG.luna"), small).unwrap();
-    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let texture = entity(&import(&mut app, "halves.jpg")["asset"]);
     let size = |width, height| Some(Texture { width, height });
-    assert_eq!(app.world.get::<Texture>(texture).copied(), size(16, 8));
-    let texels = app.world.blob(texture, blob).unwrap();
+    assert_eq!(app.registry.get::<Texture>(texture).copied(), size(16, 8));
+    let texels = app.registry.blob(texture, blob).unwrap();
     let at = |x: usize, y: usize| &texels[(y * 16 + x) * 4..][..4];
     assert!(near(at(2, 4), [255, 0, 0, 255]), "{:?}", at(2, 4));
     assert!(near(at(13, 4), [0, 0, 255, 255]), "{:?}", at(13, 4));
     let small = entity(&import(&mut app, "small.JPEG")["asset"]);
-    assert_eq!(app.world.get::<Texture>(small).copied(), size(4, 2));
+    assert_eq!(app.registry.get::<Texture>(small).copied(), size(4, 2));
 }
 
 #[test]
@@ -246,16 +246,16 @@ fn an_svg_rasterizes_at_the_set_size() {
     let square = "[import id=2jcsb9g1a3 importer=luna.render_import.svg]\n\
                   SvgImport.width = 8px\nSvgImport.height = 8px\n";
     std::fs::write(root.join("square.svg.luna"), square).unwrap();
-    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
     let size = |width, height| Some(Texture { width, height });
 
     let natural = entity(&import(&mut app, "halves.svg")["asset"]);
-    assert_eq!(app.world.get::<Texture>(natural).copied(), size(20, 10));
+    assert_eq!(app.registry.get::<Texture>(natural).copied(), size(20, 10));
     let wide = entity(&import(&mut app, "wide.svg")["asset"]);
-    assert_eq!(app.world.get::<Texture>(wide).copied(), size(40, 20));
+    assert_eq!(app.registry.get::<Texture>(wide).copied(), size(40, 20));
     let square = entity(&import(&mut app, "square.svg")["asset"]);
-    assert_eq!(app.world.get::<Texture>(square).copied(), size(8, 8));
-    let texels = app.world.blob(square, blob).unwrap();
+    assert_eq!(app.registry.get::<Texture>(square).copied(), size(8, 8));
+    let texels = app.registry.blob(square, blob).unwrap();
     assert_eq!(&texels[(4 * 8 + 1) * 4..][..4], [255, 0, 0, 255]);
     assert_eq!(&texels[(4 * 8 + 6) * 4..][..4], [0, 0, 255, 255]);
 
@@ -273,8 +273,8 @@ fn mesh_settings_scale_the_mesh() {
     let scaled = "[import id=14xjzccnr6 importer=luna.render_import.mesh]\nMeshImport.scale = 2\n";
     std::fs::write(root.join("big.obj.luna"), scaled).unwrap();
     let mesh = entity(&import(&mut app, "big.obj")["asset"]);
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
-    let built = VgMesh::from_bytes(app.world.blob(mesh, blob).unwrap()).unwrap();
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
+    let built = VgMesh::from_bytes(app.registry.blob(mesh, blob).unwrap()).unwrap();
     assert_eq!(built.quantization.position_extent, [2.0, 2.0, 0.0]);
 }
 
@@ -303,10 +303,10 @@ fn a_scene_references_an_imported_mesh_by_id() {
     let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let instance = entity(&root["root"]);
     assert_eq!(
-        app.world.get::<MeshInstance>(instance).unwrap().mesh,
+        app.registry.get::<MeshInstance>(instance).unwrap().mesh,
         Some(mesh)
     );
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));

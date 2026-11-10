@@ -43,15 +43,15 @@ impl Module for UiImportModule {
             import_font,
         )?;
         let registry = ctx.api(importer_api::NAME)?;
-        let world = ctx.world();
+        let registry = ctx.registry();
         for extension in ["ttf", "otf", "ttc", "otc", "woff", "woff2"] {
             let name = ImporterName {
-                extension: world.intern(extension).0,
-                importer: world.intern(FONT_IMPORTER).0,
+                extension: registry.intern(extension).0,
+                importer: registry.intern(FONT_IMPORTER).0,
                 version: FONT_IMPORTER_VERSION,
                 settings: u32::MAX,
             };
-            importer_api::register(&registry, &mut *world, &name).map_err(|s| {
+            importer_api::register(&registry, &mut *registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }
@@ -68,7 +68,7 @@ fn import_font(call: &mut ApiCall) -> i32 {
     else {
         return status::INVALID;
     };
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let blob = w.register_blob(SOURCE_BLOB);

@@ -17,7 +17,7 @@ mod gltf {
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, World, component};
+use luna_ecs::{Component, Entity, Registry, component};
 use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
 
 use crate::{MESH_BLOB, Mesh, PIXELS_BLOB, RENDERER, Texture};
@@ -155,11 +155,11 @@ impl Module for RenderImportModule {
             gltf::import_gltf,
         )?;
         let registry = ctx.api(importer_api::NAME)?;
-        let world = ctx.world();
-        world.register::<ImageImport>();
-        world.register::<MeshImport>();
-        world.register::<SvgImport>();
-        world.register::<GltfImport>();
+        let registry = ctx.registry();
+        registry.register::<ImageImport>();
+        registry.register::<MeshImport>();
+        registry.register::<SvgImport>();
+        registry.register::<GltfImport>();
         let image = Some(ImageImport::NAME);
         let gltf = Some(GltfImport::NAME);
         for (extension, table, version, settings) in [
@@ -183,12 +183,12 @@ impl Module for RenderImportModule {
             ("glb", GLTF_IMPORTER, GLTF_IMPORTER_VERSION, gltf),
         ] {
             let name = ImporterName {
-                extension: world.intern(extension).0,
-                importer: world.intern(table).0,
+                extension: registry.intern(extension).0,
+                importer: registry.intern(table).0,
                 version,
-                settings: settings.map_or(u32::MAX, |s| world.intern(s).0),
+                settings: settings.map_or(u32::MAX, |s| registry.intern(s).0),
             };
-            importer_api::register(&registry, &mut *world, &name).map_err(|s| {
+            importer_api::register(&registry, &mut *registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }
@@ -196,8 +196,8 @@ impl Module for RenderImportModule {
     }
 }
 
-/// The World, the asset entity, the source bytes and the settings entity of an importer call.
-type Call<'a> = (&'a mut World, Entity, Vec<u8>, Option<Entity>);
+/// The Registry, the asset entity, the source bytes and the settings entity of an importer call.
+type Call<'a> = (&'a mut Registry, Entity, Vec<u8>, Option<Entity>);
 
 fn source<'a>(call: &'a mut ApiCall) -> Result<Call<'a>, i32> {
     let Ok(Import {
@@ -208,14 +208,14 @@ fn source<'a>(call: &'a mut ApiCall) -> Result<Call<'a>, i32> {
     else {
         return Err(status::INVALID);
     };
-    let w = call.world.write().ok_or(status::WRONG_PHASE)?;
+    let w = call.registry.write().ok_or(status::WRONG_PHASE)?;
     let blob = w.register_blob(SOURCE_BLOB);
     let bytes = w.blob(source, blob).ok_or(status::NOT_FOUND)?.to_vec();
     Ok((w, asset, bytes, settings))
 }
 
 /// The settings component `T` on `settings`, else its default.
-fn settings<T: Component + Default + Copy>(w: &World, settings: Option<Entity>) -> T {
+fn settings<T: Component + Default + Copy>(w: &Registry, settings: Option<Entity>) -> T {
     settings
         .and_then(|s| w.get::<T>(s).copied())
         .unwrap_or_default()
@@ -283,7 +283,7 @@ fn import_image(call: &mut ApiCall) -> i32 {
 }
 
 /// Makes `e` a [`Texture`] holding `rgba`.
-fn set_texture(w: &mut World, e: Entity, width: u32, height: u32, rgba: Vec<u8>) {
+fn set_texture(w: &mut Registry, e: Entity, width: u32, height: u32, rgba: Vec<u8>) {
     let blob = w.register_blob(PIXELS_BLOB);
     w.insert(e, (Texture { width, height },));
     w.set_blob(e, blob, rgba);

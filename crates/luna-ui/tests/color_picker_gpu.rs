@@ -42,13 +42,13 @@ fn app(backend: Backend) -> Option<App> {
         Err(e) => panic!("{backend:?}: {e}"),
     }
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, SIZE.map(|s| s as f32), 1.0);
+    set_screen_size(&mut app.registry, SIZE.map(|s| s as f32), 1.0);
     Some(app)
 }
 
 fn frame(app: &mut App) -> Image {
     app.update();
-    let r = luna_renderer::renderer_handle(&app.world).unwrap();
+    let r = luna_renderer::renderer_handle(&app.registry).unwrap();
     r.with(|r| r.read_frame()).unwrap().unwrap()
 }
 
@@ -87,8 +87,8 @@ fn golden(name: &str, backend: Backend, image: &Image) {
 
 /// The pixel at `at` (0..1) of node `e`.
 fn probe(app: &App, image: &Image, e: Entity, at: [f32; 2]) -> [u8; 3] {
-    let g = app.world.get::<UiGlobal>(e).unwrap().xform;
-    let s = app.world.get::<UiRect>(e).unwrap().size;
+    let g = app.registry.get::<UiGlobal>(e).unwrap().xform;
+    let s = app.registry.get::<UiRect>(e).unwrap().size;
     let x = (g[4] + s[0] * at[0]) as usize;
     let y = (g[5] + s[1] * at[1]) as usize;
     let i = (y * image.width as usize + x) * 4;
@@ -110,9 +110,9 @@ fn shape(name: &str, shape: u8, check: impl Fn(&App, &Image, Entity, Option<Enti
         let Some(mut app) = app(backend) else {
             continue;
         };
-        let root = screen_root(&mut app.world).unwrap();
-        let p = spawn(&mut app.world, "color_picker", Some(root)).unwrap();
-        let cp = app.world.get_mut::<UiColorPicker>(p).unwrap();
+        let root = screen_root(&mut app.registry).unwrap();
+        let p = spawn(&mut app.registry, "color_picker", Some(root)).unwrap();
+        let cp = app.registry.get_mut::<UiColorPicker>(p).unwrap();
         cp.shape = shape;
         cp.color = [1.0, 0.5, 0.5, 1.0];
         cp.sampler_visible = false;
@@ -124,7 +124,7 @@ fn shape(name: &str, shape: u8, check: impl Fn(&App, &Image, Entity, Option<Enti
         app.update();
         let image = frame(&mut app);
         golden(name, backend, &image);
-        let x = *app.world.get::<UiColorPickerParts>(p).unwrap();
+        let x = *app.registry.get::<UiColorPickerParts>(p).unwrap();
         check(&app, &image, x.main.unwrap(), x.bar);
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! Every host call carries a handle (`ctx` or `run`) that is the address of a [`Scope`]: what
 //! the call may touch (the module context during load, a command buffer during `run_chunk`,
-//! the World during `invoke`).
+//! the Registry during `invoke`).
 
 mod native;
 
@@ -14,13 +14,13 @@ use std::sync::{Arc, OnceLock};
 use luna_abi::status;
 use luna_ecs::{
     Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, Symbol, SystemDesc, World,
+    RawChunk, Stage, Symbol, SystemDesc, Registry,
 };
 use serde_json::Value;
 
 use crate::boundary::{Boundary, READ, SystemAccess, WRITE, grant};
 use crate::{
-    Api, ApiCall, ApiDesc, ApiWorld, App, CapError, CapabilityDesc, Module, ModuleContext,
+    Api, ApiCall, ApiDesc, ApiRegistry, App, CapError, CapabilityDesc, Module, ModuleContext,
     ModuleError, ModuleManifest,
 };
 
@@ -97,7 +97,7 @@ impl Module for HotModule {
         }
     }
 
-    fn unload(&mut self, _world: &mut World) {
+    fn unload(&mut self, _registry: &mut Registry) {
         let Some(code) = self.code.take() else { return };
         if code.faulted() {
             return;
@@ -168,8 +168,8 @@ impl Code {
         &self.loaded().apis
     }
 
-    fn write_denied(&self, world: &World, id: ComponentId) -> Option<String> {
-        self.loaded().boundary.write_denied(world, id)
+    fn write_denied(&self, registry: &Registry, id: ComponentId) -> Option<String> {
+        self.loaded().boundary.write_denied(registry, id)
     }
 
     /// Stops all calls into the module; the App unloads it after the current update or invoke.
@@ -195,39 +195,39 @@ pub(crate) enum Op {
     Detach(Entity),
 }
 
-fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
+fn apply(registry: &mut Registry, ops: Vec<Op>) -> Result<(), String> {
     for op in ops {
         match op {
             Op::Spawn(parts) => {
                 let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
-                world.spawn_raw(&parts).map_err(|e| e.to_string())?;
+                registry.spawn_raw(&parts).map_err(|e| e.to_string())?;
             }
             Op::Despawn(e) => {
-                world.despawn(e);
+                registry.despawn(e);
             }
             Op::Insert(e, id, bytes) => {
-                world
+                registry
                     .insert_raw(e, &[(id, &bytes)])
                     .map_err(|e| e.to_string())?;
             }
             Op::Remove(e, id) => {
-                world.remove_raw(e, id);
+                registry.remove_raw(e, id);
             }
             Op::SetBlob(e, id, bytes) => {
-                world.set_blob(e, id, bytes);
+                registry.set_blob(e, id, bytes);
             }
             Op::Send(ch, record, payload) => {
-                world
+                registry
                     .send_event(ch, &record, &payload)
                     .map_err(|e| e.to_string())?;
             }
             // Like the other deferred edits, an entity despawned by now is skipped.
-            Op::Attach(child, parent, before) => match world.attach(child, parent, before) {
+            Op::Attach(child, parent, before) => match registry.attach(child, parent, before) {
                 Ok(()) | Err(EcsError::DeadEntity(_)) => {}
                 Err(e) => return Err(e.to_string()),
             },
             Op::Detach(e) => {
-                let _ = world.detach(e);
+                let _ = registry.detach(e);
             }
         }
     }
@@ -249,7 +249,7 @@ pub(crate) enum Scope<'a, 'c> {
         layouts: &'a SystemAccess,
         /// Read-only while the query that hands out the chunk runs: no structural change
         /// happens, and chunk reads never touch a component the query writes.
-        world: *const World,
+        registry: *const Registry,
         /// One byte per row for the query's `write_marked` terms; null without such terms.
         marks: *mut u8,
         rows: usize,
@@ -260,12 +260,12 @@ pub(crate) enum Scope<'a, 'c> {
     /// A `chunk` API entry served by a hot module: reads only, and of components only those
     /// its module created, since the caller's chunks may be writing any other column.
     Read {
-        world: *const World,
+        registry: *const Registry,
         apis: &'a [Api],
         owned: &'a [ComponentId],
     },
     Invoke {
-        world: *mut World,
+        registry: *mut Registry,
         /// For native `query`, which calls back into the library, the module's API handles and
         /// what it may write.
         code: Arc<Code>,
@@ -274,7 +274,7 @@ pub(crate) enum Scope<'a, 'c> {
         /// Why the last refused host call was refused, the message if the call fails without a
         /// result.
         error: Option<String>,
-        /// A `query` is running; the World is borrowed by it.
+        /// A `query` is running; the Registry is borrowed by it.
         busy: bool,
     },
 }
@@ -310,8 +310,8 @@ fn parse(json: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(json).map_err(|e| format!("invalid JSON: {e}"))
 }
 
-fn component_by_name(world: &World, name: &str) -> Result<ComponentId, String> {
-    world
+fn component_by_name(registry: &Registry, name: &str) -> Result<ComponentId, String> {
+    registry
         .component_id_by_name(name)
         .ok_or_else(|| format!("no component named `{name}`"))
 }
@@ -323,15 +323,15 @@ fn strings<'v>(v: &'v Value, key: &str) -> impl Iterator<Item = &'v str> {
 }
 
 /// The components named in list `key` of `v`.
-fn components(world: &World, v: &Value, key: &str) -> Result<Vec<ComponentId>, String> {
+fn components(registry: &Registry, v: &Value, key: &str) -> Result<Vec<ComponentId>, String> {
     strings(v, key)
-        .map(|n| component_by_name(world, n))
+        .map(|n| component_by_name(registry, n))
         .collect()
 }
 
 /// `{terms: [{access, component}], with, without, changed}` with components by name.
-fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
-    let names = |key: &str| components(world, v, key);
+fn parse_query(registry: &Registry, v: &Value) -> Result<QueryDesc, String> {
+    let names = |key: &str| components(registry, v, key);
     let mut terms = Vec::new();
     for t in v
         .get("terms")
@@ -341,7 +341,7 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
     {
         let component = || {
             component_by_name(
-                world,
+                registry,
                 t.get("component").and_then(Value::as_str).unwrap_or(""),
             )
         };
@@ -370,7 +370,7 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
 /// with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events,
 /// parallel}`, with components, blobs and channels (by record name) named. Blob names are
 /// registered if new.
-pub fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> {
+pub fn parse_system(registry: &mut Registry, v: &Value) -> Result<SystemDesc, String> {
     let name = v
         .get("name")
         .and_then(Value::as_str)
@@ -382,7 +382,7 @@ pub fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> 
         let channels = |key| {
             strings(v, key)
                 .map(|n| {
-                    world
+                    registry
                         .channel_id(n)
                         .ok_or_else(|| format!("no channel named `{n}`"))
                 })
@@ -393,15 +393,15 @@ pub fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> 
             labels: texts("labels"),
             before: texts("before"),
             after: texts("after"),
-            query: parse_query(world, v)?,
-            reads: components(world, v, "reads")?,
-            writes: components(world, v, "writes")?,
+            query: parse_query(registry, v)?,
+            reads: components(registry, v, "reads")?,
+            writes: components(registry, v, "writes")?,
             sends,
             reads_events,
             parallel: v.get("parallel").and_then(Value::as_bool).unwrap_or(false),
             ..SystemDesc::new(name, stage)
         };
-        let mut blobs = |key| strings(v, key).map(|n| world.register_blob(n)).collect();
+        let mut blobs = |key| strings(v, key).map(|n| registry.register_blob(n)).collect();
         Ok(SystemDesc {
             blob_reads: blobs("blob_reads"),
             blob_writes: blobs("blob_writes"),
@@ -422,8 +422,8 @@ pub(crate) struct Terms {
 }
 
 impl Terms {
-    fn new(world: &World, desc: &QueryDesc) -> Terms {
-        let size = |id: ComponentId| world.component_desc(id).map_or(0, |d| d.size as usize);
+    fn new(registry: &Registry, desc: &QueryDesc) -> Terms {
+        let size = |id: ComponentId| registry.component_desc(id).map_or(0, |d| d.size as usize);
         Terms {
             sizes: desc
                 .terms
@@ -449,20 +449,20 @@ impl Terms {
 /// returns the chunks' commands in chunk order plus the first negative status (which stops it).
 fn serial_chunks(
     query: &mut QueryState,
-    world: &mut World,
+    registry: &mut Registry,
     layouts: &SystemAccess,
     apis: &[Api],
     mut call: impl FnMut(u64, &RawChunk) -> i32,
 ) -> (Vec<Op>, i32) {
-    let reader: *const World = world;
+    let reader: *const Registry = registry;
     let (mut ops, mut status) = (Vec::new(), status::OK);
-    query.for_each_chunk_raw(world, |chunk| {
+    query.for_each_chunk_raw(registry, |chunk| {
         if status < 0 {
             return;
         }
         let mut scope = Scope::Chunk {
             layouts,
-            world: reader,
+            registry: reader,
             marks: chunk.marks,
             rows: chunk.len,
             ops: Vec::new(),
@@ -499,13 +499,13 @@ impl Scope<'_, '_> {
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
             .and_then(|d| {
-                let world = ctx.world();
-                let new = world.component_id_by_name(&d.name).is_none();
+                let registry = ctx.registry();
+                let new = registry.component_id_by_name(&d.name).is_none();
                 // The owner may change a layout; its rows migrate by field name.
                 let id = if d.name.starts_with(&owner) {
-                    world.migrate_component(d)
+                    registry.migrate_component(d)
                 } else {
-                    world.register_dynamic(d)
+                    registry.register_dynamic(d)
                 }
                 .map_err(ecs)?;
                 if new {
@@ -526,13 +526,13 @@ impl Scope<'_, '_> {
         let code = code.clone();
         let r = (|| {
             let v = parse(json).map_err(invalid)?;
-            let desc = parse_system(ctx.world(), &v).map_err(invalid)?;
+            let desc = parse_system(ctx.registry(), &v).map_err(invalid)?;
             ctx.check_declaration(&desc, owned)
                 .map_err(|e| (status::DENIED, e.to_string()))?;
-            let world = ctx.world();
+            let registry = ctx.registry();
             let mut sys = HotSystem {
-                terms: Terms::new(world, &desc.query),
-                layouts: SystemAccess::new(world, &desc),
+                terms: Terms::new(registry, &desc.query),
+                layouts: SystemAccess::new(registry, &desc),
                 code,
                 system,
                 parallel: desc.parallel,
@@ -593,7 +593,7 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Calls an API entry with the World of a chunk (shared) or an invoke (exclusive).
+    /// Calls an API entry with the Registry of a chunk (shared) or an invoke (exclusive).
     pub(crate) fn api_call(
         &mut self,
         api: u32,
@@ -601,42 +601,42 @@ impl Scope<'_, '_> {
         input: &[u8],
         output: &mut [u8],
     ) -> i32 {
-        let (apis, world) = match self {
-            // SAFETY: see `Scope::Chunk::world`; a read scope's World is shared the same way.
-            Scope::Chunk { apis, world, .. } | Scope::Read { apis, world, .. } => {
-                (*apis, ApiWorld::Chunk(unsafe { &**world }))
+        let (apis, registry) = match self {
+            // SAFETY: see `Scope::Chunk::registry`; a read scope's Registry is shared the same way.
+            Scope::Chunk { apis, registry, .. } | Scope::Read { apis, registry, .. } => {
+                (*apis, ApiRegistry::Chunk(unsafe { &**registry }))
             }
-            // SAFETY: the invoke owns the World exclusively while no query runs.
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
                 code,
-                world,
+                registry,
                 busy: false,
                 ..
-            } => (code.apis(), ApiWorld::Exclusive(unsafe { &mut **world })),
+            } => (code.apis(), ApiRegistry::Exclusive(unsafe { &mut **registry })),
             _ => return status::WRONG_PHASE,
         };
         match apis.get(api as usize) {
-            Some(a) => a.call_raw(entry, world, input, output),
+            Some(a) => a.call_raw(entry, registry, input, output),
             None => status::NOT_FOUND,
         }
     }
 
-    /// Checks `need` in the chunk's layouts, or the invoke's World and module with `in_world`,
+    /// Checks `need` in the chunk's layouts, or the invoke's Registry and module with `in_registry`,
     /// which says why it refuses.
     fn lookup<T>(
         &mut self,
         in_chunk: impl FnOnce(&SystemAccess) -> Result<T, i32>,
-        in_world: impl FnOnce(&World, &Code) -> Result<T, Failure>,
+        in_registry: impl FnOnce(&Registry, &Code) -> Result<T, Failure>,
     ) -> Result<T, i32> {
         let r = match self {
             Scope::Chunk { layouts, .. } => return in_chunk(layouts),
-            // SAFETY: the invoke owns the World exclusively while no query runs.
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
-                world,
+                registry,
                 code,
                 busy: false,
                 ..
-            } => in_world(unsafe { &**world }, code),
+            } => in_registry(unsafe { &**registry }, code),
             _ => return Err(status::WRONG_PHASE),
         };
         r.map_err(|e| self.fail(e))
@@ -659,15 +659,15 @@ impl Scope<'_, '_> {
         )
     }
 
-    /// The World a chunk or an invoke outside a query may read.
-    fn reader(&self) -> Result<&World, i32> {
+    /// The Registry a chunk or an invoke outside a query may read.
+    fn reader(&self) -> Result<&Registry, i32> {
         match self {
-            // SAFETY: see `Scope::Chunk::world`.
-            Scope::Chunk { world, .. } | Scope::Read { world, .. } => Ok(unsafe { &**world }),
-            // SAFETY: the invoke owns the World exclusively while no query runs.
+            // SAFETY: see `Scope::Chunk::registry`.
+            Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => Ok(unsafe { &**registry }),
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
-                world, busy: false, ..
-            } => Ok(unsafe { &**world }),
+                registry, busy: false, ..
+            } => Ok(unsafe { &**registry }),
             _ => Err(status::WRONG_PHASE),
         }
     }
@@ -781,39 +781,39 @@ impl Scope<'_, '_> {
             }
             _ => {}
         }
-        let world = self.reader()?;
+        let registry = self.reader()?;
         let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
         let id = ComponentId(component);
-        let size = world.component_desc(id).ok_or(status::NOT_FOUND)?.size as usize;
-        let p = world.get_raw(e, id).ok_or(status::NOT_FOUND)?;
+        let size = registry.component_desc(id).ok_or(status::NOT_FOUND)?.size as usize;
+        let p = registry.get_raw(e, id).ok_or(status::NOT_FOUND)?;
         // SAFETY: the entity has the component, whose column row holds `size` bytes.
         Ok(unsafe { std::slice::from_raw_parts(p, size) })
     }
 
     pub(crate) fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        let world: &World = match self {
-            Scope::Load { ctx, .. } => ctx.world(),
+        let registry: &Registry = match self {
+            Scope::Load { ctx, .. } => ctx.registry(),
             // SAFETY: as in `get`.
             Scope::Invoke {
-                world, busy: false, ..
-            } => unsafe { &**world },
+                registry, busy: false, ..
+            } => unsafe { &**registry },
             _ => return Err(status::WRONG_PHASE),
         };
-        world
+        registry
             .component_id_by_name(name)
             .map(|id| id.0)
             .ok_or(status::NOT_FOUND)
     }
 
-    /// The World of a load or of an invoke outside a query.
-    fn world(&mut self) -> Result<&mut World, i32> {
+    /// The Registry of a load or of an invoke outside a query.
+    fn registry(&mut self) -> Result<&mut Registry, i32> {
         match self {
-            Scope::Load { ctx, .. } => Ok(ctx.world()),
-            // SAFETY: the invoke owns the World exclusively while no query runs.
+            Scope::Load { ctx, .. } => Ok(ctx.registry()),
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
-                world, busy: false, ..
-            } => Ok(unsafe { &mut **world }),
+                registry, busy: false, ..
+            } => Ok(unsafe { &mut **registry }),
             _ => Err(status::WRONG_PHASE),
         }
     }
@@ -825,13 +825,13 @@ impl Scope<'_, '_> {
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_channel(&v).map_err(|e| e.0))
             .map_err(invalid)
-            .and_then(|d| ctx.world().register_channel(d).map_err(ecs));
+            .and_then(|d| ctx.registry().register_channel(d).map_err(ecs));
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
     pub(crate) fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        let id = self.world()?.channel_id(name).ok_or(status::NOT_FOUND)?;
+        let id = self.registry()?.channel_id(name).ok_or(status::NOT_FOUND)?;
         Ok(id.0)
     }
 
@@ -892,17 +892,17 @@ impl Scope<'_, '_> {
         since: u64,
         pack: impl FnOnce(&mut dyn Iterator<Item = luna_ecs::Event<'_>>) -> Vec<u8>,
     ) -> Result<(Vec<u8>, u64), i32> {
-        let world = self.reader()?;
+        let registry = self.reader()?;
         let channel = ChannelId(channel);
-        world.channel_desc(channel).ok_or(status::NOT_FOUND)?;
+        registry.channel_desc(channel).ok_or(status::NOT_FOUND)?;
         let mut cursor = EventCursor {
             channel,
             next: since,
         };
-        let mut events = match world.read_events(&mut cursor) {
+        let mut events = match registry.read_events(&mut cursor) {
             Ok(events) => events,
             // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
-            Err(_) => world
+            Err(_) => registry
                 .read_events(&mut cursor)
                 .expect("cursor is at the oldest event"),
         };
@@ -911,7 +911,7 @@ impl Scope<'_, '_> {
 
     pub(crate) fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        Ok(self.world()?.register_blob(name).0)
+        Ok(self.registry()?.register_blob(name).0)
     }
 
     /// The entity's blob, in an invoke only; the caller copies it out right away.
@@ -929,17 +929,17 @@ impl Scope<'_, '_> {
             layouts.blob(blob, READ)?;
         }
         let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
-        let world = self.reader()?;
-        world.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
+        let registry = self.reader()?;
+        registry.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
     }
 
     pub(crate) fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        let world: &World = match self {
-            Scope::Load { ctx, .. } => ctx.world(),
+        let registry: &Registry = match self {
+            Scope::Load { ctx, .. } => ctx.registry(),
             s => s.reader()?,
         };
-        let e = world.find_singleton(name).ok_or(status::NOT_FOUND)?;
+        let e = registry.find_singleton(name).ok_or(status::NOT_FOUND)?;
         Ok(e.to_bits())
     }
 
@@ -977,18 +977,18 @@ impl Scope<'_, '_> {
 
     pub(crate) fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        Ok(self.world()?.singleton(name).to_bits())
+        Ok(self.registry()?.singleton(name).to_bits())
     }
 
     pub(crate) fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        Ok(self.world()?.intern(name).0)
+        Ok(self.registry()?.intern(name).0)
     }
 
     /// The symbol's name; the caller copies it out right away.
     pub(crate) fn symbol_name(&mut self, id: u32) -> Result<&[u8], i32> {
-        let world: &World = self.world()?;
-        let name = world.symbol_name(Symbol(id)).ok_or(status::NOT_FOUND)?;
+        let registry: &Registry = self.registry()?;
+        let name = registry.symbol_name(Symbol(id)).ok_or(status::NOT_FOUND)?;
         Ok(name.as_bytes())
     }
 
@@ -1014,7 +1014,7 @@ impl Scope<'_, '_> {
     /// for the module.
     pub(crate) fn query(&mut self, json: &[u8], call: impl FnMut(u64, &RawChunk) -> i32) -> i32 {
         let Scope::Invoke {
-            world,
+            registry,
             ops,
             code,
             error,
@@ -1024,16 +1024,16 @@ impl Scope<'_, '_> {
         else {
             return status::WRONG_PHASE;
         };
-        // SAFETY: the invoke owns the World; `busy` keeps host calls on this scope away from it.
-        let world = unsafe { &mut **world };
-        let Ok(desc) = parse(json).and_then(|v| parse_query(world, &v)) else {
+        // SAFETY: the invoke owns the Registry; `busy` keeps host calls on this scope away from it.
+        let registry = unsafe { &mut **registry };
+        let Ok(desc) = parse(json).and_then(|v| parse_query(registry, &v)) else {
             return status::INVALID;
         };
         let written = desc.terms.iter().filter_map(|t| match *t {
             Access::Write(id) | Access::WriteMarked(id) => Some(id),
             _ => None,
         });
-        if let Some(why) = written.clone().find_map(|id| code.write_denied(world, id)) {
+        if let Some(why) = written.clone().find_map(|id| code.write_denied(registry, id)) {
             *error = Some(format!("query writes {why}"));
             return status::DENIED;
         }
@@ -1041,20 +1041,20 @@ impl Scope<'_, '_> {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
         };
-        let mut layouts = SystemAccess::with(world, &all, true);
+        let mut layouts = SystemAccess::with(registry, &all, true);
         for (i, c) in layouts.components.iter_mut().enumerate() {
-            if code.write_denied(world, ComponentId(i as u32)).is_some() {
+            if code.write_denied(registry, ComponentId(i as u32)).is_some() {
                 c.1 &= !WRITE;
             }
         }
         for (ch, _) in &code.loaded().boundary.foreign.channels {
             grant(&mut layouts.channels, [ch.0], |c| c.2 &= !WRITE);
         }
-        let Ok(mut q) = world.query_dynamic(desc) else {
+        let Ok(mut q) = registry.query_dynamic(desc) else {
             return status::INVALID;
         };
         *busy = true;
-        let (chunk_ops, status) = serial_chunks(&mut q, world, &layouts, code.apis(), call);
+        let (chunk_ops, status) = serial_chunks(&mut q, registry, &layouts, code.apis(), call);
         *busy = false;
         ops.extend(chunk_ops);
         status
@@ -1079,7 +1079,7 @@ struct HotSystem {
 }
 
 impl HotSystem {
-    fn run(&mut self, world: &mut World, query: &mut QueryState) {
+    fn run(&mut self, registry: &mut Registry, query: &mut QueryState) {
         if self.code.faulted() {
             return;
         }
@@ -1089,13 +1089,13 @@ impl HotSystem {
         let lib = &self.code.lib;
         let call = |h, c: &RawChunk| lib.run_chunk(system, h, c);
         let (ops, s) = if self.parallel {
-            native::parallel_chunks(query, world, layouts, &self.terms, apis, call)
+            native::parallel_chunks(query, registry, layouts, &self.terms, apis, call)
         } else {
-            serial_chunks(query, world, layouts, apis, call)
+            serial_chunks(query, registry, layouts, apis, call)
         };
         let done = match s {
             s if s < 0 => Err(format!("run_chunk of system {system} returned status {s}")),
-            _ => apply(world, ops),
+            _ => apply(registry, ops),
         };
         if let Err(why) = done {
             self.code.fault(&why);
@@ -1104,19 +1104,19 @@ impl HotSystem {
 }
 
 /// Serves a call of an API entry the module provides with id `api`: a `chunk` call reads the
-/// World only; an exclusive call's deferred writes apply when it returns.
+/// Registry only; an exclusive call's deferred writes apply when it returns.
 fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
     if code.faulted() {
         return status::FAILED;
     }
-    let mut scope = match &mut call.world {
-        ApiWorld::Chunk(w) => Scope::Read {
-            world: *w,
+    let mut scope = match &mut call.registry {
+        ApiRegistry::Chunk(w) => Scope::Read {
+            registry: *w,
             apis: code.apis(),
             owned: code.loaded().boundary.owned(),
         },
-        ApiWorld::Exclusive(w) => Scope::Invoke {
-            world: &mut **w,
+        ApiRegistry::Exclusive(w) => Scope::Invoke {
+            registry: &mut **w,
             code: code.clone(),
             ops: Vec::new(),
             result: None,
@@ -1133,8 +1133,8 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
         }
         s if s < 0 => s,
         _ => match scope {
-            // SAFETY: the call's exclusive World, borrowed by no one while the call returns.
-            Scope::Invoke { world, ops, .. } => match apply(unsafe { &mut *world }, ops) {
+            // SAFETY: the call's exclusive Registry, borrowed by no one while the call returns.
+            Scope::Invoke { registry, ops, .. } => match apply(unsafe { &mut *registry }, ops) {
                 Ok(()) => status::OK,
                 Err(why) => {
                     eprintln!("hot module `{}`: api_call: {why}", code.name);
@@ -1163,7 +1163,7 @@ fn invoke(
     }
     let args = args.to_string();
     let mut scope = Scope::Invoke {
-        world: &mut app.world,
+        registry: &mut app.registry,
         code: code.clone(),
         ops: Vec::new(),
         result: None,
@@ -1189,7 +1189,7 @@ fn invoke(
         }
         s if s < 0 => Err(CapError::from_status(s, message(s))),
         _ => {
-            apply(&mut app.world, ops).map_err(CapError::Failed)?;
+            apply(&mut app.registry, ops).map_err(CapError::Failed)?;
             match result {
                 Some(json) => serde_json::from_str(&json).map_err(|e| {
                     CapError::Failed(format!("capability returned invalid JSON: {e}"))

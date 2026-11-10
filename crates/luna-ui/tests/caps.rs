@@ -28,7 +28,7 @@ fn drawing_app() -> App {
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(luna_platform_module::PlatformModule)
         .unwrap();
-    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [64.0; 2], 1.0);
     app.update();
     app
 }
@@ -46,12 +46,12 @@ fn every_capability_is_described_with_a_working_example() {
 #[test]
 fn an_agent_reads_draw_counters_and_screenshots_a_node() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, "control", Some(root)).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [10.0, 20.0, 30.0, 25.0];
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, "control", Some(root)).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [10.0, 20.0, 30.0, 25.0];
     let mut list = draw::DrawList::new();
     list.rect([0.0, 0.0, 20.0, 5.0], [1.0; 4], true, -1.0, false);
-    draw::set_draw(&mut app.world, e, &list);
+    draw::set_draw(&mut app.registry, e, &list);
     app.update();
     let stats = invoke(&mut app, "ui.stats", json!({}));
     assert_eq!(stats["draw"]["painted_nodes"], 1);
@@ -96,16 +96,16 @@ fn node(
     parent: Option<luna_ecs::Entity>,
     place: impl FnOnce(&mut UiPlace),
 ) -> luna_ecs::Entity {
-    let parent = parent.or_else(|| screen_root(&mut app.world));
-    let e = spawn(&mut app.world, kind, parent).unwrap();
-    place(app.world.get_mut::<UiPlace>(e).unwrap());
+    let parent = parent.or_else(|| screen_root(&mut app.registry));
+    let e = spawn(&mut app.registry, kind, parent).unwrap();
+    place(app.registry.get_mut::<UiPlace>(e).unwrap());
     e
 }
 
 #[test]
 fn an_agent_asks_why_a_node_has_its_rect() {
     let mut app = app();
-    set_screen_size(&mut app.world, [800.0, 600.0], 1.0);
+    set_screen_size(&mut app.registry, [800.0, 600.0], 1.0);
     let b = node(&mut app, "hbox", None, |p| {
         p.offsets = [10.0, 0.0, 110.0, 50.0]
     });
@@ -153,19 +153,19 @@ fn ui_stats_counts_the_nodes_the_last_layout_visited() {
 #[test]
 fn props_refuse_outputs_and_tree_links_but_take_node_flags() {
     let mut app = app();
-    let root = screen_root(&mut app.world);
-    let e = spawn(&mut app.world, "control", root).unwrap();
+    let root = screen_root(&mut app.registry);
+    let e = spawn(&mut app.registry, "control", root).unwrap();
     let flags = json!({"UiNode": {"flags": NODE_TOP_LEVEL}});
-    set_props(&mut app.world, e, &flags).unwrap();
-    assert_eq!(app.world.get::<UiNode>(e).unwrap().flags, NODE_TOP_LEVEL);
+    set_props(&mut app.registry, e, &flags).unwrap();
+    assert_eq!(app.registry.get::<UiNode>(e).unwrap().flags, NODE_TOP_LEVEL);
     let rotated = json!({"UiTransform": {"rotation": 0.5}});
-    set_props(&mut app.world, e, &rotated).unwrap();
-    assert_eq!(app.world.get::<UiTransform>(e).unwrap().rotation, 0.5);
+    set_props(&mut app.registry, e, &rotated).unwrap();
+    assert_eq!(app.registry.get::<UiTransform>(e).unwrap().rotation, 0.5);
     for comp in ["UiRect", "Hierarchy"] {
-        let err = set_props(&mut app.world, e, &json!({comp: {}})).unwrap_err();
+        let err = set_props(&mut app.registry, e, &json!({comp: {}})).unwrap_err();
         assert!(err.contains(comp), "{err}");
     }
-    assert!(spawn(&mut app.world, "no_such_kind", root).is_err());
+    assert!(spawn(&mut app.registry, "no_such_kind", root).is_err());
 }
 
 #[test]

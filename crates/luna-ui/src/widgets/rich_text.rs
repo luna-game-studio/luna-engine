@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use luna_ecs::{Entity, EventCursor, Symbol, World, component};
+use luna_ecs::{Entity, EventCursor, Symbol, Registry, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_PRESSED, INPUT_WHEEL, InputEvent};
 use luna_text::rich::{
     Align, BbcodeEnv, FontResolver, ImageResolver, ItemKind, LayoutEnv, ParagraphItem, RichDoc,
@@ -236,21 +236,21 @@ pub struct UiRichDocs {
     assets: Mutex<assets::Assets>,
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiRichText>();
-    world.register::<UiRichTextState>();
-    world.register::<UiTextEffect>();
-    world.register_blob(RICH_APPEND_BLOB);
-    world.register_blob(RICH_SELECTED_BLOB);
-    world.register_blob(RICH_FX_BLOB);
-    world.register_blob(RICH_FX_ENV_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiRichText>();
+    registry.register::<UiRichTextState>();
+    registry.register::<UiTextEffect>();
+    registry.register_blob(RICH_APPEND_BLOB);
+    registry.register_blob(RICH_SELECTED_BLOB);
+    registry.register_blob(RICH_FX_BLOB);
+    registry.register_blob(RICH_FX_ENV_BLOB);
 }
 
 /// Seconds of the frame clock.
-fn now(world: &World) -> f64 {
-    world
+fn now(registry: &Registry) -> f64 {
+    registry
         .find_singleton(luna_ecs::CORE)
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
@@ -264,8 +264,8 @@ fn loaded(n: &Node) -> f32 {
 }
 
 /// Defines the kind `rich_text_label` when it is missing, with Godot's defaults.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "rich_text_label", "RichTextLabel") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "rich_text_label", "RichTextLabel") {
         let canvas = UiCanvas {
             clip_contents: true,
             ..UiCanvas::default()
@@ -275,7 +275,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             ..UiFocus::default()
         };
         let st = UiRichTextState::default();
-        world.insert(e, (UiRichText::default(), st, canvas, focus));
+        registry.insert(e, (UiRichText::default(), st, canvas, focus));
     }
 }
 
@@ -295,8 +295,8 @@ const SIZES: [&str; 5] = [
 ];
 
 /// The theme items a rich text label reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiRichText>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -338,48 +338,48 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 }
 
 /// Whether `e` is a rich text label node (kind definitions carry the component too).
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiRichText>(e).is_some() && world.get::<UiNode>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiRichText>(e).is_some() && registry.get::<UiNode>(e).is_some()
 }
 
-fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -> bool {
-    let differs = world.get::<T>(e) != Some(&v);
+fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) -> bool {
+    let differs = registry.get::<T>(e) != Some(&v);
     if differs {
-        world.insert(e, (v,));
+        registry.insert(e, (v,));
     }
     differs
 }
 
-fn rich_of(world: &World, e: Entity) -> Result<UiRichText, String> {
-    (world.get::<UiRichText>(e).copied())
-        .filter(|_| world.get::<UiNode>(e).is_some())
+fn rich_of(registry: &Registry, e: Entity) -> Result<UiRichText, String> {
+    (registry.get::<UiRichText>(e).copied())
+        .filter(|_| registry.get::<UiNode>(e).is_some())
         .ok_or_else(|| format!("entity {} is no rich text label", e.to_bits()))
 }
 
-fn state(world: &World, e: Entity) -> UiRichTextState {
-    world.get::<UiRichTextState>(e).copied().unwrap_or_default()
+fn state(registry: &Registry, e: Entity) -> UiRichTextState {
+    registry.get::<UiRichTextState>(e).copied().unwrap_or_default()
 }
 
 /// The `normal` style box: minimum size, offset and bottom margin.
-fn inset(world: &World, e: Entity) -> ([f32; 2], [f32; 2], f32) {
-    let b = value(world, e, DATA_STYLEBOX, "normal").entity();
-    match b.and_then(|b| StyleBox::get(world, b)) {
+fn inset(registry: &Registry, e: Entity) -> ([f32; 2], [f32; 2], f32) {
+    let b = value(registry, e, DATA_STYLEBOX, "normal").entity();
+    match b.and_then(|b| StyleBox::get(registry, b)) {
         Some(b) => (b.min_size(), b.offset(), b.margin(SIDE_BOTTOM)),
         None => ([0.0; 2], [0.0; 2], 0.0),
     }
 }
 
-fn int(world: &World, e: Entity, name: &str) -> i32 {
-    value(world, e, DATA_CONSTANT, name).int()
+fn int(registry: &Registry, e: Entity, name: &str) -> i32 {
+    value(registry, e, DATA_CONSTANT, name).int()
 }
 
-fn color(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    value(world, e, DATA_COLOR, name).color()
+fn color(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    value(registry, e, DATA_COLOR, name).color()
 }
 
-fn tab_stops(world: &World, e: Entity) -> Vec<f32> {
-    let id = world.blob_id(TAB_STOPS_BLOB);
-    let bytes = id.and_then(|id| world.blob(e, id)).unwrap_or(&[]);
+fn tab_stops(registry: &Registry, e: Entity) -> Vec<f32> {
+    let id = registry.blob_id(TAB_STOPS_BLOB);
+    let bytes = id.and_then(|id| registry.blob(e, id)).unwrap_or(&[]);
     let (chunks, _) = bytes.as_chunks::<4>();
     chunks.iter().map(|&b| f32::from_le_bytes(b)).collect()
 }
@@ -414,15 +414,15 @@ fn st_parser(p: u8) -> StParser {
     }
 }
 
-fn language(world: &World, r: &UiRichText) -> String {
+fn language(registry: &Registry, r: &UiRichText) -> String {
     (r.language != 0)
-        .then(|| world.symbol_name(Symbol(r.language)))
+        .then(|| registry.symbol_name(Symbol(r.language)))
         .flatten()
         .unwrap_or("")
         .to_string()
 }
 
-fn defaults(world: &World, e: Entity, r: &UiRichText) -> Defaults {
+fn defaults(registry: &Registry, e: Entity, r: &UiRichText) -> Defaults {
     Defaults {
         bbcode: r.bbcode,
         h_align: r.h_align,
@@ -430,35 +430,35 @@ fn defaults(world: &World, e: Entity, r: &UiRichText) -> Defaults {
         justification: r.justification,
         language: r.language,
         st_parser: r.st_parser,
-        tab_stops: tab_stops(world, e),
+        tab_stops: tab_stops(registry, e),
     }
 }
 
 /// What BBCode of node `e` falls back to; `effect` says whether a custom effect is named so,
 /// `image` and `font` find images and fonts by path.
 fn bbcode_env<'a>(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     r: &UiRichText,
     effect: &'a dyn Fn(&str) -> bool,
     image: &'a ImageResolver<'a>,
     font: &'a FontResolver<'a>,
 ) -> BbcodeEnv<'a> {
-    let rule = value(world, e, DATA_ICON, "horizontal_rule").entity();
-    let size = rule.and_then(|t| world.get::<UiTexture>(t));
+    let rule = value(registry, e, DATA_ICON, "horizontal_rule").entity();
+    let size = rule.and_then(|t| registry.get::<UiTexture>(t));
     let size = size.map_or([0.0; 2], |t| [t.width as f32, t.height as f32]);
     BbcodeEnv {
-        default_color: color(world, e, "default_color"),
-        font_outline_color: color(world, e, "font_outline_color"),
-        normal_font_size: value(world, e, DATA_FONT_SIZE, "normal_font_size").int(),
-        outline_size: int(world, e, "outline_size"),
+        default_color: color(registry, e, "default_color"),
+        font_outline_color: color(registry, e, "font_outline_color"),
+        normal_font_size: value(registry, e, DATA_FONT_SIZE, "normal_font_size").int(),
+        outline_size: int(registry, e, "outline_size"),
         paragraph: ParagraphItem {
             alignment: align(r.h_align),
             direction: text_dir(r.text_direction),
-            language: language(world, r),
+            language: language(registry, r),
             st_parser: st_parser(r.st_parser),
             justify: r.justification,
-            tab_stops: tab_stops(world, e),
+            tab_stops: tab_stops(registry, e),
         },
         rule: (rule.map_or(0, Entity::to_bits), size),
         image: Some(image),
@@ -468,28 +468,28 @@ fn bbcode_env<'a>(
 }
 
 /// The custom effects by name (symbol).
-fn effects(world: &mut World) -> Vec<(u32, Entity)> {
-    let all = all::<UiTextEffect>(world);
+fn effects(registry: &mut Registry) -> Vec<(u32, Entity)> {
+    let all = all::<UiTextEffect>(registry);
     all.into_iter().map(|(e, fx)| (fx.name, e)).collect()
 }
 
 /// The names of the custom effects.
-fn effect_names(world: &mut World) -> Vec<String> {
-    let all = effects(world);
-    let name = |n: u32| world.symbol_name(Symbol(n)).map(str::to_string);
+fn effect_names(registry: &mut Registry) -> Vec<String> {
+    let all = effects(registry);
+    let name = |n: u32| registry.symbol_name(Symbol(n)).map(str::to_string);
     all.into_iter().filter_map(|(n, _)| name(n)).collect()
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
 /// What layout of node `e` reads from its theme and settings.
-fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDoc) -> LayoutEnv {
-    let fonts = FONTS.map(|n| t.face(value(world, e, DATA_FONT, n).entity()));
-    let sizes = SIZES.map(|n| match value(world, e, DATA_FONT_SIZE, n).int() {
+fn layout_env(registry: &Registry, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDoc) -> LayoutEnv {
+    let fonts = FONTS.map(|n| t.face(value(registry, e, DATA_FONT, n).entity()));
+    let sizes = SIZES.map(|n| match value(registry, e, DATA_FONT_SIZE, n).int() {
         s if s > 0 => s as f32,
         _ => text::DEFAULT_FONT_SIZE,
     });
@@ -518,20 +518,20 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
     LayoutEnv {
         fonts,
         sizes,
-        line_separation: int(world, e, "line_separation") as f32,
-        paragraph_separation: int(world, e, "paragraph_separation") as f32,
+        line_separation: int(registry, e, "line_separation") as f32,
+        paragraph_separation: int(registry, e, "paragraph_separation") as f32,
         table_separation: [
-            int(world, e, "table_h_separation") as f32,
-            int(world, e, "table_v_separation") as f32,
+            int(registry, e, "table_h_separation") as f32,
+            int(registry, e, "table_v_separation") as f32,
         ],
         breaks,
         tab_size: r.tab_size,
         alignment: align(r.h_align),
         direction: text_dir(r.text_direction),
-        layout_rtl: is_rtl(world, e),
+        layout_rtl: is_rtl(registry, e),
         justify: r.justification,
-        tab_stops: tab_stops(world, e),
-        language: language(world, r),
+        tab_stops: tab_stops(registry, e),
+        language: language(registry, r),
         locale: t.language().to_string(),
         st_parser: st_parser(r.st_parser),
         custom_fonts: custom,
@@ -540,11 +540,11 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
 
 /// Lays node `e`'s document out at `width`; in the background new paragraphs are shaped only
 /// while the frame's budget lasts.
-fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
-    let Some(t) = crate::text::read(world) else {
+fn lay_out(registry: &Registry, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
+    let Some(t) = crate::text::read(registry) else {
         return;
     };
-    let env = layout_env(world, &t, e, r, &node.doc);
+    let env = layout_env(registry, &t, e, r, &node.doc);
     let db = t.db();
     let budget = match r.threaded {
         true => std::mem::take(&mut node.budget),
@@ -557,13 +557,13 @@ fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32
     node.shaped |= shaped > 0;
     node.done = done;
     if was_done && !done {
-        node.loading_since = now(world);
+        node.loading_since = now(registry);
     }
 }
 
 /// Godot's `_get_wrap_width`: the text rect's width, within the maximum while wrapping.
-fn wrap_width(world: &World, e: Entity, r: &UiRichText, text_w: f32, inset_w: f32) -> f32 {
-    let max = world.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
+fn wrap_width(registry: &Registry, e: Entity, r: &UiRichText, text_w: f32, inset_w: f32) -> f32 {
+    let max = registry.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
     let mut w = text_w.trunc();
     if r.autowrap != text::AUTOWRAP_OFF && max > 0.0 {
         let maximum = ((max - inset_w) as i32).max(1) as f32;
@@ -575,17 +575,17 @@ fn wrap_width(world: &World, e: Entity, r: &UiRichText, text_w: f32, inset_w: f3
 /// The node's document, parsed from its text unless it is up to date (Godot's `set_text`).
 /// Returns whether it was parsed, and the images its paths found.
 fn sync_node(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     r: &UiRichText,
     nodes: &mut HashMap<Entity, Node>,
     effects: &[String],
 ) -> (bool, Vec<Entity>) {
-    let text = (world.blob_id(TEXT_BLOB))
-        .and_then(|id| world.blob(e, id))
+    let text = (registry.blob_id(TEXT_BLOB))
+        .and_then(|id| registry.blob(e, id))
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
-    let d = defaults(world, e, r);
+    let d = defaults(registry, e, r);
     let node = nodes.entry(e).or_insert_with(Node::new);
     let reparse = node.text.as_ref() != Some(&text)
         || node.defaults.bbcode != d.bbcode
@@ -593,9 +593,9 @@ fn sync_node(
     let mut found = vec![];
     if reparse {
         let effect = |name: &str| effects.iter().any(|n| n == name);
-        let lookup = assets::Lookup::new(world);
+        let lookup = assets::Lookup::new(registry);
         let (image, font) = (|p: &str| lookup.image(p), |p: &str| lookup.font(p));
-        let env = bbcode_env(world, e, r, &effect, &image, &font);
+        let env = bbcode_env(registry, e, r, &effect, &image, &font);
         node.doc.set_text(&text, r.bbcode, &env);
         node.text = Some(text);
         node.missed = lookup.missed.take();
@@ -606,20 +606,20 @@ fn sync_node(
 }
 
 /// Applies the context menu items pressed since the last frame.
-fn react(world: &mut World) {
-    let docs = RICH_DOCS.get(world);
+fn react(registry: &mut Registry) {
+    let docs = RICH_DOCS.get(registry);
     let kept = docs.as_ref().and_then(|d| d.events.lock().unwrap().take());
-    let mut cursor = kept.unwrap_or_else(|| events::cursor(world));
-    let read = events::read(world, &mut cursor).unwrap_or_default();
+    let mut cursor = kept.unwrap_or_else(|| events::cursor(registry));
+    let read = events::read(registry, &mut cursor).unwrap_or_default();
     if let Some(d) = docs {
         *d.events.lock().unwrap() = Some(cursor);
     }
-    let pressed = world.symbol("id_pressed").map(|s| s.0);
+    let pressed = registry.symbol("id_pressed").map(|s| s.0);
     for (ev, _) in read {
         if Some(ev.kind) == pressed
-            && let Some(src) = ev.source.filter(|&s| world.contains(s))
+            && let Some(src) = ev.source.filter(|&s| registry.contains(s))
         {
-            input_::menu_pressed(world, src, ev.i[0] as u32);
+            input_::menu_pressed(registry, src, ev.i[0] as u32);
         }
     }
 }
@@ -628,24 +628,24 @@ fn react(world: &mut World) {
 /// part, follows the reader's scrolling, keeps the focus mode with selecting, drops the
 /// selection when the focus leaves, ends the hover of a link the pointer left and advances the
 /// effects of laid out labels.
-pub(crate) fn sync(world: &mut World) {
-    react(world);
-    let rich = all::<UiRichText>(world);
-    let docs = RICH_DOCS.get(world).unwrap_or_default();
-    let effects = effect_names(world);
-    let delta = (world.find_singleton(luna_ecs::CORE))
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+pub(crate) fn sync(registry: &mut Registry) {
+    react(registry);
+    let rich = all::<UiRichText>(registry);
+    let docs = RICH_DOCS.get(registry).unwrap_or_default();
+    let effects = effect_names(registry);
+    let delta = (registry.find_singleton(luna_ecs::CORE))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta as f32);
     let mut changes = vec![];
     let mut followed = vec![];
     {
         let mut assets = docs.assets.lock().unwrap();
-        assets.refresh(world);
-        let imported = assets.take_changed(world);
+        assets.refresh(registry);
+        let imported = assets.take_changed(registry);
         let mut nodes = docs.nodes.lock().unwrap();
-        nodes.retain(|&e, _| world.get::<UiRichText>(e).is_some());
+        nodes.retain(|&e, _| registry.get::<UiRichText>(e).is_some());
         for (e, r) in rich {
-            if world.get::<UiNode>(e).is_none() {
+            if registry.get::<UiNode>(e).is_none() {
                 continue;
             }
             if let Some(node) = nodes.get_mut(&e) {
@@ -658,17 +658,17 @@ pub(crate) fn sync(world: &mut World) {
                     followed.push(e);
                 }
             }
-            let bar = ensure_bar(world, e);
+            let bar = ensure_bar(registry, e);
             // shortcut: every rich text's blob is compared with its parsed text each frame;
             // follow the text blob's change log when texts get long.
-            let (reparsed, found) = sync_node(world, e, &r, &mut nodes, &effects);
+            let (reparsed, found) = sync_node(registry, e, &r, &mut nodes, &effects);
             for t in found {
-                assets::mirror(world, t);
+                assets::mirror(registry, t);
             }
             let node = nodes.get_mut(&e).unwrap();
             node.budget = BACKGROUND_BUDGET;
-            let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
-            let mut st = state(world, e);
+            let b = registry.get::<UiRange>(bar).copied().unwrap_or_default();
+            let mut st = state(registry, e);
             // Godot's `_scroll_changed`: the reader follows while at the end.
             let at_end = !st.bar || b.value > b.max - b.page - 1.0;
             st.following = r.scroll_following && (reparsed || at_end);
@@ -676,7 +676,7 @@ pub(crate) fn sync(world: &mut World) {
             if reparsed {
                 st.selection = [-1; 2];
             }
-            let flags = world.get::<UiState>(e).map_or(0, |s| s.flags);
+            let flags = registry.get::<UiState>(e).map_or(0, |s| s.flags);
             let focused = flags & STATE_FOCUSED != 0;
             let left = std::mem::replace(&mut node.focused, focused) && !focused;
             let unselectable = node.selectable && !r.selection_enabled;
@@ -705,21 +705,21 @@ pub(crate) fn sync(world: &mut World) {
                         | ItemKind::CustomFx { .. }
                 )
             });
-            let visible = world.get::<UiCanvas>(e).is_some_and(|c| c.visible);
+            let visible = registry.get::<UiCanvas>(e).is_some_and(|c| c.visible);
             if fx && visible && node.done {
                 st.fx_time += delta;
             }
-            put(world, e, st);
+            put(registry, e, st);
         }
     }
     drop(docs);
     for e in followed {
         // Measured, laid out and drawn again.
-        world.get_mut::<UiRichText>(e);
+        registry.get_mut::<UiRichText>(e);
     }
     for (e, selectable) in changes {
         // Godot's `set_selection_enabled`: selecting takes the focus by clicks and keys.
-        if let Some(f) = world.get_mut::<UiFocus>(e) {
+        if let Some(f) = registry.get_mut::<UiFocus>(e) {
             let mode = if selectable {
                 crate::input::FOCUS_ALL
             } else {
@@ -729,51 +729,51 @@ pub(crate) fn sync(world: &mut World) {
                 f.mode = mode;
             }
         }
-        if world
+        if registry
             .get::<UiState>(e)
             .is_some_and(|s| s.flags & STATE_HOVERED == 0)
         {
-            input_::hover(world, e, -1, events::CAUSE_POINTER);
+            input_::hover(registry, e, -1, events::CAUSE_POINTER);
         }
     }
 }
 
 /// The scroll bar of node `e`, spawned hidden when it has none.
-fn ensure_bar(world: &mut World, e: Entity) -> Entity {
-    if let Some(b) = find_bar(world, e) {
+fn ensure_bar(registry: &mut Registry, e: Entity) -> Entity {
+    if let Some(b) = find_bar(registry, e) {
         return b;
     }
-    let sym = world.intern(RICH_V_SCROLL_PART).0;
-    let b = spawn(world, "vscroll_bar", Some(e)).expect("a rich text label is a node");
-    world.get_mut::<UiNode>(b).unwrap().flags |= NODE_PART;
-    world.get_mut::<UiFocus>(b).unwrap().mode = crate::input::FOCUS_NONE;
-    world.get_mut::<UiCanvas>(b).unwrap().visible = false;
-    world.get_mut::<UiRange>(b).unwrap().step = 1.0;
+    let sym = registry.intern(RICH_V_SCROLL_PART).0;
+    let b = spawn(registry, "vscroll_bar", Some(e)).expect("a rich text label is a node");
+    registry.get_mut::<UiNode>(b).unwrap().flags |= NODE_PART;
+    registry.get_mut::<UiFocus>(b).unwrap().mode = crate::input::FOCUS_NONE;
+    registry.get_mut::<UiCanvas>(b).unwrap().visible = false;
+    registry.get_mut::<UiRange>(b).unwrap().step = 1.0;
     let part = UiPart {
         owner: Some(e),
         part: sym,
     };
-    world.insert(b, (part,));
+    registry.insert(b, (part,));
     b
 }
 
-fn find_bar(world: &World, e: Entity) -> Option<Entity> {
-    let sym = world.symbol(RICH_V_SCROLL_PART)?.0;
-    (tree::children(world, e).into_iter()).find(|&k| {
-        world
+fn find_bar(registry: &Registry, e: Entity) -> Option<Entity> {
+    let sym = registry.symbol(RICH_V_SCROLL_PART)?.0;
+    (tree::children(registry, e).into_iter()).find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_some_and(|p| p.owner == Some(e) && p.part == sym)
     })
 }
 
 /// The vertical scroll bar of rich text label `e` (Godot's `get_v_scroll_bar`).
-pub fn rich_text_scroll_bar(world: &mut World, e: Entity) -> Result<Entity, String> {
-    rich_of(world, e)?;
-    Ok(ensure_bar(world, e))
+pub fn rich_text_scroll_bar(registry: &mut Registry, e: Entity) -> Result<Entity, String> {
+    rich_of(registry, e)?;
+    Ok(ensure_bar(registry, e))
 }
 
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
-    world.get::<UiRichText>(e).map(|_| layout::MeasureFn {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<layout::MeasureFn> {
+    registry.get::<UiRichText>(e).map(|_| layout::MeasureFn {
         min: measure,
         height_for_width: true,
     })
@@ -781,24 +781,24 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> 
 
 /// Godot's `get_minimum_size`: the `normal` box, plus the content with `fit_content`, at most
 /// the maximum width while wrapping.
-fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
-    let Some(&r) = world.get::<UiRichText>(e) else {
+fn measure(registry: &Registry, e: Entity, width: f32) -> [f32; 2] {
+    let Some(&r) = registry.get::<UiRichText>(e) else {
         return [0.0; 2];
     };
-    let ([iw, ih], _, _) = inset(world, e);
-    let max = world.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
+    let ([iw, ih], _, _) = inset(registry, e);
+    let max = registry.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
     let wraps = r.autowrap != text::AUTOWRAP_OFF;
     let wrap_max = wraps && max > 0.0;
     let mut min = [0.0f32; 2];
     if r.fit_content || wrap_max {
-        let Some(docs) = RICH_DOCS.get(world) else {
+        let Some(docs) = RICH_DOCS.get(registry) else {
             return [iw, ih];
         };
         let mut nodes = docs.nodes.lock().unwrap();
         let Some(node) = nodes.get_mut(&e) else {
             return [iw, ih];
         };
-        lay_out(world, e, &r, node, wrap_width(world, e, &r, width - iw, iw));
+        lay_out(registry, e, &r, node, wrap_width(registry, e, &r, width - iw, iw));
         if r.fit_content {
             if !wrap_max {
                 min[0] = node.layout.content_width();
@@ -820,78 +820,78 @@ fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
 /// After layout: lays every rich text out at its size, beside its scroll bar when the content
 /// is taller (Godot's `_update_scroll_exceeds`), sets the bar's range, follows the end, writes
 /// the state and emits `finished` after shaping. Returns whether the bars changed.
-pub(crate) fn after_layout(world: &mut World) -> bool {
-    let rich = all::<UiRichText>(world);
-    let Some(docs) = RICH_DOCS.get(world) else {
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
+    let rich = all::<UiRichText>(registry);
+    let Some(docs) = RICH_DOCS.get(registry) else {
         return false;
     };
-    let effects = effects(world);
+    let effects = effects(registry);
     let mut changed = false;
     let mut finished = vec![];
     {
         let mut nodes = docs.nodes.lock().unwrap();
         for (e, r) in rich {
-            let (Some(node), Some(bar)) = (nodes.get_mut(&e), find_bar(world, e)) else {
+            let (Some(node), Some(bar)) = (nodes.get_mut(&e), find_bar(registry, e)) else {
                 continue;
             };
-            let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-            let ([iw, ih], _, _) = inset(world, e);
-            let wrap = wrap_width(world, e, &r, size[0] - iw, iw);
-            let bar_w = layout::arrangers::kid(world, bar).bound_min()[0];
-            lay_out(world, e, &r, node, wrap);
+            let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+            let ([iw, ih], _, _) = inset(registry, e);
+            let wrap = wrap_width(registry, e, &r, size[0] - iw, iw);
+            let bar_w = layout::arrangers::kid(registry, bar).bound_min()[0];
+            lay_out(registry, e, &r, node, wrap);
             let mut total = node.layout.content_height();
             let exceeds = r.scroll_active && total > size[1] && wrap > bar_w;
             let laid = if exceeds { wrap - bar_w } else { wrap };
             if exceeds {
-                lay_out(world, e, &r, node, laid);
+                lay_out(registry, e, &r, node, laid);
                 total = node.layout.content_height();
             }
-            let mut st = state(world, e);
-            let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
+            let mut st = state(registry, e);
+            let b = registry.get::<UiRange>(bar).copied().unwrap_or_default();
             let ranged = UiRange {
                 min: 0.0,
                 max: total as f64,
                 page: (size[1] - ih) as f64,
                 ..b
             };
-            put(world, bar, ranged);
+            put(registry, bar, ranged);
             let to = if st.following { total as f64 } else { b.value };
-            let _ = range::set(world, bar, to, Some(events::CAUSE_API));
-            let c = *world.get::<UiCanvas>(bar).unwrap();
+            let _ = range::set(registry, bar, to, Some(events::CAUSE_API));
+            let c = *registry.get::<UiCanvas>(bar).unwrap();
             changed |= put(
-                world,
+                registry,
                 bar,
                 UiCanvas {
                     visible: exceeds,
                     ..c
                 },
             );
-            let p = *world.get::<UiPlace>(bar).unwrap();
+            let p = *registry.get::<UiPlace>(bar).unwrap();
             let place = UiPlace {
                 anchors: [1.0, 0.0, 1.0, 1.0],
                 offsets: [-bar_w, 0.0, 0.0, 0.0],
                 ..p
             };
-            changed |= put(world, bar, place);
+            changed |= put(registry, bar, place);
             st.content = [node.layout.content_width(), total];
-            st.scroll = world.get::<UiRange>(bar).map_or(0.0, |b| b.value as f32);
+            st.scroll = registry.get::<UiRange>(bar).map_or(0.0, |b| b.value as f32);
             st.wrap = laid;
             st.lines = node.layout.line_count() as u32;
             st.paragraphs = node.doc.paragraph_count() as u32;
             st.chars = node.doc.total_character_count();
             st.bar = exceeds;
             st.loaded = loaded(node);
-            put(world, e, st);
+            put(registry, e, st);
             if node.done && std::mem::take(&mut node.shaped) {
                 finished.push(e);
             }
-            draw::write_fx(world, e, node, &r, &effects);
+            draw::write_fx(registry, e, node, &r, &effects);
         }
     }
     drop(docs);
     for e in finished {
-        let ev = events::event(world, "finished", events::CAUSE_API, e);
-        events::emit(world, ev, &[]);
+        let ev = events::event(registry, "finished", events::CAUSE_API, e);
+        events::emit(registry, ev, &[]);
     }
     changed
 }
@@ -899,53 +899,53 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
 /// Runs `f` on rich text label `e`'s document and lays it out again (the push / pop API: see
 /// `luna_text::rich::RichDoc`). The document is parsed from the text first if it is not yet.
 pub fn rich_text_edit<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&mut RichDoc) -> R,
 ) -> Result<R, String> {
-    edit(world, e, |_, d| f(d))
+    edit(registry, e, |_, d| f(d))
 }
 
 /// [`rich_text_edit`] with path lookups; the images they find get their `UiTexture`.
 fn edit<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&assets::Lookup, &mut RichDoc) -> R,
 ) -> Result<R, String> {
-    let r = rich_of(world, e)?;
-    let docs = RICH_DOCS.get(world).unwrap_or_default();
-    let effects = effect_names(world);
+    let r = rich_of(registry, e)?;
+    let docs = RICH_DOCS.get(registry).unwrap_or_default();
+    let effects = effect_names(registry);
     let (out, found) = {
         let mut assets = docs.assets.lock().unwrap();
-        assets.refresh(world);
+        assets.refresh(registry);
         let mut nodes = docs.nodes.lock().unwrap();
-        let (_, mut found) = sync_node(world, e, &r, &mut nodes, &effects);
-        let lookup = assets::Lookup::new(world);
+        let (_, mut found) = sync_node(registry, e, &r, &mut nodes, &effects);
+        let lookup = assets::Lookup::new(registry);
         let out = f(&lookup, &mut nodes.get_mut(&e).unwrap().doc);
         found.extend(lookup.found.take());
         (out, found)
     };
     drop(docs);
     for t in found {
-        assets::mirror(world, t);
+        assets::mirror(registry, t);
     }
     // Measured and laid out again.
-    world.get_mut::<UiRichText>(e);
+    registry.get_mut::<UiRichText>(e);
     Ok(out)
 }
 
 /// Appends `text` to rich text label `e` (Godot's `append_text` with `bbcode`, else
 /// `add_text`); open tags stay open for the next append.
-pub fn rich_text_append(world: &mut World, e: Entity, text: &str) -> Result<(), String> {
-    let r = rich_of(world, e)?;
-    let effects = effect_names(world);
+pub fn rich_text_append(registry: &mut Registry, e: Entity, text: &str) -> Result<(), String> {
+    let r = rich_of(registry, e)?;
+    let effects = effect_names(registry);
     let effect = move |name: &str| effects.iter().any(|n| n == name);
-    edit(world, e, |lookup, d| match r.bbcode {
+    edit(registry, e, |lookup, d| match r.bbcode {
         true => {
             let (image, font) = (|p: &str| lookup.image(p), |p: &str| lookup.font(p));
             d.append_text(
                 text,
-                &bbcode_env(lookup.world(), e, &r, &effect, &image, &font),
+                &bbcode_env(lookup.registry(), e, &r, &effect, &image, &font),
             )
         }
         false => d.add_text(text),
@@ -954,31 +954,31 @@ pub fn rich_text_append(world: &mut World, e: Entity, text: &str) -> Result<(), 
 
 /// Reads rich text label `e`'s document and layout.
 pub fn rich_text_read<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&RichDoc, &RichLayout) -> R,
 ) -> Result<R, String> {
-    rich_text_edit(world, e, |_| ())?;
-    let docs = RICH_DOCS.get(world).unwrap();
+    rich_text_edit(registry, e, |_| ())?;
+    let docs = RICH_DOCS.get(registry).unwrap();
     let nodes = docs.nodes.lock().unwrap();
     let node = &nodes[&e];
     Ok(f(&node.doc, &node.layout))
 }
 
 /// The text of rich text label `e` without tags (Godot's `get_parsed_text`).
-pub fn rich_text_parsed_text(world: &mut World, e: Entity) -> Result<String, String> {
-    rich_text_read(world, e, |d, _| d.parsed_text())
+pub fn rich_text_parsed_text(registry: &mut Registry, e: Entity) -> Result<String, String> {
+    rich_text_read(registry, e, |d, _| d.parsed_text())
 }
 
-fn scroll_bar_to(world: &mut World, e: Entity, v: f64) -> Result<(), String> {
-    let b = rich_text_scroll_bar(world, e)?;
-    range::set(world, b, v, Some(events::CAUSE_API)).map(|_| ())
+fn scroll_bar_to(registry: &mut Registry, e: Entity, v: f64) -> Result<(), String> {
+    let b = rich_text_scroll_bar(registry, e)?;
+    range::set(registry, b, v, Some(events::CAUSE_API)).map(|_| ())
 }
 
 /// Scrolls rich text label `e` to wrapped line `line` (Godot's `scroll_to_line`): 0 and below
 /// to the top, past the last line to the end.
-pub fn rich_text_scroll_to_line(world: &mut World, e: Entity, line: i32) -> Result<(), String> {
-    let to = rich_text_read(world, e, |_, l| {
+pub fn rich_text_scroll_to_line(registry: &mut Registry, e: Entity, line: i32) -> Result<(), String> {
+    let to = rich_text_read(registry, e, |_, l| {
         let lines = l.line_count() as i32;
         match line {
             ..=0 => Some(0.0),
@@ -986,25 +986,25 @@ pub fn rich_text_scroll_to_line(world: &mut World, e: Entity, line: i32) -> Resu
             _ => Some(l.line_offset(line as usize) as f64),
         }
     })?;
-    let b = rich_text_scroll_bar(world, e)?;
-    let max = world.get::<UiRange>(b).map_or(0.0, |r| r.max);
-    scroll_bar_to(world, e, to.unwrap_or(max))
+    let b = rich_text_scroll_bar(registry, e)?;
+    let max = registry.get::<UiRange>(b).map_or(0.0, |r| r.max);
+    scroll_bar_to(registry, e, to.unwrap_or(max))
 }
 
 /// Scrolls rich text label `e` to paragraph `paragraph` (Godot's `scroll_to_paragraph`).
 pub fn rich_text_scroll_to_paragraph(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     paragraph: i32,
 ) -> Result<(), String> {
-    let to = rich_text_read(world, e, |_, l| match paragraph {
+    let to = rich_text_read(registry, e, |_, l| match paragraph {
         ..=0 => Some(0.0),
         p if p as usize >= l.paras.len() => None,
         p => Some(l.paragraph_offset(p as usize) as f64),
     })?;
-    let b = rich_text_scroll_bar(world, e)?;
-    let max = world.get::<UiRange>(b).map_or(0.0, |r| r.max);
-    scroll_bar_to(world, e, to.unwrap_or(max))
+    let b = rich_text_scroll_bar(registry, e)?;
+    let max = registry.get::<UiRange>(b).map_or(0.0, |r| r.max);
+    scroll_bar_to(registry, e, to.unwrap_or(max))
 }
 
 // ---- input ----
@@ -1020,27 +1020,27 @@ fn cause(r: &InputEvent) -> u32 {
 /// The wheel and pan gestures on rich text label `e` scroll it while scrolling is active; the
 /// wheel is taken only when the position moved. Other pointer input goes to links, selecting
 /// and the context menu.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&rt) = world.get::<UiRichText>(e) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&rt) = registry.get::<UiRichText>(e) else {
         return false;
     };
     if !matches!(r.kind, INPUT_WHEEL | INPUT_PAN) {
-        return input_::pointer(world, e, r, at);
+        return input_::pointer(registry, e, r, at);
     }
-    let Some(bar) = find_bar(world, e).filter(|_| rt.scroll_active) else {
+    let Some(bar) = find_bar(registry, e).filter(|_| rt.scroll_active) else {
         return false;
     };
-    let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
+    let b = registry.get::<UiRange>(bar).copied().unwrap_or_default();
     match r.kind {
         INPUT_WHEEL if r.dy != 0.0 => {
-            range::scroll(world, bar, -r.dy as f64 * b.page / 16.0, cause(r));
-            world
+            range::scroll(registry, bar, -r.dy as f64 * b.page / 16.0, cause(r));
+            registry
                 .get::<UiRange>(bar)
                 .is_some_and(|n| n.value != b.value)
         }
         INPUT_PAN => {
             let _ = range::set(
-                world,
+                registry,
                 bar,
                 b.value + b.page * r.dy as f64 / 16.0,
                 Some(cause(r)),
@@ -1055,24 +1055,24 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 /// and while its scroll bar shows page up and down, up and down by a line of the normal font,
 /// home and end.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    if input_::key(world, e, r, matches) {
+    if input_::key(registry, e, r, matches) {
         return true;
     }
-    if r.flags & INPUT_PRESSED == 0 || !state(world, e).bar {
+    if r.flags & INPUT_PRESSED == 0 || !state(registry, e).bar {
         return false;
     }
-    let Some(bar) = find_bar(world, e) else {
+    let Some(bar) = find_bar(registry, e) else {
         return false;
     };
-    let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
-    let line = crate::text::read(world).map_or(0.0, |t| {
-        let font = t.face(value(world, e, DATA_FONT, "normal_font").entity());
-        let size = value(world, e, DATA_FONT_SIZE, "normal_font_size").int() as f32;
+    let b = registry.get::<UiRange>(bar).copied().unwrap_or_default();
+    let line = crate::text::read(registry).map_or(0.0, |t| {
+        let font = t.face(value(registry, e, DATA_FONT, "normal_font").entity());
+        let size = value(registry, e, DATA_FONT_SIZE, "normal_font_size").int() as f32;
         t.db().metrics(font, size).height as f64
     });
     let by = [
@@ -1087,14 +1087,14 @@ pub(crate) fn key(
         events::CAUSE_KEY
     };
     for (action, d) in by {
-        if matches(world, action) {
-            range::scroll(world, bar, d, cause);
+        if matches(registry, action) {
+            range::scroll(registry, bar, d, cause);
             return true;
         }
     }
     for (action, to) in [("ui_home", 0.0), ("ui_end", b.max)] {
-        if matches(world, action) {
-            range::scroll_to(world, bar, to, cause);
+        if matches(registry, action) {
+            range::scroll_to(registry, bar, to, cause);
             return true;
         }
     }
@@ -1105,18 +1105,18 @@ pub(crate) fn key(
 
 /// What a screen reader gets of rich text label `e`: static text whose value is the text
 /// without tags, scrolled as its scroll bar.
-pub(crate) fn describe(world: &World, e: Entity, n: &mut luna_platform::accesskit::Node) -> bool {
-    if !draws(world, e) {
+pub(crate) fn describe(registry: &Registry, e: Entity, n: &mut luna_platform::accesskit::Node) -> bool {
+    if !draws(registry, e) {
         return false;
     }
     n.set_role(luna_platform::accesskit::Role::Label);
-    let docs = RICH_DOCS.get(world);
+    let docs = RICH_DOCS.get(registry);
     let nodes = docs.as_ref().map(|d| d.nodes.lock().unwrap());
     if let Some(node) = nodes.as_ref().and_then(|n| n.get(&e)) {
         n.set_value(node.doc.parsed_text());
     }
-    if let Some(r) = find_bar(world, e).and_then(|b| world.get::<UiRange>(b))
-        && state(world, e).bar
+    if let Some(r) = find_bar(registry, e).and_then(|b| registry.get::<UiRange>(b))
+        && state(registry, e).bar
     {
         n.set_scroll_y(r.value);
         n.set_scroll_y_min(r.min);
@@ -1182,13 +1182,13 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, OK, WRONG_PHASE};
-    let node = |n: Option<Entity>, w: &World| n.filter(|&n| w.contains(n));
+    let node = |n: Option<Entity>, w: &Registry| n.filter(|&n| w.contains(n));
     let done = match call.entry {
         0 | 1 | 4 | 5 | 6 => {
             let Ok(i) = call.input::<RichTextNode>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = node(i.node, w) else {
@@ -1214,7 +1214,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<RichTextMenu>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = node(i.node, w) else {
@@ -1227,7 +1227,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<RichTextPop>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = node(i.node, w) else {
@@ -1248,7 +1248,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<RichTextScrollTo>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = node(i.node, w) else {

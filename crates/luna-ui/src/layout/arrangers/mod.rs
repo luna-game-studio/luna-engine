@@ -27,7 +27,7 @@ pub use split::{
     DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, SPLIT_OFFSETS_BLOB, Split, UiSplit,
 };
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 
 use crate::*;
 
@@ -94,113 +94,113 @@ pub enum Arranger {
 
 /// The components [`Arranger::of`] arranges by, sorted: a node with none of them has no
 /// arranger.
-pub(crate) fn components(world: &mut World) -> Vec<luna_ecs::ComponentId> {
+pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> {
     use crate::widgets::*;
     let mut ids = vec![
-        world.register::<menu::UiMenu>(),
-        world.register::<UiBox>(),
-        world.register::<UiPanelBox>(),
-        world.register::<UiMargin>(),
-        world.register::<UiFlow>(),
-        world.register::<UiGrid>(),
-        world.register::<UiAspect>(),
-        world.register::<UiSplit>(),
-        world.register::<foldable::UiFoldable>(),
-        world.register::<dialog::UiDialog>(),
-        world.register::<tabs::UiTabBar>(),
-        world.register::<tab_container::UiTabContainer>(),
-        world.register::<scroll::UiScroll>(),
-        world.register::<item_list::UiItemList>(),
-        world.register::<graph::UiGraphEdit>(),
-        world.register::<graph_node::UiGraphNode>(),
-        world.register::<graph_frame::UiGraphFrame>(),
-        world.register::<graph::UiGraphElement>(),
-        world.register::<UiCenter>(),
+        registry.register::<menu::UiMenu>(),
+        registry.register::<UiBox>(),
+        registry.register::<UiPanelBox>(),
+        registry.register::<UiMargin>(),
+        registry.register::<UiFlow>(),
+        registry.register::<UiGrid>(),
+        registry.register::<UiAspect>(),
+        registry.register::<UiSplit>(),
+        registry.register::<foldable::UiFoldable>(),
+        registry.register::<dialog::UiDialog>(),
+        registry.register::<tabs::UiTabBar>(),
+        registry.register::<tab_container::UiTabContainer>(),
+        registry.register::<scroll::UiScroll>(),
+        registry.register::<item_list::UiItemList>(),
+        registry.register::<graph::UiGraphEdit>(),
+        registry.register::<graph_node::UiGraphNode>(),
+        registry.register::<graph_frame::UiGraphFrame>(),
+        registry.register::<graph::UiGraphElement>(),
+        registry.register::<UiCenter>(),
     ];
     ids.sort_unstable();
     ids
 }
 
 impl Arranger {
-    pub fn of(world: &World, e: Entity) -> Option<Arranger> {
-        if world.get::<crate::widgets::menu::UiMenu>(e).is_some() {
-            return Some(Arranger::Menu(crate::widgets::menu::Menu::of(world, e)));
+    pub fn of(registry: &Registry, e: Entity) -> Option<Arranger> {
+        if registry.get::<crate::widgets::menu::UiMenu>(e).is_some() {
+            return Some(Arranger::Menu(crate::widgets::menu::Menu::of(registry, e)));
         }
-        if let Some(&b) = world.get::<UiBox>(e) {
+        if let Some(&b) = registry.get::<UiBox>(e) {
             let separation = match b.separation {
-                s if s < 0 => style::value(world, e, style::DATA_CONSTANT, "separation").int(),
+                s if s < 0 => style::value(registry, e, style::DATA_CONSTANT, "separation").int(),
                 s => s,
             };
             return Some(Arranger::Box(UiBox { separation, ..b }));
         }
-        if world.get::<UiPanelBox>(e).is_some() {
-            return Some(Arranger::Panel(Panel::of(world, e)));
+        if registry.get::<UiPanelBox>(e).is_some() {
+            return Some(Arranger::Panel(Panel::of(registry, e)));
         }
-        if world.get::<UiMargin>(e).is_some() {
-            return Some(Arranger::Margin(Margin::of(world, e)));
+        if registry.get::<UiMargin>(e).is_some() {
+            return Some(Arranger::Margin(Margin::of(registry, e)));
         }
-        if let Some(f) = world.get::<UiFlow>(e) {
-            return Some(Arranger::Flow(Flow::of(world, e, f)));
+        if let Some(f) = registry.get::<UiFlow>(e) {
+            return Some(Arranger::Flow(Flow::of(registry, e, f)));
         }
-        if let Some(g) = world.get::<UiGrid>(e) {
-            return Some(Arranger::Grid(Grid::of(world, e, g)));
+        if let Some(g) = registry.get::<UiGrid>(e) {
+            return Some(Arranger::Grid(Grid::of(registry, e, g)));
         }
-        if let Some(&a) = world.get::<UiAspect>(e) {
+        if let Some(&a) = registry.get::<UiAspect>(e) {
             return Some(Arranger::Aspect(a));
         }
-        if let Some(s) = world.get::<UiSplit>(e) {
-            return Some(Arranger::Split(Split::of(world, e, s)));
+        if let Some(s) = registry.get::<UiSplit>(e) {
+            return Some(Arranger::Split(Split::of(registry, e, s)));
         }
-        if let Some(f) = world.get::<crate::widgets::foldable::UiFoldable>(e) {
-            let f = crate::widgets::foldable::Foldable::of(world, e, f);
+        if let Some(f) = registry.get::<crate::widgets::foldable::UiFoldable>(e) {
+            let f = crate::widgets::foldable::Foldable::of(registry, e, f);
             return Some(Arranger::Foldable(f));
         }
-        if world.get::<crate::widgets::dialog::UiDialog>(e).is_some() {
+        if registry.get::<crate::widgets::dialog::UiDialog>(e).is_some() {
             return Some(Arranger::Dialog(crate::widgets::dialog::Dialog::of(
-                world, e,
+                registry, e,
             )));
         }
-        if world.get::<crate::widgets::tabs::UiTabBar>(e).is_some() {
-            return Some(Arranger::TabBar(crate::widgets::tabs::Bar::of(world, e)));
+        if registry.get::<crate::widgets::tabs::UiTabBar>(e).is_some() {
+            return Some(Arranger::TabBar(crate::widgets::tabs::Bar::of(registry, e)));
         }
-        if let Some(t) = world.get::<crate::widgets::tab_container::UiTabContainer>(e) {
-            let t = crate::widgets::tab_container::Tc::of(world, e, t);
+        if let Some(t) = registry.get::<crate::widgets::tab_container::UiTabContainer>(e) {
+            let t = crate::widgets::tab_container::Tc::of(registry, e, t);
             return Some(Arranger::TabContainer(t));
         }
-        if let Some(s) = world.get::<crate::widgets::scroll::UiScroll>(e) {
+        if let Some(s) = registry.get::<crate::widgets::scroll::UiScroll>(e) {
             return Some(Arranger::Scroll(crate::widgets::scroll::Scroll::of(
-                world, e, s,
+                registry, e, s,
             )));
         }
-        if let Some(l) = world.get::<crate::widgets::item_list::UiItemList>(e) {
-            let l = crate::widgets::item_list::ItemList::of(world, e, l);
+        if let Some(l) = registry.get::<crate::widgets::item_list::UiItemList>(e) {
+            let l = crate::widgets::item_list::ItemList::of(registry, e, l);
             return Some(Arranger::ItemList(l));
         }
-        if let Some(g) = world.get::<crate::widgets::graph::UiGraphEdit>(e) {
-            let g = crate::widgets::graph::GraphEdit::of(world, e, g);
+        if let Some(g) = registry.get::<crate::widgets::graph::UiGraphEdit>(e) {
+            let g = crate::widgets::graph::GraphEdit::of(registry, e, g);
             return Some(Arranger::GraphEdit(g));
         }
-        if world
+        if registry
             .get::<crate::widgets::graph_node::UiGraphNode>(e)
             .is_some()
         {
-            let n = crate::widgets::graph_node::GraphNode::of(world, e);
+            let n = crate::widgets::graph_node::GraphNode::of(registry, e);
             return Some(Arranger::GraphNode(n));
         }
-        if world
+        if registry
             .get::<crate::widgets::graph_frame::UiGraphFrame>(e)
             .is_some()
         {
-            let f = crate::widgets::graph_frame::GraphFrame::of(world, e);
+            let f = crate::widgets::graph_frame::GraphFrame::of(registry, e);
             return Some(Arranger::GraphFrame(f));
         }
-        if world
+        if registry
             .get::<crate::widgets::graph::UiGraphElement>(e)
             .is_some()
         {
             return Some(Arranger::GraphElement);
         }
-        world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
+        registry.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
     pub fn name(&self) -> &'static str {
@@ -473,19 +473,19 @@ pub struct Me {
 }
 
 /// The children an arranger lays out: not top-level, not parts, visible.
-pub fn arranged(world: &World, e: Entity) -> Vec<Entity> {
-    let mut kids = tree::children(world, e);
+pub fn arranged(registry: &Registry, e: Entity) -> Vec<Entity> {
+    let mut kids = tree::children(registry, e);
     kids.retain(|&k| {
-        let flags = world.get::<UiNode>(k).map_or(0, |n| n.flags);
-        let visible = world.get::<UiCanvas>(k).is_none_or(|c| c.visible);
+        let flags = registry.get::<UiNode>(k).map_or(0, |n| n.flags);
+        let visible = registry.get::<UiCanvas>(k).is_none_or(|c| c.visible);
         flags & (NODE_TOP_LEVEL | NODE_PART) == 0 && visible
     });
     kids
 }
 
-pub(crate) fn kid(world: &World, e: Entity) -> Kid {
+pub(crate) fn kid(registry: &Registry, e: Entity) -> Kid {
     Kid {
-        measure: world.get::<UiMeasure>(e).copied().unwrap_or_default(),
-        place: world.get::<UiPlace>(e).copied().unwrap_or_default(),
+        measure: registry.get::<UiMeasure>(e).copied().unwrap_or_default(),
+        place: registry.get::<UiPlace>(e).copied().unwrap_or_default(),
     }
 }

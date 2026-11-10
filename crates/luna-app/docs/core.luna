@@ -18,7 +18,7 @@ code = "[{\"id\": \"docs.search\", \"args\": {\"query\": \"spawn entity\"}}, {\"
 [entry op.module.hot_reload kind=operation]
 summary = "Load a hot module from a native shared library, then reload it after rebuilding it."
 keywords = ["hot reload", "hot module", "plugin", "dll", "shared library", "热重载", "热插拔"]
-goal = "New module code runs in the engine without restarting it, and the World keeps its data."
+goal = "New module code runs in the engine without restarting it, and the Registry keeps its data."
 steps = [
     "Put the module's manifest `<stem>.luna` (and its `docs/` directory) beside the built file.",
     "Call `module.load` with the file's path; the result names the module.",
@@ -30,7 +30,7 @@ refs = [module.load, module.reload, module.list]
 [entry op.module.disable_enable kind=operation]
 summary = "Turn a module off and on again; modules that depend on it are suspended meanwhile."
 keywords = ["module", "turn off", "pause feature", "unload"]
-goal = "A module's systems, capabilities and docs are gone until it is enabled again; its World data stays."
+goal = "A module's systems, capabilities and docs are gone until it is enabled again; its Registry data stays."
 steps = [
     "Find the module's name with `module.list`.",
     "Call `module.disable` with it. Enabled modules that depend on it become `suspended`.",
@@ -48,49 +48,49 @@ goal = "Any reflected component of any module can be read and written by name."
 steps = [
     "List the component types and their fields with `ecs.component.list`, or get a module's TypeScript declarations with `script.describe`.",
     "In `script.eval`, import the component handles from the module's contract module (`import { Transform } from \"luna.scene\"`).",
-    "Spawn with `luna.world.spawn([[Transform, { translation: [1, 2, 3] }]])`: missing fields take the component's defaults.",
-    "Find entities with `luna.world.query(Transform)`, read one with `luna.world.get(e, Transform)` and change fields with `luna.world.set(e, Transform, { ... })`; a module's singleton is `luna.world.singleton(name)`.",
-    "Remove it with `luna.world.despawn(e)`; its children go with it.",
+    "Spawn with `luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]])`: missing fields take the component's defaults.",
+    "Find entities with `luna.registry.query(Transform)`, read one with `luna.registry.get(e, Transform)` and change fields with `luna.registry.set(e, Transform, { ... })`; a module's singleton is `luna.registry.singleton(name)`.",
+    "Remove it with `luna.registry.despawn(e)`; its children go with it.",
 ]
 refs = [ecs.component.list]
 
 [example lang=eval title="Spawn an entity with a Transform, move it and read it back"]
 code = """
     import { Transform } from "luna.scene";
-    const e = luna.world.spawn([[Transform, { translation: [1, 2, 3] }]]);
-    luna.world.set(e, Transform, { translation: [0, 2, 0] });
-    return { entity: e, transform: luna.world.get(e, Transform) };
+    const e = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
+    luna.registry.set(e, Transform, { translation: [0, 2, 0] });
+    return { entity: e, transform: luna.registry.get(e, Transform) };
     """
 
 [example lang=eval title="Find the entities that have every given component"]
 code = """
     import { Transform } from "luna.scene";
     import { RigidBody } from "luna.physics";
-    const bodies = luna.world.query(Transform, RigidBody);
+    const bodies = luna.registry.query(Transform, RigidBody);
     return { total: bodies.length, first: bodies.slice(0, 10) };
     """
 
 [example lang=eval title="Read a module's settings from its singleton"]
 code = """
     import { RenderSettings } from "luna.renderer";
-    return luna.world.get(luna.world.singleton("luna.renderer"), RenderSettings);
+    return luna.registry.get(luna.registry.singleton("luna.renderer"), RenderSettings);
     """
 
 [example lang=eval title="Despawn an entity with its children"]
 code = """
     import { Transform } from "luna.scene";
-    const e = luna.world.spawn([[Transform, {}]]);
-    luna.world.despawn(e);
-    return luna.world.get(e, Transform) === undefined;
+    const e = luna.registry.spawn([[Transform, {}]]);
+    luna.registry.despawn(e);
+    return luna.registry.get(e, Transform) === undefined;
     """
 
 [entry op.ecs.save_restore kind=operation]
-summary = "Save the whole World as a snapshot and restore it later, or load its entities as new ones."
+summary = "Save the whole Registry as a snapshot and restore it later, or load its entities as new ones."
 keywords = ["save game", "snapshot", "rollback", "checkpoint", "存档"]
-goal = "The World returns exactly to a saved state, keeping entity ids."
+goal = "The Registry returns exactly to a saved state, keeping entity ids."
 steps = [
     "Call `ecs.snapshot.save` (with `channels` to keep events) and keep the returned bytes.",
-    "Call `ecs.snapshot.restore` with them to replace the World; with `remap` the entities are added as new ones instead.",
+    "Call `ecs.snapshot.restore` with them to replace the Registry; with `remap` the entities are added as new ones instead.",
 ]
 refs = [ecs.snapshot.save, ecs.snapshot.restore]
 
@@ -103,7 +103,7 @@ keywords = ["module authoring", "plugin", "extension", "new module", "模块"]
 goal = "A new feature that loads, unloads, reloads and is described to agents like every engine module."
 steps = [
     "Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses`, `contract` and `grants` (hot modules: `<stem>.luna` beside the file, `[module <name>]` with a `[requires <module> version=…]` section per requirement).",
-    "In `load`, register the contract's components, channels and blobs, the systems with their declared access, the capabilities and the API tables. Keep state in the World; caches rebuild in `load`.",
+    "In `load`, register the contract's components, channels and blobs, the systems with their declared access, the capabilities and the API tables. Keep state in the Registry; caches rebuild in `load`.",
     "Write the structured docs in the module's `docs/*.luna` (`[docs]`, then `[entry <id> kind=…]` sections) and name the directory in the manifest's `docs`.",
     "Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless App.",
 ]
@@ -126,7 +126,7 @@ fields = [{name = ticket, type = u64}, {name = status, type = i32}]
 [example lang=eval title="Read a channel's events from a cursor; keep `next` for the next read"]
 code = """
     import { InvokeResult } from "luna.core";
-    const events = luna.world.events(InvokeResult, 0);
+    const events = luna.registry.events(InvokeResult, 0);
     const tickets = [];
     for (let i = 0; i < events.len; i++) tickets.push(events.ticket(i));
     return { tickets, next: events.next };
@@ -143,16 +143,16 @@ summary = "Lists registered component types with their size, alignment and field
 details = "Each field is `{name, offset, kind, count}` plus, when the field has one, a `hint` saying what its values mean: `{unit: \"kg\"}`, `{values: {static: 0, dynamic: 2}}` (an enum), `{flags: {contacts: 1}}` (one-bit masks), `{color: \"linear\"}` or `{color: \"srgb\"}`, or `{symbol: true}` (a `u32` holding a symbol)."
 
 [entry ecs.snapshot.restore kind=capability]
-summary = "Replaces the World with a snapshot, or loads its entities as new ones."
+summary = "Replaces the Registry with a snapshot, or loads its entities as new ones."
 
 [entry ecs.snapshot.save kind=capability]
-summary = "Saves the whole World as snapshot bytes."
+summary = "Saves the whole Registry as snapshot bytes."
 
 [entry ecs.symbol.list kind=capability]
-summary = "Lists the World's interned symbols: names whose index is their id."
+summary = "Lists the Registry's interned symbols: names whose index is their id."
 
 [entry module.disable kind=capability]
-summary = "Disables a module: removes its systems and capabilities, keeps its World data."
+summary = "Disables a module: removes its systems and capabilities, keeps its Registry data."
 
 [entry module.enable kind=capability]
 summary = "Enables a disabled module, registering its systems and capabilities again."

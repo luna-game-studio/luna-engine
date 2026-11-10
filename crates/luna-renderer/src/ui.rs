@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{BlobId, Entity, World, component};
+use luna_ecs::{BlobId, Entity, Registry, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
@@ -361,8 +361,8 @@ pub struct UiDrawData {
 }
 
 impl UiDrawData {
-    pub fn read(world: &World, root: Entity) -> Self {
-        let bytes = |name: &str| world.blob(root, world.blob_id(name)?);
+    pub fn read(registry: &Registry, root: Entity) -> Self {
+        let bytes = |name: &str| registry.blob(root, registry.blob_id(name)?);
         UiDrawData {
             prims: pods(bytes(UI_PRIMS_BLOB)),
             order: pods(bytes(UI_ORDER_BLOB)),
@@ -534,11 +534,11 @@ const SAMPLED: ResourceState = ResourceState::ShaderRead(ShaderStages::FRAGMENT)
 const VS_FS: ShaderStages = ShaderStages::VERTEX.union(ShaderStages::FRAGMENT);
 
 /// The roots holding a draw list, back to front.
-pub(crate) fn draw_lists(world: &mut World) -> Vec<(Entity, UiDrawList)> {
+pub(crate) fn draw_lists(registry: &mut Registry) -> Vec<(Entity, UiDrawList)> {
     let mut lists = vec![];
-    world
+    registry
         .query::<(Entity, &UiDrawList)>()
-        .for_each(world, |(e, l)| lists.push((e, *l)));
+        .for_each(registry, |(e, l)| lists.push((e, *l)));
     lists.sort_by_key(|(e, l)| (l.layer, e.to_bits()));
     lists
 }
@@ -566,7 +566,7 @@ impl RootGpu {
     fn sync(
         &mut self,
         device: &mut Device,
-        world: &World,
+        registry: &Registry,
         blobs: &Blobs,
         e: Entity,
         version: u32,
@@ -577,7 +577,7 @@ impl RootGpu {
         // Ranges hold only for the publish right after the one uploaded.
         let step = self.version.map(|v| v.wrapping_add(1)) == Some(version);
         let changes: Vec<UiRange> = if step {
-            pods(world.blob(e, blobs.changes))
+            pods(registry.blob(e, blobs.changes))
         } else {
             vec![]
         };
@@ -589,7 +589,7 @@ impl RootGpu {
             ui_buffer::CLIPS,
         ] {
             let i = k as usize;
-            let data = world.blob(e, blobs.lists[i]).unwrap_or(&[]);
+            let data = registry.blob(e, blobs.lists[i]).unwrap_or(&[]);
             let mut ranges = changes.iter().filter(|r| r.buffer == k).peekable();
             let ranged = matches!(k, ui_buffer::PRIMS | ui_buffer::XFORMS);
             let fits = data.len() as u64 <= self.buffers[i].size();
@@ -608,9 +608,9 @@ impl RootGpu {
             }
         }
         if !step || changes.iter().any(|r| r.buffer == ui_buffer::BATCHES) {
-            self.batches = pods(world.blob(e, blobs.lists[ui_buffer::BATCHES as usize]));
+            self.batches = pods(registry.blob(e, blobs.lists[ui_buffer::BATCHES as usize]));
         }
-        let order = world.blob(e, blobs.lists[ui_buffer::ORDER as usize]);
+        let order = registry.blob(e, blobs.lists[ui_buffer::ORDER as usize]);
         self.order_len = (order.map_or(0, <[u8]>::len) / 4) as u32;
         self.version = Some(version);
         Ok(bytes)
@@ -634,7 +634,7 @@ impl RootGpu {
 }
 
 impl UiGpu {
-    pub fn new(device: &mut Device, variants: Variants, world: &mut World) -> Result<Self> {
+    pub fn new(device: &mut Device, variants: Variants, registry: &mut Registry) -> Result<Self> {
         const READ: BindingKind = BindingKind::StorageBuffer {
             read_only: true,
             dynamic_offset: false,
@@ -652,7 +652,7 @@ impl UiGpu {
             BlendMode::PremultipliedAlpha,
         )?;
         let placeholder = texture(device, 1, 1, &[0; 4])?;
-        let mut blob = |name| world.register_blob(name);
+        let mut blob = |name| registry.register_blob(name);
         let blobs = Blobs {
             lists: UI_LIST_BLOBS.map(&mut blob),
             changes: blob(UI_CHANGES_BLOB),
@@ -682,7 +682,7 @@ impl UiGpu {
     pub fn prepare(
         &mut self,
         device: &mut Device,
-        world: &mut World,
+        registry: &mut Registry,
         lists: &[(Entity, UiDrawList)],
         size: (u32, u32),
         targets: impl Fn(Entity) -> Option<SlotTexture>,
@@ -702,7 +702,7 @@ impl UiGpu {
                 Some(r) => r,
                 None => RootGpu::new(device)?,
             };
-            bytes += root.sync(device, world, &self.blobs, e, list.version)?;
+            bytes += root.sync(device, registry, &self.blobs, e, list.version)?;
             let linear = list.flags & UI_LIST_LINEAR != 0;
             let target_size = target.map_or(size, |(_, d, _)| (d.width, d.height));
             let params = batch_params(&root.batches, target_size, linear);
@@ -736,8 +736,8 @@ impl UiGpu {
         for (_, gone) in std::mem::replace(&mut self.roots, roots) {
             gone.destroy(device)?;
         }
-        bytes += self.sync_textures(device, world)?;
-        self.sync_materials(device, world)?;
+        bytes += self.sync_textures(device, registry)?;
+        self.sync_materials(device, registry)?;
         offscreen.append(&mut screen);
         let frame_roots = offscreen;
         let draws = frame_roots.iter().map(|r| r.batches.len() as u32).sum();
@@ -754,9 +754,9 @@ impl UiGpu {
             .collect();
         textures.insert(UI_NO_TEXTURE, self.placeholder);
         let mut named = vec![];
-        world
+        registry
             .query::<(&UiDrawTexture, &UiDrawTarget)>()
-            .for_each(world, |(t, s)| named.push((t.id, s.texture)));
+            .for_each(registry, |(t, s)| named.push((t.id, s.texture)));
         let sources = (named.into_iter())
             .filter_map(|(id, t)| Some((id, targets(t?)?)))
             .collect();
@@ -778,11 +778,11 @@ impl UiGpu {
 
     /// Compiles the materials the drawn batches use that are new or changed, drops those no
     /// longer used, and keeps each material entity's error blob in step.
-    fn sync_materials(&mut self, device: &mut Device, world: &mut World) -> Result<()> {
+    fn sync_materials(&mut self, device: &mut Device, registry: &mut Registry) -> Result<()> {
         let mut used = BTreeMap::new();
         for b in self.roots.values().flat_map(|r| &r.batches) {
             if let Some(m) = Entity::from_bits(b.material).filter(|_| b.material != 0) {
-                let body = world.blob(m, self.blobs.wgsl).unwrap_or(&[]);
+                let body = registry.blob(m, self.blobs.wgsl).unwrap_or(&[]);
                 used.insert(b.material, (m, String::from_utf8_lossy(body).into_owned()));
             }
         }
@@ -802,7 +802,7 @@ impl UiGpu {
                 }
                 Some((_, Err(_))) => {
                     if let Some(m) = Entity::from_bits(id) {
-                        world.set_blob(m, self.blobs.error, Vec::new());
+                        registry.set_blob(m, self.blobs.error, Vec::new());
                     }
                 }
                 None => {}
@@ -817,7 +817,7 @@ impl UiGpu {
                 log::warn!(
                     "UI material {id} does not compile; its nodes draw with the default material: {error}"
                 );
-                world.set_blob(m, self.blobs.error, error.as_bytes());
+                registry.set_blob(m, self.blobs.error, error.as_bytes());
             }
             self.materials.insert(id, (body, compiled));
         }
@@ -853,19 +853,19 @@ impl UiGpu {
 
     /// Creates, rewrites and destroys textures to match the [`UiDrawTexture`] entities. Returns
     /// bytes uploaded.
-    fn sync_textures(&mut self, device: &mut Device, world: &mut World) -> Result<u64> {
+    fn sync_textures(&mut self, device: &mut Device, registry: &mut Registry) -> Result<u64> {
         let mut published = vec![];
-        world
+        registry
             .query::<(Entity, &UiDrawTexture)>()
-            .for_each(world, |(e, t)| published.push((e, *t)));
+            .for_each(registry, |(e, t)| published.push((e, *t)));
         let mut kept = BTreeMap::new();
         let (mut bytes, mut touched) = (0, vec![]);
         for (e, t) in published {
             // A render target's texels stay on the GPU.
-            if world.get::<UiDrawTarget>(e).is_some() {
+            if registry.get::<UiDrawTarget>(e).is_some() {
                 continue;
             }
-            let pixels = world.blob(e, self.blobs.pixels).unwrap_or(&[]);
+            let pixels = registry.blob(e, self.blobs.pixels).unwrap_or(&[]);
             let full = u64::from(t.width) * u64::from(t.height) * 4;
             // Of two entities claiming one id, the first keeps it.
             if pixels.len() as u64 != full || kept.contains_key(&t.id) {
@@ -881,7 +881,7 @@ impl UiGpu {
                         continue;
                     }
                     if old.version.wrapping_add(1) == t.version && size == (t.width, t.height) {
-                        let rects: Vec<[u32; 4]> = pods(world.blob(e, self.blobs.written));
+                        let rects: Vec<[u32; 4]> = pods(registry.blob(e, self.blobs.written));
                         for [x, y, w, h] in rects {
                             let (x, y) = (x.min(t.width), y.min(t.height));
                             let (w, h) = (w.min(t.width - x), h.min(t.height - y));

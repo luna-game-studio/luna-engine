@@ -27,12 +27,12 @@ fn pair() -> Pair {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let parent = ui.spawn("control", root);
-    set_size(ui.world(), parent, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), parent, [100.0, 100.0], false).unwrap();
     let child = ui.spawn("control", parent);
-    set_position(ui.world(), child, [10.0, 10.0], false).unwrap();
-    set_size(ui.world(), child, [20.0, 20.0], false).unwrap();
+    set_position(ui.registry(), child, [10.0, 10.0], false).unwrap();
+    set_size(ui.registry(), child, [20.0, 20.0], false).unwrap();
     for e in [parent, child] {
-        ui.world().insert(e, (UiInputLog {},));
+        ui.registry().insert(e, (UiInputLog {},));
     }
     ui.step();
     ui.events();
@@ -57,12 +57,12 @@ impl Pair {
 
 /// Reads the `UnhandledInput` channel from the start.
 fn unhandled(ui: &mut UiTestApp, cursor: &mut Option<EventCursor>) -> Vec<u32> {
-    let ch = unhandled_channel(ui.world());
+    let ch = unhandled_channel(ui.registry());
     let cursor = cursor.get_or_insert(EventCursor {
         channel: ch,
         next: 0,
     });
-    let read = ui.world().read_events(cursor).unwrap();
+    let read = ui.registry().read_events(cursor).unwrap();
     read.map(|e| InputEvent::from_bytes(e.record).kind)
         .collect()
 }
@@ -243,7 +243,7 @@ fn input_no_node_handles_is_left_for_the_game() {
 #[test]
 fn the_cursor_is_the_hovered_nodes_or_the_first_ancestors_that_sets_one() {
     let mut p = pair();
-    let platform = p.ui.world().find_singleton(PLATFORM).unwrap();
+    let platform = p.ui.registry().find_singleton(PLATFORM).unwrap();
     let cursor = |p: &mut Pair| -> u32 { p.ui.get::<PointerCursor>(platform).shape };
     const FORBIDDEN: u8 = 8;
     const HSIZE: u8 = 10;
@@ -267,7 +267,7 @@ fn the_cursor_is_the_hovered_nodes_or_the_first_ancestors_that_sets_one() {
 #[test]
 fn a_touch_reaches_the_node_it_started_on_until_it_ends() {
     let mut p = pair();
-    let settings = settings_entity(p.ui.world()).unwrap();
+    let settings = settings_entity(p.ui.registry()).unwrap();
     p.ui.get_mut::<UiSettings>(settings)
         .emulate_mouse_from_touch = false;
     p.ui.touch(0, TouchPhase::Started, ON_CHILD);
@@ -292,7 +292,7 @@ fn the_first_finger_drives_the_mouse_and_focuses_like_a_click() {
     p.ui.get_mut::<UiFocus>(p.child).mode = FOCUS_CLICK;
     p.ui.touch(0, TouchPhase::Started, ON_CHILD);
     let root = p.ui.root;
-    assert_eq!(focus_owner(p.ui.world(), root), Some(p.child));
+    assert_eq!(focus_owner(p.ui.registry(), root), Some(p.child));
     assert_eq!(p.ui.hovered(p.child), (true, true));
     let c = p.child;
     assert_eq!(p.inputs(), [(c, INPUT_MOUSE_BUTTON), (c, INPUT_TOUCH)]);
@@ -329,7 +329,7 @@ fn simulated_input_takes_the_same_path_and_is_marked_as_the_agents() {
     p.ui.app.invoke("platform.input.simulate", events).unwrap();
     p.ui.input(vec![]);
     let root = p.ui.root;
-    assert_eq!(focus_owner(p.ui.world(), root), Some(p.child));
+    assert_eq!(focus_owner(p.ui.registry(), root), Some(p.child));
     let got: Vec<_> =
         p.ui.events()
             .into_iter()
@@ -371,7 +371,7 @@ fn an_agent_clicks_a_node_at_its_centre() {
     assert_eq!(queued["at"], json!([20.0, 20.0]));
     p.ui.input(vec![]);
     let root = p.ui.root;
-    assert_eq!(focus_owner(p.ui.world(), root), Some(p.child));
+    assert_eq!(focus_owner(p.ui.registry(), root), Some(p.child));
     p.ui.app
         .invoke(
             "ui.input.click",

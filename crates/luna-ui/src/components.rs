@@ -55,7 +55,7 @@ pub const STATE_FOCUS_VISIBLE: u32 = 16;
 pub const STATE_DRAG_OVER: u32 = 32;
 
 component! {
-    /// Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`.
+    /// Marks a UI node and holds its `NODE_*` flags; its links are the Registry's `Hierarchy`.
     #[derive(Default)]
     pub struct UiNode { pub flags: u32 }
 }

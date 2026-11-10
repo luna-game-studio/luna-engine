@@ -11,20 +11,20 @@ fn stream(ui: &mut UiTestApp, n: u32, fps: f32) -> (Entity, Vec<Entity>) {
     let frames: Vec<Entity> = (0..n)
         .map(|i| {
             spawn_texture(
-                ui.world(),
+                ui.registry(),
                 10 + i,
                 8,
                 vec![255; ((10 + i) * 8 * 4) as usize],
             )
         })
         .collect();
-    let s = ui.world().spawn((UiVideoStream { length: 0.0, fps },));
+    let s = ui.registry().spawn((UiVideoStream { length: 0.0, fps },));
     let bits: Vec<u8> = frames
         .iter()
         .flat_map(|f| f.to_bits().to_le_bytes())
         .collect();
-    let blob = ui.world().register_blob(FRAMES_BLOB);
-    ui.world().set_blob(s, blob, bits);
+    let blob = ui.registry().register_blob(FRAMES_BLOB);
+    ui.registry().set_blob(s, blob, bits);
     (s, frames)
 }
 
@@ -50,7 +50,7 @@ fn a_player_starts_with_godots_defaults() {
         (1.0, 0.0, 500, 0)
     );
     assert_eq!(
-        ui.world().symbol_name(luna_ecs::Symbol(v.bus)),
+        ui.registry().symbol_name(luna_ecs::Symbol(v.bus)),
         Some("Master")
     );
     assert!(!v.playing && !v.paused && !v.autoplay && !v.expand && !v.looping);
@@ -123,18 +123,18 @@ fn the_end_of_the_stream_stops_with_finished_unless_it_loops() {
 fn autoplay_plays_on_entering_a_tree_and_leaving_it_stops_and_rewinds() {
     let mut ui = UiTestApp::new();
     let (s, _) = stream(&mut ui, 4, 10.0);
-    let p = spawn(ui.world(), "video_player", None).unwrap();
+    let p = spawn(ui.registry(), "video_player", None).unwrap();
     let v = ui.get_mut::<UiVideo>(p);
     (v.stream, v.autoplay) = (Some(s), true);
     ui.step();
     assert!(!ui.get::<UiVideo>(p).playing, "not in a tree");
     let screen = ui.root;
-    ui.world().attach(p, screen, None).unwrap();
+    ui.registry().attach(p, screen, None).unwrap();
     ui.advance(0.1);
     ui.advance(0.1);
     assert!(ui.get::<UiVideo>(p).playing);
     assert!(ui.get::<UiVideo>(p).position > 0.0);
-    ui.world().detach(p).unwrap();
+    ui.registry().detach(p).unwrap();
     ui.step();
     let v = ui.get::<UiVideo>(p);
     assert_eq!((v.playing, v.position), (false, 0.0));

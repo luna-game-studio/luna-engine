@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use luna_abi::status;
-use luna_ecs::{Component, World};
+use luna_ecs::{Component, Registry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -18,7 +18,7 @@ use crate::ModuleError;
 pub enum Thread {
     /// From parallel chunk callbacks and exclusive code; reads only, defers writes.
     Chunk,
-    /// Only with the whole World: exclusive systems, capability handlers, C.
+    /// Only with the whole Registry: exclusive systems, capability handlers, C.
     Exclusive,
     Any,
 }
@@ -178,38 +178,38 @@ impl ApiDesc {
     }
 }
 
-/// The World an API call may use: shared from a chunk, exclusive otherwise.
-pub enum ApiWorld<'a> {
-    Chunk(&'a World),
-    Exclusive(&'a mut World),
+/// The Registry an API call may use: shared from a chunk, exclusive otherwise.
+pub enum ApiRegistry<'a> {
+    Chunk(&'a Registry),
+    Exclusive(&'a mut Registry),
 }
 
-impl ApiWorld<'_> {
-    pub fn read(&self) -> &World {
+impl ApiRegistry<'_> {
+    pub fn read(&self) -> &Registry {
         match self {
-            ApiWorld::Chunk(w) => w,
-            ApiWorld::Exclusive(w) => w,
+            ApiRegistry::Chunk(w) => w,
+            ApiRegistry::Exclusive(w) => w,
         }
     }
 
-    /// The World for writing, in an exclusive call only.
-    pub fn write(&mut self) -> Option<&mut World> {
+    /// The Registry for writing, in an exclusive call only.
+    pub fn write(&mut self) -> Option<&mut Registry> {
         match self {
-            ApiWorld::Chunk(_) => None,
-            ApiWorld::Exclusive(w) => Some(w),
+            ApiRegistry::Chunk(_) => None,
+            ApiRegistry::Exclusive(w) => Some(w),
         }
     }
 }
 
-impl<'a> From<&'a World> for ApiWorld<'a> {
-    fn from(w: &'a World) -> Self {
-        ApiWorld::Chunk(w)
+impl<'a> From<&'a Registry> for ApiRegistry<'a> {
+    fn from(w: &'a Registry) -> Self {
+        ApiRegistry::Chunk(w)
     }
 }
 
-impl<'a> From<&'a mut World> for ApiWorld<'a> {
-    fn from(w: &'a mut World) -> Self {
-        ApiWorld::Exclusive(w)
+impl<'a> From<&'a mut Registry> for ApiRegistry<'a> {
+    fn from(w: &'a mut Registry) -> Self {
+        ApiRegistry::Exclusive(w)
     }
 }
 
@@ -219,7 +219,7 @@ pub struct ApiCall<'a> {
     pub entry: u32,
     pub input: &'a [u8],
     pub output: &'a mut [u8],
-    pub world: ApiWorld<'a>,
+    pub registry: ApiRegistry<'a>,
 }
 
 impl ApiCall<'_> {
@@ -274,17 +274,17 @@ impl Api {
     }
 
     /// Calls entry `entry`. `input` must be the entry's input size and `output` at least its
-    /// output size (`INVALID`); an `exclusive` entry needs an exclusive World (`WRONG_PHASE`).
+    /// output size (`INVALID`); an `exclusive` entry needs an exclusive Registry (`WRONG_PHASE`).
     /// A panicking provider returns `PANIC` and faults its module; until the App unloads it
     /// (after the current system or invoke), its entries return `FAILED`.
-    pub fn call_raw(&self, entry: u32, world: ApiWorld, input: &[u8], output: &mut [u8]) -> i32 {
+    pub fn call_raw(&self, entry: u32, registry: ApiRegistry, input: &[u8], output: &mut [u8]) -> i32 {
         let Some(e) = self.0.desc.entries.get(entry as usize) else {
             return status::NOT_FOUND;
         };
         if input.len() != e.input || output.len() < e.output {
             return status::INVALID;
         }
-        if e.thread == Thread::Exclusive && matches!(world, ApiWorld::Chunk(_)) {
+        if e.thread == Thread::Exclusive && matches!(registry, ApiRegistry::Chunk(_)) {
             return status::WRONG_PHASE;
         }
         if self.0.panicked.load(Ordering::Acquire) {
@@ -294,7 +294,7 @@ impl Api {
             entry,
             input,
             output: &mut output[..e.output],
-            world,
+            registry,
         };
         catch_unwind(AssertUnwindSafe(|| (self.0.imp)(&mut call))).unwrap_or_else(|_| {
             self.0.panicked.store(true, Ordering::Release);
@@ -306,7 +306,7 @@ impl Api {
     pub fn call<I: Component, O: Component + Default>(
         &self,
         entry: u32,
-        world: ApiWorld,
+        registry: ApiRegistry,
         input: &I,
     ) -> Result<O, i32> {
         let mut out = O::default();
@@ -314,7 +314,7 @@ impl Api {
         let bytes = unsafe {
             std::slice::from_raw_parts_mut(&mut out as *mut O as *mut u8, size_of::<O>())
         };
-        match self.call_raw(entry, world, bytes_of(input), bytes) {
+        match self.call_raw(entry, registry, bytes_of(input), bytes) {
             s if s < 0 => Err(s),
             _ => Ok(out),
         }
@@ -322,7 +322,7 @@ impl Api {
 }
 
 /// The enabled providers, one per API name. The list is shared with [`provided_api`], which
-/// finds it from the App's World.
+/// finds it from the App's Registry.
 #[derive(Default)]
 pub(crate) struct ApiBroker {
     providers: Arc<std::sync::RwLock<Vec<Api>>>,
@@ -330,21 +330,21 @@ pub(crate) struct ApiBroker {
 
 static PROVIDED: crate::ModuleCache<std::sync::RwLock<Vec<Api>>> = crate::ModuleCache::new();
 
-/// The enabled provider of API table `name` in the App whose World is `world`, for code that
-/// holds only the World (an API entry, a system) and needs a table it cannot name in advance:
+/// The enabled provider of API table `name` in the App whose Registry is `registry`, for code that
+/// holds only the Registry (an API entry, a system) and needs a table it cannot name in advance:
 /// the blob codecs of `luna.scene`, the importers of `luna.assets`. Like [`crate::App::api`] it
 /// does not make the caller depend on the provider, so the handle must not be kept past the
 /// call that looked it up.
-pub fn provided_api(world: &World, name: &str) -> Option<Api> {
-    let providers = PROVIDED.get(world)?;
+pub fn provided_api(registry: &Registry, name: &str) -> Option<Api> {
+    let providers = PROVIDED.get(registry)?;
     let p = providers.read().unwrap_or_else(|e| e.into_inner());
     p.iter().find(|p| p.name() == name).cloned()
 }
 
 impl ApiBroker {
-    /// Makes [`provided_api`] find these providers from `world`.
-    pub(crate) fn publish(&self, world: &World) {
-        PROVIDED.set(world, &self.providers);
+    /// Makes [`provided_api`] find these providers from `registry`.
+    pub(crate) fn publish(&self, registry: &Registry) {
+        PROVIDED.set(registry, &self.providers);
     }
 
     fn list(&self) -> std::sync::RwLockReadGuard<'_, Vec<Api>> {
@@ -416,7 +416,7 @@ impl ApiBroker {
 }
 
 /// Generates typed calls over an API table's entries: one function per entry taking the
-/// [`Api`] handle, the World (`&World` from a chunk, `&mut World` for exclusive entries) and the
+/// [`Api`] handle, the Registry (`&Registry` from a chunk, `&mut Registry` for exclusive entries) and the
 /// input, returning the output or a status.
 ///
 /// ```ignore
@@ -443,10 +443,10 @@ macro_rules! api_facade {
                 $(#[$fm])*
                 pub fn $f<'w>(
                     api: &$crate::Api,
-                    world: impl Into<$crate::ApiWorld<'w>>,
+                    registry: impl Into<$crate::ApiRegistry<'w>>,
                     input: &$in,
                 ) -> Result<$out, i32> {
-                    api.call($id, world.into(), input)
+                    api.call($id, registry.into(), input)
                 }
             )*
         }

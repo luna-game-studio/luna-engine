@@ -1,4 +1,4 @@
-// luna.platform: the window, input as World data, actions, clipboard, cursor, IME and the OS.
+// luna.platform: the window, input as Registry data, actions, clipboard, cursor, IME and the OS.
 [docs]
 
 [entry op.platform.simulate_input kind=operation]
@@ -16,9 +16,9 @@ refs = [luna-platform-module::Action, luna-platform-module::ActionSet, platform.
 code = """
     import { Action } from "luna.platform";
     const pressed = [];
-    for (const e of luna.world.query(Action)) {
-      const a = luna.world.get(e, Action);
-      if (a.pressed) pressed.push(luna.world.symbolName(a.name));
+    for (const e of luna.registry.query(Action)) {
+      const a = luna.registry.get(e, Action);
+      if (a.pressed) pressed.push(luna.registry.symbolName(a.name));
     }
     return pressed;
     """
@@ -152,13 +152,13 @@ code = """
     import { Hierarchy } from "luna.core";
     const bindings = blob("luna-platform-module::bindings");
     const actions = {};
-    for (const e of luna.world.query(Action)) {
-      const a = luna.world.get(e, Action);
-      const parent = luna.world.get(e, Hierarchy)?.parent;
-      const set = parent ? luna.world.get(parent, ActionSet) : undefined;
-      actions[luna.world.symbolName(a.name)] = {
-        set: set && luna.world.symbolName(set.name),
-        bindings: String.fromCharCode(...(luna.world.blob(e, bindings) ?? [])).split("\n"),
+    for (const e of luna.registry.query(Action)) {
+      const a = luna.registry.get(e, Action);
+      const parent = luna.registry.get(e, Hierarchy)?.parent;
+      const set = parent ? luna.registry.get(parent, ActionSet) : undefined;
+      actions[luna.registry.symbolName(a.name)] = {
+        set: set && luna.registry.symbolName(set.name),
+        bindings: String.fromCharCode(...(luna.registry.blob(e, bindings) ?? [])).split("\n"),
         pressed: a.pressed !== 0,
         strength: a.strength,
       };
@@ -170,11 +170,11 @@ code = """
 code = """
     import { blob } from "luna";
     import { Action, ActionSet } from "luna.platform";
-    const gameplay = luna.world.query(ActionSet).find((e) => luna.world.symbolName(luna.world.get(e, ActionSet).name) === "gameplay");
-    const dash = luna.world.spawn([[Action, { name: luna.world.symbol("dash"), deadzone: 0.5 }]]);
+    const gameplay = luna.registry.query(ActionSet).find((e) => luna.registry.symbolName(luna.registry.get(e, ActionSet).name) === "gameplay");
+    const dash = luna.registry.spawn([[Action, { name: luna.registry.symbol("dash"), deadzone: 0.5 }]]);
     const text = "code:ShiftLeft\npad:east";
-    luna.world.setBlob(dash, blob("luna-platform-module::bindings"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
-    luna.world.attach(dash, gameplay);
+    luna.registry.setBlob(dash, blob("luna-platform-module::bindings"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    luna.registry.attach(dash, gameplay);
     return dash;
     """
 

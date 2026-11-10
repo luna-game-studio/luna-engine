@@ -12,7 +12,7 @@
 //! - **Randomness** ([`Rng`]): xoshiro128** on the `luna.logic` singleton or on an entity.
 //!
 //! Everything is POD components and channel records with descriptors, so C, hot modules and
-//! agents use it through the World.
+//! agents use it through the Registry.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -30,7 +30,7 @@ pub use timer::*;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
     CORE, ChannelDesc, Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage, SystemDesc,
-    World,
+    Registry,
 };
 
 /// Name of the logic module and of its singleton.
@@ -55,7 +55,7 @@ impl Module for LogicModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let w = ctx.world();
+        let w = ctx.registry();
         w.register::<Timer>();
         w.register::<StateMachine>();
         w.register::<StateMachineDef>();
@@ -116,7 +116,7 @@ impl Module for LogicModule {
                 let step = fixed_step(w);
                 let app = w.find_singleton(LOGIC);
                 if seen.reads_entities() {
-                    // Tag and field conditions read the World, which the row ranges cannot.
+                    // Tag and field conditions read the Registry, which the row ranges cannot.
                     let mut probe = Vec::new();
                     machines.for_each(w, |(e, &m)| {
                         if Some(e) != app && seen.wants_probe(&m) {
@@ -138,7 +138,7 @@ impl Module for LogicModule {
             },
         )?;
 
-        let w = ctx.world();
+        let w = ctx.registry();
         let logic = w.singleton(LOGIC);
         if w.get::<StateMachine>(logic).is_none() {
             w.insert(logic, (StateMachine::default(),));
@@ -197,18 +197,18 @@ fn channel<T: Component>() -> ChannelDesc {
 }
 
 /// The current fixed step.
-fn fixed_step(world: &World) -> u64 {
-    world
+fn fixed_step(registry: &Registry) -> u64 {
+    registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<FixedTime>(c))
+        .and_then(|c| registry.get::<FixedTime>(c))
         .map_or(0, |f| f.step)
 }
 
 /// The fixed step's length in seconds.
-fn fixed_dt(world: &World) -> f32 {
-    world
+fn fixed_dt(registry: &Registry) -> f32 {
+    registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<FixedTime>(c))
+        .and_then(|c| registry.get::<FixedTime>(c))
         .map_or(FixedTime::default().dt, |f| f.dt) as f32
 }
 

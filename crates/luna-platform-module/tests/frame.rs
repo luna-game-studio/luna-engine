@@ -38,7 +38,7 @@ fn key(code: KeyCode, name: &str, pressed: bool) -> InputEvent {
 /// Hands one frame of `ms` milliseconds with `events` and runs it.
 fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
     luna_platform_module::hand(
-        &app.world,
+        &app.registry,
         PlatformFrame {
             events,
             time: ticked(ms),
@@ -48,19 +48,19 @@ fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
 }
 
 fn single<T: luna_ecs::Component>(app: &App) -> T {
-    let platform = app.world.find_singleton(PLATFORM).unwrap();
-    *app.world.get::<T>(platform).unwrap()
+    let platform = app.registry.find_singleton(PLATFORM).unwrap();
+    *app.registry.get::<T>(platform).unwrap()
 }
 
 #[test]
 fn a_handed_frame_publishes_held_keys_and_writes_the_frame_clock() {
     let mut app = app();
     frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 20);
-    assert!(key_held(&app.world, KeyCode::KeyW));
-    assert!(!key_held(&app.world, KeyCode::KeyS));
+    assert!(key_held(&app.registry, KeyCode::KeyW));
+    assert!(!key_held(&app.registry, KeyCode::KeyS));
     assert_eq!(single::<KeyboardState>(&app).count, 1);
-    let core = app.world.find_singleton(luna_app::CORE).unwrap();
-    let clock = *app.world.get::<luna_ecs::Time>(core).unwrap();
+    let core = app.registry.find_singleton(luna_app::CORE).unwrap();
+    let clock = *app.registry.get::<luna_ecs::Time>(core).unwrap();
     assert_eq!((clock.delta, clock.frame), (0.02, 1));
 }
 
@@ -72,8 +72,8 @@ fn the_frame_clock_drives_the_fixed_steps() {
     })
     .unwrap();
     frame(&mut app, vec![], 50);
-    let core = app.world.find_singleton(luna_app::CORE).unwrap();
-    let fixed = app.world.get::<FixedTime>(core).unwrap();
+    let core = app.registry.find_singleton(luna_app::CORE).unwrap();
+    let fixed = app.registry.get::<FixedTime>(core).unwrap();
     assert_eq!(fixed.step, 3, "50 ms holds three 1/60 s steps");
 }
 
@@ -82,9 +82,9 @@ fn held_keys_stay_held_in_frames_without_events() {
     let mut app = app();
     frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 16);
     frame(&mut app, vec![], 16);
-    assert!(key_held(&app.world, KeyCode::KeyW));
+    assert!(key_held(&app.registry, KeyCode::KeyW));
     frame(&mut app, vec![key(KeyCode::KeyW, "w", false)], 16);
-    assert!(!key_held(&app.world, KeyCode::KeyW));
+    assert!(!key_held(&app.registry, KeyCode::KeyW));
 }
 
 #[test]
@@ -157,14 +157,14 @@ fn handed_events_land_in_the_input_event_channel_with_text_payloads() {
         }
     });
     let channel = app
-        .world
+        .registry
         .channel_id(luna_platform_module::InputEvent::NAME)
         .unwrap();
-    let mut cursor = app.world.channel_cursor(channel);
+    let mut cursor = app.registry.channel_cursor(channel);
     let text = InputEvent::Text { text: "q".into() };
     frame(&mut app, vec![typed, text], 16);
     let got: Vec<_> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|e| {
@@ -176,39 +176,39 @@ fn handed_events_land_in_the_input_event_channel_with_text_payloads() {
     let (k, text) = &got[0];
     assert_eq!(k.kind, INPUT_KEY);
     assert_eq!(
-        app.world.symbol_name(luna_ecs::Symbol(k.code)),
+        app.registry.symbol_name(luna_ecs::Symbol(k.code)),
         Some("KeyQ")
     );
-    assert_eq!(app.world.symbol_name(luna_ecs::Symbol(k.key)), Some("q"));
+    assert_eq!(app.registry.symbol_name(luna_ecs::Symbol(k.key)), Some("q"));
     assert_ne!(k.flags & INPUT_PRESSED, 0);
     assert_eq!(text, "q");
     assert_eq!((got[1].0.kind, got[1].1.as_str()), (INPUT_TEXT, "q"));
 }
 
 fn state(app: &mut App, name: &str) -> Action {
-    let e = action(&mut app.world, name).unwrap();
-    *app.world.get::<Action>(e).unwrap()
+    let e = action(&mut app.registry, name).unwrap();
+    *app.registry.get::<Action>(e).unwrap()
 }
 
 #[test]
 fn the_ui_and_gameplay_action_sets_are_entities_with_their_actions_as_children() {
     let mut app = app();
     let mut sets = Vec::new();
-    app.world
+    app.registry
         .query::<(Entity, &ActionSet)>()
-        .for_each(&mut app.world, |(e, s)| sets.push((e, *s)));
+        .for_each(&mut app.registry, |(e, s)| sets.push((e, *s)));
     let names: Vec<_> = sets
         .iter()
-        .map(|(_, s)| app.world.symbol_name(luna_ecs::Symbol(s.name)).unwrap())
+        .map(|(_, s)| app.registry.symbol_name(luna_ecs::Symbol(s.name)).unwrap())
         .collect();
     assert_eq!(names, ["ui", "gameplay"]);
-    let jump = action(&mut app.world, "jump").unwrap();
-    assert_eq!(app.world.parent(jump), Some(sets[1].0));
-    let accept = action(&mut app.world, "ui_accept").unwrap();
-    assert_eq!(app.world.parent(accept), Some(sets[0].0));
-    let blob = app.world.blob_id(luna_platform_module::BINDINGS).unwrap();
+    let jump = action(&mut app.registry, "jump").unwrap();
+    assert_eq!(app.registry.parent(jump), Some(sets[1].0));
+    let accept = action(&mut app.registry, "ui_accept").unwrap();
+    assert_eq!(app.registry.parent(accept), Some(sets[0].0));
+    let blob = app.registry.blob_id(luna_platform_module::BINDINGS).unwrap();
     assert_eq!(
-        app.world.blob(jump, blob).unwrap(),
+        app.registry.blob(jump, blob).unwrap(),
         b"code:Space\npad:south"
     );
 }
@@ -223,9 +223,9 @@ fn actions_count_presses_and_releases_and_follow_their_bindings_blob() {
     let jump = state(&mut app, "jump");
     assert_eq!((jump.pressed, jump.just_released, jump.releases), (0, 1, 1));
 
-    let e = action(&mut app.world, "jump").unwrap();
-    let blob = app.world.blob_id(luna_platform_module::BINDINGS).unwrap();
-    app.world.set_blob(e, blob, &b"code:KeyJ"[..]);
+    let e = action(&mut app.registry, "jump").unwrap();
+    let blob = app.registry.blob_id(luna_platform_module::BINDINGS).unwrap();
+    app.registry.set_blob(e, blob, &b"code:KeyJ"[..]);
     frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
     assert_eq!(
         state(&mut app, "jump").pressed,
@@ -240,11 +240,11 @@ fn actions_count_presses_and_releases_and_follow_their_bindings_blob() {
 fn a_disabled_action_set_presses_none_of_its_actions() {
     let mut app = app();
     let mut gameplay = None;
-    app.world
+    app.registry
         .query::<(Entity, &ActionSet)>()
-        .for_each(&mut app.world, |(e, s)| gameplay = Some((e, *s)));
+        .for_each(&mut app.registry, |(e, s)| gameplay = Some((e, *s)));
     let (e, set) = gameplay.unwrap();
-    app.world.insert(e, (ActionSet { enabled: 0, ..set },));
+    app.registry.insert(e, (ActionSet { enabled: 0, ..set },));
     frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
     assert_eq!(state(&mut app, "jump").pressed, 0);
     assert_eq!(
@@ -257,9 +257,9 @@ fn a_disabled_action_set_presses_none_of_its_actions() {
 #[test]
 fn code_holds_an_action_pressed_across_frames_until_it_releases_it() {
     let mut app = app();
-    let jump = action(&mut app.world, "jump").unwrap();
-    let owner = app.world.spawn_empty();
-    press_action(&mut app.world, jump, 0.4, Some(owner));
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let owner = app.registry.spawn_empty();
+    press_action(&mut app.registry, jump, 0.4, Some(owner));
     let a = state(&mut app, "jump");
     assert_eq!((a.pressed, a.just_pressed, a.presses), (1, 1, 1), "at once");
     assert_eq!(a.strength, 0.4);
@@ -280,7 +280,7 @@ fn code_holds_an_action_pressed_across_frames_until_it_releases_it() {
     frame(&mut app, vec![key(KeyCode::Space, "Space", false)], 16);
     assert_eq!(state(&mut app, "jump").presses, 1, "one press throughout");
 
-    release_action(&mut app.world, jump, Some(owner));
+    release_action(&mut app.registry, jump, Some(owner));
     let a = state(&mut app, "jump");
     assert_eq!(
         (a.pressed, a.just_released, a.releases),
@@ -295,13 +295,13 @@ fn code_holds_an_action_pressed_across_frames_until_it_releases_it() {
 #[test]
 fn a_hold_ends_with_its_owner_and_only_its_owner_releases_it() {
     let mut app = app();
-    let jump = action(&mut app.world, "jump").unwrap();
-    let (a, b) = (app.world.spawn_empty(), app.world.spawn_empty());
-    press_action(&mut app.world, jump, 1.0, Some(a));
-    release_action(&mut app.world, jump, Some(b));
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let (a, b) = (app.registry.spawn_empty(), app.registry.spawn_empty());
+    press_action(&mut app.registry, jump, 1.0, Some(a));
+    release_action(&mut app.registry, jump, Some(b));
     frame(&mut app, vec![], 16);
     assert_eq!(state(&mut app, "jump").pressed, 1, "b holds nothing");
-    app.world.despawn(a);
+    app.registry.despawn(a);
     frame(&mut app, vec![], 16);
     let s = state(&mut app, "jump");
     assert_eq!((s.pressed, s.just_released), (0, 1));
@@ -311,7 +311,7 @@ fn a_hold_ends_with_its_owner_and_only_its_owner_releases_it() {
 fn record_jump_steps(app: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<StepInput>>> {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
-    let jump = app.world.intern("jump");
+    let jump = app.registry.intern("jump");
     app.with_module("luna.platform", move |ctx| {
         let desc = SystemDesc {
             after: vec![FIXED_ANCHOR.into()],
@@ -365,10 +365,10 @@ fn a_disabled_platform_module_publishes_no_input() {
     let mut app = app();
     app.disable_module("luna.platform").unwrap();
     frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 16);
-    let platform = app.world.find_singleton(PLATFORM).unwrap();
-    assert!(app.world.get::<KeyboardState>(platform).is_none());
-    let core = app.world.find_singleton(luna_app::CORE).unwrap();
-    assert!(app.world.get::<luna_ecs::Time>(core).is_none());
+    let platform = app.registry.find_singleton(PLATFORM).unwrap();
+    assert!(app.registry.get::<KeyboardState>(platform).is_none());
+    let core = app.registry.find_singleton(luna_app::CORE).unwrap();
+    assert!(app.registry.get::<luna_ecs::Time>(core).is_none());
 }
 
 #[test]
@@ -377,10 +377,10 @@ fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
     use luna_platform_module::INPUT_ACCESSIBILITY;
     let mut app = app();
     let channel = app
-        .world
+        .registry
         .channel_id(luna_platform_module::InputEvent::NAME)
         .unwrap();
-    let mut cursor = app.world.channel_cursor(channel);
+    let mut cursor = app.registry.channel_cursor(channel);
     let set = InputEvent::Accessibility {
         node: 42,
         action: "set_value".into(),
@@ -398,7 +398,7 @@ fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
     };
     frame(&mut app, vec![set, select], 16);
     let got: Vec<_> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|e| {
@@ -406,7 +406,7 @@ fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
             (r, String::from_utf8(e.payload.to_vec()).unwrap())
         })
         .collect();
-    let name = |s: u32| app.world.symbol_name(luna_ecs::Symbol(s)).unwrap_or("");
+    let name = |s: u32| app.registry.symbol_name(luna_ecs::Symbol(s)).unwrap_or("");
     let (r, payload) = &got[0];
     assert_eq!(
         (r.kind, r.id, name(r.code)),
@@ -421,7 +421,7 @@ fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
 fn the_screen_reader_state_follows_the_services() {
     use luna_platform_module::ScreenReader;
     let mut app = app();
-    let services = luna_platform_module::services(&app.world).unwrap();
+    let services = luna_platform_module::services(&app.registry).unwrap();
     frame(&mut app, vec![], 16);
     let reader = |app: &App| single::<ScreenReader>(app);
     assert_eq!((reader(&app).active, reader(&app).requests), (0, 0));

@@ -5,7 +5,7 @@ use luna_app::{
     ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
     api_facade, set_state_blob,
 };
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use serde_json::{Value, json};
 
 use crate::SCENE;
@@ -69,13 +69,13 @@ api_facade! {
 }
 
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    let world = ctx.world();
-    world.register::<AssetId>();
-    world.register::<Name>();
-    world.register::<PrefabInstance>();
-    world.register_blob(SCENE_BLOB);
-    world.register_blob(VALUE_BLOB);
-    world.register_blob(CODECS_BLOB);
+    let registry = ctx.registry();
+    registry.register::<AssetId>();
+    registry.register::<Name>();
+    registry.register::<PrefabInstance>();
+    registry.register_blob(SCENE_BLOB);
+    registry.register_blob(VALUE_BLOB);
+    registry.register_blob(CODECS_BLOB);
     // Made here: the first codec registered in another module's load would make it that module's.
     ctx.singleton();
     ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
@@ -93,7 +93,7 @@ fn scene_entry(call: &mut ApiCall) -> i32 {
         1 => call.input::<Load>().map(|i| (i.source, i.parent)),
         _ => call.input::<Save>().map(|i| (i.root, i.target)),
     };
-    let (Ok((Some(a), b)), Some(w)) = (input, call.world.write()) else {
+    let (Ok((Some(a), b)), Some(w)) = (input, call.registry.write()) else {
         return status::INVALID;
     };
     let blob = w.register_blob(SCENE_BLOB);
@@ -123,7 +123,7 @@ fn register_codec(call: &mut ApiCall) -> i32 {
     let Ok(n) = call.input::<CodecName>() else {
         return status::INVALID;
     };
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let (Some(blob), Some(codec)) = (
@@ -143,11 +143,11 @@ fn register_codec(call: &mut ApiCall) -> i32 {
     status::OK
 }
 
-/// The codecs registered with `world`'s `luna.scene` whose tables are provided now.
-pub fn codecs(world: &World) -> Codecs {
-    contract::codecs(world)
+/// The codecs registered with `registry`'s `luna.scene` whose tables are provided now.
+pub fn codecs(registry: &Registry) -> Codecs {
+    contract::codecs(registry)
         .into_iter()
-        .filter_map(|(blob, api)| Some((blob, luna_app::provided_api(world, &api)?)))
+        .filter_map(|(blob, api)| Some((blob, luna_app::provided_api(registry, &api)?)))
         .collect()
 }
 
@@ -172,7 +172,7 @@ const EXAMPLE_SCENE: &str =
 
 /// The project of `luna.assets`, which the path forms need.
 fn project(app: &App) -> Result<crate::database::Shared, CapError> {
-    crate::database::get(&app.world).ok_or_else(|| {
+    crate::database::get(&app.registry).ok_or_else(|| {
         CapError::Failed("`path` needs `luna.assets`, which knows the project's files".into())
     })
 }
@@ -193,7 +193,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           codec, a string, or `base64\"…\"`). Entity fields take `&name` (an \
                           entity of the file, `&root` for the root), `@path#id` or \
                           `@path#id:part/path` (an asset by its `luna-scene::AssetId`, loaded \
-                          from the project by `luna.assets` when it is not in the World yet; an \
+                          from the project by `luna.assets` when it is not in the Registry yet; an \
                           id the project does not know falls back to the path), or `none`. Every \
                           entity gets `luna-scene::Name`. `[entity name from=@path#id]` (or \
                           `@path#id:part`) copies that asset, loaded first as above, as an \
@@ -271,7 +271,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     };
                     let doc =
                         luna_format::parse(&text).map_err(|e| CapError::InvalidArgs(at(&e)))?;
-                    crate::database::read_doc(&mut app.world, &doc).map_err(|errors| {
+                    crate::database::read_doc(&mut app.registry, &doc).map_err(|errors| {
                         let lines: Vec<String> = errors.iter().map(at).collect();
                         CapError::InvalidArgs(lines.join("\n"))
                     })?
@@ -286,7 +286,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                         CapError::InvalidArgs("a binary scene is a byte array".into())
                     })?,
             };
-            let root = scene::load(&mut app.world, &bytes, parent)?;
+            let root = scene::load(&mut app.registry, &bytes, parent)?;
             Ok(json!({ "root": root.to_bits() }))
         },
     )?;
@@ -333,17 +333,17 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         move |app, args| {
             let root = required(&args, "root")?;
             if args["binary"].as_bool() == Some(true) {
-                return Ok(json!(scene::save(&app.world, root)?));
+                return Ok(json!(scene::save(&app.registry, root)?));
             }
-            if !app.world.contains(root) {
+            if !app.registry.contains(root) {
                 return Err(luna_ecs::EcsError::DeadEntity(root).into());
             }
             let doc =
-                write_scene(&app.world, root, &codecs(&app.world)).map_err(CapError::Failed)?;
+                write_scene(&app.registry, root, &codecs(&app.registry)).map_err(CapError::Failed)?;
             match &args["path"] {
                 Value::String(path) => {
                     let db = project(app)?;
-                    let (path, id) = crate::database::save(&app.world, &db, path, doc, true)?;
+                    let (path, id) = crate::database::save(&app.registry, &db, path, doc, true)?;
                     Ok(json!({ "path": path, "id": id.map(|id| AssetId { id }.to_string()) }))
                 }
                 _ => Ok(json!(luna_format::write(&doc))),

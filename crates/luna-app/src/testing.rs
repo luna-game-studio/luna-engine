@@ -65,7 +65,7 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
     }
 }
 
-/// Exclusive systems a module may have: systems that take the whole World instead of declaring
+/// Exclusive systems a module may have: systems that take the whole Registry instead of declaring
 /// their access.
 pub const MAX_EXCLUSIVE_SYSTEMS: usize = 2;
 

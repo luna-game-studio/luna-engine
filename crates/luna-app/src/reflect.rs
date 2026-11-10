@@ -7,7 +7,7 @@
 
 use luna_ecs::{
     ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, FieldHint, ScalarKind, Symbol, Unit,
-    World,
+    Registry,
 };
 use serde_json::{Map, Value, json};
 
@@ -36,13 +36,13 @@ fn check_len(desc: &ComponentDesc, len: usize) -> Result<(), ReflectError> {
     Ok(())
 }
 
-/// Reads a component's bytes as a JSON object of its fields, symbols named from `world`.
-pub fn read(world: &World, desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
-    read_in(Some(world), desc, bytes)
+/// Reads a component's bytes as a JSON object of its fields, symbols named from `registry`.
+pub fn read(registry: &Registry, desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
+    read_in(Some(registry), desc, bytes)
 }
 
 fn read_in(
-    world: Option<&World>,
+    registry: Option<&Registry>,
     desc: &ComponentDesc,
     bytes: &[u8],
 ) -> Result<Value, ReflectError> {
@@ -53,7 +53,7 @@ fn read_in(
         let scalars: Vec<Value> = (0..f.count as usize)
             .map(|i| {
                 let at = f.offset as usize + i * size;
-                named(world, f, read_scalar(f.kind, &bytes[at..at + size]))
+                named(registry, f, read_scalar(f.kind, &bytes[at..at + size]))
             })
             .collect();
         let v = if f.count == 1 {
@@ -67,29 +67,29 @@ fn read_in(
 }
 
 /// The name a `values` or `symbol` field's number has, else the number.
-fn named(world: Option<&World>, f: &FieldDesc, v: Value) -> Value {
+fn named(registry: Option<&Registry>, f: &FieldDesc, v: Value) -> Value {
     let Some(n) = v.as_u64() else { return v };
     let name = match &f.hint {
         FieldHint::Values(names) => names.iter().find(|(_, x)| *x == n).map(|(s, _)| s.as_str()),
-        FieldHint::Symbol => world.and_then(|w| w.symbol_name(Symbol(n as u32))),
+        FieldHint::Symbol => registry.and_then(|w| w.symbol_name(Symbol(n as u32))),
         _ => None,
     };
     name.map_or(v, |s| json!(s))
 }
 
 /// Writes the fields present in `value` (a JSON object) into `bytes`; other fields keep their
-/// bytes. Symbol names are interned in `world`.
+/// bytes. Symbol names are interned in `registry`.
 pub fn write(
-    world: &mut World,
+    registry: &mut Registry,
     desc: &ComponentDesc,
     value: &Value,
     bytes: &mut [u8],
 ) -> Result<(), ReflectError> {
-    write_in(Some(world), desc, value, bytes)
+    write_in(Some(registry), desc, value, bytes)
 }
 
 fn write_in(
-    mut world: Option<&mut World>,
+    mut registry: Option<&mut Registry>,
     desc: &ComponentDesc,
     value: &Value,
     bytes: &mut [u8],
@@ -124,7 +124,7 @@ fn write_in(
         let size = f.kind.size() as usize;
         for (i, s) in scalars.into_iter().enumerate() {
             let at = f.offset as usize + i * size;
-            let s = &number(world.as_deref_mut(), desc, f, s)?;
+            let s = &number(registry.as_deref_mut(), desc, f, s)?;
             write_scalar(f.kind, s, &mut bytes[at..at + size]).ok_or_else(|| {
                 ReflectError(format!(
                     "field `{name}` of `{}` expects {}, got {s}",
@@ -139,7 +139,7 @@ fn write_in(
 
 /// The number a name given for a `values` or `symbol` field stands for; other values as given.
 fn number(
-    world: Option<&mut World>,
+    registry: Option<&mut Registry>,
     desc: &ComponentDesc,
     f: &FieldDesc,
     v: &Value,
@@ -160,7 +160,7 @@ fn number(
                 ))
             }
         },
-        FieldHint::Symbol => match world {
+        FieldHint::Symbol => match registry {
             Some(w) => Ok(json!(w.intern(name).0)),
             None => err(format!(
                 "field `{}` of `{}`: a default names no symbols; use 0",

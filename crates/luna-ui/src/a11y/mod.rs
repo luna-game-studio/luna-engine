@@ -20,7 +20,7 @@ pub mod roles;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use luna_ecs::{ChangeCursor, Entity, Hierarchy, World};
+use luna_ecs::{ChangeCursor, Entity, Hierarchy, Registry};
 pub use luna_platform::accesskit;
 use luna_platform::accesskit::{
     Affine, Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
@@ -70,73 +70,73 @@ pub fn entity_of(id: NodeId) -> Option<Entity> {
     Entity::from_bits(id.0)
 }
 
-pub(crate) fn register(world: &mut World) {
+pub(crate) fn register(registry: &mut Registry) {
     for name in [A11Y_NAME, A11Y_DESCRIPTION, A11Y_RELATIONS, ANNOUNCEMENT] {
-        world.register_blob(name);
+        registry.register_blob(name);
     }
 }
 
 /// Whether a screen reader is attached (nodes of focus mode accessibility take focus).
-pub fn reader_active(world: &World) -> bool {
-    let p = world.find_singleton(PLATFORM);
-    p.and_then(|p| world.get::<ScreenReader>(p))
+pub fn reader_active(registry: &Registry) -> bool {
+    let p = registry.find_singleton(PLATFORM);
+    p.and_then(|p| registry.get::<ScreenReader>(p))
         .is_some_and(|r| r.active != 0)
 }
 
 /// Has `text` spoken: by the reader while one is attached (`assertive` interrupts it), else
 /// through the platform's live region. Any module does the same by setting [`ANNOUNCEMENT`] on
 /// the `luna.ui` singleton and its `UiA11y::live`.
-pub fn announce(world: &mut World, text: &str, assertive: bool) {
-    let s = world.singleton(UI);
+pub fn announce(registry: &mut Registry, text: &str, assertive: bool) {
+    let s = registry.singleton(UI);
     let live = if assertive {
         LIVE_ASSERTIVE
     } else {
         LIVE_POLITE
     };
-    world.insert(s, (UiA11y { role: 0, live },));
-    let blob = world.register_blob(ANNOUNCEMENT);
-    world.set_blob(s, blob, text.as_bytes().to_vec());
+    registry.insert(s, (UiA11y { role: 0, live },));
+    let blob = registry.register_blob(ANNOUNCEMENT);
+    registry.set_blob(s, blob, text.as_bytes().to_vec());
 }
 
 /// Sets node `e`'s name for a reader ([`A11Y_NAME`]).
-pub fn set_name(world: &mut World, e: Entity, name: &str) {
-    let blob = world.register_blob(A11Y_NAME);
-    world.set_blob(e, blob, name.as_bytes().to_vec());
+pub fn set_name(registry: &mut Registry, e: Entity, name: &str) {
+    let blob = registry.register_blob(A11Y_NAME);
+    registry.set_blob(e, blob, name.as_bytes().to_vec());
 }
 
 /// Sets node `e`'s relations (`REL_*`, other node).
-pub fn set_relations(world: &mut World, e: Entity, relations: &[(u64, Entity)]) {
+pub fn set_relations(registry: &mut Registry, e: Entity, relations: &[(u64, Entity)]) {
     let mut bytes = Vec::with_capacity(relations.len() * 16);
     for &(rel, other) in relations {
         bytes.extend_from_slice(&rel.to_le_bytes());
         bytes.extend_from_slice(&other.to_bits().to_le_bytes());
     }
-    let blob = world.register_blob(A11Y_RELATIONS);
-    world.set_blob(e, blob, bytes);
+    let blob = registry.register_blob(A11Y_RELATIONS);
+    registry.set_blob(e, blob, bytes);
 }
 
 /// The role name a reader is told for node `e` (`ROLES`).
-pub fn role_of(world: &World, e: Entity) -> &'static str {
-    role_name(describe(world, e).role())
+pub fn role_of(registry: &Registry, e: Entity) -> &'static str {
+    role_name(describe(registry, e).role())
 }
 
 /// What a reader is told about UI node `e`.
-pub(crate) fn describe(world: &World, e: Entity) -> Node {
+pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
     let mut n = Node::new(Role::GenericContainer);
-    let kids = tree::children(world, e).into_iter();
-    let kids = kids.filter(|&c| roles::listed(world, c));
+    let kids = tree::children(registry, e).into_iter();
+    let kids = kids.filter(|&c| roles::listed(registry, c));
     n.set_children(kids.map(node_id).collect::<Vec<_>>());
-    if world.get::<UiRoot>(e).is_some() {
-        let (size, mut xform) = overlay::root_frame(world, e);
+    if registry.get::<UiRoot>(e).is_some() {
+        let (size, mut xform) = overlay::root_frame(registry, e);
         // Placed in the pixels of the OS window whose tree holds it.
-        let origin = host(world, e).map_or([0.0; 2], |t| overlay::draw_origin(world, t));
+        let origin = host(registry, e).map_or([0.0; 2], |t| overlay::draw_origin(registry, t));
         xform[4] -= origin[0];
         xform[5] -= origin[1];
         n.set_transform(Affine::new(xform.map(f64::from)));
         n.set_bounds(Rect::new(0.0, 0.0, size[0] as f64, size[1] as f64));
     } else {
-        let [a, b, c, d, x, y] = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
-        let [w, h] = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+        let [a, b, c, d, x, y] = registry.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+        let [w, h] = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
         let corners = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]];
         let p = corners.map(|[u, v]| [a * u + c * v + x, b * u + d * v + y]);
         let lo = |i: usize| p.iter().map(|q| q[i]).fold(f32::MAX, f32::min) as f64;
@@ -144,39 +144,39 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
         n.set_bounds(Rect::new(lo(0), lo(1), hi(0), hi(1)));
         n.add_action(accesskit::Action::ScrollIntoView);
     }
-    let tooltip = roles::blob_text(world, e, input::TOOLTIP_BLOB);
+    let tooltip = roles::blob_text(registry, e, input::TOOLTIP_BLOB);
     if !tooltip.is_empty() {
         n.set_tooltip(tooltip);
         n.add_action(accesskit::Action::ShowTooltip);
         n.add_action(accesskit::Action::HideTooltip);
     }
-    if world.get::<UiCanvas>(e).is_some_and(|c| c.clip_contents) {
+    if registry.get::<UiCanvas>(e).is_some_and(|c| c.clip_contents) {
         n.set_clips_children();
     }
-    if world
+    if registry
         .get::<UiMouse>(e)
         .is_some_and(|m| m.filter == MOUSE_PASS)
     {
         n.set_touch_transparent();
     }
-    if world
+    if registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_DISABLED != 0)
     {
         n.set_disabled();
     }
-    if input::focus_mode(world, e) != FOCUS_NONE {
+    if input::focus_mode(registry, e) != FOCUS_NONE {
         n.add_action(accesskit::Action::Focus);
         n.add_action(accesskit::Action::Blur);
     }
     for (_, describe) in roles::WIDGETS {
-        if describe(world, e, &mut n) {
+        if describe(registry, e, &mut n) {
             break;
         }
     }
-    roles::in_container(world, e, &mut n);
-    let a = world.get::<UiA11y>(e).copied().unwrap_or_default();
-    let role = world.symbol_name(luna_ecs::Symbol(a.role));
+    roles::in_container(registry, e, &mut n);
+    let a = registry.get::<UiA11y>(e).copied().unwrap_or_default();
+    let role = registry.symbol_name(luna_ecs::Symbol(a.role));
     if let Some(role) = role.and_then(roles::role_named).filter(|_| a.role != 0) {
         n.set_role(role);
     }
@@ -185,17 +185,17 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
         LIVE_ASSERTIVE => n.set_live(Live::Assertive),
         _ => {}
     }
-    let name = roles::blob_text(world, e, A11Y_NAME);
+    let name = roles::blob_text(registry, e, A11Y_NAME);
     if !name.is_empty() {
         n.set_label(name);
     }
-    let description = roles::blob_text(world, e, A11Y_DESCRIPTION);
+    let description = roles::blob_text(registry, e, A11Y_DESCRIPTION);
     if !description.is_empty() {
         n.set_description(description);
     }
-    let rels = world
+    let rels = registry
         .blob_id(A11Y_RELATIONS)
-        .and_then(|id| world.blob(e, id));
+        .and_then(|id| registry.blob(e, id));
     for r in rels.unwrap_or_default().as_chunks::<16>().0 {
         let word = |i: usize| u64::from_le_bytes(r[i..i + 8].try_into().unwrap());
         let other = NodeId(word(8));
@@ -214,17 +214,17 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
 /// window that may take the system focus has a tree of its own; one that never does (a popup)
 /// is read in the tree of the window owning it, as an embedded window or the screen is in the
 /// main window's.
-fn host(world: &World, r: Entity) -> Option<Entity> {
+fn host(registry: &Registry, r: Entity) -> Option<Entity> {
     let mut r = r;
     loop {
-        if takes_focus(world.get::<NativeWindow>(r)?.flags) {
+        if takes_focus(registry.get::<NativeWindow>(r)?.flags) {
             return Some(r);
         }
-        let owner = world
+        let owner = registry
             .get::<UiWindow>(r)?
             .owner
-            .filter(|&o| world.contains(o))?;
-        let next = roles::root_of(world, owner);
+            .filter(|&o| registry.contains(o))?;
+        let next = roles::root_of(registry, owner);
         if next == r {
             return None;
         }
@@ -235,27 +235,27 @@ fn host(world: &World, r: Entity) -> Option<Entity> {
 /// The UI roots in the main window's tree (`native` none: screen roots by layer, then the
 /// shown windows it holds, bottom first) or in native window `native`'s (it and the shown
 /// windows it holds).
-fn roots(world: &mut World, native: Option<Entity>) -> Vec<Entity> {
-    let mut screens: Vec<(i32, Entity)> = all::<UiRoot>(world)
+fn roots(registry: &mut Registry, native: Option<Entity>) -> Vec<Entity> {
+    let mut screens: Vec<(i32, Entity)> = all::<UiRoot>(registry)
         .into_iter()
-        .filter(|(e, r)| r.kind == ROOT_SCREEN && tree::parent(world, *e).is_none())
+        .filter(|(e, r)| r.kind == ROOT_SCREEN && tree::parent(registry, *e).is_none())
         .filter(|_| native.is_none())
         .map(|(e, r)| (r.layer, e))
         .collect();
     screens.sort_by_key(|&(layer, e)| (layer, e.to_bits()));
     let mut out: Vec<Entity> = screens.into_iter().map(|s| s.1).collect();
-    let windows = overlay::stack(world);
-    out.extend(windows.into_iter().filter(|&w| host(world, w) == native));
+    let windows = overlay::stack(registry);
+    out.extend(windows.into_iter().filter(|&w| host(registry, w) == native));
     out
 }
 
 /// The top node of the main window's tree (`native` none, with the announcer) or of native
 /// window `native`'s.
-fn window_node(world: &mut World, native: Option<Entity>) -> Node {
-    let roots = roots(world, native);
+fn window_node(registry: &mut Registry, native: Option<Entity>) -> Node {
+    let roots = roots(registry, native);
     let scale = roots
         .first()
-        .and_then(|&r| world.get::<UiRoot>(r))
+        .and_then(|&r| registry.get::<UiRoot>(r))
         .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 }) as f64;
     let mut n = Node::new(Role::Window);
     n.set_transform(Affine::scale(scale));
@@ -268,16 +268,16 @@ fn window_node(world: &mut World, native: Option<Entity>) -> Node {
 }
 
 /// The last announcement and how it is spoken.
-fn announcement(world: &World) -> Option<(String, u8)> {
-    let s = world.find_singleton(UI)?;
-    let text = roles::blob_text(world, s, ANNOUNCEMENT);
-    let live = world.get::<UiA11y>(s).map_or(LIVE_POLITE, |a| a.live);
+fn announcement(registry: &Registry) -> Option<(String, u8)> {
+    let s = registry.find_singleton(UI)?;
+    let text = roles::blob_text(registry, s, ANNOUNCEMENT);
+    let live = registry.get::<UiA11y>(s).map_or(LIVE_POLITE, |a| a.live);
     Some((text, live))
 }
 
-fn announcer_node(world: &World) -> Node {
+fn announcer_node(registry: &Registry) -> Node {
     let mut n = Node::new(Role::Label);
-    let (text, live) = announcement(world).unwrap_or_default();
+    let (text, live) = announcement(registry).unwrap_or_default();
     n.set_value(text);
     n.set_live(if live == LIVE_ASSERTIVE {
         Live::Assertive
@@ -291,20 +291,20 @@ fn announcer_node(world: &World) -> Node {
 /// `native`'s: the keyboard focus owner of the focused window when that tree holds it (the
 /// window itself without one), else of native window `native` (itself without one) or of the
 /// screen; or the item the owner has current.
-fn focus_target(world: &mut World, native: Option<Entity>) -> Option<Entity> {
-    let focused = overlay::focused_window(world).filter(|&w| host(world, w) == native);
+fn focus_target(registry: &mut Registry, native: Option<Entity>) -> Option<Entity> {
+    let focused = overlay::focused_window(registry).filter(|&w| host(registry, w) == native);
     let owner = match focused.or(native) {
-        Some(w) => Some(focus_owner(world, w).unwrap_or(w)),
-        None => roots(world, None)
+        Some(w) => Some(focus_owner(registry, w).unwrap_or(w)),
+        None => roots(registry, None)
             .into_iter()
             .filter(|&r| {
-                world
+                registry
                     .get::<UiRoot>(r)
                     .is_some_and(|r| r.kind == ROOT_SCREEN)
             })
-            .find_map(|r| focus_owner(world, r)),
+            .find_map(|r| focus_owner(registry, r)),
     }?;
-    Some(roles::focused_item(world, owner).unwrap_or(owner))
+    Some(roles::focused_item(registry, owner).unwrap_or(owner))
 }
 
 /// The UI as a reader sees it: nodes by id, the root and the focused node.
@@ -360,7 +360,7 @@ impl A11yTree {
 
 /// Describes `id` and every node below it that `known` lacks, into `out` and `known`.
 fn add_subtree(
-    world: &World,
+    registry: &Registry,
     id: NodeId,
     n: Node,
     known: &mut HashMap<NodeId, Node>,
@@ -372,8 +372,8 @@ fn add_subtree(
             if known.contains_key(&c) || todo.iter().any(|t| t.0 == c) {
                 continue;
             }
-            if let Some(e) = entity_of(c).filter(|&e| world.contains(e)) {
-                todo.push((c, describe(world, e)));
+            if let Some(e) = entity_of(c).filter(|&e| registry.contains(e)) {
+                todo.push((c, describe(registry, e)));
             }
         }
         known.insert(id, n.clone());
@@ -382,27 +382,27 @@ fn add_subtree(
 }
 
 /// The main window's whole tree as a reader would get it now.
-pub fn tree(world: &mut World) -> A11yTree {
-    build(world, None)
+pub fn tree(registry: &mut Registry) -> A11yTree {
+    build(registry, None)
 }
 
 /// Native window `w`'s whole tree as its reader would get it now (`w` one that may take the
 /// system focus): a window node in its pixels holding its root and the shown windows read in
 /// it.
-pub fn window_tree(world: &mut World, w: Entity) -> A11yTree {
-    build(world, Some(w))
+pub fn window_tree(registry: &mut Registry, w: Entity) -> A11yTree {
+    build(registry, Some(w))
 }
 
-fn build(world: &mut World, native: Option<Entity>) -> A11yTree {
-    let window = window_node(world, native);
-    let focus = focus_target(world, native);
+fn build(registry: &mut Registry, native: Option<Entity>) -> A11yTree {
+    let window = window_node(registry, native);
+    let focus = focus_target(registry, native);
     let mut known = HashMap::new();
     let mut out = Vec::new();
     if native.is_none() {
-        known.insert(ANNOUNCER_NODE, announcer_node(world));
-        out.push((ANNOUNCER_NODE, announcer_node(world)));
+        known.insert(ANNOUNCER_NODE, announcer_node(registry));
+        out.push((ANNOUNCER_NODE, announcer_node(registry)));
     }
-    add_subtree(world, WINDOW_NODE, window, &mut known, &mut out);
+    add_subtree(registry, WINDOW_NODE, window, &mut known, &mut out);
     let focus = focus.map(node_id).filter(|f| known.contains_key(f));
     A11yTree {
         root: WINDOW_NODE,
@@ -435,45 +435,45 @@ struct Reader {
 }
 
 impl A11y {
-    pub(crate) fn new(world: &mut World) -> Self {
-        let blob = world.register_blob(ANNOUNCEMENT);
+    pub(crate) fn new(registry: &mut Registry) -> Self {
+        let blob = registry.register_blob(ANNOUNCEMENT);
         A11y {
             main: Reader::new(None),
             windows: HashMap::new(),
-            announcement: world.track_blob_changes(blob),
+            announcement: registry.track_blob_changes(blob),
             spoken: None,
         }
     }
 
-    pub(crate) fn run(&mut self, world: &mut World) {
-        let reader = world
+    pub(crate) fn run(&mut self, registry: &mut Registry) {
+        let reader = registry
             .find_singleton(PLATFORM)
-            .and_then(|p| world.get::<ScreenReader>(p))
+            .and_then(|p| registry.get::<ScreenReader>(p))
             .copied();
-        let services = luna_platform_module::services(world);
-        let announced = world
+        let services = luna_platform_module::services(registry);
+        let announced = registry
             .read_changes(&mut self.announcement)
             .is_none_or(|c| !c.is_empty());
-        self.run_windows(world, services.as_ref());
+        self.run_windows(registry, services.as_ref());
         let (Some(reader), Some(services)) = (reader.filter(|r| r.active != 0), services) else {
             self.main = Reader::new(None);
-            if let Some(s) = luna_platform_module::services(world) {
-                self.speak(world, &s, announced);
+            if let Some(s) = luna_platform_module::services(registry) {
+                self.speak(registry, &s, announced);
             }
             return;
         };
         self.spoken = None;
-        if let Some(update) = self.main.step(world, reader.requests, announced) {
+        if let Some(update) = self.main.step(registry, reader.requests, announced) {
             services.update_a11y(reader.requests, update);
         }
     }
 
     /// Sends each native window's reader its window's changes.
-    fn run_windows(&mut self, world: &mut World, services: Option<&Services>) {
+    fn run_windows(&mut self, registry: &mut Registry, services: Option<&Services>) {
         let mut read = Vec::new();
-        world
+        registry
             .query::<(Entity, &NativeWindow, &ScreenReader)>()
-            .for_each(world, |(e, w, r)| {
+            .for_each(registry, |(e, w, r)| {
                 if r.active != 0 && takes_focus(w.flags) {
                     read.push((e, r.requests));
                 }
@@ -487,7 +487,7 @@ impl A11y {
                 .windows
                 .entry(w)
                 .or_insert_with(|| Reader::new(Some(w)));
-            if let Some(update) = reader.step(world, requests, false) {
+            if let Some(update) = reader.step(registry, requests, false) {
                 services.update_a11y_in(w.to_bits(), requests, update);
             }
         }
@@ -495,15 +495,15 @@ impl A11y {
 
     /// Without a reader: a new announcement, and the role and name of a new focus, go to the
     /// platform's live region.
-    fn speak(&mut self, world: &mut World, services: &Services, announced: bool) {
-        if announced && let Some((text, live)) = announcement(world).filter(|a| !a.0.is_empty()) {
+    fn speak(&mut self, registry: &mut Registry, services: &Services, announced: bool) {
+        if announced && let Some((text, live)) = announcement(registry).filter(|a| !a.0.is_empty()) {
             services.announce(&text, live == LIVE_ASSERTIVE);
         }
-        let focus = focus_target(world, None);
+        let focus = focus_target(registry, None);
         if self.spoken.is_some_and(|s| s != focus)
             && let Some(f) = focus
         {
-            let n = describe(world, f);
+            let n = describe(registry, f);
             let role = role_name(n.role()).replace('_', " ");
             let name = n.label().or(n.value()).unwrap_or_default();
             let text = if name.is_empty() {
@@ -530,19 +530,19 @@ impl Reader {
 
     /// The update for a reader at request `requests`: the whole tree after a new request, else
     /// what changed (`announced`: the announcement may have).
-    fn step(&mut self, world: &mut World, requests: u32, announced: bool) -> Option<TreeUpdate> {
+    fn step(&mut self, registry: &mut Registry, requests: u32, announced: bool) -> Option<TreeUpdate> {
         if self.request != Some(requests) {
             self.request = Some(requests);
-            self.watch = watch(world);
-            self.whole(world)
+            self.watch = watch(registry);
+            self.whole(registry)
         } else {
-            self.changes(world, announced)
+            self.changes(registry, announced)
         }
     }
 
     /// The whole tree, from scratch.
-    fn whole(&mut self, world: &mut World) -> Option<TreeUpdate> {
-        let t = build(world, self.native);
+    fn whole(&mut self, registry: &mut Registry) -> Option<TreeUpdate> {
+        let t = build(registry, self.native);
         self.sent = t.nodes.clone().into_iter().collect();
         self.focus = t.focus;
         Some(TreeUpdate {
@@ -554,25 +554,25 @@ impl Reader {
     }
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
-    fn changes(&mut self, world: &mut World, announced: bool) -> Option<TreeUpdate> {
+    fn changes(&mut self, registry: &mut Registry, announced: bool) -> Option<TreeUpdate> {
         let mut dirty: Vec<Entity> = Vec::new();
         for c in &mut self.watch {
-            match world.read_changes(c) {
+            match registry.read_changes(c) {
                 Some(list) => dirty.extend_from_slice(list),
-                None => return self.whole(world),
+                None => return self.whole(registry),
             }
         }
         // A change can show in the node, its parent's children and its children's state.
         let mut seen = HashSet::new();
         let mut check = Vec::new();
         for e in dirty {
-            if !world.contains(e) {
+            if !registry.contains(e) {
                 continue;
             }
             let near = std::iter::once(e)
-                .chain(world.parent(e))
-                .chain(world.children(e))
-                .chain(roles::dependents(world, e));
+                .chain(registry.parent(e))
+                .chain(registry.children(e))
+                .chain(roles::dependents(registry, e));
             for x in near.collect::<Vec<_>>() {
                 if seen.insert(x) && self.sent.contains_key(&node_id(x)) {
                     check.push(x);
@@ -581,18 +581,18 @@ impl Reader {
         }
         check.sort_by_key(|e| e.to_bits());
         let mut changed: Vec<(NodeId, Node)> = Vec::new();
-        let window = window_node(world, self.native);
+        let window = window_node(registry, self.native);
         if self.sent.get(&WINDOW_NODE) != Some(&window) {
             changed.push((WINDOW_NODE, window));
         }
         if announced && self.native.is_none() {
-            let n = announcer_node(world);
+            let n = announcer_node(registry);
             if self.sent.get(&ANNOUNCER_NODE) != Some(&n) {
                 changed.push((ANNOUNCER_NODE, n));
             }
         }
         for e in check {
-            let n = describe(world, e);
+            let n = describe(registry, e);
             if self.sent.get(&node_id(e)) != Some(&n) {
                 changed.push((node_id(e), n));
             }
@@ -608,10 +608,10 @@ impl Reader {
         let mut out = Vec::new();
         for (id, n) in changed {
             if self.sent.contains_key(&id) && !out.iter().any(|o: &(NodeId, Node)| o.0 == id) {
-                add_subtree(world, id, n, &mut self.sent, &mut out);
+                add_subtree(registry, id, n, &mut self.sent, &mut out);
             }
         }
-        let focus = focus_target(world, self.native)
+        let focus = focus_target(registry, self.native)
             .map(node_id)
             .filter(|f| self.sent.contains_key(f))
             .unwrap_or(WINDOW_NODE);
@@ -639,27 +639,27 @@ impl Reader {
 }
 
 /// Cursors at the end of the change logs of everything descriptions read.
-fn watch(world: &mut World) -> Vec<ChangeCursor> {
+fn watch(registry: &mut Registry) -> Vec<ChangeCursor> {
     let mut ids = vec![
-        world.register::<Hierarchy>(),
-        world.register::<UiNode>(),
-        world.register::<UiPart>(),
-        world.register::<UiRoot>(),
-        world.register::<UiCanvas>(),
-        world.register::<UiGlobal>(),
-        world.register::<UiRect>(),
-        world.register::<UiFocus>(),
-        world.register::<UiMouse>(),
-        world.register::<UiA11y>(),
-        world.register::<UiWindowFocus>(),
+        registry.register::<Hierarchy>(),
+        registry.register::<UiNode>(),
+        registry.register::<UiPart>(),
+        registry.register::<UiRoot>(),
+        registry.register::<UiCanvas>(),
+        registry.register::<UiGlobal>(),
+        registry.register::<UiRect>(),
+        registry.register::<UiFocus>(),
+        registry.register::<UiMouse>(),
+        registry.register::<UiA11y>(),
+        registry.register::<UiWindowFocus>(),
     ];
     for (names, _) in roles::WIDGETS {
-        ids.extend(names.iter().filter_map(|n| world.component_id_by_name(n)));
+        ids.extend(names.iter().filter_map(|n| registry.component_id_by_name(n)));
     }
     ids.sort();
     ids.dedup();
     let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| world.track_changes(id)).collect();
+        ids.into_iter().map(|id| registry.track_changes(id)).collect();
     let blobs = [
         TEXT_BLOB,
         input::TOOLTIP_BLOB,
@@ -668,8 +668,8 @@ fn watch(world: &mut World) -> Vec<ChangeCursor> {
         A11Y_RELATIONS,
     ];
     for name in blobs.iter().chain(roles::BLOBS) {
-        let id = world.register_blob(name);
-        cursors.push(world.track_blob_changes(id));
+        let id = registry.register_blob(name);
+        cursors.push(registry.track_blob_changes(id));
     }
     cursors
 }

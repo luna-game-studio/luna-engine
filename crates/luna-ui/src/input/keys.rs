@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{Entity, Symbol, World};
+use luna_ecs::{Entity, Symbol, Registry};
 use luna_platform::winit::keyboard::NativeKey;
 use luna_platform::{
     Binding, InputEvent as Device, Key, KeyInput, Modifiers, parse_key, parse_key_code,
@@ -71,19 +71,19 @@ pub(crate) fn key_cause(r: &InputEvent) -> u32 {
 }
 
 /// The root holding the focus (the focused window, else a screen root), and its owner.
-pub(crate) fn key_owner(world: &mut World) -> Option<(Entity, Entity)> {
+pub(crate) fn key_owner(registry: &mut Registry) -> Option<(Entity, Entity)> {
     // The focused window takes the keys.
-    if let Some(w) = overlay::focused_window(world) {
-        return focus_owner(world, w).map(|o| (w, o));
+    if let Some(w) = overlay::focused_window(registry) {
+        return focus_owner(registry, w).map(|o| (w, o));
     }
-    hit::screens(world)
+    hit::screens(registry)
         .into_iter()
-        .find_map(|r| focus_owner(world, r).map(|o| (r, o)))
+        .find_map(|r| focus_owner(registry, r).map(|o| (r, o)))
 }
 
 /// The device event a key or gamepad record was made from, for matching against bindings.
-pub(crate) fn device_event(world: &World, r: &InputEvent) -> Option<Device> {
-    let name = |s: u32| world.symbol_name(Symbol(s)).unwrap_or("");
+pub(crate) fn device_event(registry: &Registry, r: &InputEvent) -> Option<Device> {
+    let name = |s: u32| registry.symbol_name(Symbol(s)).unwrap_or("");
     // Gamepad button and axis symbols are the names bindings use (`pad:south`, `pad:left_x+`).
     let pad = |s: u32, sign: &str| format!("pad:{}{sign}", name(s)).parse::<Binding>().ok();
     let pressed = r.flags & INPUT_PRESSED != 0;
@@ -126,24 +126,24 @@ pub(crate) fn device_event(world: &World, r: &InputEvent) -> Option<Device> {
 /// Whether `ev` is an input of the action named `name` (an enabled one: its set is enabled);
 /// with `exact` a key's modifiers must be the binding's.
 pub(crate) fn action_matches(
-    world: &mut World,
+    registry: &mut Registry,
     name: &str,
     ev: &Device,
     exact: bool,
     apple: bool,
 ) -> bool {
-    let Some(e) = luna_platform_module::action(world, name) else {
+    let Some(e) = luna_platform_module::action(registry, name) else {
         return false;
     };
-    let set = world.parent(e).and_then(|p| world.get::<ActionSet>(p));
+    let set = registry.parent(e).and_then(|p| registry.get::<ActionSet>(p));
     if set.is_some_and(|s| s.enabled == 0) {
         return false;
     }
-    let deadzone = world
+    let deadzone = registry
         .get::<Action>(e)
         .map_or(luna_platform::DEFAULT_DEADZONE, |a| a.deadzone);
-    let blob = world.register_blob(BINDINGS);
-    let text = String::from_utf8_lossy(world.blob(e, blob).unwrap_or_default()).into_owned();
+    let blob = registry.register_blob(BINDINGS);
+    let text = String::from_utf8_lossy(registry.blob(e, blob).unwrap_or_default()).into_owned();
     let action = luna_platform::Action {
         bindings: text.lines().filter_map(|l| l.trim().parse().ok()).collect(),
         deadzone,
@@ -154,7 +154,7 @@ pub(crate) fn action_matches(
 /// The record goes to the focus owner alone: logged when it has `UiInputLog`, consumed when it
 /// matches one of its `CONSUMES` actions.
 fn deliver(
-    world: &mut World,
+    registry: &mut Registry,
     keys: &Keys,
     owner: Entity,
     seq: u64,
@@ -162,97 +162,97 @@ fn deliver(
     payload: &[u8],
     ev: Option<&Device>,
 ) -> bool {
-    if world.get::<UiInputLog>(owner).is_some() {
-        let mut log = event(world, "input", key_cause(r), owner);
+    if registry.get::<UiInputLog>(owner).is_some() {
+        let mut log = event(registry, "input", key_cause(r), owner);
         log.i = [r.kind as i64, seq as i64];
-        emit(world, log, record_bytes(r));
+        emit(registry, log, record_bytes(r));
     }
     let mut is =
-        |w: &mut World, n: &str| ev.is_some_and(|d| action_matches(w, n, d, false, keys.apple));
-    if widgets::tree_edit::key(world, owner, r, &mut is) {
+        |w: &mut Registry, n: &str| ev.is_some_and(|d| action_matches(w, n, d, false, keys.apple));
+    if widgets::tree_edit::key(registry, owner, r, &mut is) {
         return true;
     }
-    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple)
-        || widgets::text_edit::keys::key(world, owner, r, payload, ev, keys.apple)
+    if widgets::line_edit::key(registry, owner, r, payload, ev, keys.apple)
+        || widgets::text_edit::keys::key(registry, owner, r, payload, ev, keys.apple)
     {
         return true;
     }
     let Some(ev) = ev else {
         return false;
     };
-    if widgets::panner::key(world, owner, r, ev, keys.apple) {
+    if widgets::panner::key(registry, owner, r, ev, keys.apple) {
         return true;
     }
-    let mut matches = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
-    widgets::range::key(world, owner, r, &mut matches);
-    if is_press(r) && widgets::split::key(world, owner, &mut matches) {
+    let mut matches = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
+    widgets::range::key(registry, owner, r, &mut matches);
+    if is_press(r) && widgets::split::key(registry, owner, &mut matches) {
         return true;
     }
-    if world.get::<widgets::button::UiPressable>(owner).is_some() {
-        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
-        if widgets::button::key(world, owner, r, accept) {
+    if registry.get::<widgets::button::UiPressable>(owner).is_some() {
+        let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
+        if widgets::button::key(registry, owner, r, accept) {
             return true;
         }
     }
-    if world.get::<widgets::foldable::UiFoldable>(owner).is_some() {
-        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
-        if widgets::foldable::key(world, owner, r, accept) {
+    if registry.get::<widgets::foldable::UiFoldable>(owner).is_some() {
+        let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
+        if widgets::foldable::key(registry, owner, r, accept) {
             return true;
         }
     }
-    if world.get::<widgets::item_list::UiItemList>(owner).is_some() {
-        let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
-        if widgets::item_list::key(world, owner, r, &mut is) {
+    if registry.get::<widgets::item_list::UiItemList>(owner).is_some() {
+        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
+        if widgets::item_list::key(registry, owner, r, &mut is) {
             return true;
         }
     }
-    if widgets::rich_text::key(world, owner, r, &mut matches) {
+    if widgets::rich_text::key(registry, owner, r, &mut matches) {
         return true;
     }
-    if world.get::<widgets::tree::UiTree>(owner).is_some() {
-        let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
-        if widgets::tree_view::key(world, owner, r, &mut is) {
+    if registry.get::<widgets::tree::UiTree>(owner).is_some() {
+        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
+        if widgets::tree_view::key(registry, owner, r, &mut is) {
             return true;
         }
     }
-    if widgets::tabs::key(world, owner, r, &mut matches) {
+    if widgets::tabs::key(registry, owner, r, &mut matches) {
         return true;
     }
-    if widgets::graph::key(world, owner, r, &mut |w, n| {
+    if widgets::graph::key(registry, owner, r, &mut |w, n| {
         action_matches(w, n, ev, true, keys.apple)
     }) {
         return true;
     }
-    let blob = world.register_blob(CONSUMES);
-    let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
+    let blob = registry.register_blob(CONSUMES);
+    let names = String::from_utf8_lossy(registry.blob(owner, blob).unwrap_or_default()).into_owned();
     names
         .lines()
-        .any(|n| action_matches(world, n.trim(), ev, false, keys.apple))
+        .any(|n| action_matches(registry, n.trim(), ev, false, keys.apple))
 }
 
 impl Keys {
     /// Routes a key, text, IME or gamepad record; returns whether it was handled.
     pub(crate) fn route(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         root: Entity,
         seq: u64,
         r: &InputEvent,
         payload: &[u8],
     ) -> bool {
         // A native window's keys go to its own focus owner.
-        let owner = match overlay::is_window(world, root) {
-            true => focus_owner(world, root).map(|o| (root, o)),
-            false => key_owner(world),
+        let owner = match overlay::is_window(registry, root) {
+            true => focus_owner(registry, root).map(|o| (root, o)),
+            false => key_owner(registry),
         };
-        if let Some(ev) = device_event(world, r).filter(|_| is_press(r)) {
-            let mut is = |w: &mut World, n: &str| action_matches(w, n, &ev, false, self.apple);
-            if super::dnd::key(world, owner.map(|o| o.1), key_cause(r), &mut is) {
+        if let Some(ev) = device_event(registry, r).filter(|_| is_press(r)) {
+            let mut is = |w: &mut Registry, n: &str| action_matches(w, n, &ev, false, self.apple);
+            if super::dnd::key(registry, owner.map(|o| o.1), key_cause(r), &mut is) {
                 return true;
             }
         }
         let root = owner.map_or(root, |o| o.0);
-        self.route_in(world, root, owner.map(|o| o.1), seq, r, payload, true)
+        self.route_in(registry, root, owner.map(|o| o.1), seq, r, payload, true)
     }
 
     /// Routes a record in `root` whose focus `owner` holds. A focused sub-viewport host hands
@@ -262,7 +262,7 @@ impl Keys {
     #[allow(clippy::too_many_arguments)]
     fn route_in(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         root: Entity,
         owner: Option<Entity>,
         seq: u64,
@@ -270,22 +270,22 @@ impl Keys {
         payload: &[u8],
         outermost: bool,
     ) -> bool {
-        let inner = |world: &mut World, h: Entity| {
-            let shown = widgets::subviewport::hosted(world, h)?;
-            Some((shown, focus_owner(world, shown)))
+        let inner = |registry: &mut Registry, h: Entity| {
+            let shown = widgets::subviewport::hosted(registry, h)?;
+            Some((shown, focus_owner(registry, shown)))
         };
-        if let Some((shown, o)) = owner.and_then(|o| inner(world, o))
-            && self.route_in(world, shown, o, seq, r, payload, false)
+        if let Some((shown, o)) = owner.and_then(|o| inner(registry, o))
+            && self.route_in(registry, shown, o, seq, r, payload, false)
         {
             return true;
         }
-        if self.route_here(world, root, owner, seq, r, payload, outermost) {
+        if self.route_here(registry, root, owner, seq, r, payload, outermost) {
             return true;
         }
-        for (h, shown) in widgets::subviewport::hosts_in(world, root) {
+        for (h, shown) in widgets::subviewport::hosts_in(registry, root) {
             if Some(h) != owner {
-                let o = focus_owner(world, shown);
-                if self.route_in(world, shown, o, seq, r, payload, false) {
+                let o = focus_owner(registry, shown);
+                if self.route_in(registry, shown, o, seq, r, payload, false) {
                     return true;
                 }
             }
@@ -297,7 +297,7 @@ impl Keys {
     #[allow(clippy::too_many_arguments)]
     fn route_here(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         root: Entity,
         owner: Option<Entity>,
         seq: u64,
@@ -305,9 +305,9 @@ impl Keys {
         payload: &[u8],
         shortcuts: bool,
     ) -> bool {
-        let ev = device_event(world, r);
+        let ev = device_event(registry, r);
         if let Some(o) = owner
-            && deliver(world, self, o, seq, r, payload, ev.as_ref())
+            && deliver(registry, self, o, seq, r, payload, ev.as_ref())
         {
             return true;
         }
@@ -315,22 +315,22 @@ impl Keys {
             return false;
         };
         let owner = owner.map(|o| (root, o));
-        if self.navigate(world, root, owner, r, &ev) {
+        if self.navigate(registry, root, owner, r, &ev) {
             return true;
         }
         let shortcut = shortcuts && matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
-        let mut is = |w: &mut World, n: &str| action_matches(w, n, &ev, true, self.apple);
+        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, &ev, true, self.apple);
         shortcut
-            && (widgets::file_dialog::shortcut(world, r, &mut is)
-                || widgets::menu_button::shortcut(world, r, &ev, self.apple)
-                || shortcut::fire(world, owner.map(|o| o.1), r, &ev, self.apple))
+            && (widgets::file_dialog::shortcut(registry, r, &mut is)
+                || widgets::menu_button::shortcut(registry, r, &ev, self.apple)
+                || shortcut::fire(registry, owner.map(|o| o.1), r, &ev, self.apple))
     }
 
     /// A pressed navigation action moves the focus from its owner (or the root's first child)
     /// and is handled; one that finds no node shows a hidden focus.
     fn navigate(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         root: Entity,
         owner: Option<(Entity, Entity)>,
         r: &InputEvent,
@@ -338,7 +338,7 @@ impl Keys {
     ) -> bool {
         let mut hit = 0;
         for (i, name) in NAV.iter().enumerate() {
-            if action_matches(world, name, ev, true, self.apple) {
+            if action_matches(registry, name, ev, true, self.apple) {
                 hit |= 1 << i;
             }
         }
@@ -352,9 +352,9 @@ impl Keys {
             r.flags & INPUT_PRESSED != 0
         };
         let from = owner.map(|o| o.1).or_else(|| {
-            let kids = tree::children(world, root);
+            let kids = tree::children(registry, root);
             kids.into_iter()
-                .find(|&c| visible_in_tree(world, c) && !is_top(world, c))
+                .find(|&c| visible_in_tree(registry, c) && !is_top(registry, c))
         });
         let Some(from) = from.filter(|_| pressed && hit != 0) else {
             return false;
@@ -362,22 +362,22 @@ impl Keys {
         let mut next = None;
         for i in (0..NAV.len()).filter(|i| hit & 1 << i != 0) {
             next = match i {
-                0 => nav::find_next_valid_focus(world, from),
-                1 => nav::find_prev_valid_focus(world, from),
+                0 => nav::find_next_valid_focus(registry, from),
+                1 => nav::find_prev_valid_focus(registry, from),
                 _ => {
                     let side = [SIDE_TOP, SIDE_LEFT, SIDE_RIGHT, SIDE_BOTTOM][i - 2];
-                    nav::find_focus_neighbor(world, from, side)
+                    nav::find_focus_neighbor(registry, from, side)
                 }
             };
         }
         match next {
             Some(n) => {
-                let _ = focus::grab(world, n, false, key_cause(r));
+                let _ = focus::grab(registry, n, false, key_cause(r));
                 true
             }
             None => {
                 if let Some((root, o)) = owner {
-                    focus::set_hidden(world, root, o, false);
+                    focus::set_hidden(registry, root, o, false);
                 }
                 false
             }

@@ -50,7 +50,7 @@ use glam::{Affine3A, Mat4, Quat, Vec3};
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
     CORE, ChangeCursor, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, QueryState, Stage,
-    SystemDesc, World, component,
+    SystemDesc, Registry, component,
 };
 
 /// Name of the scene module.
@@ -214,10 +214,10 @@ component! {
 }
 
 /// Where `e` is drawn: its [`RenderTransform`] when it has one, else its [`GlobalTransform`].
-pub fn render_pose(world: &World, e: Entity) -> Option<GlobalTransform> {
-    match world.get::<RenderTransform>(e) {
+pub fn render_pose(registry: &Registry, e: Entity) -> Option<GlobalTransform> {
+    match registry.get::<RenderTransform>(e) {
         Some(r) => Some(GlobalTransform::from_affine(r.affine())),
-        None => world.get::<GlobalTransform>(e).copied(),
+        None => registry.get::<GlobalTransform>(e).copied(),
     }
 }
 
@@ -267,14 +267,14 @@ impl Module for SceneModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        let hierarchy = world.register::<Hierarchy>();
-        let transform = world.register::<Transform>();
-        let visibility = world.register::<Visibility>();
-        let global = world.register::<GlobalTransform>();
-        let inherited = world.register::<InheritedVisibility>();
-        world.register::<RenderTransform>();
-        let interpolated = world.register::<Interpolated>();
+        let registry = ctx.registry();
+        let hierarchy = registry.register::<Hierarchy>();
+        let transform = registry.register::<Transform>();
+        let visibility = registry.register::<Visibility>();
+        let global = registry.register::<GlobalTransform>();
+        let inherited = registry.register::<InheritedVisibility>();
+        registry.register::<RenderTransform>();
+        let interpolated = registry.register::<Interpolated>();
 
         let propagate_desc = |stage, after: &[&str]| {
             let mut d = SystemDesc::new(PROPAGATE, stage);
@@ -289,17 +289,17 @@ impl Module for SceneModule {
         let mut fixed = propagate_desc(Stage::Fixed, &[FIXED_ANCHOR, PHYSICS_SYNC_OUT]);
         fixed.query.with = vec![interpolated];
         let s = state.clone();
-        ctx.system(fixed, move |world, q: &mut Interpolating| {
+        ctx.system(fixed, move |registry, q: &mut Interpolating| {
             let mut state = s.lock().unwrap_or_else(PoisonError::into_inner);
-            propagate(world, &mut state);
-            capture_step(world, &mut state, q);
+            propagate(registry, &mut state);
+            capture_step(registry, &mut state, q);
         })?;
 
         let s = state.clone();
         ctx.system(
             propagate_desc(Stage::PostUpdate, &[]),
-            move |world, _: &mut QueryState<()>| {
-                propagate(world, &mut s.lock().unwrap_or_else(PoisonError::into_inner));
+            move |registry, _: &mut QueryState<()>| {
+                propagate(registry, &mut s.lock().unwrap_or_else(PoisonError::into_inner));
             },
         )?;
 
@@ -310,9 +310,9 @@ impl Module for SceneModule {
         // Exclusive because `FixedTime` may not be registered yet, so its read cannot be declared;
         // registering it here would make this module its owner.
         interpolate_desc.exclusive = true;
-        ctx.system(interpolate_desc, move |world, q: &mut Interpolating| {
+        ctx.system(interpolate_desc, move |registry, q: &mut Interpolating| {
             interpolate(
-                world,
+                registry,
                 &mut state.lock().unwrap_or_else(PoisonError::into_inner),
                 q,
             );
@@ -323,11 +323,11 @@ impl Module for SceneModule {
 
 /// Entities whose `Transform`, `Hierarchy` or `Visibility` changed since the last run, each
 /// once; every entity with a `Transform` or a `GlobalTransform` when the logs cannot tell.
-fn dirty(world: &mut World, state: &mut State) -> Vec<Entity> {
+fn dirty(registry: &mut Registry, state: &mut State) -> Vec<Entity> {
     let mut seen = HashSet::new();
     if let Some(cursors) = &mut state.cursors {
         let mut out = Vec::new();
-        let complete = cursors.iter_mut().all(|c| match world.read_changes(c) {
+        let complete = cursors.iter_mut().all(|c| match registry.read_changes(c) {
             Some(es) => {
                 out.extend(es.iter().filter(|e| seen.insert(**e)));
                 true
@@ -339,18 +339,18 @@ fn dirty(world: &mut World, state: &mut State) -> Vec<Entity> {
         }
     }
     let ids = [
-        world.register::<Transform>(),
-        world.register::<Hierarchy>(),
-        world.register::<Visibility>(),
+        registry.register::<Transform>(),
+        registry.register::<Hierarchy>(),
+        registry.register::<Visibility>(),
     ];
-    state.cursors = Some(ids.map(|id| world.track_changes(id)));
+    state.cursors = Some(ids.map(|id| registry.track_changes(id)));
     let mut all = Vec::new();
-    world
+    registry
         .query::<(Entity, &Transform)>()
-        .for_each(world, |(e, _)| all.push(e));
-    world
+        .for_each(registry, |(e, _)| all.push(e));
+    registry
         .query::<(Entity, &GlobalTransform)>()
-        .for_each(world, |(e, _)| all.push(e));
+        .for_each(registry, |(e, _)| all.push(e));
     seen.clear();
     all.retain(|e| seen.insert(*e));
     all
@@ -358,66 +358,66 @@ fn dirty(world: &mut World, state: &mut State) -> Vec<Entity> {
 
 /// Recomputes `GlobalTransform` and `InheritedVisibility` of every changed entity and its
 /// subtree, writing only the values that differ.
-fn propagate(world: &mut World, state: &mut State) {
-    let dirty = dirty(world, state);
+fn propagate(registry: &mut Registry, state: &mut State) {
+    let dirty = dirty(registry, state);
     let set: HashSet<Entity> = dirty.iter().copied().collect();
     let mut walk = Vec::new();
     for e in dirty {
         // shortcut: a link edit logs the parent too, so its whole subtree is rewalked; track
         // which link changed if attaching under wide parents shows up in profiles.
-        if !world.contains(e) || world.ancestors(e).any(|a| set.contains(&a)) {
+        if !registry.contains(e) || registry.ancestors(e).any(|a| set.contains(&a)) {
             continue;
         }
         walk.clear();
         walk.push(e);
-        walk.extend(world.descendants(e));
+        walk.extend(registry.descendants(e));
         for &n in &walk {
-            update(world, n);
+            update(registry, n);
         }
     }
 }
 
 /// Recomputes `n` from its `Transform`, `Visibility` and its parent's results.
-fn update(world: &mut World, n: Entity) {
-    let Some(local) = world.get::<Transform>(n).copied() else {
-        if world.get::<GlobalTransform>(n).is_some() {
-            world.remove::<GlobalTransform>(n);
+fn update(registry: &mut Registry, n: Entity) {
+    let Some(local) = registry.get::<Transform>(n).copied() else {
+        if registry.get::<GlobalTransform>(n).is_some() {
+            registry.remove::<GlobalTransform>(n);
         }
-        if world.get::<InheritedVisibility>(n).is_some() {
-            world.remove::<InheritedVisibility>(n);
+        if registry.get::<InheritedVisibility>(n).is_some() {
+            registry.remove::<InheritedVisibility>(n);
         }
         return;
     };
-    let parent = world.parent(n);
+    let parent = registry.parent(n);
     let parent_global = parent
-        .and_then(|p| world.get::<GlobalTransform>(p))
+        .and_then(|p| registry.get::<GlobalTransform>(p))
         .map_or(Affine3A::IDENTITY, GlobalTransform::affine);
     let parent_visible = parent
-        .and_then(|p| world.get::<InheritedVisibility>(p))
+        .and_then(|p| registry.get::<InheritedVisibility>(p))
         .is_none_or(|v| v.visible);
-    let visible = parent_visible && world.get::<Visibility>(n).is_none_or(|v| v.visible);
+    let visible = parent_visible && registry.get::<Visibility>(n).is_none_or(|v| v.visible);
     set(
-        world,
+        registry,
         n,
         GlobalTransform::from_affine(parent_global * local.affine()),
     );
-    set(world, n, InheritedVisibility { visible });
+    set(registry, n, InheritedVisibility { visible });
 }
 
 /// Writes `value` into `e` unless it already holds it, so unchanged rows stay out of the logs.
-fn set<T: Component + PartialEq>(world: &mut World, e: Entity, value: T) {
-    match world.get::<T>(e) {
+fn set<T: Component + PartialEq>(registry: &mut Registry, e: Entity, value: T) {
+    match registry.get::<T>(e) {
         Some(old) if *old == value => {}
-        Some(_) => *world.get_mut::<T>(e).unwrap() = value,
+        Some(_) => *registry.get_mut::<T>(e).unwrap() = value,
         None => {
-            world.insert(e, (value,));
+            registry.insert(e, (value,));
         }
     }
 }
 
 /// After a fixed step: the last step's pose of each interpolated entity becomes its previous one.
-fn capture_step(world: &mut World, state: &mut State, q: &mut Interpolating) {
-    q.for_each(world, |(e, g)| {
+fn capture_step(registry: &mut Registry, state: &mut State, q: &mut Interpolating) {
+    q.for_each(registry, |(e, g)| {
         let step = state.steps.entry(e).or_insert((*g, *g));
         *step = (step.1, *g);
     });
@@ -425,27 +425,27 @@ fn capture_step(world: &mut World, state: &mut State, q: &mut Interpolating) {
 
 /// Writes each interpolated entity's `RenderTransform`: its last two fixed steps blended by
 /// `FixedTime.alpha`, or its `GlobalTransform` when that changed outside the fixed step.
-fn interpolate(world: &mut World, state: &mut State, q: &mut Interpolating) {
-    let alpha = world
+fn interpolate(registry: &mut Registry, state: &mut State, q: &mut Interpolating) {
+    let alpha = registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<FixedTime>(c))
+        .and_then(|c| registry.get::<FixedTime>(c))
         .map_or(1.0, |t| t.alpha as f32);
     let mut poses = Vec::new();
-    q.for_each(world, |(e, g)| poses.push((e, *g)));
+    q.for_each(registry, |(e, g)| poses.push((e, *g)));
     for &(e, g) in &poses {
         let step = state.steps.entry(e).or_insert((g, g));
         if step.1 != g {
             *step = (g, g);
         }
         let pose = blend(&step.0, &step.1, alpha);
-        set(world, e, RenderTransform::from_affine(pose));
+        set(registry, e, RenderTransform::from_affine(pose));
     }
     // Entities that stopped being interpolated lose their RenderTransform.
     let live: HashSet<Entity> = poses.iter().map(|p| p.0).collect();
     state.steps.retain(|e, _| {
         let keep = live.contains(e);
-        if !keep && world.get::<RenderTransform>(*e).is_some() {
-            world.remove::<RenderTransform>(*e);
+        if !keep && registry.get::<RenderTransform>(*e).is_some() {
+            registry.remove::<RenderTransform>(*e);
         }
         keep
     });

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{PrimKind, UI_NO_TEXTURE, UiPrim, pack_color};
 
 use super::{Images, UiImage};
@@ -45,8 +45,8 @@ impl Glyphs {
     }
 
     /// Whether label `e`'s size or direction differs from when it was painted.
-    pub fn reshaped(&self, world: &World, e: Entity) -> bool {
-        self.painted.get(&e) != Some(&geometry(world, e))
+    pub fn reshaped(&self, registry: &Registry, e: Entity) -> bool {
+        self.painted.get(&e) != Some(&geometry(registry, e))
     }
 
     /// Glyphs used before now may be evicted to make room.
@@ -58,19 +58,19 @@ impl Glyphs {
     /// font glyphs; `id` hands out texture ids for new pages.
     pub fn paint(
         &mut self,
-        world: &World,
+        registry: &Registry,
         e: Entity,
         text: Option<&Text>,
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
-        let (Some(text), true) = (text, crate::text::read(world).is_some()) else {
+        let (Some(text), true) = (text, crate::text::read(registry).is_some()) else {
             self.painted.remove(&e);
             return (vec![], DrawList::new());
         };
         self.painted.insert(e, text.geometry);
         match &text.drawn {
-            Some(d) => self.prims(world, d, id, ui),
+            Some(d) => self.prims(registry, d, id, ui),
             None => (vec![], DrawList::new()),
         }
     }
@@ -87,8 +87,8 @@ impl Glyphs {
 
     /// Notes that label `e` was drawn showing `text` with glyphs from `pages`, as
     /// [`Glyphs::paint`] notes it.
-    pub fn painted(&mut self, world: &World, e: Entity, text: Option<&Text>, pages: &[Page]) {
-        match text.filter(|_| crate::text::read(world).is_some()) {
+    pub fn painted(&mut self, registry: &Registry, e: Entity, text: Option<&Text>, pages: &[Page]) {
+        match text.filter(|_| crate::text::read(registry).is_some()) {
             Some(t) => self.painted.insert(e, t.geometry),
             None => self.painted.remove(&e),
         };
@@ -101,11 +101,11 @@ impl Glyphs {
     /// published pages already, with the pages it reads; otherwise the glyphs that are not.
     pub fn ready(
         &self,
-        world: &World,
+        registry: &Registry,
         text: Option<&Text>,
     ) -> Result<(Vec<UiPrim>, DrawList, Vec<Page>), Vec<GlyphKey>> {
         let mut pages: Vec<Page> = vec![];
-        let drawn = text.filter(|_| crate::text::read(world).is_some());
+        let drawn = text.filter(|_| crate::text::read(registry).is_some());
         let Some(d) = drawn.and_then(|t| t.drawn.as_ref()) else {
             return Ok((vec![], DrawList::new(), pages));
         };
@@ -128,7 +128,7 @@ impl Glyphs {
                 }
             }
         };
-        let built = build(world, d, &mut find);
+        let built = build(registry, d, &mut find);
         match built {
             Some((prims, bitmaps)) if missing.is_empty() => Ok((prims, bitmaps, pages)),
             _ => Err(missing),
@@ -138,12 +138,12 @@ impl Glyphs {
     /// Puts glyphs `keys` in the atlas and their pages on published textures.
     pub fn place(
         &mut self,
-        world: &World,
+        registry: &Registry,
         keys: &[GlyphKey],
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) {
-        let Some(t) = crate::text::read(world) else {
+        let Some(t) = crate::text::read(registry) else {
             return;
         };
         let db = t.db();
@@ -155,7 +155,7 @@ impl Glyphs {
             .collect();
         let mut seen = std::collections::HashSet::new();
         todo.retain(|&k| seen.insert(k));
-        let images = crate::layout::par_map_from(world, 2, &todo, |k| luna_text::rasterize(db, &k));
+        let images = crate::layout::par_map_from(registry, 2, &todo, |k| luna_text::rasterize(db, &k));
         let mut images: HashMap<GlyphKey, Option<luna_text::GlyphImage>> =
             todo.into_iter().zip(images).collect();
         for &key in keys {
@@ -171,7 +171,7 @@ impl Glyphs {
     /// The primitives of glyphs `d` and the drawing of its bitmap font glyphs.
     pub fn prims(
         &mut self,
-        world: &World,
+        registry: &Registry,
         d: &Drawn,
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
@@ -186,7 +186,7 @@ impl Glyphs {
                 .or_insert_with(|| new_page(id(), ui));
             Ok(Some((a, tex)))
         };
-        build(world, d, &mut find).unwrap_or_default()
+        build(registry, d, &mut find).unwrap_or_default()
     }
 }
 
@@ -199,10 +199,10 @@ type Find<'a> = dyn FnMut(&FontDb, GlyphKey) -> Result<Option<(AtlasGlyph, u32)>
 
 /// The primitives of glyphs `d` and the drawing of its bitmap font glyphs, the glyphs found by
 /// `find`; `None` when one is not found.
-fn build(world: &World, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, DrawList)> {
+fn build(registry: &Registry, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, DrawList)> {
     {
         let mut bitmaps = DrawList::new();
-        let Some(t) = crate::text::read(world) else {
+        let Some(t) = crate::text::read(registry) else {
             return Some((vec![], bitmaps));
         };
         let (style, draws, os) = (&d.style, &d.draws, d.os);
@@ -228,7 +228,7 @@ fn build(world: &World, d: &Drawn, find: &mut Find) -> Option<(Vec<UiPrim>, Draw
                 let page = (b.glyphs.get(&g.id))
                     .filter(|bg| g.outline == 0.0 && bg.uv[2] > 0.0 && bg.uv[3] > 0.0);
                 if let Some(bg) = page
-                    && let Some(tex) = text::font_page(world, font, bg.page)
+                    && let Some(tex) = text::font_page(registry, font, bg.page)
                 {
                     let s = g.size / b.size as f32;
                     let [x, y] = [g.at[0] + bg.offset[0] * s, g.at[1] + bg.offset[1] * s];
@@ -373,29 +373,29 @@ impl Recipe {
 }
 
 /// Node `e`'s glyphs when it shows text.
-pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
-    let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
-    if !text || crate::text::read(world).is_none() {
+pub(crate) fn text(registry: &Registry, e: Entity) -> Option<Text> {
+    let text = registry.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(registry, e);
+    if !text || crate::text::read(registry).is_none() {
         return None;
     }
-    let geometry = geometry(world, e);
+    let geometry = geometry(registry, e);
     let size = geometry.0;
     let mut recipe = None;
-    let drawn = if crate::widgets::button::is_text_button(world, e) {
-        crate::widgets::button::text_draws(world, e, size).map(|(style, draws, kept)| {
+    let drawn = if crate::widgets::button::is_text_button(registry, e) {
+        crate::widgets::button::text_draws(registry, e, size).map(|(style, draws, kept)| {
             recipe = kept.map(|(b, k)| Recipe::Button(b, k));
             (style, draws)
         })
-    } else if crate::widgets::text_edit::draw::is_text(world, e) {
-        crate::widgets::text_edit::draw::text_draws(world, e, size)
-    } else if crate::widgets::code_edit_assist::is_popup(world, e) {
-        crate::widgets::code_edit_assist::text_draws(world, e, size)
-    } else if crate::widgets::rich_text::draws(world, e) {
-        crate::widgets::rich_text::text_draws(world, e, size)
-    } else if crate::widgets::item_list::is_item(world, e) {
-        crate::widgets::item_list::text_draws(world, e, size)
+    } else if crate::widgets::text_edit::draw::is_text(registry, e) {
+        crate::widgets::text_edit::draw::text_draws(registry, e, size)
+    } else if crate::widgets::code_edit_assist::is_popup(registry, e) {
+        crate::widgets::code_edit_assist::text_draws(registry, e, size)
+    } else if crate::widgets::rich_text::draws(registry, e) {
+        crate::widgets::rich_text::text_draws(registry, e, size)
+    } else if crate::widgets::item_list::is_item(registry, e) {
+        crate::widgets::item_list::text_draws(registry, e, size)
     } else {
-        label::draws(world, e, size).map(|(style, draws, kept)| {
+        label::draws(registry, e, size).map(|(style, draws, kept)| {
             recipe = kept.map(Recipe::Label);
             (style, draws)
         })
@@ -404,7 +404,7 @@ pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
         let os = if style.oversampling > 0.0 {
             style.oversampling
         } else {
-            root_scale(world, e)
+            root_scale(registry, e)
         };
         Drawn { style, draws, os }
     });
@@ -415,9 +415,9 @@ pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
     })
 }
 
-pub(crate) fn geometry(world: &World, e: Entity) -> ([f32; 2], bool) {
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rtl = world.get::<UiGlobal>(e);
+pub(crate) fn geometry(registry: &Registry, e: Entity) -> ([f32; 2], bool) {
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let rtl = registry.get::<UiGlobal>(e);
     (size, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
 }
 
@@ -435,11 +435,11 @@ fn new_page(id: u32, ui: &mut Images) -> u32 {
 }
 
 /// The scale of the root `e` is drawn in.
-fn root_scale(world: &World, mut e: Entity) -> f32 {
-    while let Some(p) = tree::parent(world, e) {
+fn root_scale(registry: &Registry, mut e: Entity) -> f32 {
+    while let Some(p) = tree::parent(registry, e) {
         e = p;
     }
-    world
+    registry
         .get::<UiRoot>(e)
         .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 })
 }

@@ -1,9 +1,9 @@
-//! Native windows as World data: a `NativeWindow` entity asks for an OS window, the platform
+//! Native windows as Registry data: a `NativeWindow` entity asks for an OS window, the platform
 //! answers with the open window's `Window` on the same entity.
 
 use std::collections::BTreeMap;
 
-use luna_ecs::{Entity, QueryState, World, component};
+use luna_ecs::{Entity, QueryState, Registry, component};
 use luna_platform::WindowRequest;
 pub use luna_platform::{
     NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP, NATIVE_RESIZABLE,
@@ -32,16 +32,16 @@ component! {
     pub struct NativeWindows {}
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<NativeWindow>();
-    world.register::<NativeWindows>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<NativeWindow>();
+    registry.register::<NativeWindows>();
 }
 
 /// `luna.platform.windows` (`Last`): hands the asked windows to the platform services, which
 /// open, move, resize and close OS windows after the frame.
-pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
+pub(crate) fn request(registry: &mut Registry, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
     let mut asked = BTreeMap::new();
-    q.for_each(world, |(e, w)| {
+    q.for_each(registry, |(e, w)| {
         let r = WindowRequest {
             position: w.position,
             size: w.size,
@@ -49,7 +49,7 @@ pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static Na
         };
         asked.insert(e.to_bits(), r);
     });
-    if let Some(services) = crate::services(world)
+    if let Some(services) = crate::services(registry)
         && services.native_window_requests() != asked
     {
         services.set_native_windows(asked);
@@ -59,35 +59,35 @@ pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static Na
 /// Publishes whether native windows open, and each open one's logical size and scale on its
 /// entity (removed once it closed), with its `ScreenReader` once a reader asked for its tree
 /// (removed once it closed). Runs in `First`.
-pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
-    let Some(services) = crate::services(world) else {
+pub(crate) fn answer(registry: &mut Registry, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
+    let Some(services) = crate::services(registry) else {
         return;
     };
-    let platform = world.singleton(PLATFORM);
-    let tagged = world.get::<NativeWindows>(platform).is_some();
+    let platform = registry.singleton(PLATFORM);
+    let tagged = registry.get::<NativeWindows>(platform).is_some();
     if services.native_windows() && !tagged {
-        world.insert(platform, (NativeWindows {},));
+        registry.insert(platform, (NativeWindows {},));
     } else if !services.native_windows() && tagged {
-        world.remove::<NativeWindows>(platform);
+        registry.remove::<NativeWindows>(platform);
     }
     let mut asked = vec![];
-    q.for_each(world, |(e, _)| asked.push(e));
+    q.for_each(registry, |(e, _)| asked.push(e));
     let mut answered = vec![];
-    world
+    registry
         .query::<(Entity, &Window)>()
-        .for_each(world, |(e, _)| answered.push(e));
+        .for_each(registry, |(e, _)| answered.push(e));
     for e in answered.into_iter().filter(|&e| e != platform) {
         if !asked.contains(&e) {
-            world.remove::<Window>(e);
+            registry.remove::<Window>(e);
         }
     }
     let mut read = vec![];
-    world
+    registry
         .query::<(Entity, &ScreenReader)>()
-        .for_each(world, |(e, _)| read.push(e));
+        .for_each(registry, |(e, _)| read.push(e));
     for e in read.into_iter().filter(|&e| e != platform) {
         if !asked.contains(&e) {
-            world.remove::<ScreenReader>(e);
+            registry.remove::<ScreenReader>(e);
         }
     }
     for e in asked {
@@ -95,8 +95,8 @@ pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static Nat
             active: services.a11y_active_in(e.to_bits()) as u32,
             requests: services.a11y_requests_in(e.to_bits()),
         };
-        if reader.requests > 0 && world.get::<ScreenReader>(e) != Some(&reader) {
-            world.insert(e, (reader,));
+        if reader.requests > 0 && registry.get::<ScreenReader>(e) != Some(&reader) {
+            registry.insert(e, (reader,));
         }
         let window = services
             .native_window_size(e.to_bits())
@@ -106,11 +106,11 @@ pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static Nat
                 scale,
             });
         match window {
-            Some(w) if world.get::<Window>(e) != Some(&w) => {
-                world.insert(e, (w,));
+            Some(w) if registry.get::<Window>(e) != Some(&w) => {
+                registry.insert(e, (w,));
             }
-            None if world.get::<Window>(e).is_some() => {
-                world.remove::<Window>(e);
+            None if registry.get::<Window>(e).is_some() => {
+                registry.remove::<Window>(e);
             }
             _ => {}
         }

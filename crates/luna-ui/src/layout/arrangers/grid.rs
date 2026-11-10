@@ -1,6 +1,6 @@
 //! `UiGrid`: children in a grid filled row by row, as Godot's GridContainer.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{Kid, Me};
 use crate::style::{DATA_CONSTANT, value};
@@ -120,8 +120,8 @@ impl Lines {
 }
 
 impl Grid {
-    pub fn of(world: &World, e: Entity, g: &UiGrid) -> Grid {
-        let sep = |n| value(world, e, DATA_CONSTANT, n).int();
+    pub fn of(registry: &Registry, e: Entity, g: &UiGrid) -> Grid {
+        let sep = |n| value(registry, e, DATA_CONSTANT, n).int();
         Grid {
             columns: g.columns.max(1),
             sep: [sep("h_separation"), sep("v_separation")],

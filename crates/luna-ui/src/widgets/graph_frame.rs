@@ -8,7 +8,7 @@
 //! the title bar, a `drag_margin` band along the edges and the resizer take the pointer; the
 //! inside is the canvas's.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::draw::DrawList;
 use crate::layout::arrangers::Kid;
@@ -47,21 +47,21 @@ impl Default for UiGraphFrame {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiGraphFrame>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiGraphFrame>();
 }
 
 /// Defines the kind `graph_frame` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "graph_frame", "GraphFrame") {
-        world.insert(e, super::graph::element_defaults());
-        world.insert(e, (UiGraphFrame::default(),));
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "graph_frame", "GraphFrame") {
+        registry.insert(e, super::graph::element_defaults());
+        registry.insert(e, (UiGraphFrame::default(),));
     }
 }
 
 /// The theme items a graph frame reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiGraphFrame>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -75,9 +75,9 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn margins(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    let b = value(world, e, DATA_STYLEBOX, name).entity();
-    let sb = b.and_then(|b| StyleBox::get(world, b));
+fn margins(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    let b = value(registry, e, DATA_STYLEBOX, name).entity();
+    let sb = b.and_then(|b| StyleBox::get(registry, b));
     std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s)))
 }
 
@@ -101,11 +101,11 @@ pub struct GraphFrame {
 }
 
 impl GraphFrame {
-    pub fn of(world: &World, f: Entity) -> GraphFrame {
-        let row = graph_node_titlebar(world, f).and_then(|r| world.get::<UiMeasure>(r));
+    pub fn of(registry: &Registry, f: Entity) -> GraphFrame {
+        let row = graph_node_titlebar(registry, f).and_then(|r| registry.get::<UiMeasure>(r));
         GraphFrame {
-            panel: margins(world, f, "panel"),
-            titlebar: margins(world, f, "titlebar"),
+            panel: margins(registry, f, "panel"),
+            titlebar: margins(registry, f, "titlebar"),
             title: whole(row.map_or([0.0; 2], |m| m.min)),
             title_desired: whole(row.map_or([0.0; 2], |m| m.desired)),
         }
@@ -151,12 +151,12 @@ impl GraphFrame {
 
 /// The rect of graph frame `f`'s title-bar row in a frame of `size`, for layout.
 pub(crate) fn place_parts(
-    world: &World,
+    registry: &Registry,
     f: Entity,
     g: &GraphFrame,
     size: [f32; 2],
 ) -> Vec<(Entity, UiRect)> {
-    let Some(row) = graph_node_titlebar(world, f) else {
+    let Some(row) = graph_node_titlebar(registry, f) else {
         return vec![];
     };
     let tb = min_of(g.titlebar);
@@ -170,60 +170,60 @@ pub(crate) fn place_parts(
 }
 
 /// The height of graph frame `f`'s title bar with its box.
-fn title_height(world: &World, f: Entity) -> f32 {
-    let g = GraphFrame::of(world, f);
+fn title_height(registry: &Registry, f: Entity) -> f32 {
+    let g = GraphFrame::of(registry, f);
     g.title[1] + min_of(g.titlebar)[1]
 }
 
 /// Godot's `GraphFrame::has_point` for `p` in frame `e`'s space: its resizer, title bar and
 /// a `drag_margin` band along its edges; `None` for a node that is no frame.
-pub(crate) fn has_point(world: &World, e: Entity, p: [f32; 2]) -> Option<bool> {
-    let f = world.get::<UiGraphFrame>(e)?;
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rs = resizer_size(world, e);
+pub(crate) fn has_point(registry: &Registry, e: Entity, p: [f32; 2]) -> Option<bool> {
+    let f = registry.get::<UiGraphFrame>(e)?;
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let rs = resizer_size(registry, e);
     let inside = |r: [f32; 4]| super::graph_connect::contains(r, p);
     let m = f.drag_margin as f32;
     Some(
         inside([size[0] - rs[0], size[1] - rs[1], rs[0], rs[1]])
-            || inside([0.0, 0.0, size[0], title_height(world, e)])
+            || inside([0.0, 0.0, size[0], title_height(registry, e)])
             || (inside([0.0, 0.0, size[0], size[1]])
                 && !inside([m, m, size[0] - 2.0 * m, size[1] - 2.0 * m])),
     )
 }
 
-fn frame_of(world: &World, f: Entity) -> Result<(), String> {
-    (world.get::<UiGraphFrame>(f).is_some() && world.get::<UiNode>(f).is_some())
+fn frame_of(registry: &Registry, f: Entity) -> Result<(), String> {
+    (registry.get::<UiGraphFrame>(f).is_some() && registry.get::<UiNode>(f).is_some())
         .then_some(())
         .ok_or_else(|| format!("entity {} is no graph frame", f.to_bits()))
 }
 
 /// The frame graph element `e` is attached to (Godot's `get_element_frame`).
-pub fn graph_element_frame(world: &World, e: Entity) -> Option<Entity> {
-    world.get::<UiGraphElement>(e).and_then(|el| el.frame)
+pub fn graph_element_frame(registry: &Registry, e: Entity) -> Option<Entity> {
+    registry.get::<UiGraphElement>(e).and_then(|el| el.frame)
 }
 
 /// The elements attached to graph frame `f`, in child order (Godot's
 /// `get_attached_nodes_of_frame`).
-pub fn graph_frame_elements(world: &World, f: Entity) -> Vec<Entity> {
-    let Some(g) = graph_of(world, f) else {
+pub fn graph_frame_elements(registry: &Registry, f: Entity) -> Vec<Entity> {
+    let Some(g) = graph_of(registry, f) else {
         return vec![];
     };
-    graph_elements(world, g)
+    graph_elements(registry, g)
         .into_iter()
-        .filter(|&e| e != f && graph_element_frame(world, e) == Some(f))
+        .filter(|&e| e != f && graph_element_frame(registry, e) == Some(f))
         .collect()
 }
 
 /// The elements attached to frame `f` of graph edit `g`, and to frames attached to it.
-pub(crate) fn attached_deep(world: &World, g: Entity, f: Entity) -> Vec<Entity> {
-    if world.get::<UiGraphFrame>(f).is_none() {
+pub(crate) fn attached_deep(registry: &Registry, g: Entity, f: Entity) -> Vec<Entity> {
+    if registry.get::<UiGraphFrame>(f).is_none() {
         return vec![];
     }
     let mut out = Vec::new();
     let mut todo = vec![f];
     while let Some(x) = todo.pop() {
-        for e in graph_elements(world, g) {
-            if graph_element_frame(world, e) == Some(x) && e != f && !out.contains(&e) {
+        for e in graph_elements(registry, g) {
+            if graph_element_frame(registry, e) == Some(x) && e != f && !out.contains(&e) {
                 out.push(e);
                 todo.push(e);
             }
@@ -236,103 +236,103 @@ pub(crate) fn attached_deep(world: &World, g: Entity, f: Entity) -> Vec<Entity> 
 /// it (Godot's `attach_graph_element_to_frame`). An error when either is missing, they are
 /// the same, they are in different graph edits or `f` is attached to `e`.
 pub fn attach_graph_element_to_frame(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: Entity,
 ) -> Result<(), String> {
-    let el = element_of(world, e)?;
-    frame_of(world, f)?;
-    let g = graph_of(world, e).ok_or("the element is in no graph edit")?;
+    let el = element_of(registry, e)?;
+    frame_of(registry, f)?;
+    let g = graph_of(registry, e).ok_or("the element is in no graph edit")?;
     if e == f {
         return Err("a frame cannot hold itself".into());
     }
-    if graph_of(world, f) != Some(g) {
+    if graph_of(registry, f) != Some(g) {
         return Err("the frame is in another graph edit".into());
     }
-    if attached_deep(world, g, e).contains(&f) {
+    if attached_deep(registry, g, e).contains(&f) {
         return Err("the frame is attached to the element".into());
     }
     put(
-        world,
+        registry,
         e,
         UiGraphElement {
             frame: Some(f),
             ..el
         },
     );
-    fit_up(world, g, f, events::CAUSE_API);
+    fit_up(registry, g, f, events::CAUSE_API);
     Ok(())
 }
 
 /// Detaches graph element `e` from its frame, which fits again (Godot's
 /// `detach_graph_element_from_frame`); nothing when it has none.
-pub fn detach_graph_element_from_frame(world: &mut World, e: Entity) -> Result<(), String> {
-    let el = element_of(world, e)?;
+pub fn detach_graph_element_from_frame(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    let el = element_of(registry, e)?;
     let Some(f) = el.frame else { return Ok(()) };
-    put(world, e, UiGraphElement { frame: None, ..el });
-    if let Some(g) = graph_of(world, f).filter(|_| world.get::<UiGraphFrame>(f).is_some()) {
-        fit_up(world, g, f, events::CAUSE_API);
+    put(registry, e, UiGraphElement { frame: None, ..el });
+    if let Some(g) = graph_of(registry, f).filter(|_| registry.get::<UiGraphFrame>(f).is_some()) {
+        fit_up(registry, g, f, events::CAUSE_API);
     }
     Ok(())
 }
 
 /// An element's size in graph units: its size, at least as last laid out.
-fn element_size(world: &World, e: Entity) -> [f32; 2] {
-    let own = world
+fn element_size(registry: &Registry, e: Entity) -> [f32; 2] {
+    let own = registry
         .get::<UiGraphElement>(e)
         .map_or([0.0; 2], |el| el.size);
-    let laid = size_of(world, e);
+    let laid = size_of(registry, e);
     [own[0].max(laid[0]), own[1].max(laid[1])]
 }
 
 /// Godot's `_compute_shrinked_frame_rect`: the attached elements' graph rect grown by the
 /// margin (on top by at least the title bar); `None` without attached elements.
-fn shrinked(world: &World, f: Entity) -> Option<([f32; 2], [f32; 2])> {
-    let attached = graph_frame_elements(world, f);
+fn shrinked(registry: &Registry, f: Entity) -> Option<([f32; 2], [f32; 2])> {
+    let attached = graph_frame_elements(registry, f);
     if attached.is_empty() {
         return None;
     }
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for e in attached {
-        let o = world.get::<UiGraphElement>(e).unwrap().position_offset;
-        let s = element_size(world, e);
+        let o = registry.get::<UiGraphElement>(e).unwrap().position_offset;
+        let s = element_size(registry, e);
         for a in 0..2 {
             lo[a] = lo[a].min(o[a]);
             hi[a] = hi[a].max(o[a] + s[a]);
         }
     }
-    let m = world
+    let m = registry
         .get::<UiGraphFrame>(f)
         .map_or(0, |f| f.autoshrink_margin) as f32;
-    let top = m.max(title_height(world, f));
+    let top = m.max(title_height(registry, f));
     Some(([lo[0] - m, lo[1] - top], [hi[0] + m, hi[1] + m]))
 }
 
 /// The smallest size frame `e` may be resized to: when it does not shrink to its elements,
 /// as far as they reach from its offset.
-pub(crate) fn content_min(world: &World, e: Entity) -> Option<[f32; 2]> {
-    let f = world.get::<UiGraphFrame>(e)?;
+pub(crate) fn content_min(registry: &Registry, e: Entity) -> Option<[f32; 2]> {
+    let f = registry.get::<UiGraphFrame>(e)?;
     if f.autoshrink_enabled {
         return None;
     }
-    let (_, hi) = shrinked(world, e)?;
-    let o = world.get::<UiGraphElement>(e)?.position_offset;
+    let (_, hi) = shrinked(registry, e)?;
+    let o = registry.get::<UiGraphElement>(e)?.position_offset;
     Some([hi[0] - o[0], hi[1] - o[1]])
 }
 
 /// Godot's `_update_graph_frame` without the walk up: frame `f` of graph edit `g` fits its
 /// attached elements; a change emits `frame_rect_changed` (`item` the frame, `f0..f3` its
 /// offset and size).
-fn fit(world: &mut World, g: Entity, f: Entity, cause: u32) {
-    let Some((mut lo, mut hi)) = shrinked(world, f) else {
+fn fit(registry: &mut Registry, g: Entity, f: Entity, cause: u32) {
+    let Some((mut lo, mut hi)) = shrinked(registry, f) else {
         return;
     };
-    let el = *world.get::<UiGraphElement>(f).unwrap();
-    let autoshrink = world
+    let el = *registry.get::<UiGraphElement>(f).unwrap();
+    let autoshrink = registry
         .get::<UiGraphFrame>(f)
         .is_some_and(|f| f.autoshrink_enabled);
     if !autoshrink {
-        let size = element_size(world, f);
+        let size = element_size(registry, f);
         for a in 0..2 {
             lo[a] = lo[a].min(el.position_offset[a]);
             hi[a] = hi[a].max(el.position_offset[a] + size[a]);
@@ -342,22 +342,22 @@ fn fit(world: &mut World, g: Entity, f: Entity, cause: u32) {
     if lo == el.position_offset && size == el.size {
         return;
     }
-    set_position_offset_by(world, f, lo, cause);
-    let el = *world.get::<UiGraphElement>(f).unwrap();
-    put(world, f, UiGraphElement { size, ..el });
-    let mut ev = events::event(world, "frame_rect_changed", cause, g);
+    set_position_offset_by(registry, f, lo, cause);
+    let el = *registry.get::<UiGraphElement>(f).unwrap();
+    put(registry, f, UiGraphElement { size, ..el });
+    let mut ev = events::event(registry, "frame_rect_changed", cause, g);
     ev.item = Some(f);
     ev.f = [lo[0], lo[1], size[0], size[1]].map(|v| v as f64);
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
 /// Frame `f` and the frames holding it fit their elements, innermost first.
-fn fit_up(world: &mut World, g: Entity, f: Entity, cause: u32) {
+fn fit_up(registry: &mut Registry, g: Entity, f: Entity, cause: u32) {
     let mut x = Some(f);
     let mut guard = 0;
-    while let Some(fr) = x.filter(|&fr| world.get::<UiGraphFrame>(fr).is_some()) {
-        fit(world, g, fr, cause);
-        x = graph_element_frame(world, fr);
+    while let Some(fr) = x.filter(|&fr| registry.get::<UiGraphFrame>(fr).is_some()) {
+        fit(registry, g, fr, cause);
+        x = graph_element_frame(registry, fr);
         guard += 1;
         if guard > 64 {
             break;
@@ -366,20 +366,20 @@ fn fit_up(world: &mut World, g: Entity, f: Entity, cause: u32) {
 }
 
 /// Every frame of graph edit `g` fits its elements, the innermost first.
-pub(crate) fn fit_all(world: &mut World, g: Entity) {
-    let mut frames: Vec<Entity> = graph_elements(world, g)
+pub(crate) fn fit_all(registry: &mut Registry, g: Entity) {
+    let mut frames: Vec<Entity> = graph_elements(registry, g)
         .into_iter()
-        .filter(|&e| world.get::<UiGraphFrame>(e).is_some())
+        .filter(|&e| registry.get::<UiGraphFrame>(e).is_some())
         .collect();
-    frames.sort_by_key(|&f| std::cmp::Reverse(super::graph::frame_depth(world, f)));
+    frames.sort_by_key(|&f| std::cmp::Reverse(super::graph::frame_depth(registry, f)));
     for f in frames {
-        fit(world, g, f, events::CAUSE_API);
+        fit(registry, g, f, events::CAUSE_API);
     }
 }
 
 /// Whether node `e` draws as a graph frame.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiGraphFrame>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiGraphFrame>(e).is_some()
 }
 
 /// Godot's `lightened`: each channel `amount` of the way to white.
@@ -395,21 +395,21 @@ fn lightened(c: [f32; 4], amount: f32) -> [f32; 4] {
 /// What a graph frame draws under its children: its body box below the title bar (tinted
 /// while `tint_color_enabled`, its border then the tint lightened unless selected), the title
 /// bar box (the `_selected` boxes while selected) and the resizer while it can be resized.
-pub(crate) fn drawing(world: &World, f: Entity) -> Vec<u8> {
-    let (Some(fr), Some(_)) = (world.get::<UiGraphFrame>(f), world.get::<UiNode>(f)) else {
+pub(crate) fn drawing(registry: &Registry, f: Entity) -> Vec<u8> {
+    let (Some(fr), Some(_)) = (registry.get::<UiGraphFrame>(f), registry.get::<UiNode>(f)) else {
         return vec![];
     };
-    let el = world.get::<UiGraphElement>(f).copied().unwrap_or_default();
-    let size = world.get::<UiRect>(f).map_or([0.0; 2], |r| r.size);
-    let th = title_height(world, f);
+    let el = registry.get::<UiGraphElement>(f).copied().unwrap_or_default();
+    let size = registry.get::<UiRect>(f).map_or([0.0; 2], |r| r.size);
+    let th = title_height(registry, f);
     let pick = |plain: &str, selected: &str| {
         let name = if el.selected { selected } else { plain };
-        value(world, f, DATA_STYLEBOX, name).entity()
+        value(registry, f, DATA_STYLEBOX, name).entity()
     };
     let mut l = DrawList::new();
     let body = [0.0, th, size[0], size[1] - th];
     if let Some(b) = pick("panel", "panel_selected") {
-        match world
+        match registry
             .get::<UiStyleBoxFlat>(b)
             .filter(|_| fr.tint_color_enabled)
         {
@@ -446,10 +446,10 @@ pub(crate) fn drawing(world: &World, f: Entity) -> Vec<u8> {
     }
     if el.resizable
         && !fr.autoshrink_enabled
-        && let Some(icon) = value(world, f, DATA_ICON, "resizer").entity()
+        && let Some(icon) = value(registry, f, DATA_ICON, "resizer").entity()
     {
-        let s = texture_size(world, Some(icon)).map(|v| v as f32);
-        let color = value(world, f, DATA_COLOR, "resizer_color").color();
+        let s = texture_size(registry, Some(icon)).map(|v| v as f32);
+        let color = value(registry, f, DATA_COLOR, "resizer_color").color();
         l.texture(icon, [size[0] - s[0], size[1] - s[1]], color);
     }
     l.to_bytes()

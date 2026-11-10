@@ -1,5 +1,5 @@
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{QueryState, Stage, SystemDesc, World, component};
+use luna_ecs::{QueryState, Stage, SystemDesc, Registry, component};
 use serde_json::{Value, json};
 
 thread_local! {
@@ -132,7 +132,7 @@ impl Module for Sneaky {
         let desc = SystemDesc::new("game.sneaky.heal", Stage::Update);
         ctx.system(
             desc,
-            |w: &mut World, q: &mut QueryState<(luna_ecs::Entity, &Hp)>| {
+            |w: &mut Registry, q: &mut QueryState<(luna_ecs::Entity, &Hp)>| {
                 let mut hit = Vec::new();
                 q.for_each(w, |(e, _)| hit.push(e));
                 for e in hit {
@@ -148,7 +148,7 @@ impl Module for Sneaky {
 #[test]
 fn the_guard_faults_a_module_that_writes_what_it_did_not_declare() {
     let mut app = App::new();
-    app.world.spawn((Hp { v: 1 },));
+    app.registry.spawn((Hp { v: 1 },));
     app.add_module(Sneaky).unwrap();
     app.update();
     assert_eq!(app.module_state("game.sneaky"), Some(ModuleState::Faulted));
@@ -164,7 +164,7 @@ fn schedule_list_shows_the_resolved_order_with_modules_access_and_the_parallel_s
     let mut app = App::new();
     app.add_module(logger("game.a", &["game.a.one"])).unwrap();
     app.with_module("game.a", |ctx| {
-        let hp = ctx.world().register::<Hp>();
+        let hp = ctx.registry().register::<Hp>();
         let desc = SystemDesc {
             parallel: true,
             labels: strings(&["game.a.heal"]),
@@ -243,6 +243,6 @@ fn the_fixed_stages_run_once_per_update_in_a_headless_app() {
     .unwrap();
     assert_eq!(frame(&mut app), ["tick"]);
     assert_eq!(frame(&mut app), ["tick"]);
-    let core = app.world.find_singleton("luna.core").unwrap();
-    assert_eq!(app.world.get::<luna_ecs::FixedTime>(core).unwrap().step, 2);
+    let core = app.registry.find_singleton("luna.core").unwrap();
+    assert_eq!(app.registry.get::<luna_ecs::FixedTime>(core).unwrap().step, 2);
 }

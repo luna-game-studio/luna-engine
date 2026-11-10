@@ -1,7 +1,7 @@
 //! GPU data and passes other modules place in the frame's render slots, on the null backend.
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::*;
 use luna_scene::{SceneModule, Transform};
 use serde_json::json;
@@ -42,20 +42,20 @@ fn scene() -> App {
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     let api = app.api(PROCEDURAL).unwrap();
-    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 4 });
+    let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 4 });
     let mesh = made.unwrap().mesh.unwrap();
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));
-    app.world.spawn((
+    app.registry.spawn((
         Transform::IDENTITY,
         MeshInstance {
             mesh: Some(mesh),
             material: None,
         },
     ));
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.0, 0.0, -1.0],
         color: [1.0; 3],
         illuminance: 3.0,
@@ -63,21 +63,21 @@ fn scene() -> App {
     app
 }
 
-fn buffer(world: &mut World, size: u32, usage: u32) -> Entity {
-    world.spawn((GpuBuffer { size, usage },))
+fn buffer(registry: &mut Registry, size: u32, usage: u32) -> Entity {
+    registry.spawn((GpuBuffer { size, usage },))
 }
 
-fn pass(world: &mut World, slot: Slot, kind: u32, wgsl: &str, bindings: &[Binding]) -> Entity {
-    let shader = spawn_shader(world, wgsl);
-    let slot = slot.symbol(world);
-    let pass = world.spawn((RenderPass {
+fn pass(registry: &mut Registry, slot: Slot, kind: u32, wgsl: &str, bindings: &[Binding]) -> Entity {
+    let shader = spawn_shader(registry, wgsl);
+    let slot = slot.symbol(registry);
+    let pass = registry.spawn((RenderPass {
         slot,
         kind,
         shader: Some(shader),
         groups: [1, 1, 1],
         ..RenderPass::default()
     },));
-    set_pass_bindings(world, pass, bindings);
+    set_pass_bindings(registry, pass, bindings);
     pass
 }
 
@@ -102,17 +102,17 @@ fn position(passes: &[String], name: &str) -> usize {
 #[test]
 fn passes_run_at_their_slots() {
     let mut app = scene();
-    let data = buffer(&mut app.world, 256, GpuBuffer::STORAGE);
-    let world = &mut app.world;
+    let data = buffer(&mut app.registry, 256, GpuBuffer::STORAGE);
+    let registry = &mut app.registry;
     let simulate = pass(
-        world,
+        registry,
         Slot::Simulate,
         RenderPass::COMPUTE,
         ADD_ONE,
         &[Binding::Resource(data)],
     );
     let post = pass(
-        world,
+        registry,
         Slot::PostProcess,
         RenderPass::FULLSCREEN,
         NO_RED,
@@ -144,11 +144,11 @@ fn stats(app: &mut App) -> serde_json::Value {
 fn particles(n: u32) -> App {
     let mut app = scene();
     let mut mesh = None;
-    app.world
+    app.registry
         .query::<&MeshInstance>()
-        .for_each(&mut app.world, |m| mesh = m.mesh);
+        .for_each(&mut app.registry, |m| mesh = m.mesh);
     for i in 1..n {
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation([i as f32, 0.0, -5.0]),
             MeshInstance {
                 mesh,
@@ -156,30 +156,30 @@ fn particles(n: u32) -> App {
             },
         ));
     }
-    let world = &mut app.world;
-    let points = buffer(world, 16 * n, GpuBuffer::STORAGE);
-    let args = buffer(world, 32, GpuBuffer::INDIRECT);
+    let registry = &mut app.registry;
+    let points = buffer(registry, 16 * n, GpuBuffer::STORAGE);
+    let args = buffer(registry, 32, GpuBuffer::INDIRECT);
     // Draw: n vertices, 1 instance; then dispatch: n / 64 workgroups.
     let words = [n, 1, 0, 0, n.div_ceil(64), 1, 1, 0];
-    let blob = world.register_blob(DATA_BLOB);
-    world.set_blob(args, blob, words.map(u32::to_le_bytes).concat());
+    let blob = registry.register_blob(DATA_BLOB);
+    registry.set_blob(args, blob, words.map(u32::to_le_bytes).concat());
     let compute = pass(
-        world,
+        registry,
         Slot::Simulate,
         RenderPass::COMPUTE,
         ADD_ONE,
         &[Binding::Resource(points)],
     );
-    let p = world.get_mut::<RenderPass>(compute).unwrap();
+    let p = registry.get_mut::<RenderPass>(compute).unwrap();
     (p.args, p.args_offset) = (Some(args), 16);
     let draw = pass(
-        world,
+        registry,
         Slot::Overlay,
         RenderPass::INDIRECT_DRAW,
         POINTS,
         &[Binding::Resource(points)],
     );
-    world.get_mut::<RenderPass>(draw).unwrap().args = Some(args);
+    registry.get_mut::<RenderPass>(draw).unwrap().args = Some(args);
     app.update();
     app
 }
@@ -199,18 +199,18 @@ fn the_cpu_records_the_same_slot_passes_for_one_and_for_a_thousand_instances() {
 }
 
 fn error(app: &App, pass: Entity) -> String {
-    let blob = app.world.blob_id(ERROR_BLOB).unwrap();
-    String::from_utf8(app.world.blob(pass, blob).unwrap_or(&[]).to_vec()).unwrap()
+    let blob = app.registry.blob_id(ERROR_BLOB).unwrap();
+    String::from_utf8(app.registry.blob(pass, blob).unwrap_or(&[]).to_vec()).unwrap()
 }
 
 #[test]
 fn a_pass_shader_compiles_once_per_version_and_a_broken_one_reports_why() {
     let mut app = scene();
-    let data = buffer(&mut app.world, 256, GpuBuffer::STORAGE);
-    let world = &mut app.world;
+    let data = buffer(&mut app.registry, 256, GpuBuffer::STORAGE);
+    let registry = &mut app.registry;
     let bindings = [Binding::Resource(data)];
     let p = pass(
-        world,
+        registry,
         Slot::Simulate,
         RenderPass::COMPUTE,
         "fn main(",
@@ -221,9 +221,9 @@ fn a_pass_shader_compiles_once_per_version_and_a_broken_one_reports_why() {
     assert_eq!((&s["slot_passes"], &s["error"]), (&json!(0), &json!(null)));
     assert!(error(&app, p).contains("expected"), "{}", error(&app, p));
 
-    let shader = app.world.get::<RenderPass>(p).unwrap().shader.unwrap();
-    let wgsl = app.world.blob_id(WGSL_BLOB).unwrap();
-    app.world.set_blob(shader, wgsl, ADD_ONE.as_bytes());
+    let shader = app.registry.get::<RenderPass>(p).unwrap().shader.unwrap();
+    let wgsl = app.registry.blob_id(WGSL_BLOB).unwrap();
+    app.registry.set_blob(shader, wgsl, ADD_ONE.as_bytes());
     app.update();
     let s = stats(&mut app);
     assert_eq!(
@@ -238,8 +238,8 @@ fn a_pass_shader_compiles_once_per_version_and_a_broken_one_reports_why() {
 #[test]
 fn a_pass_whose_bindings_do_not_fit_its_shader_is_not_recorded() {
     let mut app = scene();
-    let uniform = buffer(&mut app.world, 256, GpuBuffer::UNIFORM);
-    let world = &mut app.world;
+    let uniform = buffer(&mut app.registry, 256, GpuBuffer::UNIFORM);
+    let registry = &mut app.registry;
     let cases = [
         (vec![Binding::Resource(uniform)], "STORAGE"),
         (vec![], "nothing is bound"),
@@ -247,10 +247,10 @@ fn a_pass_whose_bindings_do_not_fit_its_shader_is_not_recorded() {
     ];
     let passes: Vec<_> = cases
         .iter()
-        .map(|(b, _)| pass(world, Slot::Simulate, RenderPass::COMPUTE, ADD_ONE, b))
+        .map(|(b, _)| pass(registry, Slot::Simulate, RenderPass::COMPUTE, ADD_ONE, b))
         .collect();
     let gbuffer = pass(
-        world,
+        registry,
         Slot::AfterGbuffer,
         RenderPass::FULLSCREEN,
         NO_RED,

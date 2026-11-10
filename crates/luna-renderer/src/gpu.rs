@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
-use luna_ecs::{Entity, QueryState, World};
+use luna_ecs::{Entity, QueryState, Registry};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
 use luna_render_graph::{
@@ -846,8 +846,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 type TargetCopy = (TextureHandle, TextureHandle, TextureViewHandle, TextureDesc);
 
 /// Whether `e` is a `GpuTexture` UI roots draw into that materials may sample.
-fn render_target(world: &World, e: Entity) -> bool {
-    world.get::<GpuTexture>(e).is_some_and(|t| {
+fn render_target(registry: &Registry, e: Entity) -> bool {
+    registry.get::<GpuTexture>(e).is_some_and(|t| {
         let usage = GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED;
         t.usage & usage == usage && matches!(t.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F)
     })
@@ -938,22 +938,22 @@ struct SceneQueries {
 }
 
 impl SceneQueries {
-    fn new(world: &mut World) -> Self {
+    fn new(registry: &mut Registry) -> Self {
         SceneQueries {
-            line_sets: world.query(),
-            dynamic_meshes: world.query(),
-            strand_sets: world.query(),
+            line_sets: registry.query(),
+            dynamic_meshes: registry.query(),
+            strand_sets: registry.query(),
         }
     }
 }
 
 /// The components of each entity `q` matches, by entity.
 fn sorted<C: luna_ecs::Component>(
-    world: &mut World,
+    registry: &mut Registry,
     q: &mut QueryState<(Entity, &'static C)>,
 ) -> Vec<(Entity, C)> {
     let mut all = vec![];
-    q.for_each(world, |(e, c)| all.push((e, *c)));
+    q.for_each(registry, |(e, c)| all.push((e, *c)));
     all.sort_unstable_by_key(|(e, _)| *e);
     all
 }
@@ -1158,13 +1158,13 @@ impl Gpu {
         self.variants.variant == Variant::Bindless
     }
 
-    /// Follows the World's mesh, texture and material entities from their change logs: uploads
+    /// Follows the Registry's mesh, texture and material entities from their change logs: uploads
     /// what was added or changed, frees what was removed.
-    fn sync_assets(&mut self, world: &mut World) -> Result<()> {
+    fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
-        let meshes_changed = self.sync_meshes(world)?;
-        let textures_changed = self.sync_textures(world)?;
-        self.sync_materials(world, textures_changed)?;
+        let meshes_changed = self.sync_meshes(registry)?;
+        let textures_changed = self.sync_textures(registry)?;
+        self.sync_materials(registry, textures_changed)?;
         if meshes_changed {
             // shortcut: every instance is looked at again when meshes come or go, so instances
             // of a removed mesh stop and waiting ones start drawing; keep instances per mesh
@@ -1175,16 +1175,16 @@ impl Gpu {
     }
 
     /// Returns whether a mesh slot was filled or freed.
-    fn sync_meshes(&mut self, world: &mut World) -> Result<bool> {
-        let (tag, blob) = (world.register::<Mesh>(), world.register_blob(MESH_BLOB));
-        let logged = self.mesh_logs.changed(world, |w| {
+    fn sync_meshes(&mut self, registry: &mut Registry) -> Result<bool> {
+        let (tag, blob) = (registry.register::<Mesh>(), registry.register_blob(MESH_BLOB));
+        let logged = self.mesh_logs.changed(registry, |w| {
             vec![w.track_changes(tag), w.track_blob_changes(blob)]
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.mesh_slots.entities().collect();
-            world
+            registry
                 .query::<(Entity, &Mesh)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
@@ -1198,9 +1198,9 @@ impl Gpu {
                 }
                 any = true;
             }
-            let Some(bytes) = world
+            let Some(bytes) = registry
                 .blob(e, blob)
-                .filter(|_| world.get::<Mesh>(e).is_some())
+                .filter(|_| registry.get::<Mesh>(e).is_some())
             else {
                 continue;
             };
@@ -1366,13 +1366,13 @@ impl Gpu {
     /// each into its own mipmapped texture at its index of the material array; portable, all of
     /// them again into one array texture with a layer per index. Returns whether anything
     /// changed.
-    fn sync_textures(&mut self, world: &mut World) -> Result<bool> {
+    fn sync_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let (texture, blob) = (
-            world.register::<Texture>(),
-            world.register_blob(PIXELS_BLOB),
+            registry.register::<Texture>(),
+            registry.register_blob(PIXELS_BLOB),
         );
-        let target = world.register::<GpuTexture>();
-        let logged = self.texture_logs.changed(world, |w| {
+        let target = registry.register::<GpuTexture>();
+        let logged = self.texture_logs.changed(registry, |w| {
             let targets = w.track_changes(target);
             vec![
                 w.track_changes(texture),
@@ -1382,12 +1382,12 @@ impl Gpu {
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.texture_slots.entities().collect();
-            world
+            registry
                 .query::<(Entity, &Texture)>()
-                .for_each(world, |(e, _)| all.push(e));
-            world
+                .for_each(registry, |(e, _)| all.push(e));
+            registry
                 .query::<(Entity, &GpuTexture)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
@@ -1395,7 +1395,7 @@ impl Gpu {
         let mut any = !self.bindless() && self.material_array.is_none();
         for e in changed {
             let slot = self.texture_slots.get(e);
-            if render_target(world, e) {
+            if render_target(registry, e) {
                 // Drawn on the GPU: bound or copied into its layer every frame.
                 if slot.is_none() {
                     self.texture_slots.insert(e);
@@ -1403,7 +1403,7 @@ impl Gpu {
                 }
                 continue;
             }
-            let Some((width, height, rgba)) = texels(world, e, blob) else {
+            let Some((width, height, rgba)) = texels(registry, e, blob) else {
                 if slot.is_some() {
                     self.texture_slots.remove(e);
                     any = true;
@@ -1446,7 +1446,7 @@ impl Gpu {
             self.material_textures[i] = Some((texture, view));
         }
         if any && !self.bindless() {
-            self.rebuild_material_array(world, blob)?;
+            self.rebuild_material_array(registry, blob)?;
         }
         Ok(any)
     }
@@ -1454,7 +1454,7 @@ impl Gpu {
     /// Finds the material texture indices render targets hold this frame and marks their
     /// textures used. Bindless: binds each index to an owned copy of its render-slot texture
     /// (made again with that texture). Portable: makes the layer copy on first use.
-    fn sync_render_targets(&mut self, world: &World, frame: &mut SlotFrame) -> Result<()> {
+    fn sync_render_targets(&mut self, registry: &Registry, frame: &mut SlotFrame) -> Result<()> {
         self.target_slots.clear();
         let mut copies = std::mem::take(&mut self.target_copies);
         let entities: Vec<Entity> = self.texture_slots.entities().collect();
@@ -1462,7 +1462,7 @@ impl Gpu {
             let Some(t) = self
                 .slots
                 .render_target(e)
-                .filter(|_| render_target(world, e))
+                .filter(|_| render_target(registry, e))
             else {
                 continue;
             };
@@ -1543,7 +1543,7 @@ impl Gpu {
 
     /// The portable path's array texture: one `LAYER_SIZE` layer per texture index (a freed
     /// index's layer is left blank), or one white texel without textures.
-    fn rebuild_material_array(&mut self, world: &World, blob: luna_ecs::BlobId) -> Result<()> {
+    fn rebuild_material_array(&mut self, registry: &Registry, blob: luna_ecs::BlobId) -> Result<()> {
         let d = &mut self.device;
         if let Some(old) = self.material_array.take() {
             d.destroy(old.view)?;
@@ -1570,7 +1570,7 @@ impl Gpu {
             let texels = self
                 .texture_slots
                 .entity(layer)
-                .and_then(|e| texels(world, e, blob));
+                .and_then(|e| texels(registry, e, blob));
             let Some((width, height, rgba)) = texels else {
                 continue;
             };
@@ -1599,12 +1599,12 @@ impl Gpu {
     /// each list naming a changed material) gets its range of the materials buffer rewritten,
     /// and only entries that differ are uploaded. A list that changes its length moves, and
     /// every instance is resolved again.
-    fn sync_materials(&mut self, world: &mut World, textures_changed: bool) -> Result<()> {
+    fn sync_materials(&mut self, registry: &mut Registry, textures_changed: bool) -> Result<()> {
         let (material, lists) = (
-            world.register::<Material>(),
-            world.register::<MaterialSlots>(),
+            registry.register::<Material>(),
+            registry.register::<MaterialSlots>(),
         );
-        let logged = self.material_logs.changed(world, |w| {
+        let logged = self.material_logs.changed(registry, |w| {
             vec![w.track_changes(material), w.track_changes(lists)]
         });
         let first = self.materials.is_empty();
@@ -1619,12 +1619,12 @@ impl Gpu {
             Some(changed) if !textures_changed && !first => changed,
             _ => {
                 let mut all: Vec<Entity> = self.material_index.keys().copied().collect();
-                world
+                registry
                     .query::<(Entity, &Material)>()
-                    .for_each(world, |(e, _)| all.push(e));
-                world
+                    .for_each(registry, |(e, _)| all.push(e));
+                registry
                     .query::<(Entity, &MaterialSlots)>()
-                    .for_each(world, |(e, _)| all.push(e));
+                    .for_each(registry, |(e, _)| all.push(e));
                 all
             }
         };
@@ -1656,7 +1656,7 @@ impl Gpu {
         }
         let mut moved = false;
         for e in changed {
-            let list: Option<Vec<Option<Entity>>> = world.get::<MaterialSlots>(e).map(|l| {
+            let list: Option<Vec<Option<Entity>>> = registry.get::<MaterialSlots>(e).map(|l| {
                 let n = l
                     .materials
                     .iter()
@@ -1675,12 +1675,12 @@ impl Gpu {
                 self.material_users.entry(s).or_default().push(e);
             }
             let slot = |s: &Option<Entity>| {
-                let m = s.and_then(|s| world.get::<Material>(s).copied());
+                let m = s.and_then(|s| registry.get::<Material>(s).copied());
                 gpu_of(&m.unwrap_or_default())
             };
             let entries: Option<Vec<MaterialGpu>> = match &list {
                 Some(list) => Some(list.iter().map(slot).collect()),
-                None => world.get::<Material>(e).map(|m| vec![gpu_of(m)]),
+                None => registry.get::<Material>(e).map(|m| vec![gpu_of(m)]),
             };
             if let Some(list) = list {
                 self.material_slots.insert(e, list);
@@ -1780,12 +1780,12 @@ impl Gpu {
 
     /// The native windows that show a texture this frame, each with its surface (made on first
     /// use, reconfigured on resize) and that texture; surfaces of closed windows are destroyed.
-    fn native_surfaces(&mut self, world: &mut World) -> Result<Vec<NativeTarget>> {
-        let services = luna_platform_module::services(world);
+    fn native_surfaces(&mut self, registry: &mut Registry) -> Result<Vec<NativeTarget>> {
+        let services = luna_platform_module::services(registry);
         let mut shown = vec![];
-        world
+        registry
             .query::<(Entity, &NativeWindow)>()
-            .for_each(world, |(e, w)| {
+            .for_each(registry, |(e, w)| {
                 shown.extend(w.present.map(|t| (e.to_bits(), t)))
             });
         let mut out = vec![];
@@ -1893,12 +1893,12 @@ fn configure(
 type NativeTarget = (SurfaceFrame, Render, (u32, u32), SlotTexture, SurfaceHandle);
 
 impl Gpu {
-    /// Gathers the scene from the World, uploads it and renders one frame.
-    pub fn render(&mut self, world: &mut luna_ecs::World, config: &RendererConfig) -> Result<()> {
+    /// Gathers the scene from the Registry, uploads it and renders one frame.
+    pub fn render(&mut self, registry: &mut luna_ecs::Registry, config: &RendererConfig) -> Result<()> {
         let start = luna_platform::Instant::now();
         let window = match config.target {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
-            crate::Target::Window => luna_platform_module::main_window(world).and_then(|w| {
+            crate::Target::Window => luna_platform_module::main_window(registry).and_then(|w| {
                 let size = w.inner_size();
                 (size.width > 0 && size.height > 0).then(|| (size.width, size.height, Some(w)))
             }),
@@ -1910,17 +1910,17 @@ impl Gpu {
             self.ensure_surface(window, (width, height))?;
         }
         let uploaded_before = self.device.uploaded_bytes();
-        self.sync_assets(world)?;
-        let mut slots = self.slots.prepare(&mut self.device, world)?;
-        self.sync_render_targets(world, &mut slots)?;
-        let settings = world
+        self.sync_assets(registry)?;
+        let mut slots = self.slots.prepare(&mut self.device, registry)?;
+        self.sync_render_targets(registry, &mut slots)?;
+        let settings = registry
             .find_singleton(RENDERER)
-            .and_then(|e| world.get::<RenderSettings>(e))
+            .and_then(|e| registry.get::<RenderSettings>(e))
             .copied()
             .unwrap_or_default();
 
         // Cameras and lights: only those that changed are looked at.
-        self.extract.sync(world);
+        self.extract.sync(registry);
         let (cam_entity, cam_t, cam) = match self.extract.cameras.main() {
             Some((e, t, c)) => (Some(e), t, c),
             None => (None, GlobalTransform::default(), Camera::default()),
@@ -1930,7 +1930,7 @@ impl Gpu {
         // Instance slots: only those that changed are written.
         let material_count = self.materials.len() as u32;
         let (meshes, materials) = (&self.mesh_slots, &self.material_index);
-        let dirty = self.instances.sync(world, |m: &MeshInstance| {
+        let dirty = self.instances.sync(registry, |m: &MeshInstance| {
             let material = m.material.and_then(|e| materials.get(&e).copied());
             Some((meshes.get(m.mesh?)?, material.unwrap_or(0)))
         });
@@ -1976,11 +1976,11 @@ impl Gpu {
         let sun = sun.map(|l| Vec3::from_slice(&l.position[..3]));
 
         // Without line sets the overlay adds no pass and uploads nothing.
-        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(world));
-        let sets = sorted(world, &mut scene.line_sets);
+        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(registry));
+        let sets = sorted(registry, &mut scene.line_sets);
         let d = match sets.is_empty() {
             true => DebugDraw::default(),
-            false => DebugDraw::read(world, &sets),
+            false => DebugDraw::read(registry, &sets),
         };
         let debug = match d.is_empty() {
             false => {
@@ -1990,7 +1990,7 @@ impl Gpu {
                 let rotation = cam_rotation;
                 let gpu = self.debug.as_mut().unwrap();
                 let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
-                Some(gpu.prepare(&mut self.device, world, &d, right, up, sun)?)
+                Some(gpu.prepare(&mut self.device, registry, &d, right, up, sun)?)
             }
             true => None,
         };
@@ -2096,7 +2096,7 @@ impl Gpu {
                 state: REST,
             })
         };
-        let draws: Vec<StrandDraw> = sorted(world, &mut scene.strand_sets)
+        let draws: Vec<StrandDraw> = sorted(registry, &mut scene.strand_sets)
             .into_iter()
             .filter_map(|(_, set)| {
                 let (positions, segments) = (buffer(set.positions)?, buffer(set.segments)?);
@@ -2120,10 +2120,10 @@ impl Gpu {
         };
         let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
         // No dynamic meshes add no pass.
-        let meshes = sorted(world, &mut self.scene.as_mut().unwrap().dynamic_meshes);
+        let meshes = sorted(registry, &mut self.scene.as_mut().unwrap().dynamic_meshes);
         let packed = match meshes.is_empty() {
             true => Packed::default(),
-            false => Packed::new(world, &meshes),
+            false => Packed::new(registry, &meshes),
         };
         let dynamic = match packed.is_empty() {
             false => {
@@ -2138,13 +2138,13 @@ impl Gpu {
             true => None,
         };
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
-        let lists = draw_lists(world);
+        let lists = draw_lists(registry);
         if self.ui.is_none() && !lists.is_empty() {
-            self.ui = Some(UiGpu::new(&mut self.device, self.variants, world)?);
+            self.ui = Some(UiGpu::new(&mut self.device, self.variants, registry)?);
         }
         let slot_data = &self.slots;
         let (ui, ui_stats) = match &mut self.ui {
-            Some(gpu) => gpu.prepare(&mut self.device, world, &lists, (width, height), |e| {
+            Some(gpu) => gpu.prepare(&mut self.device, registry, &lists, (width, height), |e| {
                 slot_data.render_target(e)
             })?,
             None => (None, UiUploadStats::default()),
@@ -2162,7 +2162,7 @@ impl Gpu {
             _ => None,
         };
         let natives = match window {
-            Some(_) => self.native_surfaces(world)?,
+            Some(_) => self.native_surfaces(registry)?,
             None => vec![],
         };
         if let Binder::Bindless(b) = &self.binder {
@@ -2197,7 +2197,7 @@ impl Gpu {
         let commands = list.commands.len() as u32;
         self.last_commands = list.commands;
         self.read_counters_async();
-        self.slots.finish(&mut self.device, world, &slots);
+        self.slots.finish(&mut self.device, registry, &slots);
         if let Some(o) = &mut self.output {
             o.written = true;
         }
@@ -3154,9 +3154,9 @@ fn tex(ctx: &mut PassContext, id: luna_render_graph::TextureId) -> Result<Bindin
 
 /// A mesh-space sphere around every cluster's cull sphere.
 /// The size and texels of texture entity `e`, if its texels fill exactly its size.
-fn texels(world: &World, e: Entity, blob: luna_ecs::BlobId) -> Option<(u32, u32, &[u8])> {
-    let t = world.get::<Texture>(e)?;
-    let rgba = world.blob(e, blob)?;
+fn texels(registry: &Registry, e: Entity, blob: luna_ecs::BlobId) -> Option<(u32, u32, &[u8])> {
+    let t = registry.get::<Texture>(e)?;
+    let rgba = registry.blob(e, blob)?;
     let size = 4 * t.width as usize * t.height as usize;
     (size > 0 && rgba.len() == size).then_some((t.width, t.height, rgba))
 }

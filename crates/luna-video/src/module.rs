@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, Entity, QueryState, Stage, SystemDesc, World, component};
+use luna_ecs::{ChangeCursor, Entity, QueryState, Stage, SystemDesc, Registry, component};
 use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
 use luna_ui::draw::{PIXELS_BLOB, UiTexture, spawn_texture};
 use luna_ui::{UI, UiVideo, UiVideoStream};
@@ -77,17 +77,17 @@ impl Module for VideoModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(include_str!("../api/luna.video.ogv.v1.luna"), import_ogv)?;
-        let players = Arc::new(Mutex::new(Players::new(ctx.world())));
+        let players = Arc::new(Mutex::new(Players::new(ctx.registry())));
         // Without `luna.assets` there is nothing to import into, so it is no dependency.
-        let world = ctx.world();
-        if let Some(registry) = luna_app::provided_api(world, importer_api::NAME) {
+        let registry = ctx.registry();
+        if let Some(registry) = luna_app::provided_api(registry, importer_api::NAME) {
             let name = ImporterName {
-                extension: world.intern("ogv").0,
-                importer: world.intern(OGV_IMPORTER).0,
+                extension: registry.intern("ogv").0,
+                importer: registry.intern(OGV_IMPORTER).0,
                 version: OGV_IMPORTER_VERSION,
                 settings: u32::MAX,
             };
-            importer_api::register(&registry, world, &name).map_err(|s| {
+            importer_api::register(&registry, registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.ogv` importer: {s}"))
             })?;
         }
@@ -115,7 +115,7 @@ impl Module for VideoModule {
     }
 }
 
-/// The module's cache: parsed streams and each player's decoders, rebuilt from the World.
+/// The module's cache: parsed streams and each player's decoders, rebuilt from the Registry.
 struct Players {
     started: bool,
     /// Streams read again since the players were last brought up to date.
@@ -140,63 +140,63 @@ struct Player {
 }
 
 impl Players {
-    fn new(world: &mut World) -> Players {
-        world.register::<VideoStream>();
-        world.register::<VideoAudio>();
-        let ogg = world.register_blob(OGG_BLOB);
-        world.register_blob(PCM_BLOB);
-        let video = world.register::<UiVideo>();
+    fn new(registry: &mut Registry) -> Players {
+        registry.register::<VideoStream>();
+        registry.register::<VideoAudio>();
+        let ogg = registry.register_blob(OGG_BLOB);
+        registry.register_blob(PCM_BLOB);
+        let video = registry.register::<UiVideo>();
         Players {
             started: false,
             changed: BTreeSet::new(),
-            ogg_log: world.track_blob_changes(ogg),
-            video_log: world.track_changes(video),
+            ogg_log: registry.track_blob_changes(ogg),
+            video_log: registry.track_changes(video),
             streams: HashMap::new(),
             players: HashMap::new(),
-            all_players: world.query(),
-            all_streams: world.query(),
+            all_players: registry.query(),
+            all_streams: registry.query(),
         }
     }
 
-    fn streams(&mut self, world: &mut World) {
-        let ogg = world.register_blob(OGG_BLOB);
-        let read = match world.read_changes(&mut self.ogg_log) {
+    fn streams(&mut self, registry: &mut Registry) {
+        let ogg = registry.register_blob(OGG_BLOB);
+        let read = match registry.read_changes(&mut self.ogg_log) {
             Some(c) if self.started => c.to_vec(),
             _ => {
                 let mut all = vec![];
-                self.all_streams.for_each(world, |(e, _)| all.push(e));
+                self.all_streams.for_each(registry, |(e, _)| all.push(e));
                 all
             }
         };
         for s in read {
-            if self.parse(world, s, ogg) {
+            if self.parse(registry, s, ogg) {
                 self.changed.insert(s);
             }
         }
     }
 
-    fn players(&mut self, world: &mut World) {
+    fn players(&mut self, registry: &mut Registry) {
         let fresh = !std::mem::replace(&mut self.started, true);
         let changed = std::mem::take(&mut self.changed);
-        let mut visit: BTreeSet<Entity> = match world.read_changes(&mut self.video_log) {
+        let mut visit: BTreeSet<Entity> = match registry.read_changes(&mut self.video_log) {
             Some(c) if !fresh && changed.is_empty() => c.iter().copied().collect(),
             _ => {
                 let mut all = BTreeSet::new();
-                self.all_players.for_each(world, |(e, _)| {
+                self.all_players.for_each(registry, |(e, _)| {
                     all.insert(e);
                 });
                 all
             }
         };
-        visit.extend(self.players.keys().filter(|e| !world.contains(**e)));
+        visit.extend(self.players.keys().filter(|e| !registry.contains(**e)));
         for p in visit {
-            self.play(world, p, &changed);
+            self.play(registry, p, &changed);
         }
     }
 
     /// Reads stream `s`'s file again; false when nothing changed for it.
-    fn parse(&mut self, world: &mut World, s: Entity, ogg: luna_ecs::BlobId) -> bool {
-        let Some(bytes) = world.blob(s, ogg) else {
+    fn parse(&mut self, registry: &mut Registry, s: Entity, ogg: luna_ecs::BlobId) -> bool {
+        let Some(bytes) = registry.blob(s, ogg) else {
             return self.streams.remove(&s).is_some();
         };
         let found = match describe(bytes) {
@@ -214,7 +214,7 @@ impl Players {
                 (failed, UiVideoStream::default())
             }
         };
-        world.insert(s, found);
+        registry.insert(s, found);
         true
     }
 }
@@ -251,7 +251,7 @@ fn import_ogv(call: &mut ApiCall) -> i32 {
     else {
         return status::INVALID;
     };
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let blob = w.register_blob(SOURCE_BLOB);
@@ -270,14 +270,14 @@ fn import_ogv(call: &mut ApiCall) -> i32 {
 impl Players {
     /// Brings player `p` up to date: its texture shows the frame at its position, and its PCM
     /// blob holds the audio since the last frame.
-    fn play(&mut self, world: &mut World, p: Entity, changed: &BTreeSet<Entity>) {
-        let v = world.get::<UiVideo>(p).copied();
+    fn play(&mut self, registry: &mut Registry, p: Entity, changed: &BTreeSet<Entity>) {
+        let v = registry.get::<UiVideo>(p).copied();
         let media = v
             .and_then(|v| v.stream)
             .and_then(|s| Some((s, self.streams.get(&s)?.clone())));
         let (Some(v), Some((s, media))) = (v, media) else {
             if let Some(old) = self.players.remove(&p) {
-                drop_player(world, p, old);
+                drop_player(registry, p, old);
             }
             return;
         };
@@ -287,7 +287,7 @@ impl Players {
             .is_some_and(|pl| pl.stream != s || changed.contains(&s))
         {
             let old = self.players.remove(&p).unwrap();
-            drop_player(world, p, old);
+            drop_player(registry, p, old);
         }
         let pl = self.players.entry(p).or_insert_with(|| Player {
             stream: s,
@@ -304,23 +304,23 @@ impl Players {
                 // A player whose texture is already a frame of this size kept it over a reload.
                 v.texture
                     .filter(|&t| {
-                        world
+                        registry
                             .get::<UiTexture>(t)
                             .is_some_and(|x| (x.width, x.height) == (w, h))
                     })
-                    .unwrap_or_else(|| spawn_texture(world, w, h, vec![0; (w * h * 4) as usize]))
+                    .unwrap_or_else(|| spawn_texture(registry, w, h, vec![0; (w * h * 4) as usize]))
             });
             let frame = (v.position * track.fps()).floor().max(0.0) as usize;
             let frame = frame.min(track.frames().saturating_sub(1));
             if pl.shown != Some(frame)
                 && let Some(rgba) = pl.frames.as_mut().and_then(|f| f.get(frame))
             {
-                let pixels = world.register_blob(PIXELS_BLOB);
-                world.set_blob(t, pixels, rgba);
+                let pixels = registry.register_blob(PIXELS_BLOB);
+                registry.set_blob(t, pixels, rgba);
                 pl.shown = Some(frame);
             }
             if v.texture != Some(t) {
-                world.get_mut::<UiVideo>(p).unwrap().texture = Some(t);
+                registry.get_mut::<UiVideo>(p).unwrap().texture = Some(t);
             }
         }
         if let (Some(track), Some(cursor)) = (&media.audio, pl.audio.as_mut()) {
@@ -339,31 +339,31 @@ impl Players {
             pl.heard = playing.then_some(to);
             if !pcm.is_empty() || pl.pcm {
                 pl.pcm = !pcm.is_empty();
-                let blob = world.register_blob(PCM_BLOB);
+                let blob = registry.register_blob(PCM_BLOB);
                 let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-                world.set_blob(p, blob, bytes);
+                registry.set_blob(p, blob, bytes);
                 let audio = VideoAudio {
                     start: from,
                     sample_rate: track.rate,
                     channels: track.channels,
                 };
-                world.insert(p, (audio,));
+                registry.insert(p, (audio,));
             }
         }
     }
 }
 
 /// Forgets player `p`: despawns the texture it was given and clears its PCM.
-fn drop_player(world: &mut World, p: Entity, old: Player) {
+fn drop_player(registry: &mut Registry, p: Entity, old: Player) {
     if let Some(t) = old.texture {
-        world.despawn(t);
-        if let Some(v) = world.get_mut::<UiVideo>(p).filter(|v| v.texture == Some(t)) {
+        registry.despawn(t);
+        if let Some(v) = registry.get_mut::<UiVideo>(p).filter(|v| v.texture == Some(t)) {
             v.texture = None;
         }
     }
     if old.pcm {
-        let blob = world.register_blob(PCM_BLOB);
-        world.remove_blob(p, blob);
+        let blob = registry.register_blob(PCM_BLOB);
+        registry.remove_blob(p, blob);
     }
 }
 

@@ -22,10 +22,10 @@ fn seeds_expand_through_splitmix64() {
 fn the_logic_singleton_holds_a_seeded_rng_and_entities_get_their_own_streams() {
     let mut app = App::new();
     app.add_module(LogicModule).unwrap();
-    let logic = app.world.find_singleton(LOGIC).unwrap();
-    assert_eq!(*app.world.get::<Rng>(logic).unwrap(), Rng::seeded(0));
+    let logic = app.registry.find_singleton(LOGIC).unwrap();
+    assert_eq!(*app.registry.get::<Rng>(logic).unwrap(), Rng::seeded(0));
 
-    let (a, b) = (app.world.spawn_empty(), app.world.spawn_empty());
+    let (a, b) = (app.registry.spawn_empty(), app.registry.spawn_empty());
     let mut ra = Rng::for_entity(7, a);
     assert_eq!(ra, Rng::for_entity(7, a));
     assert_ne!(ra, Rng::for_entity(7, b));

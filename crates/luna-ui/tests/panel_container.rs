@@ -9,11 +9,11 @@ use luna_ui::*;
 fn panel_with_margins(ui: &mut UiTestApp, margins: [f32; 4]) -> Entity {
     let root = ui.root;
     let panel = ui.spawn("panel_container", root);
-    let style = ui.world().spawn((UiStyleBoxEmpty {
+    let style = ui.registry().spawn((UiStyleBoxEmpty {
         content_margins: margins,
     },));
     set_override(
-        ui.world(),
+        ui.registry(),
         panel,
         "panel",
         ThemeValue::StyleBox(Some(style)),
@@ -37,7 +37,7 @@ fn the_style_box_affects_layout_and_minimum_size() {
     let panel = panel_with_margins(&mut ui, [5.0, 6.0, 7.0, 8.0]);
     let child = ui.spawn("control", panel);
     ui.place(child).min_size = [20.0, 10.0];
-    set_size(ui.world(), panel, [100.0, 80.0], false).unwrap();
+    set_size(ui.registry(), panel, [100.0, 80.0], false).unwrap();
     ui.step();
     assert_eq!(ui.position(child), [5.0, 6.0]);
     assert_eq!(ui.size(child), [88.0, 66.0]);
@@ -75,7 +75,7 @@ fn without_an_override_the_default_theme_s_panel_has_no_margins() {
     ui.place(child).min_size = [20.0, 10.0];
     ui.step();
     assert_eq!(ui.get::<UiMeasure>(panel).min, [20.0, 10.0]);
-    let style = resolve(ui.world(), panel, DATA_STYLEBOX, "panel", "").entity();
-    let b = *ui.world().get::<UiStyleBoxFlat>(style.unwrap()).unwrap();
+    let style = resolve(ui.registry(), panel, DATA_STYLEBOX, "panel", "").entity();
+    let b = *ui.registry().get::<UiStyleBoxFlat>(style.unwrap()).unwrap();
     assert_eq!(b.bg_color, [0.1, 0.1, 0.1, 0.6]);
 }

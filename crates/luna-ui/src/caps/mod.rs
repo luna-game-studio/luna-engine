@@ -27,7 +27,7 @@ fn entity_at(args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
 
 fn node_at(app: &App, args: &Value, key: &str) -> Result<Entity, CapError> {
     let e = entity_at(args, key)?.ok_or_else(|| invalid(format!("`{key}` is required")))?;
-    tree::node(&app.world, e).map_err(CapError::Failed)?;
+    tree::node(&app.registry, e).map_err(CapError::Failed)?;
     Ok(e)
 }
 

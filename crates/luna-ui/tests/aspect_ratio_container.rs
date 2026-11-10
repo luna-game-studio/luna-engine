@@ -10,7 +10,7 @@ fn aspect(size: [f32; 2]) -> (UiTestApp, Entity, Entity) {
     let mut ui = UiTestApp::new();
     let a = ui.spawn("aspect", ui.root);
     let child = ui.spawn("control", a);
-    set_size(ui.world(), a, size, false).unwrap();
+    set_size(ui.registry(), a, size, false).unwrap();
     ui.step();
     (ui, a, child)
 }
@@ -30,7 +30,7 @@ fn default_properties() {
 fn aspect_ratio() {
     let (mut ui, a, child) = aspect([200.0, 100.0]);
     assert_eq!(ui.size(child), [100.0, 100.0]);
-    set_size(ui.world(), a, [100.0, 200.0], false).unwrap();
+    set_size(ui.registry(), a, [100.0, 200.0], false).unwrap();
     ui.step();
     assert_eq!(ui.size(child), [100.0, 100.0]);
     ui.get_mut::<UiAspect>(a).ratio = 2.0;
@@ -39,7 +39,7 @@ fn aspect_ratio() {
     ui.get_mut::<UiAspect>(a).ratio = 0.5;
     ui.step();
     assert_eq!(ui.size(child), [100.0, 200.0]);
-    set_size(ui.world(), a, [200.0, 100.0], false).unwrap();
+    set_size(ui.registry(), a, [200.0, 100.0], false).unwrap();
     ui.step();
     assert_eq!(ui.size(child), [50.0, 100.0]);
 }
@@ -63,7 +63,7 @@ fn stretch_modes() {
     };
     let wide = sizes(&mut ui);
     assert_eq!(wide, [[100.0; 2], [200.0; 2], [100.0; 2], [200.0; 2]]);
-    set_size(ui.world(), a, [100.0, 200.0], false).unwrap();
+    set_size(ui.registry(), a, [100.0, 200.0], false).unwrap();
     let tall = sizes(&mut ui);
     assert_eq!(tall, [[100.0; 2], [100.0; 2], [200.0; 2], [200.0; 2]]);
 }

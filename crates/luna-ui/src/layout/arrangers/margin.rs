@@ -1,6 +1,6 @@
 //! `UiMargin`: every child inside the theme's `margin_*` constants, as Godot's MarginContainer.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{Kid, Me, largest};
 use crate::style::{DATA_CONSTANT, value};
@@ -17,9 +17,9 @@ component! {
 pub struct Margin(pub [i32; 4]);
 
 impl Margin {
-    pub fn of(world: &World, e: Entity) -> Margin {
+    pub fn of(registry: &Registry, e: Entity) -> Margin {
         let side = ["margin_left", "margin_top", "margin_right", "margin_bottom"];
-        Margin(side.map(|n| value(world, e, DATA_CONSTANT, n).int()))
+        Margin(side.map(|n| value(registry, e, DATA_CONSTANT, n).int()))
     }
 
     /// Left + right, top + bottom.

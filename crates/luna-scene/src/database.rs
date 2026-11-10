@@ -1,5 +1,5 @@
 //! The asset database of `luna.assets`: the project root, its [`Index`], the importers, and
-//! the asset entities loaded from it by id. Code that holds only the World reaches it through
+//! the asset entities loaded from it by id. Code that holds only the Registry reaches it through
 //! [`find`], [`find_path`], [`load_asset`] and [`load_path`].
 
 use std::collections::{BTreeMap, HashMap};
@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use luna_app::{CapError, ModuleCache};
-use luna_ecs::{Entity, Prefab, World};
+use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
 use crate::assets::Asset;
@@ -77,13 +77,13 @@ pub(crate) type Shared = Arc<Mutex<Database>>;
 
 static DATABASE: ModuleCache<Mutex<Database>> = ModuleCache::new();
 
-/// Makes `db` the database of `world`; its owner is the module's capabilities and entries.
-pub(crate) fn publish(world: &World, db: &Shared) {
-    DATABASE.set(world, db);
+/// Makes `db` the database of `registry`; its owner is the module's capabilities and entries.
+pub(crate) fn publish(registry: &Registry, db: &Shared) {
+    DATABASE.set(registry, db);
 }
 
-pub(crate) fn get(world: &World) -> Option<Shared> {
-    DATABASE.get(world)
+pub(crate) fn get(registry: &Registry) -> Option<Shared> {
+    DATABASE.get(registry)
 }
 
 pub(crate) fn lock(db: &Shared) -> MutexGuard<'_, Database> {
@@ -226,29 +226,29 @@ pub(crate) fn write(root: &str, path: &str, bytes: &[u8]) -> Result<(), CapError
 }
 
 /// The asset entity with id `id`, if loaded or imported.
-pub fn find(world: &World, id: u64) -> Option<Entity> {
-    let db = get(world)?;
+pub fn find(registry: &Registry, id: u64) -> Option<Entity> {
+    let db = get(registry)?;
     let e = *lock(&db).loaded.get(&id)?;
-    (world.get::<AssetId>(e).map(|a| a.id) == Some(id)).then_some(e)
+    (registry.get::<AssetId>(e).map(|a| a.id) == Some(id)).then_some(e)
 }
 
 /// The asset entity of the file at `path` (relative to the project root), if loaded or
 /// imported.
-pub fn find_path(world: &World, path: &str) -> Option<Entity> {
+pub fn find_path(registry: &Registry, path: &str) -> Option<Entity> {
     let path = normalize(path).ok()?;
-    let id = lock(&get(world)?).id_of(&path)?;
-    find(world, id)
+    let id = lock(&get(registry)?).id_of(&path)?;
+    find(registry, id)
 }
 
 /// The path in the project of the asset with id `id`.
-pub fn asset_path(world: &World, id: u64) -> Option<String> {
-    Some(lock(&get(world)?).path_of(id)?.to_string())
+pub fn asset_path(registry: &Registry, id: u64) -> Option<String> {
+    Some(lock(&get(registry)?).path_of(id)?.to_string())
 }
 
 /// The asset that replaced part `part` of the import with id `id` (`use=` in its description),
 /// with the rest of the part path below it.
-pub(crate) fn used(world: &World, id: u64, part: &str) -> Option<AssetRef> {
-    let db = get(world)?;
+pub(crate) fn used(registry: &Registry, id: u64, part: &str) -> Option<AssetRef> {
+    let db = get(registry)?;
     let db = lock(&db);
     db.used.get(&id)?.iter().find_map(|(p, to)| {
         let rest = part.strip_prefix(p.as_str())?;
@@ -268,14 +268,14 @@ pub(crate) fn used(world: &World, id: u64, part: &str) -> Option<AssetRef> {
 }
 
 /// Any entity holding `AssetId` `id`, prefab or not.
-pub(crate) fn held(world: &mut World, id: u64) -> Option<Entity> {
+pub(crate) fn held(registry: &mut Registry, id: u64) -> Option<Entity> {
     let mut found = None;
-    world
+    registry
         .query::<(Entity, &AssetId)>()
-        .for_each(world, |(e, a)| found = found.or((a.id == id).then_some(e)));
-    world
+        .for_each(registry, |(e, a)| found = found.or((a.id == id).then_some(e)));
+    registry
         .query::<(Entity, &AssetId, &Prefab)>()
-        .for_each(world, |(e, a, _)| {
+        .for_each(registry, |(e, a, _)| {
             found = found.or((a.id == id).then_some(e))
         });
     found
@@ -289,12 +289,12 @@ fn id_text(id: u64) -> String {
 /// it, loaded (an entity file, recursively through its references) or imported (a source).
 /// An id the index does not know falls back to the file at the path hint `hint`, with a
 /// warning; its asset may have another id.
-pub fn load_asset(world: &mut World, id: u64, hint: &str) -> Result<Entity, String> {
-    if let Some(e) = find(world, id) {
+pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity, String> {
+    if let Some(e) = find(registry, id) {
         return Ok(e);
     }
-    let db = get(world);
-    if let Some(e) = held(world, id) {
+    let db = get(registry);
+    if let Some(e) = held(registry, id) {
         if let Some(db) = &db {
             lock(db).loaded.insert(id, e);
         }
@@ -305,17 +305,17 @@ pub fn load_asset(world: &mut World, id: u64, hint: &str) -> Result<Entity, Stri
     };
     let mounted = lock(&db).mounted(id);
     if let Some(entry) = mounted {
-        return load_mounted(world, &db, id, entry);
+        return load_mounted(registry, &db, id, entry);
     }
     let path = lock(&db).path_of(id).map(str::to_string);
     match path {
-        Some(path) => load_path(world, &path),
+        Some(path) => load_path(registry, &path),
         None if !hint.is_empty() => {
             log::warn!(
                 "luna.assets: no file has the id {}; loading `{hint}`, the reference's path",
                 id_text(id)
             );
-            load_path(world, hint)
+            load_path(registry, hint)
         }
         None => Err(format!("no file of the project has the id {}", id_text(id))),
     }
@@ -324,38 +324,38 @@ pub fn load_asset(world: &mut World, id: u64, hint: &str) -> Result<Entity, Stri
 /// The asset of the file at `path` (relative to the project root): an entity file is read and
 /// loaded once, a scene as a prefab, a data kind live; a source, or its description, is
 /// imported.
-pub fn load_path(world: &mut World, path: &str) -> Result<Entity, String> {
+pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> {
     let path = normalize(path).map_err(|e| e.to_string())?;
-    let db = get(world).ok_or("luna.assets is not loaded")?;
+    let db = get(registry).ok_or("luna.assets is not loaded")?;
     let id = lock(&db).id_of(&path);
     if let Some(id) = id
-        && let Some(e) = find(world, id).or_else(|| held(world, id))
+        && let Some(e) = find(registry, id).or_else(|| held(registry, id))
     {
         lock(&db).loaded.insert(id, e);
         return Ok(e);
     }
     let mounted = id.and_then(|id| Some((id, lock(&db).mounted(id)?)));
     if let Some((id, entry)) = mounted {
-        return load_mounted(world, &db, id, entry);
+        return load_mounted(registry, &db, id, entry);
     }
     let description = lock(&db)
         .index
         .get(&path)
         .is_some_and(|e| e.kind == "import");
     if description {
-        return load_path(world, path.strip_suffix(".luna").unwrap());
+        return load_path(registry, path.strip_suffix(".luna").unwrap());
     }
     if is_source(&path) {
-        return crate::import::import(world, &db, &path, None, None, false)
+        return crate::import::import(registry, &db, &path, None, None, false)
             .map(|(e, _)| e)
             .map_err(|e| e.to_string());
     }
-    load_file(world, &db, &path, None)
+    load_file(registry, &db, &path, None)
 }
 
 /// Loads the assets the `from=` and `use=` attributes of `sections` name ([`load_asset`]); one
 /// that loads nothing is logged, and the reader reports it.
-pub(crate) fn load_named(world: &mut World, sections: &[luna_format::Section]) {
+pub(crate) fn load_named(registry: &mut Registry, sections: &[luna_format::Section]) {
     for (key, v) in sections.iter().flat_map(|s| &s.attrs) {
         if let (
             "from" | "use",
@@ -364,26 +364,26 @@ pub(crate) fn load_named(world: &mut World, sections: &[luna_format::Section]) {
             },
         ) = (key.as_str(), v)
             && let Ok(id) = luna_format::AssetId::parse(id)
-            && let Err(m) = load_asset(world, id.bits(), path)
+            && let Err(m) = load_asset(registry, id.bits(), path)
         {
             log::warn!("luna.assets: {m}");
         }
     }
 }
 
-/// The binary scene of entity file `doc` ([`crate::read_scene`] with the World's codecs): the
+/// The binary scene of entity file `doc` ([`crate::read_scene`] with the Registry's codecs): the
 /// assets its `from=` and `use=` attributes name are loaded first ([`load_asset`]), so
 /// composition finds them. A reference that loads nothing is reported by the reader.
 pub(crate) fn read_doc(
-    world: &mut World,
+    registry: &mut Registry,
     doc: &luna_format::Document,
 ) -> Result<Vec<u8>, Vec<luna_format::Error>> {
-    load_named(world, &doc.sections);
-    let by_id = crate::scene::assets_by_id(world);
-    let codecs = crate::api::codecs(world);
-    let world: &World = world;
-    let find = |id| find(world, id).or_else(|| by_id.get(&id).copied());
-    crate::text::read_scene(world, doc, &codecs, &find)
+    load_named(registry, &doc.sections);
+    let by_id = crate::scene::assets_by_id(registry);
+    let codecs = crate::api::codecs(registry);
+    let registry: &Registry = registry;
+    let find = |id| find(registry, id).or_else(|| by_id.get(&id).copied());
+    crate::text::read_scene(registry, doc, &codecs, &find)
 }
 
 /// Reads entity file `path` as the asset its header's id names: spawned, or with `into` read
@@ -391,7 +391,7 @@ pub(crate) fn read_doc(
 /// for a data kind. A new asset counts as loaded before its references are resolved, so files
 /// that reference each other load.
 pub(crate) fn load_file(
-    world: &mut World,
+    registry: &mut Registry,
     db: &Shared,
     path: &str,
     into: Option<Entity>,
@@ -405,43 +405,43 @@ pub(crate) fn load_file(
         .first()
         .map_or("", |s| s.kind.as_str())
         .to_string();
-    let scene = read_doc(world, &doc).map_err(|errors| {
+    let scene = read_doc(registry, &doc).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     })?;
-    let mut resolve = |w: &mut World, id: u64, hint: &str| load_asset(w, id, hint);
+    let mut resolve = |w: &mut Registry, id: u64, hint: &str| load_asset(w, id, hint);
     let (root, loaded) = match into {
         Some(target) => {
-            let all = load_into(world, target, &scene, &mut resolve)
+            let all = load_into(registry, target, &scene, &mut resolve)
                 .map_err(|e| format!("{path}: {e}"))?;
             (target, all)
         }
         None => {
-            let loaded = spawn_tree(world, &scene).map_err(|e| e.to_string())?;
-            (root_of(world, &loaded).map_err(|e| e.to_string())?, loaded)
+            let loaded = spawn_tree(registry, &scene).map_err(|e| e.to_string())?;
+            (root_of(registry, &loaded).map_err(|e| e.to_string())?, loaded)
         }
     };
-    let despawn = |world: &mut World| {
+    let despawn = |registry: &mut Registry| {
         for &e in &loaded {
-            world.despawn(e);
+            registry.despawn(e);
         }
     };
-    let Some(id) = world.get::<AssetId>(root).map(|a| a.id) else {
-        despawn(world);
+    let Some(id) = registry.get::<AssetId>(root).map(|a| a.id) else {
+        despawn(registry);
         return Err(format!("`{path}` has no `id=`, so it is no asset"));
     };
     let hash = fnv1a_128(&bytes);
     let asset = Asset {
-        kind: world.intern(&kind).0,
+        kind: registry.intern(&kind).0,
         importer: u32::MAX,
         key: [96, 64, 32, 0].map(|s| (hash >> s) as u32),
         state: Asset::READY,
         ..Asset::default()
     };
-    world.insert(root, (asset,));
+    registry.insert(root, (asset,));
     if kind == "scene" {
         for &e in &loaded {
-            world.insert(e, (Prefab {},));
+            registry.insert(e, (Prefab {},));
         }
     }
     let file = (path.to_string(), stat_of(&root_dir, path));
@@ -456,9 +456,9 @@ pub(crate) fn load_file(
         return Ok(root);
     }
     lock(db).loaded.insert(id, root);
-    if let Err(e) = resolve_refs(world, &loaded, &mut resolve) {
+    if let Err(e) = resolve_refs(registry, &loaded, &mut resolve) {
         lock(db).loaded.remove(&id);
-        despawn(world);
+        despawn(registry);
         return Err(format!("{path}: {e}"));
     }
     Ok(root)
@@ -469,34 +469,34 @@ pub(crate) fn load_file(
 /// holds its own), tagged `Prefab` for a `scene`, counted as loaded, then its references
 /// resolved.
 fn load_mounted(
-    world: &mut World,
+    registry: &mut Registry,
     db: &Shared,
     id: u64,
     (kind, path, scene): (String, String, Vec<u8>),
 ) -> Result<Entity, String> {
-    let loaded = spawn_tree(world, &scene).map_err(|e| format!("{path}: {e}"))?;
-    let root = root_of(world, &loaded).map_err(|e| format!("{path}: {e}"))?;
-    if world.get::<Asset>(root).is_none() {
+    let loaded = spawn_tree(registry, &scene).map_err(|e| format!("{path}: {e}"))?;
+    let root = root_of(registry, &loaded).map_err(|e| format!("{path}: {e}"))?;
+    if registry.get::<Asset>(root).is_none() {
         let asset = Asset {
-            kind: world.intern(&kind).0,
+            kind: registry.intern(&kind).0,
             importer: u32::MAX,
             state: Asset::READY,
             ..Asset::default()
         };
-        world.insert(root, (asset,));
+        registry.insert(root, (asset,));
     }
-    world.insert(root, (AssetId { id },));
+    registry.insert(root, (AssetId { id },));
     if kind == "scene" {
         for &e in &loaded {
-            world.insert(e, (Prefab {},));
+            registry.insert(e, (Prefab {},));
         }
     }
     lock(db).loaded.insert(id, root);
-    let resolved = resolve_refs(world, &loaded, &mut |w, id, hint| load_asset(w, id, hint));
+    let resolved = resolve_refs(registry, &loaded, &mut |w, id, hint| load_asset(w, id, hint));
     if let Err(e) = resolved {
         lock(db).loaded.remove(&id);
         for &e in &loaded {
-            world.despawn(e);
+            registry.despawn(e);
         }
         return Err(format!("{path}: {e}"));
     }
@@ -506,8 +506,8 @@ fn load_mounted(
 /// Mounts the pack `bytes`: from now on its entries win over the project's files and earlier
 /// mounts for the same id or path. An error says why the pack was refused; nothing is loaded
 /// then.
-pub fn mount(world: &World, bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<(), String> {
-    let db = get(world).ok_or("luna.assets is not loaded")?;
+pub fn mount(registry: &Registry, bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<(), String> {
+    let db = get(registry).ok_or("luna.assets is not loaded")?;
     let pack = Pack::read(bytes)?;
     lock(&db).mounts.push(pack);
     Ok(())
@@ -523,9 +523,9 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
 }
 
 /// Whether files of kind `kind` carry an id: scenes, data kinds, descriptions and presets.
-pub(crate) fn has_id(world: &World, kind: &str) -> bool {
+pub(crate) fn has_id(registry: &Registry, kind: &str) -> bool {
     matches!(kind, "scene" | "import" | "preset")
-        || crate::text::kinds(world).iter().any(|k| k.0 == kind)
+        || crate::text::kinds(registry).iter().any(|k| k.0 == kind)
 }
 
 /// The id of a section's `id=`.
@@ -562,7 +562,7 @@ pub(crate) fn refresh_hints(db: &Database, doc: &mut luna_format::Document) -> b
 /// the project has their assets now. With `keep`, the replaced file's comments stay on the
 /// sections and lines still there.
 pub(crate) fn save(
-    world: &World,
+    registry: &Registry,
     db: &Shared,
     path: &str,
     mut doc: luna_format::Document,
@@ -583,7 +583,7 @@ pub(crate) fn save(
         .first_mut()
         .ok_or_else(|| CapError::InvalidArgs("the text has no header section".into()))?;
     let mut id = None;
-    if has_id(world, &header.kind) {
+    if has_id(registry, &header.kind) {
         let d = lock(db);
         let mine = match header.kind.as_str() {
             "import" => path.strip_suffix(".luna").unwrap(),

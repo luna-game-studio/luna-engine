@@ -1,6 +1,6 @@
 use luna_ecs::{
     BlobId, ChangeCursor, ChannelId, Component, Entity, EventCursor, Hierarchy, QueryState,
-    ScalarKind, Symbol, World, component,
+    ScalarKind, Symbol, Registry, component,
 };
 
 use crate::TimerFired;
@@ -42,7 +42,7 @@ pub const CMP_GE: u32 = 5;
 pub const STATE_CURSORS_BLOB: &str = "luna-logic::state_cursors";
 /// The blob on the `luna.logic` singleton holding where `luna.logic.app_state` reads each
 /// channel: pairs of little-endian `u64`s, the symbol of the channel's record name and the
-/// sequence number of the next event to read. Being World data, a restored snapshot rewinds it.
+/// sequence number of the next event to read. Being Registry data, a restored snapshot rewinds it.
 pub const APP_STATE_CURSORS_BLOB: &str = "luna-logic::app_state_cursors";
 
 component! {
@@ -157,37 +157,37 @@ impl StateMachine {
 
 impl Transition {
     /// From state `from` to `to` when the machine's timer fires.
-    pub fn on_timer(world: &mut World, from: &str, to: &str) -> Self {
+    pub fn on_timer(registry: &mut Registry, from: &str, to: &str) -> Self {
         Transition {
-            from: world.intern(from).0,
-            to: world.intern(to).0,
+            from: registry.intern(from).0,
+            to: registry.intern(to).0,
             ..Default::default()
         }
     }
 
     /// From state `from` to `to` when an event aimed at the machine arrives on `channel`.
-    pub fn on_event(world: &mut World, from: &str, to: &str, channel: &str) -> Self {
+    pub fn on_event(registry: &mut Registry, from: &str, to: &str, channel: &str) -> Self {
         Transition {
             on: ON_EVENT,
-            channel: world.intern(channel).0,
-            ..Transition::on_timer(world, from, to)
+            channel: registry.intern(channel).0,
+            ..Transition::on_timer(registry, from, to)
         }
     }
 
     /// From state `from` to `to` while the machine's entity holds a tag in `tag`'s subtree
     /// (`present`), or holds none (`!present`).
-    pub fn on_tag(world: &mut World, from: &str, to: &str, tag: &str, present: bool) -> Self {
+    pub fn on_tag(registry: &mut Registry, from: &str, to: &str, tag: &str, present: bool) -> Self {
         Transition {
             on: if present { ON_TAG } else { ON_NO_TAG },
-            tag: world.intern(tag).0,
-            ..Transition::on_timer(world, from, to)
+            tag: registry.intern(tag).0,
+            ..Transition::on_timer(registry, from, to)
         }
     }
 
     /// From state `from` to `to` while `field` of the machine entity's `component` (a
     /// registered name) compares to `value` by `op` (a `CMP_*`).
     pub fn on_field(
-        world: &mut World,
+        registry: &mut Registry,
         from: &str,
         to: &str,
         component: &str,
@@ -197,23 +197,23 @@ impl Transition {
     ) -> Self {
         Transition {
             on: ON_FIELD,
-            component: world.intern(component).0,
-            field: world.intern(field).0,
+            component: registry.intern(component).0,
+            field: registry.intern(field).0,
             op,
             value,
-            ..Transition::on_timer(world, from, to)
+            ..Transition::on_timer(registry, from, to)
         }
     }
 }
 
 impl StateMachineDef {
     /// Spawns a definition entity with one child per transition.
-    pub fn spawn(world: &mut World, initial: &str, transitions: &[Transition]) -> Entity {
-        let initial = world.intern(initial).0;
-        let def = world.spawn((StateMachineDef { initial },));
+    pub fn spawn(registry: &mut Registry, initial: &str, transitions: &[Transition]) -> Entity {
+        let initial = registry.intern(initial).0;
+        let def = registry.spawn((StateMachineDef { initial },));
         for &t in transitions {
-            let child = world.spawn((t,));
-            world
+            let child = registry.spawn((t,));
+            registry
                 .attach(child, def, None)
                 .expect("both entities are alive");
         }
@@ -227,22 +227,22 @@ impl StateChanged {
     }
 }
 
-/// The `StateChanged` channel. Panics if `luna.logic` never loaded in this World.
-pub fn state_channel(world: &World) -> ChannelId {
-    world
+/// The `StateChanged` channel. Panics if `luna.logic` never loaded in this Registry.
+pub fn state_channel(registry: &Registry) -> ChannelId {
+    registry
         .channel_id(StateChanged::NAME)
         .expect("luna.logic registers the StateChanged channel at load")
 }
 
 /// Requests the app state `name`: `luna.logic.app_state` enters it at the start of the next
 /// `PreUpdate`.
-pub fn set_app_state(world: &mut World, name: &str) {
-    let next = world.intern(name).0;
-    let e = world.singleton(crate::LOGIC);
-    match world.get_mut::<StateMachine>(e) {
+pub fn set_app_state(registry: &mut Registry, name: &str) {
+    let next = registry.intern(name).0;
+    let e = registry.singleton(crate::LOGIC);
+    match registry.get_mut::<StateMachine>(e) {
         Some(m) => m.next = next,
         None => {
-            world.insert(
+            registry.insert(
                 e,
                 (StateMachine {
                     next,
@@ -254,8 +254,8 @@ pub fn set_app_state(world: &mut World, name: &str) {
 }
 
 /// The current app state, if one was entered.
-pub fn app_state(world: &World) -> Option<Symbol> {
-    let m = world.get::<StateMachine>(world.find_singleton(crate::LOGIC)?)?;
+pub fn app_state(registry: &Registry) -> Option<Symbol> {
+    let m = registry.get::<StateMachine>(registry.find_singleton(crate::LOGIC)?)?;
     (m.state != NONE).then_some(Symbol(m.state))
 }
 
@@ -300,7 +300,7 @@ impl Seen<'_> {
 
     /// Evaluates the tag and field conditions of `machines` (those [`Seen::wants_probe`]) that
     /// leave their current state.
-    pub(crate) fn probe(&mut self, world: &World, machines: &[(Entity, StateMachine)]) {
+    pub(crate) fn probe(&mut self, registry: &Registry, machines: &[(Entity, StateMachine)]) {
         for (entity, m) in machines {
             if !self.wants_probe(m) {
                 continue;
@@ -309,9 +309,9 @@ impl Seen<'_> {
             for (i, t) in def.transitions.iter().enumerate() {
                 let holds = (t.from == NONE || t.from == m.state)
                     && match t.on {
-                        ON_TAG => tagged(world, *entity, t.tag),
-                        ON_NO_TAG => !tagged(world, *entity, t.tag),
-                        ON_FIELD => compare(world, *entity, t),
+                        ON_TAG => tagged(registry, *entity, t.tag),
+                        ON_NO_TAG => !tagged(registry, *entity, t.tag),
+                        ON_FIELD => compare(registry, *entity, t),
                         _ => false,
                     };
                 if holds {
@@ -353,20 +353,20 @@ impl Seen<'_> {
 }
 
 /// Whether `e` holds a tag in `root`'s subtree, spilled tags included.
-fn tagged(world: &World, e: Entity, root: u32) -> bool {
-    crate::tags_of(world, e)
-        .any(|t| std::iter::successors(Some(t), |&s| world.symbol_parent(s)).any(|s| s.0 == root))
+fn tagged(registry: &Registry, e: Entity, root: u32) -> bool {
+    crate::tags_of(registry, e)
+        .any(|t| std::iter::successors(Some(t), |&s| registry.symbol_parent(s)).any(|s| s.0 == root))
 }
 
 /// Whether the field compare of `t` holds on `e`.
-fn compare(world: &World, e: Entity, t: &Transition) -> bool {
-    let name = |s: u32| world.symbol_name(Symbol(s));
-    let Some(id) = name(t.component).and_then(|n| world.component_id_by_name(n)) else {
+fn compare(registry: &Registry, e: Entity, t: &Transition) -> bool {
+    let name = |s: u32| registry.symbol_name(Symbol(s));
+    let Some(id) = name(t.component).and_then(|n| registry.component_id_by_name(n)) else {
         return false;
     };
-    let desc = world.component_desc(id).expect("registered");
+    let desc = registry.component_desc(id).expect("registered");
     let field = name(t.field).and_then(|n| desc.fields.iter().find(|f| f.name == n));
-    let (Some(f), Some(p)) = (field.filter(|f| f.count == 1), world.get_raw(e, id)) else {
+    let (Some(f), Some(p)) = (field.filter(|f| f.count == 1), registry.get_raw(e, id)) else {
         return false;
     };
     // SAFETY: a registered descriptor's fields lie inside the component's bytes.
@@ -429,32 +429,32 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    pub(crate) fn new(world: &mut World, blob: &str) -> Watch {
+    pub(crate) fn new(registry: &mut Registry, blob: &str) -> Watch {
         let ids = [
-            world.register::<StateMachineDef>(),
-            world.register::<Transition>(),
-            world.register::<Hierarchy>(),
+            registry.register::<StateMachineDef>(),
+            registry.register::<Transition>(),
+            registry.register::<Hierarchy>(),
         ];
-        let timers = world.channel_cursor(crate::timer_channel(world));
+        let timers = registry.channel_cursor(crate::timer_channel(registry));
         Watch {
-            blob: world.register_blob(blob),
-            all_defs: world.query(),
-            logs: ids.map(|id| world.track_changes(id)),
+            blob: registry.register_blob(blob),
+            all_defs: registry.query(),
+            logs: ids.map(|id| registry.track_changes(id)),
             defs: Vec::new(),
             synced: false,
-            channels: vec![(world.intern(TimerFired::NAME).0, timers, None)],
+            channels: vec![(registry.intern(TimerFired::NAME).0, timers, None)],
             pending: Vec::new(),
         }
     }
 
     /// Syncs the definitions and reads the events since the last call.
-    pub(crate) fn gather(&mut self, world: &mut World) -> Seen<'_> {
-        self.sync(world);
+    pub(crate) fn gather(&mut self, registry: &mut Registry) -> Seen<'_> {
+        self.sync(registry);
         for s in std::mem::take(&mut self.pending) {
-            self.watch(world, s);
+            self.watch(registry, s);
         }
-        let logic = world.find_singleton(crate::LOGIC);
-        if let Some(saved) = logic.and_then(|e| world.blob(e, self.blob)) {
+        let logic = registry.find_singleton(crate::LOGIC);
+        if let Some(saved) = logic.and_then(|e| registry.blob(e, self.blob)) {
             for &[symbol, next] in saved.as_chunks::<8>().0.as_chunks::<2>().0 {
                 let symbol = u32::try_from(u64::from_le_bytes(symbol)).unwrap_or(NONE);
                 if let Some(c) = self.channels.iter_mut().find(|c| c.0 == symbol) {
@@ -464,7 +464,7 @@ impl Watch {
         }
 
         let (timers, channels) = self.channels.split_first_mut().expect("TimerFired");
-        let mut fired: Vec<Entity> = read(world, &mut timers.1)
+        let mut fired: Vec<Entity> = read(registry, &mut timers.1)
             .map(|ev| TimerFired::from_bytes(ev.record).entity)
             .collect();
         fired.sort();
@@ -472,7 +472,7 @@ impl Watch {
 
         let mut events = Vec::new();
         for (channel, cursor, at) in channels {
-            events.extend(read(world, cursor).map(|ev| {
+            events.extend(read(registry, cursor).map(|ev| {
                 let target = at.and_then(|at| {
                     let bits = ev.record[at..at + 8]
                         .try_into()
@@ -490,8 +490,8 @@ impl Watch {
                 .flat_map(|(s, c, _)| [*s as u64, c.next])
                 .flat_map(u64::to_le_bytes)
                 .collect();
-            if world.blob(logic, self.blob) != Some(&positions[..]) {
-                world.set_blob(logic, self.blob, positions);
+            if registry.blob(logic, self.blob) != Some(&positions[..]) {
+                registry.set_blob(logic, self.blob, positions);
             }
         }
         Seen {
@@ -504,11 +504,11 @@ impl Watch {
 
     /// Brings the cached definitions up to date: the logged entities and their parents are
     /// looked at again; after a missed log, every definition.
-    fn sync(&mut self, world: &mut World) {
+    fn sync(&mut self, registry: &mut Registry) {
         let mut dirty = Vec::new();
         let mut missed = !self.synced;
         for log in &mut self.logs {
-            match world.read_changes(log) {
+            match registry.read_changes(log) {
                 Some(es) => dirty.extend_from_slice(es),
                 None => missed = true,
             }
@@ -516,34 +516,34 @@ impl Watch {
         if missed {
             self.defs.clear();
             dirty.clear();
-            self.all_defs.for_each(world, |(e, _)| dirty.push(e));
+            self.all_defs.for_each(registry, |(e, _)| dirty.push(e));
         } else {
-            let parents: Vec<Entity> = dirty.iter().filter_map(|&e| world.parent(e)).collect();
+            let parents: Vec<Entity> = dirty.iter().filter_map(|&e| registry.parent(e)).collect();
             dirty.extend(parents);
         }
         self.synced = true;
         dirty.sort();
         dirty.dedup();
         for e in dirty {
-            self.refresh(world, e);
+            self.refresh(registry, e);
         }
     }
 
     /// Caches the definition on `e` again, or drops it if `e` holds none.
-    fn refresh(&mut self, world: &World, e: Entity) {
+    fn refresh(&mut self, registry: &Registry, e: Entity) {
         let at = self.defs.binary_search_by_key(&e, |d| d.entity);
-        let Some(d) = world.get::<StateMachineDef>(e) else {
+        let Some(d) = registry.get::<StateMachineDef>(e) else {
             if let Ok(i) = at {
                 self.defs.remove(i);
             }
             return;
         };
-        let transitions: Vec<Transition> = (world.children(e))
-            .filter_map(|c| world.get::<Transition>(c).copied())
+        let transitions: Vec<Transition> = (registry.children(e))
+            .filter_map(|c| registry.get::<Transition>(c).copied())
             .collect();
         for t in &transitions {
             if t.on == ON_EVENT && !self.channels.iter().any(|c| c.0 == t.channel) {
-                self.watch(world, t.channel);
+                self.watch(registry, t.channel);
             }
         }
         let def = Def {
@@ -561,34 +561,34 @@ impl Watch {
 
     /// Starts reading the channel named by `symbol` from its end, or remembers it until it is
     /// registered.
-    fn watch(&mut self, world: &World, symbol: u32) {
-        let Some(id) = world
+    fn watch(&mut self, registry: &Registry, symbol: u32) {
+        let Some(id) = registry
             .symbol_name(Symbol(symbol))
-            .and_then(|n| world.channel_id(n))
+            .and_then(|n| registry.channel_id(n))
         else {
             if !self.pending.contains(&symbol) {
                 self.pending.push(symbol);
             }
             return;
         };
-        let record = &world.channel_desc(id).expect("registered").record;
+        let record = &registry.channel_desc(id).expect("registered").record;
         let at = record
             .fields
             .iter()
             .find(|f| f.kind == ScalarKind::Entity)
             .map(|f| f.offset as usize);
-        self.channels.push((symbol, world.channel_cursor(id), at));
+        self.channels.push((symbol, registry.channel_cursor(id), at));
     }
 }
 
 /// The events after the cursor; a reader that fell behind starts at the oldest event kept.
 fn read<'a>(
-    world: &'a World,
+    registry: &'a Registry,
     cursor: &mut EventCursor,
 ) -> impl Iterator<Item = luna_ecs::Event<'a>> + use<'a> {
-    match world.read_events(cursor) {
+    match registry.read_events(cursor) {
         Ok(evs) => evs,
-        Err(_) => world
+        Err(_) => registry
             .read_events(cursor)
             .expect("the cursor moved to a kept event"),
     }

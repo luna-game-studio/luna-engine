@@ -15,13 +15,13 @@ use luna_ui::*;
 
 fn list(ui: &mut UiTestApp, size: [f32; 2]) -> Entity {
     let l = ui.spawn("item_list", ui.root);
-    set_size(ui.world(), l, size, false).unwrap();
+    set_size(ui.registry(), l, size, false).unwrap();
     l
 }
 
 fn add(ui: &mut UiTestApp, l: Entity, text: &str) -> Entity {
     let it = ui.spawn("list_item", l);
-    text::set_text(ui.world(), it, text);
+    text::set_text(ui.registry(), it, text);
     it
 }
 
@@ -39,7 +39,7 @@ fn line_height(ui: &mut UiTestApp) -> f32 {
     let it = add(ui, l, "Ag");
     ui.step();
     let h = ui.get::<UiMeasure>(it).min[1] - 4.0;
-    ui.world().despawn(l);
+    ui.registry().despawn(l);
     ui.step();
     h
 }
@@ -67,7 +67,7 @@ fn ev(kind: &str, item: Entity, i0: i64, i1: i64) -> (String, Option<Entity>, i6
 /// The middle of item `it` in physical pixels (scale 1, the list at the root's origin).
 fn at(ui: &UiTestApp, it: Entity) -> [f32; 2] {
     let r = ui.get::<UiRect>(it);
-    let l = ui.get::<UiRect>(ui.app.world.parent(it).unwrap());
+    let l = ui.get::<UiRect>(ui.app.registry.parent(it).unwrap());
     [
         l.position[0] + r.position[0] + r.size[0] / 2.0,
         l.position[1] + r.position[1] + r.size[1] / 2.0,
@@ -113,9 +113,9 @@ fn an_item_list_starts_with_godots_defaults() {
     let it = ui.get::<UiListItem>(items[0]);
     assert!(it.selectable && !it.selected && !it.disabled);
     assert_eq!(ui.get::<UiMouse>(items[0]).filter, MOUSE_IGNORE);
-    assert_eq!(list_items(ui.world(), l), items);
+    assert_eq!(list_items(ui.registry(), l), items);
     // The scroll bars are parts, not items.
-    let [v, h] = item_list_scroll_bars(ui.world(), l).unwrap();
+    let [v, h] = item_list_scroll_bars(ui.registry(), l).unwrap();
     assert!(!ui.get::<UiCanvas>(v).visible && !ui.get::<UiCanvas>(h).visible);
 }
 
@@ -136,19 +136,19 @@ fn unlimited_columns_fit_the_width_and_wrap_into_rows() {
     let mut ui = UiTestApp::new();
     let fh = line_height(&mut ui);
     let l = list(&mut ui, [100.0, 300.0]);
-    let [v, _] = item_list_scroll_bars(ui.world(), l).unwrap();
+    let [v, _] = item_list_scroll_bars(ui.registry(), l).unwrap();
     for i in 0..7 {
         add(&mut ui, l, &format!("item {i}"));
     }
     ui.step();
     let vbar = ui.get::<UiMeasure>(v).min[0];
     // Three 54-unit columns fit with room to spare for the vertical bar Godot sets aside.
-    set_size(ui.world(), l, [8.0 + 162.0 + vbar + 10.0, 300.0], false).unwrap();
+    set_size(ui.registry(), l, [8.0 + 162.0 + vbar + 10.0, 300.0], false).unwrap();
     let s = ui.get_mut::<UiItemList>(l);
     s.max_columns = 0;
     s.fixed_column_width = 50;
     ui.step();
-    let items = list_items(ui.world(), l);
+    let items = list_items(ui.registry(), l);
     let h = (fh + 4.0).trunc();
     let pos: Vec<[f32; 2]> = items.iter().map(|&i| ui.position(i)).collect();
     assert_eq!(
@@ -191,7 +191,7 @@ fn auto_height_and_auto_width_make_the_content_the_minimum() {
     );
     // The list grew to it, so nothing scrolls.
     assert_eq!(ui.size(l)[1], 3.0 * h + 8.0);
-    let [v, _] = item_list_scroll_bars(ui.world(), l).unwrap();
+    let [v, _] = item_list_scroll_bars(ui.registry(), l).unwrap();
     assert!(!ui.get::<UiCanvas>(v).visible);
 }
 
@@ -199,7 +199,7 @@ fn auto_height_and_auto_width_make_the_content_the_minimum() {
 fn a_left_icon_sits_beside_the_text_and_a_top_icon_above_it() {
     let mut ui = UiTestApp::new();
     let fh = line_height(&mut ui);
-    let tex = draw::spawn_texture(ui.world(), 16, 16, vec![255; 16 * 16 * 4]);
+    let tex = draw::spawn_texture(ui.registry(), 16, 16, vec![255; 16 * 16 * 4]);
     let l = list(&mut ui, [300.0, 300.0]);
     let it = add(&mut ui, l, "abc");
     let bare = add(&mut ui, l, "abc");
@@ -231,7 +231,7 @@ fn select_and_deselect_follow_the_select_mode_and_emit_nothing() {
     let mut ui = UiTestApp::new();
     let (l, items) = filled(&mut ui, [100.0, 200.0], &["a", "b", "c"]);
     ui.events();
-    let w = ui.world();
+    let w = ui.registry();
     select_item(w, l, items[0], true).unwrap();
     select_item(w, l, items[1], false).unwrap();
     // Single mode keeps one.
@@ -420,7 +420,7 @@ fn pressing_a_selected_item_selects_it_alone_on_release_unless_the_pointer_moves
     let mut ui = UiTestApp::new();
     let (l, items) = filled(&mut ui, [100.0, 300.0], &["a", "b", "c"]);
     ui.get_mut::<UiItemList>(l).select_mode = LIST_SELECT_MULTI;
-    let w = ui.world();
+    let w = ui.registry();
     select_item(w, l, items[0], false).unwrap();
     select_item(w, l, items[1], false).unwrap();
     ui.step();
@@ -430,10 +430,10 @@ fn pressing_a_selected_item_selects_it_alone_on_release_unless_the_pointer_moves
     assert!(sent(&mut ui).is_empty(), "the press waits for its release");
     ui.mouse_button(p, MouseButton::Left, false);
     assert_eq!(sent(&mut ui), vec![ev("multi_selected", items[1], 1, 1)]);
-    assert_eq!(selected_items(ui.world(), l), vec![items[1]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[1]]);
 
     // Moving between press and release keeps the selection (a drag may start from it).
-    select_item(ui.world(), l, items[2], false).unwrap();
+    select_item(ui.registry(), l, items[2], false).unwrap();
     ui.step();
     // Far enough from the last press not to be a double click.
     let p = at(&ui, items[2]);
@@ -441,7 +441,7 @@ fn pressing_a_selected_item_selects_it_alone_on_release_unless_the_pointer_moves
     ui.mouse_motion([p[0] + 1.0, p[1]]);
     ui.mouse_button([p[0] + 1.0, p[1]], MouseButton::Left, false);
     assert!(sent(&mut ui).is_empty());
-    assert_eq!(selected_items(ui.world(), l), vec![items[1], items[2]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[1], items[2]]);
 }
 
 #[test]
@@ -467,7 +467,7 @@ fn toggle_mode_flips_the_pressed_item_and_makes_it_current() {
     let evs = sent(&mut ui);
     assert_eq!(evs[0], ev("multi_selected", items[0], 0, 0));
     assert_eq!(ui.get::<UiItemListState>(l).current, Some(items[0]));
-    assert_eq!(selected_items(ui.world(), l), vec![items[1]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[1]]);
 }
 
 #[test]
@@ -475,28 +475,28 @@ fn arrows_move_and_select_in_single_mode_and_the_first_row_lets_focus_move_on() 
     let mut ui = UiTestApp::new();
     // Focus moves between controls under one root control.
     let top = ui.spawn("control", ui.root);
-    set_size(ui.world(), top, [300.0, 300.0], false).unwrap();
+    set_size(ui.registry(), top, [300.0, 300.0], false).unwrap();
     let above = ui.spawn("button", top);
-    set_size(ui.world(), above, [50.0, 20.0], false).unwrap();
+    set_size(ui.registry(), above, [50.0, 20.0], false).unwrap();
     let l = ui.spawn("item_list", top);
     let rect = UiRect {
         position: [0.0, 40.0],
         size: [100.0, 200.0],
     };
-    set_rect(ui.world(), l, rect).unwrap();
+    set_rect(ui.registry(), l, rect).unwrap();
     let items: Vec<Entity> = ["a", "b", "c"].iter().map(|t| add(&mut ui, l, t)).collect();
     ui.step();
-    grab_focus(ui.world(), l).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
     ui.step();
     ui.events();
     ui.key("ArrowDown", true);
     assert_eq!(sent(&mut ui), vec![ev("item_selected", items[0], 0, 0)]);
     ui.key("ArrowDown", true);
     ui.key("ArrowDown", true);
-    assert_eq!(selected_items(ui.world(), l), vec![items[2]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[2]]);
     // The end of the list holds the focus.
     ui.key("ArrowDown", true);
-    assert_eq!(selected_items(ui.world(), l), vec![items[2]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[2]]);
     assert!(ui.state(l) & STATE_FOCUSED != 0);
     ui.events();
     ui.key("ArrowUp", true);
@@ -518,7 +518,7 @@ fn shift_arrows_select_a_range_from_the_anchor_and_ui_select_toggles() {
     let mut ui = UiTestApp::new();
     let (l, items) = filled(&mut ui, [100.0, 300.0], &["a", "b", "c", "d"]);
     ui.get_mut::<UiItemList>(l).select_mode = LIST_SELECT_MULTI;
-    grab_focus(ui.world(), l).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
     ui.step();
     ui.click(at(&ui, items[1]));
     ui.events();
@@ -543,7 +543,7 @@ fn shift_arrows_select_a_range_from_the_anchor_and_ui_select_toggles() {
             ev("multi_selected", items[0], 0, 1)
         ]
     );
-    assert_eq!(selected_items(ui.world(), l), vec![items[0], items[1]]);
+    assert_eq!(selected_items(ui.registry(), l), vec![items[0], items[1]]);
     // Releasing Shift forgets the anchor.
     ui.key("Shift", false);
     ui.key("ArrowDown", true);
@@ -558,8 +558,8 @@ fn shift_arrows_select_a_range_from_the_anchor_and_ui_select_toggles() {
 fn ui_accept_activates_the_current_item_unless_it_is_disabled() {
     let mut ui = UiTestApp::new();
     let (l, items) = filled(&mut ui, [100.0, 300.0], &["a", "b"]);
-    grab_focus(ui.world(), l).unwrap();
-    select_item(ui.world(), l, items[1], true).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
+    select_item(ui.registry(), l, items[1], true).unwrap();
     ui.step();
     ui.events();
     ui.key("Enter", true);
@@ -577,7 +577,7 @@ fn typing_jumps_to_the_next_item_starting_with_the_text_and_a_repeated_letter_cy
         [100.0, 300.0],
         &["Apple", "avocado", "Banana", "apricot"],
     );
-    grab_focus(ui.world(), l).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
     ui.step();
     ui.events();
     ui.key("b", true);
@@ -607,7 +607,7 @@ fn a_long_list_shows_its_bar_scrolls_by_the_wheel_and_follows_the_keyboard() {
     let texts: Vec<String> = (0..30).map(|i| format!("item {i}")).collect();
     let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
     let (l, items) = filled(&mut ui, [100.0, 108.0], &refs);
-    let [v, h] = item_list_scroll_bars(ui.world(), l).unwrap();
+    let [v, h] = item_list_scroll_bars(ui.registry(), l).unwrap();
     ui.step();
     let row = (fh + 4.0).trunc();
     assert!(ui.get::<UiCanvas>(v).visible);
@@ -625,8 +625,8 @@ fn a_long_list_shows_its_bar_scrolls_by_the_wheel_and_follows_the_keyboard() {
     assert_eq!(ui.position(items[0])[1], 4.0 - 12.0);
 
     // Selecting the last item by keyboard scrolls it into view.
-    grab_focus(ui.world(), l).unwrap();
-    select_item(ui.world(), l, items[28], true).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
+    select_item(ui.registry(), l, items[28], true).unwrap();
     ui.step();
     ui.key("ArrowDown", true);
     ui.step();
@@ -660,7 +660,7 @@ fn each_item_knows_whether_it_is_hovered_current_focused_or_below_a_guide() {
     let s = ui.get_mut::<UiItemList>(l);
     s.select_mode = LIST_SELECT_MULTI;
     s.icon_mode = ICON_MODE_TOP;
-    grab_focus(ui.world(), l).unwrap();
+    grab_focus(ui.registry(), l).unwrap();
     ui.step();
     ui.key("ArrowDown", true);
     assert_eq!(
@@ -682,14 +682,14 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// The rects of the drawn style boxes, back to front.
 fn boxes(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let boxes = prims.filter(|p| p.kind_flags & 0xff == PrimKind::StyleBox as u32);
     boxes.map(|p| p.rect).collect()
@@ -698,8 +698,8 @@ fn boxes(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn the_panel_and_the_selected_items_box_are_drawn() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let w = &mut app.world;
+    let root = screen_root(&mut app.registry).unwrap();
+    let w = &mut app.registry;
     let l = spawn(w, "item_list", Some(root)).unwrap();
     set_size(w, l, [100.0, 100.0], false).unwrap();
     let a = spawn(w, "list_item", Some(l)).unwrap();
@@ -708,9 +708,9 @@ fn the_panel_and_the_selected_items_box_are_drawn() {
     text::set_text(w, b, "b");
     app.update();
     assert_eq!(boxes(&mut app), vec![[0.0, 0.0, 100.0, 100.0]]);
-    select_item(&mut app.world, l, b, true).unwrap();
+    select_item(&mut app.registry, l, b, true).unwrap();
     app.update();
-    let r = *app.world.get::<UiRect>(b).unwrap();
+    let r = *app.registry.get::<UiRect>(b).unwrap();
     let [x, y] = r.position;
     let [bw, bh] = r.size;
     assert!(x > 0.0 && y > 0.0, "the item sits inside the panel");
@@ -727,7 +727,7 @@ fn the_api_table_selects_and_deselects() {
     let mut ui = UiTestApp::new();
     let (l, items) = filled(&mut ui, [100.0, 300.0], &["a", "b"]);
     let api = ui.app.api(item_list_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let sel = |item, single| ItemListSelect {
         node: Some(l),
         item: Some(item),
@@ -747,8 +747,8 @@ fn the_api_table_selects_and_deselects() {
 
 /// The colours of the drawn glyphs, rounded to hundredths, runs of one colour once.
 fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let glyphs = prims.filter(|p| p.kind_flags & 0xff == PrimKind::GlyphGray as u32);
     let mut out: Vec<[f32; 4]> = glyphs
@@ -761,18 +761,18 @@ fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn item_text_takes_the_lists_colour_for_its_state() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let w = &mut app.world;
+    let root = screen_root(&mut app.registry).unwrap();
+    let w = &mut app.registry;
     let l = spawn(w, "item_list", Some(root)).unwrap();
     set_size(w, l, [100.0, 100.0], false).unwrap();
     let a = spawn(w, "list_item", Some(l)).unwrap();
     text::set_text(w, a, "a");
     app.update();
     assert_eq!(glyph_colors(&mut app), vec![[0.65, 0.65, 0.65, 1.0]]);
-    select_item(&mut app.world, l, a, true).unwrap();
+    select_item(&mut app.registry, l, a, true).unwrap();
     app.update();
     assert_eq!(glyph_colors(&mut app), vec![[1.0, 1.0, 1.0, 1.0]]);
-    let it = app.world.get_mut::<UiListItem>(a).unwrap();
+    let it = app.registry.get_mut::<UiListItem>(a).unwrap();
     it.custom_fg = [1.0, 0.0, 0.0, 1.0];
     it.disabled = true;
     app.update();

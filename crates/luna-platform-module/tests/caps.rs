@@ -60,7 +60,7 @@ fn input_lists_held_keys() {
 fn exit_capability_stops_the_loop() {
     let mut app = app();
     app.invoke("platform.exit", json!({})).unwrap();
-    assert!(luna_platform_module::exit_requested(&app.world));
+    assert!(luna_platform_module::exit_requested(&app.registry));
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn set_title_renames_the_window_and_info_reports_it() {
 
 /// Hands the module one frame, as the runner does, and runs it.
 fn hand(app: &mut App, events: Vec<InputEvent>, time: Time) {
-    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
+    luna_platform_module::hand(&app.registry, PlatformFrame { events, time });
     app.update();
 }
 
@@ -173,9 +173,9 @@ fn virtual_keyboard_capability_shows_and_hides_it() {
     assert_eq!(state["virtual_keyboard"], json!(null));
 }
 
-/// An action's bindings, deadzone and set name, as World data holds them.
+/// An action's bindings, deadzone and set name, as Registry data holds them.
 fn described(app: &mut App, name: &str) -> Option<(Vec<String>, f32, String)> {
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let e = action(w, name)?;
     let blob = w.blob_id(BINDINGS).unwrap();
     let text = String::from_utf8_lossy(w.blob(e, blob).unwrap_or_default()).into_owned();
@@ -201,17 +201,17 @@ fn the_default_sets_hold_ui_and_gameplay_actions_and_set_actions_overrides_adds_
         "jump": { "bindings": ["code:KeyJ"], "deadzone": 0.4 },
         "ui_cancel": null
     } });
-    set_actions(&mut app.world, &set).unwrap();
+    set_actions(&mut app.registry, &set).unwrap();
     let dash = described(&mut app, "dash").unwrap();
     assert_eq!((dash.1, dash.2.as_str()), (0.2, "gameplay"));
     let jump = described(&mut app, "jump").unwrap();
     assert_eq!((jump.0, jump.1), (vec!["code:KeyJ".to_string()], 0.4));
     assert!(described(&mut app, "ui_cancel").is_none());
     let menu = json!({ "actions": { "pause": { "bindings": ["Escape"] } }, "set": "menu" });
-    set_actions(&mut app.world, &menu).unwrap();
+    set_actions(&mut app.registry, &menu).unwrap();
     assert_eq!(described(&mut app, "pause").unwrap().2, "menu");
 
-    set_actions(&mut app.world, &json!({ "reset": true })).unwrap();
+    set_actions(&mut app.registry, &json!({ "reset": true })).unwrap();
     assert!(described(&mut app, "dash").is_none());
     assert!(described(&mut app, "pause").is_none());
     assert!(described(&mut app, "ui_cancel").is_some());
@@ -219,7 +219,7 @@ fn the_default_sets_hold_ui_and_gameplay_actions_and_set_actions_overrides_adds_
     assert_eq!(jump, ["code:Space", "pad:south"]);
 
     let bad = json!({ "actions": { "x": { "bindings": ["pad:nope"] } } });
-    assert!(set_actions(&mut app.world, &bad).is_err());
+    assert!(set_actions(&mut app.registry, &bad).is_err());
 }
 
 #[test]
@@ -236,8 +236,8 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
         "a key without `pressed` is a press and a release"
     );
     frame(&mut app);
-    let accept = action(&mut app.world, "ui_accept").unwrap();
-    let accept = *app.world.get::<Action>(accept).unwrap();
+    let accept = action(&mut app.registry, "ui_accept").unwrap();
+    let accept = *app.registry.get::<Action>(accept).unwrap();
     assert_eq!((accept.just_pressed, accept.just_released), (1, 1));
     let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["text"], "hi");
@@ -268,19 +268,19 @@ fn simulated_input_reaches_the_input_event_channel() {
         { "type": "key", "code": "Enter", "key": "Enter" },
         { "type": "text", "text": "hi" }
     ] });
-    let channel = app.world.channel_id(InputRecord::NAME).unwrap();
-    let mut cursor = app.world.channel_cursor(channel);
+    let channel = app.registry.channel_id(InputRecord::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
     app.invoke("platform.input.simulate", events).unwrap();
     frame(&mut app);
     let got: Vec<InputRecord> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|e| InputRecord::from_bytes(e.record))
         .collect();
     let kinds: Vec<u32> = got.iter().map(|r| r.kind).collect();
     assert_eq!(kinds, [INPUT_KEY, INPUT_KEY, INPUT_TEXT]);
-    let enter = app.world.symbol("Enter").unwrap().0;
+    let enter = app.registry.symbol("Enter").unwrap().0;
     assert_eq!(got[0].code, enter);
 }
 
@@ -391,7 +391,7 @@ fn drop_files_drops_named_contents_and_input_lists_them() {
     frame(&mut app);
     let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["files_dropped"], json!(["notes.txt", "pixel.bin"]));
-    let services = luna_platform_module::services(&app.world).unwrap();
+    let services = luna_platform_module::services(&app.registry).unwrap();
     assert_eq!(services.dropped_file("pixel.bin").unwrap(), [1, 2, 3]);
     let bad = json!({ "files": [{ "name": "x" }] });
     assert!(app.invoke("platform.drop.simulate", bad).is_err());
@@ -451,7 +451,7 @@ fn copy_text_set_offers_the_selection_to_the_next_copy() {
         app.invoke("platform.copy_text.set", set).unwrap()["copy_text"],
         "selected"
     );
-    let services = luna_platform_module::services(&app.world).unwrap();
+    let services = luna_platform_module::services(&app.registry).unwrap();
     assert_eq!(services.copy_text().as_deref(), Some("selected"));
     app.invoke("platform.copy_text.set", json!({ "text": null }))
         .unwrap();
@@ -469,7 +469,7 @@ fn open_uri_opens_links_and_rejects_non_uris() {
         )
         .unwrap();
     assert_eq!(opened["opened"], "https://godotengine.org");
-    let services = luna_platform_module::services(&app.world).unwrap();
+    let services = luna_platform_module::services(&app.registry).unwrap();
     assert_eq!(services.opened_uris(), ["https://godotengine.org"]);
     assert!(
         app.invoke("platform.uri.open", json!({ "uri": "rm -rf" }))
@@ -478,15 +478,15 @@ fn open_uri_opens_links_and_rejects_non_uris() {
 }
 
 #[test]
-fn a_pointer_cursor_written_to_the_world_shows_on_the_window() {
+fn a_pointer_cursor_written_to_the_registry_shows_on_the_window() {
     let mut app = app();
-    let services = luna_platform_module::services(&app.world).unwrap();
-    let platform = app.world.find_singleton("luna.platform").unwrap();
+    let services = luna_platform_module::services(&app.registry).unwrap();
+    let platform = app.registry.find_singleton("luna.platform").unwrap();
     let forbidden = CursorShape::ALL
         .iter()
         .position(|&s| s == CursorShape::Forbidden)
         .unwrap() as u32;
-    app.world
+    app.registry
         .insert(platform, (PointerCursor { shape: forbidden },));
     frame(&mut app);
     assert_eq!(
@@ -498,8 +498,8 @@ fn a_pointer_cursor_written_to_the_world_shows_on_the_window() {
 #[test]
 fn simulated_input_is_tagged_as_agent_input_after_the_frames_device_input() {
     let mut app = app();
-    let channel = app.world.channel_id(InputRecord::NAME).unwrap();
-    let mut cursor = app.world.channel_cursor(channel);
+    let channel = app.registry.channel_id(InputRecord::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
     let held = json!({ "events": [
         { "type": "pointer_moved", "x": 5, "y": 6 },
         { "type": "mouse_button", "button": "Left", "pressed": true }
@@ -508,7 +508,7 @@ fn simulated_input_is_tagged_as_agent_input_after_the_frames_device_input() {
     let real = InputEvent::PointerMoved { x: 1.0, y: 2.0 };
     hand(&mut app, vec![real], Time::new(Instant::now()));
     let got: Vec<_> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|e| InputRecord::from_bytes(e.record))

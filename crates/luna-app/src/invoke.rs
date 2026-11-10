@@ -1,7 +1,7 @@
 //! The invoke boundary: capability invocations queued during a frame, run after `Last`, with
 //! their results posted to a channel read in the next frame.
 
-use luna_ecs::{ChannelDesc, ChannelId, Component, Event, World};
+use luna_ecs::{ChannelDesc, ChannelId, Component, Event, Registry};
 use serde_json::{Value, json};
 
 use crate::{App, CORE, CapError};
@@ -33,45 +33,45 @@ luna_ecs::component! {
 
 const BOUNDS: (u32, u32) = (4096, 16 << 20);
 
-pub(crate) fn register(world: &mut World) -> Result<(), luna_ecs::EcsError> {
+pub(crate) fn register(registry: &mut Registry) -> Result<(), luna_ecs::EcsError> {
     for record in [InvokeRequest::descriptor(), InvokeResult::descriptor()] {
-        world.register_channel(ChannelDesc {
+        registry.register_channel(ChannelDesc {
             record,
             capacity: BOUNDS.0,
             payload_bytes: BOUNDS.1,
         })?;
     }
-    world.register::<Catalog>();
+    registry.register::<Catalog>();
     // The clocks on the `luna.core` singleton, so systems can declare reading them.
-    world.register::<luna_ecs::Time>();
-    world.register::<luna_ecs::FixedTime>();
+    registry.register::<luna_ecs::Time>();
+    registry.register::<luna_ecs::FixedTime>();
     Ok(())
 }
 
-fn channel(world: &World, name: &str) -> ChannelId {
-    world
+fn channel(registry: &Registry, name: &str) -> ChannelId {
+    registry
         .channel_id(name)
         .expect("the core module registers the invoke channels")
 }
 
-fn queue(world: &mut World, payload: &Value) -> Result<u64, CapError> {
-    let ch = channel(world, InvokeRequest::NAME);
-    let ticket = world.channel_cursor(ch).next;
+fn queue(registry: &mut Registry, payload: &Value) -> Result<u64, CapError> {
+    let ch = channel(registry, InvokeRequest::NAME);
+    let ticket = registry.channel_cursor(ch).next;
     let payload = payload.to_string();
-    Ok(world.send_event(ch, &ticket.to_ne_bytes(), payload.as_bytes())?)
+    Ok(registry.send_event(ch, &ticket.to_ne_bytes(), payload.as_bytes())?)
 }
 
 /// Queues capability `id` with `args` to run at the invoke boundary after this frame's `Last`;
 /// its [`InvokeResult`] carries the returned ticket. Fails with `LIMIT` if the arguments exceed
 /// the channel's payload bound.
-pub fn invoke_async(world: &mut World, id: &str, args: Value) -> Result<u64, CapError> {
-    queue(world, &json!({ "id": id, "args": args }))
+pub fn invoke_async(registry: &mut Registry, id: &str, args: Value) -> Result<u64, CapError> {
+    queue(registry, &json!({ "id": id, "args": args }))
 }
 
 /// Queues a request for the capability catalog (`{version, capabilities}`), answered like an
 /// invocation.
-pub fn catalog_async(world: &mut World) -> Result<u64, CapError> {
-    queue(world, &json!({ "catalog": true }))
+pub fn catalog_async(registry: &mut Registry) -> Result<u64, CapError> {
+    queue(registry, &json!({ "catalog": true }))
 }
 
 /// The ticket and result of an `InvokeResult` event.
@@ -96,13 +96,13 @@ pub fn invoke_result(event: &Event) -> (u64, Result<Value, CapError>) {
 }
 
 /// The catalog version the `luna.core` singleton holds; 0 before the first frame.
-pub fn catalog_version(world: &World) -> u64 {
-    let core = world.find_singleton(CORE);
-    core.and_then(|e| world.get::<Catalog>(e))
+pub fn catalog_version(registry: &Registry) -> u64 {
+    let core = registry.find_singleton(CORE);
+    core.and_then(|e| registry.get::<Catalog>(e))
         .map_or(0, |c| c.version)
 }
 
-fn post(world: &mut World, ticket: u64, result: &Result<Value, CapError>) {
+fn post(registry: &mut Registry, ticket: u64, result: &Result<Value, CapError>) {
     let (status, payload) = match result {
         Ok(v) => (luna_abi::status::OK, v.clone()),
         Err(CapError::Unknown { id, suggestions }) => (
@@ -115,12 +115,12 @@ fn post(world: &mut World, ticket: u64, result: &Result<Value, CapError>) {
     let at = std::mem::offset_of!(InvokeResult, status);
     record[..8].copy_from_slice(&ticket.to_ne_bytes());
     record[at..at + 4].copy_from_slice(&status.to_ne_bytes());
-    let ch = channel(world, InvokeResult::NAME);
-    if let Err(e) = world.send_event(ch, &record, payload.to_string().as_bytes()) {
+    let ch = channel(registry, InvokeResult::NAME);
+    if let Err(e) = registry.send_event(ch, &record, payload.to_string().as_bytes()) {
         let e = CapError::from(e);
         let payload = json!({ "message": format!("the result does not fit: {}", e.message()) });
         record[at..at + 4].copy_from_slice(&e.status().to_ne_bytes());
-        world
+        registry
             .send_event(ch, &record, payload.to_string().as_bytes())
             .expect("a short error fits the result channel");
     }
@@ -130,9 +130,9 @@ impl App {
     /// Writes the catalog version to the `luna.core` singleton when it changed.
     pub(crate) fn publish_catalog_version(&mut self) {
         let version = self.catalog_version();
-        if catalog_version(&self.world) != version {
-            let core = self.world.singleton(CORE);
-            self.world.insert(core, (Catalog { version },));
+        if catalog_version(&self.registry) != version {
+            let core = self.registry.singleton(CORE);
+            self.registry.insert(core, (Catalog { version },));
         }
     }
 
@@ -140,7 +140,7 @@ impl App {
     /// results. A module enabled or disabled by one takes effect before the next one runs.
     pub(crate) fn run_invocations(&mut self) {
         let requests: Vec<(u64, Vec<u8>)> = loop {
-            match self.world.read_events(&mut self.requests) {
+            match self.registry.read_events(&mut self.requests) {
                 Ok(events) => break events.map(|e| (e.seq, e.payload.to_vec())).collect(),
                 Err(m) => eprintln!("{} queued invocations were dropped unrun", m.lost),
             }
@@ -156,7 +156,7 @@ impl App {
                     "an invocation needs a capability `id`".into(),
                 ))
             };
-            post(&mut self.world, ticket, &result);
+            post(&mut self.registry, ticket, &result);
         }
     }
 }

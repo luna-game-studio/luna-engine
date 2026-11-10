@@ -40,15 +40,15 @@ fn app(root: &Path) -> App {
     app.add_module(SceneModule).unwrap();
     app.add_module(AssetsModule::new(root.to_str().unwrap()))
         .unwrap();
-    app.world.register::<Draw>();
-    app.world.register::<Paint>();
-    app.world.register::<luna_scene::Transform>();
+    app.registry.register::<Draw>();
+    app.registry.register::<Paint>();
+    app.registry.register::<luna_scene::Transform>();
     let api = app.api(assets_api::NAME).unwrap();
     let kind = KindName {
-        kind: app.world.intern("paint").0,
-        component: app.world.intern("luna-scene::Paint").0,
+        kind: app.registry.intern("paint").0,
+        component: app.registry.intern("luna-scene::Paint").0,
     };
-    assets_api::register_kind(&api, &mut app.world, &kind).unwrap();
+    assets_api::register_kind(&api, &mut app.registry, &kind).unwrap();
     app
 }
 
@@ -84,8 +84,8 @@ fn list(app: &mut App) -> Vec<(String, String, String)> {
 }
 
 fn kind(app: &App, e: Entity) -> &str {
-    let a = app.world.get::<Asset>(e).unwrap();
-    app.world.symbol_name(Symbol(a.kind)).unwrap()
+    let a = app.registry.get::<Asset>(e).unwrap();
+    app.registry.symbol_name(Symbol(a.kind)).unwrap()
 }
 
 const RED_FILE: &str = "[paint id=e4k62kd2pa]\nPaint.tint = (1, 0, 0)\n";
@@ -172,17 +172,17 @@ fn a_referenced_data_asset_loads_once_and_is_shared() {
     let text = format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n");
     let a = load(&mut app, &text).unwrap();
     let b = load(&mut app, &text).unwrap();
-    let red = app.world.get::<Draw>(a).unwrap().mesh.unwrap();
-    assert_eq!(app.world.get::<Draw>(b).unwrap().mesh, Some(red));
-    assert_eq!(app.world.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
+    let red = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
+    assert_eq!(app.registry.get::<Draw>(b).unwrap().mesh, Some(red));
+    assert_eq!(app.registry.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
     assert!(
-        app.world.get::<Prefab>(red).is_none(),
+        app.registry.get::<Prefab>(red).is_none(),
         "a data asset is live"
     );
     assert_eq!(kind(&app, red), "paint");
-    assert_eq!(luna_scene::find(&app.world, bits(RED)), Some(red));
+    assert_eq!(luna_scene::find(&app.registry, bits(RED)), Some(red));
     assert_eq!(
-        luna_scene::find_path(&app.world, "./paint/red.luna"),
+        luna_scene::find_path(&app.registry, "./paint/red.luna"),
         Some(red)
     );
     assert_eq!(save(&mut app, a), text);
@@ -196,21 +196,21 @@ fn a_referenced_scene_loads_as_a_prefab() {
     let text = "[scene]\nDraw.parts = [@prefabs/crate.luna#q5p7tre7gk, @prefabs/crate.luna#q5p7tre7gk:lid]\n";
     let level = load(&mut app, text).unwrap();
     let [crate_, lid] = app
-        .world
+        .registry
         .get::<Draw>(level)
         .unwrap()
         .parts
         .map(Option::unwrap);
-    assert_eq!(app.world.children(crate_).collect::<Vec<_>>(), [lid]);
-    assert!(app.world.get::<Prefab>(crate_).is_some());
-    assert!(app.world.get::<Prefab>(lid).is_some());
+    assert_eq!(app.registry.children(crate_).collect::<Vec<_>>(), [lid]);
+    assert!(app.registry.get::<Prefab>(crate_).is_some());
+    assert!(app.registry.get::<Prefab>(lid).is_some());
     assert_eq!(kind(&app, crate_), "scene");
     let api = app.api(assets_api::NAME).unwrap();
     let key = luna_scene::AssetKey {
         id: bits("q5p7tre7gk"),
         path: u32::MAX,
     };
-    let found = assets_api::find(&api, &app.world, &key).unwrap();
+    let found = assets_api::find(&api, &app.registry, &key).unwrap();
     assert_eq!(found.asset, Some(crate_));
 }
 
@@ -233,8 +233,8 @@ fn references_survive_moving_and_renaming_the_target_file() {
         .invoke("scene.load", json!({ "path": "level.luna" }))
         .unwrap();
     let level = entity(&out["root"]);
-    let red = app.world.get::<Draw>(level).unwrap().mesh.unwrap();
-    assert_eq!(app.world.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
+    let red = app.registry.get::<Draw>(level).unwrap().mesh.unwrap();
+    assert_eq!(app.registry.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
     assert!(
         save(&mut app, level).contains(&format!("@colors/crimson.luna#{RED}")),
         "the writer writes where the asset is now"
@@ -288,8 +288,8 @@ fn an_unknown_id_falls_back_to_the_path_hint() {
         "[scene]\nDraw.mesh = @paint/red.luna#zzzzzzzzzz\n",
     )
     .unwrap();
-    let red = app.world.get::<Draw>(level).unwrap().mesh.unwrap();
-    assert_eq!(app.world.get::<AssetId>(red).unwrap().to_string(), RED);
+    let red = app.registry.get::<Draw>(level).unwrap().mesh.unwrap();
+    assert_eq!(app.registry.get::<AssetId>(red).unwrap().to_string(), RED);
     assert_eq!(
         save(&mut app, level),
         format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n")
@@ -379,9 +379,9 @@ fn reference_cycles_between_files_load() {
         ],
     );
     let mut app = app(&root);
-    let a = luna_scene::load_asset(&mut app.world, bits(RED), "").unwrap();
-    let b = app.world.get::<Draw>(a).unwrap().mesh.unwrap();
-    assert_eq!(app.world.get::<Draw>(b).unwrap().mesh, Some(a));
+    let a = luna_scene::load_asset(&mut app.registry, bits(RED), "").unwrap();
+    let b = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
+    assert_eq!(app.registry.get::<Draw>(b).unwrap().mesh, Some(a));
 }
 
 #[test]
@@ -451,7 +451,7 @@ Paint.tint = (1, 0, 0)
 Draw.parts = [&red, none]
 ";
     let level = load(&mut app, text).unwrap();
-    let red = app.world.children(level).next().unwrap();
+    let red = app.registry.children(level).next().unwrap();
     let out = app
         .invoke(
             "asset.create",
@@ -460,8 +460,8 @@ Draw.parts = [&red, none]
         .unwrap();
     let id = out["id"].as_str().unwrap();
     let asset = entity(&out["asset"]);
-    assert!(!app.world.contains(red));
-    assert_eq!(app.world.get::<Draw>(level).unwrap().mesh, Some(asset));
+    assert!(!app.registry.contains(red));
+    assert_eq!(app.registry.get::<Draw>(level).unwrap().mesh, Some(asset));
     assert_eq!(
         read(&root, "paint/red.luna"),
         format!("[paint id={id}]\nPaint.tint = (1, 0, 0)\n")
@@ -533,7 +533,7 @@ fn scene_save_to_a_path_keeps_the_file_id_and_its_comments() {
         .invoke("scene.load", json!({ "path": "crate.luna" }))
         .unwrap();
     let crate_ = entity(&out["root"]);
-    app.world
+    app.registry
         .get_mut::<luna_scene::Transform>(crate_)
         .unwrap()
         .translation = [0.0, 0.0, 1.0];
@@ -570,7 +570,7 @@ impl luna_app::Module for Texts {
               "output": { "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] } } ] }"#;
         ctx.provide_api(desc, |_| status::OK)?;
         let registry = ctx.api(luna_scene::importer_api::NAME)?;
-        let w = ctx.world();
+        let w = ctx.registry();
         let name = luna_scene::ImporterName {
             extension: w.intern("txt").0,
             importer: w.intern("game.texts.v1").0,
@@ -604,7 +604,7 @@ fn examples() -> App {
     let mut app = app(&root);
     app.add_module(Texts).unwrap();
     let scene = load(&mut app, "[scene]\n\n[entity lid]\nTransform\n").unwrap();
-    let lid = app.world.children(scene).next().unwrap();
+    let lid = app.registry.children(scene).next().unwrap();
     assert_eq!(
         lid.to_bits(),
         4294967299,

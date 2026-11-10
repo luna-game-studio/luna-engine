@@ -19,11 +19,11 @@ fn spin() -> (UiTestApp, Entity, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let e = ui.spawn("spin_box", root);
-    set_position(ui.world(), e, [10.0, 10.0], false).unwrap();
-    set_size(ui.world(), e, [120.0, 30.0], false).unwrap();
+    set_position(ui.registry(), e, [10.0, 10.0], false).unwrap();
+    set_size(ui.registry(), e, [120.0, 30.0], false).unwrap();
     ui.step();
     ui.events();
-    let field = spin_box_line_edit(ui.world(), e).unwrap();
+    let field = spin_box_line_edit(ui.registry(), e).unwrap();
     (ui, e, field)
 }
 
@@ -34,7 +34,7 @@ const DOWN: [f32; 2] = [122.0, 36.0];
 const FIELD: [f32; 2] = [40.0, 25.0];
 
 fn shown(ui: &mut UiTestApp, field: Entity) -> String {
-    text::text(ui.world(), field)
+    text::text(ui.registry(), field)
 }
 
 fn value(ui: &UiTestApp, e: Entity) -> f64 {
@@ -42,8 +42,8 @@ fn value(ui: &UiTestApp, e: Entity) -> f64 {
 }
 
 fn set_blob(ui: &mut UiTestApp, e: Entity, name: &str, text: &str) {
-    let id = ui.world().register_blob(name);
-    ui.world().set_blob(e, id, text.as_bytes().to_vec());
+    let id = ui.registry().register_blob(name);
+    ui.registry().set_blob(e, id, text.as_bytes().to_vec());
 }
 
 #[test]
@@ -62,14 +62,14 @@ fn a_spin_box_starts_as_godots_with_its_value_in_a_line_edit() {
 #[test]
 fn the_text_follows_the_value_with_the_steps_decimals() {
     let (mut ui, e, field) = spin();
-    set_value(ui.world(), e, 42.0).unwrap();
+    set_value(ui.registry(), e, 42.0).unwrap();
     ui.step();
     assert_eq!(shown(&mut ui, field), "42");
     ui.get_mut::<UiRange>(e).step = 0.25;
-    set_value(ui.world(), e, 2.5).unwrap();
+    set_value(ui.registry(), e, 2.5).unwrap();
     ui.step();
     assert_eq!(shown(&mut ui, field), "2.5");
-    set_value(ui.world(), e, 2.0).unwrap();
+    set_value(ui.registry(), e, 2.0).unwrap();
     ui.step();
     assert_eq!(shown(&mut ui, field), "2.0");
 }
@@ -77,7 +77,7 @@ fn the_text_follows_the_value_with_the_steps_decimals() {
 #[test]
 fn prefix_and_suffix_surround_the_value_while_not_editing() {
     let (mut ui, e, field) = spin();
-    set_value(ui.world(), e, 42.0).unwrap();
+    set_value(ui.registry(), e, 42.0).unwrap();
     set_blob(&mut ui, e, PREFIX_BLOB, "px");
     set_blob(&mut ui, e, SUFFIX_BLOB, "deg");
     ui.step();
@@ -92,11 +92,11 @@ fn prefix_and_suffix_surround_the_value_while_not_editing() {
 #[test]
 fn values_clamp_unless_greater_or_lesser_values_are_allowed() {
     let (mut ui, e, field) = spin();
-    set_value(ui.world(), e, 150.0).unwrap();
+    set_value(ui.registry(), e, 150.0).unwrap();
     ui.step();
     assert_eq!(shown(&mut ui, field), "100");
     ui.get_mut::<UiRange>(e).allow_greater = true;
-    set_value(ui.world(), e, 150.0).unwrap();
+    set_value(ui.registry(), e, 150.0).unwrap();
     ui.step();
     assert_eq!(shown(&mut ui, field), "150");
 }
@@ -141,12 +141,12 @@ fn constant_expressions_evaluate_as_godots_expression() {
 #[test]
 fn apply_sets_the_value_from_the_text_and_puts_back_text_that_does_not_parse() {
     let (mut ui, e, field) = spin();
-    text::set_text(ui.world(), field, "10+5");
-    apply(ui.world(), e).unwrap();
+    text::set_text(ui.registry(), field, "10+5");
+    apply(ui.registry(), e).unwrap();
     assert_eq!(value(&ui, e), 15.0);
     assert_eq!(shown(&mut ui, field), "15");
-    text::set_text(ui.world(), field, "garbage");
-    apply(ui.world(), e).unwrap();
+    text::set_text(ui.registry(), field, "garbage");
+    apply(ui.registry(), e).unwrap();
     assert_eq!(value(&ui, e), 15.0);
     assert_eq!(shown(&mut ui, field), "15");
 }
@@ -156,8 +156,8 @@ fn apply_leaves_out_the_prefix_and_suffix() {
     let (mut ui, e, field) = spin();
     set_blob(&mut ui, e, PREFIX_BLOB, "px");
     set_blob(&mut ui, e, SUFFIX_BLOB, "deg");
-    text::set_text(ui.world(), field, "px 7 deg");
-    apply(ui.world(), e).unwrap();
+    text::set_text(ui.registry(), field, "px 7 deg");
+    apply(ui.registry(), e).unwrap();
     assert_eq!(value(&ui, e), 7.0);
 }
 
@@ -165,7 +165,7 @@ fn apply_leaves_out_the_prefix_and_suffix() {
 fn typing_an_expression_and_submitting_commits_it() {
     let (mut ui, e, field) = spin();
     ui.click(FIELD);
-    line_edit::select_all(ui.world(), field);
+    line_edit::select_all(ui.registry(), field);
     ui.text("3*7");
     assert_eq!(value(&ui, e), 0.0, "nothing commits before submit");
     ui.action("ui_text_submit");
@@ -177,17 +177,17 @@ fn typing_an_expression_and_submitting_commits_it() {
 fn leaving_edit_mode_commits_and_cancel_puts_the_value_back() {
     let (mut ui, e, field) = spin();
     ui.click(FIELD);
-    line_edit::select_all(ui.world(), field);
+    line_edit::select_all(ui.registry(), field);
     ui.text("9");
     ui.action("ui_cancel");
     assert_eq!(value(&ui, e), 0.0);
     assert_eq!(shown(&mut ui, field), "0");
     ui.action("ui_text_submit");
-    line_edit::select_all(ui.world(), field);
+    line_edit::select_all(ui.registry(), field);
     ui.text("12");
     let root = ui.root;
     let other = ui.spawn("button", root);
-    grab_focus(ui.world(), other).unwrap();
+    grab_focus(ui.registry(), other).unwrap();
     ui.step();
     assert_eq!(value(&ui, e), 12.0, "focus loss commits");
 }
@@ -198,7 +198,7 @@ fn update_on_text_changed_commits_every_edit() {
     ui.get_mut::<UiSpinBox>(e).update_on_text_changed = true;
     ui.step();
     ui.click(FIELD);
-    line_edit::select_all(ui.world(), field);
+    line_edit::select_all(ui.registry(), field);
     ui.text("12");
     assert_eq!(value(&ui, e), 12.0);
 }
@@ -226,7 +226,7 @@ fn the_arrows_step_the_value_and_a_right_press_jumps_to_the_end() {
 #[test]
 fn custom_arrow_round_snaps_onto_the_arrow_step() {
     let (mut ui, e, _) = spin();
-    set_value(ui.world(), e, 3.0).unwrap();
+    set_value(ui.registry(), e, 3.0).unwrap();
     {
         let s = ui.get_mut::<UiSpinBox>(e);
         s.custom_arrow_step = 5.0;
@@ -262,7 +262,7 @@ fn a_held_arrow_repeats_after_a_delay() {
 #[test]
 fn the_wheel_steps_the_value_only_while_editing() {
     let (mut ui, e, _) = spin();
-    set_value(ui.world(), e, 50.0).unwrap();
+    set_value(ui.registry(), e, 50.0).unwrap();
     ui.wheel(FIELD, [0.0, 1.0]);
     assert_eq!(value(&ui, e), 50.0);
     ui.click(FIELD);
@@ -275,7 +275,7 @@ fn the_wheel_steps_the_value_only_while_editing() {
 #[test]
 fn a_vertical_drag_from_a_press_adjusts_the_value() {
     let (mut ui, e, _) = spin();
-    set_value(ui.world(), e, 50.0).unwrap();
+    set_value(ui.registry(), e, 50.0).unwrap();
     ui.mouse_button(UP, MouseButton::Left, true);
     assert_eq!(value(&ui, e), 51.0);
     // Past 2 units the drag starts from the value then.
@@ -307,8 +307,8 @@ fn the_api_table_applies_a_spin_box() {
     use luna_abi::status::NOT_FOUND;
     let (mut ui, e, field) = spin();
     let api = ui.app.api(line_edit::line_edit_api::NAME).unwrap();
-    text::set_text(ui.world(), field, "2*4");
-    let w = &mut ui.app.world;
+    text::set_text(ui.registry(), field, "2*4");
+    let w = &mut ui.app.registry;
     let call = SpinBoxApply { node: Some(e) };
     line_edit::line_edit_api::spin_box_apply(&api, &mut *w, &call).unwrap();
     assert_eq!(w.get::<UiRange>(e).unwrap().value, 8.0);
@@ -330,12 +330,12 @@ fn the_arrows_are_drawn_beside_the_line_edit() {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0, 100.0], 1.0);
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, "spin_box", Some(root)).unwrap();
-    set_size(&mut app.world, e, [120.0, 40.0], false).unwrap();
+    set_screen_size(&mut app.registry, [200.0, 100.0], 1.0);
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, "spin_box", Some(root)).unwrap();
+    set_size(&mut app.registry, e, [120.0, 40.0], false).unwrap();
     app.update();
-    let ui = UiDrawData::read(&app.world, root);
+    let ui = UiDrawData::read(&app.registry, root);
     let images: Vec<[f32; 4]> = ui
         .order
         .iter()

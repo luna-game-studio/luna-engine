@@ -29,7 +29,7 @@ fn core_fixture() -> App {
         hint: Default::default(),
     };
     let pos = app
-        .world
+        .registry
         .register_dynamic(ComponentDesc {
             name: "game::Position".into(),
             size: 8,
@@ -38,7 +38,7 @@ fn core_fixture() -> App {
             ..Default::default()
         })
         .unwrap();
-    app.world.spawn_raw(&[(pos, &[0u8; 8])]).unwrap();
+    app.registry.spawn_raw(&[(pos, &[0u8; 8])]).unwrap();
     let hit = ComponentDesc {
         name: "game::Hit".into(),
         size: 4,
@@ -47,18 +47,18 @@ fn core_fixture() -> App {
         ..Default::default()
     };
     let ch = app
-        .world
+        .registry
         .register_channel(ChannelDesc {
             record: hit,
             capacity: 64,
             payload_bytes: 0,
         })
         .unwrap();
-    app.world
+    app.registry
         .send_event(ch, &1.5f32.to_ne_bytes(), &[])
         .unwrap();
     app.add_module(Stub("luna.renderer")).unwrap();
-    app.world.singleton("game.rules");
+    app.registry.singleton("game.rules");
     app
 }
 
@@ -83,7 +83,7 @@ impl Module for Spinner {
         }
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().register::<Spin>();
+        ctx.registry().register::<Spin>();
         let desc = SystemDesc {
             labels: vec!["game.spin.rotate".into()],
             ..SystemDesc::new("game.spin.rotate", Stage::Update)

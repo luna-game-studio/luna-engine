@@ -1,5 +1,5 @@
 use luna_app::App;
-use luna_ecs::{ChannelDesc, Component, Entity, EventCursor, World, component};
+use luna_ecs::{ChannelDesc, Component, Entity, EventCursor, Registry, component};
 use luna_logic::*;
 
 component! {
@@ -15,14 +15,14 @@ fn app() -> App {
 }
 
 /// (entity, from, to, step) of every `StateChanged` after the cursor, with state names.
-fn changes(world: &World, cursor: &mut EventCursor) -> Vec<(Entity, String, String, u64)> {
+fn changes(registry: &Registry, cursor: &mut EventCursor) -> Vec<(Entity, String, String, u64)> {
     let name = |s: u32| {
-        world
+        registry
             .symbol_name(luna_ecs::Symbol(s))
             .unwrap_or("-")
             .to_string()
     };
-    world
+    registry
         .read_events(cursor)
         .unwrap()
         .map(|ev| {
@@ -35,7 +35,7 @@ fn changes(world: &World, cursor: &mut EventCursor) -> Vec<(Entity, String, Stri
 #[test]
 fn a_state_machine_is_driven_by_its_timer_and_by_an_event_aimed_at_it() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let knocks = w
         .register_channel(ChannelDesc {
             record: Knock::descriptor(),
@@ -60,13 +60,13 @@ fn a_state_machine_is_driven_by_its_timer_and_by_an_event_aimed_at_it() {
     let knock = |target| Knock { target };
     for k in [knock(other), knock(door)] {
         let bytes = unsafe { std::slice::from_raw_parts(&k as *const Knock as *const u8, 8) };
-        app.world.send_event(knocks, bytes, &[]).unwrap();
+        app.registry.send_event(knocks, bytes, &[]).unwrap();
     }
     app.update();
 
     let s = |n: &str| n.to_string();
     assert_eq!(
-        changes(&app.world, &mut cursor),
+        changes(&app.registry, &mut cursor),
         [
             (other, s("-"), s("door.closed"), 1),
             (door, s("-"), s("door.closed"), 1),
@@ -74,21 +74,21 @@ fn a_state_machine_is_driven_by_its_timer_and_by_an_event_aimed_at_it() {
             (door, s("door.open"), s("door.closed"), 4),
         ]
     );
-    let m = app.world.get::<StateMachine>(door).unwrap();
+    let m = app.registry.get::<StateMachine>(door).unwrap();
     assert_eq!(
         (m.entered_step, m.previous),
-        (4, app.world.symbol("door.open").unwrap().0)
+        (4, app.registry.symbol("door.open").unwrap().0)
     );
 }
 
-fn knock(world: &mut World, knocks: luna_ecs::ChannelId, target: Entity) {
+fn knock(registry: &mut Registry, knocks: luna_ecs::ChannelId, target: Entity) {
     let k = Knock { target };
     let bytes = unsafe { std::slice::from_raw_parts(&k as *const Knock as *const u8, 8) };
-    world.send_event(knocks, bytes, &[]).unwrap();
+    registry.send_event(knocks, bytes, &[]).unwrap();
 }
 
-fn knock_channel(world: &mut World) -> luna_ecs::ChannelId {
-    world
+fn knock_channel(registry: &mut Registry) -> luna_ecs::ChannelId {
+    registry
         .register_channel(ChannelDesc {
             record: Knock::descriptor(),
             capacity: 16,
@@ -98,8 +98,8 @@ fn knock_channel(world: &mut World) -> luna_ecs::ChannelId {
 }
 
 /// (from, to) of every `StateChanged` after the cursor.
-fn moves(world: &World, cursor: &mut EventCursor) -> Vec<(String, String)> {
-    changes(world, cursor)
+fn moves(registry: &Registry, cursor: &mut EventCursor) -> Vec<(String, String)> {
+    changes(registry, cursor)
         .into_iter()
         .map(|(_, from, to, _)| (from, to))
         .collect()
@@ -112,22 +112,22 @@ fn pair(from: &str, to: &str) -> (String, String) {
 #[test]
 fn restoring_a_snapshot_rewinds_the_events_state_machines_have_read() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let knocks = knock_channel(w);
     let open = Transition::on_event(w, "door.closed", "door.open", Knock::NAME);
     let def = StateMachineDef::spawn(w, "door.closed", &[open]);
     let door = w.spawn((StateMachine::new(def),));
     let mut cursor = w.channel_cursor(state_channel(w));
     app.update();
-    knock(&mut app.world, knocks, door);
-    let saved = app.world.snapshot(false);
+    knock(&mut app.registry, knocks, door);
+    let saved = app.registry.snapshot(false);
     app.update();
-    app.world.restore(&saved).unwrap();
+    app.registry.restore(&saved).unwrap();
     app.update();
     app.update();
 
     assert_eq!(
-        moves(&app.world, &mut cursor),
+        moves(&app.registry, &mut cursor),
         [
             pair("-", "door.closed"),
             pair("door.closed", "door.open"),
@@ -139,7 +139,7 @@ fn restoring_a_snapshot_rewinds_the_events_state_machines_have_read() {
 #[test]
 fn a_transition_follows_a_tag_subtree_present_or_absent_spilled_tags_included() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let burn = Transition::on_tag(w, "fine", "burning", "status.burning", true);
     let heal = Transition::on_tag(w, "burning", "fine", "status.burning", false);
     let def = StateMachineDef::spawn(w, "fine", &[burn, heal]);
@@ -150,15 +150,15 @@ fn a_transition_follows_a_tag_subtree_present_or_absent_spilled_tags_included() 
     }
     let mut cursor = w.channel_cursor(state_channel(w));
     app.update();
-    let hot = app.world.intern("status.burning.hot");
-    add_tag(&mut app.world, e, hot);
+    let hot = app.registry.intern("status.burning.hot");
+    add_tag(&mut app.registry, e, hot);
     app.update();
     app.update();
-    remove_tag(&mut app.world, e, hot);
+    remove_tag(&mut app.registry, e, hot);
     app.update();
 
     assert_eq!(
-        moves(&app.world, &mut cursor),
+        moves(&app.registry, &mut cursor),
         [
             pair("-", "fine"),
             pair("fine", "burning"),
@@ -177,7 +177,7 @@ component! {
 #[test]
 fn a_transition_compares_a_numeric_field_of_the_machine_s_entity() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     w.register::<Health>();
     let low = Transition::on_field(w, "ok", "low", Health::NAME, "hp", CMP_LT, 25.0);
     let missing = Transition {
@@ -196,13 +196,13 @@ fn a_transition_compares_a_numeric_field_of_the_machine_s_entity() {
     let bare = w.spawn((StateMachine::new(def),));
     let mut cursor = w.channel_cursor(state_channel(w));
     app.update();
-    app.world.get_mut::<Health>(hurt).unwrap().hp = 20.0;
+    app.registry.get_mut::<Health>(hurt).unwrap().hp = 20.0;
     app.update();
     app.update();
-    app.world.get_mut::<Health>(hurt).unwrap().armor = 3;
+    app.registry.get_mut::<Health>(hurt).unwrap().armor = 3;
     app.update();
 
-    let all = changes(&app.world, &mut cursor);
+    let all = changes(&app.registry, &mut cursor);
     let of = |who: Entity| -> Vec<_> {
         (all.iter())
             .filter(|c| c.0 == who)
@@ -219,7 +219,7 @@ fn a_transition_compares_a_numeric_field_of_the_machine_s_entity() {
 #[test]
 fn edits_to_a_definition_apply_from_the_next_evaluation() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let def = StateMachineDef::spawn(w, "a", &[]);
     let every_step = Timer {
         flags: TIMER_STEPS | TIMER_REPEAT,
@@ -230,26 +230,26 @@ fn edits_to_a_definition_apply_from_the_next_evaluation() {
     app.update();
     app.update();
 
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let a_to_b = Transition::on_timer(w, "a", "b");
     let child = w.spawn((a_to_b,));
     w.attach(child, def, None).unwrap();
     app.update();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let b_to_c = Transition::on_timer(w, "b", "c");
     let second = w.spawn((b_to_c,));
     w.attach(second, def, None).unwrap();
     app.update();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let c = w.intern("c").0;
     w.get_mut::<Transition>(child).unwrap().from = c;
     app.update();
-    app.world.despawn(child);
+    app.registry.despawn(child);
     app.update();
     app.update();
 
     assert_eq!(
-        moves(&app.world, &mut cursor),
+        moves(&app.registry, &mut cursor),
         [
             pair("-", "a"),
             pair("a", "b"),
@@ -263,19 +263,19 @@ fn edits_to_a_definition_apply_from_the_next_evaluation() {
 #[test]
 fn a_transition_may_name_a_channel_registered_after_its_definition() {
     let mut app = app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let open = Transition::on_event(w, "closed", "open", Knock::NAME);
     let def = StateMachineDef::spawn(w, "closed", &[open]);
     let door = w.spawn((StateMachine::new(def),));
     let mut cursor = w.channel_cursor(state_channel(w));
     app.update();
-    let knocks = knock_channel(&mut app.world);
+    let knocks = knock_channel(&mut app.registry);
     app.update();
-    knock(&mut app.world, knocks, door);
+    knock(&mut app.registry, knocks, door);
     app.update();
 
     assert_eq!(
-        moves(&app.world, &mut cursor),
+        moves(&app.registry, &mut cursor),
         [pair("-", "closed"), pair("closed", "open")]
     );
 }
@@ -283,10 +283,10 @@ fn a_transition_may_name_a_channel_registered_after_its_definition() {
 #[test]
 fn entities_scoped_to_an_app_state_despawn_with_their_subtree_when_it_is_left() {
     let mut app = app();
-    let mut cursor = app.world.channel_cursor(state_channel(&app.world));
-    set_app_state(&mut app.world, "menu");
+    let mut cursor = app.registry.channel_cursor(state_channel(&app.registry));
+    set_app_state(&mut app.registry, "menu");
     app.update();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let (menu, playing) = (w.intern("menu"), w.intern("playing"));
     assert_eq!(app_state(w), Some(menu));
     let button = w.spawn((StateScoped { state: menu.0 },));
@@ -297,7 +297,7 @@ fn entities_scoped_to_an_app_state_despawn_with_their_subtree_when_it_is_left() 
     set_app_state(w, "playing");
     app.update();
 
-    let w = &app.world;
+    let w = &app.registry;
     assert_eq!(app_state(w), Some(playing));
     assert!(!w.contains(button) && !w.contains(label) && w.contains(hud));
     let logic = w.find_singleton(LOGIC).unwrap();

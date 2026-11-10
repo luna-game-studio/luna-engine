@@ -32,8 +32,8 @@ struct Scene {
 fn scene() -> Scene {
     let mut ui = UiTestApp::new();
     ui.app.add_module(SceneModule).unwrap();
-    let world = ui.world();
-    world.spawn((
+    let registry = ui.registry();
+    registry.spawn((
         Transform::IDENTITY,
         Camera {
             fov_y: FOV,
@@ -42,8 +42,8 @@ fn scene() -> Scene {
             target: None,
         },
     ));
-    let (root, _) = spawn_offscreen_root(world, [200, 100], 1.0);
-    let panel = world.spawn((
+    let (root, _) = spawn_offscreen_root(registry, [200, 100], 1.0);
+    let panel = registry.spawn((
         Transform::from_translation([0.0, 0.0, -2.0]),
         UiWorldPanel {
             root: Some(root),
@@ -51,9 +51,9 @@ fn scene() -> Scene {
         },
     ));
     let button = ui.spawn("control", root);
-    set_position(ui.world(), button, [100.0, 25.0], false).unwrap();
-    set_size(ui.world(), button, [50.0, 50.0], false).unwrap();
-    ui.world().insert(button, (UiInputLog {},));
+    set_position(ui.registry(), button, [100.0, 25.0], false).unwrap();
+    set_size(ui.registry(), button, [50.0, 50.0], false).unwrap();
+    ui.registry().insert(button, (UiInputLog {},));
     ui.step();
     ui.events();
     Scene { ui, panel, button }
@@ -99,12 +99,12 @@ fn the_screen_ui_covers_world_panels_and_a_turned_panel_maps_through_its_pose() 
     let mut s = scene();
     let at = project([0.25, 0.0, -2.0]);
     let cover = s.ui.spawn("control", s.ui.root);
-    set_position(s.ui.world(), cover, [at[0] - 5.0, at[1] - 5.0], false).unwrap();
-    set_size(s.ui.world(), cover, [10.0, 10.0], false).unwrap();
+    set_position(s.ui.registry(), cover, [at[0] - 5.0, at[1] - 5.0], false).unwrap();
+    set_size(s.ui.registry(), cover, [10.0, 10.0], false).unwrap();
     s.ui.step();
     s.ui.click(at);
     assert_eq!(inputs(&mut s.ui), []);
-    s.ui.world().despawn(cover);
+    s.ui.registry().despawn(cover);
 
     // Turned half a turn about Y, the panel shows its root mirrored: the root's (125, 50) is
     // now at world x -0.25.

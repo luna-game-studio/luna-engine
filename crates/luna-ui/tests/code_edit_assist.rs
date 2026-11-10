@@ -24,18 +24,18 @@ impl Ce {
         let e = ui.spawn("code_edit", ui.root);
         ui.place(e).offsets = [0.0, 0.0, 100.0, 100.0];
         ui.step();
-        input::grab_focus(ui.world(), e).unwrap();
+        input::grab_focus(ui.registry(), e).unwrap();
         ui.step();
         ui.events();
         Ce { ui, e }
     }
 
     fn ed<R>(&mut self, f: impl FnOnce(&mut luna_text::MultilineEdit) -> R) -> R {
-        text_edit(self.ui.world(), self.e, f).unwrap()
+        text_edit(self.ui.registry(), self.e, f).unwrap()
     }
 
     fn b(&mut self) -> MultilineBuffer {
-        text_edit_buffer(self.ui.world(), self.e).unwrap()
+        text_edit_buffer(self.ui.registry(), self.e).unwrap()
     }
 
     fn code(&mut self) -> &mut UiCodeEdit {
@@ -43,13 +43,13 @@ impl Ce {
     }
 
     fn blob(&mut self, name: &str, bytes: &[u8]) {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let id = w.register_blob(name);
         w.set_blob(self.e, id, bytes.to_vec());
     }
 
     fn read_blob(&mut self, name: &str) -> Option<String> {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let id = w.register_blob(name);
         w.blob(self.e, id)
             .map(|b| String::from_utf8_lossy(b).into_owned())
@@ -117,7 +117,7 @@ impl Ce {
             op,
             index,
         };
-        let r = code_edit_api::completion(&api, self.ui.world(), &input);
+        let r = code_edit_api::completion(&api, self.ui.registry(), &input);
         r.err().unwrap_or(0)
     }
 }
@@ -223,7 +223,7 @@ fn the_popup_is_driven_by_keys_wheel_and_clicks() {
     assert_eq!(c.line(), "i");
 
     // The wheel over the popup moves the selection; a click selects; a double click inserts.
-    let [x, y, _, lh] = text_edit_rect_at(c.ui.world(), c.e, 0, 1);
+    let [x, y, _, lh] = text_edit_rect_at(c.ui.registry(), c.e, 0, 1);
     let row = |k: f32| [x + 1.0, y + lh + lh * (k + 0.5)];
     c.ui.wheel(row(0.0), [0.0, -1.0]);
     assert_eq!(c.selected(), 1);
@@ -298,11 +298,11 @@ fn ctrl_over_a_symbol_asks_to_validate_it_and_a_ctrl_click_looks_it_up() {
     c.code().symbol_lookup_on_click = true;
     c.ed(|t| t.set_text("this is some text"));
     c.ui.step();
-    let [x, y, _, lh] = text_edit_rect_at(c.ui.world(), c.e, 0, 0);
+    let [x, y, _, lh] = text_edit_rect_at(c.ui.registry(), c.e, 0, 0);
     let at = [x + 60.0, y + lh / 2.0];
     c.ui.mouse_motion(at);
     assert!(c.got("symbol_validate").is_empty());
-    let (l, col) = text_edit_line_column_at(c.ui.world(), c.e, at, false, false).unwrap();
+    let (l, col) = text_edit_line_column_at(c.ui.registry(), c.e, at, false, false).unwrap();
     assert_eq!(
         c.b().text_with_cursor_char(l, col),
         "this is s\u{ffff}ome text"
@@ -326,7 +326,7 @@ fn resting_on_a_symbol_reports_it() {
     c.code().symbol_tooltip_on_hover = true;
     c.ed(|t| t.set_text("this is some text"));
     c.ui.step();
-    let [x, y, _, lh] = text_edit_rect_at(c.ui.world(), c.e, 0, 0);
+    let [x, y, _, lh] = text_edit_rect_at(c.ui.registry(), c.e, 0, 0);
     c.ui.mouse_motion([x + 60.0, y + lh / 2.0]);
     c.ui.advance(0.2);
     assert!(c.got("symbol_hovered").is_empty());
@@ -344,7 +344,7 @@ fn line_length_guidelines_keep_their_order() {
     let bytes: Vec<u8> = [80u32, 120].iter().flat_map(|v| v.to_le_bytes()).collect();
     c.blob(GUIDELINES_BLOB, &bytes);
     c.ui.step();
-    let w = c.ui.world();
+    let w = c.ui.registry();
     let id = w.blob_id(GUIDELINES_BLOB).unwrap();
     let got: Vec<u32> = (w.blob(c.e, id).unwrap().as_chunks::<4>().0.iter())
         .map(|b| u32::from_le_bytes(*b))
@@ -365,7 +365,7 @@ fn line_commands_run_through_the_api_table() {
             node: Some(c.e),
             op,
         };
-        code_edit_api::lines(&api, c.ui.world(), &input)
+        code_edit_api::lines(&api, c.ui.registry(), &input)
             .err()
             .unwrap_or(0)
     };

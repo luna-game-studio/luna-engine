@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use luna_ecs::{
     ChannelId, ComponentId, EcsError, Entity, QueryData, QueryState, Schedule, Stage, SystemDesc,
-    SystemId, World,
+    SystemId, Registry,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -129,7 +129,7 @@ pub(crate) fn names_match(listed: &str, name: &str) -> bool {
 pub struct Grants {
     /// Owners whose input components it may write.
     #[serde(serialize_with = "luna_format::word")]
-    pub world_write: Vec<String>,
+    pub registry_write: Vec<String>,
     /// Channels of other modules it may send to.
     #[serde(serialize_with = "luna_format::word")]
     pub send: Vec<String>,
@@ -338,11 +338,11 @@ pub fn builtin_tags() -> Vec<&'static str> {
         .collect()
 }
 
-/// The active feature tags of the App whose World is `world`: blob [`TAGS_BLOB`] on the
+/// The active feature tags of the App whose Registry is `registry`: blob [`TAGS_BLOB`] on the
 /// `luna.core` singleton, one per line, else the built-in ones. `[when]` sections of the files
 /// it reads follow them.
-pub fn tags(world: &World) -> Vec<String> {
-    match state_blob(world, crate::CORE, TAGS_BLOB) {
+pub fn tags(registry: &Registry) -> Vec<String> {
+    match state_blob(registry, crate::CORE, TAGS_BLOB) {
         Some(set) => std::str::from_utf8(set)
             .unwrap_or_default()
             .lines()
@@ -354,26 +354,26 @@ pub fn tags(world: &World) -> Vec<String> {
 
 /// Makes `tags` the whole active set, built-in ones included: cooking a package for another
 /// platform replaces them with the package's.
-pub fn set_tags<T: AsRef<str>>(world: &mut World, tags: &[T]) {
+pub fn set_tags<T: AsRef<str>>(registry: &mut Registry, tags: &[T]) {
     let mut set: Vec<&str> = Vec::new();
     for t in tags.iter().map(AsRef::as_ref) {
         if !set.contains(&t) {
             set.push(t);
         }
     }
-    set_state_blob(world, crate::CORE, TAGS_BLOB, set.join("\n").into_bytes());
+    set_state_blob(registry, crate::CORE, TAGS_BLOB, set.join("\n").into_bytes());
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.
-pub fn state_blob<'w>(world: &'w World, module: &str, blob: &str) -> Option<&'w [u8]> {
-    world.blob(world.find_singleton(module)?, world.blob_id(blob)?)
+pub fn state_blob<'w>(registry: &'w Registry, module: &str, blob: &str) -> Option<&'w [u8]> {
+    registry.blob(registry.find_singleton(module)?, registry.blob_id(blob)?)
 }
 
 /// Leaves `bytes` as state blob `blob` on module `module`'s singleton, so its next `load` can
-/// continue exactly where it stopped. It is World data: snapshots and agents see it.
-pub fn set_state_blob(world: &mut World, module: &str, blob: &str, bytes: impl Into<Box<[u8]>>) {
-    let (e, id) = (world.singleton(module), world.register_blob(blob));
-    world.set_blob(e, id, bytes);
+/// continue exactly where it stopped. It is Registry data: snapshots and agents see it.
+pub fn set_state_blob(registry: &mut Registry, module: &str, blob: &str, bytes: impl Into<Box<[u8]>>) {
+    let (e, id) = (registry.singleton(module), registry.register_blob(blob));
+    registry.set_blob(e, id, bytes);
 }
 
 /// A unit of engine functionality. `load` registers systems and capabilities through the context,
@@ -386,8 +386,8 @@ pub trait Module: Send + 'static {
     fn docs(&self) -> Vec<crate::DocFile> {
         Vec::new()
     }
-    /// Runs after the module's systems and capabilities are removed. World data stays.
-    fn unload(&mut self, _world: &mut World) {}
+    /// Runs after the module's systems and capabilities are removed. Registry data stays.
+    fn unload(&mut self, _registry: &mut Registry) {}
     /// True once the module's code failed while running (a panic or an error status). The App
     /// then unloads it and reports it as [`ModuleState::Faulted`].
     fn faulted(&self) -> bool {
@@ -407,7 +407,7 @@ pub(crate) struct Foreign {
 
 /// What a module sees while loading.
 pub struct ModuleContext<'a> {
-    pub(crate) world: &'a mut World,
+    pub(crate) registry: &'a mut Registry,
     pub(crate) schedule: &'a mut Schedule,
     pub(crate) caps: &'a mut CapabilityRegistry,
     pub(crate) manifest: &'a ModuleManifest,
@@ -425,7 +425,7 @@ pub struct ModuleContext<'a> {
 }
 
 /// Called with what a module offers after it is enabled.
-pub(crate) type EnableHook = Box<dyn FnMut(&mut World, &ModuleExports) + Send>;
+pub(crate) type EnableHook = Box<dyn FnMut(&mut Registry, &ModuleExports) + Send>;
 
 impl ModuleContext<'_> {
     pub fn module_name(&self) -> &str {
@@ -436,15 +436,15 @@ impl ModuleContext<'_> {
         self.manifest
     }
 
-    pub fn world(&mut self) -> &mut World {
-        self.world
+    pub fn registry(&mut self) -> &mut Registry {
+        self.registry
     }
 
     /// The module's singleton entity, named after the module; created on first use. Its
     /// components hold the module's settings and global state, its blobs the state the module
     /// left on unload.
     pub fn singleton(&mut self) -> Entity {
-        self.world.singleton(&self.manifest.name)
+        self.registry.singleton(&self.manifest.name)
     }
 
     /// Adds a system declared by `desc`. The schedule keeps its query (`Q`'s terms, or
@@ -453,20 +453,20 @@ impl ModuleContext<'_> {
     pub fn system<Q: QueryData + 'static>(
         &mut self,
         desc: SystemDesc,
-        run: impl FnMut(&mut World, &mut QueryState<Q>) + Send + 'static,
+        run: impl FnMut(&mut Registry, &mut QueryState<Q>) + Send + 'static,
     ) -> Result<SystemId, ModuleError> {
         let name = desc.name.clone();
-        let id = self.schedule.add_ranked(self.rank, self.world, desc, run)?;
+        let id = self.schedule.add_ranked(self.rank, self.registry, desc, run)?;
         self.systems.push((id, name));
         Ok(id)
     }
 
-    /// Adds an exclusive system: no constraints, no declared access, the whole World.
+    /// Adds an exclusive system: no constraints, no declared access, the whole Registry.
     pub fn add_system(
         &mut self,
         stage: Stage,
         name: impl Into<String>,
-        run: impl FnMut(&mut World) + Send + 'static,
+        run: impl FnMut(&mut Registry) + Send + 'static,
     ) -> SystemId {
         let name = name.into();
         let id = self
@@ -481,7 +481,7 @@ impl ModuleContext<'_> {
     /// included), and after that for each module enabled later.
     pub fn on_module_enabled(
         &mut self,
-        f: impl FnMut(&mut World, &ModuleExports) + Send + 'static,
+        f: impl FnMut(&mut Registry, &ModuleExports) + Send + 'static,
     ) {
         self.hooks.push(Box::new(f));
     }
@@ -614,7 +614,7 @@ pub enum ModuleError {
     Core(String),
     /// A module-specific failure, e.g. from `load`.
     Failed(String),
-    /// Registering with the World or the schedule failed (e.g. an ordering cycle).
+    /// Registering with the Registry or the schedule failed (e.g. an ordering cycle).
     Ecs(EcsError),
 }
 

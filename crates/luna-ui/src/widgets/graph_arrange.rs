@@ -9,7 +9,7 @@
 //! of the nodes feeding them (child order breaking ties) and stacked 100 apart, each as near
 //! the mean height of the nodes feeding it as the one above lets it.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 
 use crate::widgets::graph::{
     UiGraphEdit, UiGraphElement, edit_of, emit_f, graph_elements, set_position_offset_by, size_of,
@@ -25,22 +25,22 @@ const GAP_H: f32 = 100.0;
 /// Arranges the nodes of graph edit `g` (Godot's `arrange_nodes`): `begin_node_move`, then per
 /// arranged node in child order `position_offset_changed` (snapped while snapping is on) and
 /// `dragged` (`f0..f3` from, to), then `end_node_move`. An error when `g` is no graph edit.
-pub fn arrange_graph_nodes(world: &mut World, g: Entity) -> Result<(), String> {
-    edit_of(world, g)?;
-    arrange(world, g, events::CAUSE_API);
+pub fn arrange_graph_nodes(registry: &mut Registry, g: Entity) -> Result<(), String> {
+    edit_of(registry, g)?;
+    arrange(registry, g, events::CAUSE_API);
     Ok(())
 }
 
-pub(crate) fn arrange(world: &mut World, g: Entity, cause: u32) {
-    let Some(s) = world.get::<UiGraphEdit>(g).copied() else {
+pub(crate) fn arrange(registry: &mut Registry, g: Entity, cause: u32) {
+    let Some(s) = registry.get::<UiGraphEdit>(g).copied() else {
         return;
     };
-    let nodes: Vec<Entity> = graph_elements(world, g)
+    let nodes: Vec<Entity> = graph_elements(registry, g)
         .into_iter()
-        .filter(|&e| world.get::<UiGraphNode>(e).is_some())
+        .filter(|&e| registry.get::<UiGraphNode>(e).is_some())
         .collect();
     let selected = |e: &Entity| {
-        world
+        registry
             .get::<UiGraphElement>(*e)
             .is_some_and(|el| el.selected)
     };
@@ -54,7 +54,7 @@ pub(crate) fn arrange(world: &mut World, g: Entity, cause: u32) {
     let index = |e: Entity| arranged.iter().position(|&x| x == e);
     // The arranged nodes feeding each arranged node, by index.
     let mut upper: Vec<Vec<usize>> = vec![vec![]; arranged.len()];
-    for c in graph_connections(world, g) {
+    for c in graph_connections(registry, g) {
         if let (Some(a), Some(b)) = (index(c.from), index(c.to))
             && a != b
             && !upper[b].contains(&a)
@@ -66,9 +66,9 @@ pub(crate) fn arrange(world: &mut World, g: Entity, cause: u32) {
     let layers = ordered(layers, &upper);
     let offsets: Vec<[f32; 2]> = arranged
         .iter()
-        .map(|&e| world.get::<UiGraphElement>(e).unwrap().position_offset)
+        .map(|&e| registry.get::<UiGraphElement>(e).unwrap().position_offset)
         .collect();
-    let sizes: Vec<[f32; 2]> = arranged.iter().map(|&e| size_of(world, e)).collect();
+    let sizes: Vec<[f32; 2]> = arranged.iter().map(|&e| size_of(registry, e)).collect();
     let origin = offsets[layers[0][0]];
     let mut pos = vec![[0.0f32; 2]; arranged.len()];
     let mut x = origin[0];
@@ -89,8 +89,8 @@ pub(crate) fn arrange(world: &mut World, g: Entity, cause: u32) {
         }
         x += widest + GAP_H;
     }
-    let ev = events::event(world, "begin_node_move", cause, g);
-    events::emit(world, ev, &[]);
+    let ev = events::event(registry, "begin_node_move", cause, g);
+    events::emit(registry, ev, &[]);
     for (i, &e) in arranged.iter().enumerate() {
         let from = offsets[i];
         let to = if s.snapping_enabled {
@@ -98,25 +98,25 @@ pub(crate) fn arrange(world: &mut World, g: Entity, cause: u32) {
         } else {
             pos[i]
         };
-        let el = *world.get::<UiGraphElement>(e).unwrap();
-        world.insert(
+        let el = *registry.get::<UiGraphElement>(e).unwrap();
+        registry.insert(
             e,
             (UiGraphElement {
                 drag_from: from,
                 ..el
             },),
         );
-        set_position_offset_by(world, e, to, cause);
+        set_position_offset_by(registry, e, to, cause);
         emit_f(
-            world,
+            registry,
             "dragged",
             cause,
             e,
             &[from[0], from[1], to[0], to[1]],
         );
     }
-    let ev = events::event(world, "end_node_move", cause, g);
-    events::emit(world, ev, &[]);
+    let ev = events::event(registry, "end_node_move", cause, g);
+    events::emit(registry, ev, &[]);
 }
 
 /// Godot's `_layering`: each pass places the nodes whose feeders are all in earlier layers; a

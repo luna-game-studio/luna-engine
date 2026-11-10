@@ -2,7 +2,7 @@
 //! key and gamepad button presses the focus owner and navigation left (Godot: `Shortcut`,
 //! `shortcut_input` and `shortcut_context`).
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform::InputEvent as Device;
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, InputEvent};
 
@@ -33,19 +33,19 @@ component! {
     pub struct UiShortcut { pub shortcut: Option<Entity> }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiShortcutDef>();
-    world.register::<UiShortcut>();
-    world.register_blob(SHORTCUT_EVENTS);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiShortcutDef>();
+    registry.register::<UiShortcut>();
+    registry.register_blob(SHORTCUT_EVENTS);
 }
 
 /// Whether `ev` is one of the inputs of shortcut `s`.
-pub(crate) fn matches(world: &mut World, s: Entity, ev: &Device, apple: bool) -> bool {
-    if world.get::<UiShortcutDef>(s).is_none() {
+pub(crate) fn matches(registry: &mut Registry, s: Entity, ev: &Device, apple: bool) -> bool {
+    if registry.get::<UiShortcutDef>(s).is_none() {
         return false;
     }
-    let blob = world.register_blob(SHORTCUT_EVENTS);
-    let text = String::from_utf8_lossy(world.blob(s, blob).unwrap_or_default()).into_owned();
+    let blob = registry.register_blob(SHORTCUT_EVENTS);
+    let text = String::from_utf8_lossy(registry.blob(s, blob).unwrap_or_default()).into_owned();
     let (actions, keys): (Vec<&str>, Vec<&str>) = text
         .lines()
         .map(str::trim)
@@ -58,19 +58,19 @@ pub(crate) fn matches(world: &mut World, s: Entity, ev: &Device, apple: bool) ->
     bindings.matches(ev, true, apple)
         || actions
             .iter()
-            .any(|a| action_matches(world, &a["action:".len()..], ev, true, apple))
+            .any(|a| action_matches(registry, &a["action:".len()..], ev, true, apple))
 }
 
 /// The nodes with a shortcut, in tree order (screen roots from the lowest layer).
-fn holders(world: &mut World) -> Vec<Entity> {
+fn holders(registry: &mut Registry) -> Vec<Entity> {
     let mut out = Vec::new();
-    for root in hit::screens(world).into_iter().rev() {
+    for root in hit::screens(registry).into_iter().rev() {
         let mut stack = vec![root];
         while let Some(e) = stack.pop() {
-            if world.get::<UiShortcut>(e).is_some() {
+            if registry.get::<UiShortcut>(e).is_some() {
                 out.push(e);
             }
-            stack.extend(tree::children(world, e).into_iter().rev());
+            stack.extend(tree::children(registry, e).into_iter().rev());
         }
     }
     out
@@ -78,7 +78,7 @@ fn holders(world: &mut World) -> Vec<Entity> {
 
 /// Runs the shortcut stage for a press; returns whether a node fired.
 pub(crate) fn fire(
-    world: &mut World,
+    registry: &mut Registry,
     owner: Option<Entity>,
     r: &InputEvent,
     ev: &Device,
@@ -88,13 +88,13 @@ pub(crate) fn fire(
         return false;
     }
     let mut without_context = Vec::new();
-    for n in holders(world).into_iter().rev() {
-        let context = world.get::<UiFocus>(n).and_then(|f| f.shortcut_context);
-        match context.filter(|&c| world.contains(c)) {
+    for n in holders(registry).into_iter().rev() {
+        let context = registry.get::<UiFocus>(n).and_then(|f| f.shortcut_context);
+        match context.filter(|&c| registry.contains(c)) {
             None => without_context.push(n),
             Some(c) => {
-                let inside = owner.is_some_and(|o| o == c || is_ancestor(world, c, o));
-                if inside && try_fire(world, n, r, ev, apple) {
+                let inside = owner.is_some_and(|o| o == c || is_ancestor(registry, c, o));
+                if inside && try_fire(registry, n, r, ev, apple) {
                     return true;
                 }
             }
@@ -102,22 +102,22 @@ pub(crate) fn fire(
     }
     without_context
         .into_iter()
-        .any(|n| try_fire(world, n, r, ev, apple))
+        .any(|n| try_fire(registry, n, r, ev, apple))
 }
 
-fn try_fire(world: &mut World, n: Entity, r: &InputEvent, ev: &Device, apple: bool) -> bool {
-    let Some(s) = world.get::<UiShortcut>(n).and_then(|s| s.shortcut) else {
+fn try_fire(registry: &mut Registry, n: Entity, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+    let Some(s) = registry.get::<UiShortcut>(n).and_then(|s| s.shortcut) else {
         return false;
     };
-    if !visible_in_tree(world, n)
-        || !widgets::button::takes_shortcut(world, n)
-        || !matches(world, s, ev, apple)
+    if !visible_in_tree(registry, n)
+        || !widgets::button::takes_shortcut(registry, n)
+        || !matches(registry, s, ev, apple)
     {
         return false;
     }
-    let mut fired = event(world, "shortcut", key_cause(r), n);
+    let mut fired = event(registry, "shortcut", key_cause(r), n);
     fired.item = Some(s);
-    emit(world, fired, &[]);
-    widgets::button::shortcut(world, n, key_cause(r));
+    emit(registry, fired, &[]);
+    widgets::button::shortcut(registry, n, key_cause(r));
     true
 }

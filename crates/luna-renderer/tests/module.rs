@@ -25,18 +25,18 @@ fn scene() -> App {
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     let mesh = sphere(&mut app);
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));
-    app.world.spawn((
+    app.registry.spawn((
         Transform::IDENTITY,
         MeshInstance {
             mesh: Some(mesh),
             material: None,
         },
     ));
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.0, 0.0, -1.0],
         color: [1.0; 3],
         illuminance: 3.0,
@@ -48,15 +48,15 @@ fn scene() -> App {
 /// A mesh entity from `luna.renderer.procedural.v1` `sphere` (4 subdivisions).
 fn sphere(app: &mut App) -> luna_ecs::Entity {
     let api = app.api(PROCEDURAL).unwrap();
-    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 4 });
+    let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 4 });
     made.unwrap().mesh.unwrap()
 }
 
 fn mesh_of(app: &mut App) -> luna_ecs::Entity {
     let mut mesh = None;
-    app.world
+    app.registry
         .query::<&MeshInstance>()
-        .for_each(&mut app.world, |m| mesh = m.mesh);
+        .for_each(&mut app.registry, |m| mesh = m.mesh);
     mesh.unwrap()
 }
 
@@ -94,7 +94,7 @@ fn despawning_a_mesh_frees_its_gpu_slot_for_the_next_mesh() {
     let pool = stats(&mut app)["mesh_pool_bytes"].clone();
     // The instance of the despawned mesh is no longer drawn.
     let first = mesh_of(&mut app);
-    app.world.despawn(first);
+    app.registry.despawn(first);
     app.update();
     let s = stats(&mut app);
     assert_eq!((&s["meshes"], &s["instances"]), (&json!(1), &json!(0)));
@@ -103,14 +103,14 @@ fn despawning_a_mesh_frees_its_gpu_slot_for_the_next_mesh() {
     app.update();
     let s = stats(&mut app);
     assert_eq!((&s["meshes"], &s["mesh_pool_bytes"]), (&json!(2), &pool));
-    assert!(app.world.contains(second));
+    assert!(app.registry.contains(second));
 }
 
 #[test]
 fn an_instance_draws_once_its_mesh_arrives() {
     let mut app = scene();
-    let mesh = app.world.spawn((Mesh {},));
-    app.world.spawn((
+    let mesh = app.registry.spawn((Mesh {},));
+    app.registry.spawn((
         Transform::IDENTITY,
         MeshInstance {
             mesh: Some(mesh),
@@ -126,8 +126,8 @@ fn an_instance_draws_once_its_mesh_arrives() {
         "a mesh without geometry draws nothing"
     );
     let bytes = luna_vgeo::builder::build(&luna_vgeo::builder::cube_sphere(2)).to_bytes();
-    let blob = app.world.register_blob(MESH_BLOB);
-    app.world.set_blob(mesh, blob, bytes);
+    let blob = app.registry.register_blob(MESH_BLOB);
+    app.registry.set_blob(mesh, blob, bytes);
     app.update();
     assert_eq!(instances(&mut app), 2);
 }
@@ -137,7 +137,7 @@ fn a_scene_without_mesh_instances_renders_frames_without_error() {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));
@@ -170,16 +170,16 @@ fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
 fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
     let mut app = scene();
     let mut instance = None;
-    app.world
+    app.registry
         .query::<(luna_ecs::Entity, &MeshInstance)>()
-        .for_each(&mut app.world, |(e, _)| instance = Some(e));
+        .for_each(&mut app.registry, |(e, _)| instance = Some(e));
     let e = instance.unwrap();
     let instances =
         |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
-    app.world.insert(e, (Visibility { visible: false },));
+    app.registry.insert(e, (Visibility { visible: false },));
     app.update();
     assert_eq!(instances(&mut app), 0);
-    app.world.get_mut::<Visibility>(e).unwrap().visible = true;
+    app.registry.get_mut::<Visibility>(e).unwrap().visible = true;
     app.update();
     assert_eq!(instances(&mut app), 1);
 }
@@ -188,20 +188,20 @@ fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
 fn prefab_and_disabled_instances_are_not_drawn_until_the_tag_goes() {
     let mut app = scene();
     let mut instance = None;
-    app.world
+    app.registry
         .query::<(luna_ecs::Entity, &MeshInstance)>()
-        .for_each(&mut app.world, |(e, _)| instance = Some(e));
+        .for_each(&mut app.registry, |(e, _)| instance = Some(e));
     let e = instance.unwrap();
     let instances =
         |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
-    app.world.insert(e, (luna_ecs::Disabled {},));
+    app.registry.insert(e, (luna_ecs::Disabled {},));
     app.update();
     assert_eq!(instances(&mut app), 0);
-    app.world.remove::<luna_ecs::Disabled>(e);
-    app.world.insert(e, (luna_ecs::Prefab {},));
+    app.registry.remove::<luna_ecs::Disabled>(e);
+    app.registry.insert(e, (luna_ecs::Prefab {},));
     app.update();
     assert_eq!(instances(&mut app), 0);
-    app.world.remove::<luna_ecs::Prefab>(e);
+    app.registry.remove::<luna_ecs::Prefab>(e);
     app.update();
     assert_eq!(instances(&mut app), 1);
 }
@@ -228,7 +228,7 @@ fn scene_with_instances(n: u32) -> App {
     let mesh = mesh_of(&mut app);
     for i in 1..n {
         let (x, z) = ((i % 40) as f32 - 20.0, (i / 40) as f32 * 2.0 - 20.0);
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation([x, 0.0, z]),
             MeshInstance {
                 mesh: Some(mesh),
@@ -268,14 +268,14 @@ fn the_cpu_looks_only_at_changed_instances_however_many_are_unchanged() {
             "{n}: nothing changed"
         );
         let mut instances = vec![];
-        app.world
+        app.registry
             .query::<(luna_ecs::Entity, &MeshInstance)>()
-            .for_each(&mut app.world, |(e, _)| instances.push(e));
-        app.world
+            .for_each(&mut app.registry, |(e, _)| instances.push(e));
+        app.registry
             .get_mut::<Transform>(instances[0])
             .unwrap()
             .translation[1] += 1.0;
-        app.world.despawn(instances[1]);
+        app.registry.despawn(instances[1]);
         app.update();
         let s = stats(&mut app);
         assert_eq!(s["scanned_instances"], 2, "{n}: one moved, one despawned");
@@ -287,13 +287,13 @@ fn the_cpu_looks_only_at_changed_instances_however_many_are_unchanged() {
 fn only_changed_instances_are_uploaded() {
     let mut app = scene_with_instances(100);
     let mut moved = vec![];
-    app.world
+    app.registry
         .query::<(luna_ecs::Entity, &MeshInstance)>()
-        .for_each(&mut app.world, |(e, _)| moved.push(e));
+        .for_each(&mut app.registry, |(e, _)| moved.push(e));
     for &e in &moved[..3] {
-        app.world.get_mut::<Transform>(e).unwrap().translation[1] += 1.0;
+        app.registry.get_mut::<Transform>(e).unwrap().translation[1] += 1.0;
     }
-    app.world.despawn(moved[3]);
+    app.registry.despawn(moved[3]);
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["instances"], 99);
@@ -380,13 +380,13 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
 }
 
 fn settings(app: &mut App) -> RenderSettings {
-    let singleton = app.world.singleton(RENDERER);
-    *app.world.get::<RenderSettings>(singleton).unwrap()
+    let singleton = app.registry.singleton(RENDERER);
+    *app.registry.get::<RenderSettings>(singleton).unwrap()
 }
 
 fn set(app: &mut App, f: impl FnOnce(&mut RenderSettings)) {
-    let singleton = app.world.singleton(RENDERER);
-    f(app.world.get_mut::<RenderSettings>(singleton).unwrap());
+    let singleton = app.registry.singleton(RENDERER);
+    f(app.registry.get_mut::<RenderSettings>(singleton).unwrap());
 }
 
 #[test]
@@ -401,16 +401,16 @@ fn render_settings_are_a_component_on_the_renderer_singleton() {
 }
 
 #[test]
-fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_world() {
+fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_registry() {
     let mut app = scene();
-    let entities = app.world.entity_count();
+    let entities = app.registry.entity_count();
     set(&mut app, |s| s.lod_threshold_px = 3.0);
 
     app.disable_module(RENDERER).unwrap();
-    assert!(luna_renderer::renderer_handle(&app.world).is_none());
+    assert!(luna_renderer::renderer_handle(&app.registry).is_none());
     assert!(app.invoke("render.stats", json!({})).is_err());
     app.update();
-    assert_eq!(app.world.entity_count(), entities);
+    assert_eq!(app.registry.entity_count(), entities);
 
     app.enable_module(RENDERER).unwrap();
     app.update();
@@ -440,19 +440,19 @@ fn a_material_draws_with_a_checker_texture_from_the_procedural_table() {
         color_a: [1.0, 0.0, 0.0, 1.0],
         color_b: [0.0, 0.0, 1.0, 1.0],
     };
-    let made = procedural_api::checker(&api, &mut app.world, &input).unwrap();
+    let made = procedural_api::checker(&api, &mut app.registry, &input).unwrap();
     let texture = made.texture.unwrap();
-    let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
-    let rgba = app.world.blob(texture, pixels).unwrap();
+    let pixels = app.registry.blob_id(PIXELS_BLOB).unwrap();
+    let rgba = app.registry.blob(texture, pixels).unwrap();
     assert_eq!(&rgba[8 * 4..][..4], &[0, 0, 255, 255], "the next cell");
     let material = Material {
         base_color_tex: Some(texture),
         roughness: 0.3,
         ..Material::default()
     };
-    let material = app.world.spawn((material,));
+    let material = app.registry.spawn((material,));
     let mesh = mesh_of(&mut app);
-    app.world.spawn((
+    app.registry.spawn((
         Transform::IDENTITY,
         MeshInstance {
             mesh: Some(mesh),
@@ -485,20 +485,20 @@ fn a_checker_texture_out_of_range_is_refused_and_spawns_nothing() {
             ..CheckerTexture::default()
         },
     ] {
-        let refused = procedural_api::checker(&api, &mut app.world, &input);
+        let refused = procedural_api::checker(&api, &mut app.registry, &input);
         assert_eq!(refused.unwrap_err(), luna_abi::status::INVALID);
     }
     let mut textures = 0;
-    app.world
+    app.registry
         .query::<&Texture>()
-        .for_each(&mut app.world, |_| textures += 1);
+        .for_each(&mut app.registry, |_| textures += 1);
     assert_eq!(textures, 0);
 }
 
 /// Writes `d` into new line sets.
 fn draw(app: &mut App, d: &DebugDraw) -> Vec<luna_ecs::Entity> {
     let mut sets = vec![];
-    d.write(&mut app.world, &mut sets);
+    d.write(&mut app.registry, &mut sets);
     sets
 }
 
@@ -516,19 +516,19 @@ fn a_line_set_is_drawn_until_it_is_despawned() {
             .collect()
     };
     let lines: Vec<u8> = [vertex(0.0), vertex(1.0)].concat();
-    let set = app.world.spawn((LineSet {
+    let set = app.registry.spawn((LineSet {
         depth_test: true,
         cast_shadow: false,
     },));
-    let blob = app.world.blob_id(LINES_BLOB).unwrap();
-    app.world.set_blob(set, blob, lines);
+    let blob = app.registry.blob_id(LINES_BLOB).unwrap();
+    app.registry.set_blob(set, blob, lines);
     app.update();
     assert!(live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["debug_lines"], 1);
     // The set stays drawn until it is despawned.
     app.update();
     assert_eq!(stats(&mut app)["debug_lines"], 1);
-    app.world.despawn(set);
+    app.registry.despawn(set);
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["commands"], plain);
@@ -539,7 +539,7 @@ fn an_empty_line_set_adds_no_pass_and_no_commands() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut plain = scene();
     let mut empty = scene();
-    empty.world.spawn((LineSet {
+    empty.registry.spawn((LineSet {
         depth_test: true,
         cast_shadow: false,
     },));
@@ -556,7 +556,7 @@ fn debug_geometry_draws_in_a_pass_after_tonemap_until_its_sets_are_despawned() {
     let mut app = scene();
     let before = stats(&mut app)["commands"].as_u64().unwrap();
     let v = [DebugDrawVertex::default(); 3];
-    let batch = spawn_debug_batch(&mut app.world, &v, &[0, 1, 2]);
+    let batch = spawn_debug_batch(&mut app.registry, &v, &[0, 1, 2]);
     let mut d = DebugDraw::default();
     let m = glam::Mat4::IDENTITY;
     d.draw_batch(batch, m, [255; 4], DebugCull::Back, false, true);
@@ -581,17 +581,17 @@ fn debug_geometry_draws_in_a_pass_after_tonemap_until_its_sets_are_despawned() {
     app.update();
     assert_eq!(stats(&mut app)["commands"], s["commands"]);
     for e in sets {
-        app.world.despawn(e);
+        app.registry.despawn(e);
     }
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), before);
-    assert!(app.world.contains(batch));
+    assert!(app.registry.contains(batch));
 }
 
 /// Spawns a `GpuBuffer` entity of `size` bytes for strands.
 fn storage(app: &mut App, size: u32) -> luna_ecs::Entity {
-    app.world.spawn((GpuBuffer {
+    app.registry.spawn((GpuBuffer {
         size,
         usage: GpuBuffer::STORAGE,
     },))
@@ -601,7 +601,7 @@ fn storage(app: &mut App, size: u32) -> luna_ecs::Entity {
 fn add_strands(app: &mut App, segments: u32) -> luna_ecs::Entity {
     let positions = storage(app, 12 * (segments + 1));
     let segments = storage(app, 4 * segments);
-    app.world.spawn((StrandSet {
+    app.registry.spawn((StrandSet {
         positions: Some(positions),
         segments: Some(segments),
         color: [0.3, 0.2, 0.1],
@@ -637,7 +637,7 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     // Sets stay until their owner despawns them.
     many.update();
     assert_eq!(stats(&mut many)["strand_segments"], 100_000);
-    many.world.despawn(set);
+    many.registry.despawn(set);
     many.update();
     assert_eq!(commands(&mut many), commands(&mut plain));
 }
@@ -646,9 +646,9 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
 fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
-    let positions = app.world.spawn_empty();
+    let positions = app.registry.spawn_empty();
     let segments = storage(&mut app, 4 * 8);
-    app.world.spawn((StrandSet {
+    app.registry.spawn((StrandSet {
         positions: Some(positions),
         segments: Some(segments),
         ..StrandSet::default()
@@ -659,14 +659,14 @@ fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
         size: 12 * 9,
         usage: GpuBuffer::STORAGE,
     };
-    app.world.insert(positions, (buffer,));
+    app.registry.insert(positions, (buffer,));
     app.update();
     let s = stats(&mut app);
     assert_eq!(
         (&s["strand_draws"], &s["strand_segments"]),
         (&json!(1), &json!(8))
     );
-    app.world.remove::<GpuBuffer>(positions);
+    app.registry.remove::<GpuBuffer>(positions);
     app.update();
     assert_eq!(stats(&mut app)["strand_draws"], 0);
 }
@@ -675,17 +675,17 @@ fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
 fn a_gpu_buffer_reads_back_what_it_holds_and_other_entities_do_not() {
     let mut app = scene();
     let buffer = storage(&mut app, 8);
-    let data = app.world.register_blob(DATA_BLOB);
-    app.world
+    let data = app.registry.register_blob(DATA_BLOB);
+    app.registry
         .set_blob(buffer, data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     app.update();
     assert_eq!(
-        read_gpu_buffer(&app.world, buffer).unwrap(),
+        read_gpu_buffer(&app.registry, buffer).unwrap(),
         [1, 2, 3, 4, 5, 6, 7, 8]
     );
-    let other = app.world.spawn_empty();
-    assert!(read_gpu_buffer(&app.world, other).is_err());
-    assert_eq!(gpu_backend(&app.world), Some(luna_rhi::BackendKind::Null));
+    let other = app.registry.spawn_empty();
+    assert!(read_gpu_buffer(&app.registry, other).is_err());
+    assert_eq!(gpu_backend(&app.registry), Some(luna_rhi::BackendKind::Null));
 }
 
 /// A dynamic mesh of `n` triangles in a row, each with its own three vertices.
@@ -701,8 +701,8 @@ fn dynamic_mesh(app: &mut App, n: u32) -> luna_ecs::Entity {
         })
         .collect();
     let indices: Vec<u32> = (0..3 * n).collect();
-    let e = app.world.spawn((DynamicMesh { material: None },));
-    set_dynamic_mesh(&mut app.world, e, &vertices, &indices);
+    let e = app.registry.spawn((DynamicMesh { material: None },));
+    set_dynamic_mesh(&mut app.registry, e, &vertices, &indices);
     e
 }
 
@@ -737,8 +737,8 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
     many.update();
     assert_eq!(commands(&mut few), commands(&mut many));
     // Meshes stay until their owner despawns them; without any the frame is the plain one.
-    many.world.despawn(first);
-    many.world.despawn(second);
+    many.registry.despawn(first);
+    many.registry.despawn(second);
     many.update();
     assert_eq!(commands(&mut many), commands(&mut plain));
     assert!(!live_passes(&mut many).contains(&"dynamic_meshes".to_owned()));
@@ -749,9 +749,9 @@ fn a_dynamic_mesh_with_an_index_past_its_vertices_is_not_drawn() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
     let e = dynamic_mesh(&mut app, 2);
-    let blob = app.world.register_blob(DYNAMIC_INDICES_BLOB);
+    let blob = app.registry.register_blob(DYNAMIC_INDICES_BLOB);
     let bad: Vec<u8> = [0u32, 1, 6].iter().flat_map(|i| i.to_le_bytes()).collect();
-    app.world.set_blob(e, blob, bad);
+    app.registry.set_blob(e, blob, bad);
     app.update();
     assert_eq!(stats(&mut app)["dynamic_meshes"], 0);
     assert!(!live_passes(&mut app).contains(&"dynamic_meshes".to_owned()));
@@ -771,7 +771,7 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     let mut sets = vec![];
     let mut ids = vec![];
     for n in 0..4 {
-        ids.push(spawn_debug_batch(&mut app.world, &v, &[0, 1, 2]));
+        ids.push(spawn_debug_batch(&mut app.registry, &v, &[0, 1, 2]));
         let mut d = DebugDraw::default();
         d.draw_batch(
             ids[0],
@@ -781,14 +781,14 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
             false,
             true,
         );
-        d.write(&mut app.world, &mut sets);
+        d.write(&mut app.registry, &mut sets);
         app.update();
         assert_eq!(uploaded(&mut app), BATCH, "batch {n}");
     }
     // Unchanged batches upload nothing; a despawned one uploads nothing either.
     app.update();
     assert_eq!(uploaded(&mut app), 0);
-    app.world.despawn(ids[1]);
+    app.registry.despawn(ids[1]);
     app.update();
     assert_eq!(uploaded(&mut app), 0);
     let s = app.invoke("render.stats", json!({})).unwrap();
@@ -805,26 +805,26 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
     // Without shadow casters there is no shadow pass.
     let mut d = DebugDraw::default();
     d.triangle(a, b, c, [255; 4], true);
-    d.write(&mut app.world, &mut sets);
+    d.write(&mut app.registry, &mut sets);
     app.update();
     let passes = live_passes(&mut app);
     assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
     let mut d = DebugDraw::default();
     d.triangle_casting_shadow(a, b, c, [255; 4], true);
-    d.write(&mut app.world, &mut sets);
+    d.write(&mut app.registry, &mut sets);
     app.update();
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
     // A batch draw casts too; without sets the frame is the plain frame again.
-    let batch = spawn_debug_batch(&mut app.world, &[DebugDrawVertex::default(); 3], &[0, 1, 2]);
+    let batch = spawn_debug_batch(&mut app.registry, &[DebugDrawVertex::default(); 3], &[0, 1, 2]);
     let mut d = DebugDraw::default();
     let m = glam::Mat4::IDENTITY;
     d.draw_batch_casting_shadow(batch, m, [255; 4], DebugCull::None, true, true);
-    d.write(&mut app.world, &mut sets);
+    d.write(&mut app.registry, &mut sets);
     app.update();
     assert!(live_passes(&mut app).contains(&"debug_shadow".to_owned()));
-    DebugDraw::default().write(&mut app.world, &mut sets);
+    DebugDraw::default().write(&mut app.registry, &mut sets);
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_shadow".to_owned()));
     assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), plain);
@@ -835,7 +835,7 @@ fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));
@@ -858,12 +858,12 @@ fn the_renderer_module_documents_everything_it_registers() {
 fn the_procedural_table_makes_a_sphere_mesh_and_a_checker_texture() {
     let mut app = scene();
     let api = app.api(PROCEDURAL).unwrap();
-    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 2 });
     let made = made.unwrap();
     assert_eq!((made.triangles, made.levels > 0), (48, true));
-    assert!(app.world.get::<Mesh>(made.mesh.unwrap()).is_some());
+    assert!(app.registry.get::<Mesh>(made.mesh.unwrap()).is_some());
     let too_fine = SphereMesh { subdivisions: 129 };
-    let refused = procedural_api::sphere(&api, &mut app.world, &too_fine);
+    let refused = procedural_api::sphere(&api, &mut app.registry, &too_fine);
     assert_eq!(refused.unwrap_err(), luna_abi::status::INVALID);
 
     let red = [1.0, 0.0, 0.0, 1.0];
@@ -873,20 +873,20 @@ fn the_procedural_table_makes_a_sphere_mesh_and_a_checker_texture() {
         color_a: red,
         color_b: [1.0; 4],
     };
-    let t = procedural_api::checker(&api, &mut app.world, &input).unwrap();
+    let t = procedural_api::checker(&api, &mut app.registry, &input).unwrap();
     let t = t.texture.unwrap();
     assert_eq!(
-        app.world.get::<Texture>(t),
+        app.registry.get::<Texture>(t),
         Some(&Texture {
             width: 4,
             height: 4
         })
     );
-    let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
-    assert_eq!(&app.world.blob(t, pixels).unwrap()[..4], [255, 0, 0, 255]);
-    let grey = procedural_api::checker(&api, &mut app.world, &CheckerTexture::default());
+    let pixels = app.registry.blob_id(PIXELS_BLOB).unwrap();
+    assert_eq!(&app.registry.blob(t, pixels).unwrap()[..4], [255, 0, 0, 255]);
+    let grey = procedural_api::checker(&api, &mut app.registry, &CheckerTexture::default());
     let grey = grey.unwrap().texture.unwrap();
-    assert_eq!(app.world.get::<Texture>(grey).unwrap().width, 256);
+    assert_eq!(app.registry.get::<Texture>(grey).unwrap().width, 256);
 }
 
 #[test]

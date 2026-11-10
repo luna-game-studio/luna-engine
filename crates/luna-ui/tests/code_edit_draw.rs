@@ -30,26 +30,26 @@ fn app(text: &str) -> (App, Entity) {
     app.add_module(UiModule::default()).unwrap();
     app.add_module(luna_platform_module::PlatformModule)
         .unwrap();
-    set_screen_size(&mut app.world, [400.0, 300.0], 1.0);
-    let root = screen_root(&mut app.world);
-    let e = spawn(&mut app.world, "code_edit", root).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
-    *app.world.get_mut::<UiCodeEdit>(e).unwrap() = UiCodeEdit {
+    set_screen_size(&mut app.registry, [400.0, 300.0], 1.0);
+    let root = screen_root(&mut app.registry);
+    let e = spawn(&mut app.registry, "code_edit", root).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
+    *app.registry.get_mut::<UiCodeEdit>(e).unwrap() = UiCodeEdit {
         draw_breakpoints: true,
         draw_line_numbers: true,
         draw_fold_gutter: true,
         line_folding: true,
         ..UiCodeEdit::default()
     };
-    text_edit(&mut app.world, e, |t| t.set_text(text)).unwrap();
+    text_edit(&mut app.registry, e, |t| t.set_text(text)).unwrap();
     app.update();
     app.update();
     (app, e)
 }
 
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -75,21 +75,21 @@ fn line_numbers_markers_and_fold_icons_draw_in_their_gutters() {
     // One digit of each right-aligned number shows.
     let numbers = in_color(&mut app, LINE_NUMBER, true);
     assert_eq!(numbers.len(), 3);
-    let text_x = text_edit_rect_at(&app.world, e, 0, 0)[0];
+    let text_x = text_edit_rect_at(&app.registry, e, 0, 0)[0];
     assert!(numbers.iter().all(|p| p.rect[0] < text_x));
     // Line 0 can fold.
     assert_eq!(in_color(&mut app, FOLDING, false).len(), 1);
     assert!(in_color(&mut app, BREAKPOINT, false).is_empty());
 
-    code_edit_set_line_marker(&mut app.world, e, 2, MARKER_BREAKPOINT, true);
+    code_edit_set_line_marker(&mut app.registry, e, 2, MARKER_BREAKPOINT, true);
     app.update();
     let icons = in_color(&mut app, BREAKPOINT, false);
     assert_eq!(icons.len(), 1);
-    let lh = text_edit_line_height(&app.world, e);
+    let lh = text_edit_line_height(&app.registry, e);
     assert!(icons[0].rect[1] >= 2.0 * lh);
 
     // Folded, line 1 and its number go; the folded mark shows after line 0.
-    text_edit(&mut app.world, e, |t| t.fold_line(0)).unwrap();
+    text_edit(&mut app.registry, e, |t| t.fold_line(0)).unwrap();
     app.update();
     app.update();
     assert_eq!(in_color(&mut app, LINE_NUMBER, true).len(), 2);

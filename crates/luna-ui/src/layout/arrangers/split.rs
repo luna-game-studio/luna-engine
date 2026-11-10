@@ -2,7 +2,7 @@
 //! Godot's SplitContainer. Each bar sits at its default position plus its offset, clamped so
 //! every pane keeps its minimum and maximum; the pointer behaviour lives in `widgets::split`.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{Kid, Me};
 use crate::style::{DATA_CONSTANT, DATA_ICON, has, value};
@@ -118,37 +118,37 @@ fn is_equal_approx(a: f32, b: f32) -> bool {
 
 /// The grabber icon of split `e`: the theme's `grabber` where its type has one (the fixed
 /// horizontal and vertical splits), else `h_grabber` or `v_grabber`.
-pub(crate) fn grabber(world: &World, e: Entity, vertical: bool) -> Option<Entity> {
-    let name = if has(world, e, DATA_ICON, "grabber", "") {
+pub(crate) fn grabber(registry: &Registry, e: Entity, vertical: bool) -> Option<Entity> {
+    let name = if has(registry, e, DATA_ICON, "grabber", "") {
         "grabber"
     } else if vertical {
         "v_grabber"
     } else {
         "h_grabber"
     };
-    value(world, e, DATA_ICON, name).entity()
+    value(registry, e, DATA_ICON, name).entity()
 }
 
-pub(crate) fn texture_size(world: &World, t: Option<Entity>) -> [i32; 2] {
-    t.and_then(|t| world.get::<draw::UiTexture>(t))
+pub(crate) fn texture_size(registry: &Registry, t: Option<Entity>) -> [i32; 2] {
+    t.and_then(|t| registry.get::<draw::UiTexture>(t))
         .map_or([0; 2], |t| [t.width as i32, t.height as i32])
 }
 
 impl Split {
-    pub fn of(world: &World, e: Entity, s: &UiSplit) -> Split {
-        let constant = |n| value(world, e, DATA_CONSTANT, n).int();
+    pub fn of(registry: &Registry, e: Entity, s: &UiSplit) -> Split {
+        let constant = |n| value(registry, e, DATA_CONSTANT, n).int();
         let sep = if s.dragger_visibility == DRAGGER_HIDDEN_COLLAPSED {
             0
         } else {
-            let icon = texture_size(world, grabber(world, e, s.vertical));
+            let icon = texture_size(registry, grabber(registry, e, s.vertical));
             constant("separation").max(icon[s.vertical as usize])
         };
-        let id = world.blob_id(SPLIT_OFFSETS_BLOB);
+        let id = registry.blob_id(SPLIT_OFFSETS_BLOB);
         Split {
             split: *s,
             sep,
             grab: constant("minimum_grab_thickness"),
-            offsets: decode(id.and_then(|id| world.blob(e, id))),
+            offsets: decode(id.and_then(|id| registry.blob(e, id))),
         }
     }
 

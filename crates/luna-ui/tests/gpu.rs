@@ -83,22 +83,22 @@ fn app(backend: Backend) -> Option<App> {
         Err(e) => panic!("{backend:?}: {e}"),
     }
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [SIZE as f32; 2], 1.0);
+    set_screen_size(&mut app.registry, [SIZE as f32; 2], 1.0);
     Some(app)
 }
 
 /// A node covering the screen root, drawing `list`.
 fn canvas(app: &mut App, list: &DrawList) -> Entity {
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, "control", Some(root)).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
-    assert!(set_draw(&mut app.world, e, list));
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, "control", Some(root)).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    assert!(set_draw(&mut app.registry, e, list));
     e
 }
 
 fn frame(app: &mut App) -> Image {
     app.update();
-    let r = luna_renderer::renderer_handle(&app.world).unwrap();
+    let r = luna_renderer::renderer_handle(&app.registry).unwrap();
     r.with(|r| r.read_frame()).unwrap().unwrap()
 }
 
@@ -452,7 +452,7 @@ fn quadrants(app: &mut App) -> Entity {
         (0, 1) => [0, 0, 255, 255],
         _ => [255, 255, 255, 255],
     });
-    spawn_texture(&mut app.world, 4, 4, rgba)
+    spawn_texture(&mut app.registry, 4, 4, rgba)
 }
 
 #[test]
@@ -474,7 +474,7 @@ fn images_scale_tile_and_flip_with_nearest_filtering() {
         l.texture(t, [20.0, 20.0], [1.0, 1.0, 1.0, 0.5]);
         l.texture_rect(t, [32.0, 20.0, 16.0, 16.0], false, [1.0; 4], true);
         let e = canvas(app, &l);
-        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+        app.registry.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
         // Linear filtering blends the quadrants across the middle.
         let mut l = DrawList::new();
         l.texture_rect(t, [0.0, 40.0, 24.0, 24.0], false, [1.0; 4], false);
@@ -560,7 +560,7 @@ fn nine_patches_keep_their_margins_and_can_leave_the_centre_out() {
                 [255, 0, 0, 255]
             }
         });
-        let t = spawn_texture(&mut app.world, 6, 6, rgba);
+        let t = spawn_texture(&mut app.registry, 6, 6, rgba);
         let mut l = DrawList::new();
         let axis = [AxisMode::Stretch; 2];
         l.nine_patch(
@@ -582,7 +582,7 @@ fn nine_patches_keep_their_margins_and_can_leave_the_centre_out() {
             false,
         );
         let e = canvas(app, &l);
-        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+        app.registry.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
     }) {
         let sky = image.pixel(63, 63);
         let what = format!("{b:?}");
@@ -634,7 +634,7 @@ fn glyphs_draw_grey_coverage_tinted_msdf_edges_and_subpixel_coverage() {
             let on = (3..5).contains(&x) || (3..5).contains(&y);
             [255, 255, 255, if on { 255 } else { 0 }]
         });
-        let gray = spawn_texture(&mut app.world, 8, 8, gray);
+        let gray = spawn_texture(&mut app.registry, 8, 8, gray);
         // MSDF of a disc of radius 12 texels at the centre of 32 x 32, range 4.
         let msdf = pixels(32, 32, |x, y| {
             let (dx, dy) = (x as f32 + 0.5 - 16.0, y as f32 + 0.5 - 16.0);
@@ -642,14 +642,14 @@ fn glyphs_draw_grey_coverage_tinted_msdf_edges_and_subpixel_coverage() {
             let v = ((0.5 + d / 4.0).clamp(0.0, 1.0) * 255.0).round() as u8;
             [v, v, v, v]
         });
-        let msdf = spawn_texture(&mut app.world, 32, 32, msdf);
+        let msdf = spawn_texture(&mut app.registry, 32, 32, msdf);
         // Subpixel: full coverage on the left half, red-only coverage in column 4.
         let lcd = pixels(8, 8, |x, _| match x {
             0..4 => [255, 255, 255, 255],
             4 => [255, 0, 0, 255],
             _ => [0, 0, 0, 0],
         });
-        let lcd = spawn_texture(&mut app.world, 8, 8, lcd);
+        let lcd = spawn_texture(&mut app.registry, 8, 8, lcd);
         let mut l = DrawList::new();
         let src8 = [0.0, 0.0, 8.0, 8.0];
         l.glyph(gray, [0.0, 0.0, 16.0, 16.0], src8, GREEN);
@@ -657,7 +657,7 @@ fn glyphs_draw_grey_coverage_tinted_msdf_edges_and_subpixel_coverage() {
         l.msdf_texture_rect_region(msdf, [20.0, 0.0, 32.0, 32.0], src32, RED, 0.0, 4.0, 1.0);
         l.lcd_texture_rect_region(lcd, [0.0, 40.0, 8.0, 8.0], src8, BLUE);
         let e = canvas(app, &l);
-        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+        app.registry.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
     }) {
         let sky = image.pixel(63, 63);
         let what = format!("{b:?}");
@@ -773,11 +773,11 @@ fn gradients_run_linear_radial_and_around_a_centre() {
 #[test]
 fn a_rotated_clip_clips_exactly_not_to_its_bounding_box() {
     for (b, image) in scene("clip", |app| {
-        let root = screen_root(&mut app.world).unwrap();
-        let clip = spawn(&mut app.world, "control", Some(root)).unwrap();
-        app.world.get_mut::<UiPlace>(clip).unwrap().offsets = [22.0, 22.0, 42.0, 42.0];
-        app.world.get_mut::<UiCanvas>(clip).unwrap().clip_contents = true;
-        app.world.insert(
+        let root = screen_root(&mut app.registry).unwrap();
+        let clip = spawn(&mut app.registry, "control", Some(root)).unwrap();
+        app.registry.get_mut::<UiPlace>(clip).unwrap().offsets = [22.0, 22.0, 42.0, 42.0];
+        app.registry.get_mut::<UiCanvas>(clip).unwrap().clip_contents = true;
+        app.registry.insert(
             clip,
             (UiTransform {
                 rotation: std::f32::consts::FRAC_PI_4,
@@ -785,10 +785,10 @@ fn a_rotated_clip_clips_exactly_not_to_its_bounding_box() {
                 ..UiTransform::default()
             },),
         );
-        let child = spawn(&mut app.world, "control", Some(clip)).unwrap();
+        let child = spawn(&mut app.registry, "control", Some(clip)).unwrap();
         let mut l = DrawList::new();
         l.rect([-40.0, -40.0, 100.0, 100.0], RED, true, -1.0, false);
-        set_draw(&mut app.world, child, &l);
+        set_draw(&mut app.registry, child, &l);
     }) {
         let sky = image.pixel(0, 0);
         let what = format!("{b:?}");
@@ -834,9 +834,9 @@ fn blend_modes_combine_with_what_is_below_in_encoded_space() {
         );
         canvas(app, &l);
         // Premultiplied (1, 0.25, 0) at half alpha.
-        let pma = spawn_texture(&mut app.world, 1, 1, vec![128, 32, 0, 128]);
+        let pma = spawn_texture(&mut app.registry, 1, 1, vec![128, 32, 0, 128]);
         for (i, mode) in modes.into_iter().enumerate() {
-            let material = app.world.spawn((UiMaterial { blend: mode },));
+            let material = app.registry.spawn((UiMaterial { blend: mode },));
             let mut l = DrawList::new();
             let rect = [i as f32 * 10.0, 0.0, 10.0, 64.0];
             if mode == BLEND_PREMULT_ALPHA {
@@ -845,7 +845,7 @@ fn blend_modes_combine_with_what_is_below_in_encoded_space() {
                 l.rect(rect, [1.0, 0.25, 0.0, 0.5], true, -1.0, false);
             }
             let e = canvas(app, &l);
-            app.world.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
+            app.registry.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
         }
     }) {
         let what = format!("{b:?}");
@@ -888,13 +888,13 @@ fn custom_materials_recolour_their_nodes_and_one_that_does_not_compile_draws_the
         );
         canvas(app, &l);
         for (i, (blend, body)) in columns.into_iter().enumerate() {
-            let material = app.world.spawn((UiMaterial { blend },));
-            assert!(set_wgsl(&mut app.world, material, body));
+            let material = app.registry.spawn((UiMaterial { blend },));
+            assert!(set_wgsl(&mut app.registry, material, body));
             let mut l = DrawList::new();
             let rect = [i as f32 * 20.0, 0.0, 20.0, 64.0];
             l.rect(rect, [0.2, 0.4, 0.6, 1.0], true, -1.0, false);
             let e = canvas(app, &l);
-            app.world.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
+            app.registry.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
         }
     }) {
         let what = format!("{b:?}");
@@ -924,10 +924,10 @@ fn custom_transforms_and_node_transforms_move_the_drawing() {
         l.set_transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         l.rect([0.0, 0.0, 8.0, 8.0], GREEN, true, -1.0, false);
         canvas(app, &l);
-        let root = screen_root(&mut app.world).unwrap();
-        let e = spawn(&mut app.world, "control", Some(root)).unwrap();
-        app.world.get_mut::<UiPlace>(e).unwrap().offsets = [48.0, 48.0, 56.0, 56.0];
-        app.world.insert(
+        let root = screen_root(&mut app.registry).unwrap();
+        let e = spawn(&mut app.registry, "control", Some(root)).unwrap();
+        app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [48.0, 48.0, 56.0, 56.0];
+        app.registry.insert(
             e,
             (UiTransform {
                 scale: [2.0, 2.0],
@@ -936,7 +936,7 @@ fn custom_transforms_and_node_transforms_move_the_drawing() {
         );
         let mut l = DrawList::new();
         l.rect([0.0, 0.0, 8.0, 8.0], BLUE, true, -1.0, false);
-        set_draw(&mut app.world, e, &l);
+        set_draw(&mut app.registry, e, &l);
     }) {
         let sky = image.pixel(63, 0);
         let what = format!("{b:?}");
@@ -976,7 +976,7 @@ use luna_ui::style::*;
 /// Draws style box `b` over `rect` on one node covering the screen.
 fn style_scene(name: &str, b: impl luna_ecs::Component, rect: [f32; 4]) -> Vec<(Backend, Image)> {
     scene(name, |app| {
-        let e = app.world.spawn((b,));
+        let e = app.registry.spawn((b,));
         let mut l = DrawList::new();
         l.style_box(e, rect);
         canvas(app, &l);
@@ -1143,11 +1143,11 @@ fn flat_box_shadows_fade_linearly_over_their_size_from_the_offset_box() {
 #[test]
 fn sharp_flat_boxes_cover_exact_pixels_and_blended_borders_shade_inwards() {
     for (backend, image) in scene("style_flat_sharp", |app| {
-        let sharp = app.world.spawn((UiStyleBoxFlat {
+        let sharp = app.registry.spawn((UiStyleBoxFlat {
             border_widths: [3, 0, 5, 2],
             ..flat()
         },));
-        let blended = app.world.spawn((UiStyleBoxFlat {
+        let blended = app.registry.spawn((UiStyleBoxFlat {
             border_widths: [8; 4],
             corner_radii: [6; 4],
             border_blend: true,
@@ -1217,7 +1217,7 @@ fn sharp_flat_boxes_cover_exact_pixels_and_blended_borders_shade_inwards() {
 #[test]
 fn line_and_texture_boxes_draw_a_bar_and_a_nine_patch() {
     for (backend, image) in scene("style_line_texture", |app| {
-        let line = app.world.spawn((UiStyleBoxLine {
+        let line = app.registry.spawn((UiStyleBoxLine {
             color: BLUE,
             thickness: 2,
             ..UiStyleBoxLine::default()
@@ -1230,8 +1230,8 @@ fn line_and_texture_boxes_draw_a_bar_and_a_nine_patch() {
                 [255, 0, 0, 255]
             }
         });
-        let tex = spawn_texture(&mut app.world, 4, 4, rgba);
-        let nine = app.world.spawn((UiStyleBoxTexture {
+        let tex = spawn_texture(&mut app.registry, 4, 4, rgba);
+        let nine = app.registry.spawn((UiStyleBoxTexture {
             texture: Some(tex),
             texture_margins: [1.0; 4],
             expand_margins: [2.0; 4],
@@ -1294,23 +1294,23 @@ macro_rules! test_font {
 /// A white label covering the screen, in `font` (none: the default font) at `size`.
 fn text_label(app: &mut App, s: &str, font: Option<Entity>, size: f32) -> Entity {
     use luna_ui::text::*;
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, "label", Some(root)).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
-    let settings = app.world.spawn((UiLabelSettings {
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, "label", Some(root)).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    let settings = app.registry.spawn((UiLabelSettings {
         font,
         font_size: size,
         ..UiLabelSettings::default()
     },));
-    app.world.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
-    assert!(set_text(&mut app.world, e, s));
+    app.registry.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
+    assert!(set_text(&mut app.registry, e, s));
     e
 }
 
 /// A font pack: `bytes` serving `script`.
 fn pack(app: &mut App, bytes: Vec<u8>, script: &[u8; 4]) -> Entity {
-    let f = luna_ui::text::spawn_font(&mut app.world, bytes);
-    luna_ui::text::set_scripts(&mut app.world, f, &[*script]);
+    let f = luna_ui::text::spawn_font(&mut app.registry, bytes);
+    luna_ui::text::set_scripts(&mut app.registry, f, &[*script]);
     f
 }
 
@@ -1329,7 +1329,7 @@ fn ink(image: &Image, x0: u32, x1: u32) -> usize {
 #[test]
 fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_locale() {
     for (b, image) in scene("text_hebrew", |app| {
-        luna_ui::text::set_locale(&mut app.world, "he");
+        luna_ui::text::set_locale(&mut app.registry, "he");
         text_label(app, "שלום", None, 16.0);
     }) {
         assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
@@ -1340,10 +1340,10 @@ fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_locale() {
 #[test]
 fn arabic_joins_in_the_default_font_set_on_the_settings() {
     for (b, image) in scene("text_arabic", |app| {
-        let f = luna_ui::text::spawn_font(&mut app.world, test_font!("Vazirmatn_Regular.woff2"));
-        let s = settings_entity(&mut app.world).unwrap();
-        app.world.get_mut::<UiSettings>(s).unwrap().default_font = Some(f);
-        luna_ui::text::set_locale(&mut app.world, "ar");
+        let f = luna_ui::text::spawn_font(&mut app.registry, test_font!("Vazirmatn_Regular.woff2"));
+        let s = settings_entity(&mut app.registry).unwrap();
+        app.registry.get_mut::<UiSettings>(s).unwrap().default_font = Some(f);
+        luna_ui::text::set_locale(&mut app.registry, "ar");
         text_label(app, "مرحبا", None, 16.0);
     }) {
         assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
@@ -1374,9 +1374,9 @@ fn cjk_from_a_font_pack_draws_ideographs() {
 #[test]
 fn emoji_draw_in_colour_next_to_text_from_a_fallback() {
     for (b, image) in scene("text_emoji", |app| {
-        let inter = luna_ui::text::spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
-        let emoji = luna_ui::text::spawn_font(&mut app.world, test_font!("emoji_subset.ttf"));
-        luna_ui::text::set_fallbacks(&mut app.world, emoji, &[inter]);
+        let inter = luna_ui::text::spawn_font(&mut app.registry, test_font!("Inter_Regular.woff2"));
+        let emoji = luna_ui::text::spawn_font(&mut app.registry, test_font!("emoji_subset.ttf"));
+        luna_ui::text::set_fallbacks(&mut app.registry, emoji, &[inter]);
         text_label(app, "Hi\u{1F600}\u{2764}", Some(emoji), 16.0);
     }) {
         let coloured = (0..SIZE * SIZE)
@@ -1401,7 +1401,7 @@ fn characters_no_font_has_draw_hex_boxes() {
 #[test]
 fn glyphs_raster_at_the_roots_scale() {
     for (b, image) in scene("text_scale2", |app| {
-        set_screen_size(&mut app.world, [SIZE as f32 / 2.0; 2], 2.0);
+        set_screen_size(&mut app.registry, [SIZE as f32 / 2.0; 2], 2.0);
         text_label(app, "Ag", None, 12.0);
     }) {
         assert!(ink(&image, 0, 40) > 150, "{b:?}: 24-pixel glyphs");
@@ -1416,14 +1416,14 @@ fn fonts_draw_grey_subpixel_and_distance_field_glyphs() {
             .into_iter()
             .enumerate()
         {
-            let f = spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
-            *app.world.get_mut::<UiFont>(f).unwrap() = UiFont {
+            let f = spawn_font(&mut app.registry, test_font!("Inter_Regular.woff2"));
+            *app.registry.get_mut::<UiFont>(f).unwrap() = UiFont {
                 antialiasing: aa,
                 msdf,
                 ..UiFont::default()
             };
             let e = text_label(app, "Ag", Some(f), 16.0);
-            app.world.get_mut::<UiPlace>(e).unwrap().offsets[1] = 20.0 * i as f32;
+            app.registry.get_mut::<UiPlace>(e).unwrap().offsets[1] = 20.0 * i as f32;
         }
     }) {
         assert!(ink(&image, 0, 24) > 60, "{b:?}");
@@ -1443,8 +1443,8 @@ fn a_label_draws_its_shadow_stacked_outline_and_outline_under_its_text() {
     use luna_ui::text::*;
     for (b, image) in scene("label_layers", |app| {
         let e = text_label(app, "Hi", None, 28.0);
-        let s = app.world.get::<UiLabel>(e).unwrap().settings.unwrap();
-        let settings = app.world.get_mut::<UiLabelSettings>(s).unwrap();
+        let s = app.registry.get::<UiLabel>(e).unwrap().settings.unwrap();
+        let settings = app.registry.get_mut::<UiLabelSettings>(s).unwrap();
         settings.outline_size = 8.0;
         settings.outline_color = RED;
         settings.shadow_color = BLUE;
@@ -1454,7 +1454,7 @@ fn a_label_draws_its_shadow_stacked_outline_and_outline_under_its_text() {
             size: 8.0,
             color: GREEN,
         };
-        set_stacked_outlines(&mut app.world, s, &[outer]);
+        set_stacked_outlines(&mut app.registry, s, &[outer]);
     }) {
         assert!(count(&image, [255, 255, 255]) > 30, "{b:?}: white text");
         assert!(count(&image, [255, 0, 0]) > 30, "{b:?}: red outline");
@@ -1470,15 +1470,15 @@ fn a_label_draws_its_shadow_stacked_outline_and_outline_under_its_text() {
 fn a_bitmap_font_label_draws_its_page_texture_tinted() {
     use luna_ui::text::*;
     for (b, image) in scene("label_bitmap", |app| {
-        let page = spawn_texture(&mut app.world, 64, 64, vec![255; 64 * 64 * 4]);
+        let page = spawn_texture(&mut app.registry, 64, 64, vec![255; 64 * 64 * 4]);
         let font = spawn_font(
-            &mut app.world,
+            &mut app.registry,
             include_bytes!("../../luna-text/tests/fonts/bitmap.fnt").to_vec(),
         );
-        set_font_pages(&mut app.world, font, &[page]);
+        set_font_pages(&mut app.registry, font, &[page]);
         let e = text_label(app, "AB", Some(font), 16.0);
-        let s = app.world.get::<UiLabel>(e).unwrap().settings.unwrap();
-        app.world.get_mut::<UiLabelSettings>(s).unwrap().font_color = RED;
+        let s = app.registry.get::<UiLabel>(e).unwrap().settings.unwrap();
+        app.registry.get_mut::<UiLabelSettings>(s).unwrap().font_color = RED;
     }) {
         // A: 9 x 12 at (0, 3) from the line top; B starts at 10 - 2 kerning + 1.
         near(image.pixel(4, 8), [255, 0, 0], 0, &format!("{b:?}: A"));
@@ -1491,9 +1491,9 @@ fn a_bitmap_font_label_draws_its_page_texture_tinted() {
 fn clipped_label_text_stays_inside_the_label() {
     for (b, image) in scene("label_clip", |app| {
         let e = text_label(app, "WWWWWW", None, 20.0);
-        app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0; 4];
-        app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 24.0, 30.0];
-        let l = app.world.get_mut::<luna_ui::text::UiLabel>(e).unwrap();
+        app.registry.get_mut::<UiPlace>(e).unwrap().anchors = [0.0; 4];
+        app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 24.0, 30.0];
+        let l = app.registry.get_mut::<luna_ui::text::UiLabel>(e).unwrap();
         l.clip_text = true;
     }) {
         assert!(ink(&image, 0, 24) > 60, "{b:?}: text inside");
@@ -1503,10 +1503,10 @@ fn clipped_label_text_stays_inside_the_label() {
 
 /// A node of `kind` at `rect` (x, y, width, height) on the screen root.
 fn visual(app: &mut App, kind: &str, rect: [f32; 4]) -> Entity {
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
-    set_position(&mut app.world, e, [rect[0], rect[1]], false).unwrap();
-    set_size(&mut app.world, e, [rect[2], rect[3]], false).unwrap();
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, kind, Some(root)).unwrap();
+    set_position(&mut app.registry, e, [rect[0], rect[1]], false).unwrap();
+    set_size(&mut app.registry, e, [rect[2], rect[3]], false).unwrap();
     e
 }
 
@@ -1514,14 +1514,14 @@ fn visual(app: &mut App, kind: &str, rect: [f32; 4]) -> Entity {
 fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
     use luna_ui::widgets::visuals::*;
     for (b, image) in scene("visuals", |app| {
-        let root = screen_root(&mut app.world).unwrap();
-        app.world.get_mut::<UiCanvas>(root).unwrap().texture_filter = FILTER_NEAREST;
+        let root = screen_root(&mut app.registry).unwrap();
+        app.registry.get_mut::<UiCanvas>(root).unwrap().texture_filter = FILTER_NEAREST;
         let t = quadrants(app);
         let c = visual(app, "color_rect", [0.0, 0.0, 16.0, 16.0]);
-        app.world.get_mut::<UiColorRect>(c).unwrap().color = GREEN;
+        app.registry.get_mut::<UiColorRect>(c).unwrap().color = GREEN;
         visual(app, "panel", [16.0, 0.0, 16.0, 16.0]);
         let r = visual(app, "reference_rect", [33.0, 1.0, 14.0, 14.0]);
-        *app.world.get_mut::<UiReferenceRect>(r).unwrap() = UiReferenceRect {
+        *app.registry.get_mut::<UiReferenceRect>(r).unwrap() = UiReferenceRect {
             border_color: BLUE,
             border_width: 2.0,
             editor_only: false,
@@ -1529,14 +1529,14 @@ fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
         visual(app, "hseparator", [48.0, 0.0, 16.0, 8.0]);
         visual(app, "vseparator", [48.0, 8.0, 16.0, 8.0]);
         let n = visual(app, "nine_patch_rect", [0.0, 16.0, 24.0, 24.0]);
-        *app.world.get_mut::<UiNinePatch>(n).unwrap() = UiNinePatch {
+        *app.registry.get_mut::<UiNinePatch>(n).unwrap() = UiNinePatch {
             texture: Some(t),
             patch_margins: [1; 4],
             ..UiNinePatch::default()
         };
         let textured = |app: &mut App, rect, stretch_mode, flip_h| {
             let e = visual(app, "texture_rect", rect);
-            *app.world.get_mut::<UiTextureRect>(e).unwrap() = UiTextureRect {
+            *app.registry.get_mut::<UiTextureRect>(e).unwrap() = UiTextureRect {
                 texture: Some(t),
                 expand_mode: EXPAND_IGNORE_SIZE,
                 stretch_mode,

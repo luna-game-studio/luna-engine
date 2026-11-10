@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_text::GlyphFlags;
 use luna_text::rich::{ItemKind, MetaUnderline, RichDoc, RichDraw, RichGlyph, View};
 
@@ -82,9 +82,9 @@ struct Look {
 }
 
 impl Look {
-    fn new(world: &World, e: Entity) -> Self {
-        let c = |n| color(world, e, n);
-        let i = |n| int(world, e, n) as f32;
+    fn new(registry: &Registry, e: Entity) -> Self {
+        let c = |n| color(registry, e, n);
+        let i = |n| int(registry, e, n) as f32;
         Look {
             base: c("default_color"),
             outline_size: i("outline_size"),
@@ -102,12 +102,12 @@ impl Look {
 }
 
 /// What node `e` shows: its layout drawn in its current view.
-pub(super) fn drawn(world: &World, e: Entity, node: &mut Node, r: &UiRichText) -> (RichDraw, View) {
-    let st = state(world, e);
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    lay_out(world, e, r, node, st.wrap);
-    let (inset, offset, bottom) = inset(world, e);
-    let bar_w = find_bar(world, e).map_or(0.0, |b| layout::arrangers::kid(world, b).bound_min()[0]);
+pub(super) fn drawn(registry: &Registry, e: Entity, node: &mut Node, r: &UiRichText) -> (RichDraw, View) {
+    let st = state(registry, e);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    lay_out(registry, e, r, node, st.wrap);
+    let (inset, offset, bottom) = inset(registry, e);
+    let bar_w = find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
     let view = View {
         size,
         offset,
@@ -115,30 +115,30 @@ pub(super) fn drawn(world: &World, e: Entity, node: &mut Node, r: &UiRichText) -
         margin_bottom: bottom,
         scroll: st.scroll,
         v_align: r.v_align,
-        layout_rtl: is_rtl(world, e),
+        layout_rtl: is_rtl(registry, e),
         scroll_w: if st.bar { bar_w } else { 0.0 },
     };
     (node.layout.draws(&node.doc, &view), view)
 }
 
 /// Behind the text of node `e`; computes the glyphs and the front for the same paint.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let Some(&r) = world.get::<UiRichText>(e).filter(|_| draws(world, e)) else {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    let Some(&r) = registry.get::<UiRichText>(e).filter(|_| draws(registry, e)) else {
         return vec![];
     };
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let rect = [0.0, 0.0, size[0], size[1]];
     let mut behind = DrawList::new();
-    if let Some(b) = value(world, e, DATA_STYLEBOX, "normal").entity() {
+    if let Some(b) = value(registry, e, DATA_STYLEBOX, "normal").entity() {
         behind.style_box(b, rect);
     }
-    let focused = (world.get::<UiState>(e)).is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0);
-    if focused && let Some(b) = value(world, e, DATA_STYLEBOX, "focus").entity() {
+    let focused = (registry.get::<UiState>(e)).is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0);
+    if focused && let Some(b) = value(registry, e, DATA_STYLEBOX, "focus").entity() {
         behind.style_box(b, rect);
     }
     let (Some(t), Some(docs)) = (
-        crate::text::read(world),
-        crate::widgets::rich_text::RICH_DOCS.get(world),
+        crate::text::read(registry),
+        crate::widgets::rich_text::RICH_DOCS.get(registry),
     ) else {
         return behind.to_bytes();
     };
@@ -146,46 +146,46 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     let Some(node) = nodes.get_mut(&e) else {
         return behind.to_bytes();
     };
-    let (d, view) = drawn(world, e, node, &r);
-    loading_bar(world, e, &r, node, &view, &mut behind);
-    let look = Look::new(world, e);
-    let st = state(world, e);
+    let (d, view) = drawn(registry, e, node, &r);
+    loading_bar(registry, e, &r, node, &view, &mut behind);
+    let look = Look::new(registry, e);
+    let st = state(registry, e);
     let doc = &node.doc;
-    cells(world, e, doc, &d, &mut behind);
+    cells(registry, e, doc, &d, &mut behind);
     let mut front = DrawList::new();
     boxes(doc, &d, &look, &mut behind, &mut front);
     selection(&d, st.selection, look.selection, &mut behind);
     images(doc, &d, &mut behind);
     let db = t.db();
     decorations(doc, &d, &look, &r, st.hovered, db, &mut front);
-    let fx = fx_records(world, e);
+    let fx = fx_records(registry, e);
     let glyphs = glyphs(doc, &d, &look, st, &fx);
-    let font = value(world, e, crate::style::DATA_FONT, "normal_font").entity();
+    let font = value(registry, e, crate::style::DATA_FONT, "normal_font").entity();
     node.painted = Some(Painted {
         glyphs,
         front: front.to_bytes(),
-        style: text::raster_style(world, &t, font),
+        style: text::raster_style(registry, &t, font),
     });
     behind.to_bytes()
 }
 
 /// The glyphs of node `e` (painted with [`drawing`] just before).
 pub(crate) fn text_draws(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     _size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let docs = crate::widgets::rich_text::RICH_DOCS.get(world)?;
+    let docs = crate::widgets::rich_text::RICH_DOCS.get(registry)?;
     let mut nodes = docs.nodes.lock().unwrap();
     let p = nodes.get_mut(&e)?.painted.as_mut()?;
     Some((p.style.clone(), std::mem::take(&mut p.glyphs)))
 }
 
 /// In front of node `e`'s text: underlines, hint dashes, strikethroughs and `[fgcolor]` boxes.
-pub(crate) fn front(world: &World, e: Entity) -> Vec<u8> {
+pub(crate) fn front(registry: &Registry, e: Entity) -> Vec<u8> {
     let Some(docs) = crate::widgets::rich_text::RICH_DOCS
-        .get(world)
-        .filter(|_| draws(world, e))
+        .get(registry)
+        .filter(|_| draws(registry, e))
     else {
         return vec![];
     };
@@ -196,7 +196,7 @@ pub(crate) fn front(world: &World, e: Entity) -> Vec<u8> {
 /// Godot's threaded loading bar: after `progress_bar_delay` milliseconds of layout in the
 /// background, a progress bar along the bottom (the ProgressBar `background` and `fill`).
 fn loading_bar(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     r: &UiRichText,
     node: &Node,
@@ -206,32 +206,32 @@ fn loading_bar(
     if !r.threaded || node.done || r.progress_bar_delay <= 0 {
         return;
     }
-    if (now(world) - node.loading_since) * 1000.0 < r.progress_bar_delay as f64 {
+    if (now(registry) - node.loading_since) * 1000.0 < r.progress_bar_delay as f64 {
         return;
     }
-    let sb_w = find_bar(world, e).map_or(0.0, |b| layout::arrangers::kid(world, b).bound_min()[0]);
+    let sb_w = find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
     let x = v.offset[0];
     let y = v.size[1] - v.offset[1] - sb_w;
     let w = v.size[0] - (v.offset[0] + sb_w) * 2.0;
-    let bg = resolve(world, e, DATA_STYLEBOX, "background", "ProgressBar").entity();
-    let fill = resolve(world, e, DATA_STYLEBOX, "fill", "ProgressBar").entity();
+    let bg = resolve(registry, e, DATA_STYLEBOX, "background", "ProgressBar").entity();
+    let fill = resolve(registry, e, DATA_STYLEBOX, "fill", "ProgressBar").entity();
     if let Some(b) = bg {
         out.style_box(b, [x, y, w, sb_w]);
     }
     if let Some(f) = fill {
-        let min = StyleBox::get(world, f).map_or(0.0, |b| b.min_size()[0]);
+        let min = StyleBox::get(registry, f).map_or(0.0, |b| b.min_size()[0]);
         let fw = (loaded(node) * (w - min)).round() + min;
-        let fx = if is_rtl(world, e) { x + w - fw } else { x };
+        let fx = if is_rtl(registry, e) { x + w - fw } else { x };
         out.style_box(f, [fx, y, fw, sb_w]);
     }
 }
 
 /// Table cells: the row's background (a cell's own, else the theme's for odd and even rows,
 /// the first row odd) and the border.
-fn cells(world: &World, e: Entity, doc: &RichDoc, d: &RichDraw, out: &mut DrawList) {
-    let odd = color(world, e, "table_odd_row_bg");
-    let even = color(world, e, "table_even_row_bg");
-    let border = color(world, e, "table_border");
+fn cells(registry: &Registry, e: Entity, doc: &RichDoc, d: &RichDraw, out: &mut DrawList) {
+    let odd = color(registry, e, "table_odd_row_bg");
+    let even = color(registry, e, "table_even_row_bg");
+    let border = color(registry, e, "table_border");
     let or = |c: [f32; 4], theme: [f32; 4]| if c == [0.0; 4] { theme } else { c };
     for c in &d.cells {
         let ItemKind::Frame(f) = &doc.items()[c.item as usize].kind else {
@@ -453,9 +453,9 @@ fn decorations(
 }
 
 /// The custom effect records of node `e`.
-fn fx_records(world: &World, e: Entity) -> Vec<RichFxGlyph> {
-    let bytes = (world.blob_id(RICH_FX_BLOB))
-        .and_then(|id| world.blob(e, id))
+fn fx_records(registry: &Registry, e: Entity) -> Vec<RichFxGlyph> {
+    let bytes = (registry.blob_id(RICH_FX_BLOB))
+        .and_then(|id| registry.blob(e, id))
         .unwrap_or(&[]);
     let n = bytes.len() / size_of::<RichFxGlyph>();
     bytemuck::pod_collect_to_vec(&bytes[..n * size_of::<RichFxGlyph>()])
@@ -710,33 +710,33 @@ fn glyphs(
 
 /// Writes the custom effect records of node `e` for this frame (after layout).
 pub(super) fn write_fx(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     node: &mut Node,
     r: &UiRichText,
     effects: &[(u32, Entity)],
 ) {
-    let fx = world.register_blob(RICH_FX_BLOB);
-    let env_id = world.register_blob(RICH_FX_ENV_BLOB);
+    let fx = registry.register_blob(RICH_FX_BLOB);
+    let env_id = registry.register_blob(RICH_FX_ENV_BLOB);
     let doc_has = node
         .doc
         .items()
         .iter()
         .any(|i| matches!(i.kind, ItemKind::CustomFx { .. }));
     if !doc_has {
-        if world.blob(e, fx).is_some_and(|b| !b.is_empty()) {
-            world.set_blob(e, fx, vec![]);
-            world.set_blob(e, env_id, vec![]);
+        if registry.blob(e, fx).is_some_and(|b| !b.is_empty()) {
+            registry.set_blob(e, fx, vec![]);
+            registry.set_blob(e, env_id, vec![]);
         }
         return;
     }
-    let st = state(world, e);
-    let (d, _) = drawn(world, e, node, r);
+    let st = state(registry, e);
+    let (d, _) = drawn(registry, e, node, r);
     let doc = &node.doc;
-    let base = color(world, e, "default_color");
+    let base = color(registry, e, "default_color");
     let mut records = vec![];
     let effect_of = |name: &str| {
-        let sym = world.symbol(name)?.0;
+        let sym = registry.symbol(name)?.0;
         effects.iter().find(|(n, _)| *n == sym).map(|(_, e)| *e)
     };
     for (i, g) in d.glyphs.iter().enumerate() {
@@ -788,6 +788,6 @@ pub(super) fn write_fx(
             env.push('\n');
         }
     }
-    world.set_blob(e, fx, bytemuck::cast_slice(&records).to_vec());
-    world.set_blob(e, env_id, env.into_bytes());
+    registry.set_blob(e, fx, bytemuck::cast_slice(&records).to_vec());
+    registry.set_blob(e, env_id, env.into_bytes());
 }

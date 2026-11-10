@@ -10,7 +10,7 @@ fn vbox() -> (UiTestApp, Entity, Entity) {
     let mut ui = UiTestApp::new();
     let b = ui.spawn("vbox", ui.root);
     let c = ui.spawn("control", b);
-    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 100.0], false).unwrap();
     ui.step();
     ui.events();
     (ui, b, c)
@@ -30,7 +30,7 @@ fn a_minimum_size_change_is_reported_once_per_node_up_the_tree_parents_first() {
 fn layout_events_come_in_tree_order_before_coalesced_events() {
     let (mut ui, b, c) = vbox();
     ui.place(c).min_size = [0.0, 30.0];
-    set_size(ui.world(), b, [120.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [120.0, 100.0], false).unwrap();
     ui.step();
     let evs = ui.events();
     let log: Vec<(String, Entity)> = evs
@@ -60,7 +60,7 @@ fn layout_events_come_in_tree_order_before_coalesced_events() {
 #[test]
 fn moving_without_resizing_reports_rect_changed_only() {
     let (mut ui, b, _) = vbox();
-    set_position(ui.world(), b, [5.0, 0.0], false).unwrap();
+    set_position(ui.registry(), b, [5.0, 0.0], false).unwrap();
     ui.step();
     assert_events!(ui, [("rect_changed", b)]);
     assert_events!(ui, "resized", []);
@@ -76,12 +76,12 @@ fn an_unchanged_frame_emits_nothing() {
 #[test]
 fn setters_report_size_flag_changes_and_raw_writes_only_relayout() {
     let (mut ui, b, c) = vbox();
-    set_size_flags(ui.world(), c, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
+    set_size_flags(ui.registry(), c, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
     assert_events!(ui, "size_flags_changed", [c]);
-    set_size_flags(ui.world(), c, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
-    set_stretch_ratio(ui.world(), c, 1.0).unwrap();
+    set_size_flags(ui.registry(), c, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
+    set_stretch_ratio(ui.registry(), c, 1.0).unwrap();
     assert_events!(ui, "size_flags_changed", []);
-    set_stretch_ratio(ui.world(), c, 2.0).unwrap();
+    set_stretch_ratio(ui.registry(), c, 2.0).unwrap();
     assert_events!(ui, "size_flags_changed", [c]);
     ui.step();
     assert_eq!(ui.size(c), [100.0, 100.0]);
@@ -98,11 +98,11 @@ fn setters_report_size_flag_changes_and_raw_writes_only_relayout() {
 fn structural_changes_made_while_handling_an_input_apply_before_the_next_input() {
     let (mut ui, _, c) = vbox();
     let mut seen = Vec::new();
-    events::dispatch(ui.world(), [1, 2], |world, cmds, input| {
-        seen.push((input, world.contains(c)));
+    events::dispatch(ui.registry(), [1, 2], |registry, cmds, input| {
+        seen.push((input, registry.contains(c)));
         if input == 1 {
             cmds.despawn(c);
-            seen.push((input, world.contains(c)));
+            seen.push((input, registry.contains(c)));
         }
     });
     assert_eq!(seen, [(1, true), (1, true), (2, false)]);

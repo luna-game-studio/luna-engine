@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, World};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, Registry};
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
@@ -74,41 +74,41 @@ impl Instances {
     /// Entities whose pose, visibility, tags or `MeshInstance` changed, was removed or despawned since
     /// the last sync, each once; every instance and every slot's entity when the change logs
     /// cannot tell.
-    fn changed(&mut self, world: &mut World) -> Vec<Entity> {
+    fn changed(&mut self, registry: &mut Registry) -> Vec<Entity> {
         let logged = self.cursors.as_mut().and_then(|cursors| {
             let mut all = vec![];
             for c in cursors {
-                all.extend_from_slice(world.read_changes(c)?);
+                all.extend_from_slice(registry.read_changes(c)?);
             }
             Some(all)
         });
         let entities = logged.unwrap_or_else(|| {
             self.cursors = Some(
                 [
-                    world.register::<GlobalTransform>(),
-                    world.register::<RenderTransform>(),
-                    world.register::<InheritedVisibility>(),
-                    world.register::<MeshInstance>(),
-                    world.register::<Prefab>(),
-                    world.register::<Disabled>(),
+                    registry.register::<GlobalTransform>(),
+                    registry.register::<RenderTransform>(),
+                    registry.register::<InheritedVisibility>(),
+                    registry.register::<MeshInstance>(),
+                    registry.register::<Prefab>(),
+                    registry.register::<Disabled>(),
                 ]
-                .map(|id| world.track_changes(id)),
+                .map(|id| registry.track_changes(id)),
             );
             let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
-            world
+            registry
                 .query::<(Entity, &GlobalTransform, &MeshInstance)>()
-                .for_each(world, |(e, _, _)| all.push(e));
+                .for_each(registry, |(e, _, _)| all.push(e));
             all
         });
         let mut seen = HashSet::with_capacity(entities.len());
         entities.into_iter().filter(|e| seen.insert(*e)).collect()
     }
 
-    /// Updates the slots from the World; returns the slot ranges to upload. `resolve` gives an
+    /// Updates the slots from the Registry; returns the slot ranges to upload. `resolve` gives an
     /// instance's mesh slot and material index; one without a mesh slot is not drawn.
     pub fn sync(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         resolve: impl Fn(&MeshInstance) -> Option<(u32, u32)>,
     ) -> Vec<Range<u32>> {
         let mut dirty = vec![];
@@ -121,18 +121,18 @@ impl Instances {
                 dirty.push(slot);
             }
         }
-        let changed = self.changed(world);
+        let changed = self.changed(registry);
         self.scanned = changed.len() as u32;
         for e in changed {
             // Prefabs and disabled entities are data, not part of the scene.
-            let visible = world
+            let visible = registry
                 .get::<InheritedVisibility>(e)
                 .is_none_or(|v| v.visible)
-                && world.get::<Prefab>(e).is_none()
-                && world.get::<Disabled>(e).is_none();
-            let resolved = world.get::<MeshInstance>(e).and_then(&resolve);
+                && registry.get::<Prefab>(e).is_none()
+                && registry.get::<Disabled>(e).is_none();
+            let resolved = registry.get::<MeshInstance>(e).and_then(&resolve);
             let (Some(t), Some((mesh, material)), true) =
-                (render_pose(world, e), resolved, visible)
+                (render_pose(registry, e), resolved, visible)
             else {
                 if let Some(&slot) = self.slots.get(&e) {
                     self.release(e, slot);

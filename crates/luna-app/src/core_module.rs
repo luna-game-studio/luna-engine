@@ -1,6 +1,6 @@
 //! The core module: module management and generic ECS access by component name.
 
-use luna_ecs::{Access, ComponentId, Stage, World};
+use luna_ecs::{Access, ComponentId, Stage, Registry};
 use serde_json::{Value, json};
 
 use crate::reflect;
@@ -68,7 +68,7 @@ fn names<T: Copy>(ids: &[T], name: impl Fn(T) -> Option<String>) -> Value {
 }
 
 fn schedule_list(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let w = &app.world;
+    let w = &app.registry;
     let component = |id: ComponentId| w.component_desc(id).map(|d| d.name.clone());
     let blob = |id: luna_ecs::BlobId| w.blob_name(id).map(str::to_string);
     let channel = |id: luna_ecs::ChannelId| w.channel_desc(id).map(|d| d.record.name.clone());
@@ -131,7 +131,7 @@ fn set_module_state(app: &mut App, args: Value, enable: bool) -> Result<Value, C
 
 fn ecs_components(app: &mut App, _: Value) -> Result<Value, CapError> {
     let comps: Vec<Value> = app
-        .world
+        .registry
         .components()
         .map(|(_, d)| reflect::describe(d))
         .collect();
@@ -166,7 +166,7 @@ impl Module for CoreModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        crate::invoke::register(ctx.world())?;
+        crate::invoke::register(ctx.registry())?;
         ctx.capability(
             CapabilityDesc {
                 title: "List modules".into(),
@@ -188,7 +188,7 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Disable module".into(),
-                summary: "Disables a module: removes its systems and capabilities, keeps its World data.".into(),
+                summary: "Disables a module: removes its systems and capabilities, keeps its Registry data.".into(),
                 description: "Enabled modules that depend on it are suspended until it is enabled again. \
                               `luna.core` cannot be disabled. Disabling a disabled module does nothing."
                     .into(),
@@ -222,7 +222,7 @@ impl Module for CoreModule {
                 title: "Load hot module".into(),
                 summary: "Loads a hot module from a native shared library and enables it.".into(),
                 description: "The module name is the file name without extension and `lib` prefix. Its systems \
-                              and capabilities appear right away; its components join the World by name. \
+                              and capabilities appear right away; its components join the Registry by name. \
                               Hot modules are native shared libraries; the web build links source modules \
                               statically and extends further through scripts."
                     .into(),
@@ -248,7 +248,7 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Reload module".into(),
                 summary: "Disables and re-enables a module; a hot module picks up the new code from its file.".into(),
-                description: "World data is kept, so a reloaded hot module continues from the stored component \
+                description: "Registry data is kept, so a reloaded hot module continues from the stored component \
                               values. If the new code changes a component's layout the reload fails and the \
                               module stays disabled."
                     .into(),
@@ -272,7 +272,7 @@ impl Module for CoreModule {
                               Fields with `count` > 1 are arrays. `default` holds the field values missing fields take \
                               (zero when absent). `flags` lists `output` and `managed` (written by their owner only), \
                               `transient` (not saved) and `rollback` (kept in rollback history). script.eval reads \
-                              and writes them by these names and fields through `luna.world`."
+                              and writes them by these names and fields through `luna.registry`."
                     .into(),
                 keywords: strings(&["component", "type", "schema", "layout", "reflect", "fields"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "components": { "type": "array" } } })),
@@ -285,7 +285,7 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "List symbols".into(),
-                summary: "Lists the World's interned symbols: names whose index is their id.".into(),
+                summary: "Lists the Registry's interned symbols: names whose index is their id.".into(),
                 description: "Symbols are `u32` ids for names (UI names, action names, tags, state names). Id 0 is the \
                               empty name (no name); the others follow the order names were first interned; a dotted name's parent (`status` for \
                               `status.burning`) is interned before it."
@@ -297,7 +297,7 @@ impl Module for CoreModule {
                 ..CapabilityDesc::new("ecs.symbol.list", Effects::ReadOnly)
             },
             |app, _| {
-                let names: Vec<&str> = app.world.symbols().map(|(_, n)| n).collect();
+                let names: Vec<&str> = app.registry.symbols().map(|(_, n)| n).collect();
                 Ok(json!({ "symbols": names }))
             },
         )?;
@@ -313,7 +313,7 @@ impl Module for CoreModule {
                               systems `before` it, before the systems `after` it. \
                               `access` lists the query terms and what the system reads, writes, sends and reads \
                               beyond them; debug builds fault a module whose system touches anything else. \
-                              `exclusive` systems get the whole World and are not checked. `parallel` is the \
+                              `exclusive` systems get the whole Registry and are not checked. `parallel` is the \
                               system's switch: on, its rows run in ranges on the thread pool."
                     .into(),
                 keywords: strings(&["schedule", "system", "order", "stage", "access", "parallel", "label"]),
@@ -417,7 +417,7 @@ fn ecs_snapshot_restore(app: &mut App, args: Value) -> Result<Value, CapError> {
     let bytes = bytes.ok_or_else(|| {
         invalid("`snapshot` must be the array of bytes ecs.snapshot.save returned")
     })?;
-    let w = &mut app.world;
+    let w = &mut app.registry;
     if args.get("remap").and_then(Value::as_bool).unwrap_or(false) {
         let pairs = w.load_remapped(&bytes)?;
         let pairs: Vec<[u64; 2]> = pairs
@@ -438,43 +438,43 @@ fn ecs_snapshot_restore(app: &mut App, args: Value) -> Result<Value, CapError> {
 fn snapshot_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
-            title: "Save World snapshot".into(),
-            summary: "Saves the whole World as snapshot bytes.".into(),
+            title: "Save Registry snapshot".into(),
+            summary: "Saves the whole Registry as snapshot bytes.".into(),
             description: "The snapshot holds component descriptors, symbols, singletons, entity ids, every component \
                           not flagged transient, blobs and, with `channels`, the events channels keep. Pass the \
                           returned `snapshot` to ecs.snapshot.restore."
                 .into(),
-            keywords: strings(&["snapshot", "save", "world", "state", "rollback", "serialize"]),
+            keywords: strings(&["snapshot", "save", "registry", "state", "rollback", "serialize"]),
             input_schema: json!({
                 "type": "object",
                 "properties": { "channels": { "type": "boolean", "default": false, "description": "Also save the events channels keep" } },
             }),
             output_schema: Some(json!({ "type": "object", "properties": { "snapshot": { "type": "array", "items": { "type": "integer" } } } })),
             idempotent: true,
-            examples: vec![Example::new(json!({}), "save the World")],
+            examples: vec![Example::new(json!({}), "save the Registry")],
             ..CapabilityDesc::new("ecs.snapshot.save", Effects::ReadOnly)
         },
         |app, args| {
             let channels = args.get("channels").and_then(Value::as_bool).unwrap_or(false);
-            Ok(json!({ "snapshot": app.world.snapshot(channels) }))
+            Ok(json!({ "snapshot": app.registry.snapshot(channels) }))
         },
     )?;
     ctx.capability(
         CapabilityDesc {
-            title: "Restore World snapshot".into(),
-            summary: "Replaces the World with a snapshot, or loads its entities as new ones.".into(),
-            description: "Without `remap` the World's entities, blobs, symbols and singletons are replaced and entity ids \
+            title: "Restore Registry snapshot".into(),
+            summary: "Replaces the Registry with a snapshot, or loads its entities as new ones.".into(),
+            description: "Without `remap` the Registry's entities, blobs, symbols and singletons are replaced and entity ids \
                           are kept. With `remap: true` the snapshot's entities are added as new entities, entity fields \
                           are rewritten to the new ids and `remapped` lists `[saved, new]` id pairs. Components are \
                           matched by name; a changed layout is converted by field name. Returns the live entity count. \
                           INVALID for bytes that are not a snapshot (nothing changes then)."
                 .into(),
-            keywords: strings(&["snapshot", "restore", "load", "rollback", "world", "remap", "prefab"]),
+            keywords: strings(&["snapshot", "restore", "load", "rollback", "registry", "remap", "prefab"]),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "snapshot": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
-                    "remap": { "type": "boolean", "default": false, "description": "Load as new entities instead of replacing the World" },
+                    "remap": { "type": "boolean", "default": false, "description": "Load as new entities instead of replacing the Registry" },
                 },
                 "required": ["snapshot"],
             }),
@@ -486,8 +486,8 @@ fn snapshot_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             })),
             examples: vec![Example::new(
-                json!({ "snapshot": World::new().snapshot(false), "remap": true }),
-                "load the entities of an empty World's snapshot as new ones",
+                json!({ "snapshot": Registry::new().snapshot(false), "remap": true }),
+                "load the entities of an empty Registry's snapshot as new ones",
             )],
             ..CapabilityDesc::new("ecs.snapshot.restore", Effects::Destructive)
         },

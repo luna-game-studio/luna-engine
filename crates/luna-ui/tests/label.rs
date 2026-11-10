@@ -10,7 +10,7 @@ const LONG: &str = "This is a long text that should be wrapped and exceeds minim
 fn label(ui: &mut UiTestApp, text: &str) -> luna_ecs::Entity {
     let root = ui.root;
     let e = ui.spawn("label", root);
-    assert!(set_text(ui.world(), e, text));
+    assert!(set_text(ui.registry(), e, text));
     e
 }
 
@@ -54,7 +54,7 @@ fn line_height(ui: &mut UiTestApp) -> f32 {
     let one = label(ui, "x");
     ui.step();
     let h = ui.size(one)[1];
-    ui.world().despawn(one);
+    ui.registry().despawn(one);
     h
 }
 
@@ -108,11 +108,11 @@ fn the_normal_style_box_adds_its_margins_around_the_text() {
     let mut ui = UiTestApp::new();
     let plain = label(&mut ui, "Hello");
     let boxed = label(&mut ui, "Hello");
-    let b = ui.world().spawn((style::UiStyleBoxEmpty {
+    let b = ui.registry().spawn((style::UiStyleBoxEmpty {
         content_margins: [5.0, 6.0, 7.0, 8.0],
     },));
     style::set_override(
-        ui.world(),
+        ui.registry(),
         boxed,
         "normal",
         style::ThemeValue::StyleBox(Some(b)),
@@ -154,13 +154,13 @@ fn tabs_reach_the_next_stop() {
     let b = label(&mut ui, "b");
     ui.step();
     let plain = ui.size(e)[0];
-    set_tab_stops(ui.world(), e, &[100.0]);
+    set_tab_stops(ui.registry(), e, &[100.0]);
     ui.step();
     let w = ui.size(e)[0];
     assert!(w > plain && w <= 100.0 + ui.size(b)[0], "{plain} {w}");
     assert!(w >= 100.0, "{w}");
 
-    set_tab_stops(ui.world(), e, &[40.0]);
+    set_tab_stops(ui.registry(), e, &[40.0]);
     ui.step();
     assert!(ui.size(e)[0] < 100.0, "the stop moved");
 }

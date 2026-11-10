@@ -2,7 +2,7 @@
 //! system through `luna_platform::fs` and picks a file, files or a folder, or hands the choice
 //! to the OS's own dialog.
 //!
-//! State is World data on the dialog: `UiFileDialog` (mode, display, sort, toggles), the blobs
+//! State is Registry data on the dialog: `UiFileDialog` (mode, display, sort, toggles), the blobs
 //! `luna-ui::current_dir`, `luna-ui::filters` (one Godot filter `patterns ; description ; mime`
 //! per line), `luna-ui::filename_filter` and `luna-ui::root` (a folder the dialog cannot leave),
 //! and the filename field's text (the current file). Favourite and recent folders are the blobs
@@ -19,7 +19,7 @@
 use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use luna_ecs::{Entity, EventCursor, Symbol, World, component};
+use luna_ecs::{Entity, EventCursor, Symbol, Registry, component};
 use luna_platform::{FileDialogRequest, fs};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, InputEvent};
 
@@ -218,7 +218,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     let Ok(i) = call.input::<FileDialogNode>() else {
         return INVALID;
     };
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return WRONG_PHASE;
     };
     let Some(d) = i.dialog.filter(|&d| w.contains(d) && is_file_dialog(w, d)) else {
@@ -238,17 +238,17 @@ pub(crate) static DIALOG_EVENTS: luna_app::Slot<FileDialogEvents> = luna_app::Sl
 #[derive(Default)]
 pub(crate) struct FileDialogEvents(Option<EventCursor>);
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiFileDialog>();
-    world.register::<UiFileDialogState>();
-    world.register::<UiFileDialogParts>();
-    world.register::<UiFileEntry>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiFileDialog>();
+    registry.register::<UiFileDialogState>();
+    registry.register::<UiFileDialogParts>();
+    registry.register::<UiFileEntry>();
 }
 
 /// Defines the kind `file_dialog` when it is missing: a hidden confirmation dialog of
 /// 640 × 360 that stays shown on OK.
-pub(crate) fn define_kinds(world: &mut World) {
-    let Some(e) = kinds::define(world, "file_dialog", "FileDialog") else {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    let Some(e) = kinds::define(registry, "file_dialog", "FileDialog") else {
         return;
     };
     let root = UiRoot {
@@ -277,40 +277,40 @@ pub(crate) fn define_kinds(world: &mut World) {
         history_pos: -1,
         ..UiFileDialogState::default()
     };
-    world.insert(e, (root, window, hidden, dialog));
-    world.insert(e, (UiFileDialog::default(), state));
+    registry.insert(e, (root, window, hidden, dialog));
+    registry.insert(e, (UiFileDialog::default(), state));
 }
 
-fn is_file_dialog(world: &World, d: Entity) -> bool {
-    world.get::<UiFileDialog>(d).is_some() && world.get::<UiNode>(d).is_some()
+fn is_file_dialog(registry: &Registry, d: Entity) -> bool {
+    registry.get::<UiFileDialog>(d).is_some() && registry.get::<UiNode>(d).is_some()
 }
 
-fn check(world: &World, d: Entity) -> Result<UiFileDialog, String> {
-    world
+fn check(registry: &Registry, d: Entity) -> Result<UiFileDialog, String> {
+    registry
         .get::<UiFileDialog>(d)
         .copied()
-        .filter(|_| world.get::<UiNode>(d).is_some())
+        .filter(|_| registry.get::<UiNode>(d).is_some())
         .ok_or_else(|| format!("entity {} is no file dialog", d.to_bits()))
 }
 
 // Blobs.
 
-fn blob(world: &mut World, e: Entity, name: &str) -> String {
-    let id = world.register_blob(name);
-    String::from_utf8_lossy(world.blob(e, id).unwrap_or_default()).into_owned()
+fn blob(registry: &mut Registry, e: Entity, name: &str) -> String {
+    let id = registry.register_blob(name);
+    String::from_utf8_lossy(registry.blob(e, id).unwrap_or_default()).into_owned()
 }
 
 /// Writes blob `name` of `e` when it differs; returns whether it did.
-fn set_blob(world: &mut World, e: Entity, name: &str, s: &str) -> bool {
-    let id = world.register_blob(name);
-    if world.blob(e, id) == Some(s.as_bytes()) {
+fn set_blob(registry: &mut Registry, e: Entity, name: &str, s: &str) -> bool {
+    let id = registry.register_blob(name);
+    if registry.blob(e, id) == Some(s.as_bytes()) {
         return false;
     }
-    world.set_blob(e, id, s.as_bytes().to_vec())
+    registry.set_blob(e, id, s.as_bytes().to_vec())
 }
 
-fn set_text(world: &mut World, e: Entity, s: &str) {
-    set_blob(world, e, TEXT_BLOB, s);
+fn set_text(registry: &mut Registry, e: Entity, s: &str) {
+    set_blob(registry, e, TEXT_BLOB, s);
 }
 
 fn lines(s: &str) -> Vec<String> {
@@ -320,54 +320,54 @@ fn lines(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn global(world: &mut World, name: &str) -> Vec<String> {
-    match world.find_singleton(UI) {
-        Some(s) => lines(&blob(world, s, name)),
+fn global(registry: &mut Registry, name: &str) -> Vec<String> {
+    match registry.find_singleton(UI) {
+        Some(s) => lines(&blob(registry, s, name)),
         None => vec![],
     }
 }
 
-fn set_global(world: &mut World, name: &str, dirs: &[String]) {
-    let s = world.singleton(UI);
-    set_blob(world, s, name, &dirs.join("\n"));
+fn set_global(registry: &mut Registry, name: &str, dirs: &[String]) {
+    let s = registry.singleton(UI);
+    set_blob(registry, s, name, &dirs.join("\n"));
 }
 
 /// The favourite folders of every file dialog, each ending in `/` (Godot's static
 /// `get_favorite_list`).
-pub fn favorite_dirs(world: &mut World) -> Vec<String> {
-    global(world, FAVORITES_BLOB)
+pub fn favorite_dirs(registry: &mut Registry) -> Vec<String> {
+    global(registry, FAVORITES_BLOB)
 }
 
-pub fn set_favorite_dirs(world: &mut World, dirs: &[String]) {
-    set_global(world, FAVORITES_BLOB, dirs);
+pub fn set_favorite_dirs(registry: &mut Registry, dirs: &[String]) {
+    set_global(registry, FAVORITES_BLOB, dirs);
 }
 
 /// The folders file dialogs picked from last, newest first (Godot's static `get_recent_list`).
-pub fn recent_dirs(world: &mut World) -> Vec<String> {
-    global(world, RECENTS_BLOB)
+pub fn recent_dirs(registry: &mut Registry) -> Vec<String> {
+    global(registry, RECENTS_BLOB)
 }
 
-pub fn set_recent_dirs(world: &mut World, dirs: &[String]) {
-    set_global(world, RECENTS_BLOB, dirs);
+pub fn set_recent_dirs(registry: &mut Registry, dirs: &[String]) {
+    set_global(registry, RECENTS_BLOB, dirs);
 }
 
-fn state(world: &World, d: Entity) -> UiFileDialogState {
-    world
+fn state(registry: &Registry, d: Entity) -> UiFileDialogState {
+    registry
         .get::<UiFileDialogState>(d)
         .copied()
         .unwrap_or_default()
 }
 
-fn set_state(world: &mut World, d: Entity, f: impl FnOnce(&mut UiFileDialogState)) {
-    let mut s = state(world, d);
+fn set_state(registry: &mut Registry, d: Entity, f: impl FnOnce(&mut UiFileDialogState)) {
+    let mut s = state(registry, d);
     f(&mut s);
-    if world.get::<UiFileDialogState>(d) != Some(&s) {
-        world.insert(d, (s,));
+    if registry.get::<UiFileDialogState>(d) != Some(&s) {
+        registry.insert(d, (s,));
     }
 }
 
-fn parts_of(world: &World, d: Entity) -> UiFileDialogParts {
-    world
+fn parts_of(registry: &Registry, d: Entity) -> UiFileDialogParts {
+    registry
         .get::<UiFileDialogParts>(d)
         .copied()
         .unwrap_or_default()
@@ -375,8 +375,8 @@ fn parts_of(world: &World, d: Entity) -> UiFileDialogParts {
 
 // The current folder, file and path.
 
-fn root(world: &mut World, d: Entity) -> String {
-    let r = blob(world, d, ROOT_BLOB);
+fn root(registry: &mut Registry, d: Entity) -> String {
+    let r = blob(registry, d, ROOT_BLOB);
     if r.is_empty() {
         r
     } else {
@@ -386,155 +386,155 @@ fn root(world: &mut World, d: Entity) -> String {
 
 /// The folder dialog `d` shows (Godot's `current_dir`): its `luna-ui::current_dir` blob, else
 /// its root, else the working folder.
-pub fn current_dir(world: &mut World, d: Entity) -> String {
-    let dir = blob(world, d, CURRENT_DIR_BLOB);
+pub fn current_dir(registry: &mut Registry, d: Entity) -> String {
+    let dir = blob(registry, d, CURRENT_DIR_BLOB);
     if !dir.is_empty() {
         return dir;
     }
-    let r = root(world, d);
+    let r = root(registry, d);
     if r.is_empty() { fs::working_dir() } else { r }
 }
 
 /// Opens folder `dir` (relative to the current folder; `~` is home) in dialog `d`, a step in
 /// its history. Fails for a missing folder and one outside the dialog's root (Godot's
 /// `_change_dir`).
-pub fn set_current_dir(world: &mut World, d: Entity, dir: &str) -> Result<(), String> {
-    check(world, d)?;
-    let base = current_dir(world, d);
+pub fn set_current_dir(registry: &mut Registry, d: Entity, dir: &str) -> Result<(), String> {
+    check(registry, d)?;
+    let base = current_dir(registry, d);
     let new = fs::absolute(&base, dir);
     if !fs::is_dir(&new) {
         return Err(format!("{new} is no folder"));
     }
-    let r = root(world, d);
+    let r = root(registry, d);
     if !r.is_empty() && !std::path::Path::new(&new).starts_with(&r) {
         return Err(format!("{new} is outside {r}"));
     }
-    set_blob(world, d, CURRENT_DIR_BLOB, &new);
+    set_blob(registry, d, CURRENT_DIR_BLOB, &new);
     Ok(())
 }
 
 /// Sets the folder dialog `d` cannot leave (Godot's `root_subfolder`); it must exist. The
 /// dialog opens it and forgets its history; empty lets it go anywhere.
-pub fn set_root(world: &mut World, d: Entity, root: &str) -> Result<(), String> {
-    check(world, d)?;
+pub fn set_root(registry: &mut Registry, d: Entity, root: &str) -> Result<(), String> {
+    check(registry, d)?;
     let r = if root.is_empty() {
         String::new()
     } else {
-        fs::absolute(&current_dir(world, d), root)
+        fs::absolute(&current_dir(registry, d), root)
     };
     if !r.is_empty() && !fs::is_dir(&r) {
         return Err(format!("{r} is no folder"));
     }
-    set_blob(world, d, ROOT_BLOB, &r);
+    set_blob(registry, d, ROOT_BLOB, &r);
     if !r.is_empty() {
-        set_blob(world, d, CURRENT_DIR_BLOB, &r);
+        set_blob(registry, d, CURRENT_DIR_BLOB, &r);
     }
-    set_blob(world, d, HISTORY_BLOB, "");
-    set_state(world, d, |s| s.history_pos = -1);
+    set_blob(registry, d, HISTORY_BLOB, "");
+    set_state(registry, d, |s| s.history_pos = -1);
     Ok(())
 }
 
 /// The text of dialog `d`'s file name field (Godot's `current_file`).
-pub fn current_file(world: &mut World, d: Entity) -> String {
-    match ensure_parts(world, d).and_then(|p| p.filename) {
-        Some(f) => text::text(world, f),
+pub fn current_file(registry: &mut Registry, d: Entity) -> String {
+    match ensure_parts(registry, d).and_then(|p| p.filename) {
+        Some(f) => text::text(registry, f),
         None => String::new(),
     }
 }
 
 /// Puts `file` in dialog `d`'s file name field (Godot's `set_current_file`).
-pub fn set_current_file(world: &mut World, d: Entity, file: &str) -> Result<(), String> {
-    check(world, d)?;
-    if let Some(f) = ensure_parts(world, d).and_then(|p| p.filename) {
-        set_text(world, f, file);
+pub fn set_current_file(registry: &mut Registry, d: Entity, file: &str) -> Result<(), String> {
+    check(registry, d)?;
+    if let Some(f) = ensure_parts(registry, d).and_then(|p| p.filename) {
+        set_text(registry, f, file);
     }
     Ok(())
 }
 
 /// The current folder joined with the current file (Godot's `current_path`).
-pub fn current_path(world: &mut World, d: Entity) -> String {
-    let dir = current_dir(world, d);
-    let file = current_file(world, d);
+pub fn current_path(registry: &mut Registry, d: Entity) -> String {
+    let dir = current_dir(registry, d);
+    let file = current_file(registry, d);
     fs::absolute(&dir, &file)
 }
 
 /// Opens the folder of `path` and puts its file name in the field (Godot's `set_current_path`).
-pub fn set_current_path(world: &mut World, d: Entity, path: &str) -> Result<(), String> {
-    check(world, d)?;
+pub fn set_current_path(registry: &mut Registry, d: Entity, path: &str) -> Result<(), String> {
+    check(registry, d)?;
     let p = std::path::Path::new(path);
     match (
         p.parent().filter(|p| !p.as_os_str().is_empty()),
         p.file_name(),
     ) {
         (Some(dir), file) => {
-            set_current_dir(world, d, &dir.to_string_lossy())?;
+            set_current_dir(registry, d, &dir.to_string_lossy())?;
             let file = file.map_or(String::new(), |f| f.to_string_lossy().into_owned());
-            set_current_file(world, d, &file)
+            set_current_file(registry, d, &file)
         }
-        (None, _) => set_current_file(world, d, path),
+        (None, _) => set_current_file(registry, d, path),
     }
 }
 
 /// Adds filter `patterns` (comma-separated, such as `*.png, *.jpg`) with `description` to
 /// dialog `d` (Godot's `add_filter`). Patterns starting with a dot are refused.
 pub fn add_filter(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     patterns: &str,
     description: &str,
 ) -> Result<(), String> {
-    check(world, d)?;
+    check(registry, d)?;
     if patterns.starts_with('.') {
         return Err("a filter is \"name.extension\" and cannot start with a dot".into());
     }
-    let mut all = lines(&blob(world, d, FILTERS_BLOB));
+    let mut all = lines(&blob(registry, d, FILTERS_BLOB));
     all.push(if description.is_empty() {
         patterns.to_string()
     } else {
         format!("{patterns} ; {description}")
     });
-    set_blob(world, d, FILTERS_BLOB, &all.join("\n"));
+    set_blob(registry, d, FILTERS_BLOB, &all.join("\n"));
     Ok(())
 }
 
-pub fn clear_filters(world: &mut World, d: Entity) -> Result<(), String> {
-    check(world, d)?;
-    set_blob(world, d, FILTERS_BLOB, "");
+pub fn clear_filters(registry: &mut Registry, d: Entity) -> Result<(), String> {
+    check(registry, d)?;
+    set_blob(registry, d, FILTERS_BLOB, "");
     Ok(())
 }
 
 /// Lists only names holding `filter` (ignoring case) in dialog `d`; emits
 /// `filename_filter_changed` when it changes (Godot's `set_filename_filter`).
-pub fn set_filename_filter(world: &mut World, d: Entity, filter: &str) -> Result<(), String> {
-    set_filename_filter_by(world, d, filter, events::CAUSE_API)
+pub fn set_filename_filter(registry: &mut Registry, d: Entity, filter: &str) -> Result<(), String> {
+    set_filename_filter_by(registry, d, filter, events::CAUSE_API)
 }
 
 fn set_filename_filter_by(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     filter: &str,
     cause: u32,
 ) -> Result<(), String> {
-    check(world, d)?;
-    if set_blob(world, d, FILENAME_FILTER_BLOB, filter) {
-        let ev = events::event(world, "filename_filter_changed", cause, d);
-        events::emit(world, ev, filter.as_bytes());
+    check(registry, d)?;
+    if set_blob(registry, d, FILENAME_FILTER_BLOB, filter) {
+        let ev = events::event(registry, "filename_filter_changed", cause, d);
+        events::emit(registry, ev, filter.as_bytes());
     }
     Ok(())
 }
 
 /// Lists dialog `d`'s folder again before the next layout (Godot's `invalidate`).
-pub fn invalidate(world: &mut World, d: Entity) {
-    set_state(world, d, |s| {
+pub fn invalidate(registry: &mut Registry, d: Entity) {
+    set_state(registry, d, |s| {
         s.listed = 0;
         s.places = 0;
     });
 }
 
 /// Deselects every file of dialog `d` (Godot's `deselect_all`).
-pub fn deselect_all(world: &mut World, d: Entity) {
-    if let Some(f) = parts_of(world, d).files {
-        let _ = item_list::deselect_all_items(world, f);
+pub fn deselect_all(registry: &mut Registry, d: Entity) {
+    if let Some(f) = parts_of(registry, d).files {
+        let _ = item_list::deselect_all_items(registry, f);
     }
 }
 
@@ -542,147 +542,147 @@ pub fn deselect_all(world: &mut World, d: Entity) {
 /// `default` is 1, without `values`; else a label and an option button holding `values` with
 /// item `default` selected. Returns the control; its `luna-ui::name` blob is the option's name.
 pub fn add_file_option(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     name: &str,
     values: &[&str],
     default: i32,
 ) -> Result<Entity, String> {
-    check(world, d)?;
-    let p = ensure_parts(world, d).unwrap();
+    check(registry, d)?;
+    let p = ensure_parts(registry, d).unwrap();
     let c = if values.is_empty() {
-        let c = spawn(world, "check_box", p.checks)?;
-        set_text(world, c, name);
-        button::set_pressed_silent(world, c, default.clamp(0, 1) == 1);
+        let c = spawn(registry, "check_box", p.checks)?;
+        set_text(registry, c, name);
+        button::set_pressed_silent(registry, c, default.clamp(0, 1) == 1);
         c
     } else {
-        let l = spawn(world, "label", p.selects)?;
-        set_text(world, l, name);
-        let c = spawn(world, "option_button", p.selects)?;
+        let l = spawn(registry, "label", p.selects)?;
+        set_text(registry, l, name);
+        let c = spawn(registry, "option_button", p.selects)?;
         for v in values {
-            menu_button::option_add_item(world, c, v, None, -1)?;
+            menu_button::option_add_item(registry, c, v, None, -1)?;
         }
-        menu_button::option_select(world, c, default.clamp(0, values.len() as i32 - 1))?;
+        menu_button::option_select(registry, c, default.clamp(0, values.len() as i32 - 1))?;
         c
     };
-    set_blob(world, c, NAME_BLOB, name);
+    set_blob(registry, c, NAME_BLOB, name);
     Ok(c)
 }
 
 /// Each option of dialog `d` with its value (Godot's `get_selected_options`): check boxes
 /// first (1 on, 0 off), then option buttons (the selected item), each in the order added.
-pub fn selected_file_options(world: &mut World, d: Entity) -> Vec<(String, i32)> {
-    let p = parts_of(world, d);
+pub fn selected_file_options(registry: &mut Registry, d: Entity) -> Vec<(String, i32)> {
+    let p = parts_of(registry, d);
     let mut out = Vec::new();
-    for c in p.checks.map_or(vec![], |c| tree::children(world, c)) {
-        if let Some(&b) = world.get::<UiPressable>(c) {
-            out.push((blob(world, c, NAME_BLOB), b.pressed as i32));
+    for c in p.checks.map_or(vec![], |c| tree::children(registry, c)) {
+        if let Some(&b) = registry.get::<UiPressable>(c) {
+            out.push((blob(registry, c, NAME_BLOB), b.pressed as i32));
         }
     }
-    for c in p.selects.map_or(vec![], |c| tree::children(world, c)) {
-        if let Some(&o) = world.get::<UiOptionButton>(c) {
-            out.push((blob(world, c, NAME_BLOB), o.selected));
+    for c in p.selects.map_or(vec![], |c| tree::children(registry, c)) {
+        if let Some(&o) = registry.get::<UiOptionButton>(c) {
+            out.push((blob(registry, c, NAME_BLOB), o.selected));
         }
     }
     out
 }
 
-fn has_options(world: &World, p: &UiFileDialogParts) -> bool {
+fn has_options(registry: &Registry, p: &UiFileDialogParts) -> bool {
     [p.checks, p.selects]
         .into_iter()
         .flatten()
-        .any(|c| !tree::children(world, c).is_empty())
+        .any(|c| !tree::children(registry, c).is_empty())
 }
 
 // Parts.
 
-fn icon(world: &World, d: Entity, name: &str) -> Option<Entity> {
-    match style::resolve(world, d, DATA_ICON, name, "") {
+fn icon(registry: &Registry, d: Entity, name: &str) -> Option<Entity> {
+    match style::resolve(registry, d, DATA_ICON, name, "") {
         ThemeValue::Icon(e) => e,
         _ => None,
     }
 }
 
-fn color(world: &World, d: Entity, name: &str) -> [f32; 4] {
-    match style::resolve(world, d, DATA_COLOR, name, "") {
+fn color(registry: &Registry, d: Entity, name: &str) -> [f32; 4] {
+    match style::resolve(registry, d, DATA_COLOR, name, "") {
         ThemeValue::Color(c) => c,
         _ => [1.0; 4],
     }
 }
 
-fn constant(world: &World, d: Entity, name: &str) -> i32 {
-    match style::resolve(world, d, DATA_CONSTANT, name, "") {
+fn constant(registry: &Registry, d: Entity, name: &str) -> i32 {
+    match style::resolve(registry, d, DATA_CONSTANT, name, "") {
         ThemeValue::Constant(c) => c,
         _ => 0,
     }
 }
 
-fn node(world: &mut World, kind: &str, parent: Entity) -> Entity {
-    spawn(world, kind, Some(parent)).expect("a file dialog part's parent is a node")
+fn node(registry: &mut Registry, kind: &str, parent: Entity) -> Entity {
+    spawn(registry, kind, Some(parent)).expect("a file dialog part's parent is a node")
 }
 
-fn expand(world: &mut World, e: Entity, axis: usize) {
-    let _ = set_size_flags(world, e, axis, SIZE_FILL | SIZE_EXPAND);
+fn expand(registry: &mut Registry, e: Entity, axis: usize) {
+    let _ = set_size_flags(registry, e, axis, SIZE_FILL | SIZE_EXPAND);
 }
 
-fn label(world: &mut World, parent: Entity, s: &str, header: bool) -> Entity {
-    let l = node(world, "label", parent);
-    set_text(world, l, s);
+fn label(registry: &mut Registry, parent: Entity, s: &str, header: bool) -> Entity {
+    let l = node(registry, "label", parent);
+    set_text(registry, l, s);
     if header {
-        let v = world.intern("HeaderSmall").0;
-        world.get_mut::<UiStyle>(l).unwrap().variation = v;
+        let v = registry.intern("HeaderSmall").0;
+        registry.get_mut::<UiStyle>(l).unwrap().variation = v;
     }
     l
 }
 
 /// A screen reader names `field` by `label`.
-fn labelled(world: &mut World, field: Entity, label: Entity) {
-    a11y::set_relations(world, field, &[(a11y::REL_LABELLED_BY, label)]);
+fn labelled(registry: &mut Registry, field: Entity, label: Entity) {
+    a11y::set_relations(registry, field, &[(a11y::REL_LABELLED_BY, label)]);
 }
 
 /// A flat icon button with `tooltip`; a toggle one with `toggle`.
-fn tool(world: &mut World, parent: Entity, tooltip: &str, toggle: bool) -> Entity {
-    let b = node(world, "button", parent);
-    let v = world.intern("FlatButton").0;
-    world.get_mut::<UiStyle>(b).unwrap().variation = v;
-    set_blob(world, b, TOOLTIP_BLOB, tooltip);
-    world.get_mut::<UiPressable>(b).unwrap().toggle_mode = toggle;
+fn tool(registry: &mut Registry, parent: Entity, tooltip: &str, toggle: bool) -> Entity {
+    let b = node(registry, "button", parent);
+    let v = registry.intern("FlatButton").0;
+    registry.get_mut::<UiStyle>(b).unwrap().variation = v;
+    set_blob(registry, b, TOOLTIP_BLOB, tooltip);
+    registry.get_mut::<UiPressable>(b).unwrap().toggle_mode = toggle;
     b
 }
 
-fn list(world: &mut World, parent: Entity) -> Entity {
-    let l = node(world, "item_list", parent);
-    expand(world, l, 1);
+fn list(registry: &mut Registry, parent: Entity) -> Entity {
+    let l = node(registry, "item_list", parent);
+    expand(registry, l, 1);
     l
 }
 
 /// A dialog window of `kind` showing `text`, owned by file dialog `d`.
-fn child_dialog(world: &mut World, d: Entity, kind: &str, text: &str) -> Entity {
-    let c = spawn(world, kind, None).expect("dialog kinds are defined");
-    world.get_mut::<UiWindow>(c).unwrap().owner = Some(d);
-    let part = world.intern("file_dialog_child").0;
-    world.insert(
+fn child_dialog(registry: &mut Registry, d: Entity, kind: &str, text: &str) -> Entity {
+    let c = spawn(registry, kind, None).expect("dialog kinds are defined");
+    registry.get_mut::<UiWindow>(c).unwrap().owner = Some(d);
+    let part = registry.intern("file_dialog_child").0;
+    registry.insert(
         c,
         (UiPart {
             owner: Some(d),
             part,
         },),
     );
-    set_text(world, c, text);
+    set_text(registry, c, text);
     c
 }
 
 /// Makes the parts of file dialog `d` unless it has them; returns them.
-fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
-    if !is_file_dialog(world, d) {
+fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts> {
+    if !is_file_dialog(registry, d) {
         return None;
     }
-    if let Some(&p) = world.get::<UiFileDialogParts>(d) {
+    if let Some(&p) = registry.get::<UiFileDialogParts>(d) {
         return Some(p);
     }
-    let main = node(world, "vbox", d);
-    let part = world.intern("main").0;
-    world.insert(
+    let main = node(registry, "vbox", d);
+    let part = registry.intern("main").0;
+    registry.insert(
         main,
         (UiPart {
             owner: Some(d),
@@ -690,85 +690,85 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
         },),
     );
 
-    let top = node(world, "hbox", main);
-    let back = tool(world, top, "Go to previous folder.", false);
-    let forward = tool(world, top, "Go to next folder.", false);
-    let up = tool(world, top, "Go to parent folder.", false);
-    let path_label = label(world, top, "Path:", false);
-    let path = node(world, "line_edit", top);
-    labelled(world, path, path_label);
-    expand(world, path, 0);
-    let refresh = tool(world, top, "Refresh files.", false);
-    let favorite = tool(world, top, "(Un)favorite current folder.", true);
-    node(world, "vseparator", top);
-    let new_folder = tool(world, top, "Create a new folder.", false);
+    let top = node(registry, "hbox", main);
+    let back = tool(registry, top, "Go to previous folder.", false);
+    let forward = tool(registry, top, "Go to next folder.", false);
+    let up = tool(registry, top, "Go to parent folder.", false);
+    let path_label = label(registry, top, "Path:", false);
+    let path = node(registry, "line_edit", top);
+    labelled(registry, path, path_label);
+    expand(registry, path, 0);
+    let refresh = tool(registry, top, "Refresh files.", false);
+    let favorite = tool(registry, top, "(Un)favorite current folder.", true);
+    node(registry, "vseparator", top);
+    let new_folder = tool(registry, top, "Create a new folder.", false);
 
-    let split = node(world, "hsplit", main);
-    expand(world, split, 1);
-    let places = node(world, "vsplit", split);
-    let favorites_box = node(world, "vbox", places);
-    expand(world, favorites_box, 1);
-    let head = node(world, "hbox", favorites_box);
-    let l = label(world, head, "Favorites:", true);
-    expand(world, l, 0);
-    let favorite_up = tool(world, head, "", false);
-    let favorite_down = tool(world, head, "", false);
-    a11y::set_name(world, favorite_up, "Move the favorite up");
-    a11y::set_name(world, favorite_down, "Move the favorite down");
-    let favorites = list(world, favorites_box);
-    labelled(world, favorites, l);
-    let recents_box = node(world, "vbox", places);
-    expand(world, recents_box, 1);
-    let recents_label = label(world, recents_box, "Recent:", true);
-    let recents = list(world, recents_box);
-    labelled(world, recents, recents_label);
+    let split = node(registry, "hsplit", main);
+    expand(registry, split, 1);
+    let places = node(registry, "vsplit", split);
+    let favorites_box = node(registry, "vbox", places);
+    expand(registry, favorites_box, 1);
+    let head = node(registry, "hbox", favorites_box);
+    let l = label(registry, head, "Favorites:", true);
+    expand(registry, l, 0);
+    let favorite_up = tool(registry, head, "", false);
+    let favorite_down = tool(registry, head, "", false);
+    a11y::set_name(registry, favorite_up, "Move the favorite up");
+    a11y::set_name(registry, favorite_down, "Move the favorite down");
+    let favorites = list(registry, favorites_box);
+    labelled(registry, favorites, l);
+    let recents_box = node(registry, "vbox", places);
+    expand(registry, recents_box, 1);
+    let recents_label = label(registry, recents_box, "Recent:", true);
+    let recents = list(registry, recents_box);
+    labelled(registry, recents, recents_label);
 
-    let files_box = node(world, "vbox", split);
-    expand(world, files_box, 0);
-    let lower = node(world, "hbox", files_box);
-    let files_label = label(world, lower, "Directories & Files:", true);
-    expand(world, files_label, 0);
-    let hidden = tool(world, lower, "Toggle the visibility of hidden files.", true);
-    node(world, "vseparator", lower);
-    let group = world.spawn((UiButtonGroup::default(),));
-    let thumbnails = tool(world, lower, "View items as a grid of thumbnails.", true);
-    let list_mode = tool(world, lower, "View items as a list.", true);
+    let files_box = node(registry, "vbox", split);
+    expand(registry, files_box, 0);
+    let lower = node(registry, "hbox", files_box);
+    let files_label = label(registry, lower, "Directories & Files:", true);
+    expand(registry, files_label, 0);
+    let hidden = tool(registry, lower, "Toggle the visibility of hidden files.", true);
+    node(registry, "vseparator", lower);
+    let group = registry.spawn((UiButtonGroup::default(),));
+    let thumbnails = tool(registry, lower, "View items as a grid of thumbnails.", true);
+    let list_mode = tool(registry, lower, "View items as a list.", true);
     for b in [thumbnails, list_mode] {
-        world.get_mut::<UiPressable>(b).unwrap().group = Some(group);
+        registry.get_mut::<UiPressable>(b).unwrap().group = Some(group);
     }
-    node(world, "vseparator", lower);
+    node(registry, "vseparator", lower);
     let find = tool(
-        world,
+        registry,
         lower,
         "Toggle the visibility of the filter for file names.",
         true,
     );
-    let sort = node(world, "menu_button", lower);
-    let v = world.intern("FlatMenuButton").0;
-    world.get_mut::<UiStyle>(sort).unwrap().variation = v;
-    world.get_mut::<UiButton>(sort).unwrap().flat = false;
-    set_blob(world, sort, TOOLTIP_BLOB, "Sort files");
-    let menu = menu_button::button_popup(world, sort).expect("a menu button has a menu");
+    let sort = node(registry, "menu_button", lower);
+    let v = registry.intern("FlatMenuButton").0;
+    registry.get_mut::<UiStyle>(sort).unwrap().variation = v;
+    registry.get_mut::<UiButton>(sort).unwrap().flat = false;
+    set_blob(registry, sort, TOOLTIP_BLOB, "Sort files");
+    let menu = menu_button::button_popup(registry, sort).expect("a menu button has a menu");
     for (id, t) in SORT_TEXTS.iter().enumerate() {
-        menu::add_check_item(world, menu, t, id as i64, CHECKABLE_RADIO).expect("a menu");
+        menu::add_check_item(registry, menu, t, id as i64, CHECKABLE_RADIO).expect("a menu");
     }
 
-    let files = list(world, files_box);
-    labelled(world, files, files_label);
-    world.get_mut::<UiItemList>(files).unwrap().allow_rmb_select = true;
-    let message = node(world, "label", files);
-    world.get_mut::<UiNode>(message).unwrap().flags |= NODE_PART;
-    let part = world.intern("message").0;
-    world.insert(
+    let files = list(registry, files_box);
+    labelled(registry, files, files_label);
+    registry.get_mut::<UiItemList>(files).unwrap().allow_rmb_select = true;
+    let message = node(registry, "label", files);
+    registry.get_mut::<UiNode>(message).unwrap().flags |= NODE_PART;
+    let part = registry.intern("message").0;
+    registry.insert(
         message,
         (UiPart {
             owner: Some(files),
             part,
         },),
     );
-    world.get_mut::<UiPlace>(message).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
-    let l = *world.get::<UiLabel>(message).unwrap();
-    world.insert(
+    registry.get_mut::<UiPlace>(message).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    let l = *registry.get::<UiLabel>(message).unwrap();
+    registry.insert(
         message,
         (UiLabel {
             h_align: text::ALIGN_H_CENTER,
@@ -776,50 +776,50 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
             ..l
         },),
     );
-    world.get_mut::<UiCanvas>(message).unwrap().visible = false;
+    registry.get_mut::<UiCanvas>(message).unwrap().visible = false;
 
-    let filename_filter_row = node(world, "hbox", files_box);
-    world
+    let filename_filter_row = node(registry, "hbox", files_box);
+    registry
         .get_mut::<UiCanvas>(filename_filter_row)
         .unwrap()
         .visible = false;
-    let filter_label = label(world, filename_filter_row, "Filter:", false);
-    let filename_filter = node(world, "line_edit", filename_filter_row);
-    labelled(world, filename_filter, filter_label);
-    expand(world, filename_filter, 0);
-    let file_row = node(world, "hbox", files_box);
-    let file_label = label(world, file_row, "File:", false);
-    let filename = node(world, "line_edit", file_row);
-    labelled(world, filename, file_label);
-    expand(world, filename, 0);
-    let _ = set_stretch_ratio(world, filename, 4.0);
-    let filter = node(world, "option_button", file_row);
-    expand(world, filter, 0);
-    let _ = set_stretch_ratio(world, filter, 3.0);
-    world
+    let filter_label = label(registry, filename_filter_row, "Filter:", false);
+    let filename_filter = node(registry, "line_edit", filename_filter_row);
+    labelled(registry, filename_filter, filter_label);
+    expand(registry, filename_filter, 0);
+    let file_row = node(registry, "hbox", files_box);
+    let file_label = label(registry, file_row, "File:", false);
+    let filename = node(registry, "line_edit", file_row);
+    labelled(registry, filename, file_label);
+    expand(registry, filename, 0);
+    let _ = set_stretch_ratio(registry, filename, 4.0);
+    let filter = node(registry, "option_button", file_row);
+    expand(registry, filter, 0);
+    let _ = set_stretch_ratio(registry, filter, 3.0);
+    registry
         .get_mut::<UiOptionButton>(filter)
         .unwrap()
         .fit_to_longest_item = false;
 
-    let checks = node(world, "hflow", main);
-    world.get_mut::<UiFlow>(checks).unwrap().alignment = ALIGN_CENTER;
-    let selects = node(world, "grid", main);
-    world.get_mut::<UiGrid>(selects).unwrap().columns = 2;
-    let _ = set_size_flags(world, selects, 0, SIZE_SHRINK_CENTER);
+    let checks = node(registry, "hflow", main);
+    registry.get_mut::<UiFlow>(checks).unwrap().alignment = ALIGN_CENTER;
+    let selects = node(registry, "grid", main);
+    registry.get_mut::<UiGrid>(selects).unwrap().columns = 2;
+    let _ = set_size_flags(registry, selects, 0, SIZE_SHRINK_CENTER);
 
-    let confirm_save = child_dialog(world, d, "confirmation_dialog", "");
+    let confirm_save = child_dialog(registry, d, "confirmation_dialog", "");
     let invalid = child_dialog(
-        world,
+        registry,
         d,
         "accept_dialog",
         "Invalid extension, or empty filename.",
     );
-    let make_dir = child_dialog(world, d, "confirmation_dialog", "");
-    let vb = node(world, "vbox", make_dir);
-    let name_label = label(world, vb, "Name:", false);
-    let make_dir_name = node(world, "line_edit", vb);
-    labelled(world, make_dir_name, name_label);
-    let make_dir_error = child_dialog(world, d, "accept_dialog", "Could not create folder.");
+    let make_dir = child_dialog(registry, d, "confirmation_dialog", "");
+    let vb = node(registry, "vbox", make_dir);
+    let name_label = label(registry, vb, "Name:", false);
+    let make_dir_name = node(registry, "line_edit", vb);
+    labelled(registry, make_dir_name, name_label);
+    let make_dir_error = child_dialog(registry, d, "accept_dialog", "Could not create folder.");
 
     let p = UiFileDialogParts {
         main: Some(main),
@@ -857,14 +857,14 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
         make_dir_name: Some(make_dir_name),
         make_dir_error: Some(make_dir_error),
     };
-    world.insert(d, (p,));
-    set_icons(world, d);
+    registry.insert(d, (p,));
+    set_icons(registry, d);
     Some(p)
 }
 
 /// Gives the tool buttons their theme icons.
-fn set_icons(world: &mut World, d: Entity) {
-    let p = parts_of(world, d);
+fn set_icons(registry: &mut Registry, d: Entity) {
+    let p = parts_of(registry, d);
     for (b, name) in [
         (p.back, "back_folder"),
         (p.forward, "forward_folder"),
@@ -881,8 +881,8 @@ fn set_icons(world: &mut World, d: Entity) {
         (p.sort, "sort"),
     ] {
         let Some(b) = b else { continue };
-        let i = icon(world, d, name);
-        if let Some(ub) = world.get_mut::<UiButton>(b)
+        let i = icon(registry, d, name);
+        if let Some(ub) = registry.get_mut::<UiButton>(b)
             && ub.icon != i
         {
             ub.icon = i;
@@ -1010,9 +1010,9 @@ fn active_patterns(filters: &[String], selected: i32) -> Vec<String> {
     }
 }
 
-fn selected_filter(world: &World, p: &UiFileDialogParts) -> i32 {
+fn selected_filter(registry: &Registry, p: &UiFileDialogParts) -> i32 {
     p.filter
-        .and_then(|f| world.get::<UiOptionButton>(f))
+        .and_then(|f| registry.get::<UiOptionButton>(f))
         .map_or(0, |o| o.selected)
 }
 
@@ -1024,10 +1024,10 @@ fn key(v: impl Hash) -> u64 {
 }
 
 /// Rebuilds the filter option button from the filters (Godot's `update_filters`).
-fn update_filters(world: &mut World, filter: Entity, filters: &[String]) {
-    let _ = menu_button::option_clear(world, filter);
-    let add = |world: &mut World, t: &str| {
-        let _ = menu_button::option_add_item(world, filter, t, None, -1);
+fn update_filters(registry: &mut Registry, filter: Entity, filters: &[String]) {
+    let _ = menu_button::option_clear(registry, filter);
+    let add = |registry: &mut Registry, t: &str| {
+        let _ = menu_button::option_add_item(registry, filter, t, None, -1);
     };
     if filters.len() > 1 {
         let shown: Vec<String> = filters
@@ -1040,33 +1040,33 @@ fn update_filters(world: &mut World, filter: Entity, filters: &[String]) {
         if filters.len() > 5 {
             all += ", ...";
         }
-        add(world, &format!("All Recognized ({all})"));
+        add(registry, &format!("All Recognized ({all})"));
     }
     for f in filters {
         let mut it = f.split(';').map(str::trim);
         let flt = it.next().unwrap_or("");
         match it.next().filter(|d| !d.is_empty()) {
-            Some(desc) => add(world, &format!("{desc} ({flt})")),
-            None => add(world, &format!("({flt})")),
+            Some(desc) => add(registry, &format!("{desc} ({flt})")),
+            None => add(registry, &format!("({flt})")),
         }
     }
-    add(world, "All Files (*.*)");
+    add(registry, "All Files (*.*)");
 }
 
 /// Lists the current folder in the file list (Godot's `update_file_list`).
-fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileDialogParts) {
+fn update_file_list(registry: &mut Registry, d: Entity, fd: &UiFileDialog, p: &UiFileDialogParts) {
     let Some(files) = p.files else { return };
-    for it in item_list::list_items(world, files) {
-        world.despawn(it);
+    for it in item_list::list_items(registry, files) {
+        registry.despawn(it);
     }
     let thumbs = fd.display_mode == DISPLAY_THUMBNAILS;
-    let file_icon = icon(world, d, "file");
+    let file_icon = icon(registry, d, "file");
     let small = file_icon
-        .and_then(|i| world.get::<UiTexture>(i))
+        .and_then(|i| registry.get::<UiTexture>(i))
         .map_or([16, 16], |t| [t.width as i32, t.height as i32]);
-    let l = *world.get::<UiItemList>(files).unwrap();
+    let l = *registry.get::<UiItemList>(files).unwrap();
     let l = if thumbs {
-        let t = constant(world, d, "thumbnail_size");
+        let t = constant(registry, d, "thumbnail_size");
         UiItemList {
             max_columns: 0,
             icon_mode: ICON_MODE_TOP,
@@ -1086,31 +1086,31 @@ fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileD
             ..l
         }
     };
-    if world.get::<UiItemList>(files) != Some(&l) {
-        world.insert(files, (l,));
+    if registry.get::<UiItemList>(files) != Some(&l) {
+        registry.insert(files, (l,));
     }
-    if let Ok(s) = item_list::item_list_scroll_bars(world, files) {
-        let _ = range::set_value_silent(world, s[0], 0.0);
+    if let Ok(s) = item_list::item_list_scroll_bars(registry, files) {
+        let _ = range::set_value_silent(registry, s[0], 0.0);
     }
 
-    let dir = current_dir(world, d);
+    let dir = current_dir(registry, d);
     let listing = fs::read_dir(&dir);
     if let Some(m) = p.message {
         set_text(
-            world,
+            registry,
             m,
             "You don't have permission to access contents of this folder.",
         );
-        set_shown(world, m, listing.is_err());
+        set_shown(registry, m, listing.is_err());
     }
     let entries: Vec<_> = listing
         .unwrap_or_default()
         .into_iter()
         .filter(|e| fd.show_hidden || !e.hidden)
         .collect();
-    let filters = lines(&blob(world, d, FILTERS_BLOB));
-    let patterns = active_patterns(&filters, selected_filter(world, p));
-    let name_filter = blob(world, d, FILENAME_FILTER_BLOB).to_lowercase();
+    let filters = lines(&blob(registry, d, FILTERS_BLOB));
+    let patterns = active_patterns(&filters, selected_filter(registry, p));
+    let name_filter = blob(registry, d, FILENAME_FILTER_BLOB).to_lowercase();
     let keep = |n: &str| name_filter.is_empty() || n.to_lowercase().contains(&name_filter);
     let by_time = matches!(fd.sort, SORT_MODIFIED | SORT_MODIFIED_REVERSE);
     let reverse = matches!(
@@ -1161,37 +1161,37 @@ fn update_file_list(world: &mut World, d: Entity, fd: &UiFileDialog, p: &UiFileD
 
     let (folder, file) = if thumbs {
         (
-            icon(world, d, "folder_thumbnail"),
-            icon(world, d, "file_thumbnail"),
+            icon(registry, d, "folder_thumbnail"),
+            icon(registry, d, "file_thumbnail"),
         )
     } else {
-        (icon(world, d, "folder"), file_icon)
+        (icon(registry, d, "folder"), file_icon)
     };
     let (folder_color, file_color) = (
-        color(world, d, "folder_icon_color"),
-        color(world, d, "file_icon_color"),
+        color(registry, d, "folder_icon_color"),
+        color(registry, d, "file_icon_color"),
     );
     for e in dirs {
-        add_entry(world, files, &e.name, true, folder, folder_color, false);
+        add_entry(registry, files, &e.name, true, folder, folder_color, false);
     }
-    let filename = p.filename.map_or(String::new(), |f| text::text(world, f));
+    let filename = p.filename.map_or(String::new(), |f| text::text(registry, f));
     for (e, matched) in found {
         let disabled = fd.file_mode == FILE_MODE_OPEN_DIR;
-        let it = add_entry(world, files, &e.name, false, file, file_color, disabled);
+        let it = add_entry(registry, files, &e.name, false, file, file_color, disabled);
         if filename == e.name || matched == e.name {
-            let _ = item_list::select_item(world, files, it, false);
+            let _ = item_list::select_item(registry, files, it, false);
         }
     }
     if fd.file_mode != FILE_MODE_SAVE_FILE
         && fd.file_mode != FILE_MODE_OPEN_DIR
-        && item_list::selected_items(world, files).is_empty()
+        && item_list::selected_items(registry, files).is_empty()
     {
-        select_first(world, d, p);
+        select_first(registry, d, p);
     }
 }
 
 fn add_entry(
-    world: &mut World,
+    registry: &mut Registry,
     list: Entity,
     name: &str,
     dir: bool,
@@ -1199,10 +1199,10 @@ fn add_entry(
     modulate: [f32; 4],
     disabled: bool,
 ) -> Entity {
-    let it = node(world, "list_item", list);
-    set_text(world, it, name);
-    let li = *world.get::<UiListItem>(it).unwrap();
-    world.insert(
+    let it = node(registry, "list_item", list);
+    set_text(registry, it, name);
+    let li = *registry.get::<UiListItem>(it).unwrap();
+    registry.insert(
         it,
         (
             UiListItem {
@@ -1218,111 +1218,111 @@ fn add_entry(
 }
 
 /// Selects the first file list item as if clicked (Godot's `_file_list_select_first`).
-fn select_first(world: &mut World, d: Entity, p: &UiFileDialogParts) {
+fn select_first(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
     let Some(files) = p.files else { return };
-    if let Some(&first) = item_list::list_items(world, files).first() {
-        let _ = item_list::select_item(world, files, first, true);
-        file_selected(world, d, first);
+    if let Some(&first) = item_list::list_items(registry, files).first() {
+        let _ = item_list::select_item(registry, files, first, true);
+        file_selected(registry, d, first);
     }
 }
 
 /// Rebuilds the favourite and recent lists (Godot's `_update_favorite_list` and
 /// `_update_recent_list`), dropping missing folders, and lights the current favourite.
-fn update_places(world: &mut World, d: Entity, p: &UiFileDialogParts) {
-    let dir = current_dir(world, d);
-    let r = root(world, d);
-    let folder = icon(world, d, "folder");
-    let c = color(world, d, "folder_icon_color");
+fn update_places(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
+    let dir = current_dir(registry, d);
+    let r = root(registry, d);
+    let folder = icon(registry, d, "folder");
+    let c = color(registry, d, "folder_icon_color");
     for (list, name) in [(p.favorites, FAVORITES_BLOB), (p.recents, RECENTS_BLOB)] {
         let Some(list) = list else { continue };
-        for it in item_list::list_items(world, list) {
-            world.despawn(it);
+        for it in item_list::list_items(registry, list) {
+            registry.despawn(it);
         }
-        let mut all = global(world, name);
+        let mut all = global(registry, name);
         all.retain(|f| !f.starts_with(&r) || fs::is_dir(f));
-        set_global(world, name, &all);
+        set_global(registry, name, &all);
         for f in all.iter().filter(|f| f.starts_with(&r) && f.ends_with('/')) {
             let path = f.trim_end_matches('/');
             let shown = std::path::Path::new(path)
                 .file_name()
                 .map_or("/".to_string(), |n| n.to_string_lossy().into_owned());
-            let it = add_entry(world, list, &shown, true, folder, c, false);
-            set_blob(world, it, TOOLTIP_BLOB, f);
+            let it = add_entry(registry, list, &shown, true, folder, c, false);
+            set_blob(registry, it, TOOLTIP_BLOB, f);
             let current = path == dir || (path.is_empty() && dir == "/");
             if name == FAVORITES_BLOB && current {
-                let _ = item_list::select_item(world, list, it, true);
+                let _ = item_list::select_item(registry, list, it, true);
             }
         }
     }
 }
 
 /// Godot's `_save_to_recent`: the current folder goes first, once, keeping 20.
-fn save_to_recent(world: &mut World, d: Entity) {
-    let dir = format!("{}/", current_dir(world, d).trim_end_matches('/'));
-    let mut all = recent_dirs(world);
+fn save_to_recent(registry: &mut Registry, d: Entity) {
+    let dir = format!("{}/", current_dir(registry, d).trim_end_matches('/'));
+    let mut all = recent_dirs(registry);
     all.retain(|r| *r != dir);
     all.insert(0, dir);
     all.truncate(MAX_RECENTS);
-    set_recent_dirs(world, &all);
+    set_recent_dirs(registry, &all);
 }
 
 // Behaviour.
 
-fn emit(world: &mut World, d: Entity, kind: &str, payload: &str, cause: u32) {
-    let ev = events::event(world, kind, cause, d);
-    events::emit(world, ev, payload.as_bytes());
+fn emit(registry: &mut Registry, d: Entity, kind: &str, payload: &str, cause: u32) {
+    let ev = events::event(registry, kind, cause, d);
+    events::emit(registry, ev, payload.as_bytes());
 }
 
-fn entry_of(world: &mut World, it: Entity) -> (String, bool) {
-    let dir = world.get::<UiFileEntry>(it).is_some_and(|e| e.dir);
-    (text::text(world, it), dir)
+fn entry_of(registry: &mut Registry, it: Entity) -> (String, bool) {
+    let dir = registry.get::<UiFileEntry>(it).is_some_and(|e| e.dir);
+    (text::text(registry, it), dir)
 }
 
-fn selection(world: &mut World, p: &UiFileDialogParts) -> Vec<(String, bool)> {
+fn selection(registry: &mut Registry, p: &UiFileDialogParts) -> Vec<(String, bool)> {
     let Some(files) = p.files else { return vec![] };
-    let items = item_list::selected_items(world, files);
-    items.into_iter().map(|it| entry_of(world, it)).collect()
+    let items = item_list::selected_items(registry, files);
+    items.into_iter().map(|it| entry_of(registry, it)).collect()
 }
 
 /// A file list item was selected (Godot's `_file_list_selected`): a file's name goes into the
 /// file name field, a folder clears it in the open modes.
-fn file_selected(world: &mut World, d: Entity, it: Entity) {
-    let (name, dir) = entry_of(world, it);
-    let p = parts_of(world, d);
-    let mode = check(world, d).map_or(0, |f| f.file_mode);
+fn file_selected(registry: &mut Registry, d: Entity, it: Entity) {
+    let (name, dir) = entry_of(registry, it);
+    let p = parts_of(registry, d);
+    let mode = check(registry, d).map_or(0, |f| f.file_mode);
     if let Some(f) = p.filename {
         if !dir {
-            set_text(world, f, &name);
+            set_text(registry, f, &name);
         } else if mode != FILE_MODE_SAVE_FILE {
-            set_text(world, f, "");
+            set_text(registry, f, "");
         }
     }
 }
 
 /// Godot's `_dir_submitted`: the path field's text, under the root when there is one.
-fn dir_submitted(world: &mut World, d: Entity, text: &str) {
-    let r = root(world, d);
+fn dir_submitted(registry: &mut Registry, d: Entity, text: &str) {
+    let r = root(registry, d);
     let dir = if r.is_empty() {
         text.to_string()
     } else {
         fs::absolute(&r, text.trim_start_matches('/'))
     };
-    let _ = set_current_dir(world, d, &dir);
-    clear_file_unless_saving(world, d);
+    let _ = set_current_dir(registry, d, &dir);
+    clear_file_unless_saving(registry, d);
 }
 
-fn clear_file_unless_saving(world: &mut World, d: Entity) {
-    if check(world, d).is_ok_and(|f| f.file_mode != FILE_MODE_SAVE_FILE) {
-        let _ = set_current_file(world, d, "");
+fn clear_file_unless_saving(registry: &mut Registry, d: Entity) {
+    if check(registry, d).is_ok_and(|f| f.file_mode != FILE_MODE_SAVE_FILE) {
+        let _ = set_current_file(registry, d, "");
     }
 }
 
 /// Hides dialog `d`, saves its folder to the recent ones and emits `kind` (Godot emits after
 /// hiding).
-fn done(world: &mut World, d: Entity, kind: &str, payload: &str, cause: u32) {
-    save_to_recent(world, d);
-    let _ = hide_window(world, d);
-    emit(world, d, kind, payload, cause);
+fn done(registry: &mut Registry, d: Entity, kind: &str, payload: &str, cause: u32) {
+    save_to_recent(registry, d);
+    let _ = hide_window(registry, d);
+    emit(registry, d, kind, payload, cause);
 }
 
 /// Whether `path` passes the selected filter; when a specific filter rejects it, its first
@@ -1347,84 +1347,84 @@ fn validated(filters: &[String], selected: i32, path: &str) -> Option<String> {
 }
 
 /// The OK action (Godot's `_action_pressed`).
-fn action(world: &mut World, d: Entity, cause: u32) {
-    let Ok(fd) = check(world, d) else { return };
-    let p = parts_of(world, d);
-    let dir = current_dir(world, d);
+fn action(registry: &mut Registry, d: Entity, cause: u32) {
+    let Ok(fd) = check(registry, d) else { return };
+    let p = parts_of(registry, d);
+    let dir = current_dir(registry, d);
     if fd.file_mode == FILE_MODE_OPEN_FILES {
-        let picked: Vec<String> = selection(world, &p)
+        let picked: Vec<String> = selection(registry, &p)
             .into_iter()
             .map(|(n, _)| fs::absolute(&dir, &n))
             .collect();
         if !picked.is_empty() {
-            done(world, d, "files_selected", &picked.join("\n"), cause);
+            done(registry, d, "files_selected", &picked.join("\n"), cause);
         }
         return;
     }
-    let file_text = current_file(world, d);
+    let file_text = current_file(registry, d);
     let f = fs::absolute(&dir, &file_text);
     let mode = fd.file_mode;
     if matches!(mode, FILE_MODE_OPEN_ANY | FILE_MODE_OPEN_FILE) && fs::is_file(&f) {
-        done(world, d, "file_selected", &f, cause);
+        done(registry, d, "file_selected", &f, cause);
     } else if matches!(mode, FILE_MODE_OPEN_ANY | FILE_MODE_OPEN_DIR) {
         let mut path = dir.clone();
-        if let Some((name, true)) = selection(world, &p).into_iter().next() {
+        if let Some((name, true)) = selection(registry, &p).into_iter().next() {
             path = fs::absolute(&dir, &name);
         }
-        done(world, d, "dir_selected", &path, cause);
+        done(registry, d, "dir_selected", &path, cause);
     }
     if mode != FILE_MODE_SAVE_FILE {
         return;
     }
-    let filters = lines(&blob(world, d, FILTERS_BLOB));
-    let checked = validated(&filters, selected_filter(world, &p), &f);
+    let filters = lines(&blob(registry, d, FILTERS_BLOB));
+    let checked = validated(&filters, selected_filter(registry, &p), &f);
     if let Some(v) = &checked
         && *v != f
         && let Some(name) = std::path::Path::new(v).file_name()
     {
-        let _ = set_current_file(world, d, &name.to_string_lossy());
+        let _ = set_current_file(registry, d, &name.to_string_lossy());
     }
     let empty = file_text.trim().is_empty() || file_text.trim().ends_with(['/', '\\']);
     match checked {
-        Some(_) if empty => popup_child(world, p.invalid),
-        None => popup_child(world, p.invalid),
+        Some(_) if empty => popup_child(registry, p.invalid),
+        None => popup_child(registry, p.invalid),
         Some(f) if fd.customization & CUSTOMIZE_OVERWRITE_WARNING != 0 && fs::is_file(&f) => {
             if let Some(c) = p.confirm_save {
                 let msg = format!("File \"{f}\" already exists.\nDo you want to overwrite it?");
-                set_text(world, c, &msg);
+                set_text(registry, c, &msg);
             }
-            popup_child(world, p.confirm_save);
+            popup_child(registry, p.confirm_save);
         }
-        Some(f) => done(world, d, "file_selected", &f, cause),
+        Some(f) => done(registry, d, "file_selected", &f, cause),
     }
 }
 
-fn popup_child(world: &mut World, c: Option<Entity>) {
+fn popup_child(registry: &mut Registry, c: Option<Entity>) {
     if let Some(c) = c {
-        let _ = popup_centered(world, c, [250.0, 80.0]);
+        let _ = popup_centered(registry, c, [250.0, 80.0]);
     }
 }
 
 /// An item of the file list was activated (Godot's `_file_list_item_activated`): a folder opens,
 /// a file runs the OK action.
-fn activated(world: &mut World, d: Entity, it: Entity, cause: u32) {
-    let (name, dir) = entry_of(world, it);
+fn activated(registry: &mut Registry, d: Entity, it: Entity, cause: u32) {
+    let (name, dir) = entry_of(registry, it);
     if dir {
-        if set_current_dir(world, d, &name).is_ok() {
-            clear_file_unless_saving(world, d);
+        if set_current_dir(registry, d, &name).is_ok() {
+            clear_file_unless_saving(registry, d);
         }
     } else {
-        action(world, d, cause);
+        action(registry, d, cause);
     }
 }
 
 /// The filter changed: a specific filter rewrites the file name's extension (Godot's
 /// `update_file_name`).
-fn update_file_name(world: &mut World, d: Entity) {
-    let p = parts_of(world, d);
-    let filters = lines(&blob(world, d, FILTERS_BLOB));
+fn update_file_name(registry: &mut Registry, d: Entity) {
+    let p = parts_of(registry, d);
+    let filters = lines(&blob(registry, d, FILTERS_BLOB));
     let n = filters.len() as i32 + 1 + (filters.len() > 1) as i32;
-    let mut idx = selected_filter(world, &p) - 1;
+    let mut idx = selected_filter(registry, &p) - 1;
     if !((idx == -1 && n == 2) || (n > 2 && idx >= 0 && idx < n - 2)) {
         return;
     }
@@ -1432,50 +1432,50 @@ fn update_file_name(world: &mut World, d: Entity) {
     let ext = patterns_of(&filters[idx as usize])[0]
         .rsplit_once('.')
         .map_or(String::new(), |(_, e)| e.to_lowercase());
-    let file = current_file(world, d);
+    let file = current_file(registry, d);
     let base = file.rsplit_once('.').map_or(&file[..], |(b, _)| b);
-    let _ = set_current_file(world, d, &format!("{base}.{ext}"));
+    let _ = set_current_file(registry, d, &format!("{base}.{ext}"));
 }
 
-fn history(world: &mut World, d: Entity) -> Vec<String> {
-    lines(&blob(world, d, HISTORY_BLOB))
+fn history(registry: &mut Registry, d: Entity) -> Vec<String> {
+    lines(&blob(registry, d, HISTORY_BLOB))
 }
 
 /// Moves `by` steps in dialog `d`'s history (Godot's `_go_back` and `_go_forward`).
-fn go(world: &mut World, d: Entity, by: i32) {
-    let h = history(world, d);
-    let pos = state(world, d).history_pos + by;
+fn go(registry: &mut Registry, d: Entity, by: i32) {
+    let h = history(registry, d);
+    let pos = state(registry, d).history_pos + by;
     if pos < 0 || pos >= h.len() as i32 {
         return;
     }
-    set_state(world, d, |s| s.history_pos = pos);
-    set_blob(world, d, CURRENT_DIR_BLOB, &h[pos as usize]);
+    set_state(registry, d, |s| s.history_pos = pos);
+    set_blob(registry, d, CURRENT_DIR_BLOB, &h[pos as usize]);
 }
 
-fn go_up(world: &mut World, d: Entity) {
-    let _ = set_current_dir(world, d, "..");
+fn go_up(registry: &mut Registry, d: Entity) {
+    let _ = set_current_dir(registry, d, "..");
 }
 
-fn toggle_favorite(world: &mut World, d: Entity) {
-    let dir = format!("{}/", current_dir(world, d).trim_end_matches('/'));
-    let mut all = favorite_dirs(world);
+fn toggle_favorite(registry: &mut Registry, d: Entity) {
+    let dir = format!("{}/", current_dir(registry, d).trim_end_matches('/'));
+    let mut all = favorite_dirs(registry);
     match all.iter().position(|f| *f == dir) {
         Some(i) => {
             all.remove(i);
         }
         None => all.push(dir),
     }
-    set_favorite_dirs(world, &all);
+    set_favorite_dirs(registry, &all);
 }
 
 /// Swaps the current favourite with its neighbour `by` away (Godot's `_favorite_move_up` and
 /// `_favorite_move_down`).
-fn move_favorite(world: &mut World, d: Entity, by: i32) {
-    let Some(list) = parts_of(world, d).favorites else {
+fn move_favorite(registry: &mut Registry, d: Entity, by: i32) {
+    let Some(list) = parts_of(registry, d).favorites else {
         return;
     };
-    let items = item_list::list_items(world, list);
-    let current = world
+    let items = item_list::list_items(registry, list);
+    let current = registry
         .get::<item_list::UiItemListState>(list)
         .and_then(|s| s.current);
     let Some(x) = current.and_then(|c| items.iter().position(|&i| i == c)) else {
@@ -1486,60 +1486,60 @@ fn move_favorite(world: &mut World, d: Entity, by: i32) {
         return;
     }
     let (a, b) = (
-        blob(world, items[x], TOOLTIP_BLOB),
-        blob(world, items[y as usize], TOOLTIP_BLOB),
+        blob(registry, items[x], TOOLTIP_BLOB),
+        blob(registry, items[y as usize], TOOLTIP_BLOB),
     );
-    let mut all = favorite_dirs(world);
+    let mut all = favorite_dirs(registry);
     if let (Some(i), Some(j)) = (
         all.iter().position(|f| *f == a),
         all.iter().position(|f| *f == b),
     ) {
         all.swap(i, j);
-        set_favorite_dirs(world, &all);
+        set_favorite_dirs(registry, &all);
     }
 }
 
-fn make_dir_confirm(world: &mut World, d: Entity) {
-    let p = parts_of(world, d);
+fn make_dir_confirm(registry: &mut Registry, d: Entity) {
+    let p = parts_of(registry, d);
     let Some(name_edit) = p.make_dir_name else {
         return;
     };
-    let name = text::text(world, name_edit).trim().to_string();
-    let dir = current_dir(world, d);
+    let name = text::text(registry, name_edit).trim().to_string();
+    let dir = current_dir(registry, d);
     let new = fs::absolute(&dir, &name);
     if !name.is_empty() && fs::create_dir(&new).is_ok() {
-        let _ = set_current_dir(world, d, &new);
+        let _ = set_current_dir(registry, d, &new);
     } else {
-        popup_child(world, p.make_dir_error);
+        popup_child(registry, p.make_dir_error);
     }
-    set_text(world, name_edit, "");
+    set_text(registry, name_edit, "");
 }
 
 /// Applies the events dialogs' parts emitted since the last frame.
-fn react(world: &mut World) {
-    let mut kept = DIALOG_EVENTS.take(world).unwrap_or_default();
-    let mut cursor = kept.0.take().unwrap_or_else(|| events::cursor(world));
-    let read = events::read(world, &mut cursor).unwrap_or_default();
+fn react(registry: &mut Registry) {
+    let mut kept = DIALOG_EVENTS.take(registry).unwrap_or_default();
+    let mut cursor = kept.0.take().unwrap_or_else(|| events::cursor(registry));
+    let read = events::read(registry, &mut cursor).unwrap_or_default();
     kept.0 = Some(cursor);
-    DIALOG_EVENTS.put(world, kept);
-    let dialogs: Vec<(Entity, UiFileDialogParts)> = all::<UiFileDialogParts>(world);
+    DIALOG_EVENTS.put(registry, kept);
+    let dialogs: Vec<(Entity, UiFileDialogParts)> = all::<UiFileDialogParts>(registry);
     if dialogs.is_empty() {
         return;
     }
     for (ev, payload) in read {
-        let Some(src) = ev.source.filter(|&s| world.contains(s)) else {
+        let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
         };
-        let kind = world.symbol_name(Symbol(ev.kind)).unwrap_or("").to_string();
+        let kind = registry.symbol_name(Symbol(ev.kind)).unwrap_or("").to_string();
         let text = String::from_utf8_lossy(&payload).into_owned();
-        let sort_menu = |w: &World, p: &UiFileDialogParts| {
+        let sort_menu = |w: &Registry, p: &UiFileDialogParts| {
             p.sort
                 .and_then(|s| w.get::<UiMenuButton>(s))
                 .and_then(|m| m.popup)
         };
         let Some(&(d, p)) = dialogs.iter().find(|(d, p)| {
             *d == src
-                || sort_menu(world, p) == Some(src)
+                || sort_menu(registry, p) == Some(src)
                 || [
                     p.back,
                     p.forward,
@@ -1568,77 +1568,77 @@ fn react(world: &mut World) {
         }) else {
             continue;
         };
-        if !world.contains(d) {
+        if !registry.contains(d) {
             continue;
         }
         let is = |e: Option<Entity>| e == Some(src);
         let c = ev.cause;
         match kind.as_str() {
-            "confirmed" if src == d => action(world, d, c),
+            "confirmed" if src == d => action(registry, d, c),
             "canceled" if src == d => {
-                let _ = set_current_file(world, d, "");
+                let _ = set_current_file(registry, d, "");
             }
             "confirmed" if is(p.confirm_save) => {
-                let f = current_path(world, d);
-                done(world, d, "file_selected", &f, c);
+                let f = current_path(registry, d);
+                done(registry, d, "file_selected", &f, c);
             }
-            "confirmed" if is(p.make_dir) => make_dir_confirm(world, d),
+            "confirmed" if is(p.make_dir) => make_dir_confirm(registry, d),
             "text_submitted" if is(p.make_dir_name) => {
                 if let Some(m) = p.make_dir {
-                    let _ = hide_window(world, m);
+                    let _ = hide_window(registry, m);
                 }
-                make_dir_confirm(world, d);
+                make_dir_confirm(registry, d);
             }
-            "pressed" if is(p.back) => go(world, d, -1),
-            "pressed" if is(p.forward) => go(world, d, 1),
-            "pressed" if is(p.up) => go_up(world, d),
-            "pressed" if is(p.refresh) => invalidate(world, d),
-            "pressed" if is(p.favorite) => toggle_favorite(world, d),
-            "pressed" if is(p.favorite_up) => move_favorite(world, d, -1),
-            "pressed" if is(p.favorite_down) => move_favorite(world, d, 1),
+            "pressed" if is(p.back) => go(registry, d, -1),
+            "pressed" if is(p.forward) => go(registry, d, 1),
+            "pressed" if is(p.up) => go_up(registry, d),
+            "pressed" if is(p.refresh) => invalidate(registry, d),
+            "pressed" if is(p.favorite) => toggle_favorite(registry, d),
+            "pressed" if is(p.favorite_up) => move_favorite(registry, d, -1),
+            "pressed" if is(p.favorite_down) => move_favorite(registry, d, 1),
             "pressed" if is(p.new_folder) => {
-                popup_child(world, p.make_dir);
+                popup_child(registry, p.make_dir);
                 if let Some(n) = p.make_dir_name {
-                    let _ = grab_focus(world, n);
+                    let _ = grab_focus(registry, n);
                 }
             }
-            "toggled" if is(p.hidden) => edit(world, d, |f| f.show_hidden = ev.i[0] != 0),
-            "toggled" if is(p.find) => edit(world, d, |f| f.show_filename_filter = ev.i[0] != 0),
+            "toggled" if is(p.hidden) => edit(registry, d, |f| f.show_hidden = ev.i[0] != 0),
+            "toggled" if is(p.find) => edit(registry, d, |f| f.show_filename_filter = ev.i[0] != 0),
             "pressed" if is(p.thumbnails) => {
-                edit(world, d, |f| f.display_mode = DISPLAY_THUMBNAILS)
+                edit(registry, d, |f| f.display_mode = DISPLAY_THUMBNAILS)
             }
-            "pressed" if is(p.list) => edit(world, d, |f| f.display_mode = DISPLAY_LIST),
-            "id_pressed" if sort_menu(world, &p) == Some(src) => {
-                edit(world, d, |f| f.sort = ev.i[0].clamp(0, 5) as u8);
+            "pressed" if is(p.list) => edit(registry, d, |f| f.display_mode = DISPLAY_LIST),
+            "id_pressed" if sort_menu(registry, &p) == Some(src) => {
+                edit(registry, d, |f| f.sort = ev.i[0].clamp(0, 5) as u8);
             }
             "item_selected" | "multi_selected" if is(p.files) => {
                 if let Some(it) = ev.item.filter(|_| kind == "item_selected" || ev.i[1] == 1) {
-                    file_selected(world, d, it);
+                    file_selected(registry, d, it);
                 }
             }
             "item_activated" if is(p.files) => {
                 if let Some(it) = ev.item {
-                    activated(world, d, it, c);
+                    activated(registry, d, it, c);
                 }
             }
-            "empty_clicked" if is(p.files) && ev.i[1] == 1 => deselect_all(world, d),
+            "empty_clicked" if is(p.files) && ev.i[1] == 1 => deselect_all(registry, d),
             "item_selected" if is(p.favorites) || is(p.recents) => {
                 if let Some(it) = ev.item {
-                    let dir = blob(world, it, TOOLTIP_BLOB);
-                    let _ = set_current_dir(world, d, &dir);
+                    let dir = blob(registry, it, TOOLTIP_BLOB);
+                    let _ = set_current_dir(registry, d, &dir);
                 }
             }
-            "item_selected" if is(p.filter) => update_file_name(world, d),
-            "text_submitted" if is(p.path) => dir_submitted(world, d, &text),
-            "text_submitted" if is(p.filename) => action(world, d, c),
+            "item_selected" if is(p.filter) => update_file_name(registry, d),
+            "text_submitted" if is(p.path) => dir_submitted(registry, d, &text),
+            "text_submitted" if is(p.filename) => action(registry, d, c),
             "text_changed" if is(p.filename_filter) => {
-                let _ = set_filename_filter_by(world, d, &text, c);
-                set_state(world, d, |s| s.select_first = true);
+                let _ = set_filename_filter_by(registry, d, &text, c);
+                set_state(registry, d, |s| s.select_first = true);
             }
             "text_submitted" if is(p.filename_filter) => {
-                if let Some((name, _)) = selection(world, &p).into_iter().next() {
-                    let _ = set_current_file(world, d, &name);
-                    action(world, d, c);
+                if let Some((name, _)) = selection(registry, &p).into_iter().next() {
+                    let _ = set_current_file(registry, d, &name);
+                    action(registry, d, c);
                 }
             }
             _ => {}
@@ -1646,77 +1646,77 @@ fn react(world: &mut World) {
     }
 }
 
-fn edit(world: &mut World, d: Entity, f: impl FnOnce(&mut UiFileDialog)) {
-    if let Some(mut fd) = world.get::<UiFileDialog>(d).copied() {
+fn edit(registry: &mut Registry, d: Entity, f: impl FnOnce(&mut UiFileDialog)) {
+    if let Some(mut fd) = registry.get::<UiFileDialog>(d).copied() {
         f(&mut fd);
-        if world.get::<UiFileDialog>(d) != Some(&fd) {
-            world.insert(d, (fd,));
+        if registry.get::<UiFileDialog>(d) != Some(&fd) {
+            registry.insert(d, (fd,));
         }
     }
 }
 
-fn set_shown(world: &mut World, e: Entity, on: bool) {
-    if let Some(&c) = world.get::<UiCanvas>(e).filter(|c| c.visible != on) {
-        world.insert(e, (UiCanvas { visible: on, ..c },));
+fn set_shown(registry: &mut Registry, e: Entity, on: bool) {
+    if let Some(&c) = registry.get::<UiCanvas>(e).filter(|c| c.visible != on) {
+        registry.insert(e, (UiCanvas { visible: on, ..c },));
     }
 }
 
-fn set_toggle(world: &mut World, e: Option<Entity>, on: bool) {
+fn set_toggle(registry: &mut Registry, e: Option<Entity>, on: bool) {
     if let Some(e) = e {
-        button::set_pressed_silent(world, e, on);
+        button::set_pressed_silent(registry, e, on);
     }
 }
 
-fn set_disabled(world: &mut World, e: Option<Entity>, on: bool) {
+fn set_disabled(registry: &mut Registry, e: Option<Entity>, on: bool) {
     if let Some(e) = e.filter(|&e| {
-        world
+        registry
             .get::<UiPressable>(e)
             .is_some_and(|b| b.disabled != on)
     }) {
-        button::set_disabled(world, e, on);
+        button::set_disabled(registry, e, on);
     }
 }
 
 /// Before each layout: applies the parts' events and native answers, keeps the folder valid
 /// and in the history, lists again what changed and keeps the tools in line with the state.
-pub(crate) fn sync(world: &mut World) {
-    react(world);
-    let file_dialog_child = world.intern("file_dialog_child").0;
-    for (c, _) in all::<dialog::UiDialog>(world) {
-        let owner = world
+pub(crate) fn sync(registry: &mut Registry) {
+    react(registry);
+    let file_dialog_child = registry.intern("file_dialog_child").0;
+    for (c, _) in all::<dialog::UiDialog>(registry) {
+        let owner = registry
             .get::<UiPart>(c)
             .filter(|p| p.part == file_dialog_child)
             .and_then(|p| p.owner);
-        if owner.is_some_and(|o| !world.contains(o)) {
-            world.despawn(c);
+        if owner.is_some_and(|o| !registry.contains(o)) {
+            registry.despawn(c);
         }
     }
     // shortcut: every file dialog is visited each frame; follow change logs when they are many.
-    for (d, _) in all::<UiFileDialog>(world) {
-        if !is_file_dialog(world, d) {
+    for (d, _) in all::<UiFileDialog>(registry) {
+        if !is_file_dialog(registry, d) {
             continue;
         }
-        let Some(p) = ensure_parts(world, d) else {
+        let Some(p) = ensure_parts(registry, d) else {
             continue;
         };
-        native_answer(world, d);
-        keep(world, d, &p);
+        native_answer(registry, d);
+        keep(registry, d, &p);
     }
 }
 
 /// Keeps file dialog `d`'s folder, history, lists and tools in line with its state.
-fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
-    let fd = *world.get::<UiFileDialog>(d).unwrap();
+fn keep(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
+    let fd = *registry.get::<UiFileDialog>(d).unwrap();
     // The folder, when it changed or is listed again: a missing one, or one outside the
     // root, falls back.
-    let mut dir = current_dir(world, d);
-    let r = root(world, d);
-    let st = state(world, d);
+    let mut dir = current_dir(registry, d);
+    let r = root(registry, d);
+    let st = state(registry, d);
     let fresh = st.dir != key(&dir) || st.listed == 0;
     let outside = !r.is_empty() && !std::path::Path::new(&dir).starts_with(&r);
     if fresh && (!fs::is_dir(&dir) || outside) {
-        let h = history(world, d);
-        let pos = state(world, d).history_pos;
+        let h = history(registry, d);
+        let pos = state(registry, d).history_pos;
         dir = h
             .get(pos.max(0) as usize)
             .filter(|h| fs::is_dir(h))
@@ -1728,50 +1728,50 @@ fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
                     r.clone()
                 }
             });
-        set_blob(world, d, CURRENT_DIR_BLOB, &dir);
+        set_blob(registry, d, CURRENT_DIR_BLOB, &dir);
     }
-    let mut h = history(world, d);
-    let pos = state(world, d).history_pos;
+    let mut h = history(registry, d);
+    let pos = state(registry, d).history_pos;
     if pos < 0 || h.get(pos as usize) != Some(&dir) {
         h.truncate((pos + 1).max(0) as usize);
         h.push(dir.clone());
-        set_blob(world, d, HISTORY_BLOB, &h.join("\n"));
-        set_state(world, d, |s| s.history_pos = h.len() as i32 - 1);
+        set_blob(registry, d, HISTORY_BLOB, &h.join("\n"));
+        set_state(registry, d, |s| s.history_pos = h.len() as i32 - 1);
     }
-    let pos = state(world, d).history_pos;
-    set_disabled(world, p.back, pos <= 0);
-    set_disabled(world, p.forward, pos >= h.len() as i32 - 1);
+    let pos = state(registry, d).history_pos;
+    set_disabled(registry, p.back, pos <= 0);
+    set_disabled(registry, p.forward, pos >= h.len() as i32 - 1);
 
     // The path field shows the folder, under the root.
     let dir_key = key(&dir);
-    if state(world, d).dir != dir_key {
+    if state(registry, d).dir != dir_key {
         if let Some(path) = p.path {
             let shown = dir.strip_prefix(&r).filter(|_| !r.is_empty());
             let shown = shown.map_or(dir.clone(), |s| s.trim_start_matches('/').to_string());
-            set_text(world, path, &shown);
+            set_text(registry, path, &shown);
         }
-        set_state(world, d, |s| s.dir = dir_key);
+        set_state(registry, d, |s| s.dir = dir_key);
     }
 
     // Filters.
-    let filters = blob(world, d, FILTERS_BLOB);
+    let filters = blob(registry, d, FILTERS_BLOB);
     let filters_key = key(&filters);
-    if state(world, d).filters != filters_key
+    if state(registry, d).filters != filters_key
         && let Some(f) = p.filter
     {
-        update_filters(world, f, &lines(&filters));
-        set_state(world, d, |s| s.filters = filters_key);
+        update_filters(registry, f, &lines(&filters));
+        set_state(registry, d, |s| s.filters = filters_key);
     }
 
     // The filename filter field and its row.
     if !fd.show_filename_filter {
-        let _ = set_filename_filter(world, d, "");
+        let _ = set_filename_filter(registry, d, "");
     }
-    let name_filter = blob(world, d, FILENAME_FILTER_BLOB);
+    let name_filter = blob(registry, d, FILENAME_FILTER_BLOB);
     if let Some(ff) = p.filename_filter
-        && text::text(world, ff) != name_filter
+        && text::text(registry, ff) != name_filter
     {
-        set_text(world, ff, &name_filter);
+        set_text(registry, ff, &name_filter);
     }
 
     // The file list.
@@ -1781,13 +1781,13 @@ fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
         } else {
             item_list::LIST_SELECT_SINGLE
         };
-        if let Some(l) = world.get_mut::<UiItemList>(files)
+        if let Some(l) = registry.get_mut::<UiItemList>(files)
             && l.select_mode != mode
         {
             l.select_mode = mode;
         }
     }
-    let selected = selected_filter(world, p);
+    let selected = selected_filter(registry, p);
     let listed = key((
         &dir,
         &filters,
@@ -1795,37 +1795,37 @@ fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
         selected,
         (fd.show_hidden, fd.sort, fd.display_mode, fd.file_mode),
     ));
-    if state(world, d).listed != listed {
-        update_file_list(world, d, &fd, p);
-        set_state(world, d, |s| s.listed = listed);
+    if state(registry, d).listed != listed {
+        update_file_list(registry, d, &fd, p);
+        set_state(registry, d, |s| s.listed = listed);
     }
-    if state(world, d).select_first {
-        set_state(world, d, |s| s.select_first = false);
-        select_first(world, d, p);
+    if state(registry, d).select_first {
+        set_state(registry, d, |s| s.select_first = false);
+        select_first(registry, d, p);
     }
-    let (favs, recents) = (favorite_dirs(world), recent_dirs(world));
-    if state(world, d).places != key((&dir, &favs, &recents, &r)) {
-        update_places(world, d, p);
-        let (favs, recents) = (favorite_dirs(world), recent_dirs(world));
+    let (favs, recents) = (favorite_dirs(registry), recent_dirs(registry));
+    if state(registry, d).places != key((&dir, &favs, &recents, &r)) {
+        update_places(registry, d, p);
+        let (favs, recents) = (favorite_dirs(registry), recent_dirs(registry));
         let places = key((&dir, &favs, &recents, &r));
-        set_state(world, d, |s| s.places = places);
+        set_state(registry, d, |s| s.places = places);
     }
 
     // The tools.
     let on = |bit| fd.customization & bit != 0;
     let fav_dir = format!("{}/", dir.trim_end_matches('/'));
-    set_toggle(world, p.favorite, favs.contains(&fav_dir));
-    set_toggle(world, p.hidden, fd.show_hidden);
-    set_toggle(world, p.find, fd.show_filename_filter);
-    set_toggle(world, p.thumbnails, fd.display_mode == DISPLAY_THUMBNAILS);
-    set_toggle(world, p.list, fd.display_mode == DISPLAY_LIST);
+    set_toggle(registry, p.favorite, favs.contains(&fav_dir));
+    set_toggle(registry, p.hidden, fd.show_hidden);
+    set_toggle(registry, p.find, fd.show_filename_filter);
+    set_toggle(registry, p.thumbnails, fd.display_mode == DISPLAY_THUMBNAILS);
+    set_toggle(registry, p.list, fd.display_mode == DISPLAY_LIST);
     if let Some(m) = p
         .sort
-        .and_then(|s| world.get::<UiMenuButton>(s))
+        .and_then(|s| registry.get::<UiMenuButton>(s))
         .and_then(|m| m.popup)
     {
-        for (x, it) in menu::menu_items(world, m).into_iter().enumerate() {
-            if let Some(mi) = world.get_mut::<UiMenuItem>(it)
+        for (x, it) in menu::menu_items(registry, m).into_iter().enumerate() {
+            if let Some(mi) = registry.get_mut::<UiMenuItem>(it)
                 && mi.checked != (x == fd.sort as usize)
             {
                 mi.checked = x == fd.sort as usize;
@@ -1848,27 +1848,27 @@ fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
         (p.file_row, fd.file_mode != FILE_MODE_OPEN_DIR),
     ] {
         if let Some(e) = e {
-            set_shown(world, e, shown);
+            set_shown(registry, e, shown);
         }
     }
     let fav_current = p.favorites.and_then(|l| {
-        world
+        registry
             .get::<item_list::UiItemListState>(l)
             .map(|s| (l, s.current))
     });
     if let Some((l, current)) = fav_current {
-        let items = item_list::list_items(world, l);
+        let items = item_list::list_items(registry, l);
         let x = current.and_then(|c| items.iter().position(|&i| i == c));
-        set_disabled(world, p.favorite_up, x.is_none_or(|x| x < 1));
+        set_disabled(registry, p.favorite_up, x.is_none_or(|x| x < 1));
         set_disabled(
-            world,
+            registry,
             p.favorite_down,
             x.is_none_or(|x| x + 1 >= items.len()),
         );
     }
 
     // OK: its text follows the selection, and it is disabled where Godot disables it.
-    let sel = selection(world, p);
+    let sel = selection(registry, p);
     let mode = fd.file_mode;
     let ok_text = match (mode, sel.first()) {
         (FILE_MODE_SAVE_FILE, _) => "Save",
@@ -1884,55 +1884,55 @@ fn keep(world: &mut World, d: Entity, p: &UiFileDialogParts) {
                 || (mode == FILE_MODE_OPEN_DIR && !*dir)
         }),
     };
-    if let Some(ok) = dialog::dialog_ok_button(world, d) {
-        set_text(world, ok, ok_text);
-        set_disabled(world, Some(ok), disabled);
+    if let Some(ok) = dialog::dialog_ok_button(registry, d) {
+        set_text(registry, ok, ok_text);
+        set_disabled(registry, Some(ok), disabled);
     }
 }
 
 /// Window `w` is being shown: a file dialog starts a fresh history at its folder, focuses the
 /// file name field (saving) or the file list, and in folder mode deselects (Godot's
 /// `_post_popup`).
-pub(crate) fn shown(world: &mut World, w: Entity) {
-    let Ok(fd) = check(world, w) else { return };
-    let Some(p) = ensure_parts(world, w) else {
+pub(crate) fn shown(registry: &mut Registry, w: Entity) {
+    let Ok(fd) = check(registry, w) else { return };
+    let Some(p) = ensure_parts(registry, w) else {
         return;
     };
-    set_icons(world, w);
-    set_blob(world, w, HISTORY_BLOB, "");
-    set_state(world, w, |s| s.history_pos = -1);
+    set_icons(registry, w);
+    set_blob(registry, w, HISTORY_BLOB, "");
+    set_state(registry, w, |s| s.history_pos = -1);
     let target = if fd.file_mode == FILE_MODE_SAVE_FILE {
         p.filename
     } else {
         p.files
     };
     if let Some(t) = target {
-        let _ = grab_focus(world, t);
+        let _ = grab_focus(registry, t);
     }
     if fd.file_mode == FILE_MODE_OPEN_DIR {
-        deselect_all(world, w);
+        deselect_all(registry, w);
     }
 }
 
 /// Window `w` is about to be shown: a file dialog with `use_native`, no options and a platform
 /// dialog asks the OS instead and stays hidden. Returns whether it did.
-pub(crate) fn popup_native(world: &mut World, w: Entity) -> bool {
-    let Ok(fd) = check(world, w) else {
+pub(crate) fn popup_native(registry: &mut Registry, w: Entity) -> bool {
+    let Ok(fd) = check(registry, w) else {
         return false;
     };
     if !fd.use_native {
         return false;
     }
-    let Some(p) = ensure_parts(world, w) else {
+    let Some(p) = ensure_parts(registry, w) else {
         return false;
     };
-    let Some(services) = luna_platform_module::services(world) else {
+    let Some(services) = luna_platform_module::services(registry) else {
         return false;
     };
-    if has_options(world, &p) {
+    if has_options(registry, &p) {
         return false;
     }
-    let filters = lines(&blob(world, w, FILTERS_BLOB))
+    let filters = lines(&blob(registry, w, FILTERS_BLOB))
         .into_iter()
         .map(|f| {
             let pats = patterns_of(&f);
@@ -1947,22 +1947,22 @@ pub(crate) fn popup_native(world: &mut World, w: Entity) -> bool {
         .collect();
     let request = FileDialogRequest {
         title: TITLES[fd.file_mode.min(4) as usize].to_string(),
-        dir: current_dir(world, w),
-        file: current_file(world, w),
+        dir: current_dir(registry, w),
+        file: current_file(registry, w),
         mode: fd.file_mode,
         filters,
     };
     if !services.show_file_dialog(request) {
         return false;
     }
-    set_state(world, w, |s| s.native = true);
+    set_state(registry, w, |s| s.native = true);
     let s = UiWindowState {
         pending: 0,
-        ..window_state(world, w)
+        ..window_state(registry, w)
     };
-    set_window_state(world, w, s);
-    if let Some(&c) = world.get::<UiCanvas>(w) {
-        world.insert(
+    set_window_state(registry, w, s);
+    if let Some(&c) = registry.get::<UiCanvas>(w) {
+        registry.insert(
             w,
             (UiCanvas {
                 visible: false,
@@ -1974,21 +1974,21 @@ pub(crate) fn popup_native(world: &mut World, w: Entity) -> bool {
 }
 
 /// The native dialog of `d` answered: the events Godot's native callback emits.
-fn native_answer(world: &mut World, d: Entity) {
-    if !state(world, d).native {
+fn native_answer(registry: &mut Registry, d: Entity) {
+    if !state(registry, d).native {
         return;
     }
-    let Some(services) = luna_platform_module::services(world) else {
+    let Some(services) = luna_platform_module::services(registry) else {
         return;
     };
     let Some(answer) = services.take_file_dialog_answer() else {
         return;
     };
-    set_state(world, d, |s| s.native = false);
+    set_state(registry, d, |s| s.native = false);
     let cause = events::CAUSE_API;
     let Some(files) = answer else {
-        let _ = set_current_file(world, d, "");
-        emit(world, d, "canceled", "", cause);
+        let _ = set_current_file(registry, d, "");
+        emit(registry, d, "canceled", "", cause);
         return;
     };
     let Some(f) = files.first().cloned() else {
@@ -1996,25 +1996,25 @@ fn native_answer(world: &mut World, d: Entity) {
     };
     let path = std::path::Path::new(&f);
     if let Some(dir) = path.parent() {
-        let _ = set_current_dir(world, d, &dir.to_string_lossy());
+        let _ = set_current_dir(registry, d, &dir.to_string_lossy());
     }
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let _ = set_current_file(world, d, &name);
-    let mode = check(world, d).map_or(0, |f| f.file_mode);
+    let _ = set_current_file(registry, d, &name);
+    let mode = check(registry, d).map_or(0, |f| f.file_mode);
     match mode {
-        FILE_MODE_OPEN_FILES => emit(world, d, "files_selected", &files.join("\n"), cause),
+        FILE_MODE_OPEN_FILES => emit(registry, d, "files_selected", &files.join("\n"), cause),
         FILE_MODE_SAVE_FILE => {
-            let p = parts_of(world, d);
-            let filters = lines(&blob(world, d, FILTERS_BLOB));
-            let f = validated(&filters, selected_filter(world, &p), &f).unwrap_or(f);
-            emit(world, d, "file_selected", &f, cause);
+            let p = parts_of(registry, d);
+            let filters = lines(&blob(registry, d, FILTERS_BLOB));
+            let f = validated(&filters, selected_filter(registry, &p), &f).unwrap_or(f);
+            emit(registry, d, "file_selected", &f, cause);
         }
         FILE_MODE_OPEN_FILE | FILE_MODE_OPEN_ANY if fs::is_file(&f) => {
-            emit(world, d, "file_selected", &f, cause)
+            emit(registry, d, "file_selected", &f, cause)
         }
-        FILE_MODE_OPEN_DIR | FILE_MODE_OPEN_ANY => emit(world, d, "dir_selected", &f, cause),
+        FILE_MODE_OPEN_DIR | FILE_MODE_OPEN_ANY => emit(registry, d, "dir_selected", &f, cause),
         _ => {}
     }
 }
@@ -2022,32 +2022,32 @@ fn native_answer(world: &mut World, d: Entity) {
 /// The file dialog's shortcuts, while one holds the window focus (Godot's `shortcut_input`):
 /// up one level, refresh, show hidden files, find (the file name filter) and focus the path.
 pub(crate) fn shortcut(
-    world: &mut World,
+    registry: &mut Registry,
     r: &InputEvent,
-    is: &mut dyn FnMut(&mut World, &str) -> bool,
+    is: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
     if r.flags & INPUT_PRESSED == 0 || r.flags & INPUT_REPEAT != 0 {
         return false;
     }
-    let Some(d) = focused_window(world).filter(|&d| is_file_dialog(world, d)) else {
+    let Some(d) = focused_window(registry).filter(|&d| is_file_dialog(registry, d)) else {
         return false;
     };
-    let p = parts_of(world, d);
-    if is(world, "ui_filedialog_up_one_level") {
-        go_up(world, d);
-        clear_file_unless_saving(world, d);
-    } else if is(world, "ui_filedialog_refresh") {
-        invalidate(world, d);
-    } else if is(world, "ui_filedialog_show_hidden") {
-        edit(world, d, |f| f.show_hidden = !f.show_hidden);
-    } else if is(world, "ui_filedialog_find") {
-        edit(world, d, |f| {
+    let p = parts_of(registry, d);
+    if is(registry, "ui_filedialog_up_one_level") {
+        go_up(registry, d);
+        clear_file_unless_saving(registry, d);
+    } else if is(registry, "ui_filedialog_refresh") {
+        invalidate(registry, d);
+    } else if is(registry, "ui_filedialog_show_hidden") {
+        edit(registry, d, |f| f.show_hidden = !f.show_hidden);
+    } else if is(registry, "ui_filedialog_find") {
+        edit(registry, d, |f| {
             f.show_filename_filter = !f.show_filename_filter
         });
-    } else if is(world, "ui_filedialog_focus_path") {
+    } else if is(registry, "ui_filedialog_focus_path") {
         if let Some(path) = p.path {
-            let _ = grab_focus(world, path);
-            line_edit::select_all(world, path);
+            let _ = grab_focus(registry, path);
+            line_edit::select_all(registry, path);
         }
     } else {
         return false;

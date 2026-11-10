@@ -2,7 +2,7 @@
 //! texture rects. Each draws from its component (and theme items) under the node's own drawing;
 //! separators, nine-patch rects and texture rects have a content minimum.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::draw::{AxisMode, DrawList, UiTexture};
 use crate::layout::MeasureFn;
@@ -108,52 +108,52 @@ impl Default for UiNinePatch {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiPanel>();
-    world.register::<UiColorRect>();
-    world.register::<UiReferenceRect>();
-    world.register::<UiSeparator>();
-    world.register::<UiNinePatch>();
-    world.register::<UiTextureRect>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiPanel>();
+    registry.register::<UiColorRect>();
+    registry.register::<UiReferenceRect>();
+    registry.register::<UiSeparator>();
+    registry.register::<UiNinePatch>();
+    registry.register::<UiTextureRect>();
 }
 
 /// Defines the kinds `panel`, `color_rect`, `reference_rect`, `texture_rect`,
 /// `nine_patch_rect`, `hseparator` and `vseparator` when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
+pub(crate) fn define_kinds(registry: &mut Registry) {
     let mouse = |filter| UiMouse {
         filter,
         ..UiMouse::default()
     };
-    if let Some(e) = kinds::define(world, "panel", "Panel") {
-        world.insert(e, (UiPanel {},));
+    if let Some(e) = kinds::define(registry, "panel", "Panel") {
+        registry.insert(e, (UiPanel {},));
     }
-    if let Some(e) = kinds::define(world, "color_rect", "ColorRect") {
-        world.insert(e, (UiColorRect::default(),));
+    if let Some(e) = kinds::define(registry, "color_rect", "ColorRect") {
+        registry.insert(e, (UiColorRect::default(),));
     }
-    if let Some(e) = kinds::define(world, "reference_rect", "ReferenceRect") {
-        world.insert(e, (UiReferenceRect::default(),));
+    if let Some(e) = kinds::define(registry, "reference_rect", "ReferenceRect") {
+        registry.insert(e, (UiReferenceRect::default(),));
     }
-    if let Some(e) = kinds::define(world, "texture_rect", "TextureRect") {
-        world.insert(e, (UiTextureRect::default(), mouse(MOUSE_PASS)));
+    if let Some(e) = kinds::define(registry, "texture_rect", "TextureRect") {
+        registry.insert(e, (UiTextureRect::default(), mouse(MOUSE_PASS)));
     }
-    if let Some(e) = kinds::define(world, "nine_patch_rect", "NinePatchRect") {
-        world.insert(e, (UiNinePatch::default(), mouse(MOUSE_IGNORE)));
+    if let Some(e) = kinds::define(registry, "nine_patch_rect", "NinePatchRect") {
+        registry.insert(e, (UiNinePatch::default(), mouse(MOUSE_IGNORE)));
     }
     for (name, class, vertical) in [
         ("hseparator", "HSeparator", false),
         ("vseparator", "VSeparator", true),
     ] {
-        if let Some(e) = kinds::define(world, name, class) {
-            world.insert(e, (UiSeparator { vertical },));
+        if let Some(e) = kinds::define(registry, name, class) {
+            registry.insert(e, (UiSeparator { vertical },));
         }
     }
 }
 
 /// The theme items the visuals read, when `e` is a panel or a separator.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    if world.get::<UiPanel>(e).is_some() {
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    if registry.get::<UiPanel>(e).is_some() {
         Some(&[(DATA_STYLEBOX, "panel")])
-    } else if world.get::<UiSeparator>(e).is_some() {
+    } else if registry.get::<UiSeparator>(e).is_some() {
         Some(&[(DATA_CONSTANT, "separation"), (DATA_STYLEBOX, "separator")])
     } else {
         None
@@ -163,52 +163,52 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 /// Sets a nine-patch rect's texture; a different texture (none included) emits
 /// `texture_changed`.
 pub fn set_nine_patch_texture(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     texture: Option<Entity>,
 ) -> Result<(), String> {
-    let p = world
+    let p = registry
         .get::<UiNinePatch>(e)
         .ok_or_else(|| format!("entity {} is no nine-patch rect", e.to_bits()))?;
     if p.texture == texture {
         return Ok(());
     }
-    world.get_mut::<UiNinePatch>(e).unwrap().texture = texture;
-    let ev = events::event(world, "texture_changed", events::CAUSE_API, e);
-    events::emit(world, ev, &[]);
+    registry.get_mut::<UiNinePatch>(e).unwrap().texture = texture;
+    let ev = events::event(registry, "texture_changed", events::CAUSE_API, e);
+    events::emit(registry, ev, &[]);
     Ok(())
 }
 
 /// The size of texture `t` in texels; `None` without a texture or for an empty one.
-fn texture_size(world: &World, t: Option<Entity>) -> Option<[f32; 2]> {
-    let t = world.get::<UiTexture>(t?)?;
+fn texture_size(registry: &Registry, t: Option<Entity>) -> Option<[f32; 2]> {
+    let t = registry.get::<UiTexture>(t?)?;
     (t.width > 0 && t.height > 0).then_some([t.width as f32, t.height as f32])
 }
 
-fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
-fn nine_patch_min(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let m = world.get::<UiNinePatch>(e).unwrap().patch_margins;
+fn nine_patch_min(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let m = registry.get::<UiNinePatch>(e).unwrap().patch_margins;
     [(m[0] + m[2]) as f32, (m[1] + m[3]) as f32]
 }
 
-fn separator_min(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let sep = value(world, e, DATA_CONSTANT, "separation").int() as f32;
-    if world.get::<UiSeparator>(e).unwrap().vertical {
+fn separator_min(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let sep = value(registry, e, DATA_CONSTANT, "separation").int() as f32;
+    if registry.get::<UiSeparator>(e).unwrap().vertical {
         [sep, 3.0]
     } else {
         [3.0, sep]
     }
 }
 
-fn texture_rect_min(world: &World, e: Entity, width: f32) -> [f32; 2] {
-    let r = world.get::<UiTextureRect>(e).unwrap();
-    let Some(t) = texture_size(world, r.texture) else {
+fn texture_rect_min(registry: &Registry, e: Entity, width: f32) -> [f32; 2] {
+    let r = registry.get::<UiTextureRect>(e).unwrap();
+    let Some(t) = texture_size(registry, r.texture) else {
         return [0.0; 2];
     };
-    let height = size_of(world, e)[1];
+    let height = size_of(registry, e)[1];
     match r.expand_mode {
         EXPAND_KEEP_SIZE => t,
         EXPAND_FIT_WIDTH => [height, 0.0],
@@ -220,19 +220,19 @@ fn texture_rect_min(world: &World, e: Entity, width: f32) -> [f32; 2] {
 }
 
 /// The content minimum of a separator, nine-patch rect or texture rect.
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
     let f = |min, height_for_width| {
         Some(MeasureFn {
             min,
             height_for_width,
         })
     };
-    if world.get::<UiNinePatch>(e).is_some() {
+    if registry.get::<UiNinePatch>(e).is_some() {
         f(nine_patch_min, false)
-    } else if world.get::<UiSeparator>(e).is_some() {
+    } else if registry.get::<UiSeparator>(e).is_some() {
         f(separator_min, false)
     } else {
-        let r = world.get::<UiTextureRect>(e)?;
+        let r = registry.get::<UiTextureRect>(e)?;
         let fit_height = matches!(
             r.expand_mode,
             EXPAND_FIT_HEIGHT | EXPAND_FIT_HEIGHT_PROPORTIONAL
@@ -243,8 +243,8 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
 
 /// Whether `e`'s minimum width follows its height (a texture rect fitting its width), so a new
 /// height measures it again.
-pub(crate) fn width_for_height(world: &World, e: Entity) -> bool {
-    world.get::<UiTextureRect>(e).is_some_and(|r| {
+pub(crate) fn width_for_height(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiTextureRect>(e).is_some_and(|r| {
         matches!(
             r.expand_mode,
             EXPAND_FIT_WIDTH | EXPAND_FIT_WIDTH_PROPORTIONAL
@@ -253,41 +253,41 @@ pub(crate) fn width_for_height(world: &World, e: Entity) -> bool {
 }
 
 /// Whether `e` is a static visual (its drawing follows its size).
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiPanel>(e).is_some()
-        || world.get::<UiColorRect>(e).is_some()
-        || world.get::<UiReferenceRect>(e).is_some()
-        || world.get::<UiSeparator>(e).is_some()
-        || world.get::<UiNinePatch>(e).is_some()
-        || world.get::<UiTextureRect>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiPanel>(e).is_some()
+        || registry.get::<UiColorRect>(e).is_some()
+        || registry.get::<UiReferenceRect>(e).is_some()
+        || registry.get::<UiSeparator>(e).is_some()
+        || registry.get::<UiNinePatch>(e).is_some()
+        || registry.get::<UiTextureRect>(e).is_some()
 }
 
-fn style_box(world: &World, e: Entity, name: &str) -> Option<(Entity, StyleBox)> {
-    let b = value(world, e, DATA_STYLEBOX, name).entity()?;
-    Some((b, StyleBox::get(world, b)?))
+fn style_box(registry: &Registry, e: Entity, name: &str) -> Option<(Entity, StyleBox)> {
+    let b = value(registry, e, DATA_STYLEBOX, name).entity()?;
+    Some((b, StyleBox::get(registry, b)?))
 }
 
 /// What a static visual draws under the node's own drawing, as `draw` blob bytes.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiNode>(e).is_none() {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if registry.get::<UiNode>(e).is_none() {
         return vec![];
     }
-    let size = size_of(world, e);
+    let size = size_of(registry, e);
     let full = [0.0, 0.0, size[0], size[1]];
     let mut l = DrawList::new();
-    if world.get::<UiPanel>(e).is_some()
-        && let Some((b, _)) = style_box(world, e, "panel")
+    if registry.get::<UiPanel>(e).is_some()
+        && let Some((b, _)) = style_box(registry, e, "panel")
     {
         l.style_box(b, full);
     }
-    if let Some(c) = world.get::<UiColorRect>(e) {
+    if let Some(c) = registry.get::<UiColorRect>(e) {
         l.rect(full, c.color, true, -1.0, false);
     }
-    if let Some(r) = world.get::<UiReferenceRect>(e).filter(|r| !r.editor_only) {
+    if let Some(r) = registry.get::<UiReferenceRect>(e).filter(|r| !r.editor_only) {
         l.rect(full, r.border_color, false, r.border_width.max(0.0), false);
     }
-    if let Some(s) = world.get::<UiSeparator>(e)
-        && let Some((b, sb)) = style_box(world, e, "separator")
+    if let Some(s) = registry.get::<UiSeparator>(e)
+        && let Some((b, sb)) = style_box(registry, e, "separator")
     {
         // Integer sizes, as Godot's.
         let (size, ss) = (size.map(|v| v as i32), sb.min_size().map(|v| v as i32));
@@ -298,8 +298,8 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         };
         l.style_box(b, strip.map(|v| v as f32));
     }
-    if let Some(p) = world.get::<UiNinePatch>(e)
-        && let (Some(t), Some(ts)) = (p.texture, texture_size(world, p.texture))
+    if let Some(p) = registry.get::<UiNinePatch>(e)
+        && let (Some(t), Some(ts)) = (p.texture, texture_size(registry, p.texture))
     {
         let src = if p.region == [0.0; 4] {
             [0.0, 0.0, ts[0], ts[1]]
@@ -314,8 +314,8 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         let margins = p.patch_margins.map(|m| m as f32);
         l.nine_patch(t, full, src, margins, [1.0; 4], axis, p.draw_center);
     }
-    if let Some(r) = world.get::<UiTextureRect>(e)
-        && let (Some(t), Some(ts)) = (r.texture, texture_size(world, r.texture))
+    if let Some(r) = registry.get::<UiTextureRect>(e)
+        && let (Some(t), Some(ts)) = (r.texture, texture_size(registry, r.texture))
     {
         texture_rect(&mut l, r, t, ts, size);
     }

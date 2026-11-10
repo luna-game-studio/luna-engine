@@ -91,27 +91,27 @@ fn app(backend: Backend) -> Option<App> {
         Err(e) => panic!("{backend:?}: {e}"),
     }
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [SIZE as f32; 2], 1.0);
+    set_screen_size(&mut app.registry, [SIZE as f32; 2], 1.0);
     Some(app)
 }
 
 /// A node under `parent` covering it (`rect` x, y, width, height when given), drawing `list`.
 fn node(app: &mut App, parent: Entity, rect: Option<[f32; 4]>, list: &DrawList) -> Entity {
-    let e = spawn(&mut app.world, "control", Some(parent)).unwrap();
+    let e = spawn(&mut app.registry, "control", Some(parent)).unwrap();
     match rect {
         Some([x, y, w, h]) => {
-            set_position(&mut app.world, e, [x, y], false).unwrap();
-            set_size(&mut app.world, e, [w, h], false).unwrap();
+            set_position(&mut app.registry, e, [x, y], false).unwrap();
+            set_size(&mut app.registry, e, [w, h], false).unwrap();
         }
-        None => app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0],
+        None => app.registry.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0],
     }
-    assert!(set_draw(&mut app.world, e, list));
+    assert!(set_draw(&mut app.registry, e, list));
     e
 }
 
 fn frame(app: &mut App) -> Image {
     app.update();
-    let r = luna_renderer::renderer_handle(&app.world).unwrap();
+    let r = luna_renderer::renderer_handle(&app.registry).unwrap();
     r.with(|r| r.read_frame()).unwrap().unwrap()
 }
 
@@ -216,8 +216,8 @@ fn quad() -> luna_vgeo::VgMesh {
 #[test]
 fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
     for (backend, image) in scene_per_path("world_panel", true, |app| {
-        let world = &mut app.world;
-        world.spawn((
+        let registry = &mut app.registry;
+        registry.spawn((
             Transform::IDENTITY,
             Camera {
                 fov_y: 1.2,
@@ -226,20 +226,20 @@ fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
                 target: None,
             },
         ));
-        world.spawn((DirectionalLight {
+        registry.spawn((DirectionalLight {
             direction: [0.0, 0.0, -1.0],
             color: [1.0; 3],
             illuminance: 3.0,
         },));
-        let (root, texture) = spawn_offscreen_root(world, [32, 32], 1.0);
-        let mesh = Some(spawn_mesh(world, &quad()));
-        let material = Some(world.spawn((Material {
+        let (root, texture) = spawn_offscreen_root(registry, [32, 32], 1.0);
+        let mesh = Some(spawn_mesh(registry, &quad()));
+        let material = Some(registry.spawn((Material {
             base_color: [1.0; 4],
             base_color_tex: Some(texture),
             roughness: 1.0,
             ..Material::default()
         },)));
-        world.spawn((
+        registry.spawn((
             Transform::from_translation([0.0, 0.0, -2.0]),
             MeshInstance { mesh, material },
             UiWorldPanel {
@@ -271,11 +271,11 @@ fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
 #[test]
 fn clip_children_shows_the_children_only_inside_the_parents_drawing() {
     for (backend, image) in scene("clip_children_only", |app| {
-        let root = screen_root(&mut app.world).unwrap();
+        let root = screen_root(&mut app.registry).unwrap();
         let mut circle = DrawList::new();
         circle.circle([24.0, 24.0], 24.0, WHITE, true, -1.0, true);
         let parent = node(app, root, Some([8.0, 8.0, 48.0, 48.0]), &circle);
-        app.world.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+        app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_ONLY;
         node(app, parent, None, &rect([0.0, 0.0, 24.0, 48.0], RED));
         node(app, parent, None, &rect([24.0, 0.0, 24.0, 48.0], BLUE));
     }) {
@@ -287,11 +287,11 @@ fn clip_children_shows_the_children_only_inside_the_parents_drawing() {
         assert_eq!(image.pixel(53, 53), sky, "{what}: outside the circle");
     }
     for (backend, image) in scene("clip_children_and_draw", |app| {
-        let root = screen_root(&mut app.world).unwrap();
+        let root = screen_root(&mut app.registry).unwrap();
         let mut circle = DrawList::new();
         circle.circle([24.0, 24.0], 24.0, WHITE, true, -1.0, true);
         let parent = node(app, root, Some([8.0, 8.0, 48.0, 48.0]), &circle);
-        app.world.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_AND_DRAW;
+        app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_AND_DRAW;
         node(app, parent, None, &rect([0.0, 0.0, 24.0, 48.0], GREEN));
     }) {
         let sky = image.pixel(0, 0);
@@ -307,10 +307,10 @@ fn a_linear_root_blends_in_linear_space() {
     // Half green over red: 0.5 encoded blending, 0.5 linear (0.735 encoded) in linear space.
     let half_green = [0.0, 1.0, 0.0, 0.5];
     for (backend, image) in scene("linear_root", |app| {
-        let root = screen_root(&mut app.world).unwrap();
-        let linear = spawn_root(&mut app.world, ROOT_SCREEN, [SIZE as f32; 2]);
-        app.world.get_mut::<UiRoot>(linear).unwrap().flags = ROOT_LINEAR_HDR;
-        app.world.get_mut::<UiRoot>(linear).unwrap().layer = 1;
+        let root = screen_root(&mut app.registry).unwrap();
+        let linear = spawn_root(&mut app.registry, ROOT_SCREEN, [SIZE as f32; 2]);
+        app.registry.get_mut::<UiRoot>(linear).unwrap().flags = ROOT_LINEAR_HDR;
+        app.registry.get_mut::<UiRoot>(linear).unwrap().layer = 1;
         for (r, x) in [(root, 0.0), (linear, 32.0)] {
             let mut l = rect([x, 0.0, 32.0, 64.0], RED);
             l.rect([x, 0.0, 32.0, 64.0], half_green, true, -1.0, false);
@@ -325,19 +325,19 @@ fn a_linear_root_blends_in_linear_space() {
 
 /// A sub-viewport host at (16, 16, 32 × 32) on the screen, stretching `root` over itself.
 fn host(app: &mut App, root: Entity) -> Entity {
-    let screen = screen_root(&mut app.world).unwrap();
-    let h = spawn(&mut app.world, "sub_viewport_container", Some(screen)).unwrap();
-    set_position(&mut app.world, h, [16.0, 16.0], false).unwrap();
-    let s = app.world.get_mut::<UiSubViewportHost>(h).unwrap();
+    let screen = screen_root(&mut app.registry).unwrap();
+    let h = spawn(&mut app.registry, "sub_viewport_container", Some(screen)).unwrap();
+    set_position(&mut app.registry, h, [16.0, 16.0], false).unwrap();
+    let s = app.registry.get_mut::<UiSubViewportHost>(h).unwrap();
     (s.root, s.stretch) = (Some(root), true);
-    set_size(&mut app.world, h, [32.0, 32.0], false).unwrap();
+    set_size(&mut app.registry, h, [32.0, 32.0], false).unwrap();
     h
 }
 
 #[test]
 fn a_sub_viewport_host_shows_its_root_on_the_screen() {
     for (backend, image) in scene("subviewport", |app| {
-        let (root, _) = spawn_offscreen_root(&mut app.world, [8, 8], 1.0);
+        let (root, _) = spawn_offscreen_root(&mut app.registry, [8, 8], 1.0);
         host(app, root);
         // Stretched to 32 × 32 by the host.
         node(
@@ -367,20 +367,20 @@ fn a_sub_viewport_host_shows_its_root_on_the_screen() {
 #[test]
 fn a_sub_viewport_host_shows_what_a_camera_renders_into_its_texture() {
     for (backend, image) in scene("subviewport_3d", |app| {
-        let world = &mut app.world;
+        let registry = &mut app.registry;
         // The main camera looks away from the quad, at the sky.
         let away = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
         let turned = Transform {
             rotation: away,
             ..Transform::IDENTITY
         };
-        world.spawn((turned, Camera::default()));
-        world.spawn((DirectionalLight {
+        registry.spawn((turned, Camera::default()));
+        registry.spawn((DirectionalLight {
             direction: [0.0, 0.0, -1.0],
             color: [1.0; 3],
             illuminance: 3.0,
         },));
-        let texture = world.spawn((GpuTexture {
+        let texture = registry.spawn((GpuTexture {
             width: 32,
             height: 32,
             format: GpuTexture::RGBA8,
@@ -390,14 +390,14 @@ fn a_sub_viewport_host_shows_what_a_camera_renders_into_its_texture() {
             target: Some(texture),
             ..Camera::default()
         };
-        world.spawn((Transform::IDENTITY, view));
-        let mesh = Some(spawn_mesh(world, &quad()));
-        let material = Some(world.spawn((Material {
+        registry.spawn((Transform::IDENTITY, view));
+        let mesh = Some(spawn_mesh(registry, &quad()));
+        let material = Some(registry.spawn((Material {
             base_color: [1.0, 0.0, 0.0, 1.0],
             roughness: 1.0,
             ..Material::default()
         },)));
-        world.spawn((
+        registry.spawn((
             Transform::from_translation([0.0, 0.0, -4.0]),
             MeshInstance { mesh, material },
         ));

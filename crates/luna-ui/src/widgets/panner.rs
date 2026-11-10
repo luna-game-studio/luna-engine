@@ -5,7 +5,7 @@
 //! results as events: `panned` (`f0`, `f1` the move) and `zoomed` (`f0` the factor, `f1`, `f2`
 //! the fixed point), in the node's rect space; what it consumes is handled.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform::{Binding, InputEvent as Device, MouseButton, TouchPhase};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
@@ -314,24 +314,24 @@ impl UiViewPanner {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiViewPanner>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiViewPanner>();
 }
 
 /// What is held now, from the platform's singletons.
-fn context(world: &World) -> PanContext {
-    let platform = world.find_singleton(PLATFORM);
+fn context(registry: &Registry) -> PanContext {
+    let platform = registry.find_singleton(PLATFORM);
     // shortcut: the modifiers at the end of the frame's input, not at each record; carry them
     // in pointer records when a frame mixes modifier changes and wheel steps.
     let mods = platform
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .map_or(0, |k| k.modifiers);
     let buttons = platform
-        .and_then(|p| world.get::<PointerState>(p))
+        .and_then(|p| registry.get::<PointerState>(p))
         .map_or(0, |p| p.buttons);
-    let emulate = world
+    let emulate = registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiSettings>(s))
+        .and_then(|s| registry.get::<UiSettings>(s))
         .is_none_or(|s| s.emulate_mouse_from_touch);
     PanContext {
         ctrl: mods & MOD_CTRL != 0,
@@ -344,17 +344,17 @@ fn context(world: &World) -> PanContext {
 
 /// Runs `input` through the panner of `e`, stores its state, emits what it asks for and
 /// returns whether it used the input up.
-fn feed(world: &mut World, e: Entity, input: PanInput, cause: u32) -> bool {
-    let Some(&before) = world.get::<UiViewPanner>(e) else {
+fn feed(registry: &mut Registry, e: Entity, input: PanInput, cause: u32) -> bool {
+    let Some(&before) = registry.get::<UiViewPanner>(e) else {
         return false;
     };
     let mut p = before;
-    let (out, used) = p.input(input, context(world));
+    let (out, used) = p.input(input, context(registry));
     if p != before {
-        *world.get_mut::<UiViewPanner>(e).unwrap() = p;
+        *registry.get_mut::<UiViewPanner>(e).unwrap() = p;
     }
     if let Some(o) = out
-        && super::graph::pan(world, e, o, cause)
+        && super::graph::pan(registry, e, o, cause)
     {
         return used;
     }
@@ -363,25 +363,25 @@ fn feed(world: &mut World, e: Entity, input: PanInput, cause: u32) -> bool {
         Some(PanOut::Pan([x, y])) => ("panned", [x, y, 0.0]),
         Some(PanOut::Zoom { factor, origin }) => ("zoomed", [factor, origin[0], origin[1]]),
     };
-    let mut ev = events::event(world, kind, cause, e);
+    let mut ev = events::event(registry, kind, cause, e);
     ev.f = [f[0] as f64, f[1] as f64, f[2] as f64, 0.0];
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
     used
 }
 
 /// Pointer, gesture and touch input on node `e`; returns whether its panner used it up.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiViewPanner>(e).is_none() {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiViewPanner>(e).is_none() {
         return false;
     }
-    let Some(local) = input::local_point(world, e, at) else {
+    let Some(local) = input::local_point(registry, e, at) else {
         return false;
     };
     // Gesture moves are physical pixels; the node's space is root units.
-    let scale = input::shown_in(world, e)
-        .and_then(|root| world.get::<UiRoot>(root))
+    let scale = input::shown_in(registry, e)
+        .and_then(|root| registry.get::<UiRoot>(root))
         .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 });
-    let name = world.symbol_name(Symbol(r.code)).unwrap_or("");
+    let name = registry.symbol_name(Symbol(r.code)).unwrap_or("");
     let input = match r.kind {
         INPUT_WHEEL => PanInput::Wheel {
             lines: [r.dx, r.dy],
@@ -423,17 +423,17 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     } else {
         events::CAUSE_POINTER
     };
-    feed(world, e, input, cause)
+    feed(registry, e, input, cause)
 }
 
 /// A key record `ev` delivered to focus owner `e`: the pan key goes to its panner, which uses
 /// it up.
-pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, ev: &Device, apple: bool) -> bool {
-    let Some(p) = world.get::<UiViewPanner>(e) else {
+pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+    let Some(p) = registry.get::<UiViewPanner>(e) else {
         return false;
     };
     let matched = match p.shortcut {
-        Some(s) => input::matches_shortcut(world, s, ev, apple),
+        Some(s) => input::matches_shortcut(registry, s, ev, apple),
         None => {
             let space: Binding = "Space".parse().expect("Space is a key binding");
             let action = luna_platform::Action {
@@ -452,16 +452,16 @@ pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, ev: &Device, app
     } else {
         events::CAUSE_KEY
     };
-    feed(world, e, PanInput::PanKey { pressed }, cause)
+    feed(registry, e, PanInput::PanKey { pressed }, cause)
 }
 
 /// Node `e` lost the focus: its panner lets go of the pan key.
-pub(crate) fn focus_exited(world: &mut World, e: Entity) {
-    if let Some(&p) = world.get::<UiViewPanner>(e) {
+pub(crate) fn focus_exited(registry: &mut Registry, e: Entity) {
+    if let Some(&p) = registry.get::<UiViewPanner>(e) {
         let mut q = p;
         q.release_pan_key();
         if q != p {
-            *world.get_mut::<UiViewPanner>(e).unwrap() = q;
+            *registry.get_mut::<UiViewPanner>(e).unwrap() = q;
         }
     }
 }

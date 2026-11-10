@@ -34,8 +34,8 @@ impl Pad {
         let mut ui = UiTestApp::new();
         let e = ui.spawn("text_edit", ui.root);
         ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
-        text_edit(ui.world(), e, |t| t.set_text(text)).unwrap();
-        input::grab_focus(ui.world(), e).unwrap();
+        text_edit(ui.registry(), e, |t| t.set_text(text)).unwrap();
+        input::grab_focus(ui.registry(), e).unwrap();
         ui.step();
         ui.events();
         Pad {
@@ -47,14 +47,14 @@ impl Pad {
     }
 
     fn text(&mut self, text: &str) {
-        text_edit(self.ui.world(), self.e, |t| t.set_text(text)).unwrap();
+        text_edit(self.ui.registry(), self.e, |t| t.set_text(text)).unwrap();
         self.ui.step();
     }
 
     /// The centre of the grapheme at (`line`, `col`), like Godot's `get_center` of an integer
     /// rect.
     fn at(&mut self, line: usize, col: usize) -> [f32; 2] {
-        let r = text_edit_rect_at(self.ui.world(), self.e, line, col);
+        let r = text_edit_rect_at(self.ui.registry(), self.e, line, col);
         [r[0] + (r[2] / 2.0).floor(), r[1] + (r[3] / 2.0).floor()]
     }
 
@@ -101,11 +101,11 @@ impl Pad {
     }
 
     fn b(&mut self) -> MultilineBuffer {
-        text_edit_buffer(self.ui.world(), self.e).unwrap()
+        text_edit_buffer(self.ui.registry(), self.e).unwrap()
     }
 
     fn edit<R>(&mut self, f: impl FnOnce(&mut luna_text::MultilineEdit) -> R) -> R {
-        text_edit(self.ui.world(), self.e, f).unwrap()
+        text_edit(self.ui.registry(), self.e, f).unwrap()
     }
 
     /// `UiTextEdit::selecting`.
@@ -115,7 +115,7 @@ impl Pad {
     }
 
     fn dragging(&mut self) -> bool {
-        text_edit_is_dragging_cursor(self.ui.world(), self.e)
+        text_edit_is_dragging_cursor(self.ui.registry(), self.e)
     }
 }
 
@@ -613,12 +613,12 @@ impl Pad {
     }
 
     fn dnd(&mut self) -> bool {
-        input::dragging(self.ui.world())
+        input::dragging(self.ui.registry())
     }
 
     /// The payload of the drag in progress.
     fn drag_data(&mut self) -> String {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let ui = w.find_singleton(UI).unwrap();
         let blob = w.register_blob(input::DRAG_DATA);
         String::from_utf8_lossy(w.blob(ui, blob).unwrap_or_default()).into_owned()
@@ -626,7 +626,7 @@ impl Pad {
 
     fn over_selection(&mut self) -> bool {
         let p = self.last;
-        let at = text_edit_line_column_at(self.ui.world(), self.e, p, true, true).unwrap();
+        let at = text_edit_line_column_at(self.ui.registry(), self.e, p, true, true).unwrap();
         self.b()
             .selection_at_line_column(at.0, at.1, true, true)
             .is_some()
@@ -642,7 +642,7 @@ impl Pad {
 
     /// 2 units right of the centre of (`line`, `col`) on the text edit 400 units right.
     fn past_on(&mut self, t: Entity, line: usize, col: usize) -> [f32; 2] {
-        let r = text_edit_rect_at(self.ui.world(), t, line, col);
+        let r = text_edit_rect_at(self.ui.registry(), t, line, col);
         [
             400.0 + r[0] + (r[2] / 2.0).floor() + 2.0,
             r[1] + (r[3] / 2.0).floor(),
@@ -651,7 +651,7 @@ impl Pad {
 }
 
 fn buffer(p: &mut Pad, e: Entity) -> MultilineBuffer {
-    text_edit_buffer(p.ui.world(), e).unwrap()
+    text_edit_buffer(p.ui.registry(), e).unwrap()
 }
 
 #[test]
@@ -831,7 +831,7 @@ fn the_selection_drags_to_another_text_edit() {
     assert!(p.dnd());
     assert_eq!(p.drag_data(), "drag me");
     assert_eq!(sel(&p.b(), 0), (0, 0, 0, 7));
-    let lh = text_edit_line_height(p.ui.world(), t);
+    let lh = text_edit_line_height(p.ui.registry(), t);
     let line0 = [401.0, (lh / 2.0).floor()];
     p.motion(line0);
     assert!(p.dnd());
@@ -850,20 +850,20 @@ fn the_selection_drags_to_another_text_edit() {
     assert_eq!(p.b().text(), "drag me");
     assert_eq!(sel(&p.b(), 0), (0, 0, 0, 7));
     assert_eq!(buffer(&mut p, t).text(), "drag me");
-    text_edit(p.ui.world(), t, |t| t.undo());
+    text_edit(p.ui.registry(), t, |t| t.undo());
     assert_eq!(buffer(&mut p, t).text(), "");
     assert!(!buffer(&mut p, t).has_selection(None));
     p.edit(|t| t.redo());
     assert_eq!(p.b().text(), "");
     assert_eq!(buffer(&mut p, t).text(), "");
-    text_edit(p.ui.world(), t, |t| t.redo());
+    text_edit(p.ui.registry(), t, |t| t.redo());
     let bt = buffer(&mut p, t);
     assert_eq!(bt.text(), "drag me");
     assert_eq!(sel(&bt, 0), (0, 0, 0, 7));
 
     // Ctrl held keeps the dragged text.
     p.text("drag test\ndrop test");
-    text_edit(p.ui.world(), t, |t| {
+    text_edit(p.ui.registry(), t, |t| {
         t.select((0, 0), (0, 3), 0);
         t.add_caret(0, 5);
     });
@@ -902,7 +902,7 @@ fn the_selection_drags_to_another_text_edit() {
         t.remove_secondary_carets();
         t.select((0, 5), (0, 9), 0);
     });
-    text_edit(p.ui.world(), t, |t| t.select((0, 6), (0, 8), 0));
+    text_edit(p.ui.registry(), t, |t| t.select((0, 6), (0, 8), 0));
     let c = p.past(0, 6);
     p.press(c, NONE);
     let m = p.at(1, 7);
@@ -928,7 +928,7 @@ fn the_selection_drags_to_another_text_edit() {
     p.ui.get_mut::<UiTextEdit>(t).drag_and_drop = false;
     p.ui.step();
     p.edit(|t| t.select((0, 4), (0, 5), 0));
-    text_edit(p.ui.world(), t, |t| t.deselect(None));
+    text_edit(p.ui.registry(), t, |t| t.deselect(None));
     let c = p.past(0, 4);
     p.press(c, NONE);
     let m = p.past(1, 7);
@@ -950,7 +950,7 @@ fn the_selection_drags_to_another_text_edit() {
     p.ui.get_mut::<UiTextEdit>(t).editable = false;
     p.ui.step();
     p.edit(|t| t.select((0, 1), (0, 4), 0));
-    text_edit(p.ui.world(), t, |t| t.deselect(None));
+    text_edit(p.ui.registry(), t, |t| t.deselect(None));
     let c = p.past(0, 2);
     p.press(c, NONE);
     let m = p.past(1, 7);
@@ -992,7 +992,7 @@ fn the_selection_drags_to_another_text_edit() {
 
 impl Pad {
     fn services(&mut self) -> luna_platform::Services {
-        luna_platform_module::services(self.ui.world()).unwrap()
+        luna_platform_module::services(self.ui.registry()).unwrap()
     }
 
     /// The kinds and `i` payloads of this text edit's unread events named in `kinds`.
@@ -1076,7 +1076,7 @@ fn the_middle_button_pastes_the_primary_selection() {
     p.motion(m);
     p.signals(EDITS);
     s.set_primary("paste");
-    text_edit_paste_primary(p.ui.world(), p.e);
+    text_edit_paste_primary(p.ui.registry(), p.e);
     p.ui.step();
     assert_eq!(s.primary(), "paste");
     let b = p.b();
@@ -1096,7 +1096,7 @@ fn the_middle_button_pastes_the_primary_selection() {
     let m = p.past(0, 1);
     p.motion(m);
     p.signals(EDITS);
-    text_edit_paste_primary(p.ui.world(), p.e);
+    text_edit_paste_primary(p.ui.registry(), p.e);
     p.ui.step();
     let b = p.b();
     assert_eq!(b.text(), "this is\npastesome\npaste\ntext");
@@ -1121,7 +1121,7 @@ fn the_middle_button_pastes_the_primary_selection() {
     s.set_clipboard("no paste");
     p.ui.get_mut::<UiTextEdit>(p.e).editable = false;
     p.ui.step();
-    text_edit_paste_primary(p.ui.world(), p.e);
+    text_edit_paste_primary(p.ui.registry(), p.e);
     p.ui.get_mut::<UiTextEdit>(p.e).editable = true;
     p.ui.step();
     assert_eq!(s.clipboard(), "no paste");
@@ -1143,14 +1143,14 @@ fn a_right_click_opens_the_context_menu_while_it_is_on() {
     p.ui.place(p.e).offsets = [0.0, 0.0, 800.0, 200.0];
     p.ui.get_mut::<UiTextEdit>(p.e).context_menu = false;
     p.ui.step();
-    assert!(!widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    assert!(!widgets::line_edit::is_menu_visible(p.ui.registry(), p.e));
     p.right([600.0, 10.0]);
-    assert!(!widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    assert!(!widgets::line_edit::is_menu_visible(p.ui.registry(), p.e));
 
     p.ui.get_mut::<UiTextEdit>(p.e).context_menu = true;
     p.ui.step();
     p.right([700.0, 10.0]);
-    assert!(widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    assert!(widgets::line_edit::is_menu_visible(p.ui.registry(), p.e));
 }
 
 #[test]
@@ -1160,20 +1160,20 @@ fn the_context_menu_runs_its_options_on_the_text() {
     p.ui.step();
     let c = p.past(0, 2);
     p.right(c);
-    assert!(widgets::line_edit::is_menu_visible(p.ui.world(), p.e));
+    assert!(widgets::line_edit::is_menu_visible(p.ui.registry(), p.e));
     // The right click on the selection keeps it.
     assert_eq!(p.b().selected_text(None), "hello");
     let s = p.services();
-    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_CUT);
+    text_edit_menu_option(p.ui.registry(), p.e, widgets::line_edit::MENU_CUT);
     assert_eq!(s.clipboard(), "hello");
     assert_eq!(p.b().text(), " world");
-    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_UNDO);
+    text_edit_menu_option(p.ui.registry(), p.e, widgets::line_edit::MENU_UNDO);
     assert_eq!(p.b().text(), "hello world");
-    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_SELECT_ALL);
+    text_edit_menu_option(p.ui.registry(), p.e, widgets::line_edit::MENU_SELECT_ALL);
     assert_eq!(p.b().selected_text(None), "hello world");
-    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_CLEAR);
+    text_edit_menu_option(p.ui.registry(), p.e, widgets::line_edit::MENU_CLEAR);
     assert_eq!(p.b().text(), "");
-    text_edit_menu_option(p.ui.world(), p.e, widgets::line_edit::MENU_PASTE);
+    text_edit_menu_option(p.ui.registry(), p.e, widgets::line_edit::MENU_PASTE);
     assert_eq!(p.b().text(), "hello");
 }
 

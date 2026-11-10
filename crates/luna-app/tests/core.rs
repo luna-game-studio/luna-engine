@@ -57,7 +57,7 @@ fn modules_are_listed_and_toggled_through_capabilities() {
         json!({ "name": "luna.renderer", "version": "2.0.0", "abi": null, "build": "static",
                 "determinism": "none", "requires": [], "provides": { "labels": [], "apis": [] },
                 "uses": { "apis": [] }, "contract": null,
-                "grants": { "world_write": [], "send": [], "invoke": [], "gpu": false,
+                "grants": { "registry_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
                 "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
                 "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
@@ -139,7 +139,7 @@ fn component(got: &Value, name: &str) -> Value {
 #[test]
 fn ecs_components_lists_registered_component_descriptors() {
     let mut app = App::new();
-    app.world.register::<Position>();
+    app.registry.register::<Position>();
     let got = app.invoke("ecs.component.list", json!({})).unwrap();
     assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
     assert_eq!(got["components"][0]["flags"], json!(["managed"]));
@@ -180,8 +180,8 @@ impl Module for Spawner {
         ctx.capability(
             CapabilityDesc::new("spawner.spawn", Effects::Mutating),
             |app, _| {
-                let e = app.world.spawn((Position { x: 1.0, y: 0.0 },));
-                app.world.insert(e, (Frozen {},));
+                let e = app.registry.spawn((Position { x: 1.0, y: 0.0 },));
+                app.registry.insert(e, (Frozen {},));
                 Ok(json!(e.to_bits()))
             },
         )
@@ -191,13 +191,13 @@ impl Module for Spawner {
 #[test]
 fn a_capability_invocation_takes_one_tick_for_all_its_writes() {
     let mut app = App::new();
-    app.world.register::<Position>();
-    app.world.register::<Frozen>();
+    app.registry.register::<Position>();
+    app.registry.register::<Frozen>();
     app.add_module(Spawner).unwrap();
-    let before = app.world.change_tick();
+    let before = app.registry.change_tick();
     app.invoke("spawner.spawn", json!({})).unwrap();
-    assert_eq!(app.world.change_tick().wrapping_sub(before), 1);
-    assert!(!app.world.in_run(), "the run ends with the invocation");
+    assert_eq!(app.registry.change_tick().wrapping_sub(before), 1);
+    assert!(!app.registry.in_run(), "the run ends with the invocation");
 }
 
 mod common;
@@ -242,8 +242,8 @@ component! {
 #[test]
 fn ecs_components_shows_defaults_and_flags() {
     let mut app = App::new();
-    app.world.register::<Mass>();
-    app.world.register::<Rect>();
+    app.registry.register::<Mass>();
+    app.registry.register::<Rect>();
     let got = app.invoke("ecs.component.list", json!({})).unwrap();
     assert_eq!(
         component(&got, "luna-app::Mass")["default"],
@@ -258,8 +258,8 @@ fn ecs_components_shows_defaults_and_flags() {
 #[test]
 fn ecs_symbol_list_lists_interned_names_in_id_order() {
     let mut app = App::new();
-    app.world.intern("status.burning");
-    app.world.intern("jump");
+    app.registry.intern("status.burning");
+    app.registry.intern("jump");
     assert_eq!(
         app.invoke("ecs.symbol.list", json!({})).unwrap(),
         json!({ "symbols": ["", "status", "status.burning", "jump"] })
@@ -269,17 +269,17 @@ fn ecs_symbol_list_lists_interned_names_in_id_order() {
 #[test]
 fn a_snapshot_saved_through_a_capability_restores_exactly_or_loads_remapped() {
     let mut app = App::new();
-    app.world.register::<Position>();
-    let e = app.world.spawn((Position { x: 1.0, y: 2.0 },));
+    app.registry.register::<Position>();
+    let e = app.registry.spawn((Position { x: 1.0, y: 2.0 },));
     let saved = app.invoke("ecs.snapshot.save", json!({})).unwrap();
     assert!(saved["snapshot"].as_array().unwrap().len() > 8);
 
-    let later = app.world.spawn((Position { x: 5.0, y: 5.0 },));
-    app.world.get_mut::<Position>(e).unwrap().x = 7.0;
+    let later = app.registry.spawn((Position { x: 5.0, y: 5.0 },));
+    app.registry.get_mut::<Position>(e).unwrap().x = 7.0;
     let got = app.invoke("ecs.snapshot.restore", saved.clone()).unwrap();
     assert_eq!(got, json!({ "entities": 1 }));
-    assert_eq!(app.world.get::<Position>(e).unwrap().x, 1.0);
-    assert!(!app.world.contains(later));
+    assert_eq!(app.registry.get::<Position>(e).unwrap().x, 1.0);
+    assert!(!app.registry.contains(later));
 
     let mut args = saved.clone();
     args["remap"] = json!(true);
@@ -288,7 +288,7 @@ fn a_snapshot_saved_through_a_capability_restores_exactly_or_loads_remapped() {
     assert_eq!(pair[0], json!(e.to_bits()));
     let copy = Entity::from_bits(pair[1].as_u64().unwrap()).unwrap();
     assert_ne!(copy, e);
-    assert_eq!(app.world.get::<Position>(copy).unwrap().x, 1.0);
+    assert_eq!(app.registry.get::<Position>(copy).unwrap().x, 1.0);
     assert_eq!(got["entities"], json!(2));
 
     let err = app
@@ -298,7 +298,7 @@ fn a_snapshot_saved_through_a_capability_restores_exactly_or_loads_remapped() {
 }
 
 #[test]
-fn the_core_exports_what_every_world_registers() {
+fn the_core_exports_what_every_registry_registers() {
     let app = App::new();
     let core = app.exports("luna.core").unwrap();
     for name in ["luna-ecs::Hierarchy", "luna-ecs::Prefab", "luna-ecs::Time"] {

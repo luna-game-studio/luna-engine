@@ -1,7 +1,7 @@
 //! Sliders (`hslider`, `vslider`; Godot's Slider): a grabber over a track, dragged with the
 //! pointer, stepped by the wheel and by the arrow keys of the focused slider.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent,
@@ -69,13 +69,13 @@ impl Default for UiSlider {
     }
 }
 
-pub(super) fn register(world: &mut World) {
-    world.register::<UiSlider>();
+pub(super) fn register(registry: &mut Registry) {
+    registry.register::<UiSlider>();
 }
 
-pub(super) fn define_kinds(world: &mut World) {
+pub(super) fn define_kinds(registry: &mut Registry) {
     for (name, class, vertical) in [("hslider", "HSlider", false), ("vslider", "VSlider", true)] {
-        if let Some(e) = kinds::define(world, name, class) {
+        if let Some(e) = kinds::define(registry, name, class) {
             // Godot's sliders do not fill across their axis.
             let flags = if vertical {
                 [0, SIZE_FILL]
@@ -94,13 +94,13 @@ pub(super) fn define_kinds(world: &mut World) {
                 vertical,
                 ..UiSlider::default()
             };
-            world.insert(e, (UiRange::default(), s, place, focus));
+            registry.insert(e, (UiRange::default(), s, place, focus));
         }
     }
 }
 
-pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(super) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiSlider>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -119,10 +119,10 @@ pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 }
 
 /// Godot's slider minimum: the track's minimum, across the axis at least the grabber.
-pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let s = world.get::<UiSlider>(e).unwrap();
-    let ss = box_min(world, e, "slider").map(|v| v as i32 as f32);
-    let rs = texture_size(world, icon(world, e, "grabber"));
+pub(super) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let s = registry.get::<UiSlider>(e).unwrap();
+    let ss = box_min(registry, e, "slider").map(|v| v as i32 as f32);
+    let rs = texture_size(registry, icon(registry, e, "grabber"));
     if s.vertical {
         [ss[0].max(rs[0]), ss[1]]
     } else {
@@ -133,13 +133,13 @@ pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
 /// Keeps the consumed actions of each slider in `changed` in step with its orientation and
 /// `editable`, and ends the drag of a hidden slider; `dragging` holds the sliders dragged.
 pub(super) fn sync(
-    world: &mut World,
+    registry: &mut Registry,
     changed: &[Entity],
     dragging: &mut std::collections::HashSet<Entity>,
 ) {
-    let blob = world.register_blob(CONSUMES);
+    let blob = registry.register_blob(CONSUMES);
     for &e in changed {
-        let Some(&s) = world.get::<UiSlider>(e) else {
+        let Some(&s) = registry.get::<UiSlider>(e) else {
             continue;
         };
         let want: &[u8] = match (s.editable, s.vertical) {
@@ -147,8 +147,8 @@ pub(super) fn sync(
             (true, false) => b"ui_left\nui_right\nui_home\nui_end",
             (true, true) => b"ui_up\nui_down\nui_home\nui_end",
         };
-        if world.blob(e, blob).unwrap_or(&[]) != want {
-            world.set_blob(e, blob, want.to_vec());
+        if registry.blob(e, blob).unwrap_or(&[]) != want {
+            registry.set_blob(e, blob, want.to_vec());
         }
         if s.dragging {
             dragging.insert(e);
@@ -157,13 +157,13 @@ pub(super) fn sync(
     let mut held: Vec<Entity> = dragging.drain().collect();
     held.sort_unstable();
     for e in held {
-        let Some(&s) = world.get::<UiSlider>(e).filter(|s| s.dragging) else {
+        let Some(&s) = registry.get::<UiSlider>(e).filter(|s| s.dragging) else {
             continue;
         };
         dragging.insert(e);
-        if !visible(world, e) {
+        if !visible(registry, e) {
             put(
-                world,
+                registry,
                 e,
                 UiSlider {
                     dragging: false,
@@ -174,106 +174,106 @@ pub(super) fn sync(
     }
 }
 
-fn ratio(world: &World, e: Entity) -> f64 {
-    model(world, e).map_or(0.0, |r| r.ratio())
+fn ratio(registry: &Registry, e: Entity) -> f64 {
+    model(registry, e).map_or(0.0, |r| r.ratio())
 }
 
-fn center_grabber(world: &World, e: Entity) -> bool {
-    value(world, e, DATA_CONSTANT, "center_grabber").int() != 0
+fn center_grabber(registry: &Registry, e: Entity) -> bool {
+    value(registry, e, DATA_CONSTANT, "center_grabber").int() != 0
 }
 
 /// Pointer input on slider `e`: the press, drag and release of the left button, and the
 /// wheel. Godot's slider does not accept them, so this never takes the record.
-pub(super) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&s) = world.get::<UiSlider>(e) else {
+pub(super) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&s) = registry.get::<UiSlider>(e) else {
         return false;
     };
     if !s.editable {
         return false;
     }
     let a = s.vertical as usize;
-    let pos = input::local_point(world, e, at).unwrap_or_default()[a];
+    let pos = input::local_point(registry, e, at).unwrap_or_default()[a];
     let cause = cause_of(r);
-    let left = world.symbol_name(Symbol(r.code)) == Some("Left");
+    let left = registry.symbol_name(Symbol(r.code)) == Some("Left");
     match r.kind {
         INPUT_MOUSE_BUTTON if left && r.flags & INPUT_PRESSED != 0 => {
-            let highlighted = state(world, e, STATE_HOVERED) || state(world, e, STATE_FOCUSED);
+            let highlighted = state(registry, e, STATE_HOVERED) || state(registry, e, STATE_FOCUSED);
             let name = if highlighted {
                 "grabber_highlight"
             } else {
                 "grabber"
             };
-            let grab = if center_grabber(world, e) {
+            let grab = if center_grabber(registry, e) {
                 [0.0; 2]
             } else {
-                texture_size(world, icon(world, e, name))
+                texture_size(registry, icon(registry, e, name))
             };
-            let before = ratio(world, e);
-            let ev = events::event(world, "drag_started", cause, e);
-            events::emit(world, ev, &[]);
-            let size = size_of(world, e);
+            let before = ratio(registry, e);
+            let ev = events::event(registry, "drag_started", cause, e);
+            events::emit(registry, ev, &[]);
+            let size = size_of(registry, e);
             let max = (size[a] - grab[a]) as f64;
             let v = (pos as f64 - grab[a] as f64 / 2.0) / max;
             // Vertical sliders grow upward, right-to-left ones leftward.
-            let jump = if s.vertical || is_rtl(world, e) {
+            let jump = if s.vertical || is_rtl(registry, e) {
                 1.0 - v
             } else {
                 v
             };
-            let target = model(world, e).map_or(0.0, |m| m.value_at_ratio(jump));
-            let _ = set(world, e, target, None);
+            let target = model(registry, e).map_or(0.0, |m| m.value_at_ratio(jump));
+            let _ = set(registry, e, target, None);
             put(
-                world,
+                registry,
                 e,
                 UiSlider {
                     dragging: true,
                     grab_pos: pos,
                     ratio_before: before,
-                    grab_ratio: ratio(world, e),
+                    grab_ratio: ratio(registry, e),
                     ..s
                 },
             );
             // Godot reports the jump to every sharer even when the value stayed.
-            notify(world, e, "value_changed", cause);
+            notify(registry, e, "value_changed", cause);
         }
         INPUT_MOUSE_BUTTON if left => {
             put(
-                world,
+                registry,
                 e,
                 UiSlider {
                     dragging: false,
                     ..s
                 },
             );
-            let mut ev = events::event(world, "drag_ended", cause, e);
-            ev.i[0] = !approx(s.ratio_before, ratio(world, e)) as i64;
-            events::emit(world, ev, &[]);
+            let mut ev = events::event(registry, "drag_ended", cause, e);
+            ev.i[0] = !approx(s.ratio_before, ratio(registry, e)) as i64;
+            events::emit(registry, ev, &[]);
         }
         INPUT_WHEEL if s.scrollable && r.dy != 0.0 => {
-            let _ = grab_focus(world, e);
-            if let Ok(m) = model(world, e) {
+            let _ = grab_focus(registry, e);
+            if let Ok(m) = model(registry, e) {
                 let step = if r.dy > 0.0 { m.step } else { -m.step };
-                let _ = set(world, e, m.value + step, Some(cause));
+                let _ = set(registry, e, m.value + step, Some(cause));
             }
         }
         INPUT_POINTER_MOVED if s.dragging => {
             // Godot measures the drag in whole pixels with the highlighted grabber.
-            let size = size_of(world, e).map(|v| v as i32 as f64);
-            let grab = if center_grabber(world, e) {
+            let size = size_of(registry, e).map(|v| v as i32 as f64);
+            let grab = if center_grabber(registry, e) {
                 [0.0; 2]
             } else {
-                texture_size(world, icon(world, e, "grabber_highlight")).map(f64::from)
+                texture_size(registry, icon(registry, e, "grabber_highlight")).map(f64::from)
             };
             let mut motion = (pos - s.grab_pos) as f64;
-            if s.vertical || is_rtl(world, e) {
+            if s.vertical || is_rtl(registry, e) {
                 motion = -motion;
             }
             let area = size[a] - grab[a];
             if area > 0.0
-                && let Ok(m) = model(world, e)
+                && let Ok(m) = model(registry, e)
             {
                 let v = m.value_at_ratio(s.grab_ratio + motion / area);
-                let _ = set(world, e, v, Some(cause));
+                let _ = set(registry, e, v, Some(cause));
             }
         }
         _ => {}
@@ -283,30 +283,30 @@ pub(super) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 
 /// A key or gamepad record delivered to slider `e` while it has the focus.
 pub(super) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) {
-    let Some(&s) = world.get::<UiSlider>(e) else {
+    let Some(&s) = registry.get::<UiSlider>(e) else {
         return;
     };
     if !s.editable {
         return;
     }
     let mut held = s.held;
-    let hit = actions(world, r, &KEYS, &mut held, matches);
-    put(world, e, UiSlider { held, ..s });
+    let hit = actions(registry, r, &KEYS, &mut held, matches);
+    put(registry, e, UiSlider { held, ..s });
     let Some(i) = (0..KEYS.len()).find(|i| hit & 1 << i != 0) else {
         return;
     };
-    let Ok(m) = model(world, e) else { return };
+    let Ok(m) = model(registry, e) else { return };
     let step = if s.custom_step >= 0.0 {
         s.custom_step
     } else {
         m.step
     };
-    let back = if is_rtl(world, e) { step } else { -step };
+    let back = if is_rtl(registry, e) { step } else { -step };
     let v = match (i, s.vertical) {
         (0, false) => m.value + back,
         (1, false) => m.value - back,
@@ -322,22 +322,22 @@ pub(super) fn key(
     } else {
         events::CAUSE_KEY
     };
-    let _ = set(world, e, v, Some(cause));
+    let _ = set(registry, e, v, Some(cause));
 }
 
 /// Godot's slider drawing: the track, the filled part up to the grabber, the ticks and the
 /// grabber, in its integer arithmetic.
-pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
-    let Some(&s) = world.get::<UiSlider>(e) else {
+pub(super) fn draw(registry: &Registry, e: Entity, l: &mut DrawList) {
+    let Some(&s) = registry.get::<UiSlider>(e) else {
         return;
     };
-    let size = size_of(world, e).map(|v| v as i32);
-    let r = ratio(world, e);
+    let size = size_of(registry, e).map(|v| v as i32);
+    let r = ratio(registry, e);
     let ratio = if r.is_nan() { 0.0 } else { r };
     let highlighted =
-        s.editable && (state(world, e, STATE_HOVERED) || state(world, e, STATE_FOCUSED));
+        s.editable && (state(registry, e, STATE_HOVERED) || state(registry, e, STATE_FOCUSED));
     let grabber = icon(
-        world,
+        registry,
         e,
         match (s.editable, highlighted) {
             (false, _) => "grabber_disabled",
@@ -346,7 +346,7 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
         },
     );
     let area_box = style_box(
-        world,
+        registry,
         e,
         if highlighted {
             "grabber_area_highlight"
@@ -354,13 +354,13 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
             "grabber_area"
         },
     );
-    let track = style_box(world, e, "slider");
+    let track = style_box(registry, e, "slider");
     let track_min = track.map_or([0.0; 2], |t| t.1.min_size()).map(|v| v as i32);
-    let [gw, gh] = texture_size(world, grabber).map(|v| v as i32);
-    let tick = icon(world, e, "tick");
-    let [tw, th] = texture_size(world, tick).map(|v| v as i32);
-    let center = center_grabber(world, e);
-    let constant = |name| value(world, e, DATA_CONSTANT, name).int();
+    let [gw, gh] = texture_size(registry, grabber).map(|v| v as i32);
+    let tick = icon(registry, e, "tick");
+    let [tw, th] = texture_size(registry, tick).map(|v| v as i32);
+    let center = center_grabber(registry, e);
+    let constant = |name| value(registry, e, DATA_CONSTANT, name).int();
     let (tick_offset, grabber_offset) = (constant("tick_offset"), constant("grabber_offset"));
     let rect = |x: i32, y: i32, w: i32, h: i32| [x, y, w, h].map(|v| v as f32);
     let tick_at = |l: &mut DrawList, r: [f32; 4]| {
@@ -418,7 +418,7 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
         let wh = track_min[1];
         let area = size[0] as f64 - if center { 0.0 } else { gw as f64 };
         let shift = if center { -gw / 2 } else { 0 };
-        let rtl = is_rtl(world, e);
+        let rtl = is_rtl(registry, e);
         let along = if rtl { 1.0 - ratio } else { ratio };
         if let Some((b, _)) = track {
             l.style_box(b, rect(0, (size[1] - wh) / 2, size[0], wh));

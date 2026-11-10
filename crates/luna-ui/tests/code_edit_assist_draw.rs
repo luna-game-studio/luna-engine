@@ -31,26 +31,26 @@ fn app() -> (App, Entity) {
     app.add_module(UiModule::default()).unwrap();
     app.add_module(luna_platform_module::PlatformModule)
         .unwrap();
-    set_screen_size(&mut app.world, [400.0, 300.0], 1.0);
-    let root = screen_root(&mut app.world);
-    let e = spawn(&mut app.world, "code_edit", root).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
-    app.world.get_mut::<UiCodeEdit>(e).unwrap().code_completion = true;
-    text_edit(&mut app.world, e, |t| t.insert_text_at_caret("i", None)).unwrap();
+    set_screen_size(&mut app.registry, [400.0, 300.0], 1.0);
+    let root = screen_root(&mut app.registry);
+    let e = spawn(&mut app.registry, "code_edit", root).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
+    app.registry.get_mut::<UiCodeEdit>(e).unwrap().code_completion = true;
+    text_edit(&mut app.registry, e, |t| t.insert_text_at_caret("i", None)).unwrap();
     app.update();
-    input::grab_focus(&mut app.world, e).unwrap();
+    input::grab_focus(&mut app.registry, e).unwrap();
     app.update();
     (app, e)
 }
 
 fn set_blob(app: &mut App, e: Entity, name: &str, bytes: &[u8]) {
-    let id = app.world.register_blob(name);
-    app.world.set_blob(e, id, bytes.to_vec());
+    let id = app.registry.register_blob(name);
+    app.registry.set_blob(e, id, bytes.to_vec());
 }
 
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -79,7 +79,7 @@ fn the_popup_draws_its_rows_over_the_text_below_the_caret() {
     app.update();
     let selected = in_color(&mut app, SELECTED, false);
     assert_eq!(selected.len(), 1);
-    let [_, y, _, lh] = text_edit_rect_at(&app.world, e, 0, 1);
+    let [_, y, _, lh] = text_edit_rect_at(&app.registry, e, 0, 1);
     assert!(
         selected[0].rect[1] >= y + lh - 1.0,
         "below the caret's line"
@@ -102,7 +102,7 @@ fn the_popup_draws_its_rows_over_the_text_below_the_caret() {
         op: COMPLETION_CANCEL,
         index: 0,
     };
-    code_edit_api::completion(&api, &mut app.world, &cancel).unwrap();
+    code_edit_api::completion(&api, &mut app.registry, &cancel).unwrap();
     app.update();
     assert!(in_color(&mut app, SELECTED, false).is_empty());
     assert!(in_color(&mut app, OPTION, true).is_empty());

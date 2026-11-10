@@ -9,7 +9,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_text::{
     MultilineBuffer, Paragraph, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedText, TextStyle,
 };
@@ -38,51 +38,51 @@ component! {
 const MINIMAP_ROW: f32 = 3.0;
 
 /// The text edit whose text part `e` is.
-fn owner(world: &World, e: Entity) -> Option<Entity> {
-    let p = world.get::<UiPart>(e)?;
+fn owner(registry: &Registry, e: Entity) -> Option<Entity> {
+    let p = registry.get::<UiPart>(e)?;
     let owner = p.owner?;
-    world.get::<UiTextArea>(owner)?;
-    (world.symbol_name(luna_ecs::Symbol(p.part)) == Some(view::TEXT_EDIT_TEXT_PART))
+    registry.get::<UiTextArea>(owner)?;
+    (registry.symbol_name(luna_ecs::Symbol(p.part)) == Some(view::TEXT_EDIT_TEXT_PART))
         .then_some(owner)
 }
 
 /// Whether label `e` is a text edit's text part (it draws the text edit's text).
-pub(crate) fn is_text(world: &World, e: Entity) -> bool {
-    owner(world, e).is_some()
+pub(crate) fn is_text(registry: &Registry, e: Entity) -> bool {
+    owner(registry, e).is_some()
 }
 
 /// The node whose theme text part `e` draws with.
-pub(crate) fn style_source(world: &World, e: Entity) -> Option<Entity> {
-    owner(world, e)
+pub(crate) fn style_source(registry: &Registry, e: Entity) -> Option<Entity> {
+    owner(registry, e)
 }
 
 /// Whether node `e` draws as a text edit.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiTextArea>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiTextArea>(e).is_some()
 }
 
-fn color(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    value(world, e, DATA_COLOR, name).color()
+fn color(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    value(registry, e, DATA_COLOR, name).color()
 }
 
 /// What a text edit draws under its parts: its box and focus box; for its text part, what
 /// shows under the text.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if let Some(te) = owner(world, e) {
-        return under_text(world, te);
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if let Some(te) = owner(registry, e) {
+        return under_text(registry, te);
     }
-    let (Some(_), Some(t)) = (world.get::<UiTextArea>(e), world.get::<UiTextEdit>(e)) else {
+    let (Some(_), Some(t)) = (registry.get::<UiTextArea>(e), registry.get::<UiTextEdit>(e)) else {
         return vec![];
     };
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let mut out = DrawList::new();
     let name = if t.editable { "normal" } else { "read_only" };
-    if let Some(b) = value(world, e, DATA_STYLEBOX, name).entity() {
+    if let Some(b) = value(registry, e, DATA_STYLEBOX, name).entity() {
         out.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
-    let state = world.get::<UiState>(e).map_or(0, |s| s.flags);
+    let state = registry.get::<UiState>(e).map_or(0, |s| s.flags);
     if state & STATE_FOCUS_VISIBLE != 0
-        && let Some(b) = value(world, e, DATA_STYLEBOX, "focus").entity()
+        && let Some(b) = value(registry, e, DATA_STYLEBOX, "focus").entity()
     {
         out.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
@@ -102,8 +102,8 @@ pub(crate) struct Shown {
     dragging_minimap: bool,
 }
 
-fn shown(world: &World, e: Entity) -> Option<Shown> {
-    let areas = super::AREAS.read(world)?;
+fn shown(registry: &Registry, e: Entity) -> Option<Shown> {
+    let areas = super::AREAS.read(registry)?;
     let a = areas.areas.get(&e)?;
     let s = &a.state;
     let (ime, sel) = s.keys.ime();
@@ -192,8 +192,8 @@ fn spans(r: &ShownRow, a: usize, z: usize, height: f32) -> Vec<[f32; 4]> {
 }
 
 /// `text` shaped in node `e`'s theme font.
-pub(crate) fn shape_str(world: &World, e: Entity, s: &str) -> Option<ShapedText> {
-    let (t, font, size) = text::theme_font(world, e)?;
+pub(crate) fn shape_str(registry: &Registry, e: Entity, s: &str) -> Option<ShapedText> {
+    let (t, font, size) = text::theme_font(registry, e)?;
     let db = t.db();
     let mut p = Paragraph::new();
     p.add_text(s, TextStyle::new(font, size));
@@ -201,10 +201,10 @@ pub(crate) fn shape_str(world: &World, e: Entity, s: &str) -> Option<ShapedText>
 }
 
 /// The left edge of each drawn gutter of text edit `e`, with its index.
-fn gutter_offsets(world: &World, e: Entity, f: &Frame) -> Vec<(usize, f32, super::Gutter)> {
+fn gutter_offsets(registry: &Registry, e: Entity, f: &Frame) -> Vec<(usize, f32, super::Gutter)> {
     let mut x = f.margins[0].ceil();
     let mut out = Vec::new();
-    for (i, g) in gutters(world, e).into_iter().enumerate() {
+    for (i, g) in gutters(registry, e).into_iter().enumerate() {
         if g.flags & GUTTER_DRAW == 0 || g.width <= 0 {
             continue;
         }
@@ -214,12 +214,12 @@ fn gutter_offsets(world: &World, e: Entity, f: &Frame) -> Vec<(usize, f32, super
     out
 }
 
-fn under_text(world: &World, e: Entity) -> Vec<u8> {
+fn under_text(registry: &Registry, e: Entity) -> Vec<u8> {
     let mut out = DrawList::new();
     let (Some(f), Some(s), Some(ta)) = (
-        view::frame(world, e),
-        shown(world, e),
-        world.get::<UiTextArea>(e),
+        view::frame(registry, e),
+        shown(registry, e),
+        registry.get::<UiTextArea>(e),
     ) else {
         return out.to_bytes();
     };
@@ -227,39 +227,39 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
     let (beg, end) = (f.text_x(), f.text_end());
     let size = f.size;
     let rh = f.line_height;
-    let background = color(world, e, "background_color");
+    let background = color(registry, e, "background_color");
     if background[3] > 0.01 {
         out.rect([0.0, 0.0, size[0], size[1]], background, true, -1.0, false);
     }
     if ta.minimap_draw && f.minimap > 0.0 {
-        minimap(world, e, &f, &s, &mut out);
+        minimap(registry, e, &f, &s, &mut out);
     }
-    crate::widgets::code_edit_assist::draw_guidelines(world, e, &f, &mut out);
-    let current = color(world, e, "current_line_color");
+    crate::widgets::code_edit_assist::draw_guidelines(registry, e, &f, &mut out);
+    let current = color(registry, e, "current_line_color");
     let carets_rows: Vec<(usize, usize)> = (0..b.caret_count())
         .map(|c| (b.caret_line(c), caret_row(&s.rows, b, c)))
         .collect();
-    let drawn_gutters = gutter_offsets(world, e, &f);
-    let sel_color = color(world, e, "selection_color");
-    let search_color = color(world, e, "search_result_color");
-    let search_border = color(world, e, "search_result_border_color");
-    let word_color = color(world, e, "word_highlighted_color");
+    let drawn_gutters = gutter_offsets(registry, e, &f);
+    let sel_color = color(registry, e, "selection_color");
+    let search_color = color(registry, e, "search_result_color");
+    let search_border = color(registry, e, "search_result_border_color");
+    let word_color = color(registry, e, "word_highlighted_color");
     let search = String::from_utf8_lossy(
-        world
+        registry
             .blob_id(SEARCH_TEXT_BLOB)
-            .and_then(|id| world.blob(e, id))
+            .and_then(|id| registry.blob(e, id))
             .unwrap_or_default(),
     )
     .into_owned();
     let highlighted = b.selected_text(Some(0));
     let occurrences_on = ta.highlight_all_occurrences && !highlighted.trim().is_empty();
-    let space = text::string_size(world, e, " ").map_or(0.0, |s| s[0]);
+    let space = text::string_size(registry, e, " ").map_or(0.0, |s| s[0]);
     for r in &s.rows {
         let line_bg = s.backgrounds.get(r.line).copied().unwrap_or_default();
         if line_bg[3] > 0.0 {
             out.rect([beg, r.y, end - beg, rh], line_bg, true, -1.0, false);
         }
-        code_edit::draw_line_background(world, e, b, r.line, [beg, r.y, end - beg, rh], &mut out);
+        code_edit::draw_line_background(registry, e, b, r.line, [beg, r.y, end - beg, rh], &mut out);
         if ta.highlight_current_line && carets_rows.contains(&(r.line, r.wrap)) {
             out.rect([0.0, r.y, end, rh], current, true, -1.0, false);
         }
@@ -267,7 +267,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
             for &(g, x, gutter) in &drawn_gutters {
                 let region = [x, r.y, gutter.width as f32, rh];
                 if gutter.kind == GUTTER_TYPE_CUSTOM {
-                    code_edit::draw_gutter(world, e, &s, gutter, g, r.line, region, &mut out);
+                    code_edit::draw_gutter(registry, e, &s, gutter, g, r.line, region, &mut out);
                 }
                 if gutter.kind != GUTTER_TYPE_ICON {
                     continue;
@@ -276,7 +276,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
                 let Some((icon, tint)) = cell.and_then(|c| Some((c.icon?, c.color))) else {
                     continue;
                 };
-                if let Some(rect) = icon_rect(world, icon, [x, r.y, gutter.width as f32, rh]) {
+                if let Some(rect) = icon_rect(registry, icon, [x, r.y, gutter.width as f32, rh]) {
                     out.texture_rect(icon, rect, false, tint, false);
                 }
             }
@@ -287,7 +287,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
             .any(|n| n.line == r.line && n.wrap == r.wrap + 1)
             && r.chars.end == b.line_len(r.line);
         if last_row {
-            code_edit::draw_folded_end(world, e, b, r, [beg, end, rh], &mut out);
+            code_edit::draw_folded_end(registry, e, b, r, [beg, end, rh], &mut out);
         }
         for c in 0..b.caret_count() {
             let Some((a, z)) = selected(b, c, r) else {
@@ -334,14 +334,14 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
 }
 
 /// The size of texture `t` in texels; `None` for none or an empty one.
-pub(crate) fn texture_size(world: &World, t: Entity) -> Option<[f32; 2]> {
-    let t = world.get::<crate::draw::UiTexture>(t)?;
+pub(crate) fn texture_size(registry: &Registry, t: Entity) -> Option<[f32; 2]> {
+    let t = registry.get::<crate::draw::UiTexture>(t)?;
     (t.width > 0 && t.height > 0).then_some([t.width as f32, t.height as f32])
 }
 
 /// Godot's gutter icon rect: the cell less a sixth on each side, at the icon's aspect ratio.
-fn icon_rect(world: &World, icon: Entity, cell: [f32; 4]) -> Option<[f32; 4]> {
-    let [w, h] = texture_size(world, icon)?;
+fn icon_rect(registry: &Registry, icon: Entity, cell: [f32; 4]) -> Option<[f32; 4]> {
+    let [w, h] = texture_size(registry, icon)?;
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
@@ -378,15 +378,15 @@ fn caret_row(rows: &[ShownRow], b: &MultilineBuffer, c: usize) -> usize {
 
 /// The minimap (Godot's): the viewport's band, then each line as runs of its chars, 1 unit
 /// per char, in the highlighter's colours at 60 % alpha.
-fn minimap(world: &World, e: Entity, f: &Frame, s: &Shown, out: &mut DrawList) {
-    let Some(ta) = world.get::<UiTextArea>(e) else {
+fn minimap(registry: &Registry, e: Entity, f: &Frame, s: &Shown, out: &mut DrawList) {
+    let Some(ta) = registry.get::<UiTextArea>(e) else {
         return;
     };
-    let editable = world.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
+    let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
     let x0 = f.text_end() + 2.0;
     let width = f.minimap;
     let first = s.rows.first().map_or(0, |r| r.line);
-    let mut band = color(world, e, "caret_color");
+    let mut band = color(registry, e, "caret_color");
     band[3] = if s.dragging_minimap {
         0.25
     } else if s.hovering_minimap {
@@ -400,14 +400,14 @@ fn minimap(world: &World, e: Entity, f: &Frame, s: &Shown, out: &mut DrawList) {
     let band_h = f.visible_rows() as f32 * MINIMAP_ROW;
     out.rect([x0, band_y, width, band_h], band, true, -1.0, false);
     let base = if editable {
-        color(world, e, "font_color")
+        color(registry, e, "font_color")
     } else {
-        color(world, e, "font_readonly_color")
+        color(registry, e, "font_readonly_color")
     };
-    let current = color(world, e, "current_line_color");
-    let lines = view::text_edit_minimap_visible_lines(world, e);
+    let current = color(registry, e, "current_line_color");
+    let lines = view::text_edit_minimap_visible_lines(registry, e);
     let caret_lines: Vec<usize> = (0..s.b.caret_count()).map(|c| s.b.caret_line(c)).collect();
-    let highlights = highlights(world, e);
+    let highlights = highlights(registry, e);
     for i in 0..lines {
         let line = s.minimap_first + i;
         if line >= s.b.line_count() {
@@ -467,10 +467,10 @@ fn minimap(world: &World, e: Entity, f: &Frame, s: &Shown, out: &mut DrawList) {
 }
 
 /// The highlighter's colour runs of text edit `e`: (line, column, colour), sorted.
-fn highlights(world: &World, e: Entity) -> Vec<(usize, usize, [f32; 4])> {
-    let Some(bytes) = world
+fn highlights(registry: &Registry, e: Entity) -> Vec<(usize, usize, [f32; 4])> {
+    let Some(bytes) = registry
         .blob_id(HIGHLIGHTS_BLOB)
-        .and_then(|id| world.blob(e, id))
+        .and_then(|id| registry.blob(e, id))
     else {
         return vec![];
     };
@@ -528,9 +528,9 @@ pub(crate) fn push_glyphs(
 }
 
 /// The IME composition shaped for text edit `e`, when there is one.
-fn ime_text(world: &World, e: Entity, s: &Shown) -> Option<ShapedText> {
+fn ime_text(registry: &Registry, e: Entity, s: &Shown) -> Option<ShapedText> {
     (!s.ime.0.is_empty())
-        .then(|| shape_str(world, e, &s.ime.0))
+        .then(|| shape_str(registry, e, &s.ime.0))
         .flatten()
 }
 
@@ -548,27 +548,27 @@ fn ime_shift(r: &ShownRow, b: &MultilineBuffer, ime_w: f32, col: usize) -> f32 {
 /// The glyphs of text part `e`: the rows that show, coloured, the composition at each caret
 /// and the gutters' text.
 pub(crate) fn text_draws(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     _size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let te = owner(world, e)?;
-    let style = text::shape(world, e)?.style;
-    let f = view::frame(world, te)?;
-    let s = shown(world, te)?;
+    let te = owner(registry, e)?;
+    let style = text::shape(registry, e)?.style;
+    let f = view::frame(registry, te)?;
+    let s = shown(registry, te)?;
     let b = &s.b;
-    let t = world.get::<UiTextEdit>(te)?;
+    let t = registry.get::<UiTextEdit>(te)?;
     let base = if t.editable {
-        color(world, te, "font_color")
+        color(registry, te, "font_color")
     } else {
-        color(world, te, "font_readonly_color")
+        color(registry, te, "font_readonly_color")
     };
-    let selected_color = color(world, te, "font_selected_color");
-    let highlights = highlights(world, te);
-    let ime = ime_text(world, te, &s);
+    let selected_color = color(registry, te, "font_selected_color");
+    let highlights = highlights(registry, te);
+    let ime = ime_text(registry, te, &s);
     let ime_w = ime.as_ref().map_or(0.0, |t| t.width);
     let (beg, end) = (f.text_x(), f.text_end());
-    let drawn_gutters = gutter_offsets(world, te, &f);
+    let drawn_gutters = gutter_offsets(registry, te, &f);
     let mut out = Vec::new();
     for r in &s.rows {
         let y = baseline(r, f.line_height);
@@ -608,7 +608,7 @@ pub(crate) fn text_draws(
             for &(g, x, gutter) in &drawn_gutters {
                 if gutter.kind == GUTTER_TYPE_CUSTOM {
                     let region = [x, r.y, gutter.width as f32, f.line_height];
-                    code_edit::gutter_glyphs(world, te, &s, gutter, g, r.line, region, &mut out);
+                    code_edit::gutter_glyphs(registry, te, &s, gutter, g, r.line, region, &mut out);
                 }
                 if gutter.kind != GUTTER_TYPE_STRING {
                     continue;
@@ -619,7 +619,7 @@ pub(crate) fn text_draws(
                 if cell.text.is_empty() {
                     continue;
                 }
-                let Some(gt) = shape_str(world, te, &cell.text) else {
+                let Some(gt) = shape_str(registry, te, &cell.text) else {
                     continue;
                 };
                 let h = gt.ascent + gt.descent;
@@ -633,54 +633,54 @@ pub(crate) fn text_draws(
 
 /// Whether text edit `te`'s carets show now: focused (and editable, or drawn while not),
 /// and not in the off half of a blink.
-fn carets_shown(world: &World, te: Entity, s: &Shown) -> bool {
-    let (Some(t), Some(ta)) = (world.get::<UiTextEdit>(te), world.get::<UiTextArea>(te)) else {
+fn carets_shown(registry: &Registry, te: Entity, s: &Shown) -> bool {
+    let (Some(t), Some(ta)) = (registry.get::<UiTextEdit>(te), registry.get::<UiTextArea>(te)) else {
         return false;
     };
     if t.caret_force_displayed {
         return true;
     }
-    let focused = world
+    let focused = registry
         .get::<UiState>(te)
         .is_some_and(|s| s.flags & STATE_FOCUSED != 0);
     let draw = focused && (t.editable || ta.caret_draw_when_editable_disabled);
     let interval = ta.caret_blink_interval.max(0.01) as f64;
-    let on = !ta.caret_blink || ((now(world) - s.blink_reset) / interval).floor() as i64 % 2 == 0;
+    let on = !ta.caret_blink || ((now(registry) - s.blink_reset) / interval).floor() as i64 % 2 == 0;
     draw && on
 }
 
 /// What text part `e` draws over its text: tab and space marks, the carets and the
 /// composition's underline.
-pub(crate) fn over(world: &World, e: Entity) -> Vec<u8> {
+pub(crate) fn over(registry: &Registry, e: Entity) -> Vec<u8> {
     let mut out = DrawList::new();
-    let Some(te) = owner(world, e) else {
+    let Some(te) = owner(registry, e) else {
         return vec![];
     };
     let (Some(f), Some(s), Some(ta)) = (
-        view::frame(world, te),
-        shown(world, te),
-        world.get::<UiTextArea>(te),
+        view::frame(registry, te),
+        shown(registry, te),
+        registry.get::<UiTextArea>(te),
     ) else {
         return vec![];
     };
     let b = &s.b;
     let (beg, end) = (f.text_x(), f.text_end());
-    let editable = world.get::<UiTextEdit>(te).is_some_and(|t| t.editable);
+    let editable = registry.get::<UiTextEdit>(te).is_some_and(|t| t.editable);
     let base = if editable {
-        color(world, te, "font_color")
+        color(registry, te, "font_color")
     } else {
-        color(world, te, "font_readonly_color")
+        color(registry, te, "font_readonly_color")
     };
-    let ime = ime_text(world, te, &s);
+    let ime = ime_text(registry, te, &s);
     let ime_w = ime.as_ref().map_or(0.0, |t| t.width);
     if ta.draw_tabs || ta.draw_spaces {
-        marks(world, te, &f, &s, ta, base, ime_w, &mut out);
+        marks(registry, te, &f, &s, ta, base, ime_w, &mut out);
     }
-    crate::widgets::code_edit_assist::draw_lookup(world, te, &f, &s.rows, b, &mut out);
-    let caret_w = value(world, te, DATA_CONSTANT, "caret_width").int().max(1) as f32;
-    let caret_color = color(world, te, "caret_color");
-    let font_h = text::string_size(world, te, "").map_or(f.line_height, |s| s[1]);
-    let shown_now = carets_shown(world, te, &s);
+    crate::widgets::code_edit_assist::draw_lookup(registry, te, &f, &s.rows, b, &mut out);
+    let caret_w = value(registry, te, DATA_CONSTANT, "caret_width").int().max(1) as f32;
+    let caret_color = color(registry, te, "caret_color");
+    let font_h = text::string_size(registry, te, "").map_or(f.line_height, |s| s[1]);
+    let shown_now = carets_shown(registry, te, &s);
     let block = ta.caret_type == CARET_TYPE_BLOCK || ta.overtype;
     for r in &s.rows {
         let y = baseline(r, f.line_height);
@@ -720,7 +720,7 @@ pub(crate) fn over(world: &World, e: Entity) -> Vec<u8> {
             if !shown_now {
                 continue;
             }
-            for rect in caret_rects(world, te, r, col, y, caret_w, font_h, block, ta.overtype) {
+            for rect in caret_rects(registry, te, r, col, y, caret_w, font_h, block, ta.overtype) {
                 let rect = [rect[0] + shift, rect[1], rect[2], rect[3]];
                 if rect[0] < beg || rect[0] > end {
                     continue;
@@ -740,7 +740,7 @@ pub(crate) fn over(world: &World, e: Entity) -> Vec<u8> {
 /// a split caret; a block (or an overtype underline) the width of the char after it.
 #[allow(clippy::too_many_arguments)]
 fn caret_rects(
-    world: &World,
+    registry: &Registry,
     te: Entity,
     r: &ShownRow,
     col: usize,
@@ -775,7 +775,7 @@ fn caret_rects(
     let w = match next.first() {
         Some(s) if col < r.chars.end => s.end - s.start,
         _ if lead.x.ceil() >= r.text.width => {
-            text::string_size(world, te, "m").map_or(3.0 * caret_w, |s| s[0])
+            text::string_size(registry, te, "m").map_or(3.0 * caret_w, |s| s[0])
         }
         _ => 3.0 * caret_w,
     };
@@ -789,7 +789,7 @@ fn caret_rects(
 /// Godot's tab and space marks: the theme's `tab` and `space` icons centred on those chars.
 #[allow(clippy::too_many_arguments)]
 fn marks(
-    world: &World,
+    registry: &Registry,
     te: Entity,
     f: &Frame,
     s: &Shown,
@@ -799,7 +799,7 @@ fn marks(
     out: &mut DrawList,
 ) {
     let (beg, end) = (f.text_x(), f.text_end());
-    let icon = |name: &str| value(world, te, DATA_ICON, name).entity();
+    let icon = |name: &str| value(registry, te, DATA_ICON, name).entity();
     let (tab, space) = (icon("tab"), icon("space"));
     for r in &s.rows {
         let line: Vec<char> = s.b.line(r.line).chars().collect();
@@ -810,7 +810,7 @@ fn marks(
                 _ => None,
             };
             let Some(m) = mark else { continue };
-            let Some([w, h]) = texture_size(world, m) else {
+            let Some([w, h]) = texture_size(registry, m) else {
                 continue;
             };
             let Some(x) = spans(r, col, col + 1, f.line_height).first().map(|s| s[0]) else {
@@ -831,7 +831,7 @@ fn marks(
 }
 
 /// A digest of what text edit `e`'s text part draws.
-fn paint_key(world: &mut World, e: Entity) -> u64 {
+fn paint_key(registry: &mut Registry, e: Entity) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     for name in [
         TEXT_BLOB,
@@ -840,10 +840,10 @@ fn paint_key(world: &mut World, e: Entity) -> u64 {
         SEARCH_TEXT_BLOB,
         HIGHLIGHTS_BLOB,
     ] {
-        let id = world.register_blob(name);
-        world.blob(e, id).hash(&mut h);
+        let id = registry.register_blob(name);
+        registry.blob(e, id).hash(&mut h);
     }
-    let w: &World = world;
+    let w: &Registry = registry;
     format!("{:?}", w.get::<UiTextArea>(e)).hash(&mut h);
     format!("{:?}", w.get::<UiTextEdit>(e)).hash(&mut h);
     w.get::<UiState>(e).map(|s| s.flags).hash(&mut h);
@@ -868,23 +868,23 @@ fn paint_key(world: &mut World, e: Entity) -> u64 {
 
 /// After layout: keeps the minimap's first line and marks the text part of every text edit
 /// whose drawing changed.
-pub(crate) fn after_layout(world: &mut World) {
-    for (e, ta) in all::<UiTextArea>(world) {
-        let Some(part) = view::part(world, e, view::TEXT_EDIT_TEXT_PART) else {
+pub(crate) fn after_layout(registry: &mut Registry) {
+    for (e, ta) in all::<UiTextArea>(registry) {
+        let Some(part) = view::part(registry, e, view::TEXT_EDIT_TEXT_PART) else {
             continue;
         };
         if ta.minimap_draw
-            && let Some(f) = view::frame(world, e)
+            && let Some(f) = view::frame(registry, e)
         {
-            let first = view::text_edit_minimap_line_at(world, e, [f.text_end() + 3.0, 0.0]);
-            if super::state(world, e, |s| s.minimap_first) != Some(first) {
-                super::with_area(world, e, |_, _, s| s.minimap_first = first);
+            let first = view::text_edit_minimap_line_at(registry, e, [f.text_end() + 3.0, 0.0]);
+            if super::state(registry, e, |s| s.minimap_first) != Some(first) {
+                super::with_area(registry, e, |_, _, s| s.minimap_first = first);
             }
         }
-        let key = paint_key(world, e);
-        if world.get::<UiTextEditPaint>(part).map(|p| p.key) != Some(key) {
-            world.insert(part, (UiTextEditPaint { key },));
+        let key = paint_key(registry, e);
+        if registry.get::<UiTextEditPaint>(part).map(|p| p.key) != Some(key) {
+            registry.insert(part, (UiTextEditPaint { key },));
         }
-        crate::widgets::code_edit_assist::after_layout(world, e);
+        crate::widgets::code_edit_assist::after_layout(registry, e);
     }
 }

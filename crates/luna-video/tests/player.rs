@@ -22,9 +22,9 @@ fn app() -> UiTestApp {
 }
 
 fn stream(ui: &mut UiTestApp, bytes: Vec<u8>) -> Entity {
-    let s = ui.world().spawn((UiVideoStream::default(),));
-    let blob = ui.world().register_blob(OGG_BLOB);
-    ui.world().set_blob(s, blob, bytes);
+    let s = ui.registry().spawn((UiVideoStream::default(),));
+    let blob = ui.registry().register_blob(OGG_BLOB);
+    ui.registry().set_blob(s, blob, bytes);
     s
 }
 
@@ -38,8 +38,8 @@ fn player(ui: &mut UiTestApp, s: Entity) -> Entity {
 /// The pixels the player's texture holds.
 fn shown(ui: &mut UiTestApp, p: Entity) -> Vec<u8> {
     let t = ui.get::<UiVideo>(p).texture.expect("a texture");
-    let blob = ui.world().register_blob(PIXELS_BLOB);
-    ui.world().blob(t, blob).unwrap().to_vec()
+    let blob = ui.registry().register_blob(PIXELS_BLOB);
+    ui.registry().blob(t, blob).unwrap().to_vec()
 }
 
 /// Frame `f` of the sample, decoded on its own.
@@ -113,14 +113,14 @@ fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
     let p = player(&mut ui, s);
     ui.get_mut::<UiVideo>(p).playing = true;
     ui.step();
-    let pcm = ui.world().register_blob(PCM_BLOB);
+    let pcm = ui.registry().register_blob(PCM_BLOB);
     let mut heard: Vec<i16> = Vec::new();
     for _ in 0..10 {
         ui.advance(0.05);
         let a = ui.get::<VideoAudio>(p);
         assert_eq!((a.sample_rate, a.channels), (11025, 1));
         assert_eq!(a.start, heard.len() as u64, "chunks follow one another");
-        let bytes = ui.world().blob(p, pcm).unwrap();
+        let bytes = ui.registry().blob(p, pcm).unwrap();
         heard.extend(
             bytes
                 .as_chunks::<2>()
@@ -137,7 +137,7 @@ fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
     ui.get_mut::<UiVideo>(p).paused = true;
     ui.advance(0.05);
     assert_eq!(
-        ui.world().blob(p, pcm),
+        ui.registry().blob(p, pcm),
         Some(&[][..]),
         "nothing while paused"
     );
@@ -148,7 +148,7 @@ fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
     let mut end = 0;
     for _ in 0..4 {
         ui.advance(0.05);
-        let len = ui.world().blob(p, pcm).unwrap().len() as u64 / 2;
+        let len = ui.registry().blob(p, pcm).unwrap().len() as u64 / 2;
         if len > 0 {
             end = ui.get::<VideoAudio>(p).start + len;
         }
@@ -167,7 +167,7 @@ fn a_player_leaving_the_stream_loses_its_texture() {
     ui.get_mut::<UiVideo>(p).stream = None;
     ui.step();
     assert_eq!(ui.get::<UiVideo>(p).texture, None);
-    assert!(!ui.world().contains(t));
+    assert!(!ui.registry().contains(t));
 }
 
 fn bare() -> App {

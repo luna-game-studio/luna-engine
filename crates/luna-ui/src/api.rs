@@ -2,7 +2,7 @@
 
 use luna_abi::status;
 use luna_app::{ApiCall, ModuleContext, ModuleError, api_facade};
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::widgets::button;
 
@@ -54,13 +54,13 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
 fn entry(call: &mut ApiCall) -> i32 {
     let done = match call.entry {
         0 => match call.input::<ForceDrag>() {
-            Ok(f) => match call.world.write() {
+            Ok(f) => match call.registry.write() {
                 Some(w) => drag_force(w, f),
                 None => return status::WRONG_PHASE,
             },
             Err(s) => return s,
         },
-        1 => match call.world.write() {
+        1 => match call.registry.write() {
             Some(w) => {
                 crate::cancel_drag(w);
                 status::OK
@@ -69,14 +69,14 @@ fn entry(call: &mut ApiCall) -> i32 {
         },
         2 => return range_set(call),
         3 => match call.input::<ButtonPress>() {
-            Ok(b) => match call.world.write() {
+            Ok(b) => match call.registry.write() {
                 Some(w) => button_press(w, b.node),
                 None => return status::WRONG_PHASE,
             },
             Err(s) => return s,
         },
         _ => match call.input::<ButtonSetPressed>() {
-            Ok(b) => match call.world.write() {
+            Ok(b) => match call.registry.write() {
                 Some(w) => button_set_pressed(w, b),
                 None => return status::WRONG_PHASE,
             },
@@ -97,7 +97,7 @@ fn range_set(call: &mut ApiCall) -> i32 {
             silent,
         }),
         Some(w),
-    ) = (call.input::<RangeSet>(), call.world.write())
+    ) = (call.input::<RangeSet>(), call.registry.write())
     else {
         return status::INVALID;
     };
@@ -115,7 +115,7 @@ fn range_set(call: &mut ApiCall) -> i32 {
     call.output(&Empty {})
 }
 
-fn drag_force(w: &mut World, f: ForceDrag) -> i32 {
+fn drag_force(w: &mut Registry, f: ForceDrag) -> i32 {
     let Some(source) = f.source else {
         return status::INVALID;
     };
@@ -130,11 +130,11 @@ fn drag_force(w: &mut World, f: ForceDrag) -> i32 {
     }
 }
 
-fn is_button(w: &World, node: Option<Entity>) -> Option<Entity> {
+fn is_button(w: &Registry, node: Option<Entity>) -> Option<Entity> {
     node.filter(|&n| w.contains(n) && w.get::<button::UiPressable>(n).is_some())
 }
 
-fn button_press(w: &mut World, node: Option<Entity>) -> i32 {
+fn button_press(w: &mut Registry, node: Option<Entity>) -> i32 {
     match is_button(w, node) {
         None => status::NOT_FOUND,
         Some(n) if button::press(w, n).is_err() => status::FAILED,
@@ -142,7 +142,7 @@ fn button_press(w: &mut World, node: Option<Entity>) -> i32 {
     }
 }
 
-fn button_set_pressed(w: &mut World, b: ButtonSetPressed) -> i32 {
+fn button_set_pressed(w: &mut Registry, b: ButtonSetPressed) -> i32 {
     let Some(n) = is_button(w, b.node) else {
         return status::NOT_FOUND;
     };

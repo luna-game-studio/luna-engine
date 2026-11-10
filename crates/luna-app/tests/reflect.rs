@@ -1,5 +1,5 @@
 use luna_app::reflect;
-use luna_ecs::{Component, Entity, World, component};
+use luna_ecs::{Component, Entity, Registry, component};
 use serde_json::json;
 
 component! {
@@ -12,8 +12,8 @@ fn bytes_of<T: Component>(v: &T) -> Vec<u8> {
 
 #[test]
 fn reads_component_bytes_as_a_json_object_of_fields() {
-    let mut world = World::new();
-    let target = world.spawn_empty();
+    let mut registry = Registry::new();
+    let target = registry.spawn_empty();
     let v = Sample {
         pos: [1.5, -2.0],
         hp: -7,
@@ -21,7 +21,7 @@ fn reads_component_bytes_as_a_json_object_of_fields() {
         target,
         big: u64::MAX,
     };
-    let got = reflect::read(&world, &Sample::descriptor(), &bytes_of(&v)).unwrap();
+    let got = reflect::read(&registry, &Sample::descriptor(), &bytes_of(&v)).unwrap();
     assert_eq!(
         got,
         json!({ "pos": [1.5, -2.0], "hp": -7, "alive": true, "target": target.to_bits(), "big": u64::MAX })
@@ -48,11 +48,11 @@ fn describes_a_component_descriptor_as_json() {
 
 #[test]
 fn writes_only_the_given_fields_into_component_bytes() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     let desc = Sample::descriptor();
     let mut bytes = vec![0u8; desc.size as usize];
     reflect::write(
-        &mut world,
+        &mut registry,
         &desc,
         &json!({ "pos": [3.0, 4.5], "alive": true, "big": 42 }),
         &mut bytes,
@@ -64,18 +64,18 @@ fn writes_only_the_given_fields_into_component_bytes() {
     assert!(v.alive);
     assert_eq!(v.big, 42);
     assert_eq!(
-        reflect::read(&world, &desc, &bytes).unwrap()["target"],
+        reflect::read(&registry, &desc, &bytes).unwrap()["target"],
         json!(0)
     );
 }
 
 #[test]
 fn write_rejects_values_that_do_not_fit_the_descriptor() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     let desc = Sample::descriptor();
     let bytes = vec![0u8; desc.size as usize];
     let mut rejects = |v: serde_json::Value| {
-        reflect::write(&mut world, &desc, &v, &mut bytes.clone())
+        reflect::write(&mut registry, &desc, &v, &mut bytes.clone())
             .unwrap_err()
             .0
     };
@@ -86,8 +86,8 @@ fn write_rejects_values_that_do_not_fit_the_descriptor() {
     assert!(rejects(json!({ "pos": [1.0] })).contains("pos"));
     assert!(rejects(json!({ "pos": 1.0 })).contains("pos"));
     assert!(rejects(json!([1, 2])).contains("object"));
-    let mut world = World::new();
-    assert!(reflect::write(&mut world, &desc, &json!({}), &mut bytes.clone()).is_ok());
+    let mut registry = Registry::new();
+    assert!(reflect::write(&mut registry, &desc, &json!({}), &mut bytes.clone()).is_ok());
 }
 
 #[test]
@@ -199,25 +199,25 @@ fn a_descriptor_with_an_unknown_hint_is_rejected_naming_it() {
 
 #[test]
 fn reflection_shows_symbol_fields_as_strings_and_takes_them_back() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     let desc = Hinted::descriptor();
     let mut bytes = desc.default_bytes();
-    let name = |w: &World, b: &[u8]| reflect::read(w, &desc, b).unwrap()["name"].clone();
-    reflect::write(&mut world, &desc, &json!({ "name": "crate_2" }), &mut bytes).unwrap();
-    let crate_2 = world.symbol("crate_2").unwrap().0;
+    let name = |w: &Registry, b: &[u8]| reflect::read(w, &desc, b).unwrap()["name"].clone();
+    reflect::write(&mut registry, &desc, &json!({ "name": "crate_2" }), &mut bytes).unwrap();
+    let crate_2 = registry.symbol("crate_2").unwrap().0;
     assert_eq!(bytes[40..44], crate_2.to_ne_bytes());
-    assert_eq!(name(&world, &bytes), json!("crate_2"));
+    assert_eq!(name(&registry, &bytes), json!("crate_2"));
 
-    let lid = world.intern("lid").0;
-    reflect::write(&mut world, &desc, &json!({ "name": lid }), &mut bytes).unwrap();
+    let lid = registry.intern("lid").0;
+    reflect::write(&mut registry, &desc, &json!({ "name": lid }), &mut bytes).unwrap();
     assert_eq!(
-        name(&world, &bytes),
+        name(&registry, &bytes),
         json!("lid"),
         "numbers are still taken"
     );
-    reflect::write(&mut world, &desc, &json!({ "name": 9999 }), &mut bytes).unwrap();
+    reflect::write(&mut registry, &desc, &json!({ "name": 9999 }), &mut bytes).unwrap();
     assert_eq!(
-        name(&world, &bytes),
+        name(&registry, &bytes),
         json!(9999),
         "an unknown symbol reads as its number"
     );
@@ -225,13 +225,13 @@ fn reflection_shows_symbol_fields_as_strings_and_takes_them_back() {
 
 #[test]
 fn enum_fields_read_as_names_and_accept_numbers() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     let desc = Hinted::descriptor();
     let mut bytes = desc.default_bytes();
     let mut motion = |v: serde_json::Value| {
-        reflect::write(&mut world, &desc, &json!({ "motion": v }), &mut bytes)?;
+        reflect::write(&mut registry, &desc, &json!({ "motion": v }), &mut bytes)?;
         Ok::<_, reflect::ReflectError>(
-            reflect::read(&world, &desc, &bytes).unwrap()["motion"].clone(),
+            reflect::read(&registry, &desc, &bytes).unwrap()["motion"].clone(),
         )
     };
     assert_eq!(motion(json!("kinematic")).unwrap(), json!("kinematic"));

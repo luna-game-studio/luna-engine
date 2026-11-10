@@ -35,7 +35,7 @@ mod views;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, Stage, World, component};
+use luna_ecs::{Entity, Stage, Registry, component};
 use luna_platform::log;
 use luna_rhi::{BackendKind, Device};
 use luna_vgeo::VgMesh;
@@ -234,25 +234,25 @@ component! {
 }
 
 /// Spawns a [`Mesh`] entity holding `mesh`.
-pub fn spawn_mesh(world: &mut World, mesh: &VgMesh) -> Entity {
-    let blob = world.register_blob(MESH_BLOB);
-    let e = world.spawn((Mesh {},));
-    world.set_blob(e, blob, mesh.to_bytes());
+pub fn spawn_mesh(registry: &mut Registry, mesh: &VgMesh) -> Entity {
+    let blob = registry.register_blob(MESH_BLOB);
+    let e = registry.spawn((Mesh {},));
+    registry.set_blob(e, blob, mesh.to_bytes());
     e
 }
 
 /// Spawns a [`Texture`] entity holding `rgba`. Panics unless `rgba` holds exactly
 /// `width * height` texels and neither size is 0.
-pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
+pub fn spawn_texture(registry: &mut Registry, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
     assert!(
         width > 0 && height > 0 && rgba.len() == 4 * width as usize * height as usize,
         "a {width} x {height} RGBA8 texture needs {} bytes, got {}",
         4 * width as usize * height as usize,
         rgba.len()
     );
-    let blob = world.register_blob(PIXELS_BLOB);
-    let e = world.spawn((Texture { width, height },));
-    world.set_blob(e, blob, rgba);
+    let blob = registry.register_blob(PIXELS_BLOB);
+    let e = registry.spawn((Texture { width, height },));
+    registry.set_blob(e, blob, rgba);
     e
 }
 
@@ -296,7 +296,7 @@ impl DebugView {
 
 component! {
     /// Renderer settings on the `luna.renderer` singleton, read every frame. Games write them;
-    /// agents set them with `luna.world.set` in `script.eval`. `debug_view` is a
+    /// agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a
     /// [`DebugView`] as its number; `lod_threshold_px` the largest screen-space error, in pixels,
     /// a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth
     /// pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose
@@ -494,7 +494,7 @@ impl PendingDevice {
 }
 
 /// The renderer's cache: the `luna_rhi::Device`, every GPU object and what it uploaded from the
-/// World. `luna.renderer` owns it while enabled; disabling the module drops it.
+/// Registry. `luna.renderer` owns it while enabled; disabling the module drops it.
 pub struct Renderer {
     config: RendererConfig,
     gpu: Option<gpu::Gpu>,
@@ -545,7 +545,7 @@ impl Renderer {
         self.gpu.as_ref().map(|g| g.device.capabilities().backend)
     }
 
-    fn frame(&mut self, world: &mut World) {
+    fn frame(&mut self, registry: &mut Registry) {
         #[cfg(target_arch = "wasm32")]
         if self.gpu.is_none() {
             match self.pending.poll(luna_platform::Instant::now()) {
@@ -558,7 +558,7 @@ impl Renderer {
             }
         }
         let Some(gpu) = &mut self.gpu else { return };
-        let result = gpu.render(world, &self.config).map_err(|e| e.to_string());
+        let result = gpu.render(registry, &self.config).map_err(|e| e.to_string());
         self.report(result);
     }
 
@@ -675,30 +675,30 @@ impl Renderer {
 
 /// The backend of the running renderer's device; `None` while `luna.renderer` is disabled or its
 /// device is not there yet.
-pub fn gpu_backend(world: &World) -> Option<BackendKind> {
-    renderer_handle(world)?.with(|r| r.backend())?
+pub fn gpu_backend(registry: &Registry) -> Option<BackendKind> {
+    renderer_handle(registry)?.with(|r| r.backend())?
 }
 
 /// What `GpuBuffer` entity `e` (with `STORAGE` usage) holds on the GPU after the frames
 /// rendered so far. Native only (blocking readback).
-pub fn read_gpu_buffer(world: &World, e: Entity) -> Result<Vec<u8>, String> {
-    let handle = renderer_handle(world).ok_or("luna.renderer is not running")?;
+pub fn read_gpu_buffer(registry: &Registry, e: Entity) -> Result<Vec<u8>, String> {
+    let handle = renderer_handle(registry).ok_or("luna.renderer is not running")?;
     handle
         .with(|r| r.read_buffer(e))
         .unwrap_or_else(|| Err("luna.renderer is not running".into()))
 }
 
 /// Shared access to the renderer's cache. The module's system and capabilities hold one; while
-/// the module is enabled [`renderer_handle`] finds it from the World for Rust code that reads
+/// the module is enabled [`renderer_handle`] finds it from the Registry for Rust code that reads
 /// frames or buffers back (tests, UI screenshots, [`read_gpu_buffer`]).
 #[derive(Clone, Default)]
 pub struct RendererHandle(Arc<Mutex<Option<Renderer>>>);
 
 static HANDLES: luna_app::ModuleCache<Mutex<Option<Renderer>>> = luna_app::ModuleCache::new();
 
-/// The renderer serving `world`, while `luna.renderer` is enabled there.
-pub fn renderer_handle(world: &World) -> Option<RendererHandle> {
-    HANDLES.get(world).map(RendererHandle)
+/// The renderer serving `registry`, while `luna.renderer` is enabled there.
+pub fn renderer_handle(registry: &Registry) -> Option<RendererHandle> {
+    HANDLES.get(registry).map(RendererHandle)
 }
 
 impl RendererHandle {
@@ -775,45 +775,45 @@ impl Module for RendererModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let singleton = ctx.singleton();
-        let world = ctx.world();
-        luna_scene::register_kind(world, "material", <Material as luna_ecs::Component>::NAME)
+        let registry = ctx.registry();
+        luna_scene::register_kind(registry, "material", <Material as luna_ecs::Component>::NAME)
             .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
-        world.register::<Camera>();
-        world.register::<MeshInstance>();
-        world.register::<DirectionalLight>();
-        world.register::<PointLight>();
-        world.register::<Mesh>();
-        world.register::<Material>();
-        world.register::<MaterialSlots>();
-        world.register::<Texture>();
-        world.register::<RenderSettings>();
-        world.register::<GpuBuffer>();
-        world.register::<GpuTexture>();
-        world.register::<GpuReadback>();
-        world.register::<RenderPass>();
-        world.register::<LineSet>();
-        world.register::<DebugBatch>();
-        world.register::<DynamicMesh>();
-        world.register::<StrandSet>();
-        world.register::<UiDrawList>();
-        world.register::<UiDrawTexture>();
-        world.register::<UiDrawTarget>();
+        registry.register::<Camera>();
+        registry.register::<MeshInstance>();
+        registry.register::<DirectionalLight>();
+        registry.register::<PointLight>();
+        registry.register::<Mesh>();
+        registry.register::<Material>();
+        registry.register::<MaterialSlots>();
+        registry.register::<Texture>();
+        registry.register::<RenderSettings>();
+        registry.register::<GpuBuffer>();
+        registry.register::<GpuTexture>();
+        registry.register::<GpuReadback>();
+        registry.register::<RenderPass>();
+        registry.register::<LineSet>();
+        registry.register::<DebugBatch>();
+        registry.register::<DynamicMesh>();
+        registry.register::<StrandSet>();
+        registry.register::<UiDrawList>();
+        registry.register::<UiDrawTexture>();
+        registry.register::<UiDrawTarget>();
         for blob in BLOBS {
-            world.register_blob(blob);
+            registry.register_blob(blob);
         }
         // Interned up front so every client finds the slot symbols.
         for slot in Slot::ALL {
-            slot.symbol(world);
+            slot.symbol(registry);
         }
-        if world.get::<RenderSettings>(singleton).is_none() {
-            world.insert(singleton, (RenderSettings::default(),));
+        if registry.get::<RenderSettings>(singleton).is_none() {
+            registry.insert(singleton, (RenderSettings::default(),));
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         self.handle.set(Some(renderer));
-        HANDLES.set(world, &self.handle.0);
+        HANDLES.set(registry, &self.handle.0);
         let handle = self.handle.clone();
-        ctx.add_system(Stage::Render, "luna.renderer.render", move |world| {
-            handle.with(|r| r.frame(world));
+        ctx.add_system(Stage::Render, "luna.renderer.render", move |registry| {
+            handle.with(|r| r.frame(registry));
         });
         ctx.provide_api(
             include_str!("../api/luna.renderer.procedural.v1.luna"),
@@ -822,8 +822,8 @@ impl Module for RendererModule {
         caps::register(ctx, &self.handle)
     }
 
-    fn unload(&mut self, world: &mut World) {
-        HANDLES.clear(world);
+    fn unload(&mut self, registry: &mut Registry) {
+        HANDLES.clear(registry);
         self.handle.set(None);
     }
 }

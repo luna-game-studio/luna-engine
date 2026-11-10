@@ -114,13 +114,13 @@ fn a_text_edit_with_a_code_highlighter_is_coloured_from_its_rules() {
         number_color: NUM,
         ..UiCodeHighlighter::default()
     };
-    ui.world().insert(e, (colors,));
-    let id = ui.world().register_blob(HIGHLIGHT_RULES_BLOB);
-    ui.world().set_blob(e, id, b"keyword 1 0 0 1 if".to_vec());
-    text_edit(ui.world(), e, |t| t.set_text("if 1")).unwrap();
+    ui.registry().insert(e, (colors,));
+    let id = ui.registry().register_blob(HIGHLIGHT_RULES_BLOB);
+    ui.registry().set_blob(e, id, b"keyword 1 0 0 1 if".to_vec());
+    text_edit(ui.registry(), e, |t| t.set_text("if 1")).unwrap();
     ui.step();
     let words = |ui: &mut UiTestApp| -> Vec<u32> {
-        let w = ui.world();
+        let w = ui.registry();
         let bytes = w.blob(e, w.blob_id(HIGHLIGHTS_BLOB).unwrap()).unwrap();
         (bytes.as_chunks::<4>().0.iter())
             .map(|w| u32::from_le_bytes(*w))
@@ -135,7 +135,7 @@ fn a_text_edit_with_a_code_highlighter_is_coloured_from_its_rules() {
     assert_eq!(f32::from_bits(h[13 + 2]), 1.0);
 
     // An edit colours again.
-    text_edit(ui.world(), e, |t| t.set_text("1")).unwrap();
+    text_edit(ui.registry(), e, |t| t.set_text("1")).unwrap();
     ui.step();
     assert_eq!(words(&mut ui).len(), 6);
 }

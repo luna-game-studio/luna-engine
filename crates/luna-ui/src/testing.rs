@@ -3,7 +3,7 @@
 //! [`assert_events!`](crate::assert_events).
 
 use luna_app::App;
-use luna_ecs::{Component, Entity, EventCursor, World};
+use luna_ecs::{Component, Entity, EventCursor, Registry};
 use luna_platform::winit::keyboard::NativeKey;
 use luna_platform::{
     Binding, InputEvent, Instant, Key, KeyCode, KeyInput, KeyMods, Modifiers, MouseButton, Time,
@@ -44,9 +44,9 @@ impl UiTestApp {
         let mut app = App::new();
         app.add_module(module).expect("luna.ui loads");
         app.add_module(PlatformModule).expect("luna.platform loads");
-        set_screen_size(&mut app.world, [1920.0, 1080.0], 1.0);
-        let root = screen_root(&mut app.world).unwrap();
-        let cursor = events::cursor(&mut app.world);
+        set_screen_size(&mut app.registry, [1920.0, 1080.0], 1.0);
+        let root = screen_root(&mut app.registry).unwrap();
+        let cursor = events::cursor(&mut app.registry);
         UiTestApp {
             app,
             root,
@@ -64,7 +64,7 @@ impl UiTestApp {
             events,
             time: self.time,
         };
-        luna_platform_module::hand(&self.app.world, frame);
+        luna_platform_module::hand(&self.app.registry, frame);
         self.app.update();
     }
 
@@ -144,7 +144,7 @@ impl UiTestApp {
 
     /// The first input bound to action `name` is pressed (Godot's `SEND_GUI_ACTION`).
     pub fn action(&mut self, name: &str) {
-        let w = &mut self.app.world;
+        let w = &mut self.app.registry;
         let e = luna_platform_module::action(w, name).expect("the action exists");
         let blob = w.register_blob(luna_platform_module::BINDINGS);
         let text = String::from_utf8_lossy(w.blob(e, blob).unwrap_or_default()).into_owned();
@@ -176,18 +176,18 @@ impl UiTestApp {
         (f & STATE_HOVERED != 0, f & STATE_HOVERED_SELF != 0)
     }
 
-    pub fn world(&mut self) -> &mut World {
-        &mut self.app.world
+    pub fn registry(&mut self) -> &mut Registry {
+        &mut self.app.registry
     }
 
     /// The UI as a screen reader would get it now (`a11y::tree`).
     pub fn a11y_tree(&mut self) -> a11y::A11yTree {
-        a11y::tree(&mut self.app.world)
+        a11y::tree(&mut self.app.registry)
     }
 
     /// Spawns a node of `kind` last under `parent`.
     pub fn spawn(&mut self, kind: &str, parent: Entity) -> Entity {
-        spawn(&mut self.app.world, kind, Some(parent)).unwrap()
+        spawn(&mut self.app.registry, kind, Some(parent)).unwrap()
     }
 
     /// Runs one frame (Godot's `process(0)`).
@@ -205,7 +205,7 @@ impl UiTestApp {
             events: vec![],
             time: self.time,
         };
-        luna_platform_module::hand(&self.app.world, frame);
+        luna_platform_module::hand(&self.app.registry, frame);
         self.app.update();
     }
 
@@ -213,13 +213,13 @@ impl UiTestApp {
     pub fn get<T: Component>(&self, e: Entity) -> T {
         *self
             .app
-            .world
+            .registry
             .get::<T>(e)
             .unwrap_or_else(|| panic!("entity {} has no {}", e.to_bits(), T::NAME))
     }
 
     pub fn get_mut<T: Component>(&mut self, e: Entity) -> &mut T {
-        self.app.world.get_mut::<T>(e).unwrap()
+        self.app.registry.get_mut::<T>(e).unwrap()
     }
 
     pub fn place(&mut self, e: Entity) -> &mut UiPlace {
@@ -235,7 +235,7 @@ impl UiTestApp {
     }
 
     fn pull(&mut self) {
-        let read = events::read(&self.app.world, &mut self.cursor);
+        let read = events::read(&self.app.registry, &mut self.cursor);
         self.unread
             .extend(read.expect("the test read the event log before it overflowed"));
     }
@@ -248,7 +248,7 @@ impl UiTestApp {
 
     /// The name of an interned event kind.
     pub fn kind_name(&self, kind: u32) -> String {
-        let name = self.app.world.symbol_name(luna_ecs::Symbol(kind));
+        let name = self.app.registry.symbol_name(luna_ecs::Symbol(kind));
         name.unwrap_or("").to_string()
     }
 

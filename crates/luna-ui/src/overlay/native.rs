@@ -9,7 +9,7 @@
 //! window. Pointer input from the OS window is moved by the window's position into the
 //! screen's space and reaches only its nodes; the main window's input never reaches it.
 
-use luna_ecs::{ChangeCursor, Component, Entity, World};
+use luna_ecs::{ChangeCursor, Component, Entity, Registry};
 use luna_platform_module::{
     InputEvent, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP,
     NATIVE_RESIZABLE, NATIVE_TRANSPARENT, NativeWindow, NativeWindows, PLATFORM, Window,
@@ -21,14 +21,14 @@ use super::window::*;
 use crate::*;
 
 /// Whether window `w` is shown as its own OS window.
-pub fn is_native(world: &World, w: Entity) -> bool {
-    world.get::<NativeWindow>(w).is_some()
+pub fn is_native(registry: &Registry, w: Entity) -> bool {
+    registry.get::<NativeWindow>(w).is_some()
 }
 
 /// Where root `root`'s draw list starts in the screen's logical space: a native window's
 /// position (it draws in its own pixels), else the origin.
-pub(crate) fn draw_origin(world: &World, root: Entity) -> [f32; 2] {
-    match (is_native(world, root), world.get::<UiWindow>(root)) {
+pub(crate) fn draw_origin(registry: &Registry, root: Entity) -> [f32; 2] {
+    match (is_native(registry, root), registry.get::<UiWindow>(root)) {
         (true, Some(w)) => w.position,
         _ => [0.0; 2],
     }
@@ -36,7 +36,7 @@ pub(crate) fn draw_origin(world: &World, root: Entity) -> [f32; 2] {
 
 /// Moves the pointer of record `r`, which native window `w` sent in its own physical pixels,
 /// into the screen's.
-pub(crate) fn to_screen(world: &World, w: Entity, r: &mut InputEvent) {
+pub(crate) fn to_screen(registry: &Registry, w: Entity, r: &mut InputEvent) {
     use luna_platform_module::{INPUT_MAGNIFY, INPUT_PAN, INPUT_POINTER_MOVED, INPUT_TOUCH};
     if !matches!(
         r.kind,
@@ -44,7 +44,7 @@ pub(crate) fn to_screen(world: &World, w: Entity, r: &mut InputEvent) {
     ) {
         return;
     }
-    let (Some(win), Some(root)) = (world.get::<UiWindow>(w), world.get::<UiRoot>(w)) else {
+    let (Some(win), Some(root)) = (registry.get::<UiWindow>(w), registry.get::<UiRoot>(w)) else {
         return;
     };
     let scale = if root.scale > 0.0 { root.scale } else { 1.0 };
@@ -73,27 +73,27 @@ fn native_flags(w: &UiWindow) -> u32 {
 
 /// Whether shown window `w` should be an OS window. A window the pointer passes through stays
 /// embedded (OS windows cannot be opened without the focus on every platform).
-fn wants(world: &World, w: Entity, embed: bool) -> bool {
-    world.get::<UiWindow>(w).is_some_and(|x| {
-        is_shown(world, w) && (x.force_native || !embed) && x.flags & WINDOW_MOUSE_PASSTHROUGH == 0
+fn wants(registry: &Registry, w: Entity, embed: bool) -> bool {
+    registry.get::<UiWindow>(w).is_some_and(|x| {
+        is_shown(registry, w) && (x.force_native || !embed) && x.flags & WINDOW_MOUSE_PASSTHROUGH == 0
     })
 }
 
 /// After layout and placement: asks for an OS window for each shown window that wants one
 /// (with a texture of its size in pixels to draw into), updates their requests, and gives up
 /// those that hid or no longer want one.
-pub(crate) fn sync(world: &mut World) {
-    let supported = world
+pub(crate) fn sync(registry: &mut Registry) {
+    let supported = registry
         .find_singleton(PLATFORM)
-        .is_some_and(|p| world.get::<NativeWindows>(p).is_some());
-    let embed = all::<UiSettings>(world)
+        .is_some_and(|p| registry.get::<NativeWindows>(p).is_some());
+    let embed = all::<UiSettings>(registry)
         .first()
         .is_none_or(|(_, s)| s.embed_subwindows);
-    for w in windows(world) {
-        let had = world.get::<NativeWindow>(w).copied();
-        if supported && wants(world, w, embed) {
-            let win = *world.get::<UiWindow>(w).unwrap();
-            let scale = world.get::<UiRoot>(w).map_or(1.0, |r| r.scale);
+    for w in windows(registry) {
+        let had = registry.get::<NativeWindow>(w).copied();
+        if supported && wants(registry, w, embed) {
+            let win = *registry.get::<UiWindow>(w).unwrap();
+            let scale = registry.get::<UiRoot>(w).map_or(1.0, |r| r.scale);
             let scale = if scale > 0.0 { scale } else { 1.0 };
             let [width, height] = win.size.map(|v| (v * scale).round().max(1.0) as u32);
             let texture = GpuTexture {
@@ -102,20 +102,20 @@ pub(crate) fn sync(world: &mut World) {
                 format: GpuTexture::RGBA8,
                 usage: GpuTexture::SAMPLED | GpuTexture::RENDER_TARGET,
             };
-            let present = match had.and_then(|n| n.present).filter(|&t| world.contains(t)) {
+            let present = match had.and_then(|n| n.present).filter(|&t| registry.contains(t)) {
                 Some(t) => {
-                    set(world, t, texture);
+                    set(registry, t, texture);
                     t
                 }
-                None => world.spawn((texture,)),
+                None => registry.spawn((texture,)),
             };
-            if let Some(r) = world
+            if let Some(r) = registry
                 .get::<UiRoot>(w)
                 .copied()
                 .filter(|r| r.target != Some(present))
             {
                 set(
-                    world,
+                    registry,
                     w,
                     UiRoot {
                         target: Some(present),
@@ -129,22 +129,22 @@ pub(crate) fn sync(world: &mut World) {
                 size: win.size,
                 flags: native_flags(&win),
             };
-            set(world, w, n);
+            set(registry, w, n);
         } else if let Some(n) = had {
-            world.remove::<NativeWindow>(w);
+            registry.remove::<NativeWindow>(w);
             if let Some(t) = n.present {
-                world.despawn(t);
+                registry.despawn(t);
             }
-            if let Some(r) = world.get::<UiRoot>(w).copied() {
-                set(world, w, UiRoot { target: None, ..r });
+            if let Some(r) = registry.get::<UiRoot>(w).copied() {
+                set(registry, w, UiRoot { target: None, ..r });
             }
         }
     }
 }
 
-fn set<T: Component + PartialEq>(world: &mut World, e: Entity, v: T) {
-    if world.get::<T>(e) != Some(&v) {
-        world.insert(e, (v,));
+fn set<T: Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) {
+    if registry.get::<T>(e) != Some(&v) {
+        registry.insert(e, (v,));
     }
 }
 
@@ -154,22 +154,22 @@ fn set<T: Component + PartialEq>(world: &mut World, e: Entity, v: T) {
 pub(crate) struct OsSizes(ChangeCursor);
 
 impl OsSizes {
-    pub fn new(world: &mut World) -> Self {
-        let id = world.register::<Window>();
-        OsSizes(world.track_changes(id))
+    pub fn new(registry: &mut Registry) -> Self {
+        let id = registry.register::<Window>();
+        OsSizes(registry.track_changes(id))
     }
 
-    pub fn run(&mut self, world: &mut World) {
-        let changed = world.read_changes(&mut self.0).map(<[Entity]>::to_vec);
+    pub fn run(&mut self, registry: &mut Registry) {
+        let changed = registry.read_changes(&mut self.0).map(<[Entity]>::to_vec);
         for e in changed.unwrap_or_default() {
-            let (Some(&n), Some(&os)) = (world.get::<NativeWindow>(e), world.get::<Window>(e))
+            let (Some(&n), Some(&os)) = (registry.get::<NativeWindow>(e), registry.get::<Window>(e))
             else {
                 continue;
             };
             let size = [os.width, os.height];
-            let asked = world.get::<UiWindow>(e).is_some_and(|w| w.size == n.size);
+            let asked = registry.get::<UiWindow>(e).is_some_and(|w| w.size == n.size);
             if size != n.size && asked {
-                world.get_mut::<UiWindow>(e).unwrap().size = size;
+                registry.get_mut::<UiWindow>(e).unwrap().size = size;
             }
         }
     }

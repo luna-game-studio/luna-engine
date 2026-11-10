@@ -1,5 +1,5 @@
 //! The `luna.platform` module: publishes the frame the runner hands over (input, time, window)
-//! as World data in `First`, and exposes the platform layer as capabilities.
+//! as Registry data in `First`, and exposes the platform layer as capabilities.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -12,7 +12,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleCache, ModuleContext,
     ModuleError, ModuleManifest,
 };
-use luna_ecs::{Component, Entity, FIXED_ANCHOR, Stage, SystemDesc, World};
+use luna_ecs::{Component, Entity, FIXED_ANCHOR, Stage, SystemDesc, Registry};
 use luna_platform::{
     Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
     InputEvent as Event, RgbaImage, Services, TextPurpose, Time,
@@ -35,7 +35,7 @@ pub const PLATFORM: &str = "luna.platform";
 pub struct PlatformModule;
 
 /// What the runner gives the App: the main window and the platform services, plus the frame it
-/// hands over and the exit request. The runner owns it and [`attach`]es it to the World; until
+/// hands over and the exit request. The runner owns it and [`attach`]es it to the Registry; until
 /// then `luna.platform` serves a headless one (no window, in-memory services) it owns itself.
 pub struct PlatformHost {
     window: Option<Arc<luna_platform::Window>>,
@@ -60,44 +60,44 @@ impl PlatformHost {
 
 static HOST: ModuleCache<PlatformHost> = ModuleCache::new();
 
-/// Makes `host` the one `world`'s modules see; the caller keeps it alive.
-pub fn attach(world: &World, host: &Arc<PlatformHost>) {
-    HOST.set(world, host);
+/// Makes `host` the one `registry`'s modules see; the caller keeps it alive.
+pub fn attach(registry: &Registry, host: &Arc<PlatformHost>) {
+    HOST.set(registry, host);
 }
 
-fn host(world: &World) -> Option<Arc<PlatformHost>> {
-    HOST.get(world)
+fn host(registry: &Registry) -> Option<Arc<PlatformHost>> {
+    HOST.get(registry)
 }
 
 /// Hands `frame` to `luna.platform`, which publishes it in `First`. Without a host (the module
 /// was never loaded) the frame is dropped.
-pub fn hand(world: &World, frame: PlatformFrame) {
-    if let Some(h) = host(world) {
+pub fn hand(registry: &Registry, frame: PlatformFrame) {
+    if let Some(h) = host(registry) {
         *h.frame.lock().unwrap() = Some(frame);
     }
 }
 
 /// Asks the runner to stop the platform loop after the current frame.
-pub fn request_exit(world: &World) {
-    if let Some(h) = host(world) {
+pub fn request_exit(registry: &Registry) {
+    if let Some(h) = host(registry) {
         h.exit.store(true, Ordering::Relaxed);
     }
 }
 
 /// Whether something asked to stop the platform loop.
-pub fn exit_requested(world: &World) -> bool {
-    host(world).is_some_and(|h| h.exit.load(Ordering::Relaxed))
+pub fn exit_requested(registry: &Registry) -> bool {
+    host(registry).is_some_and(|h| h.exit.load(Ordering::Relaxed))
 }
 
 /// The platform services (clipboard, cursor, IME, file dialogs, simulated input), while
 /// `luna.platform` or the runner provides them.
-pub fn services(world: &World) -> Option<Services> {
-    host(world).map(|h| h.services.clone())
+pub fn services(registry: &Registry) -> Option<Services> {
+    host(registry).map(|h| h.services.clone())
 }
 
 /// The window the App renders to; `None` while headless.
-pub fn main_window(world: &World) -> Option<Arc<luna_platform::Window>> {
-    host(world)?.window.clone()
+pub fn main_window(registry: &Registry) -> Option<Arc<luna_platform::Window>> {
+    host(registry)?.window.clone()
 }
 
 /// What the runner hands to `luna.platform` before each update. The module's `First` system
@@ -123,19 +123,19 @@ type Shared = Arc<Mutex<Cache>>;
 type Natives = luna_ecs::QueryState<(Entity, &'static NativeWindow)>;
 
 /// Publishes the handed frame; without one it does nothing.
-fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
-    let Some(host) = host(world) else { return };
+fn ingest(registry: &mut Registry, cache: &mut Cache, natives: &mut Natives) {
+    let Some(host) = host(registry) else { return };
     let Some(frame) = host.frame.lock().unwrap().take() else {
         return;
     };
     let time = frame.time;
-    let core = world.singleton(luna_app::CORE);
+    let core = registry.singleton(luna_app::CORE);
     let clock = luna_ecs::Time {
         delta: time.delta.as_secs_f64(),
         elapsed: time.elapsed.as_secs_f64(),
         frame: time.frame,
     };
-    world.insert(core, (clock,));
+    registry.insert(core, (clock,));
     if let Some(win) = &host.window {
         let (size, scale) = (win.inner_size(), win.scale_factor() as f32);
         let window = Window {
@@ -143,13 +143,13 @@ fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
             height: size.height as f32 / scale,
             scale,
         };
-        let platform = world.singleton(PLATFORM);
-        if world.get::<Window>(platform) != Some(&window) {
-            world.insert(platform, (window,));
+        let platform = registry.singleton(PLATFORM);
+        if registry.get::<Window>(platform) != Some(&window) {
+            registry.insert(platform, (window,));
         }
     }
-    cache.ingest(world, frame.events, &host.services);
-    windows::answer(world, natives);
+    cache.ingest(registry, frame.events, &host.services);
+    windows::answer(registry, natives);
 }
 
 fn no_args() -> Value {
@@ -166,19 +166,19 @@ fn parse<T: DeserializeOwned>(v: Value) -> Result<T, CapError> {
 
 /// The services of the window, or the in-memory ones when headless.
 fn app_services(app: &mut App) -> Services {
-    services(&app.world).expect("luna.platform's capabilities run while it serves a host")
+    services(&app.registry).expect("luna.platform's capabilities run while it serves a host")
 }
 
 /// Every action with its entity, name and component, in name order.
-fn all_actions(world: &mut World) -> Vec<(Entity, String, Action)> {
+fn all_actions(registry: &mut Registry) -> Vec<(Entity, String, Action)> {
     let mut rows = Vec::new();
-    world
+    registry
         .query::<(Entity, &Action)>()
-        .for_each(world, |(e, a)| rows.push((e, *a)));
+        .for_each(registry, |(e, a)| rows.push((e, *a)));
     let mut named: Vec<_> = rows
         .into_iter()
         .map(|(e, a)| {
-            let name = world.symbol_name(luna_ecs::Symbol(a.name)).unwrap_or("");
+            let name = registry.symbol_name(luna_ecs::Symbol(a.name)).unwrap_or("");
             (e, name.to_owned(), a)
         })
         .collect();
@@ -194,7 +194,7 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
         .into_iter()
         .filter(|s| services.cursor_image(*s).is_some())
         .collect();
-    let w = &app.world;
+    let w = &app.registry;
     let time = w
         .find_singleton(luna_app::CORE)
         .and_then(|core| w.get::<luna_ecs::Time>(core).copied())
@@ -221,10 +221,10 @@ fn set_title(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get("title")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("`title` must be a string"))?;
-    if let Some(window) = main_window(&app.world) {
+    if let Some(window) = main_window(&app.registry) {
         luna_platform::set_title(&window, title);
     }
-    if let Some(h) = host(&app.world) {
+    if let Some(h) = host(&app.registry) {
         *h.title.lock().unwrap() = title.into();
     }
     Ok(json!({ "title": title }))
@@ -268,7 +268,7 @@ fn input(app: &mut App, args: Value, cache: &Cache) -> Result<Value, CapError> {
         .iter()
         .map(|(id, (x, y))| json!({ "id": id, "x": x, "y": y }))
         .collect();
-    let held: Vec<String> = all_actions(&mut app.world)
+    let held: Vec<String> = all_actions(&mut app.registry)
         .into_iter()
         .filter(|(_, _, a)| a.pressed != 0)
         .map(|(_, n, _)| n)
@@ -471,24 +471,24 @@ fn virtual_keyboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 /// The action set named `name`, spawned when there is none.
-fn find_or_spawn_set(world: &mut World, name: &str) -> Entity {
-    let sym = world.intern(name).0;
+fn find_or_spawn_set(registry: &mut Registry, name: &str) -> Entity {
+    let sym = registry.intern(name).0;
     let mut found = None;
-    world
+    registry
         .query::<(Entity, &ActionSet)>()
-        .for_each(world, |(e, s)| {
+        .for_each(registry, |(e, s)| {
             if s.name == sym && found.is_none() {
                 found = Some(e);
             }
         });
-    found.unwrap_or_else(|| input::spawn_set(world, name))
+    found.unwrap_or_else(|| input::spawn_set(registry, name))
 }
 
 /// Adds, replaces or removes input actions, as C's `luna_platform_actions_set` asks: `actions`
 /// maps names to `{bindings, deadzone}` (deadzone defaults to 0.2) or to null to remove the
 /// action; new actions join the action set `set` (default `gameplay`). `reset: true` first
 /// restores the built-in `ui` and `gameplay` sets. Returns how many actions there are.
-pub fn set_actions(world: &mut World, args: &Value) -> Result<usize, CapError> {
+pub fn set_actions(registry: &mut Registry, args: &Value) -> Result<usize, CapError> {
     let changes: BTreeMap<String, Option<luna_platform::Action>> = match args.get("actions") {
         Some(a) => parse(a.clone())?,
         None => BTreeMap::new(),
@@ -501,31 +501,31 @@ pub fn set_actions(world: &mut World, args: &Value) -> Result<usize, CapError> {
     };
     if args.get("reset").and_then(Value::as_bool) == Some(true) {
         let mut sets = Vec::new();
-        world
+        registry
             .query::<(Entity, &ActionSet)>()
-            .for_each(world, |(e, _)| sets.push(e));
+            .for_each(registry, |(e, _)| sets.push(e));
         for e in sets {
-            world.despawn(e);
+            registry.despawn(e);
         }
-        input::spawn_default_sets(world, luna_platform::command_is_meta());
+        input::spawn_default_sets(registry, luna_platform::command_is_meta());
     }
     for (name, change) in changes {
-        match (action(world, &name), change) {
+        match (action(registry, &name), change) {
             (Some(e), Some(a)) => {
-                world.get_mut::<Action>(e).unwrap().deadzone = a.deadzone;
-                input::write_bindings(world, e, &a);
+                registry.get_mut::<Action>(e).unwrap().deadzone = a.deadzone;
+                input::write_bindings(registry, e, &a);
             }
             (None, Some(a)) => {
-                let parent = find_or_spawn_set(world, set);
-                input::spawn_action(world, parent, &name, &a);
+                let parent = find_or_spawn_set(registry, set);
+                input::spawn_action(registry, parent, &name, &a);
             }
             (Some(e), None) => {
-                world.despawn(e);
+                registry.despawn(e);
             }
             (None, None) => {}
         }
     }
-    Ok(all_actions(world).len())
+    Ok(all_actions(registry).len())
 }
 
 fn simulate(args: Value, cache: &mut Cache) -> Result<Value, CapError> {
@@ -590,7 +590,7 @@ impl Module for PlatformModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let w = ctx.world();
+        let w = ctx.registry();
         // A headless App gets a host of its own, which lives as long as the module's systems.
         let own = host(w).is_none().then(|| {
             let h = PlatformHost::new(None, Services::default());
@@ -1024,7 +1024,7 @@ impl Module for PlatformModule {
                 ..CapabilityDesc::new("platform.exit", Effects::Destructive)
             },
             |app, _| {
-                request_exit(&app.world);
+                request_exit(&app.registry);
                 Ok(json!({ "exiting": true }))
             },
         )?;

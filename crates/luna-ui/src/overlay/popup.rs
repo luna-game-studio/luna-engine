@@ -1,7 +1,7 @@
 //! The popup family, size limits and `wrap_controls`, and the end-of-frame hides: windows are
 //! placed after layout, when their content's minimum size is known.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 
 use super::stacking::*;
 use super::window::*;
@@ -20,35 +20,35 @@ const PLACE_TOOLTIP: u8 = 5;
 /// keeps its rect), as Godot's `popup`: `about_to_popup` now, then the window is shown, and
 /// after this frame's layout its size grows to its minimum (`wrap_controls`), shrinks to the
 /// screen and, for a popup, moves inside the screen.
-pub fn popup(world: &mut World, w: Entity, rect: [f32; 4]) -> Result<(), String> {
-    open(world, w, PLACE_RECT, rect)
+pub fn popup(registry: &mut Registry, w: Entity, rect: [f32; 4]) -> Result<(), String> {
+    open(registry, w, PLACE_RECT, rect)
 }
 
 /// Shows window `w` centred in the screen with at least `size` (zero: its own size), as
 /// Godot's `popup_centered`.
-pub fn popup_centered(world: &mut World, w: Entity, size: [f32; 2]) -> Result<(), String> {
-    open(world, w, PLACE_CENTERED, [size[0], size[1], 0.0, 0.0])
+pub fn popup_centered(registry: &mut Registry, w: Entity, size: [f32; 2]) -> Result<(), String> {
+    open(registry, w, PLACE_CENTERED, [size[0], size[1], 0.0, 0.0])
 }
 
 /// Shows window `w` centred in the screen at `ratio` (0 < ratio <= 1) of its size, as Godot's
 /// `popup_centered_ratio`.
-pub fn popup_centered_ratio(world: &mut World, w: Entity, ratio: f32) -> Result<(), String> {
+pub fn popup_centered_ratio(registry: &mut Registry, w: Entity, ratio: f32) -> Result<(), String> {
     if !(ratio > 0.0 && ratio <= 1.0) {
         return Err(format!("ratio {ratio} is not in (0, 1]"));
     }
-    open(world, w, PLACE_CENTERED_RATIO, [0.0, 0.0, ratio, 0.0])
+    open(registry, w, PLACE_CENTERED_RATIO, [0.0, 0.0, ratio, 0.0])
 }
 
 /// Shows window `w` centred in the screen at `size` (zero: its own size) but at most `fallback`
 /// of the screen, as Godot's `popup_centered_clamped`.
 pub fn popup_centered_clamped(
-    world: &mut World,
+    registry: &mut Registry,
     w: Entity,
     size: [f32; 2],
     fallback: f32,
 ) -> Result<(), String> {
     open(
-        world,
+        registry,
         w,
         PLACE_CENTERED_CLAMPED,
         [size[0], size[1], fallback, 0.0],
@@ -57,43 +57,43 @@ pub fn popup_centered_clamped(
 
 /// Shows tooltip window `w` at the pointer `at` plus `UiSettings::tooltip_offset`, flipped to the
 /// other side of the pointer where it would leave the screen.
-pub(crate) fn popup_tooltip(world: &mut World, w: Entity, at: [f32; 2]) -> Result<(), String> {
-    open(world, w, PLACE_TOOLTIP, [at[0], at[1], 0.0, 0.0])
+pub(crate) fn popup_tooltip(registry: &mut Registry, w: Entity, at: [f32; 2]) -> Result<(), String> {
+    open(registry, w, PLACE_TOOLTIP, [at[0], at[1], 0.0, 0.0])
 }
 
-fn open(world: &mut World, w: Entity, place: u8, request: [f32; 4]) -> Result<(), String> {
-    if !world.contains(w) || !is_window(world, w) {
+fn open(registry: &mut Registry, w: Entity, place: u8, request: [f32; 4]) -> Result<(), String> {
+    if !registry.contains(w) || !is_window(registry, w) {
         return Err(format!("entity {} is not a window root", w.to_bits()));
     }
-    let ev = event(world, "about_to_popup", CAUSE_API, w);
-    emit(world, ev, &[]);
+    let ev = event(registry, "about_to_popup", CAUSE_API, w);
+    emit(registry, ev, &[]);
     let s = UiWindowState {
         pending: place,
         request,
-        ..window_state(world, w)
+        ..window_state(registry, w)
     };
-    set_window_state(world, w, s);
-    show_window(world, w)
+    set_window_state(registry, w, s);
+    show_window(registry, w)
 }
 
 /// Sets the popup safe rect of shown window `w` (Godot's `subwindow_set_popup_safe_rect`); it
 /// reads empty again once the window hides.
-pub fn set_popup_safe_rect(world: &mut World, w: Entity, rect: [f32; 4]) -> Result<(), String> {
-    if !world.contains(w) || !is_window(world, w) || !is_shown(world, w) {
+pub fn set_popup_safe_rect(registry: &mut Registry, w: Entity, rect: [f32; 4]) -> Result<(), String> {
+    if !registry.contains(w) || !is_window(registry, w) || !is_shown(registry, w) {
         return Err(format!("entity {} is not a shown window", w.to_bits()));
     }
     let s = UiWindowState {
         safe_rect: rect,
-        ..window_state(world, w)
+        ..window_state(registry, w)
     };
-    set_window_state(world, w, s);
+    set_window_state(registry, w, s);
     Ok(())
 }
 
 /// The popup safe rect of window `w`; empty unless it is shown.
-pub fn popup_safe_rect(world: &World, w: Entity) -> [f32; 4] {
-    if world.contains(w) && is_shown(world, w) {
-        window_state(world, w).safe_rect
+pub fn popup_safe_rect(registry: &Registry, w: Entity) -> [f32; 4] {
+    if registry.contains(w) && is_shown(registry, w) {
+        window_state(registry, w).safe_rect
     } else {
         [0.0; 4]
     }
@@ -102,24 +102,24 @@ pub fn popup_safe_rect(world: &World, w: Entity) -> [f32; 4] {
 /// The minimum size of window `w`: `min_size`, or with `wrap_controls` at least its content's
 /// minimum times its content scale factor (Godot's `get_clamped_minimum_size`). The content's
 /// minimum is the root's own (its arranger's) and each child's position plus minimum.
-pub fn window_min_size(world: &World, w: Entity) -> [f32; 2] {
-    let win = world.get::<UiWindow>(w).copied().unwrap_or_default();
+pub fn window_min_size(registry: &Registry, w: Entity) -> [f32; 2] {
+    let win = registry.get::<UiWindow>(w).copied().unwrap_or_default();
     if !win.wrap_controls {
         return win.min_size;
     }
-    let mut content = world.get::<UiMeasure>(w).map_or([0.0; 2], |m| m.min);
-    for c in tree::children(world, w) {
-        if world
+    let mut content = registry.get::<UiMeasure>(w).map_or([0.0; 2], |m| m.min);
+    for c in tree::children(registry, w) {
+        if registry
             .get::<UiNode>(c)
             .is_some_and(|n| n.flags & (NODE_TOP_LEVEL | NODE_PART) != 0)
         {
             continue;
         }
-        let at = world.get::<UiRect>(c).map_or([0.0; 2], |r| r.position);
-        let min = world.get::<UiMeasure>(c).map_or([0.0; 2], |m| m.min);
+        let at = registry.get::<UiRect>(c).map_or([0.0; 2], |r| r.position);
+        let min = registry.get::<UiMeasure>(c).map_or([0.0; 2], |m| m.min);
         content = std::array::from_fn(|i| content[i].max(at[i] + min[i]));
     }
-    let factor = world
+    let factor = registry
         .get::<UiContentScale>(w)
         .map_or(1.0, |c| if c.factor > 0.0 { c.factor } else { 1.0 });
     std::array::from_fn(|i| win.min_size[i].max(content[i] * factor))
@@ -133,9 +133,9 @@ fn max_used(win: &UiWindow) -> Option<[f32; 2]> {
 }
 
 /// `size` within the window's limits (Godot's `_clamp_window_size`).
-fn clamp_size(world: &World, w: Entity, size: [f32; 2]) -> [f32; 2] {
-    let win = world.get::<UiWindow>(w).copied().unwrap_or_default();
-    let min = window_min_size(world, w);
+fn clamp_size(registry: &Registry, w: Entity, size: [f32; 2]) -> [f32; 2] {
+    let win = registry.get::<UiWindow>(w).copied().unwrap_or_default();
+    let min = window_min_size(registry, w);
     let mut s: [f32; 2] = std::array::from_fn(|i| size[i].max(min[i]));
     if let Some(m) = max_used(&win) {
         s = std::array::from_fn(|i| s[i].min(m[i]));
@@ -144,8 +144,8 @@ fn clamp_size(world: &World, w: Entity, size: [f32; 2]) -> [f32; 2] {
 }
 
 /// `size` as Godot's `_update_window_size` leaves an embedded window: clamped, at least 1.
-fn fit_size(world: &World, w: Entity, size: [f32; 2]) -> [f32; 2] {
-    clamp_size(world, w, size).map(|v| v.max(1.0))
+fn fit_size(registry: &Registry, w: Entity, size: [f32; 2]) -> [f32; 2] {
+    clamp_size(registry, w, size).map(|v| v.max(1.0))
 }
 
 fn has_area(r: [f32; 4]) -> bool {
@@ -159,7 +159,7 @@ fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 /// `rect` moved inside `parent` at its right and bottom edges, then at its left edge and below
 /// the title bar (Godot's `Window::fit_rect_in_parent`; it never shrinks).
 pub(crate) fn fit_rect_in_parent(
-    world: &World,
+    registry: &Registry,
     w: Entity,
     mut r: [f32; 4],
     parent: [f32; 2],
@@ -170,13 +170,13 @@ pub(crate) fn fit_rect_in_parent(
         }
     }
     r[0] = r[0].max(0.0);
-    let borderless = world
+    let borderless = registry
         .get::<UiWindow>(w)
         .is_none_or(|x| x.flags & WINDOW_BORDERLESS != 0);
     let title = if borderless {
         0.0
     } else {
-        super::decor::title_height(world, w)
+        super::decor::title_height(registry, w)
     };
     r[1] = r[1].max(title);
     r
@@ -202,11 +202,11 @@ fn adjust_popup(win: &UiWindow, mut r: [f32; 4], parent: [f32; 4]) -> [f32; 4] {
 }
 
 /// The rect a pending popup call asks for (empty: keep the window's rect).
-fn requested(world: &World, w: Entity, s: &UiWindowState, parent: [f32; 2]) -> [f32; 4] {
-    let win = world.get::<UiWindow>(w).copied().unwrap_or_default();
+fn requested(registry: &Registry, w: Entity, s: &UiWindowState, parent: [f32; 2]) -> [f32; 4] {
+    let win = registry.get::<UiWindow>(w).copied().unwrap_or_default();
     let req = s.request;
     let centred = |size: [f32; 2]| {
-        let size = clamp_size(world, w, size.map(f32::trunc));
+        let size = clamp_size(registry, w, size.map(f32::trunc));
         [
             ((parent[0] - size[0]) / 2.0).trunc(),
             ((parent[1] - size[1]) / 2.0).trunc(),
@@ -225,20 +225,20 @@ fn requested(world: &World, w: Entity, s: &UiWindowState, parent: [f32; 2]) -> [
                 (parent[i] * req[2]).trunc().min(expected[i])
             }))
         }
-        PLACE_TOOLTIP => tooltip_rect(world, w, [req[0], req[1]], parent),
+        PLACE_TOOLTIP => tooltip_rect(registry, w, [req[0], req[1]], parent),
         _ => [0.0; 4],
     }
 }
 
 /// Godot's tooltip placement: at the pointer plus the offset, its content's minimum size; past
 /// the right (bottom) edge it goes to the other side of the pointer, or hugs the edge.
-fn tooltip_rect(world: &World, w: Entity, at: [f32; 2], parent: [f32; 2]) -> [f32; 4] {
-    let settings = world
+fn tooltip_rect(registry: &Registry, w: Entity, at: [f32; 2], parent: [f32; 2]) -> [f32; 4] {
+    let settings = registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiSettings>(s).copied());
+        .and_then(|s| registry.get::<UiSettings>(s).copied());
     let offset = settings.map_or([10.0, 10.0], |s| s.tooltip_offset);
-    let win = world.get::<UiWindow>(w).copied().unwrap_or_default();
-    let mut min = window_min_size(world, w).map(f32::ceil);
+    let win = registry.get::<UiWindow>(w).copied().unwrap_or_default();
+    let mut min = window_min_size(registry, w).map(f32::ceil);
     if let Some(m) = max_used(&win) {
         min = std::array::from_fn(|i| min[i].min(m[i]));
     }
@@ -257,28 +257,28 @@ fn tooltip_rect(world: &World, w: Entity, at: [f32; 2], parent: [f32; 2]) -> [f3
 }
 
 /// Resolves a pending popup call for shown window `w` (Godot's `_popup_base` after the size).
-fn place_popup(world: &mut World, w: Entity, s: &UiWindowState, parent: [f32; 2]) {
-    let rect = requested(world, w, s, parent);
-    let mut win = *world.get::<UiWindow>(w).unwrap();
+fn place_popup(registry: &mut Registry, w: Entity, s: &UiWindowState, parent: [f32; 2]) {
+    let rect = requested(registry, w, s, parent);
+    let mut win = *registry.get::<UiWindow>(w).unwrap();
     if has_area(rect) {
-        win.size = fit_size(world, w, [rect[2], rect[3]]);
+        win.size = fit_size(registry, w, [rect[2], rect[3]]);
     }
-    win.size = fit_size(world, w, win.size);
+    win.size = fit_size(registry, w, win.size);
     if has_area(rect) {
         win.position = [rect[0], rect[1]];
         win.size = fit_size(
-            world,
+            registry,
             w,
             std::array::from_fn(|i| rect[i + 2].min(parent[i])),
         );
     }
     let screen = [0.0, 0.0, parent[0], parent[1]];
-    if world.get::<UiPopup>(w).is_some() {
+    if registry.get::<UiPopup>(w).is_some() {
         let r = [win.position[0], win.position[1], win.size[0], win.size[1]];
         let a = adjust_popup(&win, r, screen);
         if has_area(a) {
             win.position = [a[0], a[1]];
-            win.size = fit_size(world, w, [a[2], a[3]]);
+            win.size = fit_size(registry, w, [a[2], a[3]]);
         }
     }
     let r = [win.position[0], win.position[1], win.size[0], win.size[1]];
@@ -292,46 +292,46 @@ fn place_popup(world: &mut World, w: Entity, s: &UiWindowState, parent: [f32; 2]
     }
     if win.clamp_to_embedder {
         let r = [win.position[0], win.position[1], win.size[0], win.size[1]];
-        let f = fit_rect_in_parent(world, w, r, parent);
+        let f = fit_rect_in_parent(registry, w, r, parent);
         win.position = [f[0], f[1]];
     }
-    *world.get_mut::<UiWindow>(w).unwrap() = win;
+    *registry.get_mut::<UiWindow>(w).unwrap() = win;
 }
 
 /// Hides the popups closing this frame, resolves pending popup calls and keeps every shown
 /// window within its limits; mirrors each window's size and the screen's scale into its root.
 /// Returns whether a window's rect or visibility changed.
-pub(crate) fn place(world: &mut World) -> bool {
+pub(crate) fn place(registry: &mut Registry) -> bool {
     let mut changed = false;
-    for w in windows(world) {
-        if window_state(world, w).closing {
-            hide_window(world, w).expect("a window root");
+    for w in windows(registry) {
+        if window_state(registry, w).closing {
+            hide_window(registry, w).expect("a window root");
             changed = true;
         }
     }
-    let Some(screen) = embedder(world) else {
+    let Some(screen) = embedder(registry) else {
         return changed;
     };
-    let parent = root_frame(world, screen).0;
-    let scale = world.get::<UiRoot>(screen).map_or(1.0, |r| r.scale);
-    for w in stack(world) {
-        let before = *world.get::<UiWindow>(w).unwrap();
-        let mut s = window_state(world, w);
+    let parent = root_frame(registry, screen).0;
+    let scale = registry.get::<UiRoot>(screen).map_or(1.0, |r| r.scale);
+    for w in stack(registry) {
+        let before = *registry.get::<UiWindow>(w).unwrap();
+        let mut s = window_state(registry, w);
         if s.pending != PLACE_NONE {
-            place_popup(world, w, &s, parent);
+            place_popup(registry, w, &s, parent);
             s.pending = PLACE_NONE;
-            set_window_state(world, w, s);
+            set_window_state(registry, w, s);
         } else {
-            let size = fit_size(world, w, before.size);
+            let size = fit_size(registry, w, before.size);
             if size != before.size {
-                world.get_mut::<UiWindow>(w).unwrap().size = size;
+                registry.get_mut::<UiWindow>(w).unwrap().size = size;
             }
         }
-        let win = *world.get::<UiWindow>(w).unwrap();
+        let win = *registry.get::<UiWindow>(w).unwrap();
         changed |= win.size != before.size || win.position != before.position;
-        let root = *world.get::<UiRoot>(w).unwrap();
+        let root = *registry.get::<UiRoot>(w).unwrap();
         if root.size != win.size || root.scale != scale {
-            *world.get_mut::<UiRoot>(w).unwrap() = UiRoot {
+            *registry.get_mut::<UiRoot>(w).unwrap() = UiRoot {
                 size: win.size,
                 scale,
                 ..root

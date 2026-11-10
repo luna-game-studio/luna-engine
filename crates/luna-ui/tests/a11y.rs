@@ -10,16 +10,16 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn services(ui: &mut UiTestApp) -> Services {
-    luna_platform_module::services(ui.world()).unwrap()
+    luna_platform_module::services(ui.registry()).unwrap()
 }
 
 /// A node of `kind` placed at (10, 10), 100 × 30, under the screen root, laid out.
 fn spawn(ui: &mut UiTestApp, kind: &str, text: &str) -> Entity {
     let root = ui.root;
     let e = ui.spawn(kind, root);
-    text::set_text(ui.world(), e, text);
-    set_position(ui.world(), e, [10.0, 10.0], false).unwrap();
-    set_size(ui.world(), e, [100.0, 30.0], false).unwrap();
+    text::set_text(ui.registry(), e, text);
+    set_position(ui.registry(), e, [10.0, 10.0], false).unwrap();
+    set_size(ui.registry(), e, [100.0, 30.0], false).unwrap();
     ui.step();
     e
 }
@@ -72,12 +72,12 @@ fn buttons_show_their_kind_and_state() {
     let switch = spawn(&mut ui, "check_button", "Music");
     let link = spawn(&mut ui, "link_button", "Site");
     let radio = spawn(&mut ui, "check_box", "A");
-    let group = ui.world().spawn((UiButtonGroup::default(),));
+    let group = ui.registry().spawn((UiButtonGroup::default(),));
     ui.get_mut::<UiPressable>(radio).group = Some(group);
     ui.get_mut::<UiPressable>(check).pressed = true;
     ui.get_mut::<UiPressable>(link).disabled = true;
-    let uri = ui.world().register_blob("luna-ui::uri");
-    ui.world()
+    let uri = ui.registry().register_blob("luna-ui::uri");
+    ui.registry()
         .set_blob(link, uri, b"https://example.com".to_vec());
     ui.step();
     let n = node(&mut ui, check);
@@ -103,7 +103,7 @@ fn buttons_show_their_kind_and_state() {
 fn ranges_show_their_value_and_take_steps() {
     let mut ui = UiTestApp::new();
     let slider = spawn(&mut ui, "hslider", "");
-    widgets::range::set_value(ui.world(), slider, 40.0).unwrap();
+    widgets::range::set_value(ui.registry(), slider, 40.0).unwrap();
     let progress = spawn(&mut ui, "progress_bar", "");
     let bar = spawn(&mut ui, "vscroll_bar", "");
     let spin = spawn(&mut ui, "spin_box", "");
@@ -134,8 +134,8 @@ fn labels_and_text_fields_show_their_text() {
     let n = node(&mut ui, label);
     assert_eq!((n.role(), n.value()), (Role::Label, Some("Score: 3")));
     let field = spawn(&mut ui, "line_edit", "hello");
-    let placeholder = ui.world().register_blob("luna-ui::placeholder");
-    ui.world().set_blob(field, placeholder, b"Name".to_vec());
+    let placeholder = ui.registry().register_blob("luna-ui::placeholder");
+    ui.registry().set_blob(field, placeholder, b"Name".to_vec());
     ui.step();
     let tree = ui.a11y_tree();
     let n = tree.node(field);
@@ -165,7 +165,7 @@ fn rich_text_shows_its_text_without_tags_and_its_scrolling() {
     let n = node(&mut ui, e);
     assert_eq!(n.value(), Some("Bold move"));
     assert_eq!(n.scroll_y(), None, "no scrolling while the text fits");
-    rich_text_append(ui.world(), e, "\nmore\nand more\nlines").unwrap();
+    rich_text_append(ui.registry(), e, "\nmore\nand more\nlines").unwrap();
     ui.step();
     let n = node(&mut ui, e);
     assert_eq!(n.value(), Some("Bold move\nmore\nand more\nlines"));
@@ -183,10 +183,10 @@ fn lists_tabs_and_menus_expose_their_items() {
     let list = spawn(&mut ui, "item_list", "");
     let a = ui.spawn("list_item", list);
     let b = ui.spawn("list_item", list);
-    text::set_text(ui.world(), a, "Apple");
-    text::set_text(ui.world(), b, "Pear");
+    text::set_text(ui.registry(), a, "Apple");
+    text::set_text(ui.registry(), b, "Pear");
     ui.step();
-    select_item(ui.world(), list, b, true).unwrap();
+    select_item(ui.registry(), list, b, true).unwrap();
     ui.step();
     let tree = ui.a11y_tree();
     assert_eq!(tree.node(list).role(), Role::ListBox);
@@ -199,9 +199,9 @@ fn lists_tabs_and_menus_expose_their_items() {
     assert_eq!((n.position_in_set(), n.size_of_set()), (Some(2), Some(2)));
 
     let bar = spawn(&mut ui, "tab_bar", "");
-    let one = add_tab(ui.world(), bar, "One").unwrap();
-    let two = add_tab(ui.world(), bar, "Two").unwrap();
-    set_current_tab(ui.world(), bar, 1).unwrap();
+    let one = add_tab(ui.registry(), bar, "One").unwrap();
+    let two = add_tab(ui.registry(), bar, "Two").unwrap();
+    set_current_tab(ui.registry(), bar, 1).unwrap();
     ui.step();
     let tree = ui.a11y_tree();
     assert_eq!(tree.node(bar).role(), Role::TabList);
@@ -212,18 +212,18 @@ fn lists_tabs_and_menus_expose_their_items() {
     );
     assert_eq!(tree.node(one).is_selected(), Some(false));
 
-    let menu = luna_ui::spawn(ui.world(), "popup_menu", None).unwrap();
-    let open = widgets::menu::add_item(ui.world(), menu, "Open", 1).unwrap();
+    let menu = luna_ui::spawn(ui.registry(), "popup_menu", None).unwrap();
+    let open = widgets::menu::add_item(ui.registry(), menu, "Open", 1).unwrap();
     let wrap = widgets::menu::add_check_item(
-        ui.world(),
+        ui.registry(),
         menu,
         "Wrap",
         2,
         widgets::menu::CHECKABLE_CHECK_BOX,
     )
     .unwrap();
-    widgets::menu::add_separator(ui.world(), menu, "", 3).unwrap();
-    popup(ui.world(), menu, [0.0, 0.0, 100.0, 100.0]).unwrap();
+    widgets::menu::add_separator(ui.registry(), menu, "", 3).unwrap();
+    popup(ui.registry(), menu, [0.0, 0.0, 100.0, 100.0]).unwrap();
     ui.step();
     let tree = ui.a11y_tree();
     assert!(tree.nodes[&WINDOW_NODE].children().contains(&node_id(menu)));
@@ -246,12 +246,12 @@ fn lists_tabs_and_menus_expose_their_items() {
 fn a11y_overrides_name_describe_and_recast_a_node() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "X");
-    let name = ui.world().register_blob(a11y::A11Y_NAME);
-    let desc = ui.world().register_blob(a11y::A11Y_DESCRIPTION);
-    ui.world().set_blob(b, name, b"Close".to_vec());
-    ui.world().set_blob(b, desc, b"Closes the window".to_vec());
-    let region = ui.world().intern("region").0;
-    ui.world().insert(
+    let name = ui.registry().register_blob(a11y::A11Y_NAME);
+    let desc = ui.registry().register_blob(a11y::A11Y_DESCRIPTION);
+    ui.registry().set_blob(b, name, b"Close".to_vec());
+    ui.registry().set_blob(b, desc, b"Closes the window".to_vec());
+    let region = ui.registry().intern("region").0;
+    ui.registry().insert(
         b,
         (UiA11y {
             role: region,
@@ -265,9 +265,9 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
         (Some("Close"), Some("Closes the window"))
     );
     assert_eq!(n.role(), Role::Region);
-    assert_eq!(a11y::role_of(ui.world(), b), "region");
+    assert_eq!(a11y::role_of(ui.registry(), b), "region");
     let title = spawn(&mut ui, "label", "Dialog");
-    a11y::set_relations(ui.world(), b, &[(a11y::REL_LABELLED_BY, title)]);
+    a11y::set_relations(ui.registry(), b, &[(a11y::REL_LABELLED_BY, title)]);
     ui.step();
     assert_eq!(node(&mut ui, b).labelled_by(), [node_id(title)]);
 }
@@ -277,14 +277,14 @@ fn the_focus_is_the_focus_owner_or_its_current_item() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     assert_eq!(ui.a11y_tree().focus, WINDOW_NODE);
-    grab_focus(ui.world(), b).unwrap();
+    grab_focus(ui.registry(), b).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().focus, node_id(b));
     let list = spawn(&mut ui, "item_list", "");
     let item = ui.spawn("list_item", list);
     ui.step();
-    select_item(ui.world(), list, item, true).unwrap();
-    grab_focus(ui.world(), list).unwrap();
+    select_item(ui.registry(), list, item, true).unwrap();
+    grab_focus(ui.registry(), list).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().focus, node_id(item));
 }
@@ -321,7 +321,7 @@ fn a_reader_gets_the_whole_tree_then_only_what_changed() {
         "an unchanged frame sends nothing"
     );
 
-    text::set_text(ui.world(), b, "three");
+    text::set_text(ui.registry(), b, "three");
     ui.step();
     let updates = services(&mut ui).take_a11y_updates();
     assert_eq!(updates.len(), 1);
@@ -330,7 +330,7 @@ fn a_reader_gets_the_whole_tree_then_only_what_changed() {
     mirror.apply(updates[0].clone());
     assert_eq!(mirror, ui.a11y_tree());
 
-    ui.world().despawn(a);
+    ui.registry().despawn(a);
     let c = spawn(&mut ui, "button", "new");
     let updates = services(&mut ui).take_a11y_updates();
     for u in updates {
@@ -344,25 +344,25 @@ fn a_reader_gets_the_whole_tree_then_only_what_changed() {
 #[test]
 fn shown_and_hidden_windows_join_and_leave_the_readers_tree() {
     let mut ui = UiTestApp::new();
-    let w = luna_ui::spawn(ui.world(), "window", None).unwrap();
+    let w = luna_ui::spawn(ui.registry(), "window", None).unwrap();
     let inner = ui.spawn("button", w);
-    text::set_text(ui.world(), inner, "Inside");
+    text::set_text(ui.registry(), inner, "Inside");
     ui.step();
-    hide_window(ui.world(), w).unwrap();
+    hide_window(ui.registry(), w).unwrap();
     ui.step();
     let mut mirror = attach(&mut ui);
     assert!(
         mirror.get(w).is_none(),
         "a hidden window is not in the tree"
     );
-    popup(ui.world(), w, [10.0, 10.0, 200.0, 100.0]).unwrap();
+    popup(ui.registry(), w, [10.0, 10.0, 200.0, 100.0]).unwrap();
     ui.step();
     for u in services(&mut ui).take_a11y_updates() {
         mirror.apply(u);
     }
     assert_eq!(mirror, ui.a11y_tree());
     assert_eq!(mirror.node(inner).label(), Some("Inside"));
-    hide_window(ui.world(), w).unwrap();
+    hide_window(ui.registry(), w).unwrap();
     ui.step();
     for u in services(&mut ui).take_a11y_updates() {
         mirror.apply(u);
@@ -433,7 +433,7 @@ fn text_fields_take_values_selections_and_replacements() {
     let field = spawn(&mut ui, "line_edit", "");
     ui.events();
     act(&mut ui, field, "set_value", value("hello world"));
-    assert_eq!(text::text(ui.world(), field), "hello world");
+    assert_eq!(text::text(ui.registry(), field), "hello world");
     assert_eq!(ui.take(&["text_changed"]), [("text_changed".into(), field)]);
     act(
         &mut ui,
@@ -445,7 +445,7 @@ fn text_fields_take_values_selections_and_replacements() {
         },
     );
     act(&mut ui, field, "replace_selected_text", value("luna"));
-    assert_eq!(text::text(ui.world(), field), "hello luna");
+    assert_eq!(text::text(ui.registry(), field), "hello luna");
 }
 
 #[test]
@@ -453,22 +453,22 @@ fn focus_and_items_follow_reader_actions() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     act(&mut ui, b, "focus", A11yData::None);
-    assert_eq!(focus_owner(&ui.app.world, ui.root), Some(b));
+    assert_eq!(focus_owner(&ui.app.registry, ui.root), Some(b));
     act(&mut ui, b, "blur", A11yData::None);
-    assert_eq!(focus_owner(&ui.app.world, ui.root), None);
+    assert_eq!(focus_owner(&ui.app.registry, ui.root), None);
 
     let bar = spawn(&mut ui, "tab_bar", "");
-    add_tab(ui.world(), bar, "One").unwrap();
-    let two = add_tab(ui.world(), bar, "Two").unwrap();
+    add_tab(ui.registry(), bar, "One").unwrap();
+    let two = add_tab(ui.registry(), bar, "Two").unwrap();
     ui.step();
     act(&mut ui, two, "click", A11yData::None);
-    assert_eq!(current_tab(ui.world(), bar), 1);
+    assert_eq!(current_tab(ui.registry(), bar), 1);
 
     let list = spawn(&mut ui, "item_list", "");
     let item = ui.spawn("list_item", list);
     ui.step();
     act(&mut ui, item, "focus", A11yData::None);
-    assert_eq!(selected_items(ui.world(), list), [item]);
+    assert_eq!(selected_items(ui.registry(), list), [item]);
 
     let fold = spawn(&mut ui, "foldable", "More");
     act(&mut ui, fold, "collapse", A11yData::None);
@@ -482,12 +482,12 @@ fn a_reader_reaches_nodes_that_only_take_focus_for_it() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     ui.get_mut::<UiFocus>(b).mode = FOCUS_ACCESSIBILITY;
-    assert!(grab_focus(ui.world(), b).is_err(), "no reader, no focus");
+    assert!(grab_focus(ui.registry(), b).is_err(), "no reader, no focus");
     attach(&mut ui);
-    grab_focus(ui.world(), b).unwrap();
-    release_focus(ui.world(), b);
+    grab_focus(ui.registry(), b).unwrap();
+    release_focus(ui.registry(), b);
     ui.action("ui_focus_next");
-    assert_eq!(focus_owner(&ui.app.world, ui.root), Some(b));
+    assert_eq!(focus_owner(&ui.app.registry, ui.root), Some(b));
 }
 
 // Announcements.
@@ -497,14 +497,14 @@ fn announcements_go_to_the_live_region_without_a_reader_and_into_the_tree_with_o
     let mut ui = UiTestApp::new();
     ui.step();
     services(&mut ui).take_announcements();
-    a11y::announce(ui.world(), "Saved", false);
+    a11y::announce(ui.registry(), "Saved", false);
     ui.step();
     assert_eq!(
         services(&mut ui).take_announcements(),
         [("Saved".to_string(), false)]
     );
     attach(&mut ui);
-    a11y::announce(ui.world(), "Level up", true);
+    a11y::announce(ui.registry(), "Level up", true);
     ui.step();
     let tree = ui.a11y_tree();
     let spoken = tree
@@ -523,7 +523,7 @@ fn focus_changes_are_announced_without_a_reader() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     services(&mut ui).take_announcements();
-    grab_focus(ui.world(), b).unwrap();
+    grab_focus(ui.registry(), b).unwrap();
     ui.step();
     assert_eq!(
         services(&mut ui).take_announcements(),
@@ -538,19 +538,19 @@ fn arrows_on_a_focused_split_dragger_move_its_bar() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let s = ui.spawn("hsplit", root);
-    set_size(ui.world(), s, [500.0, 500.0], false).unwrap();
+    set_size(ui.registry(), s, [500.0, 500.0], false).unwrap();
     ui.spawn("control", s);
     ui.spawn("control", s);
     ui.step();
     attach(&mut ui);
-    let d = split_draggers(ui.world(), s)[0];
+    let d = split_draggers(ui.registry(), s)[0];
     assert_eq!(node(&mut ui, d).role(), Role::Splitter);
-    let before = split_offsets(ui.world(), s)[0];
-    grab_focus(ui.world(), d).unwrap();
+    let before = split_offsets(ui.registry(), s)[0];
+    grab_focus(ui.registry(), d).unwrap();
     ui.action("ui_right");
-    assert!(split_offsets(ui.world(), s)[0] > before);
+    assert!(split_offsets(ui.registry(), s)[0] > before);
     assert_eq!(
-        focus_owner(&ui.app.world, root),
+        focus_owner(&ui.app.registry, root),
         Some(d),
         "the arrow did not navigate"
     );
@@ -565,17 +565,17 @@ fn the_keyboard_drag_key_is_used_up() {
         preview: None,
         kind: 0,
     };
-    ui.world().insert(src, (source,));
-    let w = ui.world();
+    ui.registry().insert(src, (source,));
+    let w = ui.registry();
     let action = luna_platform_module::action(w, "ui_accessibility_drag_and_drop").unwrap();
     let blob = w.register_blob(luna_platform_module::BINDINGS);
     w.set_blob(action, blob, b"F12".to_vec());
-    grab_focus(ui.world(), src).unwrap();
-    let channel = unhandled_channel(ui.world());
-    let mut cursor = ui.world().channel_cursor(channel);
+    grab_focus(ui.registry(), src).unwrap();
+    let channel = unhandled_channel(ui.registry());
+    let mut cursor = ui.registry().channel_cursor(channel);
     ui.key("F12", true);
-    assert!(dragging(ui.world()));
-    let left = ui.world().read_events(&mut cursor).unwrap().count();
+    assert!(dragging(ui.registry()));
+    let left = ui.registry().read_events(&mut cursor).unwrap().count();
     assert_eq!(left, 0, "the press is handled");
 }
 
@@ -589,9 +589,9 @@ fn a_file_dialog_names_its_fields_lists_and_entries() {
     std::fs::write(dir.join("a.txt"), b"a").unwrap();
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = luna_ui::spawn(ui.world(), "file_dialog", None).unwrap();
-    set_current_dir(ui.world(), d, dir.to_str().unwrap()).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    let d = luna_ui::spawn(ui.registry(), "file_dialog", None).unwrap();
+    set_current_dir(ui.registry(), d, dir.to_str().unwrap()).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     let p = ui.get::<UiFileDialogParts>(d);
     let tree = ui.a11y_tree();
@@ -683,10 +683,10 @@ fn a_color_picker_shows_its_color_its_shape_and_named_controls() {
         );
     }
 
-    add_preset(ui.world(), p, [1.0, 0.0, 0.0, 1.0]).unwrap();
+    add_preset(ui.registry(), p, [1.0, 0.0, 0.0, 1.0]).unwrap();
     act(&mut ui, x.presets_toggle.unwrap(), "click", A11yData::None);
     ui.step();
-    let w = &ui.app.world;
+    let w = &ui.app.registry;
     let swatch = w
         .descendants(p)
         .find(|&e| w.get::<UiColorSwatch>(e).is_some())
@@ -743,10 +743,10 @@ fn a_color_picker_button_opens_a_dialog_and_shows_its_color() {
 /// side; returns the node and the child.
 fn graph_node(ui: &mut UiTestApp, g: Entity, title: &str, x: f32) -> (Entity, Entity) {
     let n = ui.spawn("graph_node", g);
-    text::set_text(ui.world(), n, title);
+    text::set_text(ui.registry(), n, title);
     ui.get_mut::<UiGraphElement>(n).position_offset = [x, 0.0];
     let c = ui.spawn("label", n);
-    text::set_text(ui.world(), c, "value");
+    text::set_text(ui.registry(), c, "value");
     let slot = GraphSlot {
         enable_left: true,
         type_left: 1,
@@ -754,16 +754,16 @@ fn graph_node(ui: &mut UiTestApp, g: Entity, title: &str, x: f32) -> (Entity, En
         type_right: 1,
         ..GraphSlot::default()
     };
-    set_graph_slot(ui.world(), n, 0, slot).unwrap();
+    set_graph_slot(ui.registry(), n, 0, slot).unwrap();
     (n, c)
 }
 
 /// A graph edit of 800 × 600 without its toolbar, whose port type 1 is named `Float`.
 fn graph(ui: &mut UiTestApp) -> Entity {
     let g = ui.spawn("graph_edit", ui.root);
-    set_size(ui.world(), g, [800.0, 600.0], false).unwrap();
+    set_size(ui.registry(), g, [800.0, 600.0], false).unwrap();
     ui.get_mut::<UiGraphEdit>(g).show_menu = false;
-    set_graph_type_name(ui.world(), g, 1, "Float").unwrap();
+    set_graph_type_name(ui.registry(), g, 1, "Float").unwrap();
     g
 }
 
@@ -774,9 +774,9 @@ fn graph_nodes_tell_their_title_slots_ports_and_connections() {
     let (a, a_child) = graph_node(&mut ui, g, "Add", 0.0);
     let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
     let f = ui.spawn("graph_frame", g);
-    text::set_text(ui.world(), f, "Math");
-    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
-    set_graph_element_selected(ui.world(), b, true).unwrap();
+    text::set_text(ui.registry(), f, "Math");
+    connect_graph_nodes(ui.registry(), g, a, 0, b, 0, false).unwrap();
+    set_graph_element_selected(ui.registry(), b, true).unwrap();
     ui.step();
     ui.step();
     let tree = ui.a11y_tree();
@@ -817,7 +817,7 @@ fn a_reader_walks_graph_slots_and_connects_them_with_custom_actions() {
     let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
     ui.step();
     attach(&mut ui);
-    grab_focus(ui.world(), a).unwrap();
+    grab_focus(ui.registry(), a).unwrap();
     ui.step();
     ui.action("ui_down");
     assert_eq!(
@@ -837,14 +837,14 @@ fn a_reader_walks_graph_slots_and_connects_them_with_custom_actions() {
     let asked = ui.take(&["connection_request"]);
     assert_eq!(asked, [("connection_request".to_string(), g)]);
 
-    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
+    connect_graph_nodes(ui.registry(), g, a, 0, b, 0, false).unwrap();
     ui.step();
     assert_eq!(
         node(&mut ui, a).description(),
         Some("slot 1 of 1, input port Float, output port Float connected to Mul")
     );
     act(&mut ui, a, "custom_action", A11yData::Custom { id: 3 });
-    assert_eq!(focus_owner(&ui.app.world, ui.root), Some(b));
+    assert_eq!(focus_owner(&ui.app.registry, ui.root), Some(b));
 }
 
 #[test]
@@ -865,9 +865,9 @@ fn a_video_player_tells_whether_it_plays() {
 fn a_sub_viewport_host_holds_the_root_it_shows() {
     let mut ui = UiTestApp::new();
     let h = spawn(&mut ui, "sub_viewport_container", "");
-    let (root, _) = luna_ui::draw::spawn_offscreen_root(ui.world(), [64, 64], 1.0);
+    let (root, _) = luna_ui::draw::spawn_offscreen_root(ui.registry(), [64, 64], 1.0);
     let b = ui.spawn("button", root);
-    text::set_text(ui.world(), b, "Inside");
+    text::set_text(ui.registry(), b, "Inside");
     ui.get_mut::<UiSubViewportHost>(h).root = Some(root);
     ui.step();
     let tree = ui.a11y_tree();
@@ -881,7 +881,7 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
     use luna_ui::widgets::text_edit::{text_edit, text_edit_buffer};
     let mut ui = UiTestApp::new();
     let area = spawn(&mut ui, "text_edit", "one\ntwo");
-    text_edit(ui.world(), area, |t| t.select((0, 1), (1, 2), 0)).unwrap();
+    text_edit(ui.registry(), area, |t| t.select((0, 1), (1, 2), 0)).unwrap();
     ui.step();
     let tree = ui.a11y_tree();
     let n = tree.node(area);
@@ -907,17 +907,17 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
             focus: 5,
         },
     );
-    let b = text_edit_buffer(ui.world(), area).unwrap();
+    let b = text_edit_buffer(ui.registry(), area).unwrap();
     assert_eq!(b.selected_text(None), "e\nt");
     act(&mut ui, area, "replace_selected_text", value("-"));
-    assert_eq!(text::text(ui.world(), area), "on-wo");
+    assert_eq!(text::text(ui.registry(), area), "on-wo");
     act(&mut ui, area, "set_value", value("a\nb"));
-    assert_eq!(text::text(ui.world(), area), "a\nb");
+    assert_eq!(text::text(ui.registry(), area), "a\nb");
     ui.get_mut::<UiTextEdit>(area).editable = false;
     ui.step();
     assert!(node(&mut ui, area).is_read_only());
     act(&mut ui, area, "set_value", value("no"));
-    assert_eq!(text::text(ui.world(), area), "a\nb");
+    assert_eq!(text::text(ui.registry(), area), "a\nb");
 }
 
 #[test]
@@ -928,7 +928,7 @@ fn code_edits_read_as_multi_line_text_with_their_folded_lines_kept() {
     let e = spawn(&mut ui, "code_edit", "if x:\n\ty\nz");
     ui.get_mut::<UiCodeEdit>(e).line_folding = true;
     ui.step();
-    text_edit(ui.world(), e, |t| t.fold_line(0)).unwrap();
+    text_edit(ui.registry(), e, |t| t.fold_line(0)).unwrap();
     ui.step();
     let n = node(&mut ui, e);
     assert_eq!(n.role(), Role::MultilineTextInput);
@@ -937,13 +937,13 @@ fn code_edits_read_as_multi_line_text_with_their_folded_lines_kept() {
     assert!(n.supports_action(Action::SetValue));
     assert!(n.supports_action(Action::SetTextSelection));
     act(&mut ui, e, "set_value", value("a"));
-    assert_eq!(text::text(ui.world(), e), "a");
+    assert_eq!(text::text(ui.registry(), e), "a");
 }
 
 /// Writes blob `name` of `e`.
 fn put(ui: &mut UiTestApp, e: Entity, name: &str, bytes: &[u8]) {
-    let id = ui.world().register_blob(name);
-    ui.world().set_blob(e, id, bytes.to_vec());
+    let id = ui.registry().register_blob(name);
+    ui.registry().set_blob(e, id, bytes.to_vec());
 }
 
 /// The entity of each of `n`'s children.
@@ -969,8 +969,8 @@ fn a_code_edits_completion_is_a_list_box_its_options_selected_and_accepted_by_a_
     let mut ui = UiTestApp::new();
     let e = spawn(&mut ui, "code_edit", "");
     ui.get_mut::<UiCodeEdit>(e).code_completion = true;
-    text_edit(ui.world(), e, |t| t.insert_text_at_caret("i", None)).unwrap();
-    input::grab_focus(ui.world(), e).unwrap();
+    text_edit(ui.registry(), e, |t| t.insert_text_at_caret("i", None)).unwrap();
+    input::grab_focus(ui.registry(), e).unwrap();
     ui.step();
     let mut mirror = attach(&mut ui);
     let closed = node(&mut ui, e);
@@ -1042,7 +1042,7 @@ fn a_code_edits_completion_is_a_list_box_its_options_selected_and_accepted_by_a_
     assert_eq!(mirror, ui.a11y_tree());
     ui.events();
     act(&mut ui, items[0], "click", A11yData::None);
-    assert_eq!(text::text(ui.world(), e), "item_0");
+    assert_eq!(text::text(ui.registry(), e), "item_0");
     let action = ui
         .events()
         .into_iter()

@@ -12,15 +12,15 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn services(ui: &mut UiTestApp) -> Services {
-    luna_platform_module::services(ui.world()).unwrap()
+    luna_platform_module::services(ui.registry()).unwrap()
 }
 
 /// A button `text` at (10, 10), 50 × 20, under `parent`.
 fn button(ui: &mut UiTestApp, parent: Entity, text: &str) -> Entity {
     let e = ui.spawn("button", parent);
-    text::set_text(ui.world(), e, text);
-    set_position(ui.world(), e, [10.0, 10.0], false).unwrap();
-    set_size(ui.world(), e, [50.0, 20.0], false).unwrap();
+    text::set_text(ui.registry(), e, text);
+    set_position(ui.registry(), e, [10.0, 10.0], false).unwrap();
+    set_size(ui.registry(), e, [50.0, 20.0], false).unwrap();
     e
 }
 
@@ -38,13 +38,13 @@ fn scene() -> Scene {
     services(&mut ui).emulate_native_windows(1.0);
     let root = ui.root;
     let main = button(&mut ui, root, "Main");
-    let window = luna_ui::spawn(ui.world(), "window", None).unwrap();
+    let window = luna_ui::spawn(ui.registry(), "window", None).unwrap();
     ui.get_mut::<UiWindow>(window).force_native = true;
     let inside = button(&mut ui, window, "Inside");
-    popup(ui.world(), window, [100.0, 100.0, 80.0, 60.0]).unwrap();
+    popup(ui.registry(), window, [100.0, 100.0, 80.0, 60.0]).unwrap();
     ui.input(vec![]);
     ui.step();
-    assert!(overlay::is_native(ui.world(), window));
+    assert!(overlay::is_native(ui.registry(), window));
     Scene {
         ui,
         main,
@@ -70,7 +70,7 @@ fn a_native_windows_content_leaves_the_main_tree_for_a_tree_of_its_own() {
     assert!(tree.get(main).is_some());
     assert!(tree.get(window).is_none() && tree.get(inside).is_none());
 
-    let own = a11y::window_tree(ui.world(), window);
+    let own = a11y::window_tree(ui.registry(), window);
     assert_eq!(own.root, WINDOW_NODE);
     let top = &own.nodes[&WINDOW_NODE];
     assert_eq!(top.role(), Role::Window);
@@ -115,27 +115,27 @@ fn each_windows_reader_gets_its_own_tree_then_only_what_changed() {
     assert_eq!(first.len(), 1);
     assert!(first[0].tree.is_some(), "the whole tree first");
     mirror.apply(first[0].clone());
-    assert_eq!(mirror, a11y::window_tree(ui.world(), window));
+    assert_eq!(mirror, a11y::window_tree(ui.registry(), window));
     let mut main_mirror = A11yTree::default();
     for u in updates(&mut ui, 0) {
         main_mirror.apply(u);
     }
     assert_eq!(main_mirror, ui.a11y_tree());
 
-    text::set_text(ui.world(), inside, "Changed");
+    text::set_text(ui.registry(), inside, "Changed");
     ui.step();
     let changed = updates(&mut ui, id);
     assert_eq!(changed.len(), 1);
     let ids: Vec<_> = changed[0].nodes.iter().map(|n| n.0).collect();
     assert_eq!(ids, [node_id(inside)], "only the changed button");
     mirror.apply(changed[0].clone());
-    assert_eq!(mirror, a11y::window_tree(ui.world(), window));
+    assert_eq!(mirror, a11y::window_tree(ui.registry(), window));
     assert!(
         updates(&mut ui, 0).is_empty(),
         "the main window's reader hears nothing of it"
     );
 
-    text::set_text(ui.world(), main, "Other");
+    text::set_text(ui.registry(), main, "Other");
     ui.step();
     assert!(updates(&mut ui, id).is_empty());
     assert_eq!(updates(&mut ui, 0).len(), 1);
@@ -149,12 +149,12 @@ fn each_tree_has_the_focus_of_its_own_window() {
         window,
         inside,
     } = scene();
-    grab_focus(ui.world(), main).unwrap();
+    grab_focus(ui.registry(), main).unwrap();
     ui.step();
-    grab_focus(ui.world(), inside).unwrap();
+    grab_focus(ui.registry(), inside).unwrap();
     ui.step();
-    assert_eq!(overlay::focused_window(ui.world()), Some(window));
-    assert_eq!(a11y::window_tree(ui.world(), window).focus, node_id(inside));
+    assert_eq!(overlay::focused_window(ui.registry()), Some(window));
+    assert_eq!(a11y::window_tree(ui.registry(), window).focus, node_id(inside));
     assert_eq!(ui.a11y_tree().focus, node_id(main));
 
     let id = window.to_bits();
@@ -165,7 +165,7 @@ fn each_tree_has_the_focus_of_its_own_window() {
         mirror.apply(u);
     }
     assert_eq!(mirror.focus, node_id(inside));
-    release_focus(ui.world(), inside);
+    release_focus(ui.registry(), inside);
     ui.step();
     for u in updates(&mut ui, id) {
         mirror.apply(u);
@@ -197,7 +197,7 @@ fn a_window_turning_embedded_rejoins_the_main_readers_tree() {
     ui.get_mut::<UiWindow>(window).force_native = false;
     ui.input(vec![]);
     ui.step();
-    assert!(!overlay::is_native(ui.world(), window));
+    assert!(!overlay::is_native(ui.registry(), window));
     for u in updates(&mut ui, 0) {
         mirror.apply(u);
     }
@@ -209,11 +209,11 @@ fn a_window_turning_embedded_rejoins_the_main_readers_tree() {
 
 /// Shows a forced-native popup owned by `owner` at `rect`, holding a button `Item`.
 fn native_popup(ui: &mut UiTestApp, owner: Entity, rect: [f32; 4]) -> (Entity, Entity) {
-    let p = luna_ui::spawn(ui.world(), "popup", None).unwrap();
+    let p = luna_ui::spawn(ui.registry(), "popup", None).unwrap();
     ui.get_mut::<UiWindow>(p).force_native = true;
     ui.get_mut::<UiWindow>(p).owner = Some(owner);
     let item = button(ui, p, "Item");
-    popup(ui.world(), p, rect).unwrap();
+    popup(ui.registry(), p, rect).unwrap();
     ui.input(vec![]);
     ui.step();
     (p, item)
@@ -233,9 +233,9 @@ fn a_native_popup_that_never_takes_the_focus_is_read_in_its_owners_tree() {
         inside,
     } = scene();
     let (p, item) = native_popup(&mut ui, main, [300.0, 200.0, 80.0, 60.0]);
-    let flags = ui.world().get::<NativeWindow>(p).unwrap().flags;
+    let flags = ui.registry().get::<NativeWindow>(p).unwrap().flags;
     assert!(!takes_focus(flags), "an OS popup");
-    let flags = ui.world().get::<NativeWindow>(window).unwrap().flags;
+    let flags = ui.registry().get::<NativeWindow>(window).unwrap().flags;
     assert!(takes_focus(flags), "an OS window");
     let tree = ui.a11y_tree();
     assert!(
@@ -247,7 +247,7 @@ fn a_native_popup_that_never_takes_the_focus_is_read_in_its_owners_tree() {
     assert!(tree.get(window).is_none(), "a tree of its own");
 
     let (q, inner) = native_popup(&mut ui, inside, [120.0, 130.0, 50.0, 40.0]);
-    let own = a11y::window_tree(ui.world(), window);
+    let own = a11y::window_tree(ui.registry(), window);
     assert_eq!(
         own.nodes[&WINDOW_NODE].children(),
         [node_id(window), node_id(q)],
@@ -260,7 +260,7 @@ fn a_native_popup_that_never_takes_the_focus_is_read_in_its_owners_tree() {
     );
     assert_eq!(own.node(inner).label(), Some("Item"));
     assert!(ui.a11y_tree().get(q).is_none());
-    grab_focus(ui.world(), inner).unwrap();
+    grab_focus(ui.registry(), inner).unwrap();
     ui.step();
-    assert_eq!(a11y::window_tree(ui.world(), window).focus, node_id(inner));
+    assert_eq!(a11y::window_tree(ui.registry(), window).focus, node_id(inner));
 }

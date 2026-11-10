@@ -13,7 +13,7 @@
 //! request, and its parent window taking the focus (a non-exclusive popup dialog) emit `canceled`
 //! and hide it at the end of the frame; a button added with an action emits `custom_action`.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::layout::arrangers::{Kid, Me, add_spacer, kid, largest};
 use crate::overlay::*;
@@ -119,13 +119,13 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, WRONG_PHASE};
     let is_dialog =
-        |w: &World, e: Option<Entity>| e.filter(|&e| w.contains(e) && dialog_of(w, e).is_ok());
+        |w: &Registry, e: Option<Entity>| e.filter(|&e| w.contains(e) && dialog_of(w, e).is_ok());
     let added = match call.entry {
         0 => {
             let Ok(i) = call.input::<DialogAddButton>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(d) = is_dialog(w, i.dialog) else {
@@ -139,7 +139,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<DialogNode>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(d) = is_dialog(w, i.dialog) else {
@@ -151,7 +151,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<DialogButtonOf>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(d) = is_dialog(w, i.dialog) else {
@@ -172,13 +172,13 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiDialog>();
-    world.register::<UiDialogButton>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiDialog>();
+    registry.register::<UiDialogButton>();
 }
 
 /// Defines the kinds `accept_dialog` and `confirmation_dialog` when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
+pub(crate) fn define_kinds(registry: &mut Registry) {
     let root = UiRoot {
         kind: ROOT_WINDOW,
         layer: WINDOW_LAYER,
@@ -195,10 +195,10 @@ pub(crate) fn define_kinds(world: &mut World) {
         clamp_to_embedder: true,
         ..UiWindow::default()
     };
-    if let Some(e) = kinds::define(world, "accept_dialog", "AcceptDialog") {
-        world.insert(e, (root, window, hidden, UiDialog::default()));
+    if let Some(e) = kinds::define(registry, "accept_dialog", "AcceptDialog") {
+        registry.insert(e, (root, window, hidden, UiDialog::default()));
     }
-    if let Some(e) = kinds::define(world, "confirmation_dialog", "ConfirmationDialog") {
+    if let Some(e) = kinds::define(registry, "confirmation_dialog", "ConfirmationDialog") {
         let window = UiWindow {
             min_size: [200.0, 70.0],
             size: [200.0, 100.0],
@@ -208,13 +208,13 @@ pub(crate) fn define_kinds(world: &mut World) {
             with_cancel: true,
             ..UiDialog::default()
         };
-        world.insert(e, (root, window, hidden, dialog));
+        registry.insert(e, (root, window, hidden, dialog));
     }
 }
 
 /// The theme items a dialog reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiDialog>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -226,83 +226,83 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn dialog_of(world: &World, d: Entity) -> Result<UiDialog, String> {
-    world
+fn dialog_of(registry: &Registry, d: Entity) -> Result<UiDialog, String> {
+    registry
         .get::<UiDialog>(d)
         .copied()
-        .filter(|_| world.get::<UiNode>(d).is_some())
+        .filter(|_| registry.get::<UiNode>(d).is_some())
         .ok_or_else(|| format!("entity {} is no dialog", d.to_bits()))
 }
 
 /// The part of `d` named `name`.
-fn part(world: &World, d: Entity, name: &str) -> Option<Entity> {
-    let name = world.symbol(name)?.0;
-    tree::children(world, d).into_iter().find(|&k| {
-        world
+fn part(registry: &Registry, d: Entity, name: &str) -> Option<Entity> {
+    let name = registry.symbol(name)?.0;
+    tree::children(registry, d).into_iter().find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_some_and(|p| p.owner == Some(d) && p.part == name)
     })
 }
 
 /// The label showing the text of dialog `d` (Godot's `get_label`).
-pub fn dialog_label(world: &World, d: Entity) -> Option<Entity> {
-    part(world, d, MESSAGE_PART)
+pub fn dialog_label(registry: &Registry, d: Entity) -> Option<Entity> {
+    part(registry, d, MESSAGE_PART)
 }
 
 /// The panel drawing the background of dialog `d`.
-pub fn dialog_background(world: &World, d: Entity) -> Option<Entity> {
-    part(world, d, BACKGROUND_PART)
+pub fn dialog_background(registry: &Registry, d: Entity) -> Option<Entity> {
+    part(registry, d, BACKGROUND_PART)
 }
 
 /// The buttons of dialog `d` in row order, left to right.
-pub fn dialog_buttons(world: &World, d: Entity) -> Vec<Entity> {
-    let Some(row) = part(world, d, BUTTONS_PART) else {
+pub fn dialog_buttons(registry: &Registry, d: Entity) -> Vec<Entity> {
+    let Some(row) = part(registry, d, BUTTONS_PART) else {
         return vec![];
     };
-    let kids = tree::children(world, row).into_iter();
+    let kids = tree::children(registry, row).into_iter();
     kids.filter(|&b| {
-        world
+        registry
             .get::<UiDialogButton>(b)
             .is_some_and(|x| x.dialog == Some(d))
     })
     .collect()
 }
 
-fn with_role(world: &World, d: Entity, role: u8) -> Option<Entity> {
-    dialog_buttons(world, d).into_iter().find(|&b| {
-        world
+fn with_role(registry: &Registry, d: Entity, role: u8) -> Option<Entity> {
+    dialog_buttons(registry, d).into_iter().find(|&b| {
+        registry
             .get::<UiDialogButton>(b)
             .is_some_and(|x| x.role == role)
     })
 }
 
 /// The OK button of dialog `d` (Godot's `get_ok_button`).
-pub fn dialog_ok_button(world: &World, d: Entity) -> Option<Entity> {
-    with_role(world, d, DIALOG_BUTTON_OK)
+pub fn dialog_ok_button(registry: &Registry, d: Entity) -> Option<Entity> {
+    with_role(registry, d, DIALOG_BUTTON_OK)
 }
 
 /// The first Cancel button of dialog `d` (Godot's `get_cancel_button`).
-pub fn dialog_cancel_button(world: &World, d: Entity) -> Option<Entity> {
-    with_role(world, d, DIALOG_BUTTON_CANCEL)
+pub fn dialog_cancel_button(registry: &Registry, d: Entity) -> Option<Entity> {
+    with_role(registry, d, DIALOG_BUTTON_CANCEL)
 }
 
 /// Spawns a part of kind `kind` named `name` under dialog `d`, last or before `before`.
 fn make_part(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     kind: &str,
     name: &str,
     before: Option<Entity>,
 ) -> Entity {
-    let p = spawn(world, kind, Some(d)).expect("a dialog is a node");
+    let p = spawn(registry, kind, Some(d)).expect("a dialog is a node");
     if let Some(b) = before {
-        world
+        registry
             .move_before(p, b)
             .expect("a part moves among its dialog's children");
     }
-    world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-    let part = world.intern(name).0;
-    world.insert(
+    registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+    let part = registry.intern(name).0;
+    registry.insert(
         p,
         (UiPart {
             owner: Some(d),
@@ -312,61 +312,61 @@ fn make_part(
     p
 }
 
-fn set_text(world: &mut World, e: Entity, text: &str) {
-    let blob = world.register_blob(TEXT_BLOB);
-    world.set_blob(e, blob, text.as_bytes().to_vec());
+fn set_text(registry: &mut Registry, e: Entity, text: &str) {
+    let blob = registry.register_blob(TEXT_BLOB);
+    registry.set_blob(e, blob, text.as_bytes().to_vec());
 }
 
 /// Makes the parts of dialog `d` unless it has its button row.
-fn ensure_parts(world: &mut World, d: Entity) {
-    if part(world, d, BUTTONS_PART).is_some() {
+fn ensure_parts(registry: &mut Registry, d: Entity) {
+    if part(registry, d, BUTTONS_PART).is_some() {
         return;
     }
-    let first = tree::children(world, d).first().copied();
-    make_part(world, d, "panel", BACKGROUND_PART, first);
-    let label = make_part(world, d, "label", MESSAGE_PART, first);
-    world.get_mut::<UiFocus>(label).unwrap().mode = FOCUS_ACCESSIBILITY;
-    let row = make_part(world, d, "hbox", BUTTONS_PART, None);
-    add_spacer(world, row, false).expect("the row is a box");
-    let ok = spawn(world, "button", Some(row)).expect("the row is a node");
-    set_text(world, ok, "OK");
-    let spacer = add_spacer(world, row, false).expect("the row is a box");
+    let first = tree::children(registry, d).first().copied();
+    make_part(registry, d, "panel", BACKGROUND_PART, first);
+    let label = make_part(registry, d, "label", MESSAGE_PART, first);
+    registry.get_mut::<UiFocus>(label).unwrap().mode = FOCUS_ACCESSIBILITY;
+    let row = make_part(registry, d, "hbox", BUTTONS_PART, None);
+    add_spacer(registry, row, false).expect("the row is a box");
+    let ok = spawn(registry, "button", Some(row)).expect("the row is a node");
+    set_text(registry, ok, "OK");
+    let spacer = add_spacer(registry, row, false).expect("the row is a box");
     let button = UiDialogButton {
         dialog: Some(d),
         spacer: Some(spacer),
         action: 0,
         role: DIALOG_BUTTON_OK,
     };
-    world.insert(ok, (button,));
-    if world.get::<UiDialog>(d).is_some_and(|x| x.with_cancel) {
-        add_dialog_cancel_button(world, d, "").expect("a dialog");
+    registry.insert(ok, (button,));
+    if registry.get::<UiDialog>(d).is_some_and(|x| x.with_cancel) {
+        add_dialog_cancel_button(registry, d, "").expect("a dialog");
     }
 }
 
 fn add(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     text: &str,
     right: bool,
     action: &str,
     role: u8,
 ) -> Result<Entity, String> {
-    dialog_of(world, d)?;
-    ensure_parts(world, d);
-    let row = part(world, d, BUTTONS_PART).expect("the parts were made");
-    let b = spawn(world, "button", Some(row))?;
-    set_text(world, b, text);
+    dialog_of(registry, d)?;
+    ensure_parts(registry, d);
+    let row = part(registry, d, BUTTONS_PART).expect("the parts were made");
+    let b = spawn(registry, "button", Some(row))?;
+    set_text(registry, b, text);
     let spacer = if right {
-        add_spacer(world, row, false)?
+        add_spacer(registry, row, false)?
     } else {
-        let first = tree::children(world, row)[0];
-        world.move_before(b, first).map_err(|err| err.to_string())?;
-        add_spacer(world, row, true)?
+        let first = tree::children(registry, row)[0];
+        registry.move_before(b, first).map_err(|err| err.to_string())?;
+        add_spacer(registry, row, true)?
     };
     let action = if action.is_empty() {
         0
     } else {
-        world.intern(action).0
+        registry.intern(action).0
     };
     let button = UiDialogButton {
         dialog: Some(d),
@@ -374,7 +374,7 @@ fn add(
         action,
         role,
     };
-    world.insert(b, (button,));
+    registry.insert(b, (button,));
     Ok(b)
 }
 
@@ -382,20 +382,20 @@ fn add(
 /// spacer of its own. With an `action` its press makes the dialog emit `custom_action` (payload
 /// the action, `item` the button). Godot's `add_button`.
 pub fn add_dialog_button(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     text: &str,
     right: bool,
     action: &str,
 ) -> Result<Entity, String> {
-    add(world, d, text, right, action, DIALOG_BUTTON_OTHER)
+    add(registry, d, text, right, action, DIALOG_BUTTON_OTHER)
 }
 
 /// Whether Cancel goes right of OK (`UiSettings::swap_cancel_ok`).
-fn swap_cancel_ok(world: &World) -> bool {
-    let s = world.find_singleton(UI);
+fn swap_cancel_ok(registry: &Registry) -> bool {
+    let s = registry.find_singleton(UI);
     match s
-        .and_then(|s| world.get::<UiSettings>(s))
+        .and_then(|s| registry.get::<UiSettings>(s))
         .map(|s| s.swap_cancel_ok)
     {
         Some(SWAP_CANCEL_OK_OK_FIRST) => true,
@@ -408,20 +408,20 @@ fn swap_cancel_ok(world: &World) -> bool {
 /// last when `UiSettings::swap_cancel_ok` puts OK first. Its press cancels the dialog. Godot's
 /// `add_cancel_button`.
 pub fn add_dialog_cancel_button(
-    world: &mut World,
+    registry: &mut Registry,
     d: Entity,
     text: &str,
 ) -> Result<Entity, String> {
     let text = if text.is_empty() { "Cancel" } else { text };
-    let right = swap_cancel_ok(world);
-    add(world, d, text, right, "", DIALOG_BUTTON_CANCEL)
+    let right = swap_cancel_ok(registry);
+    add(registry, d, text, right, "", DIALOG_BUTTON_CANCEL)
 }
 
 /// Takes `button` out of the row of dialog `d`, leaving it without a parent, and despawns its
 /// spacer. Fails for the OK button and for a button of another dialog. Godot's `remove_button`.
-pub fn remove_dialog_button(world: &mut World, d: Entity, button: Entity) -> Result<(), String> {
-    dialog_of(world, d)?;
-    let b = world
+pub fn remove_dialog_button(registry: &mut Registry, d: Entity, button: Entity) -> Result<(), String> {
+    dialog_of(registry, d)?;
+    let b = registry
         .get::<UiDialogButton>(button)
         .copied()
         .filter(|b| b.dialog == Some(d))
@@ -429,60 +429,60 @@ pub fn remove_dialog_button(world: &mut World, d: Entity, button: Entity) -> Res
     if b.role == DIALOG_BUTTON_OK {
         return Err("the OK button cannot be removed".to_string());
     }
-    if let Some(s) = b.spacer.filter(|&s| world.contains(s)) {
-        world.despawn(s);
+    if let Some(s) = b.spacer.filter(|&s| registry.contains(s)) {
+        registry.despawn(s);
     }
-    world.remove::<UiDialogButton>(button);
-    world.detach(button).map_err(|err| err.to_string())
+    registry.remove::<UiDialogButton>(button);
+    registry.detach(button).map_err(|err| err.to_string())
 }
 
 /// Before each layout: makes missing parts and keeps the label's text and wrapping, the
 /// background's box, the buttons' minimum size and the spacers' visibility.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every dialog is visited each frame; follow change logs when dialogs are many.
-    let text = world.register_blob(TEXT_BLOB);
-    for (d, dl) in all::<UiDialog>(world) {
-        if world.get::<UiNode>(d).is_none() {
+    let text = registry.register_blob(TEXT_BLOB);
+    for (d, dl) in all::<UiDialog>(registry) {
+        if registry.get::<UiNode>(d).is_none() {
             continue;
         }
-        ensure_parts(world, d);
-        if let Some(label) = dialog_label(world, d) {
-            let message = world.blob(d, text).unwrap_or_default().to_vec();
-            if world.blob(label, text) != Some(&message[..]) {
-                world.set_blob(label, text, message);
+        ensure_parts(registry, d);
+        if let Some(label) = dialog_label(registry, d) {
+            let message = registry.blob(d, text).unwrap_or_default().to_vec();
+            if registry.blob(label, text) != Some(&message[..]) {
+                registry.set_blob(label, text, message);
             }
-            let old = *world.get::<UiLabel>(label).unwrap();
+            let old = *registry.get::<UiLabel>(label).unwrap();
             let autowrap = if dl.autowrap {
                 text::AUTOWRAP_WORD
             } else {
                 text::AUTOWRAP_OFF
             };
             if old.autowrap != autowrap {
-                world.insert(label, (UiLabel { autowrap, ..old },));
+                registry.insert(label, (UiLabel { autowrap, ..old },));
             }
         }
-        if let Some(bg) = dialog_background(world, d) {
-            let panel = style::resolve(world, d, DATA_STYLEBOX, "panel", "");
-            style::set_override(world, bg, "panel", panel).expect("the background is a node");
+        if let Some(bg) = dialog_background(registry, d) {
+            let panel = style::resolve(registry, d, DATA_STYLEBOX, "panel", "");
+            style::set_override(registry, bg, "panel", panel).expect("the background is a node");
         }
-        let int = |w: &World, name| match style::resolve(w, d, DATA_CONSTANT, name, "") {
+        let int = |w: &Registry, name| match style::resolve(w, d, DATA_CONSTANT, name, "") {
             ThemeValue::Constant(v) => v as f32,
             _ => 0.0,
         };
         let min = [
-            int(world, "buttons_min_width"),
-            int(world, "buttons_min_height"),
+            int(registry, "buttons_min_width"),
+            int(registry, "buttons_min_height"),
         ];
-        for b in dialog_buttons(world, d) {
-            if world.get::<UiPlace>(b).is_some_and(|p| p.min_size != min) {
-                world.get_mut::<UiPlace>(b).unwrap().min_size = min;
+        for b in dialog_buttons(registry, d) {
+            if registry.get::<UiPlace>(b).is_some_and(|p| p.min_size != min) {
+                registry.get_mut::<UiPlace>(b).unwrap().min_size = min;
             }
-            let shown = world.get::<UiCanvas>(b).is_none_or(|c| c.visible);
-            let spacer = world.get::<UiDialogButton>(b).and_then(|x| x.spacer);
+            let shown = registry.get::<UiCanvas>(b).is_none_or(|c| c.visible);
+            let spacer = registry.get::<UiDialogButton>(b).and_then(|x| x.spacer);
             if let Some(s) = spacer
-                && let Some(&c) = world.get::<UiCanvas>(s).filter(|c| c.visible != shown)
+                && let Some(&c) = registry.get::<UiCanvas>(s).filter(|c| c.visible != shown)
             {
-                world.insert(
+                registry.insert(
                     s,
                     (UiCanvas {
                         visible: shown,
@@ -505,18 +505,18 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    pub fn of(world: &World, d: Entity) -> Dialog {
-        let b = value(world, d, DATA_STYLEBOX, "panel").entity();
-        let sb = b.and_then(|b| StyleBox::get(world, b));
-        let shown = |e: &Entity| world.get::<UiCanvas>(*e).is_none_or(|c| c.visible);
-        let row = part(world, d, BUTTONS_PART).filter(shown);
+    pub fn of(registry: &Registry, d: Entity) -> Dialog {
+        let b = value(registry, d, DATA_STYLEBOX, "panel").entity();
+        let sb = b.and_then(|b| StyleBox::get(registry, b));
+        let shown = |e: &Entity| registry.get::<UiCanvas>(*e).is_none_or(|c| c.visible);
+        let row = part(registry, d, BUTTONS_PART).filter(shown);
         Dialog {
             panel: std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s))),
-            sep: value(world, d, DATA_CONSTANT, "buttons_separation").int() as f32,
-            row: row.map_or([0.0; 2], |r| kid(world, r).bound_min()),
-            label: dialog_label(world, d)
+            sep: value(registry, d, DATA_CONSTANT, "buttons_separation").int() as f32,
+            row: row.map_or([0.0; 2], |r| kid(registry, r).bound_min()),
+            label: dialog_label(registry, d)
                 .filter(shown)
-                .map(|l| kid(world, l).bound_min()),
+                .map(|l| kid(registry, l).bound_min()),
         }
     }
 
@@ -554,23 +554,23 @@ impl Dialog {
 /// label over the content area, the row along the bottom inside the panel (Godot's
 /// `_update_child_rects`).
 pub(crate) fn place_parts(
-    world: &World,
+    registry: &Registry,
     d: Entity,
     dl: &Dialog,
     size: [f32; 2],
 ) -> Vec<(Entity, UiRect)> {
     let mut out = Vec::new();
-    if let Some(bg) = dialog_background(world, d) {
+    if let Some(bg) = dialog_background(registry, d) {
         let all = UiRect {
             position: [0.0; 2],
             size,
         };
         out.push((bg, all));
     }
-    if let Some(l) = dialog_label(world, d) {
+    if let Some(l) = dialog_label(registry, d) {
         out.push((l, dl.content(size)));
     }
-    if let Some(row) = part(world, d, BUTTONS_PART) {
+    if let Some(row) = part(registry, d, BUTTONS_PART) {
         let [l, _, r, b] = dl.panel;
         let rect = UiRect {
             position: [l, size[1] - b - dl.row[1]],
@@ -581,49 +581,49 @@ pub(crate) fn place_parts(
     out
 }
 
-fn signal(world: &mut World, kind: &str, cause: u32, d: Entity) {
-    let ev = events::event(world, kind, cause, d);
-    events::emit(world, ev, &[]);
+fn signal(registry: &mut Registry, kind: &str, cause: u32, d: Entity) {
+    let ev = events::event(registry, kind, cause, d);
+    events::emit(registry, ev, &[]);
 }
 
 /// Dialog `d` cancels: it emits `canceled` and, when shown, hides at the end of the frame
 /// (Godot's `_cancel_pressed`).
-fn cancel(world: &mut World, d: Entity, cause: u32) {
-    if is_shown(world, d) {
-        close_popup(world, d, HIDE_REASON_CANCELED);
+fn cancel(registry: &mut Registry, d: Entity, cause: u32) {
+    if is_shown(registry, d) {
+        close_popup(registry, d, HIDE_REASON_CANCELED);
     }
-    signal(world, "canceled", cause, d);
+    signal(registry, "canceled", cause, d);
 }
 
 /// Button `b` emitted `pressed`: OK hides its dialog (with `hide_on_ok`) and the dialog emits
 /// `confirmed`; Cancel cancels it; a button with an action makes it emit `custom_action`.
 /// Returns whether the press confirmed or canceled (the input is then handled).
-pub(crate) fn pressed(world: &mut World, b: Entity, cause: u32) -> bool {
-    let Some(x) = world.get::<UiDialogButton>(b).copied() else {
+pub(crate) fn pressed(registry: &mut Registry, b: Entity, cause: u32) -> bool {
+    let Some(x) = registry.get::<UiDialogButton>(b).copied() else {
         return false;
     };
-    let Some((d, dl)) = x.dialog.and_then(|d| Some((d, dialog_of(world, d).ok()?))) else {
+    let Some((d, dl)) = x.dialog.and_then(|d| Some((d, dialog_of(registry, d).ok()?))) else {
         return false;
     };
     match x.role {
         DIALOG_BUTTON_OK => {
             if dl.hide_on_ok {
-                hide_window(world, d).expect("a dialog is a window root");
+                hide_window(registry, d).expect("a dialog is a window root");
             }
-            signal(world, "confirmed", cause, d);
+            signal(registry, "confirmed", cause, d);
             true
         }
         DIALOG_BUTTON_CANCEL => {
-            cancel(world, d, cause);
+            cancel(registry, d, cause);
             true
         }
         _ => {
             if x.action != 0 {
-                let mut ev = events::event(world, "custom_action", cause, d);
+                let mut ev = events::event(registry, "custom_action", cause, d);
                 ev.item = Some(b);
-                let name = world.symbol_name(luna_ecs::Symbol(x.action));
+                let name = registry.symbol_name(luna_ecs::Symbol(x.action));
                 let name = name.unwrap_or("").as_bytes().to_vec();
-                events::emit(world, ev, &name);
+                events::emit(registry, ev, &name);
             }
             false
         }
@@ -632,43 +632,43 @@ pub(crate) fn pressed(world: &mut World, b: Entity, cause: u32) -> bool {
 
 /// `ui_close_dialog` pressed while window `w` holds the window focus: a dialog that closes on
 /// escape cancels. Returns whether it did (the key is then handled).
-pub(crate) fn escape(world: &mut World, w: Entity, cause: u32) -> bool {
-    let close = world.get::<UiDialog>(w).is_some_and(|d| d.close_on_escape);
+pub(crate) fn escape(registry: &mut Registry, w: Entity, cause: u32) -> bool {
+    let close = registry.get::<UiDialog>(w).is_some_and(|d| d.close_on_escape);
     if close {
-        cancel(world, w, cause);
+        cancel(registry, w, cause);
     }
     close
 }
 
 /// A close request reached window `w`: a dialog cancels first.
-pub(crate) fn close_requested(world: &mut World, w: Entity, cause: u32) {
-    if world.get::<UiDialog>(w).is_some() {
-        cancel(world, w, cause);
+pub(crate) fn close_requested(registry: &mut Registry, w: Entity, cause: u32) {
+    if registry.get::<UiDialog>(w).is_some() {
+        cancel(registry, w, cause);
     }
 }
 
 /// Window `w` is being shown: a dialog makes its parts and its OK button takes the focus.
-pub(crate) fn shown(world: &mut World, w: Entity) {
-    if dialog_of(world, w).is_err() {
+pub(crate) fn shown(registry: &mut Registry, w: Entity) {
+    if dialog_of(registry, w).is_err() {
         return;
     }
-    ensure_parts(world, w);
-    if let Some(ok) = dialog_ok_button(world, w) {
-        let _ = grab_focus(world, ok);
+    ensure_parts(registry, w);
+    if let Some(ok) = dialog_ok_button(registry, w) {
+        let _ = grab_focus(registry, ok);
     }
-    super::file_dialog::shown(world, w);
+    super::file_dialog::shown(registry, w);
 }
 
 /// Root `root` took the window focus: shown non-exclusive popup dialogs whose parent window it
 /// is cancel (Godot's `_parent_focused`).
-pub(crate) fn parent_focused(world: &mut World, root: Entity, cause: u32) {
-    for (d, _) in all::<UiDialog>(world) {
-        let s = world.get::<UiWindowState>(d).copied().unwrap_or_default();
-        let popup = world
+pub(crate) fn parent_focused(registry: &mut Registry, root: Entity, cause: u32) {
+    for (d, _) in all::<UiDialog>(registry) {
+        let s = registry.get::<UiWindowState>(d).copied().unwrap_or_default();
+        let popup = registry
             .get::<UiWindow>(d)
             .is_some_and(|w| !w.exclusive && w.flags & WINDOW_POPUP != 0);
-        if popup && s.shown && !s.closing && parent_window(world, d) == Some(root) {
-            cancel(world, d, cause);
+        if popup && s.shown && !s.closing && parent_window(registry, d) == Some(root) {
+            cancel(registry, d, cause);
         }
     }
 }

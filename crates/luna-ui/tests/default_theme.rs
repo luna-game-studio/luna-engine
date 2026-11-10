@@ -2,40 +2,40 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_ui::draw::UiTexture;
 use luna_ui::style::*;
 use luna_ui::text::UiFont;
 
-fn world() -> World {
-    let mut w = World::new();
+fn registry() -> Registry {
+    let mut w = Registry::new();
     luna_ui::init(&mut w);
     w
 }
 
-fn theme(w: &World) -> Entity {
+fn theme(w: &Registry) -> Entity {
     default_theme(w).expect("the default theme")
 }
 
-fn get(w: &World, dt: u8, name: &str, ty: &str) -> ThemeValue {
+fn get(w: &Registry, dt: u8, name: &str, ty: &str) -> ThemeValue {
     item(w, theme(w), dt, name, ty).unwrap_or_else(|| panic!("{ty}/{name} is set"))
 }
 
-fn color(w: &World, name: &str, ty: &str) -> [f32; 4] {
+fn color(w: &Registry, name: &str, ty: &str) -> [f32; 4] {
     get(w, DATA_COLOR, name, ty).color()
 }
 
-fn constant(w: &World, name: &str, ty: &str) -> i32 {
+fn constant(w: &Registry, name: &str, ty: &str) -> i32 {
     get(w, DATA_CONSTANT, name, ty).int()
 }
 
-fn flat(w: &World, name: &str, ty: &str) -> UiStyleBoxFlat {
+fn flat(w: &Registry, name: &str, ty: &str) -> UiStyleBoxFlat {
     let e = get(w, DATA_STYLEBOX, name, ty).entity().unwrap();
     *w.get::<UiStyleBoxFlat>(e)
         .unwrap_or_else(|| panic!("{ty}/{name} is a flat box"))
 }
 
-fn empty(w: &World, name: &str, ty: &str) -> UiStyleBoxEmpty {
+fn empty(w: &Registry, name: &str, ty: &str) -> UiStyleBoxEmpty {
     let e = get(w, DATA_STYLEBOX, name, ty).entity().unwrap();
     *w.get::<UiStyleBoxEmpty>(e)
         .unwrap_or_else(|| panic!("{ty}/{name} is an empty box"))
@@ -48,7 +48,7 @@ const DEFAULT_BORDER: [f32; 4] = [0.8, 0.8, 0.8, 1.0];
 
 #[test]
 fn the_default_theme_sets_every_item_godot_sets_and_no_other() {
-    let w = world();
+    let w = registry();
     let kind = |v: &ThemeValue| match v.data_type() {
         DATA_COLOR => "color",
         DATA_CONSTANT => "constant",
@@ -75,7 +75,7 @@ fn the_default_theme_sets_every_item_godot_sets_and_no_other() {
 
 #[test]
 fn theme_defaults_and_variations_are_godot_s() {
-    let w = world();
+    let w = registry();
     let t = *w.get::<UiTheme>(theme(&w)).unwrap();
     assert_eq!((t.default_font_size, t.default_base_scale), (16, 1.0));
     let font = t.default_font.expect("a default font");
@@ -126,7 +126,7 @@ fn theme_defaults_and_variations_are_godot_s() {
 
 #[test]
 fn shared_colours_match_godot() {
-    let w = world();
+    let w = registry();
     let f = 0.875;
     for (name, ty, want) in [
         ("font_color", "Button", [f, f, f, 1.0]),
@@ -148,7 +148,7 @@ fn shared_colours_match_godot() {
 
 #[test]
 fn style_boxes_match_godot() {
-    let w = world();
+    let w = registry();
     let panel = flat(&w, "panel", "Panel");
     assert_eq!(panel.bg_color, STYLE_NORMAL);
     assert_eq!(panel.content_margins, [0.0; 4]);
@@ -329,7 +329,7 @@ fn style_boxes_match_godot() {
 
 #[test]
 fn corner_detail_follows_the_radius() {
-    let w = world();
+    let w = registry();
     // Radius 0 → 1 (clamped), 2 → 3, 3 → 5, 4, 6, 10 and 10000 → 6.
     assert_eq!(flat(&w, "panel", "AcceptDialog").corner_detail, 1);
     assert_eq!(flat(&w, "node", "GraphEditMinimap").corner_detail, 3);
@@ -342,7 +342,7 @@ fn corner_detail_follows_the_radius() {
 
 #[test]
 fn constants_match_godot() {
-    let w = world();
+    let w = registry();
     for (name, ty, want) in [
         ("separation", "BoxContainer", 4),
         ("separation", "HBoxContainer", 4),
@@ -369,7 +369,7 @@ fn constants_match_godot() {
 
 #[test]
 fn icons_are_godot_s_svgs_at_their_size() {
-    let w = world();
+    let w = registry();
     let svg = w.blob_id(luna_ui::draw::SVG_BLOB).unwrap();
     let icon = |name, ty| get(&w, DATA_ICON, name, ty).entity().unwrap();
     let checked = icon("checked", "CheckBox");

@@ -18,7 +18,7 @@ use luna_ui::*;
 /// The harness with a platform that opens native windows.
 fn native_ui() -> UiTestApp {
     let mut ui = UiTestApp::new();
-    let services = luna_platform_module::services(ui.world()).unwrap();
+    let services = luna_platform_module::services(ui.registry()).unwrap();
     services.emulate_native_windows(1.0);
     ui.input(vec![]);
     ui
@@ -26,8 +26,8 @@ fn native_ui() -> UiTestApp {
 
 fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Entity {
     let e = ui.spawn("control", parent);
-    set_position(ui.world(), e, at, false).unwrap();
-    set_size(ui.world(), e, size, false).unwrap();
+    set_position(ui.registry(), e, at, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     e
 }
 
@@ -40,12 +40,12 @@ struct Popup {
 }
 
 fn popped(mut ui: UiTestApp) -> Popup {
-    let p = spawn(ui.world(), "popup", None).unwrap();
+    let p = spawn(ui.registry(), "popup", None).unwrap();
     ui.get_mut::<UiWindow>(p).force_native = true;
     let inside = add(&mut ui, p, [10.0, 10.0], [50.0, 50.0]);
     ui.get_mut::<UiMouse>(inside).filter = MOUSE_STOP;
-    ui.world().insert(inside, (UiInputLog {},));
-    popup(ui.world(), p, [100.0, 100.0, 80.0, 60.0]).unwrap();
+    ui.registry().insert(inside, (UiInputLog {},));
+    popup(ui.registry(), p, [100.0, 100.0, 80.0, 60.0]).unwrap();
     ui.input(vec![]);
     ui.events();
     Popup {
@@ -117,11 +117,11 @@ fn a_native_window_draws_in_its_own_pixels_into_its_texture() {
     } = popped(ui);
     let mut l = DrawList::new();
     l.rect([0.0, 0.0, 4.0, 4.0], [1.0; 4], true, -1.0, false);
-    set_draw(ui.world(), inside, &l);
+    set_draw(ui.registry(), inside, &l);
     ui.input(vec![]);
     let list = ui.get::<UiDrawList>(p);
     assert_eq!(list.target, ui.get::<UiRoot>(p).target);
-    let data = UiDrawData::read(&ui.app.world, p);
+    let data = UiDrawData::read(&ui.app.registry, p);
     let prim = data.prims[data.order[0] as usize];
     let origin = data.xforms[prim.xform as usize].origin;
     assert_eq!(origin, [10.0, 10.0], "from the window's top-left corner");
@@ -134,7 +134,7 @@ fn without_native_windows_a_forced_native_popup_stays_embedded() {
         popup: p,
         inside,
     } = popped(UiTestApp::new());
-    assert!(ui.app.world.get::<NativeWindow>(p).is_none());
+    assert!(ui.app.registry.get::<NativeWindow>(p).is_none());
     assert!(ui.get::<UiRoot>(p).target.is_none());
     let origin = ui.get::<UiGlobal>(inside).xform;
     assert_eq!([origin[4], origin[5]], [110.0, 110.0]);
@@ -175,27 +175,27 @@ fn hiding_a_native_window_closes_its_os_window() {
         mut ui, popup: p, ..
     } = popped(native_ui());
     let texture = ui.get::<UiRoot>(p).target.unwrap();
-    hide_window(ui.world(), p).unwrap();
+    hide_window(ui.registry(), p).unwrap();
     ui.input(vec![]);
-    assert!(ui.app.world.get::<NativeWindow>(p).is_none());
+    assert!(ui.app.registry.get::<NativeWindow>(p).is_none());
     assert!(ui.get::<UiRoot>(p).target.is_none());
-    assert!(!ui.app.world.contains(texture));
+    assert!(!ui.app.registry.contains(texture));
 }
 
 #[test]
 fn keys_from_a_native_window_go_to_its_focus_owner() {
     let mut ui = native_ui();
-    let w = spawn(ui.world(), "window", None).unwrap();
+    let w = spawn(ui.registry(), "window", None).unwrap();
     ui.get_mut::<UiWindow>(w).force_native = true;
     let field = add(&mut ui, w, [0.0, 0.0], [50.0, 20.0]);
     ui.get_mut::<UiFocus>(field).mode = FOCUS_ALL;
-    ui.world().insert(field, (UiInputLog {},));
+    ui.registry().insert(field, (UiInputLog {},));
     ui.input(vec![]);
-    grab_focus(ui.world(), field).unwrap();
+    grab_focus(ui.registry(), field).unwrap();
     // An embedded window shown later holds the window focus.
-    let other = spawn(ui.world(), "window", None).unwrap();
+    let other = spawn(ui.registry(), "window", None).unwrap();
     ui.input(vec![]);
-    assert_eq!(focused_window(&ui.app.world), Some(other));
+    assert_eq!(focused_window(&ui.app.registry), Some(other));
     ui.events();
     let key = InputEvent::Text { text: "a".into() };
     ui.input(from(w, vec![key]));
@@ -205,7 +205,7 @@ fn keys_from_a_native_window_go_to_its_focus_owner() {
 #[test]
 fn the_os_close_button_requests_the_close() {
     let mut ui = native_ui();
-    let w = spawn(ui.world(), "window", None).unwrap();
+    let w = spawn(ui.registry(), "window", None).unwrap();
     ui.get_mut::<UiWindow>(w).force_native = true;
     ui.input(vec![]);
     assert!(ui.get::<NativeWindow>(w).flags & NATIVE_RESIZABLE != 0);
@@ -230,20 +230,20 @@ fn losing_the_app_focus_closes_a_native_popup() {
 #[test]
 fn with_embedding_off_every_window_but_a_pass_through_one_is_native() {
     let mut ui = native_ui();
-    let s = settings_entity(ui.world()).unwrap();
+    let s = settings_entity(ui.registry()).unwrap();
     ui.get_mut::<UiSettings>(s).embed_subwindows = false;
-    let w = spawn(ui.world(), "window", None).unwrap();
-    let through = spawn(ui.world(), "window", None).unwrap();
+    let w = spawn(ui.registry(), "window", None).unwrap();
+    let through = spawn(ui.registry(), "window", None).unwrap();
     ui.get_mut::<UiWindow>(through).flags |= WINDOW_MOUSE_PASSTHROUGH;
     ui.input(vec![]);
-    assert!(ui.app.world.get::<NativeWindow>(w).is_some());
-    assert!(ui.app.world.get::<NativeWindow>(through).is_none());
+    assert!(ui.app.registry.get::<NativeWindow>(w).is_some());
+    assert!(ui.app.registry.get::<NativeWindow>(through).is_none());
 }
 
 #[test]
 fn a_native_window_the_os_resized_takes_the_new_size() {
     let mut ui = native_ui();
-    let w = spawn(ui.world(), "window", None).unwrap();
+    let w = spawn(ui.registry(), "window", None).unwrap();
     ui.get_mut::<UiWindow>(w).force_native = true;
     ui.input(vec![]);
     ui.input(vec![]);
@@ -253,7 +253,7 @@ fn a_native_window_the_os_resized_takes_the_new_size() {
         scale: 1.0,
     };
     // As `luna.platform` writes it when the user drags the OS window's border.
-    ui.world().insert(w, (resized,));
+    ui.registry().insert(w, (resized,));
     ui.step();
     assert_eq!(ui.get::<UiWindow>(w).size, [300.0, 200.0]);
     assert_eq!(ui.get::<NativeWindow>(w).size, [300.0, 200.0]);

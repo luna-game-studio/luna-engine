@@ -1,6 +1,6 @@
 //! The focus owner of each root, and focus taken by a click.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::hit;
 use crate::events::{CAUSE_API, emit, event};
@@ -26,18 +26,18 @@ component! {
 }
 
 /// The root of the tree `e` is in.
-pub(crate) fn root_of(world: &World, e: Entity) -> Option<Entity> {
+pub(crate) fn root_of(registry: &Registry, e: Entity) -> Option<Entity> {
     let mut x = e;
-    while let Some(p) = tree::parent(world, x) {
+    while let Some(p) = tree::parent(registry, x) {
         x = p;
     }
-    world.get::<UiRoot>(x).is_some().then_some(x)
+    registry.get::<UiRoot>(x).is_some().then_some(x)
 }
 
 /// Whether `a` is a UI ancestor of `b`.
-pub(crate) fn is_ancestor(world: &World, a: Entity, b: Entity) -> bool {
+pub(crate) fn is_ancestor(registry: &Registry, a: Entity, b: Entity) -> bool {
     let mut x = b;
-    while let Some(p) = tree::parent(world, x) {
+    while let Some(p) = tree::parent(registry, x) {
         if p == a {
             return true;
         }
@@ -47,42 +47,42 @@ pub(crate) fn is_ancestor(world: &World, a: Entity, b: Entity) -> bool {
 }
 
 /// The node holding the focus of `root`.
-pub fn focus_owner(world: &World, root: Entity) -> Option<Entity> {
-    world.get::<UiWindowFocus>(root).and_then(|f| f.owner)
+pub fn focus_owner(registry: &Registry, root: Entity) -> Option<Entity> {
+    registry.get::<UiWindowFocus>(root).and_then(|f| f.owner)
 }
 
-pub(crate) fn set_state(world: &mut World, e: Entity, bits: u32, on: bool) {
-    if let Some(s) = world.get::<UiState>(e) {
+pub(crate) fn set_state(registry: &mut Registry, e: Entity, bits: u32, on: bool) {
+    if let Some(s) = registry.get::<UiState>(e) {
         let flags = if on { s.flags | bits } else { s.flags & !bits };
         if flags != s.flags {
-            world.get_mut::<UiState>(e).unwrap().flags = flags;
+            registry.get_mut::<UiState>(e).unwrap().flags = flags;
         }
     }
 }
 
 /// The focus mode of `e` with `behavior_recursive` applied: none where the behavior is
 /// disabled for its subtree (Godot: `get_focus_mode_with_override`).
-pub(crate) fn mode(world: &World, e: Entity) -> u8 {
+pub(crate) fn mode(registry: &Registry, e: Entity) -> u8 {
     let mut x = e;
     loop {
-        match world.get::<UiFocus>(x).map_or(0, |f| f.behavior_recursive) {
+        match registry.get::<UiFocus>(x).map_or(0, |f| f.behavior_recursive) {
             FOCUS_BEHAVIOR_DISABLED => return FOCUS_NONE,
             FOCUS_BEHAVIOR_ENABLED => break,
-            _ => match tree::parent(world, x) {
-                Some(p) if !hit::is_root(world, p) => x = p,
+            _ => match tree::parent(registry, x) {
+                Some(p) if !hit::is_root(registry, p) => x = p,
                 _ => break,
             },
         }
     }
-    world.get::<UiFocus>(e).map_or(FOCUS_NONE, |f| f.mode)
+    registry.get::<UiFocus>(e).map_or(FOCUS_NONE, |f| f.mode)
 }
 
 /// Whether keyboard navigation stops at `e`: focus mode all, or accessibility while a screen
 /// reader is attached.
-pub(crate) fn navigable(world: &World, e: Entity) -> bool {
-    match mode(world, e) {
+pub(crate) fn navigable(registry: &Registry, e: Entity) -> bool {
+    match mode(registry, e) {
         FOCUS_ALL => true,
-        FOCUS_ACCESSIBILITY => crate::a11y::reader_active(world),
+        FOCUS_ACCESSIBILITY => crate::a11y::reader_active(registry),
         _ => false,
     }
 }
@@ -91,140 +91,140 @@ pub(crate) fn navigable(world: &World, e: Entity) -> bool {
 /// `focus_exited`, the root `focus_changed` (`item` the new owner), then `e` gets
 /// `focus_entered`. Fails when `e` is not in a root's tree or its focus mode (with
 /// `behavior_recursive` applied) is none, or accessibility while no screen reader is attached.
-pub fn grab_focus(world: &mut World, e: Entity) -> Result<(), String> {
-    if !matches!(mode(world, e), FOCUS_CLICK | FOCUS_ALL) && !navigable(world, e) {
+pub fn grab_focus(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    if !matches!(mode(registry, e), FOCUS_CLICK | FOCUS_ALL) && !navigable(registry, e) {
         return Err(format!("entity {} cannot take focus", e.to_bits()));
     }
-    grab(world, e, false, CAUSE_API)
+    grab(registry, e, false, CAUSE_API)
 }
 
 /// Takes the focus from `e` if it holds it; `e` gets `focus_exited` (Godot:
 /// `Control::release_focus`).
-pub fn release_focus(world: &mut World, e: Entity) {
-    if let Some(root) = root_of(world, e)
-        && focus_owner(world, root) == Some(e)
+pub fn release_focus(registry: &mut Registry, e: Entity) {
+    if let Some(root) = root_of(registry, e)
+        && focus_owner(registry, root) == Some(e)
     {
-        release(world, root, e, CAUSE_API);
+        release(registry, root, e, CAUSE_API);
     }
 }
 
 /// Takes the focus of `e`'s root for `e`; `hide` asks for a hidden focus style (a click).
-pub(crate) fn grab(world: &mut World, e: Entity, hide: bool, cause: u32) -> Result<(), String> {
+pub(crate) fn grab(registry: &mut Registry, e: Entity, hide: bool, cause: u32) -> Result<(), String> {
     let root =
-        root_of(world, e).ok_or_else(|| format!("entity {} is not in a UI tree", e.to_bits()))?;
-    let hidden = hide && can_hide(world);
-    let old = world
+        root_of(registry, e).ok_or_else(|| format!("entity {} is not in a UI tree", e.to_bits()))?;
+    let hidden = hide && can_hide(registry);
+    let old = registry
         .get::<UiWindowFocus>(root)
         .copied()
         .unwrap_or_default();
     if old.owner == Some(e) {
-        set_hidden(world, root, e, hidden);
+        set_hidden(registry, root, e, hidden);
         return Ok(());
     }
     if let Some(prev) = old.owner {
-        release(world, root, prev, cause);
+        release(registry, root, prev, cause);
     }
     // Screen roots share the window's one focus owner.
-    if world
+    if registry
         .get::<UiRoot>(root)
         .is_some_and(|r| r.kind == ROOT_SCREEN)
     {
-        for other in hit::screens(world) {
-            if let Some(o) = focus_owner(world, other).filter(|_| other != root) {
-                release(world, other, o, cause);
+        for other in hit::screens(registry) {
+            if let Some(o) = focus_owner(registry, other).filter(|_| other != root) {
+                release(registry, other, o, cause);
             }
         }
     }
-    world.insert(
+    registry.insert(
         root,
         (UiWindowFocus {
             owner: Some(e),
             hidden,
         },),
     );
-    let mut changed = event(world, "focus_changed", cause, root);
+    let mut changed = event(registry, "focus_changed", cause, root);
     changed.item = Some(e);
-    emit(world, changed, &[]);
-    set_state(world, e, STATE_FOCUSED, true);
-    set_state(world, e, STATE_FOCUS_VISIBLE, !hidden);
-    let entered = event(world, "focus_entered", cause, e);
-    emit(world, entered, &[]);
-    widgets::line_edit::focus_entered(world, e, cause);
+    emit(registry, changed, &[]);
+    set_state(registry, e, STATE_FOCUSED, true);
+    set_state(registry, e, STATE_FOCUS_VISIBLE, !hidden);
+    let entered = event(registry, "focus_entered", cause, e);
+    emit(registry, entered, &[]);
+    widgets::line_edit::focus_entered(registry, e, cause);
     Ok(())
 }
 
 /// Whether a click may hide the focus style.
-fn can_hide(world: &mut World) -> bool {
-    let s = all::<UiSettings>(world)
+fn can_hide(registry: &mut Registry) -> bool {
+    let s = all::<UiSettings>(registry)
         .first()
         .map(|(_, s)| s.show_focus_on_pointer);
     s.unwrap_or(1) < 2
 }
 
-pub(crate) fn set_hidden(world: &mut World, root: Entity, owner: Entity, hidden: bool) {
-    if let Some(f) = world.get_mut::<UiWindowFocus>(root)
+pub(crate) fn set_hidden(registry: &mut Registry, root: Entity, owner: Entity, hidden: bool) {
+    if let Some(f) = registry.get_mut::<UiWindowFocus>(root)
         && f.hidden != hidden
     {
         f.hidden = hidden;
-        set_state(world, owner, STATE_FOCUS_VISIBLE, !hidden);
+        set_state(registry, owner, STATE_FOCUS_VISIBLE, !hidden);
     }
 }
 
 /// `owner` loses the focus of `root` and gets `focus_exited`.
-fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
-    world.insert(root, (UiWindowFocus::default(),));
-    if world.contains(owner) {
-        set_state(world, owner, STATE_FOCUSED | STATE_FOCUS_VISIBLE, false);
-        widgets::panner::focus_exited(world, owner);
-        let exited = event(world, "focus_exited", cause, owner);
-        emit(world, exited, &[]);
-        widgets::line_edit::focus_exited(world, owner, cause);
-        widgets::text_edit::focus_exited(world, owner);
-        widgets::button::end_press(world, owner, cause);
+fn release(registry: &mut Registry, root: Entity, owner: Entity, cause: u32) {
+    registry.insert(root, (UiWindowFocus::default(),));
+    if registry.contains(owner) {
+        set_state(registry, owner, STATE_FOCUSED | STATE_FOCUS_VISIBLE, false);
+        widgets::panner::focus_exited(registry, owner);
+        let exited = event(registry, "focus_exited", cause, owner);
+        emit(registry, exited, &[]);
+        widgets::line_edit::focus_exited(registry, owner, cause);
+        widgets::text_edit::focus_exited(registry, owner);
+        widgets::button::end_press(registry, owner, cause);
     }
 }
 
 /// A left press on `pressed` focuses the first node from it up that takes focus on click, if
 /// that node is hovered, stopping at a node that stops the mouse and at a top-level node. In a
 /// root a sub-viewport host shows, the host's tree is clicked too, from the host.
-pub(crate) fn click(world: &mut World, pressed: Entity, hovered: &[Entity], cause: u32) {
+pub(crate) fn click(registry: &mut Registry, pressed: Entity, hovered: &[Entity], cause: u32) {
     let mut x = pressed;
     loop {
-        if matches!(mode(world, x), FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(world, x) {
+        if matches!(mode(registry, x), FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(registry, x) {
             if hovered.contains(&x) {
-                let _ = grab(world, x, true, cause);
+                let _ = grab(registry, x, true, cause);
             }
             break;
         }
-        if hit::filter(world, x) == MOUSE_STOP || hit::is_top(world, x) {
+        if hit::filter(registry, x) == MOUSE_STOP || hit::is_top(registry, x) {
             break;
         }
-        match tree::parent(world, x) {
-            Some(p) if !hit::is_root(world, p) => x = p,
+        match tree::parent(registry, x) {
+            Some(p) if !hit::is_root(registry, p) => x = p,
             _ => break,
         }
     }
-    if let Some(h) = widgets::subviewport::tree_host(world, pressed) {
-        click(world, h, hovered, cause);
+    if let Some(h) = widgets::subviewport::tree_host(registry, pressed) {
+        click(registry, h, hovered, cause);
     }
 }
 
 /// A left press on no node hides the focus style of `root`'s owner.
-pub(crate) fn click_away(world: &mut World, root: Entity) {
-    if let Some(owner) = focus_owner(world, root)
-        && can_hide(world)
+pub(crate) fn click_away(registry: &mut Registry, root: Entity) {
+    if let Some(owner) = focus_owner(registry, root)
+        && can_hide(registry)
     {
-        set_hidden(world, root, owner, true);
+        set_hidden(registry, root, owner, true);
     }
 }
 
 /// Releases the focus of `root` when its owner left its tree, is hidden or can no longer take
 /// focus.
-pub(crate) fn validate(world: &mut World, root: Entity, cause: u32) {
-    if let Some(owner) = focus_owner(world, root)
-        && (hit::shown_in(world, owner) != Some(root) || mode(world, owner) == FOCUS_NONE)
+pub(crate) fn validate(registry: &mut Registry, root: Entity, cause: u32) {
+    if let Some(owner) = focus_owner(registry, root)
+        && (hit::shown_in(registry, owner) != Some(root) || mode(registry, owner) == FOCUS_NONE)
     {
-        release(world, root, owner, cause);
+        release(registry, root, owner, cause);
     }
 }
 
@@ -253,7 +253,7 @@ luna_app::api_facade! {
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.luna"), |call| {
         use luna_abi::status;
-        let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.world.write())
+        let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.registry.write())
         else {
             return status::INVALID;
         };

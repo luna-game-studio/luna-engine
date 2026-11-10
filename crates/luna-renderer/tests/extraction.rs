@@ -1,4 +1,4 @@
-//! What reaches the GPU follows what changed in the World; cameras with a target texture render
+//! What reaches the GPU follows what changed in the Registry; cameras with a target texture render
 //! views of their own. Null backend.
 
 use luna_app::App;
@@ -35,18 +35,18 @@ fn uploaded(app: &mut App) -> u64 {
 fn scene(instances: u32, lights: u32) -> (App, Scene) {
     let mut app = app();
     let api = app.api(PROCEDURAL).unwrap();
-    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 2 });
     let mesh = made.unwrap().mesh;
     let materials: Vec<Entity> = (0..4)
         .map(|i| {
-            app.world.spawn((Material {
+            app.registry.spawn((Material {
                 base_color: [0.2 * i as f32, 0.5, 0.5, 1.0],
                 ..Material::default()
             },))
         })
         .collect();
     for i in 0..instances {
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation([(i % 100) as f32, (i / 100) as f32, -10.0]),
             MeshInstance {
                 mesh,
@@ -56,7 +56,7 @@ fn scene(instances: u32, lights: u32) -> (App, Scene) {
     }
     let lamps = (0..lights)
         .map(|i| {
-            app.world.spawn((
+            app.registry.spawn((
                 Transform::from_translation([i as f32, 3.0, 0.0]),
                 PointLight {
                     color: [1.0; 3],
@@ -66,12 +66,12 @@ fn scene(instances: u32, lights: u32) -> (App, Scene) {
             ))
         })
         .collect();
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.0, -1.0, 0.0],
         color: [1.0; 3],
         illuminance: 2.0,
     },));
-    let camera = app.world.spawn((
+    let camera = app.registry.spawn((
         Transform::from_translation([50.0, 50.0, 20.0]),
         Camera::default(),
     ));
@@ -108,7 +108,7 @@ fn a_steady_frame_with_ten_thousand_static_instances_and_a_hundred_lights_upload
 fn moving_one_light_uploads_only_that_light() {
     let (mut app, scene) = scene(10, 20);
     let lamp = scene.lamps[7];
-    app.world.get_mut::<Transform>(lamp).unwrap().translation = [0.0, 9.0, 0.0];
+    app.registry.get_mut::<Transform>(lamp).unwrap().translation = [0.0, 9.0, 0.0];
     app.update();
     assert_eq!(uploaded(&mut app), 32, "one 32-byte light");
     app.update();
@@ -118,12 +118,12 @@ fn moving_one_light_uploads_only_that_light() {
 #[test]
 fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
     let (mut app, scene) = scene(10, 20);
-    app.world.despawn(scene.lamps[3]);
+    app.registry.despawn(scene.lamps[3]);
     app.update();
     assert_eq!(stats(&mut app)["lights"], 20);
     app.update();
     assert_eq!(uploaded(&mut app), 0);
-    app.world.spawn((
+    app.registry.spawn((
         Transform::IDENTITY,
         PointLight {
             color: [1.0; 3],
@@ -134,7 +134,7 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
     app.update();
     assert_eq!(stats(&mut app)["lights"], 21);
     // A hidden light is not drawn.
-    app.world
+    app.registry
         .insert(scene.lamps[4], (luna_scene::Visibility { visible: false },));
     app.update();
     app.update();
@@ -144,7 +144,7 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
 #[test]
 fn editing_one_material_uploads_only_that_material() {
     let (mut app, scene) = scene(10, 2);
-    app.world
+    app.registry
         .get_mut::<Material>(scene.materials[2])
         .unwrap()
         .roughness = 0.9;
@@ -157,7 +157,7 @@ fn editing_one_material_uploads_only_that_material() {
 #[test]
 fn moving_the_camera_rewrites_only_its_view() {
     let (mut app, scene) = scene(10, 2);
-    app.world
+    app.registry
         .get_mut::<Transform>(scene.camera)
         .unwrap()
         .translation = [0.0, 0.0, 30.0];
@@ -171,7 +171,7 @@ fn moving_the_camera_rewrites_only_its_view() {
 }
 
 fn render_target(app: &mut App, width: u32, height: u32) -> Entity {
-    app.world.spawn((GpuTexture {
+    app.registry.spawn((GpuTexture {
         width,
         height,
         format: GpuTexture::RGBA8,
@@ -180,7 +180,7 @@ fn render_target(app: &mut App, width: u32, height: u32) -> Entity {
 }
 
 fn count(app: &App, pass: &str) -> usize {
-    let json = luna_renderer::renderer_handle(&app.world).unwrap();
+    let json = luna_renderer::renderer_handle(&app.registry).unwrap();
     let frame = json.with(|r| r.describe_frame().unwrap()).unwrap();
     frame["passes"]
         .as_array()
@@ -195,7 +195,7 @@ fn a_camera_with_a_target_texture_renders_a_view_of_its_own() {
     let (mut app, _) = scene(10, 2);
     assert_eq!((count(&app, "raster"), count(&app, "tonemap")), (1, 1));
     let target = render_target(&mut app, 32, 16);
-    let second = app.world.spawn((
+    let second = app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 5.0]),
         Camera {
             target: Some(target),
@@ -209,7 +209,7 @@ fn a_camera_with_a_target_texture_renders_a_view_of_its_own() {
     app.update();
     app.update();
     assert_eq!(uploaded(&mut app), 0);
-    app.world.despawn(second);
+    app.registry.despawn(second);
     app.update();
     assert_eq!(stats(&mut app)["views"], 1);
     assert_eq!(count(&app, "tonemap"), 1);
@@ -218,13 +218,13 @@ fn a_camera_with_a_target_texture_renders_a_view_of_its_own() {
 #[test]
 fn a_camera_whose_target_is_no_render_target_renders_nothing() {
     let (mut app, _) = scene(10, 2);
-    let sampled_only = app.world.spawn((GpuTexture {
+    let sampled_only = app.registry.spawn((GpuTexture {
         width: 8,
         height: 8,
         format: GpuTexture::RGBA8,
         usage: GpuTexture::SAMPLED,
     },));
-    let float = app.world.spawn((GpuTexture {
+    let float = app.registry.spawn((GpuTexture {
         width: 8,
         height: 8,
         format: GpuTexture::RGBA16F,
@@ -235,7 +235,7 @@ fn a_camera_whose_target_is_no_render_target_renders_nothing() {
         Some(float),
         Entity::from_bits(12345 << 32),
     ] {
-        app.world.spawn((
+        app.registry.spawn((
             Transform::IDENTITY,
             Camera {
                 target,

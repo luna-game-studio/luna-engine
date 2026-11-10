@@ -3,7 +3,7 @@
 //! (on the null backend).
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, prim_flags,
     unpack_color,
@@ -48,16 +48,16 @@ fn a_new_texture_emits_texture_changed_and_the_same_one_does_not() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let n = ui.spawn("nine_patch_rect", root);
-    let a = draw::spawn_texture(ui.world(), 1, 1, vec![255; 4]);
-    let b = draw::spawn_texture(ui.world(), 1, 1, vec![255; 4]);
-    set_nine_patch_texture(ui.world(), n, Some(a)).unwrap();
+    let a = draw::spawn_texture(ui.registry(), 1, 1, vec![255; 4]);
+    let b = draw::spawn_texture(ui.registry(), 1, 1, vec![255; 4]);
+    set_nine_patch_texture(ui.registry(), n, Some(a)).unwrap();
     assert_events!(ui, "texture_changed", [n]);
     assert_eq!(ui.get::<UiNinePatch>(n).texture, Some(a));
-    set_nine_patch_texture(ui.world(), n, Some(a)).unwrap();
+    set_nine_patch_texture(ui.registry(), n, Some(a)).unwrap();
     assert_events!(ui, "texture_changed", []);
-    set_nine_patch_texture(ui.world(), n, Some(b)).unwrap();
+    set_nine_patch_texture(ui.registry(), n, Some(b)).unwrap();
     assert_events!(ui, "texture_changed", [n]);
-    set_nine_patch_texture(ui.world(), n, None).unwrap();
+    set_nine_patch_texture(ui.registry(), n, None).unwrap();
     assert_events!(ui, "texture_changed", [n]);
     assert_eq!(ui.get::<UiNinePatch>(n).texture, None);
 }
@@ -101,7 +101,7 @@ fn a_texture_rect_starts_keeping_the_texture_size_scaled_and_passing_the_mouse()
 fn texture_rect_64x32(ui: &mut UiTestApp, expand: u8) -> luna_ecs::Entity {
     let root = ui.root;
     let t = ui.spawn("texture_rect", root);
-    let tex = draw::spawn_texture(ui.world(), 64, 32, vec![0; 64 * 32 * 4]);
+    let tex = draw::spawn_texture(ui.registry(), 64, 32, vec![0; 64 * 32 * 4]);
     *ui.get_mut::<UiTextureRect>(t) = UiTextureRect {
         texture: Some(tex),
         expand_mode: expand,
@@ -147,7 +147,7 @@ fn fitting_modes_make_one_side_follow_the_other_in_the_same_frame() {
         .iter()
         .map(|&(mode, _)| {
             let t = texture_rect_64x32(&mut ui, mode);
-            set_size(ui.world(), t, [80.0, 100.0], false).unwrap();
+            set_size(ui.registry(), t, [80.0, 100.0], false).unwrap();
             t
         })
         .collect();
@@ -170,25 +170,25 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [64.0; 2], 1.0);
     app
 }
 
 /// A node of `kind`, `size` large, on the screen root of a fresh drawing app.
-fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut World, Entity)) -> (App, Entity) {
+fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut Registry, Entity)) -> (App, Entity) {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
-    set_size(&mut app.world, e, size, false).unwrap();
-    setup(&mut app.world, e);
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, kind, Some(root)).unwrap();
+    set_size(&mut app.registry, e, size, false).unwrap();
+    setup(&mut app.registry, e);
     app.update();
     (app, e)
 }
 
 /// The drawn primitives, back to front.
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -196,8 +196,8 @@ fn kind(p: &UiPrim) -> u32 {
     p.kind_flags & 0xff
 }
 
-fn texture_64x32(world: &mut World) -> Entity {
-    draw::spawn_texture(world, 64, 32, vec![255; 64 * 32 * 4])
+fn texture_64x32(registry: &mut Registry) -> Entity {
+    draw::spawn_texture(registry, 64, 32, vec![255; 64 * 32 * 4])
 }
 
 #[test]
@@ -212,8 +212,8 @@ fn a_panel_draws_its_panel_style_box_over_the_node() {
 #[test]
 fn a_colour_rect_fills_the_node_white_by_default() {
     let (mut app, e) = drawn("color_rect", [40.0, 30.0], |_, _| {});
-    assert_eq!(app.world.get::<UiColorRect>(e).unwrap().color, [1.0; 4]);
-    assert_eq!(app.world.get::<UiMouse>(e).unwrap().filter, MOUSE_STOP);
+    assert_eq!(app.registry.get::<UiColorRect>(e).unwrap().color, [1.0; 4]);
+    assert_eq!(app.registry.get::<UiMouse>(e).unwrap().filter, MOUSE_STOP);
     let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].rect, [0.0, 0.0, 40.0, 30.0]);
@@ -248,14 +248,14 @@ fn a_negative_reference_rect_border_draws_as_none() {
 #[test]
 fn separators_draw_their_line_centred_across_the_node_and_have_godot_s_minimum() {
     let (mut app, h) = drawn("hseparator", [100.0, 11.0], |_, _| {});
-    assert_eq!(app.world.get::<UiMeasure>(h).unwrap().min, [3.0, 4.0]);
+    assert_eq!(app.registry.get::<UiMeasure>(h).unwrap().min, [3.0, 4.0]);
     let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     // A zero-high strip at (11 - 0) / 2 = 5; the line grows 1 past each end.
     assert_eq!(p[0].rect, [-1.0, 5.0, 102.0, 1.0]);
     assert_eq!(unpack_color(p[0].c0), [0.5, 0.5, 0.5, 1.0]);
     let (mut app, v) = drawn("vseparator", [11.0, 100.0], |_, _| {});
-    assert_eq!(app.world.get::<UiMeasure>(v).unwrap().min, [4.0, 3.0]);
+    assert_eq!(app.registry.get::<UiMeasure>(v).unwrap().min, [4.0, 3.0]);
     assert_eq!(prims(&mut app)[0].rect, [5.0, -1.0, 1.0, 102.0]);
 }
 
@@ -342,10 +342,10 @@ fn a_texture_rect_without_a_texture_draws_nothing() {
 #[test]
 fn changing_a_visual_repaints_it() {
     let (mut app, e) = drawn("color_rect", [40.0, 30.0], |_, _| {});
-    app.world.get_mut::<UiColorRect>(e).unwrap().color = [0.0, 0.0, 1.0, 1.0];
+    app.registry.get_mut::<UiColorRect>(e).unwrap().color = [0.0, 0.0, 1.0, 1.0];
     app.update();
     assert_eq!(unpack_color(prims(&mut app)[0].c0), [0.0, 0.0, 1.0, 1.0]);
-    set_size(&mut app.world, e, [20.0, 10.0], false).unwrap();
+    set_size(&mut app.registry, e, [20.0, 10.0], false).unwrap();
     app.update();
     assert_eq!(prims(&mut app)[0].rect, [0.0, 0.0, 20.0, 10.0]);
 }

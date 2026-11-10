@@ -1,12 +1,12 @@
 //! The layout pass: incremental work, height for width, parts and thread-count independence.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_ui::layout::MeasureFn;
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn stats(ui: &UiTestApp) -> UiLayoutStats {
-    luna_ui::layout_stats(&ui.app.world).unwrap()
+    luna_ui::layout_stats(&ui.app.registry).unwrap()
 }
 
 /// Two sibling vboxes of `n` controls each under the screen.
@@ -45,7 +45,7 @@ fn a_leaf_change_relays_out_its_ancestors_and_siblings_only() {
     assert_eq!(ui.get::<UiRect>(b), b_rect);
 }
 
-fn wrapping(_: &World, _: Entity, width: f32) -> [f32; 2] {
+fn wrapping(_: &Registry, _: Entity, width: f32) -> [f32; 2] {
     // A paragraph of area 1000 at its width.
     [0.0, (1000.0 / width.max(1.0)).ceil()]
 }
@@ -60,9 +60,9 @@ fn a_height_that_follows_the_width_settles_within_the_frame() {
         },
     ));
     let b = ui.spawn("vbox", ui.root);
-    set_size(ui.world(), b, [100.0, 50.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 50.0], false).unwrap();
     let c = ui.spawn("control", b);
-    let kind = ui.world().intern("wrapping").0;
+    let kind = ui.registry().intern("wrapping").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c), [100.0, 10.0]);
@@ -71,7 +71,7 @@ fn a_height_that_follows_the_width_settles_within_the_frame() {
     assert_eq!(stats(&ui).rounds_overflow, 0);
 }
 
-fn greedy(_: &World, _: Entity, width: f32) -> [f32; 2] {
+fn greedy(_: &Registry, _: Entity, width: f32) -> [f32; 2] {
     // Wants one pixel more than it has, up to 6.
     [(width + 1.0).min(6.0), 0.0]
 }
@@ -87,9 +87,9 @@ fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
     ));
     let b = ui.spawn("hbox", ui.root);
     let c = ui.spawn("control", b);
-    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 100.0], false).unwrap();
     ui.step();
-    let kind = ui.world().intern("greedy").0;
+    let kind = ui.registry().intern("greedy").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c)[0], 4.0);
@@ -103,12 +103,12 @@ fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
 fn parts_top_level_and_hidden_children_are_not_arranged() {
     let mut ui = UiTestApp::new();
     let b = ui.spawn("hbox", ui.root);
-    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 100.0], false).unwrap();
     let child = ui.spawn("control", b);
     ui.place(child).min_size = [20.0, 20.0];
     let part = ui.spawn("control", b);
     ui.get_mut::<UiNode>(part).flags |= NODE_PART;
-    ui.world().insert(
+    ui.registry().insert(
         part,
         (UiPart {
             owner: Some(b),
@@ -144,7 +144,7 @@ fn a_container_passes_its_maximum_to_its_children() {
     let mut ui = UiTestApp::new();
     let b = ui.spawn("vbox", ui.root);
     let c = ui.spawn("control", b);
-    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 100.0], false).unwrap();
     ui.place(b).max_size = [50.0, -1.0];
     ui.step();
     assert_eq!(ui.size(b), [50.0, 100.0]);
@@ -190,9 +190,9 @@ fn run(threads: usize) -> (Outputs, Log) {
     let mut ui = UiTestApp::new();
     wide(&mut ui);
     pool.install(|| ui.step());
-    set_screen_size(ui.world(), [1001.0, 777.0], 1.0);
+    set_screen_size(ui.registry(), [1001.0, 777.0], 1.0);
     pool.install(|| ui.step());
-    let order = PreOrder::build(&ui.app.world, ui.root);
+    let order = PreOrder::build(&ui.app.registry, ui.root);
     let outputs = order
         .entities
         .iter()
@@ -216,7 +216,7 @@ fn rects_and_events_are_the_same_on_one_and_eight_threads() {
 #[test]
 fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
     let (mut ui, [a, _], _) = two_panels(50);
-    let other = spawn_root(ui.world(), ROOT_WINDOW, [200.0, 200.0]);
+    let other = spawn_root(ui.registry(), ROOT_WINDOW, [200.0, 200.0]);
     let other_kid = ui.spawn("control", other);
     ui.step();
     assert_eq!(stats(&ui).rebuilt, 2, "a new root builds its own pre-order");
@@ -225,18 +225,18 @@ fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
     ui.step();
     assert_eq!(stats(&ui).rebuilt, 104, "the screen root's tree only");
 
-    ui.world().despawn(other_kid);
+    ui.registry().despawn(other_kid);
     ui.step();
     assert_eq!(stats(&ui).rebuilt, 1, "the window root's tree only");
 
     // An entity outside the UI changes the hierarchy: no tree is rebuilt.
-    let (x, y) = (ui.world().spawn_empty(), ui.world().spawn_empty());
-    ui.world().attach(y, x, None).unwrap();
+    let (x, y) = (ui.registry().spawn_empty(), ui.registry().spawn_empty());
+    ui.registry().attach(y, x, None).unwrap();
     ui.step();
     assert_eq!(stats(&ui).rebuilt, 0);
 
     // A node moved from one root to another rebuilds both.
-    ui.world().attach(leaf, other, None).unwrap();
+    ui.registry().attach(leaf, other, None).unwrap();
     ui.step();
     assert_eq!(stats(&ui).rebuilt, 103 + 2);
     assert_eq!(ui.position(leaf), [0.0, 0.0]);
@@ -247,15 +247,15 @@ fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
 fn only_labels_and_buttons_whose_text_wraps_are_measured_again_at_their_new_width() {
     let mut ui = UiTestApp::new();
     let b = ui.spawn("vbox", ui.root);
-    set_size(ui.world(), b, [400.0, 300.0], false).unwrap();
+    set_size(ui.registry(), b, [400.0, 300.0], false).unwrap();
     let mut nodes = vec![];
     for kind in ["label", "button"] {
         let e = ui.spawn(kind, b);
-        text::set_text(ui.world(), e, "some words to show");
+        text::set_text(ui.registry(), e, "some words to show");
         nodes.push(e);
     }
     ui.step();
-    set_size(ui.world(), b, [300.0, 300.0], false).unwrap();
+    set_size(ui.registry(), b, [300.0, 300.0], false).unwrap();
     ui.step();
     assert_eq!(stats(&ui).rounds, 1, "no text wraps");
 
@@ -263,7 +263,7 @@ fn only_labels_and_buttons_whose_text_wraps_are_measured_again_at_their_new_widt
         ui.get_mut::<text::UiLabel>(e).autowrap = text::AUTOWRAP_WORD;
         ui.step();
         let width = 280.0 - 20.0 * i as f32;
-        set_size(ui.world(), b, [width, 300.0], false).unwrap();
+        set_size(ui.registry(), b, [width, 300.0], false).unwrap();
         ui.step();
         assert_eq!(stats(&ui).rounds, 2, "a wrapping text follows its width");
         ui.get_mut::<text::UiLabel>(e).autowrap = text::AUTOWRAP_OFF;

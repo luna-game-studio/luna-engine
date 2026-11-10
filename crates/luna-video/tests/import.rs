@@ -38,9 +38,9 @@ fn an_ogv_imports_as_a_video_stream_the_player_plays() {
     let info = ui.get::<VideoStream>(stream);
     assert_eq!((info.width, info.height, info.frames), (120, 68, 36));
     assert_eq!(ui.get::<UiVideoStream>(stream).length, 3.0);
-    let blob = ui.world().register_blob(OGG_BLOB);
+    let blob = ui.registry().register_blob(OGG_BLOB);
     let sample = std::fs::read(SAMPLE).unwrap();
-    assert_eq!(ui.world().blob(stream, blob), Some(&sample[..]));
+    assert_eq!(ui.registry().blob(stream, blob), Some(&sample[..]));
     let description = std::fs::read_to_string(root.join("clip.ogv.luna")).unwrap();
     assert!(
         description.contains("importer=luna.video.ogv]"),
@@ -52,13 +52,13 @@ fn an_ogv_imports_as_a_video_stream_the_player_plays() {
     ui.get_mut::<UiVideo>(player).stream = Some(stream);
     ui.step();
     let texture = ui.get::<UiVideo>(player).texture.expect("a frame shown");
-    let pixels = ui.world().register_blob(luna_ui::draw::PIXELS_BLOB);
+    let pixels = ui.registry().register_blob(luna_ui::draw::PIXELS_BLOB);
     let first = VideoCursor::new(Media::parse(&sample).unwrap().video.unwrap())
         .unwrap()
         .seek(0)
         .unwrap()
         .rgba();
-    assert_eq!(ui.world().blob(texture, pixels), Some(&first[..]));
+    assert_eq!(ui.registry().blob(texture, pixels), Some(&first[..]));
 
     std::fs::write(root.join("bad.ogv"), "not a video").unwrap();
     let err = ui

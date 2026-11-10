@@ -9,7 +9,7 @@
 //! `visible` on every sort). The arranger lays the content inside the `panel` box below (or
 //! above) the title bar and places the parts; `drawing` paints the boxes and the arrow.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, InputEvent};
 use luna_platform_module::{INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_REPEAT};
 
@@ -108,7 +108,7 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, OK};
-    let foldable = |w: &World, e: Option<Entity>| {
+    let foldable = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<UiFoldable>(e).is_some())
     };
     let done = match call.entry {
@@ -116,7 +116,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<FoldableFold>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return luna_abi::status::WRONG_PHASE;
             };
             match foldable(w, i.node) {
@@ -135,7 +135,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<FoldableJoin>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return luna_abi::status::WRONG_PHASE;
             };
             match foldable(w, i.node) {
@@ -150,7 +150,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<FoldableAllow>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return luna_abi::status::WRONG_PHASE;
             };
             match i.group.filter(|&g| w.contains(g)) {
@@ -162,7 +162,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<FoldableTitleControl>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return luna_abi::status::WRONG_PHASE;
             };
             let Some(e) = foldable(w, i.node) else {
@@ -185,14 +185,14 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&FoldableDone {})
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiFoldable>();
-    world.register::<UiFoldableGroup>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiFoldable>();
+    registry.register::<UiFoldableGroup>();
 }
 
 /// Defines the kind `foldable` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "foldable", "FoldableContainer") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "foldable", "FoldableContainer") {
         let place = UiPlace {
             propagate_max: true,
             ..UiPlace::default()
@@ -205,13 +205,13 @@ pub(crate) fn define_kinds(world: &mut World) {
             mode: FOCUS_ALL,
             ..UiFocus::default()
         };
-        world.insert(e, (UiFoldable::default(), place, mouse, focus));
+        registry.insert(e, (UiFoldable::default(), place, mouse, focus));
     }
 }
 
 /// The theme items a foldable container reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiFoldable>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -237,22 +237,22 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn foldable_of(world: &World, e: Entity) -> Result<UiFoldable, String> {
-    world
+fn foldable_of(registry: &Registry, e: Entity) -> Result<UiFoldable, String> {
+    registry
         .get::<UiFoldable>(e)
         .copied()
         .ok_or_else(|| format!("entity {} is no foldable container", e.to_bits()))
 }
 
-fn write(world: &mut World, e: Entity, f: UiFoldable) {
-    if world.get::<UiFoldable>(e) != Some(&f) {
-        world.insert(e, (f,));
+fn write(registry: &mut Registry, e: Entity, f: UiFoldable) {
+    if registry.get::<UiFoldable>(e) != Some(&f) {
+        registry.insert(e, (f,));
     }
 }
 
 /// The members of group `g`: the foldable containers whose `group` is `g`, by entity index.
-pub fn foldable_group_containers(world: &mut World, g: Entity) -> Vec<Entity> {
-    let mut out: Vec<Entity> = all::<UiFoldable>(world)
+pub fn foldable_group_containers(registry: &mut Registry, g: Entity) -> Vec<Entity> {
+    let mut out: Vec<Entity> = all::<UiFoldable>(registry)
         .into_iter()
         .filter(|(_, f)| f.group == Some(g))
         .map(|(e, _)| e)
@@ -262,15 +262,15 @@ pub fn foldable_group_containers(world: &mut World, g: Entity) -> Vec<Entity> {
 }
 
 /// The first expanded member of group `g` (Godot's `get_expanded_container`).
-pub fn foldable_group_expanded(world: &mut World, g: Entity) -> Option<Entity> {
-    let members = foldable_group_containers(world, g);
+pub fn foldable_group_expanded(registry: &mut Registry, g: Entity) -> Option<Entity> {
+    let members = foldable_group_containers(registry, g);
     members
         .into_iter()
-        .find(|&m| world.get::<UiFoldable>(m).is_some_and(|f| !f.folded))
+        .find(|&m| registry.get::<UiFoldable>(m).is_some_and(|f| !f.folded))
 }
 
-fn allows_folding_all(world: &World, g: Entity) -> bool {
-    world
+fn allows_folding_all(registry: &Registry, g: Entity) -> bool {
+    registry
         .get::<UiFoldableGroup>(g)
         .is_some_and(|g| g.allow_folding_all)
 }
@@ -278,62 +278,62 @@ fn allows_folding_all(world: &World, g: Entity) -> bool {
 /// Godot's `set_folded`: expanding a grouped container folds the group's other members and
 /// emits the group's `expanded` first; folding the group's expanded container does nothing
 /// unless the group allows folding all.
-fn apply(world: &mut World, e: Entity, folded: bool, cause: u32) {
-    let Ok(f) = foldable_of(world, e) else { return };
+fn apply(registry: &mut Registry, e: Entity, folded: bool, cause: u32) {
+    let Ok(f) = foldable_of(registry, e) else { return };
     if f.folded == folded {
         return;
     }
     if let Some(g) = f
         .group
-        .filter(|&g| world.get::<UiFoldableGroup>(g).is_some())
+        .filter(|&g| registry.get::<UiFoldableGroup>(g).is_some())
     {
         if !folded {
-            for m in foldable_group_containers(world, g) {
+            for m in foldable_group_containers(registry, g) {
                 if m != e {
-                    let mf = *world.get::<UiFoldable>(m).unwrap();
-                    write(world, m, UiFoldable { folded: true, ..mf });
+                    let mf = *registry.get::<UiFoldable>(m).unwrap();
+                    write(registry, m, UiFoldable { folded: true, ..mf });
                 }
             }
-            let mut ev = events::event(world, "expanded", cause, g);
+            let mut ev = events::event(registry, "expanded", cause, g);
             ev.item = Some(e);
-            events::emit(world, ev, &[]);
-        } else if foldable_group_expanded(world, g) == Some(e) && !allows_folding_all(world, g) {
+            events::emit(registry, ev, &[]);
+        } else if foldable_group_expanded(registry, g) == Some(e) && !allows_folding_all(registry, g) {
             return;
         }
     }
-    let f = *world.get::<UiFoldable>(e).unwrap();
-    write(world, e, UiFoldable { folded, ..f });
+    let f = *registry.get::<UiFoldable>(e).unwrap();
+    write(registry, e, UiFoldable { folded, ..f });
 }
 
 /// Folds (`folded`) or expands foldable container `e` with its group's rules, without
 /// `folding_changed` (Godot's `set_folded`).
-pub fn set_folded(world: &mut World, e: Entity, folded: bool) -> Result<(), String> {
-    foldable_of(world, e)?;
-    apply(world, e, folded, events::CAUSE_API);
+pub fn set_folded(registry: &mut Registry, e: Entity, folded: bool) -> Result<(), String> {
+    foldable_of(registry, e)?;
+    apply(registry, e, folded, events::CAUSE_API);
     Ok(())
 }
 
 /// Folds or expands `e` as `set_folded` does, then emits `folding_changed` with the state it is
 /// in (`i0` 1 folded), even when nothing changed.
-pub(crate) fn toggle_to(world: &mut World, e: Entity, folded: bool, cause: u32) {
-    apply(world, e, folded, cause);
-    let now = world.get::<UiFoldable>(e).is_some_and(|f| f.folded);
-    let mut ev = events::event(world, "folding_changed", cause, e);
+pub(crate) fn toggle_to(registry: &mut Registry, e: Entity, folded: bool, cause: u32) {
+    apply(registry, e, folded, cause);
+    let now = registry.get::<UiFoldable>(e).is_some_and(|f| f.folded);
+    let mut ev = events::event(registry, "folding_changed", cause, e);
     ev.i[0] = now as i64;
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
 /// Folds foldable container `e` and emits `folding_changed` (Godot's `fold`).
-pub fn fold_foldable(world: &mut World, e: Entity) -> Result<(), String> {
-    foldable_of(world, e)?;
-    toggle_to(world, e, true, events::CAUSE_API);
+pub fn fold_foldable(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    foldable_of(registry, e)?;
+    toggle_to(registry, e, true, events::CAUSE_API);
     Ok(())
 }
 
 /// Expands foldable container `e` and emits `folding_changed` (Godot's `expand`).
-pub fn expand_foldable(world: &mut World, e: Entity) -> Result<(), String> {
-    foldable_of(world, e)?;
-    toggle_to(world, e, false, events::CAUSE_API);
+pub fn expand_foldable(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    foldable_of(registry, e)?;
+    toggle_to(registry, e, false, events::CAUSE_API);
     Ok(())
 }
 
@@ -341,62 +341,62 @@ pub fn expand_foldable(world: &mut World, e: Entity) -> Result<(), String> {
 /// with nothing expanded that does not allow folding all expands it; joining expanded into a
 /// group with an expanded member folds it. Emits nothing.
 pub fn set_foldable_group(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     group: Option<Entity>,
 ) -> Result<(), String> {
-    let mut f = foldable_of(world, e)?;
+    let mut f = foldable_of(registry, e)?;
     if let Some(g) = group {
-        if world.get::<UiFoldableGroup>(g).is_none() {
+        if registry.get::<UiFoldableGroup>(g).is_none() {
             return Err(format!("entity {} is no foldable group", g.to_bits()));
         }
         f.group = None;
-        write(world, e, f);
-        let expanded = foldable_group_expanded(world, g);
-        if f.folded && expanded.is_none() && !allows_folding_all(world, g) {
+        write(registry, e, f);
+        let expanded = foldable_group_expanded(registry, g);
+        if f.folded && expanded.is_none() && !allows_folding_all(registry, g) {
             f.folded = false;
         } else if !f.folded && expanded.is_some() {
             f.folded = true;
         }
     }
-    write(world, e, UiFoldable { group, ..f });
+    write(registry, e, UiFoldable { group, ..f });
     Ok(())
 }
 
 /// Sets whether group `g` may have every member folded; disallowing it with every member folded
 /// expands the first member (with the group's `expanded`).
-pub fn set_allow_folding_all(world: &mut World, g: Entity, allow: bool) -> Result<(), String> {
-    if world.get::<UiFoldableGroup>(g).is_none() {
+pub fn set_allow_folding_all(registry: &mut Registry, g: Entity, allow: bool) -> Result<(), String> {
+    if registry.get::<UiFoldableGroup>(g).is_none() {
         return Err(format!("entity {} is no foldable group", g.to_bits()));
     }
     let group = UiFoldableGroup {
         allow_folding_all: allow,
     };
-    if world.get::<UiFoldableGroup>(g) != Some(&group) {
-        world.insert(g, (group,));
+    if registry.get::<UiFoldableGroup>(g) != Some(&group) {
+        registry.insert(g, (group,));
     }
     if !allow
-        && foldable_group_expanded(world, g).is_none()
-        && let Some(&first) = foldable_group_containers(world, g).first()
+        && foldable_group_expanded(registry, g).is_none()
+        && let Some(&first) = foldable_group_containers(registry, g).first()
     {
-        apply(world, first, false, events::CAUSE_API);
+        apply(registry, first, false, events::CAUSE_API);
     }
     Ok(())
 }
 
-fn part_name(world: &mut World, name: &str) -> u32 {
-    world.intern(name).0
+fn part_name(registry: &mut Registry, name: &str) -> u32 {
+    registry.intern(name).0
 }
 
 /// The children of `e` that are its part named `part`, in order.
-fn parts(world: &World, e: Entity, part: &str) -> Vec<Entity> {
-    let Some(name) = world.symbol(part) else {
+fn parts(registry: &Registry, e: Entity, part: &str) -> Vec<Entity> {
+    let Some(name) = registry.symbol(part) else {
         return vec![];
     };
-    let kids = tree::children(world, e);
+    let kids = tree::children(registry, e);
     kids.into_iter()
         .filter(|&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(e) && p.part == name.0)
         })
@@ -404,41 +404,41 @@ fn parts(world: &World, e: Entity, part: &str) -> Vec<Entity> {
 }
 
 /// The title-bar controls of foldable container `e`, in order.
-pub fn title_bar_controls(world: &World, e: Entity) -> Vec<Entity> {
-    parts(world, e, TITLE_BAR_PART)
+pub fn title_bar_controls(registry: &Registry, e: Entity) -> Vec<Entity> {
+    parts(registry, e, TITLE_BAR_PART)
 }
 
 /// The label part showing the title of foldable container `e`.
-pub fn title_label(world: &World, e: Entity) -> Option<Entity> {
-    parts(world, e, TITLE_PART).first().copied()
+pub fn title_label(registry: &Registry, e: Entity) -> Option<Entity> {
+    parts(registry, e, TITLE_PART).first().copied()
 }
 
 /// Moves `control` into the title bar of foldable container `e`, after its other title-bar
 /// controls (Godot's `add_title_bar_control`).
-pub fn add_title_bar_control(world: &mut World, e: Entity, control: Entity) -> Result<(), String> {
-    foldable_of(world, e)?;
-    tree::node(world, control)?;
-    if std::iter::successors(Some(e), |&x| world.parent(x)).any(|a| a == control) {
+pub fn add_title_bar_control(registry: &mut Registry, e: Entity, control: Entity) -> Result<(), String> {
+    foldable_of(registry, e)?;
+    tree::node(registry, control)?;
+    if std::iter::successors(Some(e), |&x| registry.parent(x)).any(|a| a == control) {
         return Err(format!(
             "entity {} holds the foldable container",
             control.to_bits()
         ));
     }
-    if world.parent(control).is_some() {
-        world.detach(control).map_err(|err| err.to_string())?;
+    if registry.parent(control).is_some() {
+        registry.detach(control).map_err(|err| err.to_string())?;
     }
-    let part = part_name(world, TITLE_BAR_PART);
-    let title = part_name(world, TITLE_PART);
-    let before = tree::children(world, e).into_iter().find(|&k| {
-        world
+    let part = part_name(registry, TITLE_BAR_PART);
+    let title = part_name(registry, TITLE_PART);
+    let before = tree::children(registry, e).into_iter().find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_none_or(|p| p.owner != Some(e) || (p.part != part && p.part != title))
     });
-    world
+    registry
         .attach(control, e, before)
         .map_err(|err| err.to_string())?;
-    world.get_mut::<UiNode>(control).unwrap().flags |= NODE_PART;
-    world.insert(
+    registry.get_mut::<UiNode>(control).unwrap().flags |= NODE_PART;
+    registry.insert(
         control,
         (UiPart {
             owner: Some(e),
@@ -451,38 +451,38 @@ pub fn add_title_bar_control(world: &mut World, e: Entity, control: Entity) -> R
 /// Takes `control` out of the title bar of foldable container `e`, leaving it without a parent
 /// (Godot's `remove_title_bar_control`).
 pub fn remove_title_bar_control(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     control: Entity,
 ) -> Result<(), String> {
-    foldable_of(world, e)?;
-    if !title_bar_controls(world, e).contains(&control) {
+    foldable_of(registry, e)?;
+    if !title_bar_controls(registry, e).contains(&control) {
         return Err(format!(
             "entity {} is no title-bar control of the foldable container",
             control.to_bits()
         ));
     }
-    world.remove::<UiPart>(control);
-    world.get_mut::<UiNode>(control).unwrap().flags &= !NODE_PART;
-    world.detach(control).map_err(|err| err.to_string())
+    registry.remove::<UiPart>(control);
+    registry.get_mut::<UiNode>(control).unwrap().flags &= !NODE_PART;
+    registry.detach(control).map_err(|err| err.to_string())
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
-fn has_title(world: &World, e: Entity) -> bool {
-    let id = world.blob_id(TEXT_BLOB);
-    id.and_then(|id| world.blob(e, id))
+fn has_title(registry: &Registry, e: Entity) -> bool {
+    let id = registry.blob_id(TEXT_BLOB);
+    id.and_then(|id| registry.blob(e, id))
         .is_some_and(|t| !t.is_empty())
 }
 
 /// Theme style box `name` of `e` and its margins (left, top, right, bottom).
-fn style_box(world: &World, e: Entity, name: &str) -> (Option<Entity>, [f32; 4]) {
-    let b = value(world, e, DATA_STYLEBOX, name).entity();
-    let sb = b.and_then(|b| StyleBox::get(world, b));
+fn style_box(registry: &Registry, e: Entity, name: &str) -> (Option<Entity>, [f32; 4]) {
+    let b = value(registry, e, DATA_STYLEBOX, name).entity();
+    let sb = b.and_then(|b| StyleBox::get(registry, b));
     (
         b,
         std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s))),
@@ -490,25 +490,25 @@ fn style_box(world: &World, e: Entity, name: &str) -> (Option<Entity>, [f32; 4])
 }
 
 /// The title box drawn now: the hover variant while the pointer is over the title bar.
-fn title_box(world: &World, e: Entity, f: &UiFoldable, hover: bool) -> (Option<Entity>, [f32; 4]) {
+fn title_box(registry: &Registry, e: Entity, f: &UiFoldable, hover: bool) -> (Option<Entity>, [f32; 4]) {
     let name = match (f.folded, hover && f.hovered) {
         (false, false) => "title_panel",
         (false, true) => "title_hover_panel",
         (true, false) => "title_collapsed_panel",
         (true, true) => "title_collapsed_hover_panel",
     };
-    style_box(world, e, name)
+    style_box(registry, e, name)
 }
 
 /// The arrow of the title bar.
-fn arrow(world: &World, e: Entity, f: &UiFoldable, rtl: bool) -> Option<Entity> {
+fn arrow(registry: &Registry, e: Entity, f: &UiFoldable, rtl: bool) -> Option<Entity> {
     let name = match (f.folded, f.title_position == TITLE_BOTTOM, rtl) {
         (false, false, _) => "expanded_arrow",
         (false, true, _) => "expanded_arrow_mirrored",
         (true, _, false) => "folded_arrow",
         (true, _, true) => "folded_arrow_mirrored",
     };
-    value(world, e, DATA_ICON, name).entity()
+    value(registry, e, DATA_ICON, name).entity()
 }
 
 /// What a foldable container's layout and drawing read: its title bar's metrics and its panel.
@@ -532,18 +532,18 @@ pub struct Foldable {
 }
 
 impl Foldable {
-    pub fn of(world: &World, e: Entity, f: &UiFoldable) -> Foldable {
-        let rtl = is_rtl(world, e);
-        let (_, metric) = title_box(world, e, f, false);
-        let (_, shown) = title_box(world, e, f, true);
+    pub fn of(registry: &Registry, e: Entity, f: &UiFoldable) -> Foldable {
+        let rtl = is_rtl(registry, e);
+        let (_, metric) = title_box(registry, e, f, false);
+        let (_, shown) = title_box(registry, e, f, true);
         let ts = [metric[0] + metric[2], metric[1] + metric[3]];
-        let icon = texture_size(world, arrow(world, e, f, rtl)).map(|v| v as f32);
-        let sep = value(world, e, DATA_CONSTANT, "h_separation").int().max(0) as f32;
-        let text = title_label(world, e)
-            .and_then(|l| world.get::<UiMeasure>(l))
+        let icon = texture_size(registry, arrow(registry, e, f, rtl)).map(|v| v as f32);
+        let sep = value(registry, e, DATA_CONSTANT, "h_separation").int().max(0) as f32;
+        let text = title_label(registry, e)
+            .and_then(|l| registry.get::<UiMeasure>(l))
             .map_or([0.0; 2], |m| m.min);
         let mut title = [ts[0] + icon[0], ts[1]];
-        if has_title(world, e) {
+        if has_title(registry, e) {
             title[0] += sep;
             title[1] += text[1].max(icon[1]);
             if f.title_overrun == text::OVERRUN_NO_TRIMMING {
@@ -552,17 +552,17 @@ impl Foldable {
         } else {
             title[1] += icon[1];
         }
-        let controls: Vec<(Entity, [f32; 2])> = title_bar_controls(world, e)
+        let controls: Vec<(Entity, [f32; 2])> = title_bar_controls(registry, e)
             .into_iter()
-            .filter(|&c| world.get::<UiCanvas>(c).is_none_or(|c| c.visible))
-            .map(|c| (c, layout::arrangers::kid(world, c).bound_min()))
+            .filter(|&c| registry.get::<UiCanvas>(c).is_none_or(|c| c.visible))
+            .map(|c| (c, layout::arrangers::kid(registry, c).bound_min()))
             .collect();
         if !controls.is_empty() {
             let tallest = controls.iter().fold(0.0f32, |h, (_, s)| h.max(s[1]));
             title[0] += controls.iter().map(|(_, s)| s[0] + sep).sum::<f32>();
             title[1] = title[1].max(ts[1] + tallest);
         }
-        let (_, panel) = style_box(world, e, "panel");
+        let (_, panel) = style_box(registry, e, "panel");
         Foldable {
             folded: f.folded,
             bottom: f.title_position == TITLE_BOTTOM,
@@ -636,7 +636,7 @@ impl Foldable {
 /// The rects of foldable container `e`'s title label and visible title-bar controls in a
 /// container of `size`, for layout.
 pub(crate) fn place_parts(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     fo: &Foldable,
     size: [f32; 2],
@@ -667,7 +667,7 @@ pub(crate) fn place_parts(
         ));
         x += s[0] + fo.sep;
     }
-    if let Some(l) = title_label(world, e) {
+    if let Some(l) = title_label(registry, e) {
         let cw = if cw > 0.0 { cw + fo.sep } else { 0.0 };
         let title = fo.title_rect(size);
         let width = size[0] - (ml + mr) - fo.icon[0] - fo.sep - cw;
@@ -687,10 +687,10 @@ pub(crate) fn place_parts(
 
 /// Whether point `p` of foldable container `e`'s rect space hits it: only the title bar while
 /// folded (Godot's `has_point`). `None` for other nodes.
-pub(crate) fn has_point(world: &World, e: Entity, p: [f32; 2]) -> Option<bool> {
-    let f = world.get::<UiFoldable>(e).filter(|f| f.folded)?;
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    Some(in_title(&Foldable::of(world, e, f), size, p))
+pub(crate) fn has_point(registry: &Registry, e: Entity, p: [f32; 2]) -> Option<bool> {
+    let f = registry.get::<UiFoldable>(e).filter(|f| f.folded)?;
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    Some(in_title(&Foldable::of(registry, e, f), size, p))
 }
 
 fn in_title(fo: &Foldable, size: [f32; 2], p: [f32; 2]) -> bool {
@@ -699,21 +699,21 @@ fn in_title(fo: &Foldable, size: [f32; 2], p: [f32; 2]) -> bool {
 }
 
 /// Keeps every foldable container's title label and the visibility of its content.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every foldable container is visited each frame; follow change logs when
     // foldable containers are many.
-    let text = world.register_blob(TEXT_BLOB);
-    for (e, f) in all::<UiFoldable>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    let text = registry.register_blob(TEXT_BLOB);
+    for (e, f) in all::<UiFoldable>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
         if f.hovered
-            && world
+            && registry
                 .get::<UiState>(e)
                 .is_none_or(|s| s.flags & STATE_HOVERED == 0)
         {
             write(
-                world,
+                registry,
                 e,
                 UiFoldable {
                     hovered: false,
@@ -721,14 +721,14 @@ pub(crate) fn sync(world: &mut World) {
                 },
             );
         }
-        let f = *world.get::<UiFoldable>(e).unwrap();
-        for k in tree::children(world, e) {
-            let n = world.get::<UiNode>(k).map_or(0, |n| n.flags);
+        let f = *registry.get::<UiFoldable>(e).unwrap();
+        for k in tree::children(registry, e) {
+            let n = registry.get::<UiNode>(k).map_or(0, |n| n.flags);
             if n & (NODE_PART | NODE_TOP_LEVEL) != 0 {
                 continue;
             }
-            if let Some(&c) = world.get::<UiCanvas>(k).filter(|c| c.visible == f.folded) {
-                world.insert(
+            if let Some(&c) = registry.get::<UiCanvas>(k).filter(|c| c.visible == f.folded) {
+                registry.insert(
                     k,
                     (UiCanvas {
                         visible: !f.folded,
@@ -737,15 +737,15 @@ pub(crate) fn sync(world: &mut World) {
                 );
             }
         }
-        let label = match title_label(world, e) {
+        let label = match title_label(registry, e) {
             Some(l) => l,
-            None => spawn_title(world, e),
+            None => spawn_title(registry, e),
         };
-        let title = world.blob(e, text).unwrap_or_default().to_vec();
-        if world.blob(label, text) != Some(&title[..]) {
-            world.set_blob(label, text, title);
+        let title = registry.blob(e, text).unwrap_or_default().to_vec();
+        if registry.blob(label, text) != Some(&title[..]) {
+            registry.set_blob(label, text, title);
         }
-        let old = *world.get::<UiLabel>(label).unwrap();
+        let old = *registry.get::<UiLabel>(label).unwrap();
         let l = UiLabel {
             h_align: f.title_alignment,
             text_direction: f.title_text_direction,
@@ -753,7 +753,7 @@ pub(crate) fn sync(world: &mut World) {
             ..old
         };
         if l != old {
-            world.insert(label, (l,));
+            registry.insert(label, (l,));
         }
         let colour = if f.hovered {
             "hover_font_color"
@@ -762,7 +762,7 @@ pub(crate) fn sync(world: &mut World) {
         } else {
             "font_color"
         };
-        let own = |dt, name| style::resolve(world, e, dt, name, "");
+        let own = |dt, name| style::resolve(registry, e, dt, name, "");
         let items = [
             ("font_color", own(DATA_COLOR, colour)),
             ("font_outline_color", own(DATA_COLOR, "font_outline_color")),
@@ -771,23 +771,23 @@ pub(crate) fn sync(world: &mut World) {
             ("font_size", own(DATA_FONT_SIZE, "font_size")),
         ];
         for (name, v) in items {
-            style::set_override(world, label, name, v).expect("the title label is a node");
+            style::set_override(registry, label, name, v).expect("the title label is a node");
         }
     }
 }
 
 /// Spawns the title label of foldable container `e`, first among its children.
-fn spawn_title(world: &mut World, e: Entity) -> Entity {
-    let l = spawn(world, "label", Some(e)).expect("a foldable container is a node");
-    let first = tree::children(world, e).into_iter().next();
+fn spawn_title(registry: &mut Registry, e: Entity) -> Entity {
+    let l = spawn(registry, "label", Some(e)).expect("a foldable container is a node");
+    let first = tree::children(registry, e).into_iter().next();
     if first != Some(l) {
-        world
+        registry
             .attach(l, e, first)
             .expect("the title label attaches to its container");
     }
-    world.get_mut::<UiNode>(l).unwrap().flags |= NODE_PART;
-    let part = part_name(world, TITLE_PART);
-    world.insert(
+    registry.get_mut::<UiNode>(l).unwrap().flags |= NODE_PART;
+    let part = part_name(registry, TITLE_PART);
+    registry.insert(
         l,
         (UiPart {
             owner: Some(e),
@@ -808,26 +808,26 @@ fn cause_of(r: &InputEvent) -> u32 {
 /// Pointer input on foldable container `e`: motion tracks whether the pointer is over the
 /// title bar; a left press on the title bar folds or expands it and emits `folding_changed`.
 /// Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&f) = world.get::<UiFoldable>(e) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&f) = registry.get::<UiFoldable>(e) else {
         return false;
     };
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let over = in_title(&Foldable::of(world, e, &f), size, p);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let over = in_title(&Foldable::of(registry, e, &f), size, p);
     match r.kind {
         INPUT_POINTER_MOVED => {
-            write(world, e, UiFoldable { hovered: over, ..f });
+            write(registry, e, UiFoldable { hovered: over, ..f });
             false
         }
         INPUT_MOUSE_BUTTON
             if over
                 && r.flags & INPUT_PRESSED != 0
-                && world.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left") =>
+                && registry.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left") =>
         {
-            toggle_to(world, e, !f.folded, cause_of(r));
+            toggle_to(registry, e, !f.folded, cause_of(r));
             true
         }
         _ => false,
@@ -837,8 +837,8 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 /// Key input on focused foldable container `e`: `ui_accept` pressed (not a repeat, exactly its
 /// modifiers) folds or expands it and emits `folding_changed`. Returns whether it took the
 /// event.
-pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, accept: bool) -> bool {
-    let Some(&f) = world.get::<UiFoldable>(e) else {
+pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, accept: bool) -> bool {
+    let Some(&f) = registry.get::<UiFoldable>(e) else {
         return false;
     };
     if !accept || r.flags & INPUT_PRESSED == 0 || r.flags & INPUT_REPEAT != 0 {
@@ -849,26 +849,26 @@ pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, accept: bool) ->
     } else {
         events::CAUSE_KEY
     };
-    toggle_to(world, e, !f.folded, cause);
+    toggle_to(registry, e, !f.folded, cause);
     true
 }
 
 /// Whether node `e` draws as a foldable container.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiFoldable>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiFoldable>(e).is_some()
 }
 
 /// What a foldable container draws under its children: the title box (the hover variant while
 /// hovered), the arrow, the panel while expanded and the focus box while the focus shows. With
 /// the title at the bottom the boxes are drawn upside down, so their square edge faces the
 /// content.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let (Some(f), Some(_)) = (world.get::<UiFoldable>(e), world.get::<UiNode>(e)) else {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    let (Some(f), Some(_)) = (registry.get::<UiFoldable>(e), registry.get::<UiNode>(e)) else {
         return vec![];
     };
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, e);
-    let fo = Foldable::of(world, e, f);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, e);
+    let fo = Foldable::of(registry, e, f);
     let mut l = DrawList::new();
     let flippable = |l: &mut DrawList, b: Option<Entity>, rect: [f32; 4]| {
         let Some(b) = b else { return };
@@ -881,10 +881,10 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         }
     };
     let title = fo.title_rect(size);
-    let (tb, _) = title_box(world, e, f, true);
+    let (tb, _) = title_box(registry, e, f, true);
     flippable(&mut l, tb, title);
     let [ml, mt, mr, mb] = fo.title_margins;
-    if let Some(icon) = arrow(world, e, f, rtl) {
+    if let Some(icon) = arrow(registry, e, f, rtl) {
         let ofs = if fo.bottom { mb } else { mt };
         let y = ofs + ((fo.title[1] - (mt + mb) - fo.icon[1]) * 0.5).max(0.0);
         let x = if rtl { size[0] - mr - fo.icon[0] } else { ml };
@@ -892,10 +892,10 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     }
     if !f.folded {
         let y = if fo.bottom { 0.0 } else { fo.title[1] };
-        let (pb, _) = style_box(world, e, "panel");
+        let (pb, _) = style_box(registry, e, "panel");
         flippable(&mut l, pb, [0.0, y, size[0], size[1] - fo.title[1]]);
     }
-    let focus = world
+    let focus = registry
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0);
     if focus {
@@ -904,7 +904,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         } else {
             [0.0, 0.0, size[0], size[1]]
         };
-        let (fb, _) = style_box(world, e, "focus");
+        let (fb, _) = style_box(registry, e, "focus");
         flippable(&mut l, fb, rect);
     }
     l.to_bytes()

@@ -7,7 +7,7 @@
 //! `luna-ui::line_backgrounds` blob; `luna.ui` moves both with their lines as lines are
 //! inserted and removed, and with their gutters as gutters are added and removed.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_text::TextEvent;
 
 use super::{UiTextArea, state, with_area};
@@ -131,11 +131,11 @@ pub(crate) fn follow_lines(s: &mut GutterState, happened: &[TextEvent]) {
 }
 
 /// The gutters of text edit `e`, from the left.
-pub fn gutters(world: &World, e: Entity) -> Vec<Gutter> {
-    let Some(id) = world.blob_id(GUTTERS_BLOB) else {
+pub fn gutters(registry: &Registry, e: Entity) -> Vec<Gutter> {
+    let Some(id) = registry.blob_id(GUTTERS_BLOB) else {
         return vec![];
     };
-    let words: Vec<u32> = (world
+    let words: Vec<u32> = (registry
         .blob(e, id)
         .unwrap_or_default()
         .as_chunks::<4>()
@@ -154,122 +154,122 @@ pub fn gutters(world: &World, e: Entity) -> Vec<Gutter> {
 }
 
 /// Writes the gutters of text edit `e`.
-pub fn set_gutters(world: &mut World, e: Entity, gutters: &[Gutter]) {
+pub fn set_gutters(registry: &mut Registry, e: Entity, gutters: &[Gutter]) {
     let mut bytes = Vec::with_capacity(gutters.len() * 16);
     for g in gutters {
         for w in [g.name, g.kind, g.width as u32, g.flags] {
             bytes.extend_from_slice(&w.to_le_bytes());
         }
     }
-    let id = world.register_blob(GUTTERS_BLOB);
-    if world.blob(e, id) != Some(bytes.as_slice()) {
-        world.set_blob(e, id, bytes);
+    let id = registry.register_blob(GUTTERS_BLOB);
+    if registry.blob(e, id) != Some(bytes.as_slice()) {
+        registry.set_blob(e, id, bytes);
     }
 }
 
 /// Godot's `get_total_gutter_width`: the drawn gutters' widths plus their padding (2 once a
 /// drawn gutter had width).
-pub(crate) fn total_width(world: &World, e: Entity) -> f32 {
-    if world.get::<UiTextArea>(e).is_none() {
+pub(crate) fn total_width(registry: &Registry, e: Entity) -> f32 {
+    if registry.get::<UiTextArea>(e).is_none() {
         return 0.0;
     }
-    let width: i32 = (gutters(world, e).iter())
+    let width: i32 = (gutters(registry, e).iter())
         .filter(|g| g.flags & GUTTER_DRAW != 0 && g.width > 0)
         .map(|g| g.width)
         .sum();
-    let padded = width > 0 || state(world, e, |s| s.gutters.padded).unwrap_or(false);
+    let padded = width > 0 || state(registry, e, |s| s.gutters.padded).unwrap_or(false);
     width as f32 + if padded { 2.0 } else { 0.0 }
 }
 
-fn note_padding(world: &mut World, e: Entity) {
-    let width: i32 = (gutters(world, e).iter())
+fn note_padding(registry: &mut Registry, e: Entity) {
+    let width: i32 = (gutters(registry, e).iter())
         .filter(|g| g.flags & GUTTER_DRAW != 0)
         .map(|g| g.width)
         .sum();
     if width > 0 {
-        with_area(world, e, |_, _, s| s.gutters.padded = true);
+        with_area(registry, e, |_, _, s| s.gutters.padded = true);
     }
 }
 
 /// Godot's `add_gutter`: a new gutter at `at` (past the end or negative: last) on text edit
 /// `e`, its lines' cells empty; emits `gutter_added`. Returns the gutter's index.
-pub fn text_edit_add_gutter(world: &mut World, e: Entity, at: i64) -> Option<usize> {
-    world.get::<UiTextArea>(e)?;
-    let mut all = gutters(world, e);
+pub fn text_edit_add_gutter(registry: &mut Registry, e: Entity, at: i64) -> Option<usize> {
+    registry.get::<UiTextArea>(e)?;
+    let mut all = gutters(registry, e);
     let i = if at < 0 || at as usize > all.len() {
         all.len()
     } else {
         at as usize
     };
     all.insert(i, Gutter::default());
-    set_gutters(world, e, &all);
-    with_area(world, e, |_, _, s| {
+    set_gutters(registry, e, &all);
+    with_area(registry, e, |_, _, s| {
         for cells in &mut s.gutters.cells {
             if i <= cells.len() {
                 cells.insert(i, GutterCell::default());
             }
         }
     });
-    note_padding(world, e);
-    let ev = event(world, "gutter_added", CAUSE_API, e);
-    emit(world, ev, &[]);
+    note_padding(registry, e);
+    let ev = event(registry, "gutter_added", CAUSE_API, e);
+    emit(registry, ev, &[]);
     Some(i)
 }
 
 /// Godot's `remove_gutter`: emits `gutter_removed`; false (and nothing) if there is no such
 /// gutter.
-pub fn text_edit_remove_gutter(world: &mut World, e: Entity, gutter: usize) -> bool {
-    let mut all = gutters(world, e);
+pub fn text_edit_remove_gutter(registry: &mut Registry, e: Entity, gutter: usize) -> bool {
+    let mut all = gutters(registry, e);
     if gutter >= all.len() {
         return false;
     }
     all.remove(gutter);
-    set_gutters(world, e, &all);
-    with_area(world, e, |_, _, s| {
+    set_gutters(registry, e, &all);
+    with_area(registry, e, |_, _, s| {
         for cells in &mut s.gutters.cells {
             if gutter < cells.len() {
                 cells.remove(gutter);
             }
         }
     });
-    let ev = event(world, "gutter_removed", CAUSE_API, e);
-    emit(world, ev, &[]);
+    let ev = event(registry, "gutter_removed", CAUSE_API, e);
+    emit(registry, ev, &[]);
     true
 }
 
 /// Changes gutter `gutter` of text edit `e` (name, type, width, flags); false if there is no
 /// such gutter.
 pub fn text_edit_set_gutter(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     gutter: usize,
     f: impl FnOnce(&mut Gutter),
 ) -> bool {
-    let mut all = gutters(world, e);
+    let mut all = gutters(registry, e);
     let Some(g) = all.get_mut(gutter) else {
         return false;
     };
     f(g);
-    set_gutters(world, e, &all);
-    note_padding(world, e);
+    set_gutters(registry, e, &all);
+    note_padding(registry, e);
     true
 }
 
 /// Godot's `get_total_gutter_width`.
-pub fn text_edit_total_gutter_width(world: &World, e: Entity) -> f32 {
-    total_width(world, e)
+pub fn text_edit_total_gutter_width(registry: &Registry, e: Entity) -> f32 {
+    total_width(registry, e)
 }
 
-fn line_count(world: &mut World, e: Entity) -> usize {
-    with_area(world, e, |_, b, _| b.line_count()).unwrap_or(0)
+fn line_count(registry: &mut Registry, e: Entity) -> usize {
+    with_area(registry, e, |_, b, _| b.line_count()).unwrap_or(0)
 }
 
 /// What line `line` shows in gutter `gutter` of text edit `e` (empty when either is out of
 /// range).
-pub fn text_edit_line_gutter(world: &World, e: Entity, line: usize, gutter: usize) -> GutterCell {
-    let bytes = world
+pub fn text_edit_line_gutter(registry: &Registry, e: Entity, line: usize, gutter: usize) -> GutterCell {
+    let bytes = registry
         .blob_id(LINE_GUTTERS_BLOB)
-        .and_then(|id| world.blob(e, id));
+        .and_then(|id| registry.blob(e, id));
     let cells = cells_from(bytes.unwrap_or_default());
     (cells.get(line).and_then(|c| c.get(gutter)).cloned()).unwrap_or_default()
 }
@@ -277,17 +277,17 @@ pub fn text_edit_line_gutter(world: &World, e: Entity, line: usize, gutter: usiz
 /// Changes what line `line` shows in gutter `gutter` of text edit `e`; false (and nothing) when
 /// either is out of range.
 pub fn set_text_edit_line_gutter(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     line: usize,
     gutter: usize,
     f: impl FnOnce(&mut GutterCell),
 ) -> bool {
-    let count = gutters(world, e).len();
-    if gutter >= count || line >= line_count(world, e) {
+    let count = gutters(registry, e).len();
+    if gutter >= count || line >= line_count(registry, e) {
         return false;
     }
-    with_area(world, e, |_, _, s| {
+    with_area(registry, e, |_, _, s| {
         let cells = &mut s.gutters.cells;
         if cells.len() <= line {
             cells.resize_with(line + 1, Vec::new);
@@ -302,17 +302,17 @@ pub fn set_text_edit_line_gutter(
 
 /// Godot's `merge_gutters`: the overwritable gutters' text, icon, colour, metadata and
 /// clickability of line `from` that are set go to line `to`.
-pub fn text_edit_merge_gutters(world: &mut World, e: Entity, from: usize, to: usize) {
-    let n = line_count(world, e);
+pub fn text_edit_merge_gutters(registry: &mut Registry, e: Entity, from: usize, to: usize) {
+    let n = line_count(registry, e);
     if from == to || from >= n || to >= n {
         return;
     }
-    for (i, g) in gutters(world, e).iter().enumerate() {
+    for (i, g) in gutters(registry, e).iter().enumerate() {
         if g.flags & GUTTER_OVERWRITABLE == 0 {
             continue;
         }
-        let src = text_edit_line_gutter(world, e, from, i);
-        set_text_edit_line_gutter(world, e, to, i, |c| {
+        let src = text_edit_line_gutter(registry, e, from, i);
+        set_text_edit_line_gutter(registry, e, to, i, |c| {
             if !src.text.is_empty() {
                 (c.text, c.color) = (src.text.clone(), src.color);
             }
@@ -328,10 +328,10 @@ pub fn text_edit_merge_gutters(world: &mut World, e: Entity, from: usize, to: us
 }
 
 /// Line `line`'s background colour on text edit `e` (transparent when unset).
-pub fn text_edit_line_background(world: &World, e: Entity, line: usize) -> [f32; 4] {
-    let bytes = world
+pub fn text_edit_line_background(registry: &Registry, e: Entity, line: usize) -> [f32; 4] {
+    let bytes = registry
         .blob_id(LINE_BACKGROUNDS_BLOB)
-        .and_then(|id| world.blob(e, id));
+        .and_then(|id| registry.blob(e, id));
     (backgrounds_from(bytes.unwrap_or_default())
         .get(line)
         .copied())
@@ -340,15 +340,15 @@ pub fn text_edit_line_background(world: &World, e: Entity, line: usize) -> [f32;
 
 /// Godot's `set_line_background_color`; false when there is no line `line`.
 pub fn set_text_edit_line_background(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     line: usize,
     color: [f32; 4],
 ) -> bool {
-    if line >= line_count(world, e) {
+    if line >= line_count(registry, e) {
         return false;
     }
-    with_area(world, e, |_, _, s| {
+    with_area(registry, e, |_, _, s| {
         let b = &mut s.gutters.backgrounds;
         if b.len() <= line {
             b.resize(line + 1, [0.0; 4]);

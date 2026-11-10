@@ -21,7 +21,7 @@ fn app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [64.0; 2], 1.0);
     app
 }
 
@@ -38,8 +38,8 @@ fn passes(app: &mut App) -> Vec<Value> {
 /// The render targets the UI draws as textures: id, size and the `GpuTexture`.
 fn shown(app: &mut App) -> Vec<(u32, u32, u32, Option<luna_ecs::Entity>)> {
     let mut out = vec![];
-    let mut q = app.world.query::<(&UiDrawTexture, &UiDrawTarget)>();
-    q.for_each(&mut app.world, |(t, s)| {
+    let mut q = app.registry.query::<(&UiDrawTexture, &UiDrawTarget)>();
+    q.for_each(&mut app.registry, |(t, s)| {
         out.push((t.id, t.width, t.height, s.texture))
     });
     out
@@ -48,11 +48,11 @@ fn shown(app: &mut App) -> Vec<(u32, u32, u32, Option<luna_ecs::Entity>)> {
 #[test]
 fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() {
     let mut app = app();
-    let screen = screen_root(&mut app.world).unwrap();
-    let (root, texture) = spawn_offscreen_root(&mut app.world, [32, 16], 1.0);
-    let host = spawn(&mut app.world, "sub_viewport_container", Some(screen)).unwrap();
-    app.world.get_mut::<UiSubViewportHost>(host).unwrap().root = Some(root);
-    let inside = spawn(&mut app.world, "control", Some(root)).unwrap();
+    let screen = screen_root(&mut app.registry).unwrap();
+    let (root, texture) = spawn_offscreen_root(&mut app.registry, [32, 16], 1.0);
+    let host = spawn(&mut app.registry, "sub_viewport_container", Some(screen)).unwrap();
+    app.registry.get_mut::<UiSubViewportHost>(host).unwrap().root = Some(root);
+    let inside = spawn(&mut app.registry, "control", Some(root)).unwrap();
     let mut l = DrawList::new();
     l.rect(
         [0.0, 0.0, 4.0, 4.0],
@@ -61,10 +61,10 @@ fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() 
         -1.0,
         false,
     );
-    set_draw(&mut app.world, inside, &l);
+    set_draw(&mut app.registry, inside, &l);
     app.update();
 
-    let ui = UiDrawData::read(&app.world, screen);
+    let ui = UiDrawData::read(&app.registry, screen);
     assert_eq!(ui.prims.len(), 1, "the host's image");
     let id = ui.batches[0].textures[0];
     assert_eq!(shown(&mut app), [(id, 32, 16, Some(texture))]);
@@ -81,11 +81,11 @@ fn a_host_draws_its_roots_texture_which_is_drawn_before_the_screen_samples_it() 
     assert!(reads, "{:#?}", passes[ui]);
 
     // A stretched host draws over its whole rect and resizes the root and its texture.
-    let h = app.world.get_mut::<UiSubViewportHost>(host).unwrap();
+    let h = app.registry.get_mut::<UiSubViewportHost>(host).unwrap();
     (h.stretch, h.shrink) = (true, 2);
-    set_size(&mut app.world, host, [40.0, 20.0], false).unwrap();
+    set_size(&mut app.registry, host, [40.0, 20.0], false).unwrap();
     app.update();
-    assert_eq!(app.world.get::<UiRoot>(root).unwrap().size, [20.0, 10.0]);
+    assert_eq!(app.registry.get::<UiRoot>(root).unwrap().size, [20.0, 10.0]);
     let s = shown(&mut app);
     assert_eq!((s.len(), s[0].1, s[0].2), (1, 20, 10));
 }

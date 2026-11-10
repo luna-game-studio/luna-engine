@@ -1,21 +1,21 @@
 //! `ui.screenshot` and the `draw` group of `ui.stats`.
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::World;
+use luna_ecs::Registry;
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_at, entity_schema, invalid};
 use crate::*;
 
 /// The physical pixel bounds (x0, y0, x1, y1) of `e`'s rect on its root's target.
-fn pixel_bounds(world: &mut World, e: Entity) -> [f32; 4] {
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let x = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+fn pixel_bounds(registry: &mut Registry, e: Entity) -> [f32; 4] {
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let x = registry.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
     let mut top = e;
-    while let Some(p) = tree::parent(world, top) {
+    while let Some(p) = tree::parent(registry, top) {
         top = p;
     }
-    let scale = world
+    let scale = registry
         .get::<UiRoot>(top)
         .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 });
     let corners = [[0.0, 0.0], [size[0], 0.0], [0.0, size[1]], size].map(|[u, v]| {
@@ -33,9 +33,9 @@ fn pixel_bounds(world: &mut World, e: Entity) -> [f32; 4] {
 fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = match entity_at(&args, "entity")? {
         Some(e) => e,
-        None => screen_root(&mut app.world).ok_or_else(|| invalid("there is no screen root"))?,
+        None => screen_root(&mut app.registry).ok_or_else(|| invalid("there is no screen root"))?,
     };
-    tree::node(&app.world, e).map_err(CapError::Failed)?;
+    tree::node(&app.registry, e).map_err(CapError::Failed)?;
     if cfg!(target_arch = "wasm32") {
         return Err(CapError::Failed("UI screenshots are native only".into()));
     }
@@ -44,8 +44,8 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(Value::String(p)) if !p.is_empty() => p.into(),
         Some(_) => return Err(invalid("`path` must be a file path")),
     };
-    let [x0, y0, x1, y1] = pixel_bounds(&mut app.world, e);
-    let frame = luna_renderer::renderer_handle(&app.world)
+    let [x0, y0, x1, y1] = pixel_bounds(&mut app.registry, e);
+    let frame = luna_renderer::renderer_handle(&app.registry)
         .and_then(|h| h.with(|r| r.read_frame()))
         .ok_or_else(|| CapError::Failed("the renderer is not running".into()))?
         .map_err(CapError::Failed)?;
@@ -69,12 +69,12 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 /// The `draw` group of `ui.stats`.
-pub(super) fn stats(world: &World) -> Value {
+pub(super) fn stats(registry: &Registry) -> Value {
     let d = crate::draw::DRAW_STATS
-        .read(world)
+        .read(registry)
         .map(|s| *s)
         .unwrap_or_default();
-    let render = luna_renderer::renderer_handle(world).and_then(|h| h.with(|r| r.stats()));
+    let render = luna_renderer::renderer_handle(registry).and_then(|h| h.with(|r| r.stats()));
     let upload = |key: &str| render.as_ref().map_or(json!(0), |s| s[key].clone());
     json!({
         "renderer": render.is_some(),

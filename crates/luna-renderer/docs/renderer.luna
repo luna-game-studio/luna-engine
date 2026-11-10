@@ -26,7 +26,7 @@ refs = [render.stats, luna-renderer::RenderSettings, render.screenshot, render.f
 [example lang=eval title="Show normals, then read the frame's counters"]
 code = """
     import { RenderSettings } from "luna.renderer";
-    luna.world.set(luna.world.singleton("luna.renderer"), RenderSettings, { debug_view: 2 });
+    luna.registry.set(luna.registry.singleton("luna.renderer"), RenderSettings, { debug_view: 2 });
     return luna.invoke("render.stats", {});
     """
 
@@ -55,8 +55,8 @@ code = """
     const renderer = luna.api(procedural);
     const mesh = renderer.sphere({ subdivisions: 8 }).mesh;
     const texture = renderer.checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [1, 1, 1, 1] }).texture;
-    const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], roughness: 0.5, base_color_tex: texture }]]);
-    return luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh, material }]]);
+    const material = luna.registry.spawn([[Material, { base_color: [1, 1, 1, 1], roughness: 0.5, base_color_tex: texture }]]);
+    return luna.registry.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh, material }]]);
     """
 
 [entry render.frame.describe kind=capability]
@@ -108,9 +108,9 @@ fields = [
 [example lang=eval title="Spawn a light grey material, then make it shinier"]
 code = """
     import { Material } from "luna.renderer";
-    const m = luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
-    luna.world.set(m, Material, { metallic: 1, roughness: 0.1 });
-    return { material: m, fields: luna.world.get(m, Material) };
+    const m = luna.registry.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
+    luna.registry.set(m, Material, { metallic: 1, roughness: 0.1 });
+    return { material: m, fields: luna.registry.get(m, Material) };
     """
 
 [entry luna-renderer::MaterialSlots kind=component]
@@ -125,7 +125,7 @@ fields = [{name = width, type = u32}, {name = height, type = u32}]
 
 [entry luna-renderer::RenderSettings kind=component]
 summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
-details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.world.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes."
 fields = [
     {name = debug_view, type = u32},
     {name = lod_threshold_px, type = f32},
@@ -136,17 +136,17 @@ fields = [
 [example lang=eval title="Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"]
 code = """
     import { RenderSettings } from "luna.renderer";
-    const renderer = luna.world.singleton("luna.renderer");
-    luna.world.set(renderer, RenderSettings, { debug_view: 3 });
-    return luna.world.get(renderer, RenderSettings);
+    const renderer = luna.registry.singleton("luna.renderer");
+    luna.registry.set(renderer, RenderSettings, { debug_view: 3 });
+    return luna.registry.get(renderer, RenderSettings);
     """
 
 [example lang=eval title="Tune culling: coarser LODs, no occlusion or back-face culling"]
 code = """
     import { RenderSettings } from "luna.renderer";
-    const renderer = luna.world.singleton("luna.renderer");
-    luna.world.set(renderer, RenderSettings, { lod_threshold_px: 4, occlusion: false, backface_culling: false });
-    return luna.world.get(renderer, RenderSettings);
+    const renderer = luna.registry.singleton("luna.renderer");
+    luna.registry.set(renderer, RenderSettings, { lod_threshold_px: 4, occlusion: false, backface_culling: false });
+    return luna.registry.get(renderer, RenderSettings);
     """
 
 [entry luna-renderer::GpuBuffer kind=component]
@@ -252,7 +252,7 @@ code = """
     import { procedural, MeshInstance } from "luna.renderer";
     import { Transform } from "luna.scene";
     const made = luna.api(procedural).sphere({ subdivisions: 8 });
-    const ball = luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
+    const ball = luna.registry.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
     return { ball, mesh: made.mesh, triangles: made.triangles };
     """
 
@@ -272,6 +272,6 @@ see_also = [luna-renderer::Material]
 code = """
     import { procedural, Material } from "luna.renderer";
     const made = luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [0.95, 0.95, 0.95, 1] });
-    const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
+    const material = luna.registry.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
     return { texture: made.texture, material };
     """

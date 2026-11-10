@@ -2,7 +2,7 @@
 //! under each stretch mode) and the texture each state draws.
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim,
 };
@@ -13,22 +13,22 @@ use luna_ui::widgets::visuals::{
 };
 use luna_ui::*;
 
-fn texture(world: &mut World, w: u32, h: u32) -> Entity {
-    draw::spawn_texture(world, w, h, vec![255; (w * h * 4) as usize])
+fn texture(registry: &mut Registry, w: u32, h: u32) -> Entity {
+    draw::spawn_texture(registry, w, h, vec![255; (w * h * 4) as usize])
 }
 
 /// A texture button at (0, 0), set up by `edit`, laid out once.
-fn texture_button(edit: impl FnOnce(&mut World, Entity)) -> (UiTestApp, Entity) {
+fn texture_button(edit: impl FnOnce(&mut Registry, Entity)) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let b = ui.spawn("texture_button", root);
-    edit(ui.world(), b);
+    edit(ui.registry(), b);
     ui.step();
     (ui, b)
 }
 
-fn edit(world: &mut World, b: Entity) -> &mut UiTextureButton {
-    world.get_mut::<UiTextureButton>(b).unwrap()
+fn edit(registry: &mut Registry, b: Entity) -> &mut UiTextureButton {
+    registry.get_mut::<UiTextureButton>(b).unwrap()
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn a_texture_button_starts_without_textures_keeping_their_size() {
     assert_eq!(ui.get::<UiMouse>(b).filter, MOUSE_STOP);
     assert_eq!(ui.get::<UiFocus>(b).mode, FOCUS_ALL);
     assert_eq!(ui.get::<UiMeasure>(b).min, [0.0, 0.0]);
-    let _ = ui.world();
+    let _ = ui.registry();
 }
 
 #[test]
@@ -89,18 +89,18 @@ fn ignoring_the_texture_size_leaves_no_minimum() {
 
 /// Whether the button is the node found at `p`.
 fn hit(ui: &mut UiTestApp, b: Entity, p: [f32; 2]) -> bool {
-    find_control(ui.world(), p) == Some(b)
+    find_control(ui.registry(), p) == Some(b)
 }
 
-fn sized(world: &mut World, b: Entity, size: [f32; 2]) {
-    set_size(world, b, size, false).unwrap();
+fn sized(registry: &mut Registry, b: Entity, size: [f32; 2]) {
+    set_size(registry, b, size, false).unwrap();
 }
 
 /// A 4 × 4 mask with only the bit at (2, 2) set.
-fn one_bit(world: &mut World) -> Entity {
+fn one_bit(registry: &mut Registry) -> Entity {
     let mut bits = vec![0; 16];
     bits[2 * 4 + 2] = 1;
-    spawn_bitmap(world, [4, 4], bits)
+    spawn_bitmap(registry, [4, 4], bits)
 }
 
 #[test]
@@ -167,11 +167,11 @@ fn a_click_on_a_clear_bit_goes_to_the_node_below() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let below = ui.spawn("button", root);
-    sized(ui.world(), below, [4.0, 4.0]);
+    sized(ui.registry(), below, [4.0, 4.0]);
     let b = ui.spawn("texture_button", root);
-    let m = one_bit(ui.world());
-    edit(ui.world(), b).click_mask = Some(m);
-    sized(ui.world(), b, [4.0, 4.0]);
+    let m = one_bit(ui.registry());
+    edit(ui.registry(), b).click_mask = Some(m);
+    sized(ui.registry(), b, [4.0, 4.0]);
     ui.step();
     ui.events();
     ui.click([0.5, 0.5]);
@@ -192,36 +192,36 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [64.0; 2], 1.0);
     app
 }
 
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
 #[test]
 fn each_state_draws_its_texture_falling_back_to_normal() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let b = spawn(&mut app.world, "texture_button", Some(root)).unwrap();
-    let (n, d) = (texture(&mut app.world, 8, 8), texture(&mut app.world, 6, 6));
-    edit(&mut app.world, b).normal = Some(n);
+    let root = screen_root(&mut app.registry).unwrap();
+    let b = spawn(&mut app.registry, "texture_button", Some(root)).unwrap();
+    let (n, d) = (texture(&mut app.registry, 8, 8), texture(&mut app.registry, 6, 6));
+    edit(&mut app.registry, b).normal = Some(n);
     app.update();
     let ps = prims(&mut app);
     assert_eq!(ps.len(), 1);
     assert_eq!(ps[0].kind_flags & 0xff, PrimKind::Image as u32);
     assert_eq!(ps[0].rect, [0.0, 0.0, 8.0, 8.0]);
-    set_disabled(&mut app.world, b, true);
+    set_disabled(&mut app.registry, b, true);
     app.update();
     assert_eq!(
         prims(&mut app)[0].rect,
         [0.0, 0.0, 8.0, 8.0],
         "normal stands in"
     );
-    edit(&mut app.world, b).disabled = Some(d);
+    edit(&mut app.registry, b).disabled = Some(d);
     app.update();
     assert_eq!(prims(&mut app)[0].rect, [0.0, 0.0, 6.0, 6.0]);
 }

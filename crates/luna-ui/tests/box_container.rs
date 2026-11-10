@@ -8,7 +8,7 @@ use luna_ui::*;
 fn boxed(kind: &str) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let b = ui.spawn(kind, ui.root);
-    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), b, [100.0, 100.0], false).unwrap();
     ui.step();
     (ui, b)
 }
@@ -138,7 +138,7 @@ fn a_spacer_pushes_the_children_apart() {
     for (kind, want) in [("hbox", [100.0, 0.0]), ("vbox", [0.0, 100.0])] {
         let (mut ui, b) = boxed(kind);
         let _ = ui.spawn("control", b);
-        add_spacer(ui.world(), b, false).unwrap();
+        add_spacer(ui.registry(), b, false).unwrap();
         let c2 = ui.spawn("control", b);
         ui.get_mut::<UiBox>(b).separation = 0;
         ui.step();
@@ -224,7 +224,7 @@ fn each_child_gets_the_maximum_left_after_the_children_before_it() {
         [40.0, 40.0, 12.0]
     );
     assert_eq!(ui.get::<UiMeasure>(b).min, [100.0, 10.0]);
-    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.world).unwrap();
+    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.registry).unwrap();
     assert_eq!(stats(&ui).rounds_overflow, 0);
     ui.step();
     assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));

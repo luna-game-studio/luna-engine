@@ -35,15 +35,15 @@ const MIN_GRAB: f32 = 11.0;
 
 fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Entity {
     let e = ui.spawn("control", parent);
-    set_position(ui.world(), e, at, false).unwrap();
-    set_size(ui.world(), e, size, false).unwrap();
+    set_position(ui.registry(), e, at, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     e
 }
 
 fn scene() -> Scene {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let item = ui.world().intern("item").0;
+    let item = ui.registry().intern("item").0;
     let a = add(&mut ui, root, [0.0, 0.0], [30.0, 30.0]);
     source(&mut ui, a, item, b"Drag Data");
     let b = add(&mut ui, root, [10.0, 10.0], [30.0, 30.0]);
@@ -54,27 +54,27 @@ fn scene() -> Scene {
     let e = add(&mut ui, root, [10.0, 100.0], [10.0, 10.0]);
     let g = ui.spawn("control", e);
     ui.get_mut::<UiNode>(g).flags |= NODE_TOP_LEVEL;
-    set_position(ui.world(), g, [10.0, 100.0], false).unwrap();
-    set_size(ui.world(), g, [10.0, 10.0], false).unwrap();
+    set_position(ui.registry(), g, [10.0, 100.0], false).unwrap();
+    set_size(ui.registry(), g, [10.0, 10.0], false).unwrap();
     ui.step();
     ui.events();
     Scene { ui, a, d, g, item }
 }
 
 fn source(ui: &mut UiTestApp, e: Entity, kind: u32, payload: &[u8]) {
-    ui.world().insert(
+    ui.registry().insert(
         e,
         (UiDragSource {
             kind,
             preview: None,
         },),
     );
-    let blob = ui.world().register_blob(DRAG_DATA);
-    ui.world().set_blob(e, blob, payload.to_vec());
+    let blob = ui.registry().register_blob(DRAG_DATA);
+    ui.registry().set_blob(e, blob, payload.to_vec());
 }
 
 fn target(ui: &mut UiTestApp, e: Entity, kind: u32, area: [f32; 4]) {
-    ui.world().insert(
+    ui.registry().insert(
         e,
         (UiDropTarget {
             kinds: [kind, 0, 0, 0],
@@ -89,7 +89,7 @@ fn plus(p: [f32; 2], dx: f32, dy: f32) -> [f32; 2] {
 
 impl Scene {
     fn drag(&mut self) -> UiDrag {
-        let s = settings_entity(self.ui.world()).unwrap();
+        let s = settings_entity(self.ui.registry()).unwrap();
         self.ui.get::<UiDrag>(s)
     }
 
@@ -127,7 +127,7 @@ const FORBIDDEN: u32 = 8;
 
 impl Scene {
     fn cursor(&mut self) -> u32 {
-        let platform = self.ui.world().find_singleton(PLATFORM).unwrap();
+        let platform = self.ui.registry().find_singleton(PLATFORM).unwrap();
         self.ui.get::<PointerCursor>(platform).shape
     }
 
@@ -235,7 +235,7 @@ fn only_the_left_button_drags() {
 fn the_source_never_sees_the_release_of_its_drag() {
     let mut s = scene();
     let a = s.a;
-    s.ui.world().insert(a, (UiInputLog {},));
+    s.ui.registry().insert(a, (UiInputLog {},));
     s.start_drag(ON_A);
     s.ui.events();
     s.release(ON_D);
@@ -287,7 +287,7 @@ impl Nested {
 
     fn top_level(&mut self, e: Entity, at: [f32; 2]) {
         self.s.ui.get_mut::<UiNode>(e).flags |= NODE_TOP_LEVEL;
-        set_position(self.s.ui.world(), e, at, false).unwrap();
+        set_position(self.s.ui.registry(), e, at, false).unwrap();
         self.s.ui.step();
     }
 }
@@ -377,7 +377,7 @@ fn a_forced_drag_drops_on_the_next_left_press_and_a_right_press_cancels_it() {
     let (a, item) = (s.a, s.item);
     s.ui.mouse_motion(ON_BACKGROUND);
     assert!(!s.dragging());
-    force_drag(s.ui.world(), a, item, None).unwrap();
+    force_drag(s.ui.registry(), a, item, None).unwrap();
     assert!(s.dragging());
 
     s.ui.mouse_motion(ON_D);
@@ -390,7 +390,7 @@ fn a_forced_drag_drops_on_the_next_left_press_and_a_right_press_cancels_it() {
     assert!(s.successful());
     s.release(ON_D);
 
-    force_drag(s.ui.world(), a, item, None).unwrap();
+    force_drag(s.ui.registry(), a, item, None).unwrap();
     assert!(s.dragging());
     s.ui.mouse_button(ON_D, Right, true);
     assert!(!s.dragging());
@@ -404,7 +404,7 @@ fn cancelling_a_drag_ends_it_without_a_drop() {
     s.start_drag(ON_A);
     s.ui.mouse_motion(ON_D);
     s.ui.events();
-    cancel_drag(s.ui.world());
+    cancel_drag(s.ui.registry());
     assert!(!s.dragging());
     assert!(!s.successful());
     let a = s.a;
@@ -417,38 +417,38 @@ fn cancelling_a_drag_ends_it_without_a_drop() {
 fn a_second_drag_cannot_be_forced_while_one_is_in_progress() {
     let mut s = scene();
     let (a, item) = (s.a, s.item);
-    force_drag(s.ui.world(), a, item, None).unwrap();
-    assert!(force_drag(s.ui.world(), a, item, None).is_err());
+    force_drag(s.ui.registry(), a, item, None).unwrap();
+    assert!(force_drag(s.ui.registry(), a, item, None).is_err());
 }
 
 #[test]
 fn the_preview_follows_the_pointer_above_every_root_and_is_never_hit() {
     let mut s = scene();
     let a = s.a;
-    let preview = spawn(s.ui.world(), "control", None).unwrap();
-    set_size(s.ui.world(), preview, [40.0, 40.0], false).unwrap();
+    let preview = spawn(s.ui.registry(), "control", None).unwrap();
+    set_size(s.ui.registry(), preview, [40.0, 40.0], false).unwrap();
     s.ui.get_mut::<UiDragSource>(a).preview = Some(preview);
     let main = s.ui.root;
 
     s.start_drag(ON_A);
-    let layer = tree::parent(s.ui.world(), preview).expect("the preview is shown");
+    let layer = tree::parent(s.ui.registry(), preview).expect("the preview is shown");
     assert_ne!(layer, main);
     assert!(s.ui.get::<UiRoot>(layer).layer > s.ui.get::<UiRoot>(main).layer);
-    assert_eq!(screen_root(s.ui.world()), Some(main));
+    assert_eq!(screen_root(s.ui.registry()), Some(main));
 
     s.ui.mouse_motion(ON_D);
     s.ui.step();
     assert_eq!(s.ui.get::<UiGlobal>(preview).xform[4..], ON_D);
-    assert_eq!(find_control(s.ui.world(), ON_D), Some(s.d));
+    assert_eq!(find_control(s.ui.registry(), ON_D), Some(s.d));
     assert_eq!(s.cursor(), CAN_DROP, "the preview hides no target");
 
     s.release(ON_D);
     assert_eq!(
-        tree::parent(s.ui.world(), preview),
+        tree::parent(s.ui.registry(), preview),
         None,
         "hidden after the drop"
     );
-    assert!(s.ui.world().contains(preview), "kept for the next drag");
+    assert!(s.ui.registry().contains(preview), "kept for the next drag");
 }
 
 /// The scene plus a second screen root on a higher layer holding a source of `item` at
@@ -466,7 +466,7 @@ const ON_OTHER_TARGET: [f32; 2] = [235.0, 85.0];
 fn two_roots() -> TwoRoots {
     let mut s = scene();
     let item = s.item;
-    let other = spawn_root(s.ui.world(), ROOT_SCREEN, [1920.0, 1080.0]);
+    let other = spawn_root(s.ui.registry(), ROOT_SCREEN, [1920.0, 1080.0]);
     s.ui.get_mut::<UiRoot>(other).layer = 1;
     let other_source = add(&mut s.ui, other, [210.0, 60.0], [10.0, 10.0]);
     source(&mut s.ui, other_source, item, b"Drag Data");
@@ -566,7 +566,7 @@ impl Scene {
 
     /// Binds the keyboard drag-and-drop action, which has no default key, to F12.
     fn bind_keyboard_drag(&mut self) {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let action = luna_platform_module::action(w, "ui_accessibility_drag_and_drop").unwrap();
         let blob = w.register_blob(luna_platform_module::BINDINGS);
         w.set_blob(action, blob, b"F12".to_vec());
@@ -574,7 +574,7 @@ impl Scene {
 
     fn focus(&mut self, e: Entity) {
         self.ui.get_mut::<UiFocus>(e).mode = FOCUS_ALL;
-        grab_focus(self.ui.world(), e).unwrap();
+        grab_focus(self.ui.registry(), e).unwrap();
     }
 }
 
@@ -624,17 +624,17 @@ fn the_api_table_forces_and_cancels_drags() {
         preview: None,
         kind: item,
     };
-    ui_api::drag_force(&api, &mut s.ui.app.world, &force).unwrap();
+    ui_api::drag_force(&api, &mut s.ui.app.registry, &force).unwrap();
     assert!(s.dragging());
-    let again = ui_api::drag_force(&api, &mut s.ui.app.world, &force);
+    let again = ui_api::drag_force(&api, &mut s.ui.app.registry, &force);
     assert_eq!(again.err(), Some(luna_abi::status::CONFLICT));
-    ui_api::drag_cancel(&api, &mut s.ui.app.world, &Empty {}).unwrap();
+    ui_api::drag_cancel(&api, &mut s.ui.app.registry, &Empty {}).unwrap();
     assert!(!s.dragging());
     let nothing = ForceDrag {
-        source: Some(s.ui.app.world.spawn_empty()),
+        source: Some(s.ui.app.registry.spawn_empty()),
         ..force
     };
-    let missing = ui_api::drag_force(&api, &mut s.ui.app.world, &nothing);
+    let missing = ui_api::drag_force(&api, &mut s.ui.app.registry, &nothing);
     assert_eq!(missing.err(), Some(luna_abi::status::NOT_FOUND));
 }
 

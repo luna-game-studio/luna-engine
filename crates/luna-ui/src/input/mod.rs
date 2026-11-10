@@ -30,7 +30,7 @@ mod windows;
 
 use std::collections::HashMap;
 
-use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Symbol, World};
+use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Symbol, Registry};
 use luna_platform_module::{
     INPUT_ACCESSIBILITY, INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS,
     INPUT_GAMEPAD_BUTTON, INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY,
@@ -89,23 +89,23 @@ luna_ecs::component! {
 }
 
 /// Registers the routing components and the `UnhandledInput` channel.
-pub(crate) fn register(world: &mut World) -> ChannelId {
-    world.register::<UiInputLog>();
-    world.register::<UiWorldPanel>();
-    world.register::<UiWindowFocus>();
-    world.register_blob(CONSUMES);
-    world.register_blob(TOOLTIP_BLOB);
-    shortcut::register(world);
-    handled_channel(world);
-    unhandled_channel(world)
+pub(crate) fn register(registry: &mut Registry) -> ChannelId {
+    registry.register::<UiInputLog>();
+    registry.register::<UiWorldPanel>();
+    registry.register::<UiWindowFocus>();
+    registry.register_blob(CONSUMES);
+    registry.register_blob(TOOLTIP_BLOB);
+    shortcut::register(registry);
+    handled_channel(registry);
+    unhandled_channel(registry)
 }
 
 /// The `luna-ui::UnhandledInput` channel: copies of `InputEvent` records (decode them with
 /// `InputEvent::from_bytes`) and their payloads that the UI left unhandled, in input order.
-pub fn unhandled_channel(world: &mut World) -> ChannelId {
+pub fn unhandled_channel(registry: &mut Registry) -> ChannelId {
     let mut record = InputEvent::descriptor();
     record.name = UNHANDLED_INPUT.into();
-    world
+    registry
         .register_channel(ChannelDesc {
             record,
             capacity: 4096,
@@ -158,13 +158,13 @@ fn cause_of(r: &InputEvent) -> u32 {
     }
 }
 
-fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
-    let ev = event(world, kind, cause, e);
-    emit(world, ev, &[]);
+fn signal(registry: &mut Registry, kind: &str, e: Entity, cause: u32) {
+    let ev = event(registry, kind, cause, e);
+    emit(registry, ev, &[]);
 }
 
-pub(crate) fn button_bit(world: &World, code: u32) -> u32 {
-    match world.symbol_name(Symbol(code)) {
+pub(crate) fn button_bit(registry: &Registry, code: u32) -> u32 {
+    match registry.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,
         Some("Middle") => 4,
@@ -175,15 +175,15 @@ pub(crate) fn button_bit(world: &World, code: u32) -> u32 {
 }
 
 /// Whether a touch record starts (`.0`) or ends (`.1`) its finger's touch.
-pub(crate) fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
-    let phase = world.symbol_name(Symbol(r.code));
+pub(crate) fn touch_phase(registry: &Registry, r: &InputEvent) -> (bool, bool) {
+    let phase = registry.symbol_name(Symbol(r.code));
     let down = phase == Some("Started");
     (down, matches!(phase, Some("Ended" | "Cancelled")))
 }
 
 /// Physical pixels `p` in `root`'s logical units.
-fn to_root(world: &World, root: Entity, p: [f32; 2]) -> [f32; 2] {
-    let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+fn to_root(registry: &Registry, root: Entity, p: [f32; 2]) -> [f32; 2] {
+    let scale = registry.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
     let scale = if scale > 0.0 { scale } else { 1.0 };
     [p[0] / scale, p[1] / scale]
 }
@@ -200,90 +200,90 @@ fn record_bytes(r: &InputEvent) -> &[u8] {
 /// This is where built-in widget behaviours receive pointer input: a behaviour keyed by a
 /// component is called here for each node of the chain that has it and returns whether it
 /// consumed the event, which ends delivery as a `MOUSE_STOP` node does.
-fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Routed) -> bool {
+fn deliver(registry: &mut Registry, _commands: &mut Commands, target: Entity, ev: &Routed) -> bool {
     let scroll = ev.record.kind == INPUT_WHEEL;
     let mut n = target;
     let mut at = ev.at;
     loop {
-        if !world.contains(n) {
+        if !registry.contains(n) {
             return false;
         }
-        if hit::is_root(world, n) {
+        if hit::is_root(registry, n) {
             // Input a hosted root left unhandled goes on to its host.
-            match widgets::subviewport::out_of(world, n, at) {
+            match widgets::subviewport::out_of(registry, n, at) {
                 Some((h, p)) => (n, at) = (h, p),
                 None => return false,
             }
             continue;
         }
-        let f = hit::filter(world, n);
-        if f != MOUSE_IGNORE && !ev.internal && world.get::<UiInputLog>(n).is_some() {
-            let [x, y] = hit::local(world, n, at).unwrap_or_default();
-            let mut log = event(world, "input", cause_of(ev.record), n);
+        let f = hit::filter(registry, n);
+        if f != MOUSE_IGNORE && !ev.internal && registry.get::<UiInputLog>(n).is_some() {
+            let [x, y] = hit::local(registry, n, at).unwrap_or_default();
+            let mut log = event(registry, "input", cause_of(ev.record), n);
             log.i = [ev.record.kind as i64, ev.seq as i64];
             log.f = [x as f64, y as f64, 0.0, 0.0];
-            emit(world, log, record_bytes(ev.record));
+            emit(registry, log, record_bytes(ev.record));
         }
         if f != MOUSE_IGNORE
-            && (widgets::split::pointer(world, n, ev.record, at)
-                || widgets::range::pointer(world, n, ev.record, at))
+            && (widgets::split::pointer(registry, n, ev.record, at)
+                || widgets::range::pointer(registry, n, ev.record, at))
         {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::joystick::touch(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::joystick::touch(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::panner::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::graph::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::graph::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::button::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::foldable::pointer(registry, n, ev.record, at) {
             return true;
         }
         if f != MOUSE_IGNORE
-            && (widgets::line_edit::pointer(world, n, ev.record, at)
-                || widgets::spin_box::pointer(world, n, ev.record, at))
+            && (widgets::line_edit::pointer(registry, n, ev.record, at)
+                || widgets::spin_box::pointer(registry, n, ev.record, at))
         {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::tabs::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::tabs::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::scroll::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::text_edit::mouse::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::text_edit::mouse::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::item_list::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::rich_text::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::rich_text::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::tree_view::pointer(world, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::tree_view::pointer(registry, n, ev.record, at) {
             return true;
         }
         // Gestures are not pointer events: a stopping node never consumes them.
         let gesture = matches!(ev.record.kind, INPUT_PAN | INPUT_MAGNIFY);
-        let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
+        let force_pass = scroll && registry.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !gesture && !force_pass {
             return true;
         }
-        if hit::is_top(world, n) {
+        if hit::is_top(registry, n) {
             // A top-level node ends delivery in its root; a hosted root's host goes on.
-            match widgets::subviewport::out_of(world, n, at) {
+            match widgets::subviewport::out_of(registry, n, at) {
                 Some((h, p)) => (n, at) = (h, p),
                 None => return false,
             }
             continue;
         }
-        match tree::parent(world, n) {
+        match tree::parent(registry, n) {
             Some(p) => n = p,
             None => return false,
         }
@@ -291,11 +291,11 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
 }
 
 impl Router {
-    pub fn new(world: &mut World) -> Self {
-        dnd::init(world);
+    pub fn new(registry: &mut Registry) -> Self {
+        dnd::init(registry);
         Router {
             input: None,
-            unhandled: unhandled_channel(world),
+            unhandled: unhandled_channel(registry),
             pos: [0.0; 2],
             inside: true,
             hover: hover::Hover::default(),
@@ -307,8 +307,8 @@ impl Router {
             drag: dnd::Arm::default(),
             keys: keys::Keys::default(),
             handled: {
-                let ch = handled_channel(world);
-                world.channel_cursor(ch)
+                let ch = handled_channel(registry);
+                registry.channel_cursor(ch)
             },
             wm: windows::Wm::default(),
             tooltip: tooltip::Tooltip::default(),
@@ -317,45 +317,45 @@ impl Router {
     }
 
     /// The native window the records come from; none for the main window.
-    fn native(&self, world: &World) -> Option<Entity> {
+    fn native(&self, registry: &Registry) -> Option<Entity> {
         Entity::from_bits(self.source)
-            .filter(|&w| self.source != 0 && world.contains(w) && overlay::is_native(world, w))
+            .filter(|&w| self.source != 0 && registry.contains(w) && overlay::is_native(registry, w))
     }
 
     /// The node under `at` (screen units): in the native window the records come from, else
     /// as `find_control`.
-    fn find(&self, world: &mut World, at: [f32; 2]) -> Option<Entity> {
-        match self.native(world) {
-            Some(w) => hit::find_in(world, w, at),
-            None => find_control(world, at),
+    fn find(&self, registry: &mut Registry, at: [f32; 2]) -> Option<Entity> {
+        match self.native(registry) {
+            Some(w) => hit::find_in(registry, w, at),
+            None => find_control(registry, at),
         }
     }
 
     /// The node under the pointer on a world panel; none for a native window's records.
-    fn on_panel(&self, world: &mut World) -> Option<Entity> {
+    fn on_panel(&self, registry: &mut Registry) -> Option<Entity> {
         if self.source != 0 {
             return None;
         }
-        panel::find(world, self.pos)
+        panel::find(registry, self.pos)
     }
 
     /// Routes the input records sent since the last run.
-    pub fn run(&mut self, world: &mut World) {
-        let Some(channel) = world.channel_id(InputEvent::NAME) else {
+    pub fn run(&mut self, registry: &mut Registry) {
+        let Some(channel) = registry.channel_id(InputEvent::NAME) else {
             return;
         };
-        let Some(root) = screen_root(world) else {
+        let Some(root) = screen_root(registry) else {
             return;
         };
-        widgets::subviewport::index(world);
+        widgets::subviewport::index(registry);
         let cursor = self
             .input
-            .get_or_insert_with(|| world.channel_cursor(channel));
-        let read = match world.read_events(cursor) {
+            .get_or_insert_with(|| registry.channel_cursor(channel));
+        let read = match registry.read_events(cursor) {
             Ok(evs) => evs,
             Err(missed) => {
                 log::warn!("ui routing missed {} input events", missed.lost);
-                world
+                registry
                     .read_events(cursor)
                     .expect("the cursor was moved to the oldest event")
             }
@@ -363,80 +363,80 @@ impl Router {
         let inputs: Vec<(u64, InputEvent, Box<[u8]>)> = read
             .map(|e| (e.seq, InputEvent::from_bytes(e.record), e.payload.into()))
             .collect();
-        self.validate(world, events::CAUSE_API);
-        if dnd::dragging(world) && !self.drag.seen {
+        self.validate(registry, events::CAUSE_API);
+        if dnd::dragging(registry) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
             if let Some(c) = self.capture {
-                widgets::button::end_press(world, c, events::CAUSE_API);
+                widgets::button::end_press(registry, c, events::CAUSE_API);
             }
             self.capture = None;
             self.mask = 0;
         }
-        let handled = handled::read(world, &mut self.handled);
+        let handled = handled::read(registry, &mut self.handled);
         // Each frame's records start in the main window.
         self.source = 0;
-        events::dispatch(world, inputs, |world, commands, (seq, record, payload)| {
+        events::dispatch(registry, inputs, |registry, commands, (seq, record, payload)| {
             let mut routed = record;
             if record.kind == INPUT_WINDOW {
                 self.source = record.id;
-            } else if let Some(w) = self.native(world) {
-                overlay::to_screen(world, w, &mut routed);
+            } else if let Some(w) = self.native(registry) {
+                overlay::to_screen(registry, w, &mut routed);
             }
-            if self.source != 0 && self.native(world).is_none() {
+            if self.source != 0 && self.native(registry).is_none() {
                 // A window that closed since: its records reach no node.
-                let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
+                let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
                 sent.expect("UnhandledInput records fit their channel");
             } else if handled.contains(&seq) {
-                self.skip(world, root, &routed);
-            } else if !self.route(world, commands, root, seq, &routed, &payload) {
-                let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
+                self.skip(registry, root, &routed);
+            } else if !self.route(registry, commands, root, seq, &routed, &payload) {
+                let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
                 sent.expect("UnhandledInput records fit their channel");
             }
         });
-        self.drag.seen = dnd::dragging(world);
-        self.tooltip_tick(world);
-        widgets::spin_box::tick(world);
-        widgets::color_picker::step(world);
+        self.drag.seen = dnd::dragging(registry);
+        self.tooltip_tick(registry);
+        widgets::spin_box::tick(registry);
+        widgets::color_picker::step(registry);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
     /// hidden or removed; rebuilds the hover chain for changed filters.
-    fn validate(&mut self, world: &mut World, cause: u32) {
+    fn validate(&mut self, registry: &mut Registry, cause: u32) {
         if self
             .capture
-            .is_some_and(|c| hit::shown_in(world, c).is_none())
+            .is_some_and(|c| hit::shown_in(registry, c).is_none())
         {
             self.capture = None;
             self.mask = 0;
         }
         self.touches
-            .retain(|_, e| hit::shown_in(world, *e).is_some());
-        self.hover.validate(world, cause);
-        for root in hit::screens(world)
+            .retain(|_, e| hit::shown_in(registry, *e).is_some());
+        self.hover.validate(registry, cause);
+        for root in hit::screens(registry)
             .into_iter()
-            .chain(overlay::windows(world))
-            .chain(widgets::subviewport::roots(world))
+            .chain(overlay::windows(registry))
+            .chain(widgets::subviewport::roots(registry))
         {
-            focus::validate(world, root, cause);
+            focus::validate(registry, root, cause);
         }
-        widgets::button::sync(world);
+        widgets::button::sync(registry);
     }
 
     /// A record the game handled: the hover and the held buttons follow it, nothing else.
-    fn skip(&mut self, world: &mut World, root: Entity, r: &InputEvent) {
+    fn skip(&mut self, registry: &mut Registry, root: Entity, r: &InputEvent) {
         let cause = cause_of(r);
         match r.kind {
             INPUT_POINTER_MOVED => {
                 self.pos = [r.x, r.y];
-                self.update_hover(world, root, cause);
+                self.update_hover(registry, root, cause);
             }
             INPUT_WHEEL => {
-                self.update_hover(world, root, cause);
+                self.update_hover(registry, root, cause);
             }
             INPUT_MOUSE_BUTTON => {
-                self.update_hover(world, root, cause);
+                self.update_hover(registry, root, cause);
                 if r.flags & INPUT_PRESSED == 0 {
-                    self.mask &= !button_bit(world, r.code);
+                    self.mask &= !button_bit(registry, r.code);
                     if self.mask == 0 {
                         self.capture = None;
                     }
@@ -447,31 +447,31 @@ impl Router {
     }
 
     /// The pointer in root units.
-    fn at(&self, world: &World, root: Entity) -> [f32; 2] {
-        to_root(world, root, self.pos)
+    fn at(&self, registry: &Registry, root: Entity) -> [f32; 2] {
+        to_root(registry, root, self.pos)
     }
 
     /// The node receiving pointer input under the pointer: in the focused window or on the
     /// screen, else on the world panel the pointer's ray meets first.
-    fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
-        let at = self.at(world, root);
-        if let Some(w) = self.native(world) {
-            return hit::find_in(world, w, at);
+    fn hit(&self, registry: &mut Registry, root: Entity) -> Option<Entity> {
+        let at = self.at(registry, root);
+        if let Some(w) = self.native(registry) {
+            return hit::find_in(registry, w, at);
         }
-        windows::target(world, at).or_else(|| panel::find(world, self.pos))
+        windows::target(registry, at).or_else(|| panel::find(registry, self.pos))
     }
 
     /// The pointer in the units of the root of `e`'s tree (through the hosts above it).
-    fn point(&self, world: &mut World, e: Entity) -> [f32; 2] {
-        let top = widgets::subviewport::outermost(world, e);
-        let p = panel::point(world, top, self.pos);
-        widgets::subviewport::into(world, e, p)
+    fn point(&self, registry: &mut Registry, e: Entity) -> [f32; 2] {
+        let top = widgets::subviewport::outermost(registry, e);
+        let p = panel::point(registry, top, self.pos);
+        widgets::subviewport::into(registry, e, p)
     }
 
     /// Routes one record; returns whether a node handled it.
     fn route(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
@@ -480,61 +480,61 @@ impl Router {
     ) -> bool {
         let cause = cause_of(r);
         if r.kind == INPUT_ACCESSIBILITY {
-            return a11y::route(world, r, payload);
+            return a11y::route(registry, r, payload);
         }
-        if let Some(handled) = self.windows(world, root, r) {
+        if let Some(handled) = self.windows(registry, root, r) {
             return handled;
         }
         let at = match r.kind {
-            INPUT_POINTER_MOVED => to_root(world, root, [r.x, r.y]),
-            _ => self.at(world, root),
+            INPUT_POINTER_MOVED => to_root(registry, root, [r.x, r.y]),
+            _ => self.at(registry, root),
         };
-        if widgets::menu::route(world, r, at, self.keys.apple) {
+        if widgets::menu::route(registry, r, at, self.keys.apple) {
             return true;
         }
         match r.kind {
             INPUT_POINTER_MOVED => {
-                let from = self.at(world, root);
+                let from = self.at(registry, root);
                 self.pos = [r.x, r.y];
-                self.motion(world, commands, root, seq, r, from)
+                self.motion(registry, commands, root, seq, r, from)
             }
             INPUT_POINTER_LEFT => {
-                self.leave(world, root, cause);
+                self.leave(registry, root, cause);
                 false
             }
             INPUT_MOUSE_BUTTON => {
-                let bit = button_bit(world, r.code);
-                self.update_hover(world, root, cause);
+                let bit = button_bit(registry, r.code);
+                self.update_hover(registry, root, cause);
                 if r.flags & INPUT_PRESSED != 0 {
-                    self.press(world, commands, root, seq, r, bit)
+                    self.press(registry, commands, root, seq, r, bit)
                 } else {
-                    self.release(world, commands, root, seq, r, bit)
+                    self.release(registry, commands, root, seq, r, bit)
                 }
             }
             INPUT_WHEEL => {
-                self.update_hover(world, root, cause);
+                self.update_hover(registry, root, cause);
                 let target = if self.mask != 0 {
                     self.capture
                 } else {
-                    self.hit(world, root)
+                    self.hit(registry, root)
                 };
-                self.send(world, commands, target, seq, r)
+                self.send(registry, commands, target, seq, r)
             }
             INPUT_MAGNIFY | INPUT_PAN => {
-                let at = to_root(world, root, [r.x, r.y]);
-                let target = self.find(world, at);
-                let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));
+                let at = to_root(registry, root, [r.x, r.y]);
+                let target = self.find(registry, at);
+                let at = target.map_or(at, |t| widgets::subviewport::into(registry, t, at));
                 let ev = Routed {
                     seq,
                     record: r,
                     at,
                     internal: false,
                 };
-                target.is_some_and(|t| deliver(world, commands, t, &ev))
+                target.is_some_and(|t| deliver(registry, commands, t, &ev))
             }
-            INPUT_TOUCH => self.touch(world, commands, root, seq, r),
+            INPUT_TOUCH => self.touch(registry, commands, root, seq, r),
             INPUT_FOCUS_LOST => {
-                self.drop_capture(world, commands, seq, r);
+                self.drop_capture(registry, commands, seq, r);
                 false
             }
             INPUT_KEY
@@ -544,9 +544,9 @@ impl Router {
             | INPUT_GAMEPAD_AXIS => {
                 // An OS window's keys go to its own focus owner.
                 let to = self
-                    .native(world)
-                    .or_else(|| overlay::focused_window(world));
-                self.keys.route(world, to.unwrap_or(root), seq, r, payload)
+                    .native(registry)
+                    .or_else(|| overlay::focused_window(registry));
+                self.keys.route(registry, to.unwrap_or(root), seq, r, payload)
             }
             _ => false,
         }
@@ -554,7 +554,7 @@ impl Router {
 
     fn send(
         &self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         target: Option<Entity>,
         seq: u64,
@@ -563,57 +563,57 @@ impl Router {
         let Some(target) = target else {
             return false;
         };
-        let at = self.point(world, target);
+        let at = self.point(registry, target);
         let ev = Routed {
             seq,
             record: r,
             at,
             internal: false,
         };
-        deliver(world, commands, target, &ev)
+        deliver(registry, commands, target, &ev)
     }
 
     /// Hovers the node under the pointer and returns it.
-    fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) -> Option<Entity> {
-        let at = self.at(world, root);
-        let window = match self.native(world) {
-            Some(w) => Some((w, windows::in_content(world, w, at))),
-            None => windows::window_under(world, at),
+    fn update_hover(&mut self, registry: &mut Registry, root: Entity, cause: u32) -> Option<Entity> {
+        let at = self.at(registry, root);
+        let window = match self.native(registry) {
+            Some(w) => Some((w, windows::in_content(registry, w, at))),
+            None => windows::window_under(registry, at),
         };
         let window = window.filter(|_| self.inside);
         let over = if self.inside {
-            self.find(world, at).or_else(|| self.on_panel(world))
+            self.find(registry, at).or_else(|| self.on_panel(registry))
         } else {
             None
         };
         let content = window.filter(|w| w.1).map(|w| w.0);
         if content.is_some() {
-            self.track_window(world, content, cause);
+            self.track_window(registry, content, cause);
         }
-        self.hover.set(world, over, cause);
+        self.hover.set(registry, over, cause);
         if content.is_none() {
-            self.track_window(world, None, cause);
+            self.track_window(registry, None, cause);
         }
         over
     }
 
     /// The pointer left the window: the hover chain drops, capture stays.
-    fn leave(&mut self, world: &mut World, root: Entity, cause: u32) {
+    fn leave(&mut self, registry: &mut Registry, root: Entity, cause: u32) {
         if self.inside {
             self.inside = false;
-            self.hover.drop_from(world, 0, cause);
-            self.track_window(world, None, cause);
-            self.cancel_tooltip(world);
+            self.hover.drop_from(registry, 0, cause);
+            self.track_window(registry, None, cause);
+            self.cancel_tooltip(registry);
             // A native window's exit is its own, sent with the hover above.
             if self.source == 0 {
-                signal(world, "window_mouse_exited", root, cause);
+                signal(registry, "window_mouse_exited", root, cause);
             }
         }
     }
 
     fn motion(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
@@ -621,87 +621,87 @@ impl Router {
         from: [f32; 2],
     ) -> bool {
         let cause = cause_of(r);
-        let at = self.at(world, root);
+        let at = self.at(registry, root);
         if let Some(c) = self.capture
             && self.mask & LEFT != 0
             && self
                 .drag
-                .motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
+                .motion(registry, c, [at[0] - from[0], at[1] - from[1]], cause)
         {
             // The source loses the pointer and never sees the release.
-            widgets::button::end_press(world, c, cause);
+            widgets::button::end_press(registry, c, cause);
             self.capture = None;
             self.mask = 0;
         }
-        let size = world.get::<UiRoot>(root).map_or([0.0; 2], |s| s.size);
-        let inside = match self.native(world) {
-            Some(w) => windows::in_rect(world, w, at),
+        let size = registry.get::<UiRoot>(root).map_or([0.0; 2], |s| s.size);
+        let inside = match self.native(registry) {
+            Some(w) => windows::in_rect(registry, w, at),
             None => at[0] >= 0.0 && at[1] >= 0.0 && at[0] < size[0] && at[1] < size[1],
         };
         if !inside {
-            self.leave(world, root, cause);
+            self.leave(registry, root, cause);
         } else if !self.inside {
             self.inside = true;
             if self.source == 0 {
-                signal(world, "window_mouse_entered", root, cause);
+                signal(registry, "window_mouse_entered", root, cause);
             }
         }
-        let under = self.update_hover(world, root, cause);
-        let over = self.capture.or_else(|| self.hit(world, root));
+        let under = self.update_hover(registry, root, cause);
+        let over = self.capture.or_else(|| self.hit(registry, root));
         // shortcut: tooltips are embedded, so none shows over a native window.
         if self.source == 0 {
-            self.tooltip_motion(world, over, at);
+            self.tooltip_motion(registry, over, at);
         }
         let mut shape = over.map_or(ARROW, |o| {
-            let at = self.point(world, o);
-            self.cursor_shape(world, o, at)
+            let at = self.point(registry, o);
+            self.cursor_shape(registry, o, at)
         });
-        if dnd::dragging(world) {
-            shape = dnd::over(world, under, at, cause).unwrap_or(shape);
+        if dnd::dragging(registry) {
+            shape = dnd::over(registry, under, at, cause).unwrap_or(shape);
         }
-        self.show_cursor(world, shape);
-        self.send(world, commands, over, seq, r)
+        self.show_cursor(registry, shape);
+        self.send(registry, commands, over, seq, r)
     }
 
     /// The cursor of the first node from `over` up that wants one other than the arrow and has
     /// the pointer in its rect (any while captured), stopping at a node that stops the mouse
     /// and at a top-level node.
-    fn cursor_shape(&self, world: &World, over: Entity, at: [f32; 2]) -> u8 {
+    fn cursor_shape(&self, registry: &Registry, over: Entity, at: [f32; 2]) -> u8 {
         // Over a sub-viewport host the root it shows decides.
-        if widgets::subviewport::draws(world, over) {
+        if widgets::subviewport::draws(registry, over) {
             return ARROW;
         }
         let mut c = over;
         loop {
-            let shape = if self.mask != 0 || hit::has_point(world, c, at) {
-                world.get::<UiMouse>(c).map_or(ARROW, |m| m.cursor)
+            let shape = if self.mask != 0 || hit::has_point(registry, c, at) {
+                registry.get::<UiMouse>(c).map_or(ARROW, |m| m.cursor)
             } else {
                 ARROW
             };
-            if shape != ARROW || hit::filter(world, c) == MOUSE_STOP || hit::is_top(world, c) {
+            if shape != ARROW || hit::filter(registry, c) == MOUSE_STOP || hit::is_top(registry, c) {
                 return shape;
             }
-            match tree::parent(world, c) {
-                Some(p) if !hit::is_root(world, p) => c = p,
+            match tree::parent(registry, c) {
+                Some(p) if !hit::is_root(registry, p) => c = p,
                 _ => return shape,
             }
         }
     }
 
-    fn show_cursor(&mut self, world: &mut World, shape: u8) {
+    fn show_cursor(&mut self, registry: &mut Registry, shape: u8) {
         let shape = shape as u32;
         if self.cursor == Some(shape) {
             return;
         }
-        if let Some(platform) = world.find_singleton(PLATFORM) {
+        if let Some(platform) = registry.find_singleton(PLATFORM) {
             self.cursor = Some(shape);
-            world.insert(platform, (PointerCursor { shape },));
+            registry.insert(platform, (PointerCursor { shape },));
         }
     }
 
     fn press(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
@@ -709,8 +709,8 @@ impl Router {
         bit: u32,
     ) -> bool {
         let cause = cause_of(r);
-        if bit == RIGHT && dnd::dragging(world) {
-            dnd::drop_on(world, None, None, cause);
+        if bit == RIGHT && dnd::dragging(registry) {
+            dnd::drop_on(registry, None, None, cause);
             return true;
         }
         if self.mask != 0 && self.mask & bit == 0 {
@@ -719,10 +719,10 @@ impl Router {
                 return false;
             }
         } else {
-            self.capture = self.hit(world, root);
+            self.capture = self.hit(registry, root);
             if self.capture.is_none() {
                 if bit == LEFT {
-                    focus::click_away(world, root);
+                    focus::click_away(registry, root);
                 }
                 return false;
             }
@@ -733,36 +733,36 @@ impl Router {
         self.mask |= bit;
         let target = self.capture.unwrap();
         if bit == LEFT {
-            focus::click(world, target, &self.hover.chain, cause);
+            focus::click(registry, target, &self.hover.chain, cause);
         }
-        let handled = self.send(world, commands, Some(target), seq, r);
-        if bit == LEFT && dnd::dragging(world) {
+        let handled = self.send(registry, commands, Some(target), seq, r);
+        if bit == LEFT && dnd::dragging(registry) {
             // A forced drag drops on the pressed node.
-            let at = self.at(world, root);
-            dnd::drop_on(world, Some(target), Some(at), cause);
+            let at = self.at(registry, root);
+            dnd::drop_on(registry, Some(target), Some(at), cause);
         }
         handled
     }
 
     fn release(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
         r: &InputEvent,
         bit: u32,
     ) -> bool {
-        if bit == LEFT && dnd::dragging(world) {
-            let at = self.at(world, root);
+        if bit == LEFT && dnd::dragging(registry) {
+            let at = self.at(registry, root);
             let on = if self.inside {
-                self.find(world, at)
+                self.find(registry, at)
             } else {
                 None
             };
-            dnd::drop_on(world, on, Some(at), cause_of(r));
-            let shape = on.map_or(ARROW, |o| self.cursor_shape(world, o, at));
-            self.show_cursor(world, shape);
+            dnd::drop_on(registry, on, Some(at), cause_of(r));
+            let shape = on.map_or(ARROW, |o| self.cursor_shape(registry, o, at));
+            self.show_cursor(registry, shape);
         }
         self.mask &= !bit;
         let Some(target) = self.capture else {
@@ -771,13 +771,13 @@ impl Router {
         if self.mask == 0 {
             self.capture = None;
         }
-        self.send(world, commands, Some(target), seq, r)
+        self.send(registry, commands, Some(target), seq, r)
     }
 
     /// Focus left the window: the capture gets a release of each held button and ends.
     fn drop_capture(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         seq: u64,
         r: &InputEvent,
@@ -785,12 +785,12 @@ impl Router {
         let (Some(target), mask) = (self.capture.take(), std::mem::take(&mut self.mask)) else {
             return;
         };
-        let at = self.point(world, target);
+        let at = self.point(registry, target);
         for (bit, name) in [(1, "Left"), (2, "Right"), (4, "Middle")] {
             if mask & bit != 0 {
                 let release = InputEvent {
                     kind: INPUT_MOUSE_BUTTON,
-                    code: world.intern(name).0,
+                    code: registry.intern(name).0,
                     flags: 0,
                     ..*r
                 };
@@ -800,29 +800,29 @@ impl Router {
                     at,
                     internal: true,
                 };
-                deliver(world, commands, target, &ev);
+                deliver(registry, commands, target, &ev);
             }
         }
     }
 
     fn touch(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
         r: &InputEvent,
     ) -> bool {
-        let (down, up) = touch_phase(world, r);
-        let emulate = all::<UiSettings>(world)
+        let (down, up) = touch_phase(registry, r);
+        let emulate = all::<UiSettings>(registry)
             .first()
             .is_some_and(|(_, s)| s.emulate_mouse_from_touch);
         if emulate {
-            self.emulate_mouse(world, commands, root, seq, r);
+            self.emulate_mouse(registry, commands, root, seq, r);
         }
-        let at = to_root(world, root, [r.x, r.y]);
+        let at = to_root(registry, root, [r.x, r.y]);
         let target = if down {
-            let t = self.find(world, at);
+            let t = self.find(registry, at);
             if let Some(t) = t {
                 self.touches.insert(r.id, t);
             }
@@ -832,56 +832,56 @@ impl Router {
         } else {
             match self.touches.get(&r.id) {
                 Some(&t) => Some(t),
-                None => self.find(world, at),
+                None => self.find(registry, at),
             }
         };
-        let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));
+        let at = target.map_or(at, |t| widgets::subviewport::into(registry, t, at));
         let ev = Routed {
             seq,
             record: r,
             at,
             internal: false,
         };
-        target.is_some_and(|t| deliver(world, commands, t, &ev))
+        target.is_some_and(|t| deliver(registry, commands, t, &ev))
     }
 
     /// The first finger down drives the pointer as the left button (Godot's
     /// `emulate_mouse_from_touch`).
     fn emulate_mouse(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         commands: &mut Commands,
         root: Entity,
         seq: u64,
         r: &InputEvent,
     ) {
-        let (down, up) = touch_phase(world, r);
+        let (down, up) = touch_phase(registry, r);
         let mine = self.mouse_finger == Some(r.id);
         if !(down && self.mouse_finger.is_none() || mine) {
             return;
         }
-        let from = self.at(world, root);
+        let from = self.at(registry, root);
         self.pos = [r.x, r.y];
         if down || up {
             self.mouse_finger = down.then_some(r.id);
             let button = InputEvent {
                 kind: INPUT_MOUSE_BUTTON,
-                code: world.intern("Left").0,
+                code: registry.intern("Left").0,
                 flags: if down { INPUT_PRESSED } else { 0 },
                 ..*r
             };
-            self.update_hover(world, root, cause_of(r));
+            self.update_hover(registry, root, cause_of(r));
             if down {
-                self.press(world, commands, root, seq, &button, LEFT);
+                self.press(registry, commands, root, seq, &button, LEFT);
             } else {
-                self.release(world, commands, root, seq, &button, LEFT);
+                self.release(registry, commands, root, seq, &button, LEFT);
             }
         } else {
             let moved = InputEvent {
                 kind: INPUT_POINTER_MOVED,
                 ..*r
             };
-            self.motion(world, commands, root, seq, &moved, from);
+            self.motion(registry, commands, root, seq, &moved, from);
         }
     }
 }

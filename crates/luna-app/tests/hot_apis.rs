@@ -7,7 +7,7 @@ use common::{Form, add_counter, install, manifest};
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Entity, Stage, World};
+use luna_ecs::{Entity, Stage, Registry};
 
 /// The manifest tables of the `step_api` build, which uses `counter.step.v1`.
 const USES_STEP: &str = "\nuses.apis = [{name = \"counter.step.v1\", minor = 0}]\n";
@@ -34,20 +34,20 @@ luna_app::api_facade! {
 }
 
 fn spawn_counter(app: &mut App, value: u32) -> Entity {
-    let id = app.world.component_id_by_name("counter::Counter").unwrap();
-    app.world.spawn_raw(&[(id, &value.to_ne_bytes())]).unwrap()
+    let id = app.registry.component_id_by_name("counter::Counter").unwrap();
+    app.registry.spawn_raw(&[(id, &value.to_ne_bytes())]).unwrap()
 }
 
 fn counter(app: &App, e: Entity) -> u32 {
-    let id = app.world.component_id_by_name("counter::Counter").unwrap();
-    let p = app.world.get_raw(e, id).unwrap();
+    let id = app.registry.component_id_by_name("counter::Counter").unwrap();
+    let p = app.registry.get_raw(e, id).unwrap();
     // SAFETY: `counter::Counter` is a single u32.
     unsafe { (p as *const u32).read_unaligned() }
 }
 
 thread_local! {
     /// What the reader saw each update: the counter's value, the value after adding 10, and an
-    /// exclusive entry called with a shared World.
+    /// exclusive entry called with a shared Registry.
     static SEEN: std::cell::RefCell<Vec<[Result<Value, i32>; 3]>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -61,7 +61,7 @@ impl Module for Reader {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let api = ctx.api("counter.v1")?;
         let entity = self.0;
-        ctx.add_system(Stage::PostUpdate, "reader.read", move |w: &mut World| {
+        ctx.add_system(Stage::PostUpdate, "reader.read", move |w: &mut Registry| {
             let value = counter_v1::value(&api, &*w, &Ref { entity });
             let add = Add {
                 entity,

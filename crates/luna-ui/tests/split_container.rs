@@ -15,7 +15,7 @@ const SEP: i32 = 12;
 fn split(kind: &str, n: usize) -> (UiTestApp, Entity, Vec<Entity>) {
     let mut ui = UiTestApp::new();
     let s = ui.spawn(kind, ui.root);
-    set_size(ui.world(), s, [500.0, 500.0], false).unwrap();
+    set_size(ui.registry(), s, [500.0, 500.0], false).unwrap();
     let kids = (0..n).map(|_| ui.spawn("control", s)).collect();
     ui.step();
     (ui, s, kids)
@@ -23,7 +23,7 @@ fn split(kind: &str, n: usize) -> (UiTestApp, Entity, Vec<Entity>) {
 
 /// Godot's `get_child_rects`: the rects of the visible children that are not drag areas.
 fn rects(ui: &mut UiTestApp, s: Entity) -> Vec<[i32; 4]> {
-    let kids = tree::children(ui.world(), s);
+    let kids = tree::children(ui.registry(), s);
     kids.into_iter()
         .filter(|&k| ui.get::<UiNode>(k).flags & NODE_PART == 0 && ui.get::<UiCanvas>(k).visible)
         .map(|k| {
@@ -71,11 +71,11 @@ fn check(ui: &mut UiTestApp, s: Entity, pos: &[i32], sep: i32) {
 }
 
 fn offset(ui: &mut UiTestApp, s: Entity) -> i32 {
-    split_offsets(ui.world(), s)[0]
+    split_offsets(ui.registry(), s)[0]
 }
 
 fn set_offset(ui: &mut UiTestApp, s: Entity, v: i32) {
-    set_split_offset(ui.world(), s, 0, v).unwrap();
+    set_split_offset(ui.registry(), s, 0, v).unwrap();
 }
 
 fn show(ui: &mut UiTestApp, e: Entity, visible: bool) {
@@ -107,16 +107,16 @@ fn the_split_offset_survives_adding_hiding_and_removing_children() {
         ui.step();
         assert_eq!(offset(&mut ui, s), 100);
     }
-    ui.world().detach(a).unwrap();
+    ui.registry().detach(a).unwrap();
     ui.step();
     assert_eq!(offset(&mut ui, s), 100);
-    ui.world().attach(a, s, None).unwrap();
+    ui.registry().attach(a, s, None).unwrap();
     ui.step();
     assert_eq!(offset(&mut ui, s), 100);
 }
 
 fn dragger(ui: &mut UiTestApp, s: Entity) -> Entity {
-    split_draggers(ui.world(), s)[0]
+    split_draggers(ui.registry(), s)[0]
 }
 
 fn dragger_shown(ui: &mut UiTestApp, s: Entity) -> bool {
@@ -127,20 +127,20 @@ fn dragger_shown(ui: &mut UiTestApp, s: Entity) -> bool {
 #[test]
 fn the_dragger_shows_with_two_children() {
     let (mut ui, s, kids) = split("split", 2);
-    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    set_override(ui.registry(), s, "autohide", ThemeValue::Constant(0)).unwrap();
     ui.step();
     let (a, b) = (kids[0], kids[1]);
-    ui.world().detach(a).unwrap();
-    ui.world().detach(b).unwrap();
+    ui.registry().detach(a).unwrap();
+    ui.registry().detach(b).unwrap();
     ui.step();
     assert!(!dragger_shown(&mut ui, s), "no children");
-    ui.world().attach(a, s, None).unwrap();
+    ui.registry().attach(a, s, None).unwrap();
     ui.step();
     assert!(!dragger_shown(&mut ui, s), "one child");
-    ui.world().attach(b, s, None).unwrap();
+    ui.registry().attach(b, s, None).unwrap();
     ui.step();
     assert!(dragger_shown(&mut ui, s), "two children");
-    ui.world().detach(b).unwrap();
+    ui.registry().detach(b).unwrap();
     ui.step();
     assert!(!dragger_shown(&mut ui, s), "a child removed");
 }
@@ -171,7 +171,7 @@ fn a_collapsed_split_hides_its_dragger() {
 }
 
 fn cursor(ui: &mut UiTestApp) -> u32 {
-    let platform = ui.world().find_singleton(PLATFORM).unwrap();
+    let platform = ui.registry().find_singleton(PLATFORM).unwrap();
     ui.get::<PointerCursor>(platform).shape
 }
 
@@ -261,7 +261,7 @@ fn the_minimum_size_adds_the_children_and_the_gap() {
 }
 
 fn clamp(ui: &mut UiTestApp, s: Entity) {
-    clamp_split_offset(ui.world(), s, 0).unwrap();
+    clamp_split_offset(ui.registry(), s, 0).unwrap();
     ui.step();
 }
 
@@ -401,9 +401,9 @@ fn the_offset_survives_hiding_and_removing_children() {
                 if !remove {
                     show(ui, e, on);
                 } else if on {
-                    ui.world().attach(e, s, None).unwrap();
+                    ui.registry().attach(e, s, None).unwrap();
                 } else {
-                    ui.world().detach(e).unwrap();
+                    ui.registry().detach(e).unwrap();
                 }
                 ui.step();
                 assert_eq!(offset(ui, s), ofs);
@@ -439,7 +439,7 @@ fn the_offset_survives_expand_flag_changes_and_moves() {
 
     let (mut ui, s, kids) = split("split", 2);
     set_offset(&mut ui, s, 100);
-    ui.world().move_before(kids[1], kids[0]).unwrap();
+    ui.registry().move_before(kids[1], kids[0]).unwrap();
     ui.step();
     assert_eq!(offset(&mut ui, s), 100);
     check(&mut ui, s, &[100], SEP);
@@ -513,7 +513,7 @@ fn resizing_keeps_the_offset_and_clamps_the_bar() {
         ui.step();
         let mut set = 0;
         for (w, ofs, pos) in steps {
-            set_size(ui.world(), s, [w, 500.0], false).unwrap();
+            set_size(ui.registry(), s, [w, 500.0], false).unwrap();
             if let Some(o) = ofs {
                 set_offset(&mut ui, s, o);
                 set = o;
@@ -551,7 +551,7 @@ fn dragging_a_vertical_bar_reports_each_move() {
     assert_eq!(dragged(&mut ui), Vec::<i64>::new());
     ui.mouse_motion(at(10));
     check_v(&mut ui, 10);
-    clamp_split_offset(ui.world(), s, 0).unwrap();
+    clamp_split_offset(ui.registry(), s, 0).unwrap();
     assert_eq!(offset(&mut ui, s), 10);
     assert_eq!(dragged(&mut ui), [10]);
     ui.mouse_motion(at(400));
@@ -594,7 +594,7 @@ fn dragging_a_bar_moves_it_by_the_pointer() {
         moved(&mut ui, start);
         ui.mouse_motion(at(first));
         moved(&mut ui, first);
-        clamp_split_offset(ui.world(), s, 0).unwrap();
+        clamp_split_offset(ui.registry(), s, 0).unwrap();
         assert_eq!(offset(&mut ui, s), first + ofs);
         ui.mouse_motion(at(400));
         moved(&mut ui, 400);
@@ -620,11 +620,11 @@ fn three() -> (UiTestApp, Entity, Vec<Entity>) {
 }
 
 fn offsets(ui: &mut UiTestApp, s: Entity) -> Vec<i32> {
-    split_offsets(ui.world(), s)
+    split_offsets(ui.registry(), s)
 }
 
 fn set_offsets(ui: &mut UiTestApp, s: Entity, v: &[i32]) {
-    set_split_offsets(ui.world(), s, v).unwrap();
+    set_split_offsets(ui.registry(), s, v).unwrap();
 }
 
 /// Each pane's width when two expand next to a 10 wide one, and when all three expand.
@@ -764,7 +764,7 @@ fn three_panes_keep_their_offsets_through_resizes() {
                 set_offsets(&mut ui, s, &o);
                 set = o;
             }
-            set_size(ui.world(), s, [w, 500.0], false).unwrap();
+            set_size(ui.registry(), s, [w, 500.0], false).unwrap();
             ui.step();
             check(&mut ui, s, &pos, SEP);
             assert_eq!(offsets(&mut ui, s), set, "ratios {ratios:?}, width {w}");
@@ -836,19 +836,19 @@ fn a_moved_pane_takes_its_size_along() {
     let (mut ui, s, kids) = three();
     let (a, b, c) = (kids[0], kids[1], kids[2]);
     set_offsets(&mut ui, s, &[50, 80]);
-    ui.world().move_before(a, c).unwrap();
+    ui.registry().move_before(a, c).unwrap();
     ui.step();
     assert_eq!(offsets(&mut ui, s), [30 - SEP, 80]);
     check(&mut ui, s, &[30 - SEP, 80], SEP);
 
     set_offsets(&mut ui, s, &[50, 80]);
-    ui.world().move_before(c, b).unwrap();
+    ui.registry().move_before(c, b).unwrap();
     ui.step();
     let pos = [500 - 80 - SEP, 500 - 30];
     assert_eq!(offsets(&mut ui, s), pos);
     check(&mut ui, s, &pos, SEP);
 
-    ui.world().attach(c, s, None).unwrap();
+    ui.registry().attach(c, s, None).unwrap();
     ui.step();
     assert_eq!(offsets(&mut ui, s), [50, 80]);
     check(&mut ui, s, &[50, 80], SEP);
@@ -887,13 +887,13 @@ fn a_shown_pane_without_room_shrinks_the_largest_first() {
 #[test]
 fn one_drag_area_per_bar_last_among_the_children() {
     let (mut ui, s, mut kids) = three();
-    let ds = split_draggers(ui.world(), s);
+    let ds = split_draggers(ui.registry(), s);
     assert_eq!(ds.len(), 2);
     let parts: Vec<_> = ds.iter().map(|&d| ui.get::<UiPart>(d)).collect();
     let names: Vec<_> = parts
         .iter()
         .map(|p| {
-            ui.world()
+            ui.registry()
                 .symbol_name(luna_ecs::Symbol(p.part))
                 .unwrap()
                 .to_string()
@@ -903,14 +903,14 @@ fn one_drag_area_per_bar_last_among_the_children() {
     assert!(parts.iter().all(|p| p.owner == Some(s)));
     kids.push(ui.spawn("control", s));
     ui.step();
-    let ds = split_draggers(ui.world(), s);
+    let ds = split_draggers(ui.registry(), s);
     assert_eq!(ds.len(), 3);
-    assert!(tree::children(ui.world(), s).ends_with(&ds));
+    assert!(tree::children(ui.registry(), s).ends_with(&ds));
     let d = ds[2];
-    ui.world().despawn(kids.pop().unwrap());
+    ui.registry().despawn(kids.pop().unwrap());
     ui.step();
-    assert_eq!(split_draggers(ui.world(), s).len(), 2);
-    assert!(!ui.world().contains(d));
+    assert_eq!(split_draggers(ui.registry(), s).len(), 2);
+    assert!(!ui.registry().contains(d));
 }
 
 #[test]
@@ -918,7 +918,7 @@ fn drag_areas_follow_the_margins_offset_and_grab_thickness() {
     let (mut ui, s, _) = split("split", 2);
     set_offset(&mut ui, s, 100);
     set_override(
-        ui.world(),
+        ui.registry(),
         s,
         "minimum_grab_thickness",
         ThemeValue::Constant(20),
@@ -976,29 +976,29 @@ fn ui_actions_step_the_bar_a_tenth_of_the_split() {
     expand(&mut ui, &kids, &[1.0, 1.0], 0);
     ui.step();
     let d = dragger(&mut ui, s);
-    assert!(split_action(ui.world(), d, "ui_right"));
+    assert!(split_action(ui.registry(), d, "ui_right"));
     assert_eq!(offset(&mut ui, s), 50);
-    assert!(split_action(ui.world(), d, "ui_left"));
-    assert!(split_action(ui.world(), d, "ui_left"));
+    assert!(split_action(ui.registry(), d, "ui_left"));
+    assert!(split_action(ui.registry(), d, "ui_left"));
     assert_eq!(offset(&mut ui, s), -50);
-    assert!(!split_action(ui.world(), d, "ui_up"), "a row ignores up");
+    assert!(!split_action(ui.registry(), d, "ui_up"), "a row ignores up");
     // The step is clamped: 244 - 250 would leave the first pane below 0.
     for _ in 0..5 {
-        split_action(ui.world(), d, "ui_left");
+        split_action(ui.registry(), d, "ui_left");
     }
     assert_eq!(offset(&mut ui, s), -(500 - SEP) / 2);
     ui.place(s).layout_dir = DIR_RTL;
     ui.step();
-    assert!(split_action(ui.world(), d, "ui_left"));
+    assert!(split_action(ui.registry(), d, "ui_left"));
     assert_eq!(offset(&mut ui, s), -(500 - SEP) / 2 + 50);
     ui.get_mut::<UiSplit>(s).collapsed = true;
     ui.step();
-    assert!(!split_action(ui.world(), d, "ui_left"), "collapsed");
+    assert!(!split_action(ui.registry(), d, "ui_left"), "collapsed");
 }
 
 /// The bar a drag area draws: its background box, then the grabber when shown.
 fn bar_drawing(ui: &mut UiTestApp, s: Entity, grabber: bool) -> Vec<u8> {
-    let w = ui.world();
+    let w = ui.registry();
     let bg = resolve(w, s, DATA_STYLEBOX, "split_bar_background", "")
         .entity()
         .unwrap();
@@ -1013,7 +1013,7 @@ fn bar_drawing(ui: &mut UiTestApp, s: Entity, grabber: bool) -> Vec<u8> {
 }
 
 fn drawn(ui: &mut UiTestApp, d: Entity) -> Vec<u8> {
-    let w = ui.world();
+    let w = ui.registry();
     let id = w.blob_id(draw::DRAW_BLOB).unwrap();
     w.blob(d, id).unwrap_or(&[]).to_vec()
 }
@@ -1027,7 +1027,7 @@ fn the_grabber_shows_while_hovered_or_dragged() {
     assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, true));
     ui.mouse_motion([50.0, 50.0]);
     assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, false));
-    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    set_override(ui.registry(), s, "autohide", ThemeValue::Constant(0)).unwrap();
     ui.step();
     assert_eq!(drawn(&mut ui, d), bar_drawing(&mut ui, s, true));
     ui.get_mut::<UiSplit>(s).dragger_visibility = DRAGGER_HIDDEN;
@@ -1039,10 +1039,10 @@ fn the_grabber_shows_while_hovered_or_dragged() {
 fn fixed_splits_draw_their_own_grabber() {
     let (mut ui, s, _) = split("vsplit", 2);
     assert!(ui.get::<UiSplit>(s).vertical);
-    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    set_override(ui.registry(), s, "autohide", ThemeValue::Constant(0)).unwrap();
     ui.step();
     let d = dragger(&mut ui, s);
-    let w = ui.world();
+    let w = ui.registry();
     let bg = resolve(w, s, DATA_STYLEBOX, "split_bar_background", "")
         .entity()
         .unwrap();

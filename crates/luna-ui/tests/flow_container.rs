@@ -12,11 +12,11 @@ fn flow(kind: &str, size: [f32; 2], min: [f32; 2], n: usize) -> (UiTestApp, Enti
     let mut ui = UiTestApp::new();
     let f = ui.spawn(kind, ui.root);
     for sep in ["h_separation", "v_separation"] {
-        set_override(ui.world(), f, sep, ThemeValue::Constant(0)).unwrap();
+        set_override(ui.registry(), f, sep, ThemeValue::Constant(0)).unwrap();
     }
-    set_size(ui.world(), f, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), f, [100.0, 100.0], false).unwrap();
     ui.step();
-    set_size(ui.world(), f, size, false).unwrap();
+    set_size(ui.registry(), f, size, false).unwrap();
     let kids = (0..n)
         .map(|_| {
             let c = ui.spawn("control", f);
@@ -33,7 +33,7 @@ fn at(ui: &UiTestApp, kids: &[Entity]) -> Vec<[f32; 2]> {
 }
 
 fn lines(ui: &mut UiTestApp, f: Entity) -> (usize, usize) {
-    flow_lines(ui.world(), f).unwrap()
+    flow_lines(ui.registry(), f).unwrap()
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn vflow_reverse_fill() {
 fn the_minimum_height_is_the_wrapped_lines_at_the_given_width() {
     let mut ui = UiTestApp::new();
     let v = ui.spawn("vbox", ui.root);
-    set_size(ui.world(), v, [50.0, 0.0], false).unwrap();
+    set_size(ui.registry(), v, [50.0, 0.0], false).unwrap();
     let f = ui.spawn("hflow", v);
     let kids: Vec<_> = (0..3).map(|_| ui.spawn("control", f)).collect();
     for &c in &kids {
@@ -205,11 +205,11 @@ fn the_minimum_height_is_the_wrapped_lines_at_the_given_width() {
     assert_eq!(ui.get::<UiMeasure>(f).min, [20.0, 24.0]);
     assert_eq!(ui.size(f), [50.0, 24.0]);
     assert_eq!(ui.position(kids[2]), [0.0, 14.0]);
-    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.world).unwrap();
+    let stats = |ui: &UiTestApp| luna_ui::layout_stats(&ui.app.registry).unwrap();
     assert_eq!(stats(&ui).rounds_overflow, 0);
     ui.step();
     assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));
-    set_size(ui.world(), v, [100.0, 0.0], false).unwrap();
+    set_size(ui.registry(), v, [100.0, 0.0], false).unwrap();
     ui.step();
     assert_eq!(ui.get::<UiMeasure>(f).min, [20.0, 10.0]);
     assert_eq!(ui.size(f), [100.0, 10.0]);
@@ -219,7 +219,7 @@ fn the_minimum_height_is_the_wrapped_lines_at_the_given_width() {
 fn a_first_child_wider_than_the_container_starts_a_line_down() {
     let mut ui = UiTestApp::new();
     let f = ui.spawn("hflow", ui.root);
-    set_size(ui.world(), f, [10.0, 100.0], false).unwrap();
+    set_size(ui.registry(), f, [10.0, 100.0], false).unwrap();
     // Only a maximum the child does not inherit keeps the container narrower than the child.
     ui.place(f).max_size = [10.0, -1.0];
     ui.place(f).propagate_max = false;
@@ -227,5 +227,5 @@ fn a_first_child_wider_than_the_container_starts_a_line_down() {
     ui.place(c).min_size = [20.0, 10.0];
     ui.step();
     assert_eq!(ui.position(c), [0.0, 4.0]);
-    assert_eq!(flow_lines(ui.world(), f), Some((2, 0)));
+    assert_eq!(flow_lines(ui.registry(), f), Some((2, 0)));
 }

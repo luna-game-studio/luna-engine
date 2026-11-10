@@ -14,7 +14,7 @@ fn joystick(setup: impl FnOnce(&mut UiJoystick)) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let j = ui.spawn("virtual_joystick", root);
-    set_size(ui.world(), j, [200.0, 200.0], false).unwrap();
+    set_size(ui.registry(), j, [200.0, 200.0], false).unwrap();
     setup(ui.get_mut::<UiJoystick>(j));
     ui.step();
     (ui, j)
@@ -40,7 +40,7 @@ fn named(list: &[(&str, [f64; 2])]) -> Vec<(String, [f64; 2])> {
 
 /// `(pressed, strength)` of action `name`.
 fn action(ui: &mut UiTestApp, name: &str) -> (u32, f32) {
-    let e = luna_platform_module::action(ui.world(), name).unwrap();
+    let e = luna_platform_module::action(ui.registry(), name).unwrap();
     let a = ui.get::<Action>(e);
     (a.pressed, a.strength)
 }
@@ -217,7 +217,7 @@ fn resizing_hiding_or_despawning_a_pressed_joystick_releases_its_actions_silentl
     touch(&mut ui, Started, [100.0, 100.0]);
     touch(&mut ui, Moved, [140.0, 100.0]);
     signals(&mut ui);
-    set_size(ui.world(), j, [300.0, 300.0], false).unwrap();
+    set_size(ui.registry(), j, [300.0, 300.0], false).unwrap();
     ui.step();
     let s = ui.get::<UiJoystickState>(j);
     assert_eq!((s.pressed, s.base), (false, [150.0; 2]));
@@ -235,7 +235,7 @@ fn resizing_hiding_or_despawning_a_pressed_joystick_releases_its_actions_silentl
     let (mut ui, j) = joystick(|_| {});
     touch(&mut ui, Started, [100.0, 100.0]);
     touch(&mut ui, Moved, [140.0, 100.0]);
-    ui.world().despawn(j);
+    ui.registry().despawn(j);
     ui.input(vec![]);
     assert_eq!(action(&mut ui, "ui_right").0, 0);
 }
@@ -243,7 +243,7 @@ fn resizing_hiding_or_despawning_a_pressed_joystick_releases_its_actions_silentl
 #[test]
 fn a_joystick_holds_the_actions_it_names() {
     let (mut ui, j) = joystick(|_| {});
-    let right = ui.world().intern("move_right").0;
+    let right = ui.registry().intern("move_right").0;
     ui.get_mut::<UiJoystick>(j).action_right = right;
     touch(&mut ui, Started, [100.0, 100.0]);
     touch(&mut ui, Moved, [150.0, 100.0]);
@@ -264,14 +264,14 @@ fn drawn(setup: impl FnOnce(&mut UiJoystick)) -> Vec<(u32, [f32; 4])> {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [256.0; 2], 1.0);
-    let root = screen_root(&mut app.world).unwrap();
-    let j = spawn(&mut app.world, "virtual_joystick", Some(root)).unwrap();
-    set_size(&mut app.world, j, [200.0; 2], false).unwrap();
-    setup(app.world.get_mut::<UiJoystick>(j).unwrap());
+    set_screen_size(&mut app.registry, [256.0; 2], 1.0);
+    let root = screen_root(&mut app.registry).unwrap();
+    let j = spawn(&mut app.registry, "virtual_joystick", Some(root)).unwrap();
+    set_size(&mut app.registry, j, [200.0; 2], false).unwrap();
+    setup(app.registry.get_mut::<UiJoystick>(j).unwrap());
     app.update();
     app.update();
-    let ui = UiDrawData::read(&app.world, root);
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order
         .iter()
         .map(|&i| ui.prims[i as usize])

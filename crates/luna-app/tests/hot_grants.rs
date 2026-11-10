@@ -29,7 +29,7 @@ fn a_hot_module_reads_its_luna_sidecar() {
         "{err}"
     );
     assert_eq!(app.module_state("game.counter"), None);
-    assert!(app.world.component_id_by_name("counter::Counter").is_none());
+    assert!(app.registry.component_id_by_name("counter::Counter").is_none());
 
     app.add_module(Rules).unwrap();
     assert_eq!(app.load_hot_module(&path).unwrap(), "game.counter");
@@ -104,13 +104,13 @@ impl Module for Owner {
             flags: self.flags,
             default: Vec::new(),
         };
-        ctx.world().register_dynamic(desc)?;
+        ctx.registry().register_dynamic(desc)?;
         Ok(())
     }
 }
 
 #[test]
-fn a_hot_system_writing_another_modules_component_needs_a_world_write_grant() {
+fn a_hot_system_writing_another_modules_component_needs_a_registry_write_grant() {
     let owner = || Owner {
         name: "counter.data",
         component: "counter::Counter",
@@ -126,21 +126,21 @@ fn a_hot_system_writing_another_modules_component_needs_a_world_write_grant() {
     );
     assert_eq!(app.module_state("counter"), None);
 
-    manifest(&path, "\ngrants.world_write = [\"counter.data\"]\n");
+    manifest(&path, "\ngrants.registry_write = [\"counter.data\"]\n");
     let mut app = App::new();
     app.add_module(owner()).unwrap();
     app.load_hot_module(&path).unwrap();
-    let id = app.world.component_id_by_name("counter::Counter").unwrap();
-    let e = app.world.spawn_raw(&[(id, &1u32.to_ne_bytes())]).unwrap();
+    let id = app.registry.component_id_by_name("counter::Counter").unwrap();
+    let e = app.registry.spawn_raw(&[(id, &1u32.to_ne_bytes())]).unwrap();
     app.update();
     // SAFETY: the counter is a single u32.
-    let v = unsafe { (app.world.get_raw(e, id).unwrap() as *const u32).read_unaligned() };
+    let v = unsafe { (app.registry.get_raw(e, id).unwrap() as *const u32).read_unaligned() };
     assert_eq!(v, 2);
 
     // A chunk-class API entry reads only the provider's own components.
     let api = app.api("counter.v1").unwrap();
     let mut out = [0u8; 4];
-    let s = api.call_raw(0, (&app.world).into(), &e.to_bits().to_ne_bytes(), &mut out);
+    let s = api.call_raw(0, (&app.registry).into(), &e.to_bits().to_ne_bytes(), &mut out);
     assert_eq!(s, status::DENIED);
 }
 
@@ -164,7 +164,7 @@ fn a_linked_module_with_an_ungranted_write_is_denied() {
     );
     assert_eq!(app.module_state("counter"), None);
 
-    let granted = common::manifest_text("\ngrants.world_write = [\"counter.data\"]\n");
+    let granted = common::manifest_text("\ngrants.registry_write = [\"counter.data\"]\n");
     let linked = luna_app::LinkedModule {
         manifest: granted.leak(),
         ..luna_example_hot_counter::linked()
@@ -189,20 +189,20 @@ fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an
     let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
     assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
-    let input = app.world.singleton("counter.input");
-    let id = app.world.component_id_by_name("counter::Gain").unwrap();
-    assert!(app.world.get_raw(input, id).is_none());
+    let input = app.registry.singleton("counter.input");
+    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
+    assert!(app.registry.get_raw(input, id).is_none());
 
-    manifest(&path, "\ngrants.world_write = [\"counter.input\"]\n");
+    manifest(&path, "\ngrants.registry_write = [\"counter.input\"]\n");
     let mut app = App::new();
     app.add_module(gain(ComponentFlags::NONE)).unwrap();
     app.load_hot_module(&path).unwrap();
     app.invoke("counter.gain.set", json!({ "gain": 3 }))
         .unwrap();
-    let input: Entity = app.world.singleton("counter.input");
-    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    let input: Entity = app.registry.singleton("counter.input");
+    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
     // SAFETY: the gain is a single u32.
-    let v = unsafe { (app.world.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
+    let v = unsafe { (app.registry.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
     assert_eq!(v, 3);
 
     let mut app = App::new();
@@ -246,9 +246,9 @@ fn the_gpu_grant_opens_the_components_their_owner_lists_for_it() {
     app.load_hot_module(&path).unwrap();
     app.invoke("counter.gain.set", json!({ "gain": 3 }))
         .unwrap();
-    let input = app.world.singleton("counter.input");
-    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    let input = app.registry.singleton("counter.input");
+    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
     // SAFETY: the gain is a single u32.
-    let v = unsafe { (app.world.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
+    let v = unsafe { (app.registry.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
     assert_eq!(v, 3);
 }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::{FieldHint, World};
+use luna_ecs::{FieldHint, Registry};
 use serde_json::{Value, json};
 
 use crate::{App, CORE, DocEntry, reflect};
@@ -20,8 +20,8 @@ fn registered(app: &App, module: &str) -> Vec<(&'static str, String)> {
     let (mut components, mut channels) = (rec.owned.components.clone(), rec.owned.channels.clone());
     let mut singletons = rec.singletons.clone();
     if module == CORE {
-        // What every World registers before any module loads belongs to the core.
-        let w = World::new();
+        // What every Registry registers before any module loads belongs to the core.
+        let w = Registry::new();
         components.extend(w.components().map(|(_, d)| d.name.clone()));
         let ids = (0..).map_while(|i| w.channel_desc(luna_ecs::ChannelId(i)));
         channels.extend(ids.map(|d| d.record.name.clone()));
@@ -36,7 +36,7 @@ fn registered(app: &App, module: &str) -> Vec<(&'static str, String)> {
 
 /// What a draft of a missing entry starts from.
 fn descriptor(app: &App, kind: &str, id: &str) -> Value {
-    let w = &app.world;
+    let w = &app.registry;
     match kind {
         "capability" => app.capabilities.get(id).map(|d| d.to_json()),
         "component" => w
@@ -119,7 +119,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         }
     }
     let evals = app.capabilities.get("script.eval").is_some();
-    let w = &app.world;
+    let w = &app.registry;
     let mut seen = BTreeSet::new();
     for e in &entries {
         let mut bad = |p: String| problem(format!("entry `{}`: {p}", e.id));

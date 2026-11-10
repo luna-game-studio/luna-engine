@@ -272,10 +272,10 @@ fn host() -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let h = ui.spawn("control", root);
-    set_position(ui.world(), h, [100.0, 100.0], false).unwrap();
-    set_size(ui.world(), h, [400.0, 300.0], false).unwrap();
+    set_position(ui.registry(), h, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), h, [400.0, 300.0], false).unwrap();
     ui.get_mut::<UiFocus>(h).mode = FOCUS_ALL;
-    ui.world().insert(h, (UiViewPanner::default(),));
+    ui.registry().insert(h, (UiViewPanner::default(),));
     ui.step();
     (ui, h)
 }
@@ -326,7 +326,7 @@ fn a_host_node_emits_panned_while_the_middle_button_drags() {
 #[test]
 fn the_pan_key_reaches_a_focused_host_and_losing_the_focus_releases_it() {
     let (mut ui, h) = host();
-    grab_focus(ui.world(), h).unwrap();
+    grab_focus(ui.registry(), h).unwrap();
     ui.key("Space", true);
     assert!(ui.get::<UiViewPanner>(h).pan_key);
     ui.mouse_button([150.0, 160.0], MouseButton::Left, true);
@@ -334,7 +334,7 @@ fn the_pan_key_reaches_a_focused_host_and_losing_the_focus_releases_it() {
     let want = vec![("panned".to_string(), h, [10.0, 0.0, 0.0])];
     assert_eq!(outputs(&mut ui), want);
     ui.mouse_button([160.0, 160.0], MouseButton::Left, false);
-    release_focus(ui.world(), h);
+    release_focus(ui.registry(), h);
     ui.mouse_button([160.0, 160.0], MouseButton::Left, true);
     ui.mouse_motion([170.0, 160.0]);
     assert!(outputs(&mut ui).is_empty());

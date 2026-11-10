@@ -1,7 +1,7 @@
 //! The debug draw overlay: world-space lines, triangles, text and retained triangle batches,
 //! drawn over the lit frame and depth tested against the scene (or not).
 //!
-//! The overlay is World data. A [`LineSet`] entity holds lines, triangles, text and draws of
+//! The overlay is Registry data. A [`LineSet`] entity holds lines, triangles, text and draws of
 //! [`DebugBatch`] entities in blobs, drawn every frame until changed or despawned; a
 //! [`DebugBatch`] holds triangles in local space. [`DebugDraw`] builds sets in Rust. Without
 //! line sets the frame has no overlay pass.
@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
-use luna_ecs::{BlobId, Entity, World, component};
+use luna_ecs::{BlobId, Entity, Registry, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
@@ -139,14 +139,14 @@ struct Blobs {
 }
 
 impl Blobs {
-    fn new(world: &mut World) -> Self {
+    fn new(registry: &mut Registry) -> Self {
         Blobs {
-            lines: world.register_blob(LINES_BLOB),
-            triangles: world.register_blob(TRIANGLES_BLOB),
-            text: world.register_blob(TEXT_BLOB),
-            draws: world.register_blob(BATCH_DRAWS_BLOB),
-            vertices: world.register_blob(BATCH_VERTICES_BLOB),
-            indices: world.register_blob(BATCH_INDICES_BLOB),
+            lines: registry.register_blob(LINES_BLOB),
+            triangles: registry.register_blob(TRIANGLES_BLOB),
+            text: registry.register_blob(TEXT_BLOB),
+            draws: registry.register_blob(BATCH_DRAWS_BLOB),
+            vertices: registry.register_blob(BATCH_VERTICES_BLOB),
+            indices: registry.register_blob(BATCH_INDICES_BLOB),
         }
     }
 }
@@ -154,7 +154,7 @@ impl Blobs {
 /// Spawns a [`DebugBatch`] keeping triangles `indices[3 i..3 i + 3]` of `vertices`. Panics when
 /// an index names no vertex or the index count is not a multiple of 3.
 pub fn spawn_debug_batch(
-    world: &mut World,
+    registry: &mut Registry,
     vertices: &[DebugDrawVertex],
     indices: &[u32],
 ) -> Entity {
@@ -166,14 +166,14 @@ pub fn spawn_debug_batch(
     if let Some(&bad) = indices.iter().find(|&&i| i as usize >= vertices.len()) {
         panic!("index {bad} of a batch with {} vertices", vertices.len());
     }
-    let b = Blobs::new(world);
-    let e = world.spawn((DebugBatch {},));
+    let b = Blobs::new(registry);
+    let e = registry.spawn((DebugBatch {},));
     let packed: Vec<u32> = vertices
         .iter()
         .flat_map(|v| pack(v.position, v.color))
         .collect();
-    world.set_blob(e, b.vertices, le_bytes(&packed));
-    world.set_blob(e, b.indices, le_bytes(indices));
+    registry.set_blob(e, b.vertices, le_bytes(&packed));
+    registry.set_blob(e, b.indices, le_bytes(indices));
     e
 }
 
@@ -315,8 +315,8 @@ impl DebugDraw {
     /// Writes this geometry into the [`LineSet`] entities `sets`, one per mode in use, spawning
     /// sets as needed and despawning those left over: the overlay then shows exactly this until
     /// the next write.
-    pub fn write(&self, world: &mut World, sets: &mut Vec<Entity>) {
-        let b = Blobs::new(world);
+    pub fn write(&self, registry: &mut Registry, sets: &mut Vec<Entity>) {
+        let b = Blobs::new(registry);
         let mut used = 0;
         for (depth_test, cast_shadow) in MODES {
             let lines: &[Packed] = match cast_shadow {
@@ -354,8 +354,8 @@ impl DebugDraw {
                 cast_shadow,
             };
             let e = match sets.get(used) {
-                Some(&e) if world.insert(e, (set,)) => e,
-                _ => world.spawn((set,)),
+                Some(&e) if registry.insert(e, (set,)) => e,
+                _ => registry.spawn((set,)),
             };
             match sets.get_mut(used) {
                 Some(slot) => *slot = e,
@@ -363,23 +363,23 @@ impl DebugDraw {
             }
             used += 1;
             let flat = |v: &[Packed]| le_bytes(v.as_flattened());
-            world.set_blob(e, b.lines, flat(lines));
-            world.set_blob(e, b.triangles, flat(triangles));
-            world.set_blob(e, b.text, le_bytes(&text));
-            world.set_blob(e, b.draws, le_bytes(&draws));
+            registry.set_blob(e, b.lines, flat(lines));
+            registry.set_blob(e, b.triangles, flat(triangles));
+            registry.set_blob(e, b.text, le_bytes(&text));
+            registry.set_blob(e, b.draws, le_bytes(&draws));
         }
         for e in sets.drain(used..) {
-            world.despawn(e);
+            registry.despawn(e);
         }
     }
 
     /// Everything the [`LineSet`] entities `sets` draw.
-    pub(crate) fn read(world: &mut World, sets: &[(Entity, LineSet)]) -> Self {
-        let b = Blobs::new(world);
+    pub(crate) fn read(registry: &mut Registry, sets: &[(Entity, LineSet)]) -> Self {
+        let b = Blobs::new(registry);
         let mut d = DebugDraw::default();
         for &(e, set) in sets {
             let depth = set.depth_test;
-            let blob = |id| world.blob(e, id).unwrap_or_default();
+            let blob = |id| registry.blob(e, id).unwrap_or_default();
             if !set.cast_shadow {
                 let lines = read_vertices(blob(b.lines));
                 d.lines[depth as usize].extend_from_slice(lines.as_chunks::<2>().0.as_flattened());
@@ -588,10 +588,10 @@ struct Batch {
 }
 
 /// The batch `e` holds, when it is a [`DebugBatch`] with whole triangles of its vertices.
-fn load_batch(world: &World, b: Blobs, e: Entity) -> Option<Batch> {
-    world.get::<DebugBatch>(e)?;
-    let vertices = read_vertices(world.blob(e, b.vertices).unwrap_or_default());
-    let triangles = words(world.blob(e, b.indices).unwrap_or_default());
+fn load_batch(registry: &Registry, b: Blobs, e: Entity) -> Option<Batch> {
+    registry.get::<DebugBatch>(e)?;
+    let vertices = read_vertices(registry.blob(e, b.vertices).unwrap_or_default());
+    let triangles = words(registry.blob(e, b.indices).unwrap_or_default());
     let n = vertices.len();
     if !triangles.len().is_multiple_of(3) || triangles.iter().any(|&i| i as usize >= n) {
         log::warn!(
@@ -831,10 +831,10 @@ impl DebugGpu {
     /// Brings the batch pools up to date from the change logs: new and changed batches are
     /// appended, freed ones only forgotten. The pools are written again from scratch, compacted,
     /// only when the new batches do not fit or freed batches take more room than live ones.
-    fn update_pools(&mut self, device: &mut Device, world: &mut World) -> Result<()> {
-        let b = Blobs::new(world);
-        let id = world.register::<DebugBatch>();
-        let logged = self.logs.changed(world, |w| {
+    fn update_pools(&mut self, device: &mut Device, registry: &mut Registry) -> Result<()> {
+        let b = Blobs::new(registry);
+        let id = registry.register::<DebugBatch>();
+        let logged = self.logs.changed(registry, |w| {
             vec![
                 w.track_changes(id),
                 w.track_blob_changes(b.vertices),
@@ -843,9 +843,9 @@ impl DebugGpu {
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.placed.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &DebugBatch)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
@@ -861,7 +861,7 @@ impl DebugGpu {
         }
         let mut new: Vec<(Entity, Batch)> = changed
             .into_iter()
-            .filter_map(|e| Some((e, load_batch(world, b, e)?)))
+            .filter_map(|e| Some((e, load_batch(registry, b, e)?)))
             .collect();
         let (mut vertices, mut indices) = self.used;
         for (_, b) in &new {
@@ -875,12 +875,12 @@ impl DebugGpu {
         let (mut v, mut i) = if append {
             self.used
         } else {
-            // Everything again: the kept batches are unchanged in the World.
+            // Everything again: the kept batches are unchanged in the Registry.
             let mut kept: Vec<Entity> = self.placed.drain().map(|(e, _)| e).collect();
             kept.sort_unstable();
             let kept = kept
                 .into_iter()
-                .filter_map(|e| Some((e, load_batch(world, b, e)?)));
+                .filter_map(|e| Some((e, load_batch(registry, b, e)?)));
             new = kept.chain(new).collect();
             self.dead = (0, 0);
             (0, 0)
@@ -932,21 +932,21 @@ impl DebugGpu {
         self.placed.len()
     }
 
-    /// Uploads what `debug` draws this frame (and the batch pools when the World's batches
+    /// Uploads what `debug` draws this frame (and the batch pools when the Registry's batches
     /// changed) and lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
     /// are cast along `light`, the first directional light's direction, when there is one; the
     /// light's view of the casters comes back with the frame.
     pub fn prepare(
         &mut self,
         device: &mut Device,
-        world: &mut World,
+        registry: &mut Registry,
         debug: &DebugDraw,
         right: Vec3,
         up: Vec3,
         light: Option<Vec3>,
     ) -> Result<(DebugFrame, Option<ShadowView>)> {
         self.uploaded_batch_bytes = 0;
-        self.update_pools(device, world)?;
+        self.update_pools(device, registry)?;
 
         let mut immediate: Vec<Packed> = vec![];
         let mut items: Vec<[u32; 4]> = vec![];
@@ -1168,19 +1168,19 @@ mod tests {
 
     const RED: [u8; 4] = [255, 0, 0, 255];
 
-    fn sets(world: &mut World) -> Vec<(Entity, LineSet)> {
+    fn sets(registry: &mut Registry) -> Vec<(Entity, LineSet)> {
         let mut sets = vec![];
-        world
+        registry
             .query::<(Entity, &LineSet)>()
-            .for_each(world, |(e, s)| sets.push((e, *s)));
+            .for_each(registry, |(e, s)| sets.push((e, *s)));
         sets
     }
 
     #[test]
     fn geometry_written_into_line_sets_reads_back_the_same_with_one_set_per_mode() {
-        let mut world = World::new();
+        let mut registry = Registry::new();
         let v = [DebugDrawVertex::default(); 3];
-        let batch = spawn_debug_batch(&mut world, &v, &[0, 1, 2]);
+        let batch = spawn_debug_batch(&mut registry, &v, &[0, 1, 2]);
         let mut d = DebugDraw::default();
         assert!(d.is_empty());
         d.line(Vec3::ZERO, Vec3::X, RED, true);
@@ -1190,11 +1190,11 @@ mod tests {
         let m = Mat4::from_translation(Vec3::X);
         d.draw_batch(batch, m, RED, DebugCull::Front, true, true);
         let mut written = vec![];
-        d.write(&mut world, &mut written);
+        d.write(&mut registry, &mut written);
         // Without depth test, with depth test, and depth tested casting shadows.
         assert_eq!(written.len(), 3);
-        let all = sets(&mut world);
-        let back = DebugDraw::read(&mut world, &all);
+        let all = sets(&mut registry);
+        let back = DebugDraw::read(&mut registry, &all);
         let counts = |d: &DebugDraw| {
             let n = (d.lines(), d.triangles(), d.texts(), d.batch_draws());
             (n, d.shadow_casters())
@@ -1217,11 +1217,11 @@ mod tests {
         let mut fewer = DebugDraw::default();
         fewer.line(Vec3::ZERO, Vec3::Z, RED, false);
         let first = written[0];
-        fewer.write(&mut world, &mut written);
+        fewer.write(&mut registry, &mut written);
         assert_eq!(written, [first]);
-        assert_eq!(sets(&mut world).len(), 1);
-        DebugDraw::default().write(&mut world, &mut written);
-        assert!(written.is_empty() && sets(&mut world).is_empty());
+        assert_eq!(sets(&mut registry).len(), 1);
+        DebugDraw::default().write(&mut registry, &mut written);
+        assert!(written.is_empty() && sets(&mut registry).is_empty());
     }
 
     #[test]
@@ -1236,18 +1236,18 @@ mod tests {
     #[should_panic(expected = "index 3 of a batch with 3 vertices")]
     fn a_batch_index_past_its_vertices_is_rejected() {
         let v = [DebugDrawVertex::default(); 3];
-        spawn_debug_batch(&mut World::new(), &v, &[0, 1, 3]);
+        spawn_debug_batch(&mut Registry::new(), &v, &[0, 1, 3]);
     }
 
     #[test]
     fn a_batch_entity_with_indices_past_its_vertices_is_not_loaded() {
-        let mut world = World::new();
+        let mut registry = Registry::new();
         let v = [DebugDrawVertex::default(); 3];
-        let e = spawn_debug_batch(&mut world, &v, &[0, 1, 2]);
-        let b = Blobs::new(&mut world);
-        assert_eq!(load_batch(&world, b, e).unwrap().triangles, [0, 1, 2]);
-        world.set_blob(e, b.indices, le_bytes(&[0, 1, 3]));
-        assert!(load_batch(&world, b, e).is_none());
+        let e = spawn_debug_batch(&mut registry, &v, &[0, 1, 2]);
+        let b = Blobs::new(&mut registry);
+        assert_eq!(load_batch(&registry, b, e).unwrap().triangles, [0, 1, 2]);
+        registry.set_blob(e, b.indices, le_bytes(&[0, 1, 3]));
+        assert!(load_batch(&registry, b, e).is_none());
     }
 
     fn quads(text: &str, height: f32) -> Vec<Packed> {

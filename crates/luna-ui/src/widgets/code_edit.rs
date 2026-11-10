@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_text::{
     CodeOptions, DelimiterKind, MultilineBuffer, MultilineEdit, SelectionMode, TextEvent,
 };
@@ -255,18 +255,18 @@ pub(crate) struct CodeState {
     pub(crate) assist: super::code_edit_assist::Assist,
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiCodeEdit>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiCodeEdit>();
     for name in CONFIG.into_iter().chain([HIDDEN_LINES_BLOB]) {
-        world.register_blob(name);
+        registry.register_blob(name);
     }
-    super::highlighter::register(world);
-    super::code_edit_assist::register(world);
+    super::highlighter::register(registry);
+    super::code_edit_assist::register(registry);
 }
 
 /// Defines the kind `code_edit` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "code_edit", "CodeEdit") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "code_edit", "CodeEdit") {
         let mouse = UiMouse {
             filter: MOUSE_STOP,
             cursor: CURSOR_IBEAM,
@@ -277,7 +277,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             ..UiFocus::default()
         };
         let parts = (UiTextEdit::default(), UiTextArea::default());
-        world.insert(e, (parts.0, parts.1, UiCodeEdit::default(), mouse, focus));
+        registry.insert(e, (parts.0, parts.1, UiCodeEdit::default(), mouse, focus));
     }
 }
 
@@ -293,7 +293,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<$t>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = i
@@ -422,34 +422,34 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&CodeEditDone {})
 }
 
-fn blob(world: &World, e: Entity, name: &str) -> Option<Vec<u8>> {
-    world
+fn blob(registry: &Registry, e: Entity, name: &str) -> Option<Vec<u8>> {
+    registry
         .blob_id(name)
-        .and_then(|id| world.blob(e, id))
+        .and_then(|id| registry.blob(e, id))
         .map(<[u8]>::to_vec)
 }
 
 /// The tab size of code edit `e` (its indent size); `None` if it is no code edit.
-pub(crate) fn tab_size(world: &World, e: Entity) -> Option<u32> {
-    world.get::<UiCodeEdit>(e).map(|c| c.indent_size)
+pub(crate) fn tab_size(registry: &Registry, e: Entity) -> Option<u32> {
+    registry.get::<UiCodeEdit>(e).map(|c| c.indent_size)
 }
 
 /// Brings text edit `e`'s buffer in step with its code editing options and blobs (or turns code
 /// editing off without `UiCodeEdit`), and notes its breakpointed lines.
-pub(crate) fn load(world: &World, e: Entity, area: &mut Area) {
-    let Some(&ce) = world.get::<UiCodeEdit>(e) else {
+pub(crate) fn load(registry: &Registry, e: Entity, area: &mut Area) {
+    let Some(&ce) = registry.get::<UiCodeEdit>(e) else {
         if area.buffer.is_code_editing() {
-            text_edit::run(world, e, area, |t| t.set_code_editing(false));
+            text_edit::run(registry, e, area, |t| t.set_code_editing(false));
             area.state.code = CodeState::default();
         }
         return;
     };
-    let config = CONFIG.map(|n| blob(world, e, n));
-    let hidden = blob(world, e, HIDDEN_LINES_BLOB).unwrap_or_default();
+    let config = CONFIG.map(|n| blob(registry, e, n));
+    let hidden = blob(registry, e, HIDDEN_LINES_BLOB).unwrap_or_default();
     let seen = &area.state.code;
     let changed: [bool; 5] = std::array::from_fn(|i| config[i] != seen.config[i]);
     let refold = hidden != seen.hidden;
-    text_edit::run(world, e, area, |t| {
+    text_edit::run(registry, e, area, |t| {
         t.set_code_editing(true);
         let o = CodeOptions {
             indent_size: if ce.indent_size == 0 {
@@ -505,7 +505,7 @@ pub(crate) fn load(world: &World, e: Entity, area: &mut Area) {
             t.set_hidden_lines(&lines);
         }
     });
-    let main = gutter_index(world, e, MAIN_GUTTER);
+    let main = gutter_index(registry, e, MAIN_GUTTER);
     let code = &mut area.state.code;
     (code.config, code.hidden) = (config, hidden);
     code.breakpoints = main.map_or_else(BTreeSet::new, |g| {
@@ -514,17 +514,17 @@ pub(crate) fn load(world: &World, e: Entity, area: &mut Area) {
 }
 
 /// Writes code edit `e`'s hidden lines back.
-pub(crate) fn store(world: &mut World, e: Entity, area: &mut Area) {
+pub(crate) fn store(registry: &mut Registry, e: Entity, area: &mut Area) {
     if !area.buffer.is_code_editing() {
         return;
     }
     let bytes: Vec<u8> = (area.buffer.hidden_lines().iter())
         .flat_map(|&l| (l as u32).to_le_bytes())
         .collect();
-    let id = world.register_blob(HIDDEN_LINES_BLOB);
-    let now = world.blob(e, id);
+    let id = registry.register_blob(HIDDEN_LINES_BLOB);
+    let now = registry.blob(e, id);
     if now.unwrap_or_default() != bytes.as_slice() && !(now.is_none() && bytes.is_empty()) {
-        world.set_blob(e, id, bytes.clone());
+        registry.set_blob(e, id, bytes.clone());
     }
     area.state.code.hidden = bytes;
 }
@@ -538,15 +538,15 @@ fn marked(cells: &[Vec<text_edit::GutterCell>], g: usize, marker: i64) -> BTreeS
 }
 
 /// The index of text edit `e`'s gutter named `name`.
-fn gutter_index(world: &World, e: Entity, name: &str) -> Option<usize> {
-    (gutters(world, e).iter()).position(|g| world.symbol_name(Symbol(g.name)) == Some(name))
+fn gutter_index(registry: &Registry, e: Entity, name: &str) -> Option<usize> {
+    (gutters(registry, e).iter()).position(|g| registry.symbol_name(Symbol(g.name)) == Some(name))
 }
 
 /// After an edit of code edit `e` (Godot's `_text_changed` bookkeeping): a breakpoint whose
 /// line went or moved emits `breakpoint_toggled` for its old line and, where it went to a line
 /// the edit's line count change away that is breakpointed, for that line too.
-pub(crate) fn follow(world: &mut World, e: Entity, happened: &[TextEvent], cause: u32) {
-    if world.get::<UiCodeEdit>(e).is_none() {
+pub(crate) fn follow(registry: &mut Registry, e: Entity, happened: &[TextEvent], cause: u32) {
+    if registry.get::<UiCodeEdit>(e).is_none() {
         return;
     }
     let (mut from, mut changed) = (None::<usize>, 0i64);
@@ -560,10 +560,10 @@ pub(crate) fn follow(world: &mut World, e: Entity, happened: &[TextEvent], cause
             _ => {}
         }
     }
-    let (Some(from), Some(main)) = (from, gutter_index(world, e, MAIN_GUTTER)) else {
+    let (Some(from), Some(main)) = (from, gutter_index(registry, e, MAIN_GUTTER)) else {
         return;
     };
-    let Some((before, now, lines)) = text_edit::area_mut(world, e, |a| {
+    let Some((before, now, lines)) = text_edit::area_mut(registry, e, |a| {
         let now = marked(&a.state.gutters.cells, main, MARKER_BREAKPOINT);
         (a.state.code.breakpoints.clone(), now, a.buffer.line_count())
     }) else {
@@ -580,29 +580,29 @@ pub(crate) fn follow(world: &mut World, e: Entity, happened: &[TextEvent], cause
             toggled.push(next as usize);
         }
     }
-    text_edit::area_mut(world, e, |a| a.state.code.breakpoints = now);
+    text_edit::area_mut(registry, e, |a| a.state.code.breakpoints = now);
     for line in toggled {
-        let mut ev = event(world, "breakpoint_toggled", cause, e);
+        let mut ev = event(registry, "breakpoint_toggled", cause, e);
         ev.i = [line as i64, 0];
-        emit(world, ev, &[]);
+        emit(registry, ev, &[]);
     }
 }
 
 /// Godot's CodeEdit gutters on code edit `e`, made once in front of any others.
-fn ensure_gutters(world: &mut World, e: Entity) {
-    let made = text_edit::state(world, e, |s| s.code.made).unwrap_or(false);
+fn ensure_gutters(registry: &mut Registry, e: Entity) {
+    let made = text_edit::state(registry, e, |s| s.code.made).unwrap_or(false);
     let named = [MAIN_GUTTER, LINE_NUMBERS_GUTTER, FOLD_GUTTER]
         .iter()
-        .any(|n| gutter_index(world, e, n).is_some());
+        .any(|n| gutter_index(registry, e, n).is_some());
     if !made && !named {
         for (i, name) in [MAIN_GUTTER, LINE_NUMBERS_GUTTER, FOLD_GUTTER]
             .iter()
             .enumerate()
         {
-            text_edit_add_gutter(world, e, i as i64);
-            let name = world.intern(name).0;
+            text_edit_add_gutter(registry, e, i as i64);
+            let name = registry.intern(name).0;
             let overwritable = if i == 0 { GUTTER_OVERWRITABLE } else { 0 };
-            text_edit_set_gutter(world, e, i, |g| {
+            text_edit_set_gutter(registry, e, i, |g| {
                 *g = Gutter {
                     name,
                     kind: GUTTER_TYPE_CUSTOM,
@@ -613,7 +613,7 @@ fn ensure_gutters(world: &mut World, e: Entity) {
         }
     }
     if !made {
-        text_edit::area_mut(world, e, |a| a.state.code.made = true);
+        text_edit::area_mut(registry, e, |a| a.state.code.made = true);
     }
 }
 
@@ -624,14 +624,14 @@ fn digits(min: i32, lines: usize) -> usize {
 
 /// Each frame: makes code edit `e`'s gutters, then draws, sizes and makes them clickable as
 /// `UiCodeEdit` says (Godot's gutter setters and `_update_line_number_gutter_width`).
-pub(crate) fn tick(world: &mut World, e: Entity) {
-    let Some(&ce) = world.get::<UiCodeEdit>(e) else {
+pub(crate) fn tick(registry: &mut Registry, e: Entity) {
+    let Some(&ce) = registry.get::<UiCodeEdit>(e) else {
         return;
     };
-    ensure_gutters(world, e);
-    let lh = text_edit::text_edit_line_height(world, e);
-    let zero = text::string_size(world, e, "0").map_or(0.0, |s| s[0]);
-    let lines = text_edit::area_mut(world, e, |a| a.buffer.line_count()).unwrap_or(1);
+    ensure_gutters(registry, e);
+    let lh = text_edit::text_edit_line_height(registry, e);
+    let zero = text::string_size(registry, e, "0").map_or(0.0, |s| s[0]);
+    let lines = text_edit::area_mut(registry, e, |a| a.buffer.line_count()).unwrap_or(1);
     let numbers = (digits(ce.line_numbers_min_digits, lines) + 1) as f32 * zero;
     let draw = |on: bool| if on { GUTTER_DRAW } else { 0 };
     let main_drawn = ce.draw_breakpoints || ce.draw_bookmarks || ce.draw_executing_lines;
@@ -649,31 +649,31 @@ pub(crate) fn tick(world: &mut World, e: Entity) {
         ),
         (FOLD_GUTTER, draw(ce.draw_fold_gutter), (lh / 1.2) as i32),
     ] {
-        let Some(i) = gutter_index(world, e, name) else {
+        let Some(i) = gutter_index(registry, e, name) else {
             continue;
         };
-        let g = gutters(world, e)[i];
+        let g = gutters(registry, e)[i];
         let flags = (g.flags & !(GUTTER_DRAW | GUTTER_CLICKABLE)) | flags;
         if (g.flags, g.width) != (flags, width) {
-            text_edit_set_gutter(world, e, i, |g| (g.flags, g.width) = (flags, width));
+            text_edit_set_gutter(registry, e, i, |g| (g.flags, g.width) = (flags, width));
         }
     }
-    super::code_edit_assist::tick(world, e);
+    super::code_edit_assist::tick(registry, e);
 }
 
 /// Godot's `set_line_as_breakpoint` and its bookmark and executing line twins: turns bits
 /// `marker` of line `line` on or off; setting a breakpoint emits `breakpoint_toggled` with
 /// `cause`. False (and nothing) past the last line.
 fn set_marker(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     line: usize,
     marker: i64,
     on: bool,
     cause: u32,
 ) -> bool {
-    ensure_gutters(world, e);
-    let Some(main) = gutter_index(world, e, MAIN_GUTTER) else {
+    ensure_gutters(registry, e);
+    let Some(main) = gutter_index(registry, e, MAIN_GUTTER) else {
         return false;
     };
     let set = |c: &mut text_edit::GutterCell| {
@@ -683,17 +683,17 @@ fn set_marker(
             c.metadata & !marker
         }
     };
-    if !set_text_edit_line_gutter(world, e, line, main, set) {
+    if !set_text_edit_line_gutter(registry, e, line, main, set) {
         return false;
     }
     if marker & MARKER_BREAKPOINT != 0 {
-        text_edit::area_mut(world, e, |a| {
+        text_edit::area_mut(registry, e, |a| {
             let b = &mut a.state.code.breakpoints;
             if on { b.insert(line) } else { b.remove(&line) }
         });
-        let mut ev = event(world, "breakpoint_toggled", cause, e);
+        let mut ev = event(registry, "breakpoint_toggled", cause, e);
         ev.i = [line as i64, 0];
-        emit(world, ev, &[]);
+        emit(registry, ev, &[]);
     }
     true
 }
@@ -702,28 +702,28 @@ fn set_marker(
 /// `set_line_as_breakpoint`, `set_line_as_bookmarked`, `set_line_as_executing`); a breakpoint
 /// emits `breakpoint_toggled`. False (and nothing) if `e` is no code edit or past the last line.
 pub fn code_edit_set_line_marker(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     line: usize,
     marker: i64,
     on: bool,
 ) -> bool {
-    world.get::<UiCodeEdit>(e).is_some() && set_marker(world, e, line, marker, on, CAUSE_API)
+    registry.get::<UiCodeEdit>(e).is_some() && set_marker(registry, e, line, marker, on, CAUSE_API)
 }
 
 /// The `MARKER_*` bits line `line` of code edit `e` has.
-pub fn code_edit_line_markers(world: &World, e: Entity, line: usize) -> i64 {
-    gutter_index(world, e, MAIN_GUTTER)
-        .map_or(0, |g| text_edit_line_gutter(world, e, line, g).metadata)
+pub fn code_edit_line_markers(registry: &Registry, e: Entity, line: usize) -> i64 {
+    gutter_index(registry, e, MAIN_GUTTER)
+        .map_or(0, |g| text_edit_line_gutter(registry, e, line, g).metadata)
 }
 
 /// The lines of code edit `e` with any of the `MARKER_*` bits `marker`, top to bottom (Godot's
 /// `get_breakpointed_lines` and its twins).
-pub fn code_edit_marked_lines(world: &World, e: Entity, marker: i64) -> Vec<usize> {
-    let Some(g) = gutter_index(world, e, MAIN_GUTTER) else {
+pub fn code_edit_marked_lines(registry: &Registry, e: Entity, marker: i64) -> Vec<usize> {
+    let Some(g) = gutter_index(registry, e, MAIN_GUTTER) else {
         return vec![];
     };
-    let bytes = blob(world, e, text_edit::LINE_GUTTERS_BLOB).unwrap_or_default();
+    let bytes = blob(registry, e, text_edit::LINE_GUTTERS_BLOB).unwrap_or_default();
     marked(&text_edit::gutters::cells_from(&bytes), g, marker)
         .into_iter()
         .collect()
@@ -731,11 +731,11 @@ pub fn code_edit_marked_lines(world: &World, e: Entity, marker: i64) -> Vec<usiz
 
 /// Turns the `MARKER_*` bits `marker` off on every line of code edit `e` (Godot's
 /// `clear_breakpointed_lines` and its twins); each breakpoint emits `breakpoint_toggled`.
-pub fn code_edit_clear_markers(world: &mut World, e: Entity, marker: i64) {
+pub fn code_edit_clear_markers(registry: &mut Registry, e: Entity, marker: i64) {
     for bit in [MARKER_BREAKPOINT, MARKER_BOOKMARK, MARKER_EXECUTING] {
         if marker & bit != 0 {
-            for line in code_edit_marked_lines(world, e, bit) {
-                code_edit_set_line_marker(world, e, line, bit, false);
+            for line in code_edit_marked_lines(registry, e, bit) {
+                code_edit_set_line_marker(registry, e, line, bit, false);
             }
         }
     }
@@ -745,27 +745,27 @@ pub fn code_edit_clear_markers(world: &mut World, e: Entity, marker: i64) {
 /// `_gutter_clicked`): the main gutter toggles a breakpoint (a bookmark with Shift), the line
 /// numbers select the line, the fold gutter folds or unfolds it.
 pub(crate) fn gutter_clicked(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     line: usize,
     gutter: usize,
     shift: bool,
     cause: u32,
 ) {
-    let Some(&ce) = world.get::<UiCodeEdit>(e) else {
+    let Some(&ce) = registry.get::<UiCodeEdit>(e) else {
         return;
     };
-    let is = |world: &World, name: &str| gutter_index(world, e, name) == Some(gutter);
-    if is(world, MAIN_GUTTER) {
+    let is = |registry: &Registry, name: &str| gutter_index(registry, e, name) == Some(gutter);
+    if is(registry, MAIN_GUTTER) {
         let marker = match shift {
             false if ce.draw_breakpoints => MARKER_BREAKPOINT,
             true if ce.draw_bookmarks => MARKER_BOOKMARK,
             _ => return,
         };
-        let on = code_edit_line_markers(world, e, line) & marker == 0;
-        set_marker(world, e, line, marker, on, cause);
-    } else if is(world, LINE_NUMBERS_GUTTER) {
-        text_edit::edit_caused(world, e, cause, |t, _| {
+        let on = code_edit_line_markers(registry, e, line) & marker == 0;
+        set_marker(registry, e, line, marker, on, cause);
+    } else if is(registry, LINE_NUMBERS_GUTTER) {
+        text_edit::edit_caused(registry, e, cause, |t, _| {
             t.remove_secondary_carets();
             t.set_selection_mode(SelectionMode::Line);
             let l = line as i64;
@@ -775,8 +775,8 @@ pub(crate) fn gutter_clicked(
                 t.select((l, 0), (l + 1, 0), 0);
             }
         });
-    } else if is(world, FOLD_GUTTER) {
-        text_edit::edit_caused(world, e, cause, |t, _| {
+    } else if is(registry, FOLD_GUTTER) {
+        text_edit::edit_caused(registry, e, cause, |t, _| {
             if t.is_line_folded(line) {
                 t.unfold_line(line);
             } else if t.can_fold_line(line) {
@@ -789,14 +789,14 @@ pub(crate) fn gutter_clicked(
 /// The edit a code edit makes of a key instead of its text edit's (Godot's CodeEdit
 /// `gui_input`): `ui_text_indent` indents, `ui_text_dedent` unindents.
 pub(crate) fn key_edit(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
-    is: &dyn Fn(&mut World, &str) -> bool,
+    is: &dyn Fn(&mut Registry, &str) -> bool,
 ) -> Option<fn(&mut MultilineEdit)> {
-    world.get::<UiCodeEdit>(e)?;
-    if is(world, "ui_text_indent") {
+    registry.get::<UiCodeEdit>(e)?;
+    if is(registry, "ui_text_indent") {
         Some(|t| t.do_indent())
-    } else if is(world, "ui_text_dedent") {
+    } else if is(registry, "ui_text_dedent") {
         Some(|t| t.unindent_lines())
     } else {
         None
@@ -804,41 +804,41 @@ pub(crate) fn key_edit(
 }
 
 /// What code edit `e` draws that its text edit's digest does not cover.
-pub(crate) fn paint_key(world: &World, e: Entity) -> String {
+pub(crate) fn paint_key(registry: &Registry, e: Entity) -> String {
     use super::code_edit_assist::{GUIDELINES_BLOB, LOOKUP_WORD_BLOB};
-    let hidden = blob(world, e, HIDDEN_LINES_BLOB);
+    let hidden = blob(registry, e, HIDDEN_LINES_BLOB);
     let assist = (
-        blob(world, e, GUIDELINES_BLOB),
-        blob(world, e, LOOKUP_WORD_BLOB),
+        blob(registry, e, GUIDELINES_BLOB),
+        blob(registry, e, LOOKUP_WORD_BLOB),
     );
-    format!("{:?}{hidden:?}{assist:?}", world.get::<UiCodeEdit>(e))
+    format!("{:?}{hidden:?}{assist:?}", registry.get::<UiCodeEdit>(e))
 }
 
-fn color(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    value(world, e, DATA_COLOR, name).color()
+fn color(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    value(registry, e, DATA_COLOR, name).color()
 }
 
-fn icon(world: &World, e: Entity, name: &str) -> Option<Entity> {
-    value(world, e, DATA_ICON, name).entity()
+fn icon(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
+    value(registry, e, DATA_ICON, name).entity()
 }
 
 /// Under the text of line `line` of code edit `e`: a folded code region's background (Godot
 /// sets it as the line's background colour while folded).
 pub(crate) fn draw_line_background(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     b: &MultilineBuffer,
     line: usize,
     rect: [f32; 4],
     out: &mut DrawList,
 ) {
-    if world.get::<UiCodeEdit>(e).is_some()
+    if registry.get::<UiCodeEdit>(e).is_some()
         && b.is_line_code_region_start(line)
         && b.is_line_folded(line)
     {
         out.rect(
             rect,
-            color(world, e, "folded_code_region_color"),
+            color(registry, e, "folded_code_region_color"),
             true,
             -1.0,
             false,
@@ -849,25 +849,25 @@ pub(crate) fn draw_line_background(
 /// The folded line mark after the last row `r` of a folded line of code edit `e`, drawn while
 /// its middle is between `[beg, end]` of a row `rh` high (Godot's `folded_eol_icon`).
 pub(crate) fn draw_folded_end(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     b: &MultilineBuffer,
     r: &ShownRow,
     [beg, end, rh]: [f32; 3],
     out: &mut DrawList,
 ) {
-    if world.get::<UiCodeEdit>(e).is_none() || !b.is_line_folded(r.line) {
+    if registry.get::<UiCodeEdit>(e).is_none() || !b.is_line_folded(r.line) {
         return;
     }
-    let Some(i) = icon(world, e, "folded_eol_icon") else {
+    let Some(i) = icon(registry, e, "folded_eol_icon") else {
         return;
     };
-    let Some([w, h]) = texture_size(world, i) else {
+    let Some([w, h]) = texture_size(registry, i) else {
         return;
     };
     let x = r.x + r.text.width + (w / 2.0).trunc();
     if x >= beg && x < end {
-        let mut tint = color(world, e, "code_folding_color");
+        let mut tint = color(registry, e, "code_folding_color");
         tint[3] = 1.0;
         out.texture(i, [x, r.y + ((rh - h) / 2.0).trunc()], tint);
     }
@@ -877,7 +877,7 @@ pub(crate) fn draw_folded_end(
 /// gutter's markers and the fold gutter's icons (Godot's draw callbacks).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_gutter(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     s: &Shown,
     gutter: Gutter,
@@ -886,26 +886,26 @@ pub(crate) fn draw_gutter(
     [x, y, w, h]: [f32; 4],
     out: &mut DrawList,
 ) {
-    let Some(&ce) = world.get::<UiCodeEdit>(e) else {
+    let Some(&ce) = registry.get::<UiCodeEdit>(e) else {
         return;
     };
     let mut draw = |name: &str, rect: [f32; 4], tint: [f32; 4]| {
-        if let Some(i) = icon(world, e, name) {
+        if let Some(i) = icon(registry, e, name) {
             out.texture_rect(i, rect, false, tint, false);
         }
     };
-    match world.symbol_name(Symbol(gutter.name)) {
+    match registry.symbol_name(Symbol(gutter.name)) {
         Some(MAIN_GUTTER) => {
             let m = (s.cells.get(line).and_then(|c| c.get(g))).map_or(0, |c| c.metadata);
             if ce.draw_breakpoints && m & MARKER_BREAKPOINT != 0 {
                 let p = (w / 6.0).trunc();
                 let rect = [x + p, y + p, w - 2.0 * p, h - 2.0 * p];
-                draw("breakpoint", rect, color(world, e, "breakpoint_color"));
+                draw("breakpoint", rect, color(registry, e, "breakpoint_color"));
             }
             if ce.draw_bookmarks && m & MARKER_BOOKMARK != 0 {
                 let (hp, vp) = ((w / 2.0).trunc(), (h / 4.0).trunc());
                 let rect = [x + hp, y, w - hp * 1.1, h - vp];
-                draw("bookmark", rect, color(world, e, "bookmark_color"));
+                draw("bookmark", rect, color(registry, e, "bookmark_color"));
             }
             if ce.draw_executing_lines && m & MARKER_EXECUTING != 0 {
                 let (hp, vp) = ((w / 10.0).trunc(), (h / 4.0).trunc());
@@ -913,7 +913,7 @@ pub(crate) fn draw_gutter(
                 draw(
                     "executing_line",
                     rect,
-                    color(world, e, "executing_line_color"),
+                    color(registry, e, "executing_line_color"),
                 );
             }
         }
@@ -926,7 +926,7 @@ pub(crate) fn draw_gutter(
             let (hp, vp) = ((w / 10.0).trunc(), (h / 6.0).trunc());
             let rect = [x + hp, y + vp, w - 2.0 * hp, h - 2.0 * vp];
             if b.is_line_code_region_start(line) {
-                let mut tint = color(world, e, "folded_code_region_color");
+                let mut tint = color(registry, e, "folded_code_region_color");
                 tint[3] = tint[3].max(0.4);
                 let name = if can_fold {
                     "can_fold_code_region"
@@ -936,7 +936,7 @@ pub(crate) fn draw_gutter(
                 draw(name, rect, tint);
             } else {
                 let name = if can_fold { "can_fold" } else { "folded" };
-                draw(name, rect, color(world, e, "code_folding_color"));
+                draw(name, rect, color(registry, e, "code_folding_color"));
             }
         }
         _ => {}
@@ -948,7 +948,7 @@ pub(crate) fn draw_gutter(
 /// `_line_number_draw_callback`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gutter_glyphs(
-    world: &World,
+    registry: &Registry,
     te: Entity,
     s: &Shown,
     gutter: Gutter,
@@ -957,10 +957,10 @@ pub(crate) fn gutter_glyphs(
     [x, y, w, h]: [f32; 4],
     out: &mut Vec<GlyphDraw>,
 ) {
-    let Some(&ce) = world.get::<UiCodeEdit>(te) else {
+    let Some(&ce) = registry.get::<UiCodeEdit>(te) else {
         return;
     };
-    if world.symbol_name(Symbol(gutter.name)) != Some(LINE_NUMBERS_GUTTER) {
+    if registry.symbol_name(Symbol(gutter.name)) != Some(LINE_NUMBERS_GUTTER) {
         return;
     }
     let n = digits(ce.line_numbers_min_digits, s.b.line_count());
@@ -969,10 +969,10 @@ pub(crate) fn gutter_glyphs(
     } else {
         format!("{:>n$}", line + 1)
     };
-    let Some(t) = shape_str(world, te, &number) else {
+    let Some(t) = shape_str(registry, te, &number) else {
         return;
     };
-    let rtl = world
+    let rtl = registry
         .get::<UiGlobal>(te)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let at_x = if rtl { x + w - t.width } else { x };
@@ -980,7 +980,7 @@ pub(crate) fn gutter_glyphs(
     let cell = s.cells.get(line).and_then(|c| c.get(g));
     let mut c = cell.map_or([1.0; 4], |c| c.color);
     if c == [1.0; 4] {
-        c = color(world, te, "line_number_color");
+        c = color(registry, te, "line_number_color");
     }
     push_glyphs(out, &t, [at_x, at_y], |_, _| Some(c));
 }

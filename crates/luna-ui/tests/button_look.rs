@@ -2,7 +2,7 @@
 //! buttons with the default theme, and what they draw on the null backend.
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, unpack_color,
 };
@@ -13,23 +13,23 @@ use luna_ui::widgets::button::*;
 use luna_ui::*;
 
 /// A node of `kind` with `text`, stepped once; its content minimum.
-fn min_of(kind: &str, text: &str, edit: impl FnOnce(&mut World, Entity)) -> [f32; 2] {
+fn min_of(kind: &str, text: &str, edit: impl FnOnce(&mut Registry, Entity)) -> [f32; 2] {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let e = ui.spawn(kind, root);
-    text::set_text(ui.world(), e, text);
-    edit(ui.world(), e);
+    text::set_text(ui.registry(), e, text);
+    edit(ui.registry(), e);
     ui.step();
     ui.get::<UiMeasure>(e).min
 }
 
-fn texture(world: &mut World, w: u32, h: u32) -> Entity {
-    draw::spawn_texture(world, w, h, vec![255; (w * h * 4) as usize])
+fn texture(registry: &mut Registry, w: u32, h: u32) -> Entity {
+    draw::spawn_texture(registry, w, h, vec![255; (w * h * 4) as usize])
 }
 
-fn icon_size(world: &mut World, e: Entity, name: &str) -> [f32; 2] {
-    let t = style::value(world, e, DATA_ICON, name).entity().unwrap();
-    let t = world.get::<draw::UiTexture>(t).unwrap();
+fn icon_size(registry: &mut Registry, e: Entity, name: &str) -> [f32; 2] {
+    let t = style::value(registry, e, DATA_ICON, name).entity().unwrap();
+    let t = registry.get::<draw::UiTexture>(t).unwrap();
     [t.width as f32, t.height as f32]
 }
 
@@ -97,11 +97,11 @@ fn a_check_box_adds_its_indicator_before_the_text() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let c = ui.spawn("check_box", root);
-    text::set_text(ui.world(), c, "Hello");
+    text::set_text(ui.registry(), c, "Hello");
     ui.step();
     assert!(ui.get::<UiPressable>(c).toggle_mode);
     assert_eq!(ui.get::<UiLabel>(c).h_align, text::ALIGN_LEFT);
-    let ind = icon_size(ui.world(), c, "checked");
+    let ind = icon_size(ui.registry(), c, "checked");
     assert_eq!(
         ui.get::<UiMeasure>(c).min,
         [t[0] + 4.0 + ind[0] + 8.0, t[1].max(ind[1]) + 8.0]
@@ -114,9 +114,9 @@ fn a_check_button_adds_its_switch() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let c = ui.spawn("check_button", root);
-    text::set_text(ui.world(), c, "Hello");
+    text::set_text(ui.registry(), c, "Hello");
     ui.step();
-    let ind = icon_size(ui.world(), c, "checked");
+    let ind = icon_size(ui.registry(), c, "checked");
     // Check buttons pad 6 left and right, 4 above and below.
     assert_eq!(
         ui.get::<UiMeasure>(c).min,
@@ -130,7 +130,7 @@ fn a_link_button_is_its_text_and_points() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let l = ui.spawn("link_button", root);
-    text::set_text(ui.world(), l, "Docs");
+    text::set_text(ui.registry(), l, "Docs");
     ui.step();
     assert_eq!(ui.get::<UiMeasure>(l).min, t);
     assert_eq!(ui.get::<UiFocus>(l).mode, FOCUS_ACCESSIBILITY);
@@ -143,9 +143,9 @@ fn pressing_a_link_button_opens_its_uri() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let l = ui.spawn("link_button", root);
-    set_link_uri(ui.world(), l, "https://example.com/");
-    press(ui.world(), l).unwrap();
-    let services = luna_platform_module::services(ui.world()).unwrap();
+    set_link_uri(ui.registry(), l, "https://example.com/");
+    press(ui.registry(), l).unwrap();
+    let services = luna_platform_module::services(ui.registry()).unwrap();
     assert_eq!(services.opened_uris(), ["https://example.com/"]);
 }
 
@@ -161,25 +161,25 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0, 100.0], 1.0);
+    set_screen_size(&mut app.registry, [200.0, 100.0], 1.0);
     app
 }
 
 /// A 100 × 40 node of `kind` at (0, 0) with `text`, drawn once.
-fn drawn(kind: &str, text: &str, edit: impl FnOnce(&mut World, Entity)) -> (App, Entity) {
+fn drawn(kind: &str, text: &str, edit: impl FnOnce(&mut Registry, Entity)) -> (App, Entity) {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
-    set_size(&mut app.world, e, [100.0, 40.0], false).unwrap();
-    text::set_text(&mut app.world, e, text);
-    edit(&mut app.world, e);
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, kind, Some(root)).unwrap();
+    set_size(&mut app.registry, e, [100.0, 40.0], false).unwrap();
+    text::set_text(&mut app.registry, e, text);
+    edit(&mut app.registry, e);
     app.update();
     (app, e)
 }
 
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -187,15 +187,15 @@ fn kind(p: &UiPrim) -> u32 {
     p.kind_flags & 0xff
 }
 
-fn box_color(world: &mut World, e: Entity, name: &str) -> [f32; 4] {
-    let b = style::value(world, e, DATA_STYLEBOX, name)
+fn box_color(registry: &mut Registry, e: Entity, name: &str) -> [f32; 4] {
+    let b = style::value(registry, e, DATA_STYLEBOX, name)
         .entity()
         .unwrap();
-    world.get::<UiStyleBoxFlat>(b).unwrap().bg_color
+    registry.get::<UiStyleBoxFlat>(b).unwrap().bg_color
 }
 
-fn theme_color(world: &mut World, e: Entity, name: &str) -> [f32; 4] {
-    style::value(world, e, DATA_COLOR, name).color()
+fn theme_color(registry: &mut Registry, e: Entity, name: &str) -> [f32; 4] {
+    style::value(registry, e, DATA_COLOR, name).color()
 }
 
 fn near(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -208,26 +208,26 @@ fn a_button_draws_the_box_of_its_state_then_its_text_in_the_state_colour() {
     let ps = prims(&mut app);
     assert_eq!(kind(&ps[0]), PrimKind::StyleBox as u32);
     assert_eq!(ps[0].rect[2..], [100.0, 40.0]);
-    let normal = box_color(&mut app.world, b, "normal");
+    let normal = box_color(&mut app.registry, b, "normal");
     assert!(near(unpack_color(ps[0].c0), normal));
     let glyphs: Vec<_> = ps
         .iter()
         .filter(|p| kind(p) == PrimKind::GlyphGray as u32)
         .collect();
     assert_eq!(glyphs.len(), 2);
-    let font = theme_color(&mut app.world, b, "font_color");
+    let font = theme_color(&mut app.registry, b, "font_color");
     assert!(near(unpack_color(glyphs[0].c0), font));
     // Centred text.
     let left = glyphs[0].rect[0];
     let right = glyphs[1].rect[0] + glyphs[1].rect[2];
     assert!((left - (100.0 - right)).abs() < 3.0, "{left} {right}");
 
-    set_disabled(&mut app.world, b, true);
+    set_disabled(&mut app.registry, b, true);
     app.update();
     let ps = prims(&mut app);
-    let disabled = box_color(&mut app.world, b, "disabled");
+    let disabled = box_color(&mut app.registry, b, "disabled");
     assert!(near(unpack_color(ps[0].c0), disabled));
-    let font = theme_color(&mut app.world, b, "font_disabled_color");
+    let font = theme_color(&mut app.registry, b, "font_disabled_color");
     let glyph = ps.iter().find(|p| kind(p) == PrimKind::GlyphGray as u32);
     assert!(near(unpack_color(glyph.unwrap().c0), font));
 }
@@ -267,7 +267,7 @@ fn an_icon_draws_at_the_left_margin_centred_vertically() {
 #[test]
 fn a_check_box_draws_its_indicator_at_the_left_margin() {
     let (mut app, c) = drawn("check_box", "", |_, _| {});
-    let ind = icon_size(&mut app.world, c, "unchecked");
+    let ind = icon_size(&mut app.registry, c, "unchecked");
     let ps = prims(&mut app);
     let icon = ps
         .iter()

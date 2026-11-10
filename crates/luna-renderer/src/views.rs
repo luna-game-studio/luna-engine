@@ -1,4 +1,4 @@
-//! Cameras and lights as the renderer keeps them, followed from the World's change logs: only
+//! Cameras and lights as the renderer keeps them, followed from the Registry's change logs: only
 //! entities whose camera, light, pose or visibility changed are looked at, and only changed
 //! lights are written to the GPU.
 
@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
 use crate::assets::Logs;
@@ -101,7 +101,7 @@ impl Lights {
     }
 }
 
-/// The renderer's copy of the World's cameras, by entity.
+/// The renderer's copy of the Registry's cameras, by entity.
 #[derive(Default)]
 pub(crate) struct Cameras {
     pub by_entity: BTreeMap<Entity, (GlobalTransform, Camera)>,
@@ -136,47 +136,47 @@ pub(crate) struct SceneLights {
 impl SceneLights {
     /// Looks at the entities whose camera, light, pose or visibility changed since the last
     /// call (every camera and light the first time, or after a log dropped entries).
-    pub fn sync(&mut self, world: &mut World) {
+    pub fn sync(&mut self, registry: &mut Registry) {
         let ids = [
-            world.register::<Camera>(),
-            world.register::<DirectionalLight>(),
-            world.register::<PointLight>(),
-            world.register::<GlobalTransform>(),
-            world.register::<RenderTransform>(),
-            world.register::<InheritedVisibility>(),
+            registry.register::<Camera>(),
+            registry.register::<DirectionalLight>(),
+            registry.register::<PointLight>(),
+            registry.register::<GlobalTransform>(),
+            registry.register::<RenderTransform>(),
+            registry.register::<InheritedVisibility>(),
         ];
-        let logged = self.logs.changed(world, |w| {
+        let logged = self.logs.changed(registry, |w| {
             ids.iter().map(|&id| w.track_changes(id)).collect()
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.cameras.by_entity.keys().copied().collect();
             all.extend(self.lights.owners.iter().map(|(e, _)| *e));
-            world
+            registry
                 .query::<(Entity, &Camera)>()
-                .for_each(world, |(e, _)| all.push(e));
-            world
+                .for_each(registry, |(e, _)| all.push(e));
+            registry
                 .query::<(Entity, &DirectionalLight)>()
-                .for_each(world, |(e, _)| all.push(e));
-            world
+                .for_each(registry, |(e, _)| all.push(e));
+            registry
                 .query::<(Entity, &PointLight)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
         });
         for e in changed {
-            self.update(world, e);
+            self.update(registry, e);
         }
     }
 
-    fn update(&mut self, world: &World, e: Entity) {
-        let camera = world.get::<Camera>(e).copied();
-        let pose = || render_pose(world, e);
-        match camera.zip(world.get::<GlobalTransform>(e).and_then(|_| pose())) {
+    fn update(&mut self, registry: &Registry, e: Entity) {
+        let camera = registry.get::<Camera>(e).copied();
+        let pose = || render_pose(registry, e);
+        match camera.zip(registry.get::<GlobalTransform>(e).and_then(|_| pose())) {
             Some((c, t)) => self.cameras.by_entity.insert(e, (t, c)),
             None => self.cameras.by_entity.remove(&e),
         };
-        let sun = world.get::<DirectionalLight>(e).map(|l| {
+        let sun = registry.get::<DirectionalLight>(e).map(|l| {
             let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
             LightGpu {
                 position: d.extend(0.0).to_array(),
@@ -186,10 +186,10 @@ impl SceneLights {
             }
         });
         self.lights.set((e, Kind::Sun), sun);
-        let visible = world
+        let visible = registry
             .get::<InheritedVisibility>(e)
             .is_none_or(|v| v.visible);
-        let lamp = world.get::<PointLight>(e).filter(|_| visible);
+        let lamp = registry.get::<PointLight>(e).filter(|_| visible);
         let lamp = lamp.zip(pose()).map(|(l, t)| LightGpu {
             position: Vec3::from_array(t.translation).extend(1.0).to_array(),
             color: (Vec3::from_array(l.color) * l.intensity)

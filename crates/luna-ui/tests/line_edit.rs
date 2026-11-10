@@ -15,8 +15,8 @@ fn field() -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let e = ui.spawn("line_edit", root);
-    set_position(ui.world(), e, [10.0, 10.0], false).unwrap();
-    set_size(ui.world(), e, [200.0, 30.0], false).unwrap();
+    set_position(ui.registry(), e, [10.0, 10.0], false).unwrap();
+    set_size(ui.registry(), e, [200.0, 30.0], false).unwrap();
     ui.step();
     ui.events();
     (ui, e)
@@ -32,7 +32,7 @@ fn editing(text: &str) -> (UiTestApp, Entity) {
 }
 
 fn text_of(ui: &mut UiTestApp, e: Entity) -> String {
-    text::text(ui.world(), e)
+    text::text(ui.registry(), e)
 }
 
 fn te(ui: &UiTestApp, e: Entity) -> UiTextEdit {
@@ -68,7 +68,7 @@ fn ev(kind: &str, what: &str) -> (String, String) {
 }
 
 fn services(ui: &mut UiTestApp) -> Services {
-    luna_platform_module::services(ui.world()).unwrap()
+    luna_platform_module::services(ui.registry()).unwrap()
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn a_line_edit_starts_editable_empty_and_focusable() {
 fn text_written_from_outside_puts_the_caret_at_the_start_and_emits_nothing() {
     let (mut ui, e) = editing("hello");
     assert_eq!(te(&ui, e).caret, 5);
-    text::set_text(ui.world(), e, "replaced");
+    text::set_text(ui.registry(), e, "replaced");
     ui.step();
     assert_eq!(te(&ui, e).caret, 0);
     assert_eq!(sent(&mut ui), vec![]);
@@ -136,7 +136,7 @@ fn focus_loss_ends_edit_mode() {
     let (mut ui, e) = editing("x");
     let root = ui.root;
     let other = ui.spawn("button", root);
-    grab_focus(ui.world(), other).unwrap();
+    grab_focus(ui.registry(), other).unwrap();
     ui.step();
     assert!(!te(&ui, e).editing);
     assert_eq!(sent(&mut ui), vec![ev("editing_toggled", "0")]);
@@ -147,14 +147,14 @@ fn a_resized_field_starts_its_scroll_over_and_keeps_the_caret_in_view() {
     let (mut ui, e) = editing(&"w".repeat(40));
     let root = ui.root;
     let other = ui.spawn("button", root);
-    grab_focus(ui.world(), other).unwrap();
+    grab_focus(ui.registry(), other).unwrap();
     ui.step();
     assert!(!te(&ui, e).editing);
     let scroll = |ui: &UiTestApp| ui.get::<UiLineEdit>(e).scroll;
     let text_left = |ui: &mut UiTestApp| {
-        let label = tree::children(ui.world(), e)
+        let label = tree::children(ui.registry(), e)
             .into_iter()
-            .flat_map(|c| tree::children(ui.world(), c))
+            .flat_map(|c| tree::children(ui.registry(), c))
             .next()
             .expect("the text part");
         ui.get::<UiPlace>(label).offsets[0]
@@ -163,12 +163,12 @@ fn a_resized_field_starts_its_scroll_over_and_keeps_the_caret_in_view() {
     assert!(narrow < 0.0, "the caret at the end scrolls the text");
     assert_eq!(text_left(&mut ui), narrow);
     // The field places its text from the rect of the last layout.
-    set_size(ui.world(), e, [2000.0, 30.0], false).unwrap();
+    set_size(ui.registry(), e, [2000.0, 30.0], false).unwrap();
     ui.step();
     ui.step();
     assert_eq!(scroll(&ui), 0.0);
     assert_eq!(text_left(&mut ui), 0.0);
-    set_size(ui.world(), e, [200.0, 30.0], false).unwrap();
+    set_size(ui.registry(), e, [200.0, 30.0], false).unwrap();
     ui.step();
     ui.step();
     assert_eq!(scroll(&ui), narrow);
@@ -201,10 +201,10 @@ fn caret_moves_step_by_grapheme_and_backspace_by_char_unless_composite() {
         "backspace takes the accent alone"
     );
     assert_eq!(sent(&mut ui), vec![ev("text_changed", "aeb")]);
-    text::set_text(ui.world(), e, "ae\u{301}b");
+    text::set_text(ui.registry(), e, "ae\u{301}b");
     ui.get_mut::<UiTextEdit>(e).backspace_composite = true;
     ui.step();
-    set_caret_column(ui.world(), e, 3);
+    set_caret_column(ui.registry(), e, 3);
     ui.action("ui_text_backspace");
     assert_eq!(text_of(&mut ui, e), "ab");
     assert_eq!(te(&ui, e).caret, 1);
@@ -213,7 +213,7 @@ fn caret_moves_step_by_grapheme_and_backspace_by_char_unless_composite() {
 #[test]
 fn select_follows_godots_rules() {
     let (mut ui, e) = editing("hello");
-    let w = ui.world();
+    let w = ui.registry();
     select(w, e, 1, 3);
     assert_eq!(selected_text(w, e), "el");
     select(w, e, 2, -1);
@@ -231,8 +231,8 @@ fn select_follows_godots_rules() {
 fn typing_replaces_the_selection() {
     let (mut ui, e) = editing("hello");
     // The caret stays where it was: past the selection, it moves back by the deleted text.
-    set_caret_column(ui.world(), e, 4);
-    select(ui.world(), e, 1, 4);
+    set_caret_column(ui.registry(), e, 4);
+    select(ui.registry(), e, 1, 4);
     ui.text("ipp");
     assert_eq!(text_of(&mut ui, e), "hippo");
 }
@@ -247,20 +247,20 @@ fn undo_and_redo_step_through_edits() {
     assert_eq!(sent(&mut ui), vec![ev("text_changed", "ab")]);
     ui.action("ui_redo");
     assert_eq!(text_of(&mut ui, e), "abc");
-    assert!(has_undo(ui.world(), e));
+    assert!(has_undo(ui.registry(), e));
 }
 
 #[test]
 fn copy_cut_and_paste_go_through_the_clipboard() {
     let (mut ui, e) = editing("hello");
-    select(ui.world(), e, 0, 2);
+    select(ui.registry(), e, 0, 2);
     ui.action("ui_cut");
     assert_eq!(services(&mut ui).clipboard(), "he");
     assert_eq!(text_of(&mut ui, e), "llo");
     ui.action("ui_text_caret_line_end");
     ui.action("ui_paste");
     assert_eq!(text_of(&mut ui, e), "llohe");
-    select_all(ui.world(), e);
+    select_all(ui.registry(), e);
     ui.get_mut::<UiTextEdit>(e).secret = true;
     services(&mut ui).set_clipboard("kept");
     ui.action("ui_copy");
@@ -274,7 +274,7 @@ fn copy_cut_and_paste_go_through_the_clipboard() {
 #[test]
 fn a_field_that_is_not_editable_ignores_typing_and_does_not_edit() {
     let (mut ui, e) = field();
-    text::set_text(ui.world(), e, "fixed");
+    text::set_text(ui.registry(), e, "fixed");
     ui.get_mut::<UiTextEdit>(e).editable = false;
     ui.click([20.0, 25.0]);
     ui.text("x");
@@ -291,14 +291,14 @@ fn an_ime_composition_shows_at_the_caret_and_commits_into_the_text() {
         cursor: Some((3, 3)),
     };
     ui.input(vec![InputEvent::Ime(Ime::Start), InputEvent::Ime(preedit)]);
-    assert_eq!(ime_text(ui.world(), e), ("かな".to_string(), [1, 0]));
+    assert_eq!(ime_text(ui.registry(), e), ("かな".to_string(), [1, 0]));
     assert_eq!(text_of(&mut ui, e), "ab", "the composition is not text yet");
     let commit = Ime::Commit {
         text: "仮名".into(),
     };
     ui.input(vec![InputEvent::Ime(Ime::End), InputEvent::Ime(commit)]);
     assert_eq!(text_of(&mut ui, e), "a仮名b");
-    assert_eq!(ime_text(ui.world(), e).0, "");
+    assert_eq!(ime_text(ui.registry(), e).0, "");
     assert_eq!(sent(&mut ui), vec![ev("text_changed", "a仮名b")]);
 }
 
@@ -307,7 +307,7 @@ fn edit_mode_asks_for_the_ime_and_leaving_it_releases_it() {
     let (mut ui, e) = field();
     ui.click([20.0, 25.0]);
     assert!(services(&mut ui).ime().is_some());
-    unedit(ui.world(), e);
+    unedit(ui.registry(), e);
     assert!(services(&mut ui).ime().is_none());
 }
 
@@ -326,27 +326,27 @@ fn a_double_click_selects_a_word_and_a_drag_extends_the_selection() {
     // Past the text: the caret goes to the end.
     ui.click([190.0, 25.0]);
     ui.click([190.0, 25.0]);
-    assert_eq!(selected_text(ui.world(), e), "two");
+    assert_eq!(selected_text(ui.registry(), e), "two");
     ui.mouse_button([12.0, 25.0], MouseButton::Left, true);
     ui.mouse_motion([190.0, 25.0]);
     ui.mouse_button([190.0, 25.0], MouseButton::Left, false);
-    assert_eq!(selected_text(ui.world(), e), "one two");
+    assert_eq!(selected_text(ui.registry(), e), "one two");
 }
 
 #[test]
 fn placeholder_and_secret_text_show_in_the_text_part_only() {
     let (mut ui, e) = field();
-    let id = ui.world().register_blob(PLACEHOLDER_BLOB);
-    ui.world().set_blob(e, id, b"name".to_vec());
+    let id = ui.registry().register_blob(PLACEHOLDER_BLOB);
+    ui.registry().set_blob(e, id, b"name".to_vec());
     ui.step();
-    let label = tree::children(ui.world(), e)
+    let label = tree::children(ui.registry(), e)
         .into_iter()
-        .flat_map(|c| tree::children(ui.world(), c))
+        .flat_map(|c| tree::children(ui.registry(), c))
         .next()
         .expect("the text part");
     assert_eq!(text_of(&mut ui, label), "name");
     ui.get_mut::<UiTextEdit>(e).secret = true;
-    text::set_text(ui.world(), e, "pw");
+    text::set_text(ui.registry(), e, "pw");
     ui.step();
     assert_eq!(text_of(&mut ui, label), "••");
     assert_eq!(text_of(&mut ui, e), "pw");
@@ -368,13 +368,13 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
     let (mut ui, e) = editing("abc");
     ui.mouse_button([30.0, 25.0], MouseButton::Right, true);
     ui.mouse_button([30.0, 25.0], MouseButton::Right, false);
-    assert!(is_menu_visible(ui.world(), e));
+    assert!(is_menu_visible(ui.registry(), e));
     let menu = te(&ui, e).menu.unwrap();
-    let items: Vec<Entity> = widgets::menu::menu_items(ui.world(), menu)
+    let items: Vec<Entity> = widgets::menu::menu_items(ui.registry(), menu)
         .into_iter()
         .filter(|&i| !ui.get::<widgets::menu::UiMenuItem>(i).separator)
         .collect();
-    let names: Vec<String> = items.iter().map(|&b| text::text(ui.world(), b)).collect();
+    let names: Vec<String> = items.iter().map(|&b| text::text(ui.registry(), b)).collect();
     assert_eq!(
         names,
         [
@@ -399,19 +399,19 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
     let s = ui.size(items[3]);
     let at = [g[4] + s[0] / 2.0, g[5] + s[1] / 2.0];
     ui.click(at);
-    assert_eq!(selected_text(ui.world(), e), "abc");
-    assert!(!is_menu_visible(ui.world(), e));
+    assert_eq!(selected_text(ui.registry(), e), "abc");
+    assert!(!is_menu_visible(ui.registry(), e));
 }
 
 #[test]
 fn menu_options_run_from_code() {
     let (mut ui, e) = editing("abc");
-    select_all(ui.world(), e);
-    menu_option(ui.world(), e, MENU_COPY);
+    select_all(ui.registry(), e);
+    menu_option(ui.registry(), e, MENU_COPY);
     assert_eq!(services(&mut ui).clipboard(), "abc");
-    menu_option(ui.world(), e, MENU_CLEAR);
+    menu_option(ui.registry(), e, MENU_CLEAR);
     assert_eq!(text_of(&mut ui, e), "");
-    menu_option(ui.world(), e, MENU_PASTE);
+    menu_option(ui.registry(), e, MENU_PASTE);
     assert_eq!(text_of(&mut ui, e), "abc");
 }
 
@@ -421,7 +421,7 @@ fn the_minimum_fits_the_box_and_a_character_width() {
     let min = ui.get::<UiMeasure>(e).min;
     assert!(min[0] > 0.0 && min[1] > 0.0);
     ui.get_mut::<UiLineEdit>(e).expand_to_text_length = true;
-    text::set_text(ui.world(), e, &"w".repeat(80));
+    text::set_text(ui.registry(), e, &"w".repeat(80));
     ui.step();
     assert!(ui.get::<UiMeasure>(e).min[0] > min[0] * 2.0);
 }
@@ -431,7 +431,7 @@ fn the_api_table_selects_edits_and_runs_menu_options() {
     use luna_abi::status::{INVALID, NOT_FOUND};
     let (mut ui, e) = editing("hello");
     let api = ui.app.api(line_edit_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let sel = LineEditSelect {
         node: Some(e),
         from: 1,
@@ -458,7 +458,7 @@ fn the_api_table_selects_edits_and_runs_menu_options() {
         node: Some(root),
         edit: 1,
     };
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     assert_eq!(
         line_edit_api::edit(&api, &mut *w, &missing).err(),
         Some(NOT_FOUND)
@@ -478,13 +478,13 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [300.0, 100.0], 1.0);
+    set_screen_size(&mut app.registry, [300.0, 100.0], 1.0);
     app
 }
 
 fn prims(app: &mut App, kind: PrimKind) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let of = prims.filter(|p| p.kind_flags & 0xff == kind as u32);
     of.map(|p| p.rect).collect()
@@ -493,16 +493,16 @@ fn prims(app: &mut App, kind: PrimKind) -> Vec<[f32; 4]> {
 #[test]
 fn the_box_the_selection_and_the_caret_are_drawn() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, "line_edit", Some(root)).unwrap();
-    set_size(&mut app.world, e, [200.0, 40.0], false).unwrap();
-    text::set_text(&mut app.world, e, "hello");
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, "line_edit", Some(root)).unwrap();
+    set_size(&mut app.registry, e, [200.0, 40.0], false).unwrap();
+    text::set_text(&mut app.registry, e, "hello");
     app.update();
     let boxes = prims(&mut app, PrimKind::StyleBox);
     assert_eq!(boxes.first(), Some(&[0.0, 0.0, 200.0, 40.0]));
     let rects_before = prims(&mut app, PrimKind::Box).len();
-    grab_focus(&mut app.world, e).unwrap();
-    select(&mut app.world, e, 0, 2);
+    grab_focus(&mut app.registry, e).unwrap();
+    select(&mut app.registry, e, 0, 2);
     app.update();
     // The selection and the caret.
     assert_eq!(prims(&mut app, PrimKind::Box).len(), rects_before + 2);

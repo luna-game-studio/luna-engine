@@ -21,7 +21,7 @@ pub mod place;
 use std::collections::HashMap;
 
 use arrangers::{Arranger, Me, arranged, kid, min_max};
-use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
+use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, Registry};
 
 use crate::*;
 
@@ -43,13 +43,13 @@ pub struct PreOrder {
 }
 
 impl PreOrder {
-    pub fn build(world: &World, root: Entity) -> Self {
+    pub fn build(registry: &Registry, root: Entity) -> Self {
         let mut o = PreOrder::default();
         let mut stack = vec![(root, 0u32, u32::MAX)];
         while let Some((e, depth, parent)) = stack.pop() {
             let i = o.entities.len() as u32;
             if i > 0
-                && world
+                && registry
                     .get::<UiNode>(e)
                     .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0)
             {
@@ -58,7 +58,7 @@ impl PreOrder {
             o.entities.push(e);
             o.depth.push(depth);
             o.parent.push(parent);
-            let kids = tree::children(world, e);
+            let kids = tree::children(registry, e);
             stack.extend(kids.into_iter().rev().map(|c| (c, depth + 1, i)));
         }
         let n = o.entities.len();
@@ -110,18 +110,18 @@ impl PreOrder {
 }
 
 /// Whether `e` is a root: a node with `UiRoot` and no UI parent.
-fn is_root(world: &World, e: Entity) -> bool {
-    world.get::<UiRoot>(e).is_some()
-        && world.get::<UiNode>(e).is_some()
-        && tree::parent(world, e).is_none()
+fn is_root(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiRoot>(e).is_some()
+        && registry.get::<UiNode>(e).is_some()
+        && tree::parent(registry, e).is_none()
 }
 
 /// Roots: nodes with `UiRoot` and no UI parent.
-pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
-    let roots = all::<UiRoot>(world);
+pub(crate) fn roots(registry: &mut Registry) -> Vec<Entity> {
+    let roots = all::<UiRoot>(registry);
     let roots = roots.into_iter().map(|(e, _)| e);
     roots
-        .filter(|&e| world.get::<UiNode>(e).is_some() && tree::parent(world, e).is_none())
+        .filter(|&e| registry.get::<UiNode>(e).is_some() && tree::parent(registry, e).is_none())
         .collect()
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
 /// the node is measured again whenever its width changes.
 #[derive(Clone, Copy, Debug)]
 pub struct MeasureFn {
-    pub min: fn(&World, Entity, f32) -> [f32; 2],
+    pub min: fn(&Registry, Entity, f32) -> [f32; 2],
     pub height_for_width: bool,
 }
 
@@ -138,33 +138,33 @@ pub(crate) type Measures = HashMap<u32, MeasureFn>;
 
 /// The measure function of node `e`: one added for its kind, else the built-in one of its
 /// components (a `UiLabel` measures its text).
-fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
+fn measure_fn(registry: &Registry, e: Entity, added: &Measures) -> Option<MeasureFn> {
+    let kind = registry.get::<UiKind>(e).map_or(0, |k| k.kind);
     added
         .get(&kind)
         .copied()
-        .or_else(|| widgets::button::measure_fn(world, e))
-        .or_else(|| widgets::menu::measure_fn(world, e))
-        .or_else(|| widgets::item_list::measure_fn(world, e))
-        .or_else(|| widgets::rich_text::measure_fn(world, e))
-        .or_else(|| widgets::tree_view::measure_fn(world, e))
+        .or_else(|| widgets::button::measure_fn(registry, e))
+        .or_else(|| widgets::menu::measure_fn(registry, e))
+        .or_else(|| widgets::item_list::measure_fn(registry, e))
+        .or_else(|| widgets::rich_text::measure_fn(registry, e))
+        .or_else(|| widgets::tree_view::measure_fn(registry, e))
         .or_else(|| {
-            world.get::<text::UiLabel>(e).map(|l| MeasureFn {
+            registry.get::<text::UiLabel>(e).map(|l| MeasureFn {
                 min: widgets::label::measure,
                 // Lines break at the width only when they wrap.
                 height_for_width: l.autowrap != text::AUTOWRAP_OFF,
             })
         })
-        .or_else(|| widgets::visuals::measure_fn(world, e))
-        .or_else(|| widgets::range::measure_fn(world, e))
-        .or_else(|| widgets::line_edit::measure_fn(world, e))
-        .or_else(|| widgets::text_edit::view::measure_fn(world, e))
-        .or_else(|| widgets::spin_box::measure_fn(world, e))
-        .or_else(|| widgets::subviewport::measure_fn(world, e))
-        .or_else(|| widgets::video::measure_fn(world, e))
+        .or_else(|| widgets::visuals::measure_fn(registry, e))
+        .or_else(|| widgets::range::measure_fn(registry, e))
+        .or_else(|| widgets::line_edit::measure_fn(registry, e))
+        .or_else(|| widgets::text_edit::view::measure_fn(registry, e))
+        .or_else(|| widgets::spin_box::measure_fn(registry, e))
+        .or_else(|| widgets::subviewport::measure_fn(registry, e))
+        .or_else(|| widgets::video::measure_fn(registry, e))
 }
 
-/// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
+/// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a Registry
 /// resource.
 pub(crate) static LAYOUT_STATS: luna_app::Slot<UiLayoutStats> = luna_app::Slot::new();
 
@@ -187,29 +187,29 @@ pub struct UiLayoutStats {
 
 /// The content minimum of a node: its built-in measure and its arranger over its children, as
 /// last measured, without the custom minimum.
-pub fn content_min(world: &World, e: Entity) -> [f32; 2] {
-    measure(world, e, &Measures::new()).0
+pub fn content_min(registry: &Registry, e: Entity) -> [f32; 2] {
+    measure(registry, e, &Measures::new()).0
 }
 
 /// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
-pub fn slot_of(world: &World, e: Entity) -> Option<(Arranger, UiRect)> {
-    let pe = tree::parent(world, e)?;
-    let a = Arranger::of(world, pe)?;
-    let kids = arranged(world, pe);
+pub fn slot_of(registry: &Registry, e: Entity) -> Option<(Arranger, UiRect)> {
+    let pe = tree::parent(registry, e)?;
+    let a = Arranger::of(registry, pe)?;
+    let kids = arranged(registry, pe);
     let at = kids.iter().position(|&k| k == e)?;
-    let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
-    let size = world.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
-    let me = me_of(world, pe);
+    let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+    let size = registry.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
+    let me = me_of(registry, pe);
     let slot = a.sort(size, &me, &ks)[at].0;
     Some((a, slot))
 }
 
 /// What an arranger reads of the node `e` it arranges, as last laid out.
-fn me_of(world: &World, e: Entity) -> Me {
+fn me_of(registry: &Registry, e: Entity) -> Me {
     Me {
-        max: measure_of(world, e).max,
-        propagate_max: place_of(world, e).propagate_max,
-        rtl: world
+        max: measure_of(registry, e).max,
+        propagate_max: place_of(registry, e).propagate_max,
+        rtl: registry
             .get::<UiGlobal>(e)
             .is_some_and(|g| g.flags & GLOBAL_RTL != 0),
     }
@@ -217,14 +217,14 @@ fn me_of(world: &World, e: Entity) -> Me {
 
 /// The maximum each child of `e` gets from it (none for top-level children). An arranger
 /// gives its children their sorted maximums, its other children its inner maximum.
-fn kid_maxes(world: &World, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
-    let me = me_of(world, e);
+fn kid_maxes(registry: &Registry, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
+    let me = me_of(registry, e);
     let mut out = luna_ecs::EntityMap::default();
-    let inner = match Arranger::of(world, e) {
+    let inner = match Arranger::of(registry, e) {
         Some(a) => {
-            let kids = arranged(world, e);
-            let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
-            let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+            let kids = arranged(registry, e);
+            let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+            let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
             let sorted = a.sort(size, &me, &ks).into_iter().map(|(_, m)| m);
             out.extend(kids.into_iter().zip(sorted));
             a.inner_max(&me)
@@ -232,8 +232,8 @@ fn kid_maxes(world: &World, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
         None if me.propagate_max => me.max,
         None => [-1.0; 2],
     };
-    for k in tree::children(world, e) {
-        let m = if is_top(world, k) { [-1.0; 2] } else { inner };
+    for k in tree::children(registry, e) {
+        let m = if is_top(registry, k) { [-1.0; 2] } else { inner };
         out.entry(k).or_insert(m);
     }
     out
@@ -273,7 +273,7 @@ struct Touch {
     sorted: bool,
 }
 
-/// The module cache of `luna.ui`, rebuilt from the World when the module loads: the layout's
+/// The module cache of `luna.ui`, rebuilt from the Registry when the module loads: the layout's
 /// change-log cursors, the pre-order of each root and the nodes still dirty, the resolved-style
 /// cursors, the coalesced events of the frame and the added measure functions.
 pub(crate) struct Cache {
@@ -292,101 +292,101 @@ pub(crate) struct Cache {
     measures: Measures,
 }
 
-fn track<T: Component>(world: &mut World, src: Source) -> (ChangeCursor, Source) {
-    let id = world.register::<T>();
-    (world.track_changes(id), src)
+fn track<T: Component>(registry: &mut Registry, src: Source) -> (ChangeCursor, Source) {
+    let id = registry.register::<T>();
+    (registry.track_changes(id), src)
 }
 
-fn track_blob(world: &mut World, name: &str, src: Source) -> (ChangeCursor, Source) {
-    let id = world.register_blob(name);
-    (world.track_blob_changes(id), src)
+fn track_blob(registry: &mut Registry, name: &str, src: Source) -> (ChangeCursor, Source) {
+    let id = registry.register_blob(name);
+    (registry.track_blob_changes(id), src)
 }
 
 impl Cache {
-    pub fn new(world: &mut World, measures: Measures) -> Self {
+    pub fn new(registry: &mut Registry, measures: Measures) -> Self {
         let logs = vec![
-            track::<UiNode>(world, Source::Tree),
-            track::<Hierarchy>(world, Source::Tree),
-            track::<UiRoot>(world, Source::Root),
-            track::<overlay::UiWindow>(world, Source::Root),
-            track::<overlay::UiContentScale>(world, Source::Root),
-            track::<UiPlace>(world, Source::Place),
-            track::<UiCanvas>(world, Source::Canvas),
-            track::<UiTransform>(world, Source::Visual),
-            track::<UiOffsetTransform>(world, Source::Visual),
-            track::<UiModulate>(world, Source::Visual),
-            track::<UiBox>(world, Source::Arranger),
-            track::<UiCenter>(world, Source::Arranger),
-            track::<arrangers::UiPanelBox>(world, Source::Arranger),
-            track::<arrangers::UiMargin>(world, Source::Arranger),
-            track::<arrangers::UiAspect>(world, Source::Arranger),
-            track::<arrangers::UiGrid>(world, Source::Arranger),
-            track::<arrangers::UiFlow>(world, Source::Arranger),
-            track::<arrangers::UiSplit>(world, Source::Arranger),
-            track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
-            track::<widgets::dialog::UiDialog>(world, Source::Arranger),
-            track::<widgets::line_edit::UiLineEdit>(world, Source::Kind),
-            track::<widgets::line_edit::UiTextEdit>(world, Source::Kind),
-            track::<widgets::spin_box::UiSpinBox>(world, Source::Kind),
-            track::<widgets::tabs::UiTabBar>(world, Source::Arranger),
-            track::<widgets::tabs::UiTabBarState>(world, Source::Arranger),
-            track::<widgets::tab_container::UiTabContainer>(world, Source::Arranger),
-            track::<widgets::tabs::UiTab>(world, Source::Canvas),
-            track::<widgets::menu::UiMenu>(world, Source::Arranger),
-            track::<widgets::menu::UiMenuItem>(world, Source::Kind),
-            track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
-            track::<widgets::scroll::UiScroll>(world, Source::Arranger),
-            track::<widgets::item_list::UiItemList>(world, Source::Arranger),
-            track::<widgets::item_list::UiListItem>(world, Source::Kind),
-            track::<widgets::tree::UiTree>(world, Source::Kind),
-            track::<widgets::graph::UiGraphEdit>(world, Source::Arranger),
+            track::<UiNode>(registry, Source::Tree),
+            track::<Hierarchy>(registry, Source::Tree),
+            track::<UiRoot>(registry, Source::Root),
+            track::<overlay::UiWindow>(registry, Source::Root),
+            track::<overlay::UiContentScale>(registry, Source::Root),
+            track::<UiPlace>(registry, Source::Place),
+            track::<UiCanvas>(registry, Source::Canvas),
+            track::<UiTransform>(registry, Source::Visual),
+            track::<UiOffsetTransform>(registry, Source::Visual),
+            track::<UiModulate>(registry, Source::Visual),
+            track::<UiBox>(registry, Source::Arranger),
+            track::<UiCenter>(registry, Source::Arranger),
+            track::<arrangers::UiPanelBox>(registry, Source::Arranger),
+            track::<arrangers::UiMargin>(registry, Source::Arranger),
+            track::<arrangers::UiAspect>(registry, Source::Arranger),
+            track::<arrangers::UiGrid>(registry, Source::Arranger),
+            track::<arrangers::UiFlow>(registry, Source::Arranger),
+            track::<arrangers::UiSplit>(registry, Source::Arranger),
+            track::<widgets::foldable::UiFoldable>(registry, Source::Arranger),
+            track::<widgets::dialog::UiDialog>(registry, Source::Arranger),
+            track::<widgets::line_edit::UiLineEdit>(registry, Source::Kind),
+            track::<widgets::line_edit::UiTextEdit>(registry, Source::Kind),
+            track::<widgets::spin_box::UiSpinBox>(registry, Source::Kind),
+            track::<widgets::tabs::UiTabBar>(registry, Source::Arranger),
+            track::<widgets::tabs::UiTabBarState>(registry, Source::Arranger),
+            track::<widgets::tab_container::UiTabContainer>(registry, Source::Arranger),
+            track::<widgets::tabs::UiTab>(registry, Source::Canvas),
+            track::<widgets::menu::UiMenu>(registry, Source::Arranger),
+            track::<widgets::menu::UiMenuItem>(registry, Source::Kind),
+            track::<widgets::menu_button::UiOptionButton>(registry, Source::Kind),
+            track::<widgets::scroll::UiScroll>(registry, Source::Arranger),
+            track::<widgets::item_list::UiItemList>(registry, Source::Arranger),
+            track::<widgets::item_list::UiListItem>(registry, Source::Kind),
+            track::<widgets::tree::UiTree>(registry, Source::Kind),
+            track::<widgets::graph::UiGraphEdit>(registry, Source::Arranger),
             // An element's offset and size place it in its graph edit.
-            track::<widgets::graph::UiGraphElement>(world, Source::Place),
-            track::<widgets::graph_node::UiGraphNode>(world, Source::Arranger),
-            track_blob(world, widgets::graph_node::SLOTS_BLOB, Source::Arranger),
-            track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
+            track::<widgets::graph::UiGraphElement>(registry, Source::Place),
+            track::<widgets::graph_node::UiGraphNode>(registry, Source::Arranger),
+            track_blob(registry, widgets::graph_node::SLOTS_BLOB, Source::Arranger),
+            track_blob(registry, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
-            track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
+            track_blob(registry, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
             // resolved style holds the box when themes get large.
-            track::<style::UiStyleBoxEmpty>(world, Source::Everything),
-            track::<style::UiStyleBoxFlat>(world, Source::Everything),
-            track::<style::UiStyleBoxTexture>(world, Source::Everything),
-            track::<style::UiStyleBoxLine>(world, Source::Everything),
-            track::<UiKind>(world, Source::Kind),
-            track::<UiSettings>(world, Source::Everything),
-            track::<text::UiLabel>(world, Source::Kind),
-            track::<widgets::visuals::UiSeparator>(world, Source::Kind),
-            track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
-            track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
-            track::<widgets::range::UiSlider>(world, Source::Kind),
-            track::<widgets::subviewport::UiSubViewportHost>(world, Source::Kind),
-            track::<widgets::video::UiVideo>(world, Source::Kind),
-            track::<widgets::rich_text::UiRichText>(world, Source::Kind),
-            track::<widgets::range::UiScrollBar>(world, Source::Kind),
-            track::<widgets::range::UiProgress>(world, Source::Kind),
-            track::<widgets::range::UiTextureProgress>(world, Source::Kind),
+            track::<style::UiStyleBoxEmpty>(registry, Source::Everything),
+            track::<style::UiStyleBoxFlat>(registry, Source::Everything),
+            track::<style::UiStyleBoxTexture>(registry, Source::Everything),
+            track::<style::UiStyleBoxLine>(registry, Source::Everything),
+            track::<UiKind>(registry, Source::Kind),
+            track::<UiSettings>(registry, Source::Everything),
+            track::<text::UiLabel>(registry, Source::Kind),
+            track::<widgets::visuals::UiSeparator>(registry, Source::Kind),
+            track::<widgets::visuals::UiNinePatch>(registry, Source::Kind),
+            track::<widgets::visuals::UiTextureRect>(registry, Source::Kind),
+            track::<widgets::range::UiSlider>(registry, Source::Kind),
+            track::<widgets::subviewport::UiSubViewportHost>(registry, Source::Kind),
+            track::<widgets::video::UiVideo>(registry, Source::Kind),
+            track::<widgets::rich_text::UiRichText>(registry, Source::Kind),
+            track::<widgets::range::UiScrollBar>(registry, Source::Kind),
+            track::<widgets::range::UiProgress>(registry, Source::Kind),
+            track::<widgets::range::UiTextureProgress>(registry, Source::Kind),
             // A button's state picks the style box its minimum holds.
-            track::<widgets::button::UiPressable>(world, Source::Kind),
-            track::<widgets::button::UiButton>(world, Source::Kind),
-            track::<widgets::button::UiCheck>(world, Source::Kind),
-            track::<widgets::button::UiLink>(world, Source::Kind),
-            track::<widgets::button::UiTextureButton>(world, Source::Kind),
+            track::<widgets::button::UiPressable>(registry, Source::Kind),
+            track::<widgets::button::UiButton>(registry, Source::Kind),
+            track::<widgets::button::UiCheck>(registry, Source::Kind),
+            track::<widgets::button::UiLink>(registry, Source::Kind),
+            track::<widgets::button::UiTextureButton>(registry, Source::Kind),
             // shortcut: a texture's size relayouts everything; dirty only its texture rects
             // when textures change often.
-            track::<draw::UiTexture>(world, Source::Everything),
-            track_blob(world, text::TEXT_BLOB, Source::Kind),
-            track_blob(world, text::TAB_STOPS_BLOB, Source::Kind),
+            track::<draw::UiTexture>(registry, Source::Everything),
+            track_blob(registry, text::TEXT_BLOB, Source::Kind),
+            track_blob(registry, text::TAB_STOPS_BLOB, Source::Kind),
             // Fonts and translations reach any text node; unchanged paragraphs stay shaped.
-            track::<text::UiLabelSettings>(world, Source::Everything),
-            track::<text::UiFont>(world, Source::Everything),
-            track::<text::UiTranslation>(world, Source::Everything),
-            track_blob(world, text::FONT_DATA_BLOB, Source::Everything),
-            track_blob(world, text::FALLBACKS_BLOB, Source::Everything),
-            track_blob(world, text::SCRIPTS_BLOB, Source::Everything),
-            track_blob(world, text::VARIATIONS_BLOB, Source::Everything),
-            track_blob(world, text::FEATURES_BLOB, Source::Everything),
-            track_blob(world, text::TRANSLATIONS_BLOB, Source::Everything),
+            track::<text::UiLabelSettings>(registry, Source::Everything),
+            track::<text::UiFont>(registry, Source::Everything),
+            track::<text::UiTranslation>(registry, Source::Everything),
+            track_blob(registry, text::FONT_DATA_BLOB, Source::Everything),
+            track_blob(registry, text::FALLBACKS_BLOB, Source::Everything),
+            track_blob(registry, text::SCRIPTS_BLOB, Source::Everything),
+            track_blob(registry, text::VARIATIONS_BLOB, Source::Everything),
+            track_blob(registry, text::FEATURES_BLOB, Source::Everything),
+            track_blob(registry, text::TRANSLATIONS_BLOB, Source::Everything),
         ];
         Cache {
             logs,
@@ -397,7 +397,7 @@ impl Cache {
             dirty: false,
             carry: Vec::new(),
             kinds: None,
-            styles: style::Styles::new(world),
+            styles: style::Styles::new(registry),
             events: events::Pending::default(),
             measures,
         }
@@ -405,59 +405,59 @@ impl Cache {
 
     /// Lays out every root: turns requested kinds into nodes, resolves styles, syncs text and
     /// applies what changed since the last pass.
-    pub fn frame(&mut self, world: &mut World) {
-        kinds::complete_requested(world, &mut self.kinds);
-        widgets::color_picker::step(world);
-        widgets::range::sync(world);
-        widgets::graph::sync(world);
-        widgets::foldable::sync(world);
-        widgets::dialog::sync(world);
-        widgets::file_dialog::sync(world);
-        widgets::spin_box::sync(world);
-        widgets::line_edit::sync(world);
-        widgets::tabs::sync(world);
-        widgets::menu::sync(world);
-        widgets::scroll::sync(world);
-        widgets::item_list::sync(world);
-        widgets::tree_view::sync(world);
-        widgets::subviewport::sync(world);
-        widgets::video::sync(world);
-        widgets::text_edit::sync(world);
-        style::sync(world, &mut self.styles, &mut self.events);
-        text::sync(world);
-        widgets::rich_text::sync(world);
-        widgets::split::sync(world);
-        self.run(world);
-        if widgets::scroll::after_layout(world)
-            | widgets::item_list::after_layout(world)
-            | widgets::tree_view::after_layout(world)
-            | widgets::subviewport::after_layout(world)
-            | widgets::text_edit::view::after_layout(world)
-            | widgets::rich_text::after_layout(world)
-            | widgets::graph::after_layout(world)
+    pub fn frame(&mut self, registry: &mut Registry) {
+        kinds::complete_requested(registry, &mut self.kinds);
+        widgets::color_picker::step(registry);
+        widgets::range::sync(registry);
+        widgets::graph::sync(registry);
+        widgets::foldable::sync(registry);
+        widgets::dialog::sync(registry);
+        widgets::file_dialog::sync(registry);
+        widgets::spin_box::sync(registry);
+        widgets::line_edit::sync(registry);
+        widgets::tabs::sync(registry);
+        widgets::menu::sync(registry);
+        widgets::scroll::sync(registry);
+        widgets::item_list::sync(registry);
+        widgets::tree_view::sync(registry);
+        widgets::subviewport::sync(registry);
+        widgets::video::sync(registry);
+        widgets::text_edit::sync(registry);
+        style::sync(registry, &mut self.styles, &mut self.events);
+        text::sync(registry);
+        widgets::rich_text::sync(registry);
+        widgets::split::sync(registry);
+        self.run(registry);
+        if widgets::scroll::after_layout(registry)
+            | widgets::item_list::after_layout(registry)
+            | widgets::tree_view::after_layout(registry)
+            | widgets::subviewport::after_layout(registry)
+            | widgets::text_edit::view::after_layout(registry)
+            | widgets::rich_text::after_layout(registry)
+            | widgets::graph::after_layout(registry)
         {
-            self.run(world);
+            self.run(registry);
         }
-        if widgets::tabs::settle(world) {
-            self.run(world);
+        if widgets::tabs::settle(registry) {
+            self.run(registry);
         }
-        widgets::tabs::paint(world);
-        widgets::text_edit::draw::after_layout(world);
-        widgets::tree_view::paint(world);
-        widgets::split::paint(world);
-        widgets::color_picker::after_layout(world);
-        widgets::joystick::sync(world);
+        widgets::tabs::paint(registry);
+        widgets::text_edit::draw::after_layout(registry);
+        widgets::tree_view::paint(registry);
+        widgets::split::paint(registry);
+        widgets::color_picker::after_layout(registry);
+        widgets::joystick::sync(registry);
     }
 
-    fn run(&mut self, world: &mut World) {
-        let rebuilt = self.collect(world);
+    fn run(&mut self, registry: &mut Registry) {
+        let rebuilt = self.collect(registry);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
             rebuilt,
-            rounds_overflow: LAYOUT_STATS.read(world).map_or(0, |s| s.rounds_overflow),
+            rounds_overflow: LAYOUT_STATS.read(registry).map_or(0, |s| s.rounds_overflow),
             ..UiLayoutStats::default()
         };
-        let env = Env::new(world);
+        let env = Env::new(registry);
         let mut touched = HashMap::new();
         for round in 1..=4 {
             if !std::mem::take(&mut self.dirty) {
@@ -465,10 +465,10 @@ impl Cache {
             }
             stats.rounds = round;
             let t0 = web_time::Instant::now();
-            self.max_pass(world);
-            self.measure_pass(world, &mut stats);
+            self.max_pass(registry);
+            self.measure_pass(registry, &mut stats);
             let t1 = web_time::Instant::now();
-            let rewrap = self.arrange_pass(world, &env, &mut stats, &mut touched);
+            let rewrap = self.arrange_pass(registry, &env, &mut stats, &mut touched);
             stats.measure_ms += (t1 - t0).as_secs_f32() * 1000.0;
             stats.arrange_ms += t1.elapsed().as_secs_f32() * 1000.0;
             for t in &mut self.trees {
@@ -490,9 +490,9 @@ impl Cache {
                 self.mark(t, i, f);
             }
         }
-        self.emit_layout_events(world, touched);
-        stats.shaped_paragraphs = crate::text::read(world).map_or(0, |t| t.take_shaped());
-        LAYOUT_STATS.put(world, stats);
+        self.emit_layout_events(registry, touched);
+        stats.shaped_paragraphs = crate::text::read(registry).map_or(0, |t| t.take_shaped());
+        LAYOUT_STATS.put(registry, stats);
     }
 
     fn entity(&self, t: u32, i: u32) -> Entity {
@@ -521,10 +521,10 @@ impl Cache {
 
     /// Reads the change logs into dirty flags, rebuilding the pre-orders of the roots whose tree
     /// changed. Returns how many nodes the rebuilt pre-orders hold.
-    fn collect(&mut self, world: &mut World) -> u32 {
+    fn collect(&mut self, registry: &mut Registry) -> u32 {
         let mut changed = Vec::new();
         for (cursor, src) in &mut self.logs {
-            match world.read_changes(cursor) {
+            match registry.read_changes(cursor) {
                 None => {
                     self.full = true;
                     self.rebuild |= matches!(src, Source::Tree | Source::Root);
@@ -538,7 +538,7 @@ impl Cache {
                 }
             }
         }
-        let rebuilt = self.rebuild_trees(world, &changed);
+        let rebuilt = self.rebuild_trees(registry, &changed);
         if std::mem::take(&mut self.full) {
             for t in &mut self.trees {
                 t.flags.fill(ALL);
@@ -584,7 +584,7 @@ impl Cache {
     /// Rebuilds the pre-order of each root a logged tree change reaches (the root a changed node
     /// was under and the one it is under now), or of every root after a missed log. Returns how
     /// many nodes the rebuilt pre-orders hold.
-    fn rebuild_trees(&mut self, world: &mut World, changed: &[(Entity, Source)]) -> u32 {
+    fn rebuild_trees(&mut self, registry: &mut Registry, changed: &[(Entity, Source)]) -> u32 {
         let all = std::mem::take(&mut self.rebuild);
         let mut stale = luna_ecs::EntitySet::default();
         // The root above each parent met, found once.
@@ -593,18 +593,18 @@ impl Cache {
             let at = self.index.get(&e).copied();
             match src {
                 // A root that stays a root changed only its size or scale.
-                Source::Root if at.is_some_and(|(_, i)| i == 0) && is_root(world, e) => continue,
+                Source::Root if at.is_some_and(|(_, i)| i == 0) && is_root(registry, e) => continue,
                 Source::Tree | Source::Root => {}
                 _ => continue,
             }
             if let Some((t, _)) = at {
                 stale.insert(self.trees[t as usize].o.entities[0]);
             }
-            if world.get::<UiNode>(e).is_some() {
-                let root = match tree::parent(world, e) {
+            if registry.get::<UiNode>(e).is_some() {
+                let root = match tree::parent(registry, e) {
                     None => e,
                     Some(p) => *root_of.entry(p).or_insert_with(|| {
-                        let up = std::iter::successors(Some(p), |&x| tree::parent(world, x));
+                        let up = std::iter::successors(Some(p), |&x| tree::parent(registry, x));
                         up.last().unwrap()
                     }),
                 };
@@ -620,7 +620,7 @@ impl Cache {
             .map(|(t, tree)| (tree.o.entities[0], (t, tree)))
             .collect();
         let (mut rebuilt, mut gone, mut reindex) = (0, Vec::new(), Vec::new());
-        for r in roots(world) {
+        for r in roots(registry) {
             let t = self.trees.len();
             let tree = match old.remove(&r) {
                 Some((was, tree)) if !all && !stale.contains(&r) => {
@@ -631,7 +631,7 @@ impl Cache {
                 }
                 prev => {
                     gone.extend(prev.into_iter().flat_map(|(_, tree)| tree.o.entities));
-                    let o = PreOrder::build(world, r);
+                    let o = PreOrder::build(registry, r);
                     rebuilt += o.entities.len() as u32;
                     reindex.push(t);
                     Tree {
@@ -662,14 +662,14 @@ impl Cache {
         level.filter(|&i| tree.flags[i as usize] & f != 0).collect()
     }
 
-    fn max_pass(&mut self, world: &mut World) {
+    fn max_pass(&mut self, registry: &mut Registry) {
         for t in 0..self.trees.len() {
             for d in 0..self.trees[t].o.levels() {
                 let idx = self.dirty_at(t, d, MAX);
                 if idx.is_empty() {
                     continue;
                 }
-                let (tree, w) = (&self.trees[t], &*world);
+                let (tree, w) = (&self.trees[t], &*registry);
                 // The maximums each parent gives its children, worked out once per parent; then
                 // each node's, all in parallel.
                 let parent = |i: u32| tree.o.parent[i as usize];
@@ -693,7 +693,7 @@ impl Cache {
                         continue;
                     };
                     let tu = t as u32;
-                    write(world, self.entity(tu, i), m);
+                    write(registry, self.entity(tu, i), m);
                     self.mark(tu, i, MEASURE | PLACE);
                     self.mark_parent(tu, i, MEASURE | SORT);
                     self.mark_children(tu, i, MAX);
@@ -702,12 +702,12 @@ impl Cache {
         }
     }
 
-    fn measure_pass(&mut self, world: &mut World, stats: &mut UiLayoutStats) {
+    fn measure_pass(&mut self, registry: &mut Registry, stats: &mut UiLayoutStats) {
         for t in 0..self.trees.len() {
             for d in (0..self.trees[t].o.levels()).rev() {
                 let idx = self.dirty_at(t, d, MEASURE);
                 let tree = &self.trees[t];
-                let w: &World = world;
+                let w: &Registry = registry;
                 let fns = &self.measures;
                 let out = par_map(w, &idx, |i| {
                     let (_, m, hfw) = measure(w, tree.o.entities[i as usize], fns);
@@ -717,17 +717,17 @@ impl Cache {
                 for (i, (m, hfw)) in idx.into_iter().zip(out) {
                     self.trees[t].hfw[i as usize] = hfw;
                     let (tu, e) = (t as u32, self.entity(t as u32, i));
-                    let old = measure_of(world, e);
+                    let old = measure_of(registry, e);
                     if m == old {
                         continue;
                     }
                     if m.min != old.min {
                         self.events
-                            .queue(world, "minimum_size_changed", events::CAUSE_API, e);
+                            .queue(registry, "minimum_size_changed", events::CAUSE_API, e);
                     }
-                    write(world, e, m);
+                    write(registry, e, m);
                     self.mark(tu, i, PLACE);
-                    if !is_top(world, e) {
+                    if !is_top(registry, e) {
                         self.mark_parent(tu, i, MEASURE | SORT);
                     }
                 }
@@ -739,7 +739,7 @@ impl Cache {
     /// changed, and the maximum of children an arranger gave a new one.
     fn arrange_pass(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         env: &Env,
         stats: &mut UiLayoutStats,
         touched: &mut HashMap<(u32, u32), Touch>,
@@ -751,7 +751,7 @@ impl Cache {
             for d in 0..self.trees[t].o.levels() {
                 let idx = self.dirty_at(t, d, PLACE | GLOBAL | SORT);
                 let tree = &self.trees[t];
-                let w: &World = world;
+                let w: &Registry = registry;
                 let index = &self.index;
                 let out = par_map(w, &idx, |i| arrange(w, tree, i, &slots, env, index));
                 stats.arranged += idx.len() as u32;
@@ -767,7 +767,7 @@ impl Cache {
                         touch.sorted |= out.sorted.is_some();
                     }
                     if out.rect != old {
-                        set(world, e, out.rect);
+                        set(registry, e, out.rect);
                         if out.rect.size != old.size {
                             self.mark_children(tu, i, PLACE);
                             if i == 0 {
@@ -781,7 +781,7 @@ impl Cache {
                         }
                     }
                     if out.global != old_g {
-                        set(world, e, out.global);
+                        set(registry, e, out.global);
                         let moved = (out.global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
                         self.mark_children(tu, i, if moved { GLOBAL | PLACE } else { GLOBAL });
                     }
@@ -804,10 +804,10 @@ impl Cache {
     }
 
     /// `rect_changed`, `resized`, `pre_sort_children` and `sort_children`, in pre-order.
-    fn emit_layout_events(&self, world: &mut World, touched: HashMap<(u32, u32), Touch>) {
+    fn emit_layout_events(&self, registry: &mut Registry, touched: HashMap<(u32, u32), Touch>) {
         let mut touched: Vec<_> = touched.into_iter().collect();
         touched.sort_unstable_by_key(|t| t.0);
-        let kind = |name| world.intern(name).0;
+        let kind = |name| registry.intern(name).0;
         let [rect_changed, resized, pre_sort, sort] = [
             "rect_changed",
             "resized",
@@ -818,7 +818,7 @@ impl Cache {
         let mut out = Vec::new();
         for ((t, i), touch) in touched {
             let e = self.entity(t, i);
-            let Some(&r) = world.get::<UiRect>(e) else {
+            let Some(&r) = registry.get::<UiRect>(e) else {
                 continue;
             };
             let (p, s) = (r.position, r.size);
@@ -840,7 +840,7 @@ impl Cache {
                 send(sort, [0.0; 4]);
             }
         }
-        events::emit_all(world, out);
+        events::emit_all(registry, out);
     }
 }
 
@@ -853,16 +853,16 @@ fn approx(a: &[f32; 2], b: &[f32; 2]) -> bool {
 
 /// Runs `f` over `idx`, in parallel when there are at least 64 (never on wasm32).
 pub(crate) fn par_map<I: Copy + Sync, T: Send>(
-    world: &World,
+    registry: &Registry,
     idx: &[I],
     f: impl Fn(I) -> T + Sync + Send,
 ) -> Vec<T> {
-    par_map_from(world, 64, idx, f)
+    par_map_from(registry, 64, idx, f)
 }
 
 /// [`par_map`] for items worth a thread from `min` of them.
 pub(crate) fn par_map_from<I: Copy + Sync, T: Send>(
-    world: &World,
+    registry: &Registry,
     min: usize,
     idx: &[I],
     f: impl Fn(I) -> T + Sync + Send,
@@ -871,43 +871,43 @@ pub(crate) fn par_map_from<I: Copy + Sync, T: Send>(
     #[cfg(not(target_arch = "wasm32"))]
     if idx.len() >= min {
         use rayon::prelude::*;
-        let hold = || crate::text::hold(world);
+        let hold = || crate::text::hold(registry);
         return idx.par_iter().map_init(hold, |_, &i| f(i)).collect();
     }
     // One thread on wasm32: every item runs here.
     #[cfg(target_arch = "wasm32")]
     let _ = min;
-    let _hold = crate::text::hold(world);
+    let _hold = crate::text::hold(registry);
     idx.iter().map(|&i| f(i)).collect()
 }
 
-fn is_top(world: &World, e: Entity) -> bool {
-    world
+fn is_top(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiNode>(e)
         .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0)
 }
 
-fn measure_of(world: &World, e: Entity) -> UiMeasure {
-    world.get::<UiMeasure>(e).copied().unwrap_or_default()
+fn measure_of(registry: &Registry, e: Entity) -> UiMeasure {
+    registry.get::<UiMeasure>(e).copied().unwrap_or_default()
 }
 
 /// The content minimum and the new `UiMeasure` of `e` from its children's measures, and whether
 /// its height follows its width.
-fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure, bool) {
-    let p = place_of(world, e);
-    let old = measure_of(world, e);
+fn measure(registry: &Registry, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure, bool) {
+    let p = place_of(registry, e);
+    let old = measure_of(registry, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let f = measure_fn(world, e, added);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let f = measure_fn(registry, e, added);
     if let Some(f) = f {
-        content = (f.min)(world, e, size[0]);
+        content = (f.min)(registry, e, size[0]);
     }
-    if let Some(d) = widgets::label::desired(world, e, size[0]) {
+    if let Some(d) = widgets::label::desired(registry, e, size[0]) {
         desired = d;
     }
-    if let Some(a) = Arranger::of(world, e) {
-        let kids: Vec<_> = arranged(world, e).iter().map(|&k| kid(world, k)).collect();
+    if let Some(a) = Arranger::of(registry, e) {
+        let kids: Vec<_> = arranged(registry, e).iter().map(|&k| kid(registry, k)).collect();
         let (m, d) = a.measure(size, &kids);
         content = std::array::from_fn(|i| content[i].max(m[i]));
         desired = d;
@@ -941,7 +941,7 @@ struct Arranged {
 }
 
 fn arrange(
-    world: &World,
+    registry: &Registry,
     tree: &Tree,
     i: u32,
     slots: &[Option<UiRect>],
@@ -951,23 +951,23 @@ fn arrange(
     let o = &tree.o;
     let f = tree.flags[i as usize];
     let e = o.entities[i as usize];
-    let old = world.get::<UiRect>(e).copied().unwrap_or_default();
-    let old_g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
-    let p = place_of(world, e);
+    let old = registry.get::<UiRect>(e).copied().unwrap_or_default();
+    let old_g = registry.get::<UiGlobal>(e).copied().unwrap_or_default();
+    let p = place_of(registry, e);
     let (rect, global, rtl) = if i == 0 {
-        let c = root_ctx(world, e, env);
+        let c = root_ctx(registry, e, env);
         (c.rect, c.g, c.g.flags & GLOBAL_RTL != 0)
     } else {
         let pe = o.entities[o.parent[i as usize] as usize];
-        let pg = world.get::<UiGlobal>(pe).copied().unwrap_or_default();
+        let pg = registry.get::<UiGlobal>(pe).copied().unwrap_or_default();
         let rtl = env.rtl(p.layout_dir, pg.flags & GLOBAL_RTL != 0);
-        let top = is_top(world, e);
+        let top = is_top(registry, e);
         let base = if top { o.entities[0] } else { pe };
         let in_arranger = || {
-            !top && world
+            !top && registry
                 .get::<UiNode>(e)
                 .is_some_and(|n| n.flags & NODE_PART == 0)
-                && env.arranger(world, pe).is_some()
+                && env.arranger(registry, pe).is_some()
         };
         let rect = match slots[i as usize] {
             _ if f & PLACE == 0 => old,
@@ -975,33 +975,33 @@ fn arrange(
             // A child its parent's arranger skipped (hidden) keeps its rect.
             None if in_arranger() => old,
             None => {
-                let m = measure_of(world, e);
-                let size = world.get::<UiRect>(base).map_or([0.0; 2], |r| r.size);
+                let m = measure_of(registry, e);
+                let size = registry.get::<UiRect>(base).map_or([0.0; 2], |r| r.size);
                 // A placed node grows to its desired size, as Godot's grow to desired size.
                 let min = std::array::from_fn(|i| m.min[i].max(m.desired[i]));
                 place::place(&p, min, m.max, size, rtl)
             }
         };
-        let base_xform = world.get::<UiGlobal>(base).map_or(IDENTITY, |g| g.xform);
-        (rect, global(world, e, &rect, &pg, &base_xform, rtl), rtl)
+        let base_xform = registry.get::<UiGlobal>(base).map_or(IDENTITY, |g| g.xform);
+        (rect, global(registry, e, &rect, &pg, &base_xform, rtl), rtl)
     };
     let resort =
         f & SORT != 0 || rect.size != old.size || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
     let mut remax = Vec::new();
-    let arranger = env.arranger(world, e);
+    let arranger = env.arranger(registry, e);
     let wraps = |a: usize| rect.size[a] != old.size[a];
     let rewrap = wraps(0) && tree.hfw[i as usize]
-        || wraps(1) && widgets::visuals::width_for_height(world, e)
+        || wraps(1) && widgets::visuals::width_for_height(registry, e)
         || arranger
             .as_ref()
             .and_then(|a| a.wraps_along())
             .is_some_and(wraps);
     let sorted = match arranger {
         Some(a) if resort => {
-            let kids = arranged(world, e);
-            let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
+            let kids = arranged(registry, e);
+            let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
             let me = Me {
-                max: measure_of(world, e).max,
+                max: measure_of(registry, e).max,
                 propagate_max: p.propagate_max,
                 rtl,
             };
@@ -1020,19 +1020,19 @@ fn arrange(
                 out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
             }
             if let Arranger::Split(s) = &a {
-                out.extend(widgets::split::drag_areas(world, e, s, rect.size, rtl, &ks));
+                out.extend(widgets::split::drag_areas(registry, e, s, rect.size, rtl, &ks));
             }
             if let Arranger::Foldable(fo) = &a {
-                out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+                out.extend(widgets::foldable::place_parts(registry, e, fo, rect.size, rtl));
             }
             if let Arranger::GraphNode(gn) = &a {
-                out.extend(widgets::graph_node::place_parts(world, e, gn, rect.size));
+                out.extend(widgets::graph_node::place_parts(registry, e, gn, rect.size));
             }
             if let Arranger::GraphFrame(gf) = &a {
-                out.extend(widgets::graph_frame::place_parts(world, e, gf, rect.size));
+                out.extend(widgets::graph_frame::place_parts(registry, e, gf, rect.size));
             }
             if let Arranger::Dialog(dl) = &a {
-                out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));
+                out.extend(widgets::dialog::place_parts(registry, e, dl, rect.size));
             }
             if let Arranger::TabBar(b) = &a {
                 out.extend(widgets::tabs::place_parts(b, rect.size, rtl));
@@ -1042,7 +1042,7 @@ fn arrange(
             }
             if let Arranger::Scroll(sc) = &a {
                 out.extend(widgets::scroll::place_parts(
-                    world, e, sc, rect.size, rtl, &ks,
+                    registry, e, sc, rect.size, rtl, &ks,
                 ));
             }
             let at = |(k, r): (Entity, UiRect)| (index.get(&k).copied(), r);
@@ -1080,10 +1080,10 @@ pub(crate) struct Env {
 }
 
 impl Env {
-    pub fn new(world: &mut World) -> Self {
-        let s = all::<UiSettings>(world).first().map(|(_, s)| *s);
+    pub fn new(registry: &mut Registry) -> Self {
+        let s = all::<UiSettings>(registry).first().map(|(_, s)| *s);
         let s = s.unwrap_or(UiSettings::new(0));
-        let locale = world.symbol_name(Symbol(s.locale));
+        let locale = registry.symbol_name(Symbol(s.locale));
         let locale_rtl = locale.is_some_and(is_locale_rtl);
         let root_rtl = match s.root_layout_direction {
             DIR_LTR => false,
@@ -1093,18 +1093,18 @@ impl Env {
         Env {
             root_rtl,
             locale_rtl,
-            arrangers: arrangers::components(world),
+            arrangers: arrangers::components(registry),
         }
     }
 
     /// Node `e`'s arranger, looked for only when it has a component one is made of.
-    fn arranger(&self, world: &World, e: Entity) -> Option<Arranger> {
-        let ids = world.component_ids(e);
+    fn arranger(&self, registry: &Registry, e: Entity) -> Option<Arranger> {
+        let ids = registry.component_ids(e);
         let found = ids
             .iter()
             .any(|id| self.arrangers.binary_search(id).is_ok());
-        let a = if found { Arranger::of(world, e) } else { None };
-        debug_assert!(found || Arranger::of(world, e).is_none());
+        let a = if found { Arranger::of(registry, e) } else { None };
+        debug_assert!(found || Arranger::of(registry, e).is_none());
         a
     }
 
@@ -1137,17 +1137,17 @@ fn is_locale_rtl(locale: &str) -> bool {
     ["ar", "dv", "he", "fa", "ff", "ku", "ur"].contains(&lang)
 }
 
-fn place_of(world: &World, e: Entity) -> UiPlace {
-    world.get::<UiPlace>(e).copied().unwrap_or_default()
+fn place_of(registry: &Registry, e: Entity) -> UiPlace {
+    registry.get::<UiPlace>(e).copied().unwrap_or_default()
 }
 
 /// The context of a root: its rect is its logical size, its transform the one into the
 /// screen.
-pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
+pub(crate) fn root_ctx(registry: &Registry, e: Entity, env: &Env) -> Ctx {
     // A window's position and a content scale move the root's space within the screen.
-    let (size, xform) = overlay::root_frame(world, e);
-    let p = place_of(world, e);
-    let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
+    let (size, xform) = overlay::root_frame(registry, e);
+    let p = place_of(registry, e);
+    let canvas = registry.get::<UiCanvas>(e).copied().unwrap_or_default();
     let mut flags = if canvas.visible {
         GLOBAL_VISIBLE_IN_TREE
     } else {
@@ -1164,7 +1164,7 @@ pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
         max: [-1.0; 2],
         g: UiGlobal {
             xform,
-            modulate: world.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color),
+            modulate: registry.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color),
             z: canvas.z_index,
             clip: 0,
             flags,
@@ -1176,18 +1176,18 @@ pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
 /// `UiGlobal` of `e` at `rect` under a parent with global `parent`; `base` is the transform
 /// the rect is relative to (the root's for top-level nodes).
 fn global(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     rect: &UiRect,
     parent: &UiGlobal,
     base: &[f32; 6],
     rtl: bool,
 ) -> UiGlobal {
-    let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
-    let color = world.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color);
+    let canvas = registry.get::<UiCanvas>(e).copied().unwrap_or_default();
+    let color = registry.get::<UiModulate>(e).map_or([1.0; 4], |m| m.color);
     let visible = canvas.visible && parent.flags & GLOBAL_VISIBLE_IN_TREE != 0;
     UiGlobal {
-        xform: mul(base, &local_xform(world, e, rect)),
+        xform: mul(base, &local_xform(registry, e, rect)),
         modulate: std::array::from_fn(|i| parent.modulate[i] * color[i]),
         z: canvas.z_index + if canvas.z_relative { parent.z } else { 0 },
         clip: 0,
@@ -1196,10 +1196,10 @@ fn global(
 }
 
 /// Places `e` under `parent` (`root` for top-level nodes) by its anchors.
-pub(crate) fn step(world: &World, e: Entity, parent: &Ctx, root: &Ctx, env: &Env) -> Ctx {
-    let top = is_top(world, e);
+pub(crate) fn step(registry: &Registry, e: Entity, parent: &Ctx, root: &Ctx, env: &Env) -> Ctx {
+    let top = is_top(registry, e);
     let base = if top { root } else { parent };
-    let p = place_of(world, e);
+    let p = place_of(registry, e);
     let parent_max = if !top && parent.propagate {
         parent.max
     } else {
@@ -1207,39 +1207,39 @@ pub(crate) fn step(world: &World, e: Entity, parent: &Ctx, root: &Ctx, env: &Env
     };
     let max = min_max(p.max_size, parent_max);
     let rtl = env.rtl(p.layout_dir, parent.g.flags & GLOBAL_RTL != 0);
-    let content = content_min(world, e);
+    let content = content_min(registry, e);
     let min = std::array::from_fn(|i| content[i].max(p.min_size[i]));
     let rect = place::place(&p, min, max, base.rect.size, rtl);
     Ctx {
         rect,
         max,
-        g: global(world, e, &rect, &parent.g, &base.g.xform, rtl),
+        g: global(registry, e, &rect, &parent.g, &base.g.xform, rtl),
         propagate: p.propagate_max,
     }
 }
 
 /// The context of `e` and of its parent (the root for top-level nodes), computed down from
 /// the top of its tree by placement.
-pub(crate) fn current(world: &mut World, e: Entity) -> Result<(Ctx, Ctx), String> {
-    tree::node(world, e)?;
-    let env = Env::new(world);
+pub(crate) fn current(registry: &mut Registry, e: Entity) -> Result<(Ctx, Ctx), String> {
+    tree::node(registry, e)?;
+    let env = Env::new(registry);
     let mut path = vec![e];
-    while let Some(p) = tree::parent(world, *path.last().unwrap()) {
+    while let Some(p) = tree::parent(registry, *path.last().unwrap()) {
         path.push(p);
     }
     let top = path.pop().unwrap();
     let mut parent = env.detached();
-    let (mut ctx, root) = if world.get::<UiRoot>(top).is_some() {
-        let r = root_ctx(world, top, &env);
+    let (mut ctx, root) = if registry.get::<UiRoot>(top).is_some() {
+        let r = root_ctx(registry, top, &env);
         (r, r)
     } else {
-        (step(world, top, &parent, &parent, &env), parent)
+        (step(registry, top, &parent, &parent, &env), parent)
     };
     while let Some(x) = path.pop() {
         parent = ctx;
-        ctx = step(world, x, &parent, &root, &env);
+        ctx = step(registry, x, &parent, &root, &env);
     }
-    if is_top(world, e) {
+    if is_top(registry, e) {
         parent = root;
     }
     Ok((ctx, parent))
@@ -1247,21 +1247,21 @@ pub(crate) fn current(world: &mut World, e: Entity) -> Result<(Ctx, Ctx), String
 
 /// Writes `v` unless the entity already holds exactly it (so change logs stay quiet).
 /// Writes `v` over `e`'s `T`, which it differs from.
-fn set<T: Component>(world: &mut World, e: Entity, v: T) {
-    match world.get_mut::<T>(e) {
+fn set<T: Component>(registry: &mut Registry, e: Entity, v: T) {
+    match registry.get_mut::<T>(e) {
         Some(old) => *old = v,
         None => {
-            world.insert(e, (v,));
+            registry.insert(e, (v,));
         }
     }
 }
 
-fn write<T: Component + PartialEq>(world: &mut World, e: Entity, v: T) {
-    match world.get::<T>(e) {
+fn write<T: Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) {
+    match registry.get::<T>(e) {
         Some(old) if *old == v => {}
-        Some(_) => *world.get_mut::<T>(e).unwrap() = v,
+        Some(_) => *registry.get_mut::<T>(e).unwrap() = v,
         None => {
-            world.insert(e, (v,));
+            registry.insert(e, (v,));
         }
     }
 }
@@ -1288,12 +1288,12 @@ fn around(rotation: f32, scale: [f32; 2], pivot: [f32; 2], at: [f32; 2]) -> [f32
 
 /// The node's transform in its parent: position, then rotation and scale about the pivot,
 /// then an offset transform that is not visual only.
-fn local_xform(world: &World, e: Entity, rect: &UiRect) -> [f32; 6] {
-    let t = world.get::<UiTransform>(e).copied().unwrap_or_default();
+fn local_xform(registry: &Registry, e: Entity, rect: &UiRect) -> [f32; 6] {
+    let t = registry.get::<UiTransform>(e).copied().unwrap_or_default();
     let size = rect.size;
     let pivot = std::array::from_fn(|i| t.pivot[i] + t.pivot_ratio[i] * size[i]);
     let m = around(t.rotation, t.scale, pivot, rect.position);
-    match world.get::<UiOffsetTransform>(e) {
+    match registry.get::<UiOffsetTransform>(e) {
         Some(o) if !o.visual_only => {
             let pivot = std::array::from_fn(|i| o.pivot[i] + o.pivot_ratio[i] * size[i]);
             let at = std::array::from_fn(|i| o.position[i] + o.position_ratio[i] * size[i]);

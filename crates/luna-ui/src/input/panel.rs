@@ -2,7 +2,7 @@
 //! the main camera through it.
 
 use glam::Vec3;
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::*;
 
@@ -20,24 +20,24 @@ component! {
 }
 
 /// The ray from the main camera through physical pixel `px` of the screen.
-fn ray(world: &mut World, px: [f32; 2]) -> Option<(Vec3, Vec3)> {
-    let screen = screen_root(world)?;
-    let r = *world.get::<UiRoot>(screen)?;
+fn ray(registry: &mut Registry, px: [f32; 2]) -> Option<(Vec3, Vec3)> {
+    let screen = screen_root(registry)?;
+    let r = *registry.get::<UiRoot>(screen)?;
     let size = [r.size[0] * r.scale, r.size[1] * r.scale].map(|s| s.round() as u32);
-    let (origin, dir) = luna_renderer::camera_ray(world, px, size)?;
+    let (origin, dir) = luna_renderer::camera_ray(registry, px, size)?;
     Some((Vec3::from(origin), Vec3::from(dir)))
 }
 
 /// Where `ray` meets the plane of panel `e`: the distance along it, the point in the root's
 /// units, and whether it lies on the quad. `None` when it misses the plane.
 fn meet(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     p: &UiWorldPanel,
     (o, d): (Vec3, Vec3),
 ) -> Option<(f32, [f32; 2], bool)> {
-    let root = world.get::<UiRoot>(p.root?)?;
-    let local = luna_scene::render_pose(world, e)?.affine().inverse();
+    let root = registry.get::<UiRoot>(p.root?)?;
+    let local = luna_scene::render_pose(registry, e)?.affine().inverse();
     let (o, d) = (local.transform_point3(o), local.transform_vector3(d));
     // The distance along a line keeps its parameter under an affine map.
     let t = -o.z / d.z;
@@ -53,32 +53,32 @@ fn meet(
 
 /// The node under physical pixel `px` on the nearest world panel the ray from the camera meets
 /// on its quad (a panel covers the panels behind it, nodes or not).
-pub(crate) fn find(world: &mut World, px: [f32; 2]) -> Option<Entity> {
-    let ray = ray(world, px)?;
+pub(crate) fn find(registry: &mut Registry, px: [f32; 2]) -> Option<Entity> {
+    let ray = ray(registry, px)?;
     let mut nearest: Option<(f32, Entity, [f32; 2])> = None;
-    for (e, p) in all::<UiWorldPanel>(world) {
-        if let (Some((t, at, true)), Some(root)) = (meet(world, e, &p, ray), p.root)
+    for (e, p) in all::<UiWorldPanel>(registry) {
+        if let (Some((t, at, true)), Some(root)) = (meet(registry, e, &p, ray), p.root)
             && nearest.is_none_or(|n| t < n.0)
         {
             nearest = Some((t, root, at));
         }
     }
     let (_, root, at) = nearest?;
-    super::hit::find_in(world, root, at)
+    super::hit::find_in(registry, root, at)
 }
 
 /// Physical pixel `px` in the units of `root`: through the camera ray for a world panel's root
 /// (infinitely far when the ray misses its plane), else by the root's scale.
-pub(crate) fn point(world: &mut World, root: Entity, px: [f32; 2]) -> [f32; 2] {
-    let panel = all::<UiWorldPanel>(world)
+pub(crate) fn point(registry: &mut Registry, root: Entity, px: [f32; 2]) -> [f32; 2] {
+    let panel = all::<UiWorldPanel>(registry)
         .into_iter()
         .find(|(_, p)| p.root == Some(root));
     let Some((e, p)) = panel else {
-        let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+        let scale = registry.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
         let scale = if scale > 0.0 { scale } else { 1.0 };
         return [px[0] / scale, px[1] / scale];
     };
-    ray(world, px)
-        .and_then(|ray| meet(world, e, &p, ray))
+    ray(registry, px)
+        .and_then(|ray| meet(registry, e, &p, ray))
         .map_or([f32::INFINITY; 2], |m| m.1)
 }

@@ -14,8 +14,8 @@ pub use resolved::{RESOLVED_BLOB, value};
 pub use stylebox::*;
 pub use theme::*;
 
-pub(crate) fn register(world: &mut luna_ecs::World) {
-    stylebox::register(world);
-    theme::register(world);
-    world.register_blob(RESOLVED_BLOB);
+pub(crate) fn register(registry: &mut luna_ecs::Registry) {
+    stylebox::register(registry);
+    theme::register(registry);
+    registry.register_blob(RESOLVED_BLOB);
 }

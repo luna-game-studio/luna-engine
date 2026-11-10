@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use luna_ecs::World;
+use luna_ecs::Registry;
 use luna_format::{Document, Op, Section, Value};
 use serde::Deserialize;
 
@@ -142,18 +142,18 @@ pub(crate) fn glob(glob: &str, path: &str) -> bool {
     at(glob.as_bytes(), path.as_bytes())
 }
 
-/// Cooks `package` from the project of `luna.assets` in `world` into a pack, with the
+/// Cooks `package` from the project of `luna.assets` in `registry` into a pack, with the
 /// package's feature tags active and its `[importer]` sections in place of the project's;
 /// the App's tags are put back after. Imports reuse the import cache's entries whose key
 /// matches.
-pub fn cook(world: &mut World, package: &Package) -> Result<Cooked, String> {
-    let db = database::get(world).ok_or("luna.assets is not loaded")?;
-    let before = luna_app::tags(world);
-    luna_app::set_tags(world, &package.feature_tags());
+pub fn cook(registry: &mut Registry, package: &Package) -> Result<Cooked, String> {
+    let db = database::get(registry).ok_or("luna.assets is not loaded")?;
+    let before = luna_app::tags(registry);
+    luna_app::set_tags(registry, &package.feature_tags());
     lock(&db).package = Some(package.text.clone());
-    let cooked = cook_in(world, &db, package);
+    let cooked = cook_in(registry, &db, package);
     lock(&db).package = None;
-    luna_app::set_tags(world, &before);
+    luna_app::set_tags(registry, &before);
     cooked
 }
 
@@ -172,9 +172,9 @@ fn canonical(path: &str, text: &str) -> Result<String, String> {
     Ok(luna_format::write(&doc))
 }
 
-fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, String> {
-    let tags = luna_app::tags(world);
-    let project = luna_app::state_blob(world, ASSETS, PROJECT_BLOB).unwrap_or_default();
+fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Cooked, String> {
+    let tags = luna_app::tags(registry);
+    let project = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB).unwrap_or_default();
     let project = String::from_utf8_lossy(project).into_owned();
     let project_doc = match project.is_empty() {
         true => Document::default(),
@@ -206,7 +206,7 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
             continue;
         }
         if !is_source(path) {
-            if has_id(world, &e.kind) && !matches!(e.kind.as_str(), "import" | "preset") {
+            if has_id(registry, &e.kind) && !matches!(e.kind.as_str(), "import" | "preset") {
                 roots.push((e.id, path.clone()));
             }
             continue;
@@ -236,7 +236,7 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
             continue;
         }
         let (kind, scene) = if is_source(&path) {
-            let (scene, ran) = cook_import(world, db, id, &path)?;
+            let (scene, ran) = cook_import(registry, db, id, &path)?;
             if ran {
                 imported.push(path.clone());
             }
@@ -246,14 +246,14 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
             let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
                 .map_err(|e| format!("{path}:{e}"))?;
             let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
-            let scene = read_doc(world, &doc).map_err(|errors| {
+            let scene = read_doc(registry, &doc).map_err(|errors| {
                 let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
                 lines.join("\n")
             })?;
             (kind.to_string(), scene)
         };
         for r in refs_in(&scene).map_err(|e| format!("{path}: {e}"))? {
-            if let Some(to) = database::used(world, r.id, &r.part) {
+            if let Some(to) = database::used(registry, r.id, &r.part) {
                 roots.push((to.id, to.path));
             }
             roots.push((r.id, r.path));
@@ -335,7 +335,7 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
 /// The binary scene of the import of source `path` (asset `id`) for the active tags, and
 /// whether an importer ran.
 fn cook_import(
-    world: &mut World,
+    registry: &mut Registry,
     db: &Shared,
     id: u64,
     path: &str,
@@ -345,11 +345,11 @@ fn cook_import(
         // shortcut: a source imported from bytes the binary carries has no file to import
         // again with the package's settings, so its asset ships as loaded; give such sources
         // files if one needs per-package settings.
-        let e = find(world, id)
+        let e = find(registry, id)
             .ok_or_else(|| format!("`{path}` is neither a file nor an imported asset"))?;
-        return Ok((save(world, e).map_err(|e| e.to_string())?, false));
+        return Ok((save(registry, e).map_err(|e| e.to_string())?, false));
     }
-    crate::import::cook(world, db, path).map_err(|e| e.to_string())
+    crate::import::cook(registry, db, path).map_err(|e| e.to_string())
 }
 
 /// The sections of `doc` after the header whose kind is `kind`, each with the `[when]` sections

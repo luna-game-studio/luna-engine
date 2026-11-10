@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::text_edit::{self, HIGHLIGHTS_BLOB};
 use crate::style::{DATA_COLOR, value};
@@ -398,30 +398,30 @@ impl CodeHighlighter {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiCodeHighlighter>();
-    world.register_blob(HIGHLIGHT_RULES_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiCodeHighlighter>();
+    registry.register_blob(HIGHLIGHT_RULES_BLOB);
 }
 
-fn blob<'w>(world: &'w World, e: Entity, name: &str) -> &'w [u8] {
-    (world.blob_id(name).and_then(|id| world.blob(e, id))).unwrap_or_default()
+fn blob<'w>(registry: &'w Registry, e: Entity, name: &str) -> &'w [u8] {
+    (registry.blob_id(name).and_then(|id| registry.blob(e, id))).unwrap_or_default()
 }
 
 /// Each frame: colours text edit `e` with its code highlighter when its text, rules or
 /// colours changed.
-pub(crate) fn tick(world: &mut World, e: Entity) {
-    let Some(&h) = world.get::<UiCodeHighlighter>(e) else {
+pub(crate) fn tick(registry: &mut Registry, e: Entity) {
+    let Some(&h) = registry.get::<UiCodeHighlighter>(e) else {
         return;
     };
-    let font = value(world, e, DATA_COLOR, "font_color").color();
+    let font = value(registry, e, DATA_COLOR, "font_color").color();
     let (text, rules) = (
-        blob(world, e, TEXT_BLOB),
-        blob(world, e, HIGHLIGHT_RULES_BLOB),
+        blob(registry, e, TEXT_BLOB),
+        blob(registry, e, HIGHLIGHT_RULES_BLOB),
     );
     let mut hash = std::hash::DefaultHasher::new();
     (text, rules, format!("{h:?}{font:?}")).hash(&mut hash);
     let key = hash.finish();
-    if text_edit::state(world, e, |s| s.code.highlight) == Some(key) {
+    if text_edit::state(registry, e, |s| s.code.highlight) == Some(key) {
         return;
     }
     let rules = String::from_utf8_lossy(rules).into_owned();
@@ -434,7 +434,7 @@ pub(crate) fn tick(world: &mut World, e: Entity) {
             .chain(rgba.map(f32::to_bits));
         bytes.extend(words.flat_map(u32::to_le_bytes));
     }
-    let id = world.register_blob(HIGHLIGHTS_BLOB);
-    world.set_blob(e, id, bytes);
-    text_edit::area_mut(world, e, |a| a.state.code.highlight = key);
+    let id = registry.register_blob(HIGHLIGHTS_BLOB);
+    registry.set_blob(e, id, bytes);
+    text_edit::area_mut(registry, e, |a| a.state.code.highlight = key);
 }

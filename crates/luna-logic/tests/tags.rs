@@ -1,17 +1,17 @@
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_logic::*;
 
-fn tagged(world: &mut World, names: &[&str]) -> Entity {
+fn tagged(registry: &mut Registry, names: &[&str]) -> Entity {
     let mut tags = Tags::default();
     for n in names {
-        assert!(tags.insert(world.intern(n)));
+        assert!(tags.insert(registry.intern(n)));
     }
-    world.spawn((tags,))
+    registry.spawn((tags,))
 }
 
-fn matching(world: &mut World, q: &TagQuery) -> Vec<Entity> {
+fn matching(registry: &mut Registry, q: &TagQuery) -> Vec<Entity> {
     let mut out = Vec::new();
-    world.query::<(Entity, &Tags)>().for_each(world, |(e, t)| {
+    registry.query::<(Entity, &Tags)>().for_each(registry, |(e, t)| {
         if q.matches(t) {
             out.push(e)
         }
@@ -21,7 +21,7 @@ fn matching(world: &mut World, q: &TagQuery) -> Vec<Entity> {
 
 #[test]
 fn a_tag_query_matches_whole_subtrees() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let burning_player = tagged(&mut w, &["status.burning.hot", "team.player"]);
     let frozen = tagged(&mut w, &["status.frozen"]);
     let player = tagged(&mut w, &["team.player"]);
@@ -40,7 +40,7 @@ fn a_tag_query_matches_whole_subtrees() {
 
 #[test]
 fn tags_stay_sorted_without_duplicates_up_to_their_capacity() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let names: Vec<_> = (0..TAGS_MAX + 1)
         .map(|i| w.intern(&format!("t{i}")))
         .collect();
@@ -56,8 +56,8 @@ fn tags_stay_sorted_without_duplicates_up_to_their_capacity() {
 }
 
 #[test]
-fn an_entity_holds_any_number_of_tags_and_world_aware_reads_see_them_all() {
-    let mut w = World::new();
+fn an_entity_holds_any_number_of_tags_and_registry_aware_reads_see_them_all() {
+    let mut w = Registry::new();
     let e = w.spawn_empty();
     let names: Vec<_> = (0..TAGS_MAX + 5)
         .map(|i| w.intern(&format!("t.n{i}")))
@@ -67,7 +67,7 @@ fn an_entity_holds_any_number_of_tags_and_world_aware_reads_see_them_all() {
     }
     assert!(add_tag(&mut w, e, names[TAGS_MAX + 2]), "already there");
     assert!(names.iter().all(|&s| has_tag(&w, e, s)));
-    let held = |w: &World| {
+    let held = |w: &Registry| {
         let mut v: Vec<_> = tags_of(w, e).collect();
         v.sort();
         v

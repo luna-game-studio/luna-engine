@@ -104,7 +104,7 @@ mod mounts {
         let text = format!("[scene id={ID}]\nTransform.translation = ({x}, 0, 0)\n");
         let root = app.invoke("scene.load", json!({ "scene": text })).unwrap();
         let root = Entity::from_bits(root["root"].as_u64().unwrap()).unwrap();
-        luna_scene::save(&app.world, root).unwrap()
+        luna_scene::save(&app.registry, root).unwrap()
     }
 
     fn pack_at(x: f32) -> Vec<u8> {
@@ -119,15 +119,15 @@ mod mounts {
 
     /// Mounts `bytes` through `luna.assets.v1` `mount`.
     fn mount(app: &mut App, bytes: Vec<u8>) -> Result<(), i32> {
-        let blob = app.world.register_blob(SOURCE_BLOB);
-        let source = app.world.spawn_empty();
-        app.world.set_blob(source, blob, bytes);
-        let api = luna_app::provided_api(&app.world, assets_api::NAME).unwrap();
+        let blob = app.registry.register_blob(SOURCE_BLOB);
+        let source = app.registry.spawn_empty();
+        app.registry.set_blob(source, blob, bytes);
+        let api = luna_app::provided_api(&app.registry, assets_api::NAME).unwrap();
         let input = Mount {
             source: Some(source),
         };
-        let done = assets_api::mount(&api, &mut app.world, &input).map(drop);
-        app.world.despawn(source);
+        let done = assets_api::mount(&api, &mut app.registry, &input).map(drop);
+        app.registry.despawn(source);
         done
     }
 
@@ -137,18 +137,18 @@ mod mounts {
         mount(&mut app, pack_at(1.0)).unwrap();
         mount(&mut app, pack_at(2.0)).unwrap();
         let id = luna_format::AssetId::parse(ID).unwrap().bits();
-        let path = luna_scene::asset_path(&app.world, id);
+        let path = luna_scene::asset_path(&app.registry, id);
         assert_eq!(path.as_deref(), Some("a.luna"));
-        let asset = luna_scene::load_path(&mut app.world, "a.luna").unwrap();
+        let asset = luna_scene::load_path(&mut app.registry, "a.luna").unwrap();
         assert_eq!(
-            luna_scene::load_asset(&mut app.world, id, "").unwrap(),
+            luna_scene::load_asset(&mut app.registry, id, "").unwrap(),
             asset
         );
-        assert_eq!(luna_scene::find_path(&app.world, "a.luna"), Some(asset));
-        let t = app.world.get::<Transform>(asset).unwrap();
+        assert_eq!(luna_scene::find_path(&app.registry, "a.luna"), Some(asset));
+        let t = app.registry.get::<Transform>(asset).unwrap();
         assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
         assert!(
-            app.world.get::<Prefab>(asset).is_some(),
+            app.registry.get::<Prefab>(asset).is_some(),
             "a scene asset is a prefab"
         );
     }
@@ -158,13 +158,13 @@ mod mounts {
         let mut app = app();
         let good = pack_at(1.0);
         assert!(Pack::read(good.clone()).is_ok());
-        let before = app.world.entity_count();
+        let before = app.registry.entity_count();
         let cut = [good[..good.len() - 1].to_vec(), good[..40].to_vec()];
         for bad in cut.into_iter().chain([b"LUNAPACK".to_vec()]) {
             assert_eq!(mount(&mut app, bad), Err(status::INVALID));
         }
-        assert_eq!(app.world.entity_count(), before, "nothing loads");
+        assert_eq!(app.registry.entity_count(), before, "nothing loads");
         let id = luna_format::AssetId::parse(ID).unwrap().bits();
-        assert_eq!(luna_scene::asset_path(&app.world, id), None);
+        assert_eq!(luna_scene::asset_path(&app.registry, id), None);
     }
 }

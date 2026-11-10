@@ -55,12 +55,12 @@ fn a_native_hot_module_spawns_a_kind_it_defined() {
     ui.app.invoke("badge.spawn", json!({})).unwrap();
     ui.step();
     let kind = ui
-        .world()
+        .registry()
         .symbol("game.badge")
         .expect("the module interned its kind")
         .0;
     let mut nodes = Vec::new();
-    let w = ui.world();
+    let w = ui.registry();
     let mut q = w.query::<(Entity, &UiKind, &UiNode)>();
     q.for_each(w, |(e, k, _)| {
         if k.kind == kind {
@@ -72,9 +72,9 @@ fn a_native_hot_module_spawns_a_kind_it_defined() {
     };
     assert_eq!(ui.get::<UiMouse>(badge).filter, MOUSE_IGNORE);
     let ty = ui.get::<UiStyle>(badge).type_name;
-    assert_eq!(ui.world().symbol_name(Symbol(ty)), Some("Label"));
+    assert_eq!(ui.registry().symbol_name(Symbol(ty)), Some("Label"));
     let root = ui.root;
-    ui.world().attach(badge, root, None).unwrap();
+    ui.registry().attach(badge, root, None).unwrap();
     ui.step();
     assert_eq!(ui.size(badge), [40.0, 20.0]);
 }

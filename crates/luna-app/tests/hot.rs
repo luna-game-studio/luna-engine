@@ -1,5 +1,5 @@
 //! Hot modules: the example counter module built as a native library, loaded, updated,
-//! unloaded and reloaded against the same World.
+//! unloaded and reloaded against the same Registry.
 
 mod common;
 use common::{Form, add_counter, install, serial, workspace};
@@ -9,16 +9,16 @@ use luna_ecs::{ComponentDesc, ComponentFlags, ComponentId, Entity, Stage};
 use serde_json::json;
 
 fn counter_id(app: &App) -> ComponentId {
-    app.world.component_id_by_name("counter::Counter").unwrap()
+    app.registry.component_id_by_name("counter::Counter").unwrap()
 }
 
 fn spawn_counter(app: &mut App, value: u32) -> Entity {
     let id = counter_id(app);
-    app.world.spawn_raw(&[(id, &value.to_ne_bytes())]).unwrap()
+    app.registry.spawn_raw(&[(id, &value.to_ne_bytes())]).unwrap()
 }
 
 fn counter(app: &App, e: Entity) -> u32 {
-    let p = app.world.get_raw(e, counter_id(app)).unwrap();
+    let p = app.registry.get_raw(e, counter_id(app)).unwrap();
     // SAFETY: `counter::Counter` is a single u32.
     unsafe { (p as *const u32).read_unaligned() }
 }
@@ -35,9 +35,9 @@ fn lifecycle(test: &str) {
         with,
         ..Default::default()
     };
-    let mut q = app.world.query_dynamic(desc).unwrap();
+    let mut q = app.registry.query_dynamic(desc).unwrap();
     let mut found = Vec::new();
-    q.for_each_chunk_raw(&mut app.world, |c| found.extend_from_slice(c.entities));
+    q.for_each_chunk_raw(&mut app.registry, |c| found.extend_from_slice(c.entities));
     let a = found[0];
     let b = spawn_counter(&mut app, 10);
     for _ in 0..3 {
@@ -66,7 +66,7 @@ fn lifecycle(test: &str) {
 }
 
 #[test]
-fn a_native_hot_module_loads_unloads_and_reloads_new_code_keeping_world_data() {
+fn a_native_hot_module_loads_unloads_and_reloads_new_code_keeping_registry_data() {
     lifecycle("native_lifecycle");
 }
 
@@ -134,10 +134,10 @@ fn reloading_with_a_changed_component_layout_migrates_the_counters_by_field_name
     install("layout_change", "wide");
     app.reload_module("counter").unwrap();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
-    let desc = app.world.component_desc(counter_id(&app)).unwrap();
+    let desc = app.registry.component_desc(counter_id(&app)).unwrap();
     assert_eq!(desc.size, 8, "the counter is a u64 now");
     app.update();
-    let p = app.world.get_raw(e, counter_id(&app)).unwrap();
+    let p = app.registry.get_raw(e, counter_id(&app)).unwrap();
     // SAFETY: `counter::Counter` is a single u64 after the reload.
     assert_eq!(unsafe { (p as *const u64).read_unaligned() }, 8);
 }
@@ -236,15 +236,15 @@ fn events_and_blobs(form: Form) {
     let mut app = App::new();
     add_counter(&mut app, form).unwrap();
     let a = spawn_counter(&mut app, 0);
-    let label = app.world.blob_id("counter::label").unwrap();
-    app.world.set_blob(a, label, b"first".to_vec());
+    let label = app.registry.blob_id("counter::label").unwrap();
+    app.registry.set_blob(a, label, b"first".to_vec());
     let a = a.to_bits();
     let b = spawn_counter(&mut app, 10).to_bits();
     app.update();
     app.update();
-    let ch = app.world.channel_id("counter::Stepped").unwrap();
+    let ch = app.registry.channel_id("counter::Stepped").unwrap();
     let record = [b.to_ne_bytes(), 99u64.to_ne_bytes()].concat();
-    app.world.send_event(ch, &record, b"note").unwrap();
+    app.registry.send_event(ch, &record, b"note").unwrap();
 
     let ev = |seq: u64, counter: u64, value: u32, payload: &str| json!({ "seq": seq, "counter": counter, "value": value, "payload": payload });
     assert_eq!(
@@ -275,9 +275,9 @@ fn events_and_blobs(form: Form) {
         json!({ "entity": b, "label": "second" }),
     )
     .unwrap();
-    let label = app.world.blob_id("counter::label").unwrap();
+    let label = app.registry.blob_id("counter::label").unwrap();
     let b = Entity::from_bits(b).unwrap();
-    assert_eq!(app.world.blob(b, label), Some(&b"second"[..]));
+    assert_eq!(app.registry.blob(b, label), Some(&b"second"[..]));
 }
 
 #[test]
@@ -290,8 +290,8 @@ fn a_native_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
 fn singletons_and_symbols(form: Form) {
     let mut app = App::new();
     add_counter(&mut app, form).unwrap();
-    let rules = app.world.singleton("game.rules");
-    app.world
+    let rules = app.registry.singleton("game.rules");
+    app.registry
         .insert_raw(rules, &[(counter_id(&app), &42u32.to_ne_bytes())])
         .unwrap();
     assert_eq!(
@@ -302,17 +302,17 @@ fn singletons_and_symbols(form: Form) {
     let made = app
         .invoke("counter.singleton.get", json!({ "name": "counter" }))
         .unwrap();
-    let made_entity = app.world.find_singleton("counter").unwrap();
+    let made_entity = app.registry.find_singleton("counter").unwrap();
     assert_eq!(
         made,
         json!({ "entity": made_entity.to_bits(), "value": null })
     );
 
-    let jump = app.world.intern("jump");
+    let jump = app.registry.intern("jump");
     let got = app
         .invoke("counter.symbol.get", json!({ "name": "status.burning" }))
         .unwrap();
-    let burning = app.world.symbol("status.burning").unwrap();
+    let burning = app.registry.symbol("status.burning").unwrap();
     assert!(burning > jump);
     assert_eq!(got, json!({ "id": burning.0, "name": "status.burning" }));
     assert_eq!(
@@ -329,7 +329,7 @@ fn singletons_and_symbols(form: Form) {
             .unwrap(),
         json!({ "id": burning.0, "name": "status.burning" })
     );
-    assert_eq!(app.world.find_singleton("counter"), Some(made_entity));
+    assert_eq!(app.registry.find_singleton("counter"), Some(made_entity));
 }
 
 /// The module attaches and detaches counters through deferred host calls.
@@ -348,19 +348,19 @@ fn hierarchy(form: Form) {
         json!({ "entity": bits(a), "parent": bits(root), "before": bits(b) }),
     )
     .unwrap();
-    assert_eq!(app.world.children(root).collect::<Vec<_>>(), [a, b]);
+    assert_eq!(app.registry.children(root).collect::<Vec<_>>(), [a, b]);
 
     let cycle = app.invoke(
         "counter.attach",
         json!({ "entity": bits(root), "parent": bits(a) }),
     );
     assert!(cycle.is_err());
-    assert_eq!(app.world.parent(root), None);
+    assert_eq!(app.registry.parent(root), None);
 
     app.invoke("counter.detach", json!({ "entity": bits(a) }))
         .unwrap();
-    assert_eq!(app.world.children(root).collect::<Vec<_>>(), [b]);
-    assert_eq!(app.world.parent(a), None);
+    assert_eq!(app.registry.children(root).collect::<Vec<_>>(), [b]);
+    assert_eq!(app.registry.parent(a), None);
 }
 
 #[test]
@@ -380,11 +380,11 @@ fn events_from_a_parallel_native_system_are_logged_in_row_order() {
     app.load_hot_module(&path).unwrap();
     // Above the row threshold, so the chunks run on the pool.
     let counters: Vec<Entity> = (0..40_000).map(|_| spawn_counter(&mut app, 0)).collect();
-    let ch = app.world.channel_id("counter::Stepped").unwrap();
-    let mut cursor = app.world.channel_cursor(ch);
+    let ch = app.registry.channel_id("counter::Stepped").unwrap();
+    let mut cursor = app.registry.channel_cursor(ch);
     app.update();
     let logged: Vec<Entity> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|ev| {
@@ -416,25 +416,25 @@ fn mirror_of(source: Entity) -> Mirror {
 }
 
 fn spawn_mirror(app: &mut App, m: Mirror) -> Entity {
-    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
+    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
     // SAFETY: `Mirror` has no padding.
     let bytes = unsafe {
         std::slice::from_raw_parts(&m as *const Mirror as *const u8, size_of::<Mirror>())
     };
-    app.world.spawn_raw(&[(id, bytes)]).unwrap()
+    app.registry.spawn_raw(&[(id, bytes)]).unwrap()
 }
 
 fn mirror(app: &App, e: Entity) -> Mirror {
-    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
-    let p = app.world.get_raw(e, id).unwrap();
+    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
+    let p = app.registry.get_raw(e, id).unwrap();
     // SAFETY: the component is laid out as `Mirror`.
     unsafe { (p as *const Mirror).read_unaligned() }
 }
 
 fn set_gain(app: &mut App, factor: u32) {
-    let input = app.world.singleton("counter.input");
-    let id = app.world.component_id_by_name("counter::Gain").unwrap();
-    app.world
+    let input = app.registry.singleton("counter.input");
+    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
+    app.registry
         .insert_raw(input, &[(id, &factor.to_ne_bytes())])
         .unwrap();
 }
@@ -448,17 +448,17 @@ fn chunk_reads(form: Form) {
     add_counter(&mut app, form).unwrap();
     set_gain(&mut app, 3);
     let source = spawn_counter(&mut app, 5);
-    let label = app.world.blob_id("counter::label").unwrap();
-    app.world.set_blob(source, label, &b"src"[..]);
+    let label = app.registry.blob_id("counter::label").unwrap();
+    app.registry.set_blob(source, label, &b"src"[..]);
     let followed = spawn_mirror(&mut app, mirror_of(source));
-    let input = app.world.singleton("counter.input");
+    let input = app.registry.singleton("counter.input");
     let lonely = spawn_mirror(&mut app, mirror_of(input));
     for _ in 0..3 {
         app.update();
     }
     let f = mirror(&app, followed);
     assert_eq!((f.value, f.changes, f.step), (21, 3, 2));
-    assert_eq!(app.world.blob(followed, label), Some(&b"src"[..]));
+    assert_eq!(app.registry.blob(followed, label), Some(&b"src"[..]));
     let l = mirror(&app, lonely);
     assert_eq!((l.value, l.changes, l.step), (0, 1, 0));
 
@@ -517,14 +517,14 @@ fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_seria
     app.load_hot_module(&path).unwrap();
     set_gain(&mut app, 2);
     let source = spawn_counter(&mut app, 1);
-    let input = app.world.singleton("counter.input");
+    let input = app.registry.singleton("counter.input");
     let mirrors: Vec<Entity> = (0..40_000)
         .map(|i| spawn_mirror(&mut app, mirror_of(if i % 2 == 0 { source } else { input })))
         .collect();
     app.update();
     app.update();
-    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
-    let mut log = app.world.track_changes(id);
+    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
+    let mut log = app.registry.track_changes(id);
     app.update();
     for (i, &m) in mirrors.iter().enumerate() {
         let m = mirror(&app, m);
@@ -532,7 +532,7 @@ fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_seria
         assert_eq!((m.value, m.changes, m.step), expected, "mirror {i}");
     }
     let followers: Vec<Entity> = mirrors.iter().copied().step_by(2).collect();
-    let logged = app.world.read_changes(&mut log).unwrap();
+    let logged = app.registry.read_changes(&mut log).unwrap();
     assert_eq!(logged, [followers.clone(), followers].concat());
 }
 
@@ -541,11 +541,11 @@ fn a_hot_system_declaring_a_write_to_an_output_or_managed_component_it_does_not_
     let path = install("protected_writes", "");
     let mut owner = App::new();
     owner.load_hot_module(&path).unwrap();
-    let id = owner.world.component_id_by_name("counter::Mirror").unwrap();
-    let desc = owner.world.component_desc(id).unwrap().clone();
+    let id = owner.registry.component_id_by_name("counter::Mirror").unwrap();
+    let desc = owner.registry.component_desc(id).unwrap().clone();
     for flags in [ComponentFlags::OUTPUT, ComponentFlags::MANAGED] {
         let mut app = App::new();
-        app.world
+        app.registry
             .register_dynamic(ComponentDesc {
                 flags,
                 ..desc.clone()
@@ -615,7 +615,7 @@ fn the_counter_module_documents_everything_it_registers() {
     luna_app::testing::check_docs(make_app, "counter").unwrap();
 }
 
-/// The counter's World data left in another layout: `counter::Counter` as a u64, as a build
+/// The counter's Registry data left in another layout: `counter::Counter` as a u64, as a build
 /// with the `wide` feature registers it. The module, in either form, migrates it to its u32
 /// layout by field name when it loads.
 fn migrates_from_wide(form: Form) {
@@ -628,15 +628,15 @@ fn migrates_from_wide(form: Form) {
     let mut wide = App::new();
     wide.load_hot_module(install(&wide_dir, "wide")).unwrap();
     let desc = wide
-        .world
+        .registry
         .component_desc(counter_id(&wide))
         .unwrap()
         .clone();
     let mut app = App::new();
-    let id = app.world.register_dynamic(desc).unwrap();
-    let e = app.world.spawn_raw(&[(id, &7u64.to_ne_bytes())]).unwrap();
+    let id = app.registry.register_dynamic(desc).unwrap();
+    let e = app.registry.spawn_raw(&[(id, &7u64.to_ne_bytes())]).unwrap();
     add_counter(&mut app, form).unwrap();
-    let desc = app.world.component_desc(counter_id(&app)).unwrap();
+    let desc = app.registry.component_desc(counter_id(&app)).unwrap();
     assert_eq!(desc.size, 4);
     app.update();
     assert_eq!(counter(&app, e), 8);
@@ -672,7 +672,7 @@ fn a_panicking_linked_module_faults_and_suspends_its_dependents() {
 }
 
 #[test]
-fn a_linked_module_disables_enables_and_reloads_live_keeping_world_data() {
+fn a_linked_module_disables_enables_and_reloads_live_keeping_registry_data() {
     let _serial = serial();
     let mut app = App::new();
     add_counter(&mut app, Form::Linked).unwrap();

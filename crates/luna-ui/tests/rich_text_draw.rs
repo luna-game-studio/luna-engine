@@ -4,7 +4,7 @@
 //! layout in the background.
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, QueryState, Stage, SystemDesc, World};
+use luna_ecs::{Entity, QueryState, Stage, SystemDesc, Registry};
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, unpack_color,
 };
@@ -32,7 +32,7 @@ fn config() -> RendererModule {
 fn scene(text: &str) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     ui.app.add_module(config()).unwrap();
-    set_screen_size(ui.world(), [300.0; 2], 1.0);
+    set_screen_size(ui.registry(), [300.0; 2], 1.0);
     rich_in(ui, text)
 }
 
@@ -40,8 +40,8 @@ fn rich_in(mut ui: UiTestApp, text: &str) -> (UiTestApp, Entity) {
     let root = ui.root;
     let e = ui.spawn("rich_text_label", root);
     ui.get_mut::<UiRichText>(e).bbcode = true;
-    set_size(ui.world(), e, [280.0, 200.0], false).unwrap();
-    text::set_text(ui.world(), e, text);
+    set_size(ui.registry(), e, [280.0, 200.0], false).unwrap();
+    text::set_text(ui.registry(), e, text);
     ui.step();
     ui.step();
     (ui, e)
@@ -49,8 +49,8 @@ fn rich_in(mut ui: UiTestApp, text: &str) -> (UiTestApp, Entity) {
 
 /// The drawn primitives, back to front.
 fn prims(ui: &mut UiTestApp) -> Vec<UiPrim> {
-    let root = screen_root(ui.world()).unwrap();
-    let d = UiDrawData::read(&ui.app.world, root);
+    let root = screen_root(ui.registry()).unwrap();
+    let d = UiDrawData::read(&ui.app.registry, root);
     d.order.iter().map(|&i| d.prims[i as usize]).collect()
 }
 
@@ -124,8 +124,8 @@ fn outlines_draw_before_the_fill_in_the_outline_colour() {
 #[test]
 fn images_and_rules_draw_their_textures_in_their_rects() {
     let (mut ui, e) = scene("[hr]");
-    let tex = draw::spawn_texture(ui.world(), 4, 2, vec![255; 32]);
-    rich_text_edit(ui.world(), e, |d| {
+    let tex = draw::spawn_texture(ui.registry(), 4, 2, vec![255; 32]);
+    rich_text_edit(ui.registry(), e, |d| {
         d.add_newline();
         d.add_image(ImageItem {
             image: tex.to_bits(),
@@ -223,7 +223,7 @@ impl Module for Lift {
             before: vec![DRAW.into()],
             ..SystemDesc::new("test.lift", Stage::PostUpdate)
         };
-        ctx.system(desc, |w: &mut World, _: &mut QueryState<()>| {
+        ctx.system(desc, |w: &mut Registry, _: &mut QueryState<()>| {
             let id = w.register_blob(RICH_FX_BLOB);
             let mut labels = vec![];
             w.query::<(Entity, &UiRichText)>()
@@ -247,24 +247,24 @@ fn custom_effects_change_their_glyphs_through_the_fx_blob() {
     let mut ui = UiTestApp::new();
     ui.app.add_module(config()).unwrap();
     ui.app.add_module(Lift).unwrap();
-    set_screen_size(ui.world(), [300.0; 2], 1.0);
-    let name = ui.world().intern("lift").0;
-    ui.world().spawn((UiTextEffect { name },));
+    set_screen_size(ui.registry(), [300.0; 2], 1.0);
+    let name = ui.registry().intern("lift").0;
+    ui.registry().spawn((UiTextEffect { name },));
     let (mut ui, e) = rich_in(ui, "a[lift strength=2]b[/lift][nothing]c[/nothing]");
     assert_eq!(
-        rich_text_parsed_text(ui.world(), e).unwrap(),
+        rich_text_parsed_text(ui.registry(), e).unwrap(),
         "ab[nothing]c[/nothing]",
         "only effects that exist are tags"
     );
     let gs = glyphs(&mut ui);
     assert_eq!(color(&gs[0]), WHITE);
     assert_eq!(color(&gs[1]), GREEN);
-    let id = ui.world().register_blob(RICH_FX_BLOB);
-    let fx: Vec<RichFxGlyph> = bytemuck::pod_collect_to_vec(ui.world().blob(e, id).unwrap());
+    let id = ui.registry().register_blob(RICH_FX_BLOB);
+    let fx: Vec<RichFxGlyph> = bytemuck::pod_collect_to_vec(ui.registry().blob(e, id).unwrap());
     assert_eq!(fx.len(), 1);
     assert_eq!((fx[0].range, fx[0].relative_index), ([1, 2], 0));
-    let env = ui.world().register_blob(RICH_FX_ENV_BLOB);
-    let env = String::from_utf8(ui.world().blob(e, env).unwrap().to_vec()).unwrap();
+    let env = ui.registry().register_blob(RICH_FX_ENV_BLOB);
+    let env = String::from_utf8(ui.registry().blob(e, env).unwrap().to_vec()).unwrap();
     assert!(env.ends_with("\tstrength=2\n"), "{env:?}");
     // Raised 10 above the glyph before it, which shares its baseline.
     let base = |g: &UiPrim| g.rect[1] + g.rect[3];
@@ -278,8 +278,8 @@ fn background_layout_spreads_over_frames_then_finishes() {
     let root = ui.root;
     let e = ui.spawn("rich_text_label", root);
     ui.get_mut::<UiRichText>(e).threaded = true;
-    set_size(ui.world(), e, [280.0, 200.0], false).unwrap();
-    text::set_text(ui.world(), e, &text.join("\n"));
+    set_size(ui.registry(), e, [280.0, 200.0], false).unwrap();
+    text::set_text(ui.registry(), e, &text.join("\n"));
     ui.step();
     let first = ui.get::<UiRichTextState>(e).loaded;
     assert!(first > 0.0 && first < 1.0, "{first}");

@@ -3,7 +3,7 @@
 //! words and lines that grow with drags, gutter clicks, the minimap, the middle button pasting
 //! the primary selection, the right button's context menu, and dragging the selection as text.
 
-use luna_ecs::{Entity, EventCursor, Symbol, World};
+use luna_ecs::{Entity, EventCursor, Symbol, Registry};
 use luna_platform::Services;
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, InputEvent,
@@ -55,35 +55,35 @@ pub(crate) struct MouseState {
     held_tick: f64,
 }
 
-fn mods(world: &World) -> u32 {
-    world
+fn mods(registry: &Registry) -> u32 {
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .map_or(0, |k| k.modifiers)
 }
 
 /// Ctrl, or Command on Apple systems.
-fn command_held(world: &World) -> bool {
+fn command_held(registry: &Registry) -> bool {
     let bit = if luna_platform::command_is_meta() {
         MOD_META
     } else {
         MOD_CTRL
     };
-    mods(world) & bit != 0
+    mods(registry) & bit != 0
 }
 
-fn services(world: &World) -> Option<Services> {
-    luna_platform_module::services(world)
+fn services(registry: &Registry) -> Option<Services> {
+    luna_platform_module::services(registry)
 }
 
-fn set_primary(world: &World, text: &str) {
-    if let Some(s) = services(world) {
+fn set_primary(registry: &Registry, text: &str) {
+    if let Some(s) = services(registry) {
         s.set_primary(text);
     }
 }
 
-fn mouse_state<R>(world: &mut World, e: Entity, f: impl FnOnce(&mut MouseState) -> R) -> Option<R> {
-    super::with_area(world, e, |_, _, s| f(&mut s.mouse))
+fn mouse_state<R>(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut MouseState) -> R) -> Option<R> {
+    super::with_area(registry, e, |_, _, s| f(&mut s.mouse))
 }
 
 fn cause_of(r: &InputEvent) -> u32 {
@@ -95,47 +95,47 @@ fn cause_of(r: &InputEvent) -> u32 {
 }
 
 /// The line and column under `p` (node units), clamped (Godot's mouse handling).
-fn at(world: &mut World, e: Entity, p: [f32; 2]) -> Option<(usize, usize)> {
-    view::text_edit_line_column_at(world, e, p, true, true)
+fn at(registry: &mut Registry, e: Entity, p: [f32; 2]) -> Option<(usize, usize)> {
+    view::text_edit_line_column_at(registry, e, p, true, true)
 }
 
 /// Pointer input on text edit `e` at `at` (screen units); returns whether it took the record.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiTextArea>(e).is_none() {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiTextArea>(e).is_none() {
         return false;
     }
-    if let Some(taken) = crate::widgets::code_edit_assist::pointer(world, e, r, at) {
+    if let Some(taken) = crate::widgets::code_edit_assist::pointer(registry, e, r, at) {
         return taken;
     }
-    if view::wheel(world, e, r) {
+    if view::wheel(registry, e, r) {
         return true;
     }
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = cause_of(r);
-    mouse_state(world, e, |m| (m.at, m.inside) = (p, true));
+    mouse_state(registry, e, |m| (m.at, m.inside) = (p, true));
     match r.kind {
         INPUT_MOUSE_BUTTON => {
             let pressed = r.flags & INPUT_PRESSED != 0;
-            match world.symbol_name(Symbol(r.code)) {
+            match registry.symbol_name(Symbol(r.code)) {
                 Some("Left") if pressed => {
-                    mouse_state(world, e, |m| m.left_held = true);
-                    left_press(world, e, p, cause);
+                    mouse_state(registry, e, |m| m.left_held = true);
+                    left_press(registry, e, p, cause);
                     true
                 }
                 Some("Left") => {
-                    mouse_state(world, e, |m| m.left_held = false);
-                    left_release(world, e, p, cause);
+                    mouse_state(registry, e, |m| m.left_held = false);
+                    left_release(registry, e, p, cause);
                     false
                 }
-                Some("Middle") if pressed => middle_press(world, e, p, cause),
-                Some("Right") if pressed => right_press(world, e, p, at, cause),
+                Some("Middle") if pressed => middle_press(registry, e, p, cause),
+                Some("Right") if pressed => right_press(registry, e, p, at, cause),
                 _ => false,
             }
         }
         INPUT_POINTER_MOVED => {
-            motion(world, e, p, r.buttons & 1 != 0, cause);
+            motion(registry, e, p, r.buttons & 1 != 0, cause);
             false
         }
         _ => false,
@@ -143,26 +143,26 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 }
 
 /// Whether the selection follows the pointer (Godot's `is_dragging_cursor`).
-pub fn text_edit_is_dragging_cursor(world: &World, e: Entity) -> bool {
-    super::state(world, e, |s| s.mouse.dragging_selection).unwrap_or(false)
+pub fn text_edit_is_dragging_cursor(registry: &Registry, e: Entity) -> bool {
+    super::state(registry, e, |s| s.mouse.dragging_selection).unwrap_or(false)
 }
 
 /// The line and gutter under the pointer on text edit `e` (Godot's `get_hovered_gutter`).
-pub fn text_edit_hovered_gutter(world: &mut World, e: Entity) -> Option<(usize, usize)> {
-    let (inside, p) = super::state(world, e, |s| (s.mouse.inside, s.mouse.at))?;
-    if inside { gutter_at(world, e, p) } else { None }
+pub fn text_edit_hovered_gutter(registry: &mut Registry, e: Entity) -> Option<(usize, usize)> {
+    let (inside, p) = super::state(registry, e, |s| (s.mouse.inside, s.mouse.at))?;
+    if inside { gutter_at(registry, e, p) } else { None }
 }
 
 /// The gutter under `p` (node units) of text edit `e` and its row's line (Godot's
 /// `_get_hovered_gutter`).
-fn gutter_at(world: &mut World, e: Entity, p: [f32; 2]) -> Option<(usize, usize)> {
-    let f = view::frame(world, e)?;
+fn gutter_at(registry: &mut Registry, e: Entity, p: [f32; 2]) -> Option<(usize, usize)> {
+    let f = view::frame(registry, e)?;
     let mut left = f.margins[0].ceil();
     if p[0] > left + f.gutters {
         return None;
     }
-    let (line, _) = view::text_edit_line_column_at(world, e, p, false, true)?;
-    for (i, g) in gutters(world, e).iter().enumerate() {
+    let (line, _) = view::text_edit_line_column_at(registry, e, p, false, true)?;
+    for (i, g) in gutters(registry, e).iter().enumerate() {
         if g.flags & GUTTER_DRAW == 0 || g.width <= 0 {
             continue;
         }
@@ -174,35 +174,35 @@ fn gutter_at(world: &mut World, e: Entity, p: [f32; 2]) -> Option<(usize, usize)
     None
 }
 
-fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    super::keys::apply_ime(world, e);
-    let Some(f) = view::frame(world, e) else {
+fn left_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    super::keys::apply_ime(registry, e);
+    let Some(f) = view::frame(registry, e) else {
         return;
     };
-    if let Some((line, gutter)) = gutter_at(world, e, p) {
-        let mut ev = event(world, "gutter_clicked", cause, e);
+    if let Some((line, gutter)) = gutter_at(registry, e, p) {
+        let mut ev = event(registry, "gutter_clicked", cause, e);
         ev.i = [line as i64, gutter as i64];
-        emit(world, ev, &[]);
-        let shift = mods(world) & MOD_SHIFT != 0;
-        crate::widgets::code_edit::gutter_clicked(world, e, line, gutter, shift, cause);
+        emit(registry, ev, &[]);
+        let shift = mods(registry) & MOD_SHIFT != 0;
+        crate::widgets::code_edit::gutter_clicked(registry, e, line, gutter, shift, cause);
         return;
     }
     if p[0] < f.margins[0].ceil() + f.gutters {
         return;
     }
-    if world.get::<UiTextArea>(e).is_some_and(|t| t.minimap_draw)
-        && view::minimap_press(world, e, p)
+    if registry.get::<UiTextArea>(e).is_some_and(|t| t.minimap_draw)
+        && view::minimap_press(registry, e, p)
     {
         return;
     }
-    let Some((line, col)) = at(world, e, p) else {
+    let Some((line, col)) = at(registry, e, p) else {
         return;
     };
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let keys = mods(world);
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let keys = mods(registry);
     let (shift, alt) = (keys & MOD_SHIFT != 0, keys & MOD_ALT != 0);
-    let t = now(world);
-    let (double, triple) = super::with_area(world, e, |_, _, s| {
+    let t = now(registry);
+    let (double, triple) = super::with_area(registry, e, |_, _, s| {
         let m = &mut s.mouse;
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < CLICK_TOLERANCE;
         let double = t - m.last_click < DOUBLE_CLICK && near(p, m.click_at);
@@ -213,7 +213,7 @@ fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
         (double, triple)
     })
     .unwrap_or_default();
-    let last_caret = edit_caused(world, e, cause, |t, s| {
+    let last_caret = edit_caused(registry, e, cause, |t, s| {
         let m = &mut s.mouse;
         let mut caret = t.caret_count() - 1;
         let (mut prev_line, mut prev_col) = (t.caret_line(caret), t.caret_column(caret));
@@ -272,28 +272,28 @@ fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
     .flatten();
     // A double click remembers when it happened for a triple click.
     if double {
-        super::with_area(world, e, |_, _, s| {
+        super::with_area(registry, e, |_, _, s| {
             (s.mouse.last_double, s.mouse.double_at) = (t, p);
         });
     }
     if double || triple {
-        let text = super::text_edit_buffer(world, e).map(|b| b.selected_text(None));
-        set_primary(world, &text.unwrap_or_default());
+        let text = super::text_edit_buffer(registry, e).map(|b| b.selected_text(None));
+        set_primary(registry, &text.unwrap_or_default());
     }
     if let Some(c) = last_caret {
-        view::adjust_viewport_to_caret(world, e, c);
+        view::adjust_viewport_to_caret(registry, e, c);
     }
-    mouse_state(world, e, |m| m.held_tick = t);
-    drag_source(world, e);
+    mouse_state(registry, e, |m| m.held_tick = t);
+    drag_source(registry, e);
 }
 
 /// The selection follows the pointer in the current mode (Godot's `_update_selection_mode_*`).
-fn follow(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    let Some((line, col)) = at(world, e, p) else {
+fn follow(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    let Some((line, col)) = at(registry, e, p) else {
         return;
     };
     let mut primary = false;
-    let caret = edit_caused(world, e, cause, |t, s| {
+    let caret = edit_caused(registry, e, cause, |t, s| {
         match t.selection_mode {
             SelectionMode::Pointer => {
                 s.mouse.dragging_selection |= t.update_selection_mode_pointer(line, col, false);
@@ -312,23 +312,23 @@ fn follow(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
     })
     .flatten();
     if let Some(c) = caret {
-        view::adjust_viewport_to_caret(world, e, c);
+        view::adjust_viewport_to_caret(registry, e, c);
     }
     if primary {
-        let text = super::text_edit_buffer(world, e).map(|b| b.selected_text(None));
-        set_primary(world, &text.unwrap_or_default());
+        let text = super::text_edit_buffer(registry, e).map(|b| b.selected_text(None));
+        set_primary(registry, &text.unwrap_or_default());
     }
 }
 
-fn left_release(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    if super::keys::has_ime(world, e) {
+fn left_release(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    if super::keys::has_ime(registry, e) {
         // Composing text ignores the release.
         return;
     }
-    let drag_action = mouse_state(world, e, |m| m.drag_action).unwrap_or(false);
-    let attempt = mouse_state(world, e, |m| m.drag_attempt).flatten();
-    let pos = at(world, e, p);
-    edit_caused(world, e, cause, |t, s| {
+    let drag_action = mouse_state(registry, e, |m| m.drag_action).unwrap_or(false);
+    let attempt = mouse_state(registry, e, |m| m.drag_attempt).flatten();
+    let pos = at(registry, e, p);
+    edit_caused(registry, e, cause, |t, s| {
         if !drag_action
             && attempt.is_some()
             && let Some((line, col)) = pos
@@ -344,65 +344,65 @@ fn left_release(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
         s.mouse.dragging_selection = false;
         t.set_selection_mode(SelectionMode::None);
     });
-    view::minimap_release(world, e);
+    view::minimap_release(registry, e);
     if attempt.is_some() {
-        view::adjust_viewport_to_caret(world, e, 0);
+        view::adjust_viewport_to_caret(registry, e, 0);
     }
-    let text = super::text_edit_buffer(world, e).map(|b| b.selected_text(None));
-    set_primary(world, &text.unwrap_or_default());
-    drag_source(world, e);
-    let te = *world.get::<UiTextEdit>(e).unwrap();
+    let text = super::text_edit_buffer(registry, e).map(|b| b.selected_text(None));
+    set_primary(registry, &text.unwrap_or_default());
+    drag_source(registry, e);
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
     if te.editable
         && te.virtual_keyboard
-        && let Some(s) = services(world)
+        && let Some(s) = services(registry)
     {
         s.show_virtual_keyboard(luna_platform::TextPurpose::Multiline);
     }
 }
 
-fn motion(world: &mut World, e: Entity, p: [f32; 2], left: bool, cause: u32) {
-    let dnd = dragging_text(world);
-    let ta = *world.get::<UiTextArea>(e).unwrap();
+fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool, cause: u32) {
+    let dnd = dragging_text(registry);
+    let ta = *registry.get::<UiTextArea>(e).unwrap();
     if left && !dnd {
-        let dragging = mouse_state(world, e, |m| m.dragging_selection).unwrap_or(false);
-        let minimap = ta.minimap_draw && !dragging && view::minimap_motion(world, e, p, true);
-        if !minimap && !super::keys::has_ime(world, e) {
-            follow(world, e, p, cause);
+        let dragging = mouse_state(registry, e, |m| m.dragging_selection).unwrap_or(false);
+        let minimap = ta.minimap_draw && !dragging && view::minimap_motion(registry, e, p, true);
+        if !minimap && !super::keys::has_ime(registry, e) {
+            follow(registry, e, p, cause);
         }
     } else if ta.minimap_draw {
-        view::minimap_motion(world, e, p, false);
+        view::minimap_motion(registry, e, p, false);
     }
-    let hovered = gutter_at(world, e, p);
+    let hovered = gutter_at(registry, e, p);
     // Where dragged text would go.
-    let target = world
+    let target = registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiDrag>(s))
+        .and_then(|s| registry.get::<UiDrag>(s))
         .is_some_and(|d| d.dragging && d.target == Some(e));
-    let drop = if dnd && target { at(world, e, p) } else { None };
+    let drop = if dnd && target { at(registry, e, p) } else { None };
     if drop.is_some() {
-        super::keys::apply_ime(world, e);
+        super::keys::apply_ime(registry, e);
     }
-    mouse_state(world, e, |m| m.drop_caret = drop);
-    cursor(world, e, p, hovered);
+    mouse_state(registry, e, |m| m.drop_caret = drop);
+    cursor(registry, e, p, hovered);
 }
 
 /// Godot's `get_cursor_shape` at `p`: a pointing hand over a clickable gutter, an arrow over
 /// the other gutters and the minimap, the I-beam elsewhere.
-fn cursor(world: &mut World, e: Entity, p: [f32; 2], hovered: Option<(usize, usize)>) {
-    let Some(f) = view::frame(world, e) else {
+fn cursor(registry: &mut Registry, e: Entity, p: [f32; 2], hovered: Option<(usize, usize)>) {
+    let Some(f) = view::frame(registry, e) else {
         return;
     };
-    let dragging = mouse_state(world, e, |m| m.dragging_selection).unwrap_or(false);
-    let assisted = crate::widgets::code_edit_assist::cursor(world, e, p);
+    let dragging = mouse_state(registry, e, |m| m.dragging_selection).unwrap_or(false);
+    let assisted = crate::widgets::code_edit_assist::cursor(registry, e, p);
     let shape = if let Some(shape) = assisted.filter(|_| !dragging) {
         shape
     } else if dragging {
         CURSOR_IBEAM
     } else if let Some((line, g)) = hovered {
-        let clickable = gutters(world, e)
+        let clickable = gutters(registry, e)
             .get(g)
             .is_some_and(|g| g.flags & GUTTER_CLICKABLE != 0)
-            || text_edit_line_gutter(world, e, line, g).clickable;
+            || text_edit_line_gutter(registry, e, line, g).clickable;
         if clickable { CURSOR_POINTING_HAND } else { 0 }
     } else if p[0] < f.margins[0].ceil() + f.gutters
         || (f.minimap > 0.0 && p[0] > f.text_end() && p[0] <= f.text_end() + f.minimap)
@@ -411,39 +411,39 @@ fn cursor(world: &mut World, e: Entity, p: [f32; 2], hovered: Option<(usize, usi
     } else {
         CURSOR_IBEAM
     };
-    if let Some(m) = world.get::<UiMouse>(e).copied()
+    if let Some(m) = registry.get::<UiMouse>(e).copied()
         && m.cursor != shape
     {
-        world.insert(e, (UiMouse { cursor: shape, ..m },));
+        registry.insert(e, (UiMouse { cursor: shape, ..m },));
     }
 }
 
-fn middle_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) -> bool {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
+fn middle_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) -> bool {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
     if !te.middle_mouse_paste {
         return false;
     }
-    super::keys::apply_ime(world, e);
-    paste_primary(world, e, p, cause);
+    super::keys::apply_ime(registry, e);
+    paste_primary(registry, e, p, cause);
     true
 }
 
 /// Godot's `paste_primary_clipboard`: the primary selection goes in at the pointer (one
 /// caret) or at every caret, and the node takes the focus. Nothing while read-only.
-pub fn text_edit_paste_primary(world: &mut World, e: Entity) {
-    let Some(p) = super::state(world, e, |s| s.mouse.at) else {
+pub fn text_edit_paste_primary(registry: &mut Registry, e: Entity) {
+    let Some(p) = super::state(registry, e, |s| s.mouse.at) else {
         return;
     };
-    paste_primary(world, e, p, crate::events::CAUSE_API);
+    paste_primary(registry, e, p, crate::events::CAUSE_API);
 }
 
-fn paste_primary(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+fn paste_primary(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
-    let paste = services(world).map_or(String::new(), |s| s.primary());
-    let pos = at(world, e, p);
-    edit_caused(world, e, cause, |t, _| {
+    let paste = services(registry).map_or(String::new(), |s| s.primary());
+    let pos = at(registry, e, p);
+    edit_caused(registry, e, cause, |t, _| {
         if t.caret_count() == 1
             && let Some((line, col)) = pos
         {
@@ -455,20 +455,20 @@ fn paste_primary(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
             t.insert_text_at_caret(&paste, None);
         }
     });
-    view::adjust_viewport_to_caret(world, e, 0);
-    let _ = input::focus_grab(world, e, false, cause);
+    view::adjust_viewport_to_caret(registry, e, 0);
+    let _ = input::focus_grab(registry, e, false, cause);
 }
 
-fn right_press(world: &mut World, e: Entity, p: [f32; 2], screen: [f32; 2], cause: u32) -> bool {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let ta = *world.get::<UiTextArea>(e).unwrap();
+fn right_press(registry: &mut Registry, e: Entity, p: [f32; 2], screen: [f32; 2], cause: u32) -> bool {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let ta = *registry.get::<UiTextArea>(e).unwrap();
     if !(te.context_menu || ta.caret_move_on_right_click) {
         return false;
     }
-    super::keys::apply_ime(world, e);
-    cancel_text_drag(world, e);
-    let pos = at(world, e, p);
-    edit_caused(world, e, cause, |t, _| {
+    super::keys::apply_ime(registry, e);
+    cancel_text_drag(registry, e);
+    let pos = at(registry, e, p);
+    edit_caused(registry, e, cause, |t, _| {
         t.push_current_op();
         t.set_selection_mode(SelectionMode::None);
         if ta.caret_move_on_right_click
@@ -482,37 +482,37 @@ fn right_press(world: &mut World, e: Entity, p: [f32; 2], screen: [f32; 2], caus
         }
     });
     if te.context_menu {
-        open_menu(world, e, screen);
-        let _ = input::focus_grab(world, e, true, cause);
+        open_menu(registry, e, screen);
+        let _ = input::focus_grab(registry, e, true, cause);
     }
     true
 }
 
 // Drag and drop.
 
-fn dragging_text(world: &World) -> bool {
-    let kind = world.symbol("text").map_or(u32::MAX, |s| s.0);
-    world
+fn dragging_text(registry: &Registry) -> bool {
+    let kind = registry.symbol("text").map_or(u32::MAX, |s| s.0);
+    registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiDrag>(s))
+        .and_then(|s| registry.get::<UiDrag>(s))
         .is_some_and(|d| d.dragging && d.kind == kind)
 }
 
 /// Keeps text edit `e` a drag source of its selection while a press on it may start a drag,
 /// and a drop target for text while editable.
-fn drag_source(world: &mut World, e: Entity) {
-    let kind = world.intern("text").0;
-    let attempt = mouse_state(world, e, |m| m.drag_attempt).flatten();
-    let dragging_from = world
+fn drag_source(registry: &mut Registry, e: Entity) {
+    let kind = registry.intern("text").0;
+    let attempt = mouse_state(registry, e, |m| m.drag_attempt).flatten();
+    let dragging_from = registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiDrag>(s))
+        .and_then(|s| registry.get::<UiDrag>(s))
         .is_some_and(|d| d.dragging && d.source == Some(e));
     if attempt.is_some() {
-        let text = super::text_edit_buffer(world, e).map(|b| b.selected_text(None));
-        let data = world.register_blob(DRAG_DATA);
-        world.set_blob(e, data, text.unwrap_or_default().into_bytes());
-        if world.get::<UiDragSource>(e).is_none() {
-            world.insert(
+        let text = super::text_edit_buffer(registry, e).map(|b| b.selected_text(None));
+        let data = registry.register_blob(DRAG_DATA);
+        registry.set_blob(e, data, text.unwrap_or_default().into_bytes());
+        if registry.get::<UiDragSource>(e).is_none() {
+            registry.insert(
                 e,
                 (UiDragSource {
                     preview: None,
@@ -520,29 +520,29 @@ fn drag_source(world: &mut World, e: Entity) {
                 },),
             );
         }
-    } else if world.get::<UiDragSource>(e).is_some() && !dragging_from {
-        world.remove::<UiDragSource>(e);
+    } else if registry.get::<UiDragSource>(e).is_some() && !dragging_from {
+        registry.remove::<UiDragSource>(e);
     }
 }
 
 /// Before layout: drop targets follow `editable`, and the selection follows a held button
 /// every few frames while the view scrolls.
-pub(crate) fn tick(world: &mut World, e: Entity) {
-    let kind = world.intern("text").0;
-    let editable = world.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
+pub(crate) fn tick(registry: &mut Registry, e: Entity) {
+    let kind = registry.intern("text").0;
+    let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
     if editable {
         let target = UiDropTarget {
             kinds: [kind, 0, 0, 0],
             area: [0.0; 4],
         };
-        if world.get::<UiDropTarget>(e) != Some(&target) {
-            world.insert(e, (target,));
+        if registry.get::<UiDropTarget>(e) != Some(&target) {
+            registry.insert(e, (target,));
         }
-    } else if world.get::<UiDropTarget>(e).is_some() {
-        world.remove::<UiDropTarget>(e);
+    } else if registry.get::<UiDropTarget>(e).is_some() {
+        registry.remove::<UiDropTarget>(e);
     }
-    let t = now(world);
-    let held = mouse_state(world, e, |m| {
+    let t = now(registry);
+    let held = mouse_state(registry, e, |m| {
         let due = m.left_held && m.dragging_selection && t - m.held_tick >= HELD_STEP;
         if due {
             m.held_tick = t;
@@ -551,68 +551,68 @@ pub(crate) fn tick(world: &mut World, e: Entity) {
     })
     .flatten();
     if let Some(p) = held {
-        follow(world, e, p, CAUSE_POINTER);
+        follow(registry, e, p, CAUSE_POINTER);
     }
 }
 
 /// Godot's `_cancel_drag_and_drop_text`: a key press, a caret move or an edit ends a pending
 /// drag of text edit `e`'s selection.
-pub(crate) fn cancel_text_drag(world: &mut World, e: Entity) {
-    let attempt = mouse_state(world, e, |m| m.drag_attempt).flatten();
-    if attempt.is_some() && world.get::<UiDragSource>(e).is_some() {
-        input::cancel_drag(world);
+pub(crate) fn cancel_text_drag(registry: &mut Registry, e: Entity) {
+    let attempt = mouse_state(registry, e, |m| m.drag_attempt).flatten();
+    if attempt.is_some() && registry.get::<UiDragSource>(e).is_some() {
+        input::cancel_drag(registry);
     }
 }
 
 /// Applies the UI events of the frame that concern text edits: their context menus' choices,
 /// text dropped on them, drags of their text beginning and ending.
-pub(crate) fn react(world: &mut World, cursor: &mut Option<EventCursor>) {
-    let mut c = cursor.take().unwrap_or_else(|| events::cursor(world));
-    let read = events::read(world, &mut c).unwrap_or_default();
+pub(crate) fn react(registry: &mut Registry, cursor: &mut Option<EventCursor>) {
+    let mut c = cursor.take().unwrap_or_else(|| events::cursor(registry));
+    let read = events::read(registry, &mut c).unwrap_or_default();
     *cursor = Some(c);
-    let name = |world: &World, k: u32| world.symbol_name(Symbol(k)).unwrap_or("").to_string();
+    let name = |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
     for (ev, payload) in read {
-        let Some(src) = ev.source.filter(|&s| world.contains(s)) else {
+        let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
         };
-        match name(world, ev.kind).as_str() {
+        match name(registry, ev.kind).as_str() {
             "id_pressed" => {
-                let owner = world.get::<UiWindow>(src).and_then(|w| w.owner);
+                let owner = registry.get::<UiWindow>(src).and_then(|w| w.owner);
                 let area = owner.filter(|&o| {
-                    world.get::<UiTextArea>(o).is_some()
-                        && world
+                    registry.get::<UiTextArea>(o).is_some()
+                        && registry
                             .get::<UiTextEdit>(o)
                             .is_some_and(|t| t.menu == Some(src))
                 });
                 if let Some(e) = area {
-                    menu_option(world, e, ev.i[0] as u32, ev.cause);
+                    menu_option(registry, e, ev.i[0] as u32, ev.cause);
                 }
             }
-            "dropped" if world.get::<UiTextArea>(src).is_some() => {
+            "dropped" if registry.get::<UiTextArea>(src).is_some() => {
                 let text = String::from_utf8_lossy(&payload).into_owned();
                 let at_pos = [ev.f[0] as f32, ev.f[1] as f32];
-                drop_text(world, src, ev.other, &text, at_pos, ev.cause);
+                drop_text(registry, src, ev.other, &text, at_pos, ev.cause);
             }
-            "mouse_exited" if world.get::<UiTextArea>(src).is_some() => {
-                mouse_state(world, src, |m| m.inside = false);
+            "mouse_exited" if registry.get::<UiTextArea>(src).is_some() => {
+                mouse_state(registry, src, |m| m.inside = false);
             }
-            "drag_begin" if world.get::<UiTextArea>(src).is_some() => {
-                edit_caused(world, src, ev.cause, |t, s| {
+            "drag_begin" if registry.get::<UiTextArea>(src).is_some() => {
+                edit_caused(registry, src, ev.cause, |t, s| {
                     t.set_selection_mode(SelectionMode::None);
                     s.mouse.dragging_selection = false;
                 });
-                view::minimap_release(world, src);
+                view::minimap_release(registry, src);
             }
-            "drag_end" if world.get::<UiTextArea>(src).is_some() => {
-                drag_ended(world, src, ev.i[0] != 0, ev.cause);
+            "drag_end" if registry.get::<UiTextArea>(src).is_some() => {
+                drag_ended(registry, src, ev.i[0] != 0, ev.cause);
             }
             _ => {}
         }
     }
     // Every text edit learns that a drag of text is going on (Godot's `drag_action`).
-    let dnd = dragging_text(world);
-    for (e, _) in all::<UiTextArea>(world) {
-        mouse_state(world, e, |m| {
+    let dnd = dragging_text(registry);
+    for (e, _) in all::<UiTextArea>(registry) {
+        mouse_state(registry, e, |m| {
             m.drag_action = dnd;
             if !dnd {
                 m.drop_caret = None;
@@ -622,38 +622,38 @@ pub(crate) fn react(world: &mut World, cursor: &mut Option<EventCursor>) {
 }
 
 /// Godot's `drop_data` on text edit `e` at `p` (node units; infinite: at the carets).
-fn drop_text(world: &mut World, e: Entity, from: Option<Entity>, s: &str, p: [f32; 2], cause: u32) {
-    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+fn drop_text(registry: &mut Registry, e: Entity, from: Option<Entity>, s: &str, p: [f32; 2], cause: u32) {
+    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
     let pos = if p[0].is_finite() {
-        at(world, e, p)
+        at(registry, e, p)
     } else {
         None
     };
     let own = if from == Some(e) {
-        mouse_state(world, e, |m| m.drag_attempt).flatten()
+        mouse_state(registry, e, |m| m.drag_attempt).flatten()
     } else {
         None
     };
-    let copy = command_held(world);
-    let dropped = edit_caused(world, e, cause, |t, m| {
+    let copy = command_held(registry);
+    let dropped = edit_caused(registry, e, cause, |t, m| {
         m.mouse.drag_attempt = None;
         m.mouse.drop_caret = None;
         t.drop_text(s, pos, own, copy)
     });
     if dropped == Some(true) && pos.is_some() {
-        let _ = input::focus_grab(world, e, true, cause);
-        view::adjust_viewport_to_caret(world, e, 0);
+        let _ = input::focus_grab(registry, e, true, cause);
+        view::adjust_viewport_to_caret(registry, e, 0);
     }
 }
 
 /// Godot's `NOTIFICATION_DRAG_END` on text edit `e`: its selection dropped elsewhere goes
 /// (unless copied with Ctrl).
-fn drag_ended(world: &mut World, e: Entity, success: bool, cause: u32) {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let copy = command_held(world);
-    edit_caused(world, e, cause, |t, s| {
+fn drag_ended(registry: &mut Registry, e: Entity, success: bool, cause: u32) {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let copy = command_held(registry);
+    edit_caused(registry, e, cause, |t, s| {
         if s.mouse.drag_attempt.is_some() && success {
             if te.editable && !copy {
                 t.delete_selection(None);
@@ -665,32 +665,32 @@ fn drag_ended(world: &mut World, e: Entity, success: bool, cause: u32) {
         s.mouse.dragging_selection = false;
         s.mouse.drop_caret = None;
     });
-    drag_source(world, e);
+    drag_source(registry, e);
 }
 
 // The context menu.
 
 /// The context menu of text edit `e`, built on first use: a `popup_menu` it owns whose item
 /// ids are the `MENU_*` options.
-fn menu(world: &mut World, e: Entity) -> Option<Entity> {
-    if let Some(m) = world
+fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
+    if let Some(m) = registry
         .get::<UiTextEdit>(e)?
         .menu
-        .filter(|&m| world.contains(m))
+        .filter(|&m| registry.contains(m))
     {
         return Some(m);
     }
-    let m = spawn(world, "popup_menu", None).ok()?;
-    world.get_mut::<UiWindow>(m)?.owner = Some(e);
+    let m = spawn(registry, "popup_menu", None).ok()?;
+    registry.get_mut::<UiWindow>(m)?.owner = Some(e);
     for item in MENU {
         match item {
-            Some((option, label)) => widgets::menu::add_item(world, m, label, option as i64),
-            None => widgets::menu::add_separator(world, m, "", -1),
+            Some((option, label)) => widgets::menu::add_item(registry, m, label, option as i64),
+            None => widgets::menu::add_separator(registry, m, "", -1),
         }
         .ok()?;
     }
-    let te = *world.get::<UiTextEdit>(e)?;
-    world.insert(
+    let te = *registry.get::<UiTextEdit>(e)?;
+    registry.insert(
         e,
         (UiTextEdit {
             menu: Some(m),
@@ -701,13 +701,13 @@ fn menu(world: &mut World, e: Entity) -> Option<Entity> {
 }
 
 /// Godot's `_update_context_menu` and the popup at `at` (screen units).
-fn open_menu(world: &mut World, e: Entity, at: [f32; 2]) {
-    let Some(m) = menu(world, e) else { return };
-    let te = *world.get::<UiTextEdit>(e).unwrap();
+fn open_menu(registry: &mut Registry, e: Entity, at: [f32; 2]) {
+    let Some(m) = menu(registry, e) else { return };
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
     let (undo, redo) =
-        super::text_edit_buffer(world, e).map_or((false, false), |b| (b.has_undo(), b.has_redo()));
-    for i in widgets::menu::menu_items(world, m) {
-        let Some(it) = world.get_mut::<widgets::menu::UiMenuItem>(i) else {
+        super::text_edit_buffer(registry, e).map_or((false, false), |b| (b.has_undo(), b.has_redo()));
+    for i in widgets::menu::menu_items(registry, m) {
+        let Some(it) = registry.get_mut::<widgets::menu::UiMenuItem>(i) else {
             continue;
         };
         use crate::widgets::line_edit::{MENU_CUT, MENU_PASTE};
@@ -723,56 +723,56 @@ fn open_menu(world: &mut World, e: Entity, at: [f32; 2]) {
             it.disabled = disabled;
         }
     }
-    if let Some(w) = world.get_mut::<UiWindow>(m) {
+    if let Some(w) = registry.get_mut::<UiWindow>(m) {
         w.position = at;
     }
-    let _ = widgets::menu::open_menu(world, m, None);
+    let _ = widgets::menu::open_menu(registry, m, None);
 }
 
 /// `ui_menu` on text edit `e`: its context menu opens at the main caret.
-pub(crate) fn open_menu_at_caret(world: &mut World, e: Entity) {
-    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.context_menu) {
+pub(crate) fn open_menu_at_caret(registry: &mut Registry, e: Entity) {
+    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.context_menu) {
         return;
     }
-    view::adjust_viewport_to_caret(world, e, 0);
-    let Some(b) = super::text_edit_buffer(world, e) else {
+    view::adjust_viewport_to_caret(registry, e, 0);
+    let Some(b) = super::text_edit_buffer(registry, e) else {
         return;
     };
     let (line, col) = (b.caret_line(0), b.caret_column(0));
-    let r = view::text_edit_rect_at(world, e, line, col);
+    let r = view::text_edit_rect_at(registry, e, line, col);
     let p = if r[0] < 0.0 {
         [0.0, 0.0]
     } else {
         [r[0], r[1] + r[3]]
     };
-    let [a, b2, c, d, tx, ty] = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+    let [a, b2, c, d, tx, ty] = registry.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
     open_menu(
-        world,
+        registry,
         e,
         [a * p[0] + c * p[1] + tx, b2 * p[0] + d * p[1] + ty],
     );
 }
 
 /// Runs context menu option `option` (`MENU_*`) on text edit `e` (Godot's `menu_option`).
-pub fn text_edit_menu_option(world: &mut World, e: Entity, option: u32) {
-    menu_option(world, e, option, crate::events::CAUSE_API);
+pub fn text_edit_menu_option(registry: &mut Registry, e: Entity, option: u32) {
+    menu_option(registry, e, option, crate::events::CAUSE_API);
 }
 
-fn menu_option(world: &mut World, e: Entity, option: u32, cause: u32) {
-    let editable = world.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
+fn menu_option(registry: &mut Registry, e: Entity, option: u32, cause: u32) {
+    let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
     match option {
         MENU_SELECT_ALL => {
-            edit_caused(world, e, cause, |t, _| t.select_all());
+            edit_caused(registry, e, cause, |t, _| t.select_all());
         }
         MENU_CLEAR if editable => {
-            edit_caused(world, e, cause, |t, _| t.clear());
+            edit_caused(registry, e, cause, |t, _| t.clear());
         }
         MENU_UNDO => {
-            edit_caused(world, e, cause, |t, _| t.undo());
+            edit_caused(registry, e, cause, |t, _| t.undo());
         }
         MENU_REDO => {
-            edit_caused(world, e, cause, |t, _| t.redo());
+            edit_caused(registry, e, cause, |t, _| t.redo());
         }
-        _ => super::keys::clipboard_option(world, e, option, cause),
+        _ => super::keys::clipboard_option(registry, e, option, cause),
     }
 }

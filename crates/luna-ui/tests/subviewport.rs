@@ -17,8 +17,8 @@ const MIN_GRAB: f32 = 11.0;
 
 fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Entity {
     let e = ui.spawn("control", parent);
-    set_position(ui.world(), e, at, false).unwrap();
-    set_size(ui.world(), e, size, false).unwrap();
+    set_position(ui.registry(), e, at, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     e
 }
 
@@ -26,32 +26,32 @@ fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Enti
 fn host(ui: &mut UiTestApp, at: [f32; 2], size: [f32; 2], root_size: [u32; 2]) -> (Entity, Entity) {
     let screen = ui.root;
     let h = ui.spawn("sub_viewport_container", screen);
-    set_position(ui.world(), h, at, false).unwrap();
-    set_size(ui.world(), h, size, false).unwrap();
-    let (root, _) = spawn_offscreen_root(ui.world(), root_size, 1.0);
+    set_position(ui.registry(), h, at, false).unwrap();
+    set_size(ui.registry(), h, size, false).unwrap();
+    let (root, _) = spawn_offscreen_root(ui.registry(), root_size, 1.0);
     ui.get_mut::<UiSubViewportHost>(h).root = Some(root);
     (h, root)
 }
 
 fn cursor(ui: &mut UiTestApp) -> u32 {
-    let platform = ui.world().find_singleton(PLATFORM).unwrap();
+    let platform = ui.registry().find_singleton(PLATFORM).unwrap();
     ui.get::<PointerCursor>(platform).shape
 }
 
 fn source(ui: &mut UiTestApp, e: Entity, kind: u32) {
-    ui.world().insert(
+    ui.registry().insert(
         e,
         (UiDragSource {
             kind,
             preview: None,
         },),
     );
-    let blob = ui.world().register_blob(DRAG_DATA);
-    ui.world().set_blob(e, blob, b"Drag Data".to_vec());
+    let blob = ui.registry().register_blob(DRAG_DATA);
+    ui.registry().set_blob(e, blob, b"Drag Data".to_vec());
 }
 
 fn target(ui: &mut UiTestApp, e: Entity, kind: u32, area: [f32; 4]) {
-    ui.world().insert(
+    ui.registry().insert(
         e,
         (UiDropTarget {
             kinds: [kind, 0, 0, 0],
@@ -83,7 +83,7 @@ fn a_host_takes_the_size_of_its_root_unless_it_stretches_it() {
 
     let host = ui.get_mut::<UiSubViewportHost>(h);
     (host.stretch, host.shrink) = (true, 3);
-    set_size(ui.world(), h, [100.0, 61.0], false).unwrap();
+    set_size(ui.registry(), h, [100.0, 61.0], false).unwrap();
     ui.step();
     assert_eq!(ui.get::<UiMeasure>(h).min, [0.0, 0.0]);
     assert_eq!(ui.get::<UiRoot>(root).size, [33.0, 20.0], "truncated");
@@ -97,12 +97,12 @@ fn the_pointer_reaches_the_hosted_root_through_the_host_and_its_shrink() {
     let mut ui = UiTestApp::new();
     let (h, root) = host(&mut ui, [200.0, 50.0], [100.0, 100.0], [100, 100]);
     let inside = add(&mut ui, root, [10.0, 10.0], [10.0, 10.0]);
-    ui.world().insert(inside, (UiInputLog {},));
+    ui.registry().insert(inside, (UiInputLog {},));
     ui.step();
     ui.mouse_motion([215.0, 65.0]);
     ui.events();
     ui.click([215.0, 65.0]);
-    assert_eq!(find_control(ui.world(), [215.0, 65.0]), Some(inside));
+    assert_eq!(find_control(ui.registry(), [215.0, 65.0]), Some(inside));
     let logged = take(&mut ui, "input");
     assert_eq!(logged.len(), 2, "press and release");
     assert_eq!((logged[0].2, logged[0].3), (5.0, 5.0));
@@ -125,8 +125,8 @@ fn input_no_node_in_the_root_stops_goes_on_to_the_host() {
     let (h, root) = host(&mut ui, [0.0, 0.0], [100.0, 100.0], [100, 100]);
     let inside = add(&mut ui, root, [0.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiMouse>(inside).filter = MOUSE_PASS;
-    ui.world().insert(inside, (UiInputLog {},));
-    ui.world().insert(h, (UiInputLog {},));
+    ui.registry().insert(inside, (UiInputLog {},));
+    ui.registry().insert(h, (UiInputLog {},));
     ui.step();
     ui.mouse_motion([10.0, 10.0]);
     ui.events();
@@ -211,7 +211,7 @@ const ON_SVB: [f32; 2] = [235.0, 85.0];
 
 fn viewports() -> Viewports {
     let mut ui = UiTestApp::new();
-    let item = ui.world().intern("item").0;
+    let item = ui.registry().intern("item").0;
     let screen = ui.root;
     let a = add(&mut ui, screen, [0.0, 0.0], [30.0, 30.0]);
     source(&mut ui, a, item);
@@ -235,7 +235,7 @@ fn viewports() -> Viewports {
 }
 
 fn dragging(ui: &mut UiTestApp) -> bool {
-    luna_ui::dragging(ui.world())
+    luna_ui::dragging(ui.registry())
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn with_mouse_target_drops_land_on_the_host() {
     let Viewports {
         mut ui, a, host, ..
     } = viewports();
-    let item = ui.world().intern("item").0;
+    let item = ui.registry().intern("item").0;
     ui.get_mut::<UiSubViewportHost>(host).mouse_target = true;
     target(&mut ui, host, item, [0.0; 4]);
     ui.mouse_button(ON_A, Left, true);
@@ -292,12 +292,12 @@ fn a_click_focuses_the_node_in_the_root_and_the_host_which_hands_it_keys_first()
     let (h, root) = host(&mut ui, [0.0, 0.0], [100.0, 100.0], [100, 100]);
     let inside = add(&mut ui, root, [0.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiFocus>(inside).mode = FOCUS_ALL;
-    ui.world().insert(inside, (UiInputLog {},));
-    ui.world().insert(h, (UiInputLog {},));
+    ui.registry().insert(inside, (UiInputLog {},));
+    ui.registry().insert(h, (UiInputLog {},));
     ui.step();
     ui.click([10.0, 10.0]);
-    assert_eq!(focus_owner(ui.world(), root), Some(inside));
-    assert_eq!(focus_owner(ui.world(), screen), Some(h));
+    assert_eq!(focus_owner(ui.registry(), root), Some(inside));
+    assert_eq!(focus_owner(ui.registry(), screen), Some(h));
     ui.events();
     ui.key("code:KeyA", true);
     let sources: Vec<Entity> = take(&mut ui, "input").iter().map(|e| e.0).collect();
@@ -315,13 +315,13 @@ fn keys_nobody_on_the_screen_handles_reach_an_unfocused_hosts_root() {
     let (_, root) = host(&mut ui, [0.0, 0.0], [100.0, 100.0], [100, 100]);
     let inside = add(&mut ui, root, [0.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiFocus>(inside).mode = FOCUS_ALL;
-    ui.world().insert(inside, (UiInputLog {},));
+    ui.registry().insert(inside, (UiInputLog {},));
     let other = add(&mut ui, screen, [300.0, 0.0], [50.0, 50.0]);
     ui.get_mut::<UiFocus>(other).mode = FOCUS_ALL;
-    ui.world().insert(other, (UiInputLog {},));
+    ui.registry().insert(other, (UiInputLog {},));
     ui.step();
-    grab_focus(ui.world(), inside).unwrap();
-    grab_focus(ui.world(), other).unwrap();
+    grab_focus(ui.registry(), inside).unwrap();
+    grab_focus(ui.registry(), other).unwrap();
     ui.events();
     ui.key("code:KeyA", true);
     let sources: Vec<Entity> = take(&mut ui, "input").iter().map(|e| e.0).collect();

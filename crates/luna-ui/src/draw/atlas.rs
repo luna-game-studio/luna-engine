@@ -198,8 +198,8 @@ mod tests {
     fn small_images_share_a_page_without_overlapping_and_large_ones_are_loose() {
         let mut ui = Images::default();
         let mut t = Textures::default();
-        let mut world = luna_ecs::World::new();
-        let e: Vec<Entity> = (0..4).map(|_| world.spawn_empty()).collect();
+        let mut registry = luna_ecs::Registry::new();
+        let e: Vec<Entity> = (0..4).map(|_| registry.spawn_empty()).collect();
         let e = |i: usize| e[i];
         let a = t.place(e(1), image(100, 40), &mut ui).unwrap().unwrap();
         let b = t.place(e(2), image(100, 30), &mut ui).unwrap().unwrap();

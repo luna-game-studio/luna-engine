@@ -16,7 +16,7 @@ output.align = 1
 output.fields = []
 
 [function find since=1 thread=chunk]
-doc = "The asset entity with id `id` (below 2^50) when it is loaded or imported; when the project has no file with that id and `path` (a symbol, `u32::MAX` for none) is given, the asset of that path instead. `NOT_FOUND` when neither is in the World: `load` loads it."
+doc = "The asset entity with id `id` (below 2^50) when it is loaded or imported; when the project has no file with that id and `path` (a symbol, `u32::MAX` for none) is given, the asset of that path instead. `NOT_FOUND` when neither is in the Registry: `load` loads it."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-scene::AssetKey
 input.size = 16
@@ -43,7 +43,7 @@ output.align = 8
 output.fields = [{name = asset, offset = 0, kind = entity, count = 1}]
 
 [function load since=1 thread=exclusive]
-doc = "The asset entity with id `id`, loaded from the project when it is not in the World: an entity file is read once and shared, a `scene` tagged `luna-ecs::Prefab`, a data kind live, and the assets it references are loaded the same way (the asset counts as loaded before them, so files that reference each other load); a source is imported. An id the project does not know falls back to the file at the path named by symbol `path` (`u32::MAX` for none), with a warning. `NOT_FOUND` when no file has the id or the path; `FAILED` when the file does not load, with the reason in the log."
+doc = "The asset entity with id `id`, loaded from the project when it is not in the Registry: an entity file is read once and shared, a `scene` tagged `luna-ecs::Prefab`, a data kind live, and the assets it references are loaded the same way (the asset counts as loaded before them, so files that reference each other load); a source is imported. An id the project does not know falls back to the file at the path named by symbol `path` (`u32::MAX` for none), with a warning. `NOT_FOUND` when no file has the id or the path; `FAILED` when the file does not load, with the reason in the log."
 status = [OK, NOT_FOUND, INVALID, FAILED]
 input.name = luna-scene::AssetKey
 input.size = 16
@@ -58,7 +58,7 @@ output.align = 8
 output.fields = [{name = asset, offset = 0, kind = entity, count = 1}]
 
 [function load_path since=1 thread=exclusive]
-doc = "The asset of the file at the path named by symbol `path` (relative to the project root), loaded or imported as `load` does when it is not in the World. `NOT_FOUND` when no file is there; `FAILED` when it does not load, with the reason in the log."
+doc = "The asset of the file at the path named by symbol `path` (relative to the project root), loaded or imported as `load` does when it is not in the Registry. `NOT_FOUND` when no file is there; `FAILED` when it does not load, with the reason in the log."
 status = [OK, NOT_FOUND, INVALID, FAILED]
 input.name = luna-scene::AssetPath
 input.size = 4

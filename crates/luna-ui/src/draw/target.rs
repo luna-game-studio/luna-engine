@@ -1,7 +1,7 @@
 //! Where a root's draw list goes: the frame output, or the render-target texture of an
 //! offscreen or world-panel root, cleared first, in sRGB-encoded or linear space.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{GpuTexture, UI_LIST_LINEAR, UiDrawList};
 
 use crate::*;
@@ -22,19 +22,19 @@ pub const DEFAULT_CLEAR: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
 /// render into and materials sample (`GpuTexture` with `SAMPLED | RENDER_TARGET`). The root's
 /// logical size is the texture's divided by `scale`. Returns the root and the texture.
 pub fn spawn_offscreen_root(
-    world: &mut World,
+    registry: &mut Registry,
     [width, height]: [u32; 2],
     scale: f32,
 ) -> (Entity, Entity) {
-    let texture = world.spawn((GpuTexture {
+    let texture = registry.spawn((GpuTexture {
         width,
         height,
         format: GpuTexture::RGBA8,
         usage: GpuTexture::SAMPLED | GpuTexture::RENDER_TARGET,
     },));
     let size = [width as f32 / scale, height as f32 / scale];
-    let root = spawn_root(world, ROOT_OFFSCREEN, size);
-    let r = world.get_mut::<UiRoot>(root).unwrap();
+    let root = spawn_root(registry, ROOT_OFFSCREEN, size);
+    let r = registry.get_mut::<UiRoot>(root).unwrap();
     r.scale = scale;
     r.target = Some(texture);
     (root, texture)

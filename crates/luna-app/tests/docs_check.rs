@@ -93,9 +93,9 @@ impl Module for Wheel {
             fields: vec![angle.clone()],
             ..Default::default()
         };
-        let world = ctx.world();
-        world.register_dynamic(desc("game-wheel::Wheel"))?;
-        world.register_channel(ChannelDesc {
+        let registry = ctx.registry();
+        registry.register_dynamic(desc("game-wheel::Wheel"))?;
+        registry.register_channel(ChannelDesc {
             record: desc("game-wheel::Turned"),
             capacity: 8,
             payload_bytes: 0,

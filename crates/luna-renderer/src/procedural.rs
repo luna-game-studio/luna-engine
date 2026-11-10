@@ -2,7 +2,7 @@
 
 use luna_abi::status;
 use luna_app::{ApiCall, api_facade};
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::{spawn_mesh, spawn_texture};
 
@@ -53,7 +53,7 @@ api_facade! {
 }
 
 /// Spawns a unit sphere mesh of `n` subdivisions (1..=128).
-pub(crate) fn make_sphere(world: &mut World, n: u32) -> Result<MadeMesh, String> {
+pub(crate) fn make_sphere(registry: &mut Registry, n: u32) -> Result<MadeMesh, String> {
     if !(1..=128).contains(&n) {
         return Err("`subdivisions` must be 1..=128".into());
     }
@@ -62,7 +62,7 @@ pub(crate) fn make_sphere(world: &mut World, n: u32) -> Result<MadeMesh, String>
         triangles: 2 * 6 * n * n,
         clusters: mesh.clusters.len() as u32,
         levels: mesh.level_count,
-        mesh: Some(spawn_mesh(world, &mesh)),
+        mesh: Some(spawn_mesh(registry, &mesh)),
     })
 }
 
@@ -79,7 +79,7 @@ fn sphere(_: u32) -> Result<luna_vgeo::VgMesh, String> {
 
 /// Spawns a `size` x `size` checkerboard of `cells` squares per edge in `colors` (RGBA in 0..=1).
 pub(crate) fn make_checker(
-    world: &mut World,
+    registry: &mut Registry,
     size: u32,
     cells: u32,
     colors: [[f32; 4]; 2],
@@ -94,7 +94,7 @@ pub(crate) fn make_checker(
     }
     let to_u8 = |c: [f32; 4]| c.map(|x| (x * 255.0).round() as u8);
     let rgba = crate::checker(size, cells, colors.map(to_u8));
-    Ok(spawn_texture(world, size, size, rgba))
+    Ok(spawn_texture(registry, size, size, rgba))
 }
 
 /// The light and dark grey a checker gets without colors.
@@ -113,10 +113,10 @@ pub(crate) fn serve(call: &mut ApiCall) -> i32 {
         if !(1..=128).contains(&n) {
             return status::INVALID;
         }
-        let Some(world) = call.world.write() else {
+        let Some(registry) = call.registry.write() else {
             return status::WRONG_PHASE;
         };
-        match make_sphere(world, n) {
+        match make_sphere(registry, n) {
             Ok(made) => call.output(&made),
             Err(_) => status::FAILED,
         }
@@ -129,10 +129,10 @@ pub(crate) fn serve(call: &mut ApiCall) -> i32 {
             colors if colors != [[0.0; 4]; 2] => colors,
             _ => GREYS,
         };
-        let Some(world) = call.world.write() else {
+        let Some(registry) = call.registry.write() else {
             return status::WRONG_PHASE;
         };
-        match make_checker(world, or(c.size, 256), or(c.cells, 8), colors) {
+        match make_checker(registry, or(c.size, 256), or(c.cells, 8), colors) {
             Ok(e) => call.output(&MadeTexture { texture: Some(e) }),
             Err(_) => status::INVALID,
         }

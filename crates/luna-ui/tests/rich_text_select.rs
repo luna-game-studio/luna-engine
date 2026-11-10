@@ -13,8 +13,8 @@ fn rich(text: &str) -> (UiTestApp, Entity) {
     let root = ui.root;
     let e = ui.spawn("rich_text_label", root);
     ui.get_mut::<UiRichText>(e).bbcode = true;
-    set_size(ui.world(), e, [280.0, 100.0], false).unwrap();
-    text::set_text(ui.world(), e, text);
+    set_size(ui.registry(), e, [280.0, 100.0], false).unwrap();
+    text::set_text(ui.registry(), e, text);
     ui.step();
     (ui, e)
 }
@@ -43,7 +43,7 @@ fn pair(kind: &str, text: &str) -> (String, String) {
 }
 
 fn services(ui: &mut UiTestApp) -> Services {
-    luna_platform_module::services(ui.world()).unwrap()
+    luna_platform_module::services(ui.registry()).unwrap()
 }
 
 fn selection(ui: &UiTestApp, e: Entity) -> [i32; 2] {
@@ -89,15 +89,15 @@ fn links_report_hover_and_clicks_with_their_text() {
 fn hints_and_link_tooltips_show_as_the_label_tooltip() {
     let (mut ui, _) =
         rich("[hint=Saying hello]hello[/hint] [url href=x tooltip=\"Go there\"]go[/url]");
-    let s = settings_entity(ui.world()).unwrap();
+    let s = settings_entity(ui.registry()).unwrap();
     ui.get_mut::<UiSettings>(s).tooltip_delay = 0.0;
     let tip = |ui: &mut UiTestApp| {
-        let w = windows(ui.world())
+        let w = windows(ui.registry())
             .into_iter()
             .find(|&w| ui.get::<UiWindow>(w).flags & WINDOW_MOUSE_PASSTHROUGH != 0)?;
-        let label = tree::children(ui.world(), w)[0];
-        let blob = ui.world().register_blob(text::TEXT_BLOB);
-        Some(String::from_utf8(ui.world().blob(label, blob)?.to_vec()).unwrap())
+        let label = tree::children(ui.registry(), w)[0];
+        let blob = ui.registry().register_blob(text::TEXT_BLOB);
+        Some(String::from_utf8(ui.registry().blob(label, blob)?.to_vec()).unwrap())
     };
     ui.mouse_motion([10.0, 10.0]);
     ui.mouse_motion([11.0, 10.0]);
@@ -141,10 +141,10 @@ fn dragging_selects_and_ui_copy_copies_the_selection() {
 #[test]
 fn a_double_click_selects_a_word_and_a_triple_click_its_paragraph() {
     let (mut ui, e) = selectable("hello brave world\nsecond line");
-    let word = rich_text_read(ui.world(), e, |_, l| l.word_at(7).unwrap()).unwrap();
+    let word = rich_text_read(ui.registry(), e, |_, l| l.word_at(7).unwrap()).unwrap();
     assert_eq!(word, 6..11);
     // The middle of "brave".
-    let x = rich_text_read(ui.world(), e, |d, l| {
+    let x = rich_text_read(ui.registry(), e, |d, l| {
         let drawn = l.draws(d, &luna_text::rich::View::new([280.0, 100.0]));
         drawn.glyphs.iter().find(|g| g.char == 8).unwrap().at[0]
     })
@@ -152,7 +152,7 @@ fn a_double_click_selects_a_word_and_a_triple_click_its_paragraph() {
     ui.click([x, 10.0]);
     ui.mouse_button([x, 10.0], MouseButton::Left, true);
     assert_eq!(selection(&ui, e), [6, 10]);
-    assert_eq!(rich_text_selected_text(ui.world(), e).unwrap(), "brave");
+    assert_eq!(rich_text_selected_text(ui.registry(), e).unwrap(), "brave");
     ui.mouse_button([x, 10.0], MouseButton::Left, false);
     ui.click([x, 10.0]);
     assert_eq!(selection(&ui, e), [0, 17], "the paragraph with its end");
@@ -161,27 +161,27 @@ fn a_double_click_selects_a_word_and_a_triple_click_its_paragraph() {
 #[test]
 fn select_all_needs_selecting_on_and_focus_loss_deselects() {
     let (mut ui, e) = rich("one\ntwo");
-    rich_text_select_all(ui.world(), e);
+    rich_text_select_all(ui.registry(), e);
     assert_eq!(selection(&ui, e), [-1, -1], "selecting is off");
     assert_eq!(ui.get::<UiFocus>(e).mode, input::FOCUS_ACCESSIBILITY);
     ui.get_mut::<UiRichText>(e).selection_enabled = true;
     ui.step();
-    rich_text_select_all(ui.world(), e);
+    rich_text_select_all(ui.registry(), e);
     assert_eq!(selection(&ui, e), [0, 6]);
-    assert_eq!(rich_text_selected_text(ui.world(), e).unwrap(), "one\ntwo");
-    input::grab_focus(ui.world(), e).unwrap();
+    assert_eq!(rich_text_selected_text(ui.registry(), e).unwrap(), "one\ntwo");
+    input::grab_focus(ui.registry(), e).unwrap();
     ui.step();
     ui.action("ui_text_select_all");
     let root = ui.root;
     let other = ui.spawn("button", root);
-    input::grab_focus(ui.world(), other).unwrap();
+    input::grab_focus(ui.registry(), other).unwrap();
     ui.step();
     assert_eq!(selection(&ui, e), [-1, -1], "the focus left");
     ui.get_mut::<UiRichText>(e).deselect_on_focus_loss = false;
-    rich_text_select_all(ui.world(), e);
-    input::grab_focus(ui.world(), e).unwrap();
+    rich_text_select_all(ui.registry(), e);
+    input::grab_focus(ui.registry(), e).unwrap();
     ui.step();
-    input::grab_focus(ui.world(), other).unwrap();
+    input::grab_focus(ui.registry(), other).unwrap();
     ui.step();
     assert_eq!(selection(&ui, e), [0, 6], "kept");
     ui.get_mut::<UiRichText>(e).selection_enabled = false;
@@ -195,18 +195,18 @@ fn the_context_menu_copies_and_selects_all() {
     ui.get_mut::<UiRichText>(e).context_menu = true;
     ui.step();
     ui.mouse_button([10.0, 10.0], MouseButton::Right, true);
-    assert!(rich_text_is_menu_visible(ui.world(), e));
+    assert!(rich_text_is_menu_visible(ui.registry(), e));
     let menu = ui.get::<UiRichTextState>(e).menu.unwrap();
-    let items = widgets::menu::menu_items(ui.world(), menu);
+    let items = widgets::menu::menu_items(ui.registry(), menu);
     assert_eq!(items.len(), 2);
     // Copy without a selection copies all the text.
-    luna_platform_module::services(ui.world())
+    luna_platform_module::services(ui.registry())
         .unwrap()
         .set_clipboard("");
-    widgets::menu::activate_item(ui.world(), menu, 0, events::CAUSE_POINTER).unwrap();
+    widgets::menu::activate_item(ui.registry(), menu, 0, events::CAUSE_POINTER).unwrap();
     ui.step();
     assert_eq!(services(&mut ui).clipboard(), "all of it");
-    rich_text_menu_option(ui.world(), e, RICH_MENU_SELECT_ALL).unwrap();
+    rich_text_menu_option(ui.registry(), e, RICH_MENU_SELECT_ALL).unwrap();
     assert_eq!(selection(&ui, e), [0, 8]);
 }
 
@@ -214,7 +214,7 @@ fn the_context_menu_copies_and_selects_all() {
 fn the_api_table_selects_reads_and_runs_menu_options() {
     let (mut ui, e) = selectable("table text");
     let api = ui.app.api(rich_text_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let node = RichTextNode { node: Some(e) };
     rich_text_api::select_all(&api, &mut *w, &node).unwrap();
     rich_text_api::selected_text(&api, &mut *w, &node).unwrap();

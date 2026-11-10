@@ -1,7 +1,7 @@
 //! Placement of a node in its parent rect, and the setters that rewrite `UiPlace` the way
 //! Godot's `Control` setters do.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 
 use super::current;
 use crate::*;
@@ -123,17 +123,17 @@ pub enum PresetMode {
     KeepSize,
 }
 
-fn edit(world: &mut World, e: Entity, f: impl FnOnce(&mut UiPlace)) {
-    let mut p = world.get::<UiPlace>(e).copied().unwrap_or_default();
+fn edit(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiPlace)) {
+    let mut p = registry.get::<UiPlace>(e).copied().unwrap_or_default();
     f(&mut p);
-    super::write(world, e, p);
+    super::write(registry, e, p);
 }
 
 /// Sets one anchor (side 0 left, 1 top, 2 right, 3 bottom). An anchor that crosses the
 /// opposite one pushes it along (`push_opposite`) or stops at it. Without `keep_offset` the
 /// offsets change so the edges stay where they are.
 pub fn set_anchor(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     side: usize,
     anchor: f32,
@@ -143,10 +143,10 @@ pub fn set_anchor(
     if side > 3 {
         return Err(format!("side {side} is not 0 to 3"));
     }
-    let (_, parent) = current(world, e)?;
+    let (_, parent) = current(registry, e)?;
     let range = parent.rect.size[side & 1];
     let opp = (side + 2) % 4;
-    edit(world, e, |p| {
+    edit(registry, e, |p| {
         let prev = p.offsets[side] + p.anchors[side] * range;
         let prev_opp = p.offsets[opp] + p.anchors[opp] * range;
         p.anchors[side] = anchor;
@@ -209,10 +209,10 @@ fn anchors_for(r: &UiRect, offsets: [f32; 4], ps: [f32; 2], rtl: bool) -> Option
 
 /// Moves the node to `rect`: with `keep_offsets` by changing its anchors (unless the parent
 /// has no area), else by changing its offsets.
-fn move_to(world: &mut World, e: Entity, rect: UiRect, keep_offsets: bool) -> Result<(), String> {
-    let (me, parent) = current(world, e)?;
+fn move_to(registry: &mut Registry, e: Entity, rect: UiRect, keep_offsets: bool) -> Result<(), String> {
+    let (me, parent) = current(registry, e)?;
     let (ps, rtl) = (parent.rect.size, me.g.flags & GLOBAL_RTL != 0);
-    edit(world, e, |p| {
+    edit(registry, e, |p| {
         if !keep_offsets {
             p.offsets = offsets_for(&rect, p.anchors, ps, rtl);
         } else if let Some(a) = anchors_for(&rect, p.offsets, ps, rtl) {
@@ -224,22 +224,22 @@ fn move_to(world: &mut World, e: Entity, rect: UiRect, keep_offsets: bool) -> Re
 
 /// Moves the node's rect to `position` in its parent, keeping its size.
 pub fn set_position(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     position: [f32; 2],
     keep_offsets: bool,
 ) -> Result<(), String> {
-    let (me, _) = current(world, e)?;
+    let (me, _) = current(registry, e)?;
     let rect = UiRect {
         position,
         size: me.rect.size,
     };
-    move_to(world, e, rect, keep_offsets)
+    move_to(registry, e, rect, keep_offsets)
 }
 
 /// Resizes the node's rect from its current position, clamped to its minimum and maximum.
 pub fn set_size(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     size: [f32; 2],
     keep_offsets: bool,
@@ -247,9 +247,9 @@ pub fn set_size(
     if !size.iter().all(|v| v.is_finite()) {
         return Err(format!("size {size:?} is not finite"));
     }
-    let (me, _) = current(world, e)?;
-    let custom = world.get::<UiPlace>(e).map_or([0.0; 2], |p| p.min_size);
-    let content = super::content_min(world, e);
+    let (me, _) = current(registry, e)?;
+    let custom = registry.get::<UiPlace>(e).map_or([0.0; 2], |p| p.min_size);
+    let content = super::content_min(registry, e);
     let min: [f32; 2] = std::array::from_fn(|i| custom[i].max(content[i]));
     let size = std::array::from_fn(|i| {
         let s = size[i].max(min[i]);
@@ -263,24 +263,24 @@ pub fn set_size(
         position: me.rect.position,
         size,
     };
-    move_to(world, e, rect, keep_offsets)
+    move_to(registry, e, rect, keep_offsets)
 }
 
 /// Sets all anchors to the parent's top left and the offsets to `rect`.
-pub fn set_rect(world: &mut World, e: Entity, rect: UiRect) -> Result<(), String> {
-    edit(world, e, |p| p.anchors = [0.0; 4]);
-    move_to(world, e, rect, false)
+pub fn set_rect(registry: &mut Registry, e: Entity, rect: UiRect) -> Result<(), String> {
+    edit(registry, e, |p| p.anchors = [0.0; 4]);
+    move_to(registry, e, rect, false)
 }
 
 /// Sets the anchors of `preset` one side at a time (left, top, right, bottom).
 pub fn set_anchors_preset(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     preset: LayoutPreset,
     keep_offsets: bool,
 ) -> Result<(), String> {
     for (side, a) in preset.anchors().into_iter().enumerate() {
-        set_anchor(world, e, side, a, keep_offsets, true)?;
+        set_anchor(registry, e, side, a, keep_offsets, true)?;
     }
     Ok(())
 }
@@ -288,14 +288,14 @@ pub fn set_anchors_preset(
 /// Sets the offsets that put the node at `preset`'s place in its parent with its current
 /// anchors, inset by `margin`, keeping the size `mode` names.
 pub fn set_offsets_preset(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     preset: LayoutPreset,
     mode: PresetMode,
     margin: i32,
 ) -> Result<(), String> {
-    let (me, parent) = current(world, e)?;
-    let min_size = super::content_min(world, e);
+    let (me, parent) = current(registry, e)?;
+    let min_size = super::content_min(registry, e);
     let mut n = me.rect.size;
     if matches!(mode, PresetMode::MinSize | PresetMode::KeepHeight) {
         n[0] = min_size[0];
@@ -312,7 +312,7 @@ pub fn set_offsets_preset(
     };
     let m = margin as f32;
     let k = preset.anchors();
-    edit(world, e, |p| {
+    edit(registry, e, |p| {
         for (side, k) in k.into_iter().enumerate() {
             let (range, size) = if side % 2 == 0 {
                 (x, n[0])
@@ -335,59 +335,59 @@ pub fn set_offsets_preset(
 
 /// `set_anchors_preset` keeping offsets, then `set_offsets_preset`.
 pub fn set_anchors_and_offsets_preset(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     preset: LayoutPreset,
     mode: PresetMode,
     margin: i32,
 ) -> Result<(), String> {
-    set_anchors_preset(world, e, preset, true)?;
-    set_offsets_preset(world, e, preset, mode, margin)
+    set_anchors_preset(registry, e, preset, true)?;
+    set_offsets_preset(registry, e, preset, mode, margin)
 }
 
 /// Grow directions matching `preset`: away from the edges it anchors to.
 pub fn set_grow_direction_preset(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     preset: LayoutPreset,
 ) -> Result<(), String> {
-    tree::node(world, e)?;
+    tree::node(registry, e)?;
     let [l, t, r, b] = preset.anchors();
     let grow = |begin: f32, end: f32| match (begin, end) {
         (_, 0.0) => GROW_END,
         (1.0, _) => GROW_BEGIN,
         _ => GROW_BOTH,
     };
-    edit(world, e, |p| p.grow = [grow(l, r), grow(t, b)]);
+    edit(registry, e, |p| p.grow = [grow(l, r), grow(t, b)]);
     Ok(())
 }
 
 /// Changes `UiPlace` by `f` and, if that changed it, emits `size_flags_changed`.
 fn edit_size_flags(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&mut UiPlace),
 ) -> Result<(), String> {
-    tree::node(world, e)?;
-    let old = world.get::<UiPlace>(e).copied().unwrap_or_default();
-    edit(world, e, f);
-    if world.get::<UiPlace>(e) != Some(&old) {
-        let ev = events::event(world, "size_flags_changed", events::CAUSE_API, e);
-        events::emit(world, ev, &[]);
+    tree::node(registry, e)?;
+    let old = registry.get::<UiPlace>(e).copied().unwrap_or_default();
+    edit(registry, e, f);
+    if registry.get::<UiPlace>(e) != Some(&old) {
+        let ev = events::event(registry, "size_flags_changed", events::CAUSE_API, e);
+        events::emit(registry, ev, &[]);
     }
     Ok(())
 }
 
 /// Sets the size flags of one axis (0 horizontal, 1 vertical); a change emits
 /// `size_flags_changed`.
-pub fn set_size_flags(world: &mut World, e: Entity, axis: usize, flags: u8) -> Result<(), String> {
+pub fn set_size_flags(registry: &mut Registry, e: Entity, axis: usize, flags: u8) -> Result<(), String> {
     if axis > 1 {
         return Err(format!("axis {axis} is not 0 or 1"));
     }
-    edit_size_flags(world, e, |p| p.size_flags[axis] = flags)
+    edit_size_flags(registry, e, |p| p.size_flags[axis] = flags)
 }
 
 /// Sets the stretch ratio; a change emits `size_flags_changed`.
-pub fn set_stretch_ratio(world: &mut World, e: Entity, ratio: f32) -> Result<(), String> {
-    edit_size_flags(world, e, |p| p.stretch_ratio = ratio)
+pub fn set_stretch_ratio(registry: &mut Registry, e: Entity, ratio: f32) -> Result<(), String> {
+    edit_size_flags(registry, e, |p| p.stretch_ratio = ratio)
 }

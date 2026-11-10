@@ -3,7 +3,7 @@
 //! (`test_texture_progress_bar.cpp`).
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_platform::MouseButton::Left;
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim,
@@ -16,7 +16,7 @@ use luna_ui::*;
 fn ranged(ui: &mut UiTestApp) -> Entity {
     let root = ui.root;
     let e = ui.spawn("control", root);
-    ui.world().insert(e, (UiRange::default(),));
+    ui.registry().insert(e, (UiRange::default(),));
     e
 }
 
@@ -56,18 +56,18 @@ fn a_value_model_starts_at_zero_of_zero_to_a_hundred_in_steps_of_one() {
 fn values_clamp_to_the_range_unless_greater_or_lesser_values_are_allowed() {
     let mut ui = UiTestApp::new();
     let e = ranged(&mut ui);
-    set_max(ui.world(), e, 10.0).unwrap();
-    set_value(ui.world(), e, 20.0).unwrap();
+    set_max(ui.registry(), e, 10.0).unwrap();
+    set_value(ui.registry(), e, 20.0).unwrap();
     assert_eq!(value(&ui, e), 10.0);
     ui.get_mut::<UiRange>(e).allow_greater = true;
-    set_value(ui.world(), e, 20.0).unwrap();
+    set_value(ui.registry(), e, 20.0).unwrap();
     assert_eq!(value(&ui, e), 20.0);
-    set_min(ui.world(), e, 0.0).unwrap();
+    set_min(ui.registry(), e, 0.0).unwrap();
     ui.get_mut::<UiRange>(e).allow_lesser = false;
-    set_value(ui.world(), e, -5.0).unwrap();
+    set_value(ui.registry(), e, -5.0).unwrap();
     assert_eq!(value(&ui, e), 0.0);
     ui.get_mut::<UiRange>(e).allow_lesser = true;
-    set_value(ui.world(), e, -3.0).unwrap();
+    set_value(ui.registry(), e, -3.0).unwrap();
     assert_eq!(value(&ui, e), -3.0);
 }
 
@@ -132,10 +132,10 @@ fn a_new_value_emits_value_changed_once_and_a_silent_one_emits_nothing() {
     let e = ranged(&mut ui);
     ui.step();
     value_events(&mut ui);
-    set_value(ui.world(), e, 5.0).unwrap();
-    set_value(ui.world(), e, 5.0).unwrap();
+    set_value(ui.registry(), e, 5.0).unwrap();
+    set_value(ui.registry(), e, 5.0).unwrap();
     assert_eq!(value_events(&mut ui), [ev("value_changed", e, 5.0)]);
-    set_value_silent(ui.world(), e, 7.0).unwrap();
+    set_value_silent(ui.registry(), e, 7.0).unwrap();
     assert_eq!(value(&ui, e), 7.0);
     assert_eq!(value_events(&mut ui), []);
 }
@@ -146,22 +146,22 @@ fn a_new_minimum_emits_value_changed_before_changed() {
     let e = ranged(&mut ui);
     ui.step();
     value_events(&mut ui);
-    set_min(ui.world(), e, 10.0).unwrap();
+    set_min(ui.registry(), e, 10.0).unwrap();
     assert_eq!(
         value_events(&mut ui),
         [ev("value_changed", e, 10.0), ev("changed", e, 0.0)]
     );
-    set_min(ui.world(), e, 10.0).unwrap();
-    set_step(ui.world(), e, 1.0).unwrap();
+    set_min(ui.registry(), e, 10.0).unwrap();
+    set_step(ui.registry(), e, 1.0).unwrap();
     assert_eq!(value_events(&mut ui), [], "nothing changed");
-    set_max(ui.world(), e, 5.0).unwrap();
+    set_max(ui.registry(), e, 5.0).unwrap();
     let r = ui.get::<UiRange>(e);
     assert_eq!(r.max, 10.0, "the maximum is at least the minimum");
-    set_page(ui.world(), e, 50.0).unwrap();
+    set_page(ui.registry(), e, 50.0).unwrap();
     assert_eq!(ui.get::<UiRange>(e).page, 0.0, "the page fits the range");
-    set_max(ui.world(), e, 20.0).unwrap();
-    set_page(ui.world(), e, 4.0).unwrap();
-    set_step(ui.world(), e, 0.5).unwrap();
+    set_max(ui.registry(), e, 20.0).unwrap();
+    set_page(ui.registry(), e, 4.0).unwrap();
+    set_step(ui.registry(), e, 0.5).unwrap();
     assert_eq!(
         value_events(&mut ui),
         vec![ev("changed", e, 0.0); 4],
@@ -199,30 +199,30 @@ fn shared_ranges_hold_one_value_and_each_reports_its_change() {
     let a = ranged(&mut ui);
     let b = ranged(&mut ui);
     let c = ranged(&mut ui);
-    set_value(ui.world(), a, 30.0).unwrap();
+    set_value(ui.registry(), a, 30.0).unwrap();
     ui.step();
     value_events(&mut ui);
-    share(ui.world(), b, a).unwrap();
+    share(ui.registry(), b, a).unwrap();
     assert_eq!(value(&ui, b), 30.0);
     assert_eq!(
         value_events(&mut ui),
         [ev("changed", b, 0.0), ev("value_changed", b, 30.0)],
         "only the joining range reports"
     );
-    share(ui.world(), c, b).unwrap();
+    share(ui.registry(), c, b).unwrap();
     assert_eq!(
         ui.get::<UiRange>(c).share,
         Some(a),
         "sharing joins the group"
     );
     value_events(&mut ui);
-    set_value(ui.world(), c, 40.0).unwrap();
+    set_value(ui.registry(), c, 40.0).unwrap();
     assert_eq!([value(&ui, a), value(&ui, b), value(&ui, c)], [40.0; 3]);
     let got = value_events(&mut ui);
     assert_eq!(got.len(), 3, "one event per range: {got:?}");
     assert_eq!(got[0], ev("value_changed", c, 40.0), "the setter first");
-    unshare(ui.world(), b).unwrap();
-    set_value(ui.world(), a, 50.0).unwrap();
+    unshare(ui.registry(), b).unwrap();
+    set_value(ui.registry(), a, 50.0).unwrap();
     assert_eq!(
         [value(&ui, a), value(&ui, b), value(&ui, c)],
         [50.0, 40.0, 50.0]
@@ -238,10 +238,10 @@ fn rounding_belongs_to_the_range_that_sets_the_value() {
         ui.get_mut::<UiRange>(e).step = 0.0;
     }
     ui.get_mut::<UiRange>(b).rounded = true;
-    share(ui.world(), b, a).unwrap();
-    set_value(ui.world(), a, 2.4).unwrap();
+    share(ui.registry(), b, a).unwrap();
+    set_value(ui.registry(), a, 2.4).unwrap();
     assert_eq!(value(&ui, b), 2.4);
-    set_value(ui.world(), b, 2.4).unwrap();
+    set_value(ui.registry(), b, 2.4).unwrap();
     assert_eq!(value(&ui, a), 2.0);
 }
 
@@ -250,7 +250,7 @@ fn raw_writes_are_clamped_and_mirrored_without_events() {
     let mut ui = UiTestApp::new();
     let a = ranged(&mut ui);
     let b = ranged(&mut ui);
-    share(ui.world(), b, a).unwrap();
+    share(ui.registry(), b, a).unwrap();
     ui.step();
     value_events(&mut ui);
     ui.get_mut::<UiRange>(a).value = 250.0;
@@ -265,7 +265,7 @@ fn widget(kind: &str, size: [f32; 2]) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let e = ui.spawn(kind, root);
-    set_size(ui.world(), e, size, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     ui.step();
     ui.events();
     (ui, e)
@@ -356,22 +356,22 @@ fn arrows_on_a_focused_slider_step_it_instead_of_moving_the_focus() {
     let root = ui.root;
     // Directional focus stays within one top control.
     let page = ui.spawn("control", root);
-    set_size(ui.world(), page, [600.0, 100.0], false).unwrap();
+    set_size(ui.registry(), page, [600.0, 100.0], false).unwrap();
     let s = ui.spawn("hslider", page);
     let next = ui.spawn("control", page);
     for (e, x) in [(s, 0.0), (next, 300.0)] {
-        set_position(ui.world(), e, [x, 0.0], false).unwrap();
-        set_size(ui.world(), e, [216.0, 16.0], false).unwrap();
+        set_position(ui.registry(), e, [x, 0.0], false).unwrap();
+        set_size(ui.registry(), e, [216.0, 16.0], false).unwrap();
     }
     ui.get_mut::<UiFocus>(next).mode = FOCUS_ALL;
     ui.step();
-    grab_focus(ui.world(), s).unwrap();
+    grab_focus(ui.registry(), s).unwrap();
     ui.action("ui_right");
     ui.action("ui_right");
     ui.action("ui_left");
     assert_eq!(value(&ui, s), 1.0);
     assert_eq!(
-        focus_owner(ui.world(), root),
+        focus_owner(ui.registry(), root),
         Some(s),
         "the slider kept the focus"
     );
@@ -384,7 +384,7 @@ fn arrows_on_a_focused_slider_step_it_instead_of_moving_the_focus() {
     ui.action("ui_right");
     assert_eq!(value(&ui, s), 0.0);
     assert_eq!(
-        focus_owner(ui.world(), root),
+        focus_owner(ui.registry(), root),
         Some(next),
         "a fixed slider lets arrows navigate"
     );
@@ -452,10 +452,10 @@ fn smooth_scroll_bars_page_toward_the_target_over_frames() {
 }
 
 fn percentage_label(ui: &mut UiTestApp, p: Entity) -> Entity {
-    let part = ui.world().intern(PERCENTAGE_PART).0;
-    tree::children(ui.world(), p)
+    let part = ui.registry().intern(PERCENTAGE_PART).0;
+    tree::children(ui.registry(), p)
         .into_iter()
-        .find(|&c| ui.world().get::<UiPart>(c).is_some_and(|x| x.part == part))
+        .find(|&c| ui.registry().get::<UiPart>(c).is_some_and(|x| x.part == part))
         .expect("a percentage label")
 }
 
@@ -464,17 +464,17 @@ fn a_progress_bar_shows_its_rounded_percentage_in_a_label_line_tall() {
     let (mut ui, p) = widget("progress_bar", [100.0, 30.0]);
     assert_eq!(ui.get::<UiRange>(p).step, 0.01);
     let l = percentage_label(&mut ui, p);
-    assert_eq!(text::text(ui.world(), l), "0%");
+    assert_eq!(text::text(ui.registry(), l), "0%");
     let line = ui.get::<UiMeasure>(l).min[1];
     assert!(line > 10.0);
     assert_eq!(ui.get::<UiMeasure>(p).min, [4.0, 4.0 + line]);
-    set_value(ui.world(), p, 33.333).unwrap();
+    set_value(ui.registry(), p, 33.333).unwrap();
     ui.step();
-    assert_eq!(text::text(ui.world(), l), "33%");
+    assert_eq!(text::text(ui.registry(), l), "33%");
     ui.get_mut::<UiRange>(p).allow_greater = true;
-    set_value(ui.world(), p, 150.0).unwrap();
+    set_value(ui.registry(), p, 150.0).unwrap();
     ui.step();
-    assert_eq!(text::text(ui.world(), l), "150%");
+    assert_eq!(text::text(ui.registry(), l), "150%");
     ui.get_mut::<UiProgress>(p).show_percentage = false;
     ui.step();
     assert!(!ui.get::<UiCanvas>(l).visible);
@@ -487,7 +487,7 @@ fn an_indeterminate_progress_bar_sweeps_and_wraps_without_text() {
     ui.get_mut::<UiProgress>(p).indeterminate = true;
     ui.step();
     let l = percentage_label(&mut ui, p);
-    assert_eq!(text::text(ui.world(), l), "");
+    assert_eq!(text::text(ui.registry(), l), "");
     // The fill is 40 long: past 100 + 40 it starts again.
     ui.get_mut::<UiProgress>(p).offset = 1000.0;
     ui.step();
@@ -511,7 +511,7 @@ fn the_radial_initial_angle_wraps_into_a_turn() {
         (36000.0 + 30.5, 30.5),
         (-(36000.0 + 30.5), 360.0 - 30.5),
     ] {
-        set_radial_initial_angle(ui.world(), t, set).unwrap();
+        set_radial_initial_angle(ui.registry(), t, set).unwrap();
         let got = ui.get::<UiTextureProgress>(t).radial_initial_angle;
         assert!(
             (got - want).abs() < 1e-3,
@@ -523,12 +523,12 @@ fn the_radial_initial_angle_wraps_into_a_turn() {
 #[test]
 fn a_non_finite_radial_initial_angle_is_refused() {
     let (mut ui, t) = widget("texture_progress_bar", [0.0; 2]);
-    set_radial_initial_angle(ui.world(), t, 30.5).unwrap();
+    set_radial_initial_angle(ui.registry(), t, 30.5).unwrap();
     for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN] {
-        assert!(set_radial_initial_angle(ui.world(), t, bad).is_err());
+        assert!(set_radial_initial_angle(ui.registry(), t, bad).is_err());
         assert_eq!(ui.get::<UiTextureProgress>(t).radial_initial_angle, 30.5);
     }
-    set_fill_degrees(ui.world(), t, 500.0).unwrap();
+    set_fill_degrees(ui.registry(), t, 500.0).unwrap();
     assert_eq!(ui.get::<UiTextureProgress>(t).radial_fill_degrees, 360.0);
 }
 
@@ -537,8 +537,8 @@ fn a_texture_progress_bar_is_as_large_as_its_largest_texture_or_its_margins() {
     let (mut ui, t) = widget("texture_progress_bar", [0.0; 2]);
     assert_eq!(ui.get::<UiMeasure>(t).min, [1.0, 1.0]);
     assert_eq!(ui.get::<UiMouse>(t).filter, MOUSE_PASS);
-    let a = draw::spawn_texture(ui.world(), 64, 8, vec![255; 64 * 8 * 4]);
-    let b = draw::spawn_texture(ui.world(), 10, 32, vec![255; 10 * 32 * 4]);
+    let a = draw::spawn_texture(ui.registry(), 64, 8, vec![255; 64 * 8 * 4]);
+    let b = draw::spawn_texture(ui.registry(), 10, 32, vec![255; 10 * 32 * 4]);
     let tp = ui.get_mut::<UiTextureProgress>(t);
     tp.under = Some(a);
     tp.over = Some(b);
@@ -591,7 +591,7 @@ fn modules_set_values_through_the_api_table() {
         value: 42.4,
         silent: false,
     };
-    ui_api::range_set(&api, &mut ui.app.world, &set).unwrap();
+    ui_api::range_set(&api, &mut ui.app.registry, &set).unwrap();
     assert_eq!(value(&ui, s), 42.0);
     assert_eq!(
         take(&mut ui, &["value_changed"]),
@@ -602,7 +602,7 @@ fn modules_set_values_through_the_api_table() {
         silent: true,
         ..set
     };
-    ui_api::range_set(&api, &mut ui.app.world, &silent).unwrap();
+    ui_api::range_set(&api, &mut ui.app.registry, &silent).unwrap();
     assert_eq!(value(&ui, s), 7.0);
     assert_eq!(take(&mut ui, &["value_changed"]), []);
     let root = ui.root;
@@ -610,12 +610,12 @@ fn modules_set_values_through_the_api_table() {
         node: Some(root),
         ..set
     };
-    assert!(ui_api::range_set(&api, &mut ui.app.world, &nothing).is_err());
+    assert!(ui_api::range_set(&api, &mut ui.app.registry, &nothing).is_err());
 }
 
 /// The primitives node `kind`, `size` large, draws on the null backend after `setup`
 /// (style boxes and images only: a progress bar's text is its label's), back to front.
-fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut World, Entity)) -> Vec<UiPrim> {
+fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut Registry, Entity)) -> Vec<UiPrim> {
     let mut app = App::new();
     let config = RendererConfig {
         target: Target::Offscreen {
@@ -627,13 +627,13 @@ fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut World, Entity)) -> 
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [512.0; 2], 1.0);
-    let root = screen_root(&mut app.world).unwrap();
-    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
-    set_size(&mut app.world, e, size, false).unwrap();
-    setup(&mut app.world, e);
+    set_screen_size(&mut app.registry, [512.0; 2], 1.0);
+    let root = screen_root(&mut app.registry).unwrap();
+    let e = spawn(&mut app.registry, kind, Some(root)).unwrap();
+    set_size(&mut app.registry, e, size, false).unwrap();
+    setup(&mut app.registry, e);
     app.update();
-    let ui = UiDrawData::read(&app.world, root);
+    let ui = UiDrawData::read(&app.registry, root);
     let shapes = [PrimKind::StyleBox as u32, PrimKind::Image as u32];
     ui.order
         .iter()
@@ -679,7 +679,7 @@ fn a_scroll_bar_draws_its_track_and_a_grabber_as_long_as_the_page() {
 #[test]
 fn a_progress_bar_fills_from_its_start_or_from_its_end() {
     // The fill's minimum width of 4 is added to the rounded share of the rest.
-    let half = |w: &mut World, e: Entity| set_value(w, e, 50.0).unwrap();
+    let half = |w: &mut Registry, e: Entity| set_value(w, e, 50.0).unwrap();
     let p = drawn("progress_bar", [104.0, 30.0], half);
     assert_eq!(rects(&p), [[0.0, 0.0, 104.0, 30.0], [0.0, 0.0, 54.0, 30.0]]);
     let p = drawn("progress_bar", [104.0, 30.0], |w, e| {

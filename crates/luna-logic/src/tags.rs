@@ -1,4 +1,4 @@
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 
 /// How many tags an entity holds inline, in [`Tags`].
 pub const TAGS_MAX: usize = 15;
@@ -81,22 +81,22 @@ impl TagQuery {
     }
 
     /// Requires a tag in `tag`'s subtree.
-    pub fn all(mut self, world: &World, tag: &str) -> Self {
-        self.all.push(subtree(world, tag));
+    pub fn all(mut self, registry: &Registry, tag: &str) -> Self {
+        self.all.push(subtree(registry, tag));
         self
     }
 
     /// Requires a tag in the subtree of at least one of the `any` terms.
-    pub fn any(mut self, world: &World, tag: &str) -> Self {
+    pub fn any(mut self, registry: &Registry, tag: &str) -> Self {
         let any = self.any.get_or_insert_default();
-        any.extend(subtree(world, tag));
+        any.extend(subtree(registry, tag));
         any.sort_unstable();
         self
     }
 
     /// Rejects every tag in `tag`'s subtree.
-    pub fn none(mut self, world: &World, tag: &str) -> Self {
-        self.none.extend(subtree(world, tag));
+    pub fn none(mut self, registry: &Registry, tag: &str) -> Self {
+        self.none.extend(subtree(registry, tag));
         self.none.sort_unstable();
         self
     }
@@ -108,8 +108,8 @@ impl TagQuery {
     }
 
     /// Whether `e`'s tags match, the spilled ones included.
-    pub fn matches_entity(&self, world: &World, e: Entity) -> bool {
-        self.matches_ids(held(world, e))
+    pub fn matches_entity(&self, registry: &Registry, e: Entity) -> bool {
+        self.matches_ids(held(registry, e))
     }
 
     fn matches_ids(&self, tags: impl Iterator<Item = u32> + Clone) -> bool {
@@ -121,19 +121,19 @@ impl TagQuery {
 }
 
 /// Every tag `e` holds: the inline ones, then the spilled ones.
-pub fn tags_of(world: &World, e: Entity) -> impl Iterator<Item = Symbol> + '_ {
-    held(world, e).map(Symbol)
+pub fn tags_of(registry: &Registry, e: Entity) -> impl Iterator<Item = Symbol> + '_ {
+    held(registry, e).map(Symbol)
 }
 
 /// Whether `e` holds exactly `tag`, inline or spilled.
-pub fn has_tag(world: &World, e: Entity, tag: Symbol) -> bool {
-    held(world, e).any(|t| t == tag.0)
+pub fn has_tag(registry: &Registry, e: Entity, tag: Symbol) -> bool {
+    held(registry, e).any(|t| t == tag.0)
 }
 
 /// Adds `tag` to `e` (giving it [`Tags`] if it has none), spilling into [`TAGS_BLOB`] when the
 /// inline places are taken. False if `e` is dead.
-pub fn add_tag(world: &mut World, e: Entity, tag: Symbol) -> bool {
-    match world.get_mut::<Tags>(e) {
+pub fn add_tag(registry: &mut Registry, e: Entity, tag: Symbol) -> bool {
+    match registry.get_mut::<Tags>(e) {
         Some(t) => {
             if t.insert(tag) {
                 return true;
@@ -142,22 +142,22 @@ pub fn add_tag(world: &mut World, e: Entity, tag: Symbol) -> bool {
         None => {
             let mut t = Tags::default();
             t.insert(tag);
-            return world.insert(e, (t,));
+            return registry.insert(e, (t,));
         }
     }
-    let mut more = spilled(world, e);
+    let mut more = spilled(registry, e);
     if let Err(at) = more.binary_search(&tag.0) {
         more.insert(at, tag.0);
-        set_spilled(world, e, &more);
+        set_spilled(registry, e, &more);
     }
     true
 }
 
 /// Removes `tag` from `e`, inline or spilled; false if `e` did not hold it. A spilled tag moves
 /// into a freed inline place.
-pub fn remove_tag(world: &mut World, e: Entity, tag: Symbol) -> bool {
-    let mut more = spilled(world, e);
-    let Some(t) = world.get_mut::<Tags>(e) else {
+pub fn remove_tag(registry: &mut Registry, e: Entity, tag: Symbol) -> bool {
+    let mut more = spilled(registry, e);
+    let Some(t) = registry.get_mut::<Tags>(e) else {
         return false;
     };
     if t.remove(tag) {
@@ -171,14 +171,14 @@ pub fn remove_tag(world: &mut World, e: Entity, tag: Symbol) -> bool {
         };
         more.remove(at);
     }
-    set_spilled(world, e, &more);
+    set_spilled(registry, e, &more);
     true
 }
 
 /// The tags of `e`, inline then spilled.
-fn held(world: &World, e: Entity) -> impl Iterator<Item = u32> + Clone + '_ {
-    let inline = world.get::<Tags>(e).map_or(&[][..], Tags::held);
-    let blob = world.blob_id(TAGS_BLOB).and_then(|b| world.blob(e, b));
+fn held(registry: &Registry, e: Entity) -> impl Iterator<Item = u32> + Clone + '_ {
+    let inline = registry.get::<Tags>(e).map_or(&[][..], Tags::held);
+    let blob = registry.blob_id(TAGS_BLOB).and_then(|b| registry.blob(e, b));
     let (more, _) = blob.unwrap_or_default().as_chunks::<4>();
     inline
         .iter()
@@ -186,30 +186,30 @@ fn held(world: &World, e: Entity) -> impl Iterator<Item = u32> + Clone + '_ {
         .chain(more.iter().map(|&c| u32::from_le_bytes(c)))
 }
 
-fn spilled(world: &World, e: Entity) -> Vec<u32> {
-    let inline = world.get::<Tags>(e).map_or(0, |t| t.held().len());
-    held(world, e).skip(inline).collect()
+fn spilled(registry: &Registry, e: Entity) -> Vec<u32> {
+    let inline = registry.get::<Tags>(e).map_or(0, |t| t.held().len());
+    held(registry, e).skip(inline).collect()
 }
 
-fn set_spilled(world: &mut World, e: Entity, tags: &[u32]) {
-    let blob = world.register_blob(TAGS_BLOB);
+fn set_spilled(registry: &mut Registry, e: Entity, tags: &[u32]) {
+    let blob = registry.register_blob(TAGS_BLOB);
     if tags.is_empty() {
-        world.remove_blob(e, blob);
+        registry.remove_blob(e, blob);
     } else {
         let bytes: Vec<u8> = tags.iter().flat_map(|t| t.to_le_bytes()).collect();
-        world.set_blob(e, blob, bytes);
+        registry.set_blob(e, blob, bytes);
     }
 }
 
 /// `name` and every symbol below it, sorted; empty if `name` is not interned.
-fn subtree(world: &World, name: &str) -> Vec<u32> {
-    let Some(root) = world.symbol(name) else {
+fn subtree(registry: &Registry, name: &str) -> Vec<u32> {
+    let Some(root) = registry.symbol(name) else {
         return Vec::new();
     };
     // A dotted name is interned after its parent, so the subtree starts at `root`.
     let below =
-        |s: Symbol| std::iter::successors(Some(s), |&x| world.symbol_parent(x)).any(|x| x == root);
-    world
+        |s: Symbol| std::iter::successors(Some(s), |&x| registry.symbol_parent(x)).any(|x| x == root);
+    registry
         .symbols()
         .skip(root.0 as usize)
         .map(|(s, _)| s)

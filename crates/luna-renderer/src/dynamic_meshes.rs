@@ -6,7 +6,7 @@
 //! the frame has no dynamic mesh pass.
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
@@ -41,13 +41,13 @@ component! {
 }
 
 /// Gives entity `e` the vertices and indices of a [`DynamicMesh`].
-pub fn set_dynamic_mesh(world: &mut World, e: Entity, vertices: &[DynamicVertex], indices: &[u32]) {
+pub fn set_dynamic_mesh(registry: &mut Registry, e: Entity, vertices: &[DynamicVertex], indices: &[u32]) {
     let (v, i) = (
-        world.register_blob(DYNAMIC_VERTICES_BLOB),
-        world.register_blob(DYNAMIC_INDICES_BLOB),
+        registry.register_blob(DYNAMIC_VERTICES_BLOB),
+        registry.register_blob(DYNAMIC_INDICES_BLOB),
     );
-    world.set_blob(e, v, bytemuck::cast_slice::<_, u8>(vertices));
-    world.set_blob(e, i, bytemuck::cast_slice::<_, u8>(indices));
+    registry.set_blob(e, v, bytemuck::cast_slice::<_, u8>(vertices));
+    registry.set_blob(e, i, bytemuck::cast_slice::<_, u8>(indices));
 }
 
 /// Every drawable mesh of `meshes` packed into one vertex and one index array (indices rebased
@@ -60,16 +60,16 @@ pub(crate) struct Packed {
 }
 
 impl Packed {
-    pub fn new(world: &mut World, meshes: &[(Entity, DynamicMesh)]) -> Self {
+    pub fn new(registry: &mut Registry, meshes: &[(Entity, DynamicMesh)]) -> Self {
         let (vb, ib) = (
-            world.register_blob(DYNAMIC_VERTICES_BLOB),
-            world.register_blob(DYNAMIC_INDICES_BLOB),
+            registry.register_blob(DYNAMIC_VERTICES_BLOB),
+            registry.register_blob(DYNAMIC_INDICES_BLOB),
         );
         let mut p = Packed::default();
         for &(e, m) in meshes {
-            let vertices = world.blob(e, vb).unwrap_or_default();
+            let vertices = registry.blob(e, vb).unwrap_or_default();
             let n = (vertices.len() / size_of::<DynamicVertex>()) as u32;
-            let indices = words(world.blob(e, ib).unwrap_or_default());
+            let indices = words(registry.blob(e, ib).unwrap_or_default());
             let drawable = !indices.is_empty()
                 && indices.len().is_multiple_of(3)
                 && indices.iter().all(|&i| i < n);

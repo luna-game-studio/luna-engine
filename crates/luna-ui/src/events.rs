@@ -1,4 +1,4 @@
-//! UI events: records appended to the World event channel `UiEvent`, in two tiers.
+//! UI events: records appended to the Registry event channel `UiEvent`, in two tiers.
 //!
 //! - **Immediate** ([`emit`]): appended at once, where the change happens.
 //! - **Coalesced** ([`queue`]): one record per (node, kind) a frame, appended in tree order by
@@ -8,7 +8,7 @@
 //! by the layout pass in tree order, before the coalesced flush. Raw component writes never emit
 //! immediate events; the `luna_ui` setters emit what the same change in Godot emits.
 
-use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Missed, World};
+use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Missed, Registry};
 
 use crate::*;
 
@@ -77,8 +77,8 @@ pub(crate) struct Pending {
 
 impl Pending {
     /// Marks a coalesced event of `kind` from `source`, appended once at the end of the frame.
-    pub fn queue(&mut self, world: &mut World, kind: &str, cause: u32, source: Entity) {
-        let kind = world.intern(kind).0;
+    pub fn queue(&mut self, registry: &mut Registry, kind: &str, cause: u32, source: Entity) {
+        let kind = registry.intern(kind).0;
         if self.queued.insert((source, kind)) {
             self.list.push((source, kind, cause));
         }
@@ -86,11 +86,11 @@ impl Pending {
 }
 
 /// The `UiEvent` channel (8192 events, 1 MiB of payloads), registered on first use.
-pub fn channel(world: &mut World) -> ChannelId {
-    if let Some(id) = world.channel_id(UiEvent::NAME) {
+pub fn channel(registry: &mut Registry) -> ChannelId {
+    if let Some(id) = registry.channel_id(UiEvent::NAME) {
         return id;
     }
-    world
+    registry
         .register_channel(ChannelDesc {
             record: UiEvent::descriptor(),
             capacity: 8192,
@@ -100,38 +100,38 @@ pub fn channel(world: &mut World) -> ChannelId {
 }
 
 /// A record of `kind` from `source`, to fill in and pass to [`emit`].
-pub fn event(world: &mut World, kind: &str, cause: u32, source: Entity) -> UiEvent {
-    UiEvent::new(world.intern(kind).0, cause, source)
+pub fn event(registry: &mut Registry, kind: &str, cause: u32, source: Entity) -> UiEvent {
+    UiEvent::new(registry.intern(kind).0, cause, source)
 }
 
 /// Appends an immediate event and returns its sequence number (`seq` and `frame`, the frame
 /// number of `luna-ecs::Time` on the `luna.core` singleton, are filled in).
-pub fn emit(world: &mut World, mut ev: UiEvent, payload: &[u8]) -> u64 {
-    let ch = channel(world);
-    let core = world.find_singleton(luna_ecs::CORE);
+pub fn emit(registry: &mut Registry, mut ev: UiEvent, payload: &[u8]) -> u64 {
+    let ch = channel(registry);
+    let core = registry.find_singleton(luna_ecs::CORE);
     ev.frame = core
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0, |t| t.frame);
-    ev.seq = world.channel_cursor(ch).next;
-    world
+    ev.seq = registry.channel_cursor(ch).next;
+    registry
         .send_event(ch, ev.bytes(), payload)
         .expect("UiEvent records fit their channel")
 }
 
 /// [`emit`] of each of `evs` without payloads, in order.
-pub(crate) fn emit_all(world: &mut World, evs: Vec<UiEvent>) {
+pub(crate) fn emit_all(registry: &mut Registry, evs: Vec<UiEvent>) {
     if evs.is_empty() {
         return;
     }
-    let ch = channel(world);
-    let core = world.find_singleton(luna_ecs::CORE);
+    let ch = channel(registry);
+    let core = registry.find_singleton(luna_ecs::CORE);
     let frame = core
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0, |t| t.frame);
     for mut ev in evs {
         ev.frame = frame;
-        ev.seq = world.channel_cursor(ch).next;
-        world
+        ev.seq = registry.channel_cursor(ch).next;
+        registry
             .send_event(ch, ev.bytes(), &[])
             .expect("UiEvent records fit their channel");
     }
@@ -139,10 +139,10 @@ pub(crate) fn emit_all(world: &mut World, evs: Vec<UiEvent>) {
 
 /// Appends the coalesced events in tree order (roots, then parents before children). Nodes
 /// outside any root come last.
-pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
+pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
     pending.queued.clear();
     let mut pending = std::mem::take(&mut pending.list);
-    let roots = layout::roots(world);
+    let roots = layout::roots(registry);
     // Each parent's children by sibling position and each parent's path, worked out once.
     let mut positions: luna_ecs::EntityMap<luna_ecs::EntityMap<u32>> = Default::default();
     let mut paths: luna_ecs::EntityMap<Vec<u32>> = Default::default();
@@ -154,7 +154,7 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
             if let Some(p) = paths.get(&x) {
                 break p.clone();
             }
-            match tree::parent(world, x) {
+            match tree::parent(registry, x) {
                 Some(p) => {
                     up.push((x, p));
                     x = p;
@@ -169,7 +169,7 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
             paths.entry(p).or_insert_with(|| path.clone());
             let at = positions
                 .entry(p)
-                .or_insert_with(|| world.children(p).zip(0..).collect());
+                .or_insert_with(|| registry.children(p).zip(0..).collect());
             path.push(at.get(&x).copied().unwrap_or(0));
         }
         path
@@ -177,24 +177,24 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
     let mut keyed: Vec<_> = pending.drain(..).map(|p| (key(p.0), p)).collect();
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     for (_, (e, kind, cause)) in keyed {
-        if world.contains(e) {
-            emit(world, UiEvent::new(kind, cause, e), &[]);
+        if registry.contains(e) {
+            emit(registry, UiEvent::new(kind, cause, e), &[]);
         }
     }
 }
 
 /// A cursor at the end of the `UiEvent` channel: reading it returns events sent from now on.
-pub fn cursor(world: &mut World) -> EventCursor {
-    let ch = channel(world);
-    world.channel_cursor(ch)
+pub fn cursor(registry: &mut Registry) -> EventCursor {
+    let ch = channel(registry);
+    registry.channel_cursor(ch)
 }
 
 /// An event read from the log, with its payload.
 pub type Received = (UiEvent, Box<[u8]>);
 
 /// The events after the cursor with their payloads, oldest first.
-pub fn read(world: &World, cursor: &mut EventCursor) -> Result<Vec<Received>, Missed> {
-    Ok(world
+pub fn read(registry: &Registry, cursor: &mut EventCursor) -> Result<Vec<Received>, Missed> {
+    Ok(registry
         .read_events(cursor)?
         .map(|ev| (UiEvent::from_bytes(ev.record), ev.payload.into()))
         .collect())
@@ -204,13 +204,13 @@ pub fn read(world: &World, cursor: &mut EventCursor) -> Result<Vec<Received>, Mi
 /// `Commands` (spawn, despawn, reparent, show a window) are applied after that input is fully
 /// handled and before the next one, so no handler sees the tree change under it.
 pub fn dispatch<T>(
-    world: &mut World,
+    registry: &mut Registry,
     inputs: impl IntoIterator<Item = T>,
-    mut handle: impl FnMut(&mut World, &mut Commands, T),
+    mut handle: impl FnMut(&mut Registry, &mut Commands, T),
 ) {
     for input in inputs {
-        let mut cmds = world.commands();
-        handle(world, &mut cmds, input);
-        cmds.apply(world);
+        let mut cmds = registry.commands();
+        handle(registry, &mut cmds, input);
+        cmds.apply(registry);
     }
 }

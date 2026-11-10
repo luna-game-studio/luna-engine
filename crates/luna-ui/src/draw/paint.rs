@@ -2,7 +2,7 @@
 //! Rectangles, circles and lines are analytic primitives (anti-aliased in the shader);
 //! polylines, arcs and polygons are tessellated into triangles here.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_renderer::{PrimKind, UI_NO_TEXTURE, UiPrim, pack_color, prim_flags as pf};
 
 use super::cmd::*;
@@ -65,7 +65,7 @@ pub(crate) struct Painter<'a> {
     pub(crate) out: Painted,
     pub(crate) xform: u32,
     /// Reads the style boxes the drawing uses.
-    pub(crate) world: &'a World,
+    pub(crate) registry: &'a Registry,
     texture: &'a mut dyn FnMut(Entity) -> Option<TexRef>,
 }
 
@@ -73,13 +73,13 @@ pub(crate) struct Painter<'a> {
 /// (`None`: nothing is drawn with it).
 pub(crate) fn paint(
     bytes: &[u8],
-    world: &World,
+    registry: &Registry,
     texture: &mut dyn FnMut(Entity) -> Option<TexRef>,
 ) -> Painted {
     let mut p = Painter {
         out: Painted::default(),
         xform: 0,
-        world,
+        registry,
         texture,
     };
     for (op, words) in records(bytes) {

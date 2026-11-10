@@ -14,13 +14,13 @@ fn scroller(ui: &mut UiTestApp, size: [f32; 2], content: [f32; 2]) -> (Entity, E
     let sc = ui.spawn("scroll_container", ui.root);
     let child = ui.spawn("control", sc);
     ui.place(child).min_size = content;
-    set_size(ui.world(), sc, size, false).unwrap();
+    set_size(ui.registry(), sc, size, false).unwrap();
     ui.step();
     (sc, child)
 }
 
 fn bars_shown(ui: &mut UiTestApp, sc: Entity) -> [bool; 2] {
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     [ui.get::<UiCanvas>(h).visible, ui.get::<UiCanvas>(v).visible]
 }
 
@@ -31,7 +31,7 @@ fn set_modes(ui: &mut UiTestApp, sc: Entity, mode: u8) {
 }
 
 fn resize(ui: &mut UiTestApp, sc: Entity, size: [f32; 2]) {
-    set_size(ui.world(), sc, size, false).unwrap();
+    set_size(ui.registry(), sc, size, false).unwrap();
     ui.step();
 }
 
@@ -48,8 +48,8 @@ fn a_scroll_container_starts_with_auto_modes_clipping_and_hidden_bars_for_small_
     assert!(!s.horizontal_by_default);
     assert!(!s.draw_focus_border);
     assert!(ui.get::<UiCanvas>(sc).clip_contents);
-    assert_eq!(scroll_offset(ui.world(), sc).unwrap(), [0, 0]);
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    assert_eq!(scroll_offset(ui.registry(), sc).unwrap(), [0, 0]);
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     assert_ne!(h, v);
     assert_eq!(bars_shown(&mut ui, sc), [false, false]);
 }
@@ -60,7 +60,7 @@ fn each_scroll_mode_shows_its_bars_and_disabled_axes_never_scroll() {
     let (sc, content) = scroller(&mut ui, [50.0, 50.0], [100.0, 100.0]);
     let target = ui.spawn("control", content);
     ui.place(target).min_size = [20.0, 20.0];
-    set_position(ui.world(), target, [80.0, 80.0], false).unwrap();
+    set_position(ui.registry(), target, [80.0, 80.0], false).unwrap();
     ui.step();
     assert_eq!(bars_shown(&mut ui, sc), [true, true]);
     resize(&mut ui, sc, [150.0, 150.0]);
@@ -69,11 +69,11 @@ fn each_scroll_mode_shows_its_bars_and_disabled_axes_never_scroll() {
     set_modes(&mut ui, sc, SCROLL_MODE_DISABLED);
     resize(&mut ui, sc, [50.0, 50.0]);
     assert_eq!(bars_shown(&mut ui, sc), [false, false]);
-    set_scroll(ui.world(), sc, 0, 0).unwrap();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
-    ensure_control_visible(ui.world(), sc, target).unwrap();
+    set_scroll(ui.registry(), sc, 0, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
+    ensure_control_visible(ui.registry(), sc, target).unwrap();
     ui.step();
-    assert_eq!(scroll_offset(ui.world(), sc).unwrap(), [0, 0]);
+    assert_eq!(scroll_offset(ui.registry(), sc).unwrap(), [0, 0]);
     resize(&mut ui, sc, [150.0, 150.0]);
     assert_eq!(bars_shown(&mut ui, sc), [false, false]);
 
@@ -86,14 +86,14 @@ fn each_scroll_mode_shows_its_bars_and_disabled_axes_never_scroll() {
     set_modes(&mut ui, sc, SCROLL_MODE_SHOW_NEVER);
     resize(&mut ui, sc, [50.0, 50.0]);
     assert_eq!(bars_shown(&mut ui, sc), [false, false]);
-    set_scroll(ui.world(), sc, 0, 0).unwrap();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
-    ensure_control_visible(ui.world(), sc, target).unwrap();
+    set_scroll(ui.registry(), sc, 0, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
+    ensure_control_visible(ui.registry(), sc, target).unwrap();
     ui.step();
-    let [x, y] = scroll_offset(ui.world(), sc).unwrap();
+    let [x, y] = scroll_offset(ui.registry(), sc).unwrap();
     assert!(x > 0 && y > 0, "{x} {y}");
-    set_scroll(ui.world(), sc, 0, 0).unwrap();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    set_scroll(ui.registry(), sc, 0, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
     resize(&mut ui, sc, [150.0, 150.0]);
     assert_eq!(bars_shown(&mut ui, sc), [false, false]);
 
@@ -108,9 +108,9 @@ fn each_scroll_mode_shows_its_bars_and_disabled_axes_never_scroll() {
 fn the_scroll_position_and_the_settings_round_trip() {
     let mut ui = UiTestApp::new();
     let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    set_scroll(ui.world(), sc, 0, 25).unwrap();
-    set_scroll(ui.world(), sc, 1, 35).unwrap();
-    assert_eq!(scroll_offset(ui.world(), sc).unwrap(), [25, 35]);
+    set_scroll(ui.registry(), sc, 0, 25).unwrap();
+    set_scroll(ui.registry(), sc, 1, 35).unwrap();
+    assert_eq!(scroll_offset(ui.registry(), sc).unwrap(), [25, 35]);
 
     let s = ui.get_mut::<UiScroll>(sc);
     s.custom_step = [7.0, 9.0];
@@ -127,7 +127,7 @@ fn the_scroll_position_and_the_settings_round_trip() {
     assert!(s.horizontal_by_default && s.follow_focus && s.tile_hint && s.draw_focus_border);
     assert_eq!(s.hint_mode, SCROLL_HINT_MODE_ALL);
     // The bars take the custom steps.
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     assert_eq!(ui.get::<widgets::range::UiScrollBar>(h).custom_step, 7.0);
     assert_eq!(ui.get::<widgets::range::UiScrollBar>(v).custom_step, 9.0);
 }
@@ -135,7 +135,7 @@ fn the_scroll_position_and_the_settings_round_trip() {
 /// The visible part of the content (left, top, right, bottom) in content coordinates, as
 /// Godot's test computes it.
 fn view(ui: &mut UiTestApp, sc: Entity) -> [f32; 4] {
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     let side = if ui.get::<UiCanvas>(v).visible {
         ui.size(v)[0]
     } else {
@@ -146,7 +146,7 @@ fn view(ui: &mut UiTestApp, sc: Entity) -> [f32; 4] {
     } else {
         0.0
     };
-    let [x, y] = scroll_offset(ui.world(), sc).unwrap().map(|v| v as f32);
+    let [x, y] = scroll_offset(ui.registry(), sc).unwrap().map(|v| v as f32);
     let size = ui.size(sc);
     [x, y, x + size[0] - side, y + size[1] - bottom]
 }
@@ -158,13 +158,13 @@ fn ensure_control_visible_and_follow_focus_reveal_the_target_whole() {
     let target = ui.spawn("control", content);
     ui.get_mut::<UiFocus>(target).mode = FOCUS_ALL;
     ui.place(target).min_size = [20.0, 20.0];
-    set_position(ui.world(), target, [260.0, 250.0], false).unwrap();
-    set_scroll(ui.world(), sc, 0, 0).unwrap();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    set_position(ui.registry(), target, [260.0, 250.0], false).unwrap();
+    set_scroll(ui.registry(), sc, 0, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
     ui.step();
-    assert_eq!(scroll_offset(ui.world(), sc).unwrap(), [0, 0]);
+    assert_eq!(scroll_offset(ui.registry(), sc).unwrap(), [0, 0]);
 
-    ensure_control_visible(ui.world(), sc, target).unwrap();
+    ensure_control_visible(ui.registry(), sc, target).unwrap();
     ui.step();
     let [l, t, r, b] = view(&mut ui, sc);
     assert!(l > 0.0 && t > 0.0);
@@ -173,11 +173,11 @@ fn ensure_control_visible_and_follow_focus_reveal_the_target_whole() {
     // The content moved by the scroll position.
     assert_eq!(ui.position(content), [-l, -t]);
 
-    set_scroll(ui.world(), sc, 0, 0).unwrap();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    set_scroll(ui.registry(), sc, 0, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
     ui.get_mut::<UiScroll>(sc).follow_focus = true;
     ui.step();
-    grab_focus(ui.world(), target).unwrap();
+    grab_focus(ui.registry(), target).unwrap();
     ui.step();
     let [l, t, r, b] = view(&mut ui, sc);
     assert!(l > 0.0 && t > 0.0);
@@ -186,11 +186,11 @@ fn ensure_control_visible_and_follow_focus_reveal_the_target_whole() {
 
     // Only descendants can be revealed.
     let root = ui.root;
-    assert!(ensure_control_visible(ui.world(), sc, root).is_err());
+    assert!(ensure_control_visible(ui.registry(), sc, root).is_err());
 }
 
 fn bar_min(ui: &mut UiTestApp, sc: Entity) -> [[f32; 2]; 2] {
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     [ui.get::<UiMeasure>(h).min, ui.get::<UiMeasure>(v).min]
 }
 
@@ -202,7 +202,7 @@ fn range(ui: &mut UiTestApp, bar: Entity) -> UiRange {
 fn the_bars_run_along_the_bottom_and_the_end_and_their_page_is_the_view() {
     let mut ui = UiTestApp::new();
     let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     let [hm, vm] = bar_min(&mut ui, sc);
     assert!(hm[1] > 0.0 && vm[0] > 0.0);
     assert_eq!(ui.position(h), [0.0, 100.0 - hm[1]]);
@@ -220,10 +220,10 @@ fn the_bars_run_along_the_bottom_and_the_end_and_their_page_is_the_view() {
     );
 
     // The scroll position clamps to the end of the range.
-    set_scroll(ui.world(), sc, 1, 1000).unwrap();
+    set_scroll(ui.registry(), sc, 1, 1000).unwrap();
     ui.step();
     assert_eq!(
-        scroll_offset(ui.world(), sc).unwrap()[1],
+        scroll_offset(ui.registry(), sc).unwrap()[1],
         (300.0 - vr.page) as i32
     );
     // A larger view pulls the position back.
@@ -264,7 +264,7 @@ fn under_rtl_the_vertical_bar_and_the_room_it_takes_are_on_the_left() {
     let (sc, child) = scroller(&mut ui, [100.0, 100.0], [20.0, 300.0]);
     ui.place(sc).layout_dir = DIR_RTL;
     ui.step();
-    let [_, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [_, v] = scroll_bars(ui.registry(), sc).unwrap();
     let [_, vm] = bar_min(&mut ui, sc);
     assert_eq!(ui.position(v), [0.0, 0.0]);
     assert_eq!(ui.position(child)[0], vm[0]);
@@ -291,7 +291,7 @@ fn disabled_and_maximize_first_axes_hold_the_content_in_the_minimum() {
 fn the_wheel_scrolls_an_eighth_of_the_page_per_line_and_reports_the_bar_scrolling() {
     let mut ui = UiTestApp::new();
     let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     let page = range(&mut ui, v).page;
     ui.events();
     ui.wheel([50.0, 50.0], [0.0, -2.0]);
@@ -317,17 +317,17 @@ fn the_wheel_over_a_button_scrolls_the_container_and_over_a_slider_moves_both() 
     let mut ui = UiTestApp::new();
     let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
     let b = ui.spawn("button", child);
-    set_size(ui.world(), b, [80.0, 20.0], false).unwrap();
+    set_size(ui.registry(), b, [80.0, 20.0], false).unwrap();
     let s = ui.spawn("hslider", child);
-    set_position(ui.world(), s, [0.0, 40.0], false).unwrap();
-    set_size(ui.world(), s, [80.0, 16.0], false).unwrap();
-    luna_ui::widgets::range::set_value(ui.world(), s, 50.0).unwrap();
+    set_position(ui.registry(), s, [0.0, 40.0], false).unwrap();
+    set_size(ui.registry(), s, [80.0, 16.0], false).unwrap();
+    luna_ui::widgets::range::set_value(ui.registry(), s, 50.0).unwrap();
     ui.step();
-    let [_, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [_, v] = scroll_bars(ui.registry(), sc).unwrap();
     ui.wheel([40.0, 10.0], [0.0, -1.0]);
     let step = range(&mut ui, v).value;
     assert!(step > 0.0);
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
     ui.step();
     // The slider takes the wheel without accepting it, so the container scrolls too.
     ui.wheel([40.0, 48.0], [0.0, -1.0]);
@@ -339,7 +339,7 @@ fn the_wheel_over_a_button_scrolls_the_container_and_over_a_slider_moves_both() 
 fn without_a_vertical_bar_the_wheel_scrolls_sideways() {
     let mut ui = UiTestApp::new();
     let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 20.0]);
-    let [h, _] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, _] = scroll_bars(ui.registry(), sc).unwrap();
     let page = range(&mut ui, h).page;
     ui.wheel([50.0, 50.0], [0.0, -1.0]);
     assert_eq!(range(&mut ui, h).value, page / 8.0);
@@ -349,7 +349,7 @@ fn without_a_vertical_bar_the_wheel_scrolls_sideways() {
 fn a_container_at_its_end_lets_the_wheel_go_on_to_the_one_around_it() {
     let mut ui = UiTestApp::new();
     let outer = ui.spawn("scroll_container", ui.root);
-    set_size(ui.world(), outer, [200.0, 200.0], false).unwrap();
+    set_size(ui.registry(), outer, [200.0, 200.0], false).unwrap();
     let column = ui.spawn("vbox", outer);
     ui.place(column).min_size = [100.0, 600.0];
     let inner = ui.spawn("scroll_container", column);
@@ -357,13 +357,13 @@ fn a_container_at_its_end_lets_the_wheel_go_on_to_the_one_around_it() {
     let deep = ui.spawn("control", inner);
     ui.place(deep).min_size = [20.0, 300.0];
     ui.step();
-    let [_, ov] = scroll_bars(ui.world(), outer).unwrap();
-    let [_, iv] = scroll_bars(ui.world(), inner).unwrap();
+    let [_, ov] = scroll_bars(ui.registry(), outer).unwrap();
+    let [_, iv] = scroll_bars(ui.registry(), inner).unwrap();
     ui.wheel([50.0, 50.0], [0.0, -1.0]);
     assert!(range(&mut ui, iv).value > 0.0);
     assert_eq!(range(&mut ui, ov).value, 0.0);
     // At its end the inner container lets the wheel through.
-    set_scroll(ui.world(), inner, 1, 1000).unwrap();
+    set_scroll(ui.registry(), inner, 1, 1000).unwrap();
     ui.step();
     ui.wheel([50.0, 50.0], [0.0, -1.0]);
     assert!(range(&mut ui, ov).value > 0.0);
@@ -373,7 +373,7 @@ fn a_container_at_its_end_lets_the_wheel_go_on_to_the_one_around_it() {
 fn pan_gestures_scroll_by_their_share_of_the_page() {
     let mut ui = UiTestApp::new();
     let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    let [h, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [h, v] = scroll_bars(ui.registry(), sc).unwrap();
     let (hp, vp) = (range(&mut ui, h).page, range(&mut ui, v).page);
     ui.input(vec![luna_platform::InputEvent::PanGesture {
         x: 50.0,
@@ -393,7 +393,7 @@ fn finger(ui: &mut UiTestApp, phase: luna_platform::TouchPhase, at: [f32; 2]) {
 fn touch_scroller(ui: &mut UiTestApp) -> (Entity, Entity, Entity) {
     let (sc, child) = scroller(ui, [100.0, 100.0], [20.0, 300.0]);
     ui.get_mut::<UiMouse>(child).filter = MOUSE_PASS;
-    let [_, v] = scroll_bars(ui.world(), sc).unwrap();
+    let [_, v] = scroll_bars(ui.registry(), sc).unwrap();
     ui.events();
     (sc, child, v)
 }
@@ -468,18 +468,18 @@ fn setting_the_scroll_position_ends_a_drag() {
     finger(&mut ui, Started, [10.0, 80.0]);
     finger(&mut ui, Moved, [10.0, 60.0]);
     ui.events();
-    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    set_scroll(ui.registry(), sc, 1, 0).unwrap();
     assert_events!(ui, "scroll_ended", [sc]);
     assert!(!ui.get::<UiScroll>(sc).touching);
 }
 
 /// The part of `sc` named `name`.
 fn part(ui: &mut UiTestApp, sc: Entity, name: &str) -> Entity {
-    let sym = ui.world().intern(name).0;
-    let kids = tree::children(ui.world(), sc);
+    let sym = ui.registry().intern(name).0;
+    let kids = tree::children(ui.registry(), sc);
     *kids
         .iter()
-        .find(|&&k| ui.world().get::<UiPart>(k).is_some_and(|p| p.part == sym))
+        .find(|&&k| ui.registry().get::<UiPart>(k).is_some_and(|p| p.part == sym))
         .unwrap()
 }
 
@@ -504,10 +504,10 @@ fn hints_show_at_the_edges_with_more_content_and_none_while_both_axes_scroll() {
     assert!(t.texture.is_some() && t.flip_v && !t.flip_h);
     assert_eq!(ui.position(br)[1] + ui.size(br)[1], 100.0);
     assert_eq!(ui.size(br)[0], 100.0);
-    set_scroll(ui.world(), sc, 1, 50).unwrap();
+    set_scroll(ui.registry(), sc, 1, 50).unwrap();
     ui.step();
     assert_eq!(hints_shown(&mut ui, sc), [true, true]);
-    set_scroll(ui.world(), sc, 1, 1000).unwrap();
+    set_scroll(ui.registry(), sc, 1, 1000).unwrap();
     ui.step();
     assert_eq!(hints_shown(&mut ui, sc), [true, false]);
     ui.get_mut::<UiScroll>(sc).hint_mode = SCROLL_HINT_MODE_BOTTOM_AND_RIGHT;
@@ -537,10 +537,10 @@ fn the_focus_border_insets_the_content_and_shows_while_a_descendant_has_the_focu
     assert_eq!(ui.position(child), [4.0, 4.0]);
     let ring = part(&mut ui, sc, FOCUS_PART);
     assert!(!ui.get::<UiCanvas>(ring).visible);
-    grab_focus(ui.world(), child).unwrap();
+    grab_focus(ui.registry(), child).unwrap();
     ui.step();
     assert!(ui.get::<UiCanvas>(ring).visible);
-    release_focus(ui.world(), child);
+    release_focus(ui.registry(), child);
     ui.step();
     assert!(!ui.get::<UiCanvas>(ring).visible);
 }
@@ -552,10 +552,10 @@ fn the_api_table_scrolls_and_reveals() {
     let (sc, content) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
     let target = ui.spawn("control", content);
     ui.place(target).min_size = [20.0, 20.0];
-    set_position(ui.world(), target, [260.0, 250.0], false).unwrap();
+    set_position(ui.registry(), target, [260.0, 250.0], false).unwrap();
     ui.step();
     let api = ui.app.api(scroll_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let set = |node, value, vertical| widgets::scroll::ScrollSet {
         node: Some(node),
         value,
@@ -571,7 +571,7 @@ fn the_api_table_scrolls_and_reveals() {
     let [x, y] = scroll_offset(w, sc).unwrap();
     assert!(x > 0 && y > 30);
     let root = ui.root;
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let bad = scroll_api::ensure_visible(&api, &mut *w, &ensure(root));
     assert_eq!(bad.err(), Some(INVALID));
     let missing = scroll_api::set_scroll(&api, &mut *w, &set(root, 0, 0));
@@ -591,14 +591,14 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// The rects of the drawn style boxes, back to front.
 fn boxes(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let boxes = prims.filter(|p| p.kind_flags & 0xff == PrimKind::StyleBox as u32);
     boxes.map(|p| p.rect).collect()
@@ -607,7 +607,7 @@ fn boxes(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn the_bars_and_the_focus_ring_are_drawn_over_the_content() {
     let mut app = drawing_app();
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let root = screen_root(w).unwrap();
     let sc = spawn(w, "scroll_container", Some(root)).unwrap();
     set_size(w, sc, [100.0, 100.0], false).unwrap();
@@ -620,7 +620,7 @@ fn the_bars_and_the_focus_ring_are_drawn_over_the_content() {
     // The content's panel first (in its own space), then each bar's track and grabber.
     assert_eq!(drawn[0], [0.0, 0.0, 300.0, 300.0]);
     assert_eq!(drawn.len(), 5, "{drawn:?}");
-    grab_focus(&mut app.world, content).unwrap();
+    grab_focus(&mut app.registry, content).unwrap();
     app.update();
     let drawn = boxes(&mut app);
     assert_eq!(drawn.len(), 6, "{drawn:?}");

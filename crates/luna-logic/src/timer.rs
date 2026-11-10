@@ -1,4 +1,4 @@
-use luna_ecs::{ChannelId, Component, Entity, World, component};
+use luna_ecs::{ChannelId, Component, Entity, Registry, component};
 
 /// `Timer::flags`: start again after firing instead of finishing.
 pub const TIMER_REPEAT: u32 = 1;
@@ -97,9 +97,9 @@ impl TimerFired {
     }
 }
 
-/// The `TimerFired` channel. Panics if `luna.logic` never loaded in this World.
-pub fn timer_channel(world: &World) -> ChannelId {
-    world
+/// The `TimerFired` channel. Panics if `luna.logic` never loaded in this Registry.
+pub fn timer_channel(registry: &Registry) -> ChannelId {
+    registry
         .channel_id(TimerFired::NAME)
         .expect("luna.logic registers the TimerFired channel at load")
 }

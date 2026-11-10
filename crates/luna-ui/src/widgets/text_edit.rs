@@ -2,7 +2,7 @@
 //! and search.
 //!
 //! The text is the node's `luna-ui::text` blob and its carets the `luna-ui::carets` blob; the
-//! editing model is a `luna_text::MultilineBuffer` kept per node in the World resource
+//! editing model is a `luna_text::MultilineBuffer` kept per node in the Registry resource
 //! [`UiTextAreas`] with its undo history. Code edits through [`text_edit`], which hands it the
 //! buffer measured in the node's theme font and turns what the edit did into events:
 //! `lines_edited_from` (`i0` from, `i1` to) and `text_set` at once, `text_changed` and
@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_text::{
     Caret, ColumnMetrics, LineCache, LineMetrics, MultilineBuffer, MultilineEdit, SelectionMode,
     ShapedMetrics, TextEvent, TextStyle,
@@ -293,7 +293,7 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, WRONG_PHASE};
-    let node = |w: &World, e: Option<Entity>| {
+    let node = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<UiTextArea>(e).is_some())
     };
     macro_rules! input {
@@ -301,7 +301,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<$t>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(e) = node(w, i.node) else {
@@ -437,7 +437,7 @@ pub(crate) struct AreaState {
     pub(crate) code: super::code_edit::CodeState,
 }
 
-/// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
+/// The text edits' buffers and undo histories (module memory kept in the Registry, rebuilt from
 /// the blobs when missing), and the coalesced events waiting for the end of the frame.
 pub(crate) static AREAS: luna_app::Slot<UiTextAreas> = luna_app::Slot::new();
 
@@ -448,22 +448,22 @@ pub struct UiTextAreas {
     events: Option<luna_ecs::EventCursor>,
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTextArea>();
-    world.register_blob(CARETS_BLOB);
-    world.register_blob(WORD_SEPARATORS_BLOB);
-    world.register_blob(gutters::GUTTERS_BLOB);
-    world.register_blob(gutters::LINE_GUTTERS_BLOB);
-    world.register_blob(gutters::LINE_BACKGROUNDS_BLOB);
-    world.register_blob(SEARCH_TEXT_BLOB);
-    world.register_blob(HIGHLIGHTS_BLOB);
-    world.register::<draw::UiTextEditPaint>();
-    super::code_edit::register(world);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTextArea>();
+    registry.register_blob(CARETS_BLOB);
+    registry.register_blob(WORD_SEPARATORS_BLOB);
+    registry.register_blob(gutters::GUTTERS_BLOB);
+    registry.register_blob(gutters::LINE_GUTTERS_BLOB);
+    registry.register_blob(gutters::LINE_BACKGROUNDS_BLOB);
+    registry.register_blob(SEARCH_TEXT_BLOB);
+    registry.register_blob(HIGHLIGHTS_BLOB);
+    registry.register::<draw::UiTextEditPaint>();
+    super::code_edit::register(registry);
 }
 
 /// Defines the kind `text_edit` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "text_edit", "TextEdit") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "text_edit", "TextEdit") {
         let mouse = UiMouse {
             filter: MOUSE_STOP,
             cursor: CURSOR_IBEAM,
@@ -473,12 +473,12 @@ pub(crate) fn define_kinds(world: &mut World) {
             mode: FOCUS_ALL,
             ..UiFocus::default()
         };
-        world.insert(
+        registry.insert(
             e,
             (UiTextEdit::default(), UiTextArea::default(), mouse, focus),
         );
     }
-    super::code_edit::define_kinds(world);
+    super::code_edit::define_kinds(registry);
 }
 
 fn carets_bytes(carets: &[Caret]) -> Vec<u8> {
@@ -504,20 +504,20 @@ fn carets_from(bytes: &[u8]) -> Vec<[i64; 5]> {
     words.as_chunks::<5>().0.to_vec()
 }
 
-fn blob(world: &mut World, e: Entity, name: &str) -> Vec<u8> {
-    let id = world.register_blob(name);
-    world.blob(e, id).unwrap_or_default().to_vec()
+fn blob(registry: &mut Registry, e: Entity, name: &str) -> Vec<u8> {
+    let id = registry.register_blob(name);
+    registry.blob(e, id).unwrap_or_default().to_vec()
 }
 
 /// Runs `f` on `area` with `e`'s theme font measuring its lines, wrapped as its view says (one
 /// unit per char, never wrapped, without the text cache).
 pub(crate) fn run<R>(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     area: &mut Area,
     f: impl FnOnce(&mut MultilineEdit) -> R,
 ) -> R {
-    measured(world, e, area, |m, b, _| match m {
+    measured(registry, e, area, |m, b, _| match m {
         Some(m) => f(&mut b.edit(m)),
         None => f(&mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics)),
     })
@@ -526,7 +526,7 @@ pub(crate) fn run<R>(
 /// Runs `f` with `area`'s line metrics (`e`'s theme font, tabs and wrap; `None` without the
 /// text cache), buffer and state.
 fn measured<R>(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     area: &mut Area,
     f: impl FnOnce(Option<&mut ShapedMetrics>, &mut MultilineBuffer, &mut AreaState) -> R,
@@ -538,11 +538,11 @@ fn measured<R>(
         state,
         ..
     } = area;
-    match text::theme_font(world, e) {
+    match text::theme_font(registry, e) {
         Some((t, font, size)) => {
             let db = t.db();
             let style = TextStyle::new(font, size);
-            let wrap = view::wrap(world, e);
+            let wrap = view::wrap(registry, e);
             let mut m = ShapedMetrics::new(db, style, tab, cache).wrapped(wrap);
             f(Some(&mut m), buffer, state)
         }
@@ -553,62 +553,62 @@ fn measured<R>(
 /// Runs `f` on text edit `e`'s line metrics, buffer and state (see [`measured`]) without
 /// reporting anything; `None` if `e` is no text edit.
 pub(crate) fn with_area<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(Option<&mut ShapedMetrics>, &mut MultilineBuffer, &mut AreaState) -> R,
 ) -> Option<R> {
-    let mut area = load(world, e)?;
-    let r = measured(world, e, &mut area, f);
+    let mut area = load(registry, e)?;
+    let r = measured(registry, e, &mut area, f);
     let happened = area.buffer.take_events();
     gutters::follow_lines(&mut area.state.gutters, &happened);
-    store(world, e, area);
-    report(world, e, happened, CAUSE_API);
+    store(registry, e, area);
+    report(registry, e, happened, CAUSE_API);
     Some(r)
 }
 
 /// Reads text edit `e`'s state; `None` if it has none yet.
-pub(crate) fn state<R>(world: &World, e: Entity, f: impl FnOnce(&AreaState) -> R) -> Option<R> {
-    let areas = AREAS.read(world)?;
+pub(crate) fn state<R>(registry: &Registry, e: Entity, f: impl FnOnce(&AreaState) -> R) -> Option<R> {
+    let areas = AREAS.read(registry)?;
     areas.areas.get(&e).map(|a| f(&a.state))
 }
 
 /// Reads text edit `e`'s buffer and state as last stored; `None` if it has none yet.
 pub(crate) fn peek<R>(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     f: impl FnOnce(&MultilineBuffer, &AreaState) -> R,
 ) -> Option<R> {
-    let areas = AREAS.read(world)?;
+    let areas = AREAS.read(registry)?;
     areas.areas.get(&e).map(|a| f(&a.buffer, &a.state))
 }
 
 /// Text edit `e`'s model as last stored, without syncing it; `None` if it has none yet.
 pub(crate) fn area_mut<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&mut Area) -> R,
 ) -> Option<R> {
-    let mut areas = AREAS.write(world)?;
+    let mut areas = AREAS.write(registry)?;
     areas.areas.get_mut(&e).map(f)
 }
 
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
-fn load(world: &mut World, e: Entity) -> Option<Area> {
-    let (&te, &ta) = (world.get::<UiTextEdit>(e)?, world.get::<UiTextArea>(e)?);
-    let mut areas = AREAS.take(world).unwrap_or_default();
+fn load(registry: &mut Registry, e: Entity) -> Option<Area> {
+    let (&te, &ta) = (registry.get::<UiTextEdit>(e)?, registry.get::<UiTextArea>(e)?);
+    let mut areas = AREAS.take(registry).unwrap_or_default();
     let mut area = areas.areas.remove(&e).unwrap_or_else(|| Area {
         deselect_on_focus_loss: te.deselect_on_focus_loss,
         ..Area::default()
     });
-    AREAS.put(world, areas);
-    let (text, carets) = (blob(world, e, TEXT_BLOB), blob(world, e, CARETS_BLOB));
-    let separators = blob(world, e, WORD_SEPARATORS_BLOB);
-    let cells = blob(world, e, gutters::LINE_GUTTERS_BLOB);
+    AREAS.put(registry, areas);
+    let (text, carets) = (blob(registry, e, TEXT_BLOB), blob(registry, e, CARETS_BLOB));
+    let separators = blob(registry, e, WORD_SEPARATORS_BLOB);
+    let cells = blob(registry, e, gutters::LINE_GUTTERS_BLOB);
     if cells != area.line_gutters {
         area.state.gutters.cells = gutters::cells_from(&cells);
         area.line_gutters = cells;
     }
-    let backgrounds = blob(world, e, gutters::LINE_BACKGROUNDS_BLOB);
+    let backgrounds = blob(registry, e, gutters::LINE_BACKGROUNDS_BLOB);
     if backgrounds != area.line_backgrounds {
         area.state.gutters.backgrounds = gutters::backgrounds_from(&backgrounds);
         area.line_backgrounds = backgrounds;
@@ -624,17 +624,17 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
         SELECTION_MODE_LINE => SelectionMode::Line,
         _ => SelectionMode::None,
     };
-    let tab = super::code_edit::tab_size(world, e).unwrap_or(ta.tab_size);
+    let tab = super::code_edit::tab_size(registry, e).unwrap_or(ta.tab_size);
     let _ = b.set_tab_size(if tab == 0 { 4 } else { tab as usize });
     let custom = String::from_utf8_lossy(&separators);
     let custom = ta.use_custom_word_separators.then_some(custom.as_ref());
     b.set_word_separators(ta.use_default_word_separators, custom);
-    let focused = world
+    let focused = registry
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_FOCUSED != 0);
     let deselect = te.deselect_on_focus_loss && !area.deselect_on_focus_loss && !focused;
     area.deselect_on_focus_loss = te.deselect_on_focus_loss;
-    run(world, e, &mut area, |t| {
+    run(registry, e, &mut area, |t| {
         t.set_selecting_enabled(te.selecting);
         t.set_multiple_carets_enabled(ta.caret_multiple);
         if deselect {
@@ -644,11 +644,11 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
     });
     if text != area.text {
         let s = String::from_utf8_lossy(&text).into_owned();
-        run(world, e, &mut area, |t| t.set_text(&s));
+        run(registry, e, &mut area, |t| t.set_text(&s));
     }
     if carets != area.carets {
         let wanted = carets_from(&carets);
-        run(world, e, &mut area, |t| {
+        run(registry, e, &mut area, |t| {
             t.remove_secondary_carets();
             for (i, &[line, column, origin_line, origin_column, selected]) in
                 wanted.iter().enumerate()
@@ -671,7 +671,7 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
             t.merge_overlapping_carets();
         });
     }
-    super::code_edit::load(world, e, &mut area);
+    super::code_edit::load(registry, e, &mut area);
     // Raw writes emit nothing.
     let raw = area.buffer.take_events();
     gutters::follow_lines(&mut area.state.gutters, &raw);
@@ -679,7 +679,7 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
 }
 
 /// Writes `area` back: the blobs and `UiTextArea`'s outputs.
-fn store(world: &mut World, e: Entity, mut area: Area) {
+fn store(registry: &mut Registry, e: Entity, mut area: Area) {
     let b = &area.buffer;
     area.text = b.text().into_bytes();
     area.carets = carets_bytes(b.carets());
@@ -691,12 +691,12 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
         (gutters::LINE_GUTTERS_BLOB, &area.line_gutters),
         (gutters::LINE_BACKGROUNDS_BLOB, &area.line_backgrounds),
     ] {
-        let id = world.register_blob(name);
-        if world.blob(e, id).unwrap_or_default() != bytes.as_slice() {
-            world.set_blob(e, id, bytes.clone());
+        let id = registry.register_blob(name);
+        if registry.blob(e, id).unwrap_or_default() != bytes.as_slice() {
+            registry.set_blob(e, id, bytes.clone());
         }
     }
-    if let Some(&ta) = world.get::<UiTextArea>(e) {
+    if let Some(&ta) = registry.get::<UiTextArea>(e) {
         let new = UiTextArea {
             version: b.version(),
             saved_version: b.saved_version(),
@@ -706,80 +706,80 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
             ..ta
         };
         if new != ta {
-            world.insert(e, (new,));
+            registry.insert(e, (new,));
         }
     }
-    super::code_edit::store(world, e, &mut area);
-    let mut areas = AREAS.take(world).unwrap_or_default();
+    super::code_edit::store(registry, e, &mut area);
+    let mut areas = AREAS.take(registry).unwrap_or_default();
     areas.areas.insert(e, area);
-    AREAS.put(world, areas);
+    AREAS.put(registry, areas);
 }
 
 /// Edits text edit `e` (Godot's TextEdit API on a `MultilineEdit`) and reports what the edit
 /// did: `lines_edited_from` and `text_set` at once, `text_changed` and `caret_changed` at the
 /// end of the frame, all with cause `api`. `None` if `e` is no text edit.
 pub fn text_edit<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&mut MultilineEdit) -> R,
 ) -> Option<R> {
-    edit_caused(world, e, CAUSE_API, |t, _| f(t))
+    edit_caused(registry, e, CAUSE_API, |t, _| f(t))
 }
 
 /// [`text_edit`] for input: the events carry `cause`, and `f` also gets the node's state.
 pub(crate) fn edit_caused<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     cause: u32,
     f: impl FnOnce(&mut MultilineEdit, &mut AreaState) -> R,
 ) -> Option<R> {
-    let mut area = load(world, e)?;
-    let r = measured(world, e, &mut area, |m, b, s| match m {
+    let mut area = load(registry, e)?;
+    let r = measured(registry, e, &mut area, |m, b, s| match m {
         Some(m) => f(&mut b.edit(m), s),
         None => f(&mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics), s),
     });
     let happened = area.buffer.take_events();
     if (happened.iter()).any(|ev| matches!(ev, TextEvent::LinesEdited(..))) {
-        area.state.keys.last_edit = Some(now(world));
+        area.state.keys.last_edit = Some(now(registry));
     }
     if cause != CAUSE_API {
         // Input shows the caret again (Godot's `_reset_caret_blink_timer`).
-        area.state.blink_reset = now(world);
+        area.state.blink_reset = now(registry);
     }
     gutters::follow_lines(&mut area.state.gutters, &happened);
-    store(world, e, area);
-    report(world, e, happened, cause);
+    store(registry, e, area);
+    report(registry, e, happened, cause);
     Some(r)
 }
 
 /// Seconds since the app started.
-pub(crate) fn now(world: &World) -> f64 {
-    world
+pub(crate) fn now(registry: &Registry) -> f64 {
+    registry
         .find_singleton(luna_ecs::CORE)
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
 /// Text edit `e`'s model, to read (Godot's TextEdit getters). `None` if `e` is no text edit.
-pub fn text_edit_buffer(world: &mut World, e: Entity) -> Option<MultilineBuffer> {
-    let area = load(world, e)?;
+pub fn text_edit_buffer(registry: &mut Registry, e: Entity) -> Option<MultilineBuffer> {
+    let area = load(registry, e)?;
     let b = area.buffer.clone();
-    store(world, e, area);
+    store(registry, e, area);
     Some(b)
 }
 
-fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
-    super::code_edit::follow(world, e, &happened, cause);
+fn report(registry: &mut Registry, e: Entity, happened: Vec<TextEvent>, cause: u32) {
+    super::code_edit::follow(registry, e, &happened, cause);
     for ev in happened {
         match ev {
             TextEvent::LinesEdited(from, to) => {
-                let mut r = event(world, "lines_edited_from", cause, e);
+                let mut r = event(registry, "lines_edited_from", cause, e);
                 r.i = [from as i64, to as i64];
-                emit(world, r, &[]);
+                emit(registry, r, &[]);
             }
             TextEvent::TextSet => {
-                let r = event(world, "text_set", cause, e);
-                emit(world, r, &[]);
+                let r = event(registry, "text_set", cause, e);
+                emit(registry, r, &[]);
             }
             TextEvent::TextChanged | TextEvent::CaretChanged => {
                 let kind = if ev == TextEvent::TextChanged {
@@ -787,11 +787,11 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
                 } else {
                     "caret_changed"
                 };
-                let mut areas = AREAS.take(world).unwrap_or_default();
+                let mut areas = AREAS.take(registry).unwrap_or_default();
                 if !areas.pending.contains(&(e, kind)) {
                     areas.pending.push((e, kind));
                 }
-                AREAS.put(world, areas);
+                AREAS.put(registry, areas);
             }
             TextEvent::LineMovedDown(_) | TextEvent::LinesCleared => {}
         }
@@ -800,14 +800,14 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
 
 /// Before layout: applies text and carets written from outside, and forgets text edits that
 /// are gone.
-pub(crate) fn sync(world: &mut World) {
-    let mut cursor = AREAS.write(world).and_then(|mut a| a.events.take());
-    mouse::react(world, &mut cursor);
-    match AREAS.write(world) {
+pub(crate) fn sync(registry: &mut Registry) {
+    let mut cursor = AREAS.write(registry).and_then(|mut a| a.events.take());
+    mouse::react(registry, &mut cursor);
+    match AREAS.write(registry) {
         Some(mut a) => a.events = cursor,
         None => {
             AREAS.put(
-                world,
+                registry,
                 UiTextAreas {
                     events: cursor,
                     ..Default::default()
@@ -816,26 +816,26 @@ pub(crate) fn sync(world: &mut World) {
         }
     }
     // shortcut: every text edit is visited each frame; follow change logs when they are many.
-    for (e, _) in all::<UiTextArea>(world) {
-        if world.get::<UiNode>(e).is_some() {
-            view::parts(world, e);
-            keys::tick(world, e);
-            view::tick(world, e);
-            mouse::tick(world, e);
-            super::code_edit::tick(world, e);
-            super::highlighter::tick(world, e);
+    for (e, _) in all::<UiTextArea>(registry) {
+        if registry.get::<UiNode>(e).is_some() {
+            view::parts(registry, e);
+            keys::tick(registry, e);
+            view::tick(registry, e);
+            mouse::tick(registry, e);
+            super::code_edit::tick(registry, e);
+            super::highlighter::tick(registry, e);
         }
-        if let Some(area) = load(world, e) {
-            store(world, e, area);
+        if let Some(area) = load(registry, e) {
+            store(registry, e, area);
         }
     }
-    let gone: Vec<Entity> = (AREAS.read(world))
+    let gone: Vec<Entity> = (AREAS.read(registry))
         .map(|a| a.areas.keys().copied().collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .filter(|&e| !world.contains(e) || world.get::<UiTextArea>(e).is_none())
+        .filter(|&e| !registry.contains(e) || registry.get::<UiTextArea>(e).is_none())
         .collect();
-    if let Some(mut areas) = AREAS.write(world) {
+    if let Some(mut areas) = AREAS.write(registry) {
         for e in gone {
             areas.areas.remove(&e);
         }
@@ -843,14 +843,14 @@ pub(crate) fn sync(world: &mut World) {
 }
 
 /// At the end of the frame: queues the text edits' coalesced events.
-pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
-    let Some(mut areas) = AREAS.write(world) else {
+pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
+    let Some(mut areas) = AREAS.write(registry) else {
         return;
     };
     let queued = std::mem::take(&mut areas.pending);
     drop(areas);
     for (e, kind) in queued {
-        pending.queue(world, kind, CAUSE_API, e);
+        pending.queue(registry, kind, CAUSE_API, e);
     }
 }
 
@@ -879,9 +879,9 @@ fn position_of(text: &str, mut i: usize) -> (i64, i64) {
 
 /// Text edit `e`'s main caret for a screen reader: its selection origin and its position, as
 /// char indices in the whole text.
-pub(crate) fn a11y_selection(world: &World, e: Entity) -> Option<(usize, usize)> {
-    let text = String::from_utf8_lossy(world.blob(e, world.blob_id(TEXT_BLOB)?)?).into_owned();
-    let carets = carets_from(world.blob(e, world.blob_id(CARETS_BLOB)?)?);
+pub(crate) fn a11y_selection(registry: &Registry, e: Entity) -> Option<(usize, usize)> {
+    let text = String::from_utf8_lossy(registry.blob(e, registry.blob_id(TEXT_BLOB)?)?).into_owned();
+    let carets = carets_from(registry.blob(e, registry.blob_id(CARETS_BLOB)?)?);
     let &[line, column, origin_line, origin_column, selected] = carets.first()?;
     let at = |l: i64, c: i64| char_index(&text, l as usize, c as usize);
     let focus = at(line, column);
@@ -897,19 +897,19 @@ pub(crate) fn a11y_selection(world: &World, e: Entity) -> Option<(usize, usize)>
 /// types `value` over the selections (both while editable), `set_text_selection` selects from
 /// char index `xy[0]` to `xy[1]` with the main caret alone, `show_context_menu` opens its menu.
 pub(crate) fn a11y_action(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     action: &str,
     value: &str,
     xy: [f32; 2],
     cause: u32,
 ) {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
     match action {
         "set_value" if te.editable => {
-            edit_caused(world, e, cause, |t, _| {
+            edit_caused(registry, e, cause, |t, _| {
                 t.begin_complex_operation();
                 t.select_all();
                 t.delete_selection(None);
@@ -918,33 +918,33 @@ pub(crate) fn a11y_action(
             });
         }
         "replace_selected_text" if te.editable => {
-            edit_caused(world, e, cause, |t, _| t.insert_text_at_caret(value, None));
+            edit_caused(registry, e, cause, |t, _| t.insert_text_at_caret(value, None));
         }
         "set_text_selection" => {
-            let text = text::text(world, e);
+            let text = text::text(registry, e);
             let (from, to) = (
                 position_of(&text, xy[0] as usize),
                 position_of(&text, xy[1] as usize),
             );
-            edit_caused(world, e, cause, |t, _| {
+            edit_caused(registry, e, cause, |t, _| {
                 t.remove_secondary_carets();
                 t.deselect(None);
                 t.select(from, to, 0);
             });
         }
-        "show_context_menu" => mouse::open_menu_at_caret(world, e),
+        "show_context_menu" => mouse::open_menu_at_caret(registry, e),
         _ => {}
     }
 }
 
 /// Focus left text edit `e`: its selection goes unless `deselect_on_focus_loss` is off.
-pub(crate) fn focus_exited(world: &mut World, e: Entity) {
-    if world
+pub(crate) fn focus_exited(registry: &mut Registry, e: Entity) {
+    if registry
         .get::<UiTextEdit>(e)
         .is_some_and(|t| t.deselect_on_focus_loss)
-        && world.get::<UiTextArea>(e).is_some()
-        && state(world, e, |s| s.mouse.drag_attempt.is_none()).unwrap_or(true)
+        && registry.get::<UiTextArea>(e).is_some()
+        && state(registry, e, |s| s.mouse.drag_attempt.is_none()).unwrap_or(true)
     {
-        text_edit(world, e, |t| t.deselect(None));
+        text_edit(registry, e, |t| t.deselect(None));
     }
 }

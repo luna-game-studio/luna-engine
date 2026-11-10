@@ -10,7 +10,7 @@
 //! the toolbar `menu` (a panel at (10, 10) holding a row of the zoom label, zoom buttons, grid
 //! and snapping toggles, the snapping distance and the minimap and arrange buttons), kept last.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, InputEvent,
     KeyboardState, MOD_CTRL, MOD_SHIFT, PLATFORM,
@@ -342,13 +342,13 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use super::graph_node as gn;
     use luna_abi::status::{INVALID, NOT_FOUND, WRONG_PHASE};
     let cause = events::CAUSE_API;
-    let edit = |w: &World, e: Option<Entity>| {
+    let edit = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<UiGraphEdit>(e).is_some())
     };
-    let element = |w: &World, e: Option<Entity>| {
+    let element = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<UiGraphElement>(e).is_some())
     };
-    let node = |w: &World, e: Option<Entity>| {
+    let node = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<gn::UiGraphNode>(e).is_some())
     };
     macro_rules! input {
@@ -356,7 +356,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<$t>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             (i, w)
@@ -511,17 +511,17 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&GraphDone {})
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiGraphEdit>();
-    world.register::<UiGraphElement>();
-    super::graph_node::register(world);
-    super::graph_connect::register(world);
-    super::graph_frame::register(world);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiGraphEdit>();
+    registry.register::<UiGraphElement>();
+    super::graph_node::register(registry);
+    super::graph_connect::register(registry);
+    super::graph_frame::register(registry);
 }
 
 /// Defines the kinds `graph_edit` and `graph_element` (and `graph_node`) when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "graph_edit", "GraphEdit") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "graph_edit", "GraphEdit") {
         let canvas = UiCanvas {
             clip_contents: true,
             ..UiCanvas::default()
@@ -532,13 +532,13 @@ pub(crate) fn define_kinds(world: &mut World) {
         };
         let panner = widgets::panner::UiViewPanner::default();
         let gesture = super::graph_connect::UiGraphGesture::default();
-        world.insert(e, (UiGraphEdit::default(), panner, canvas, focus, gesture));
+        registry.insert(e, (UiGraphEdit::default(), panner, canvas, focus, gesture));
     }
-    if let Some(e) = kinds::define(world, "graph_element", "GraphElement") {
-        world.insert(e, element_defaults());
+    if let Some(e) = kinds::define(registry, "graph_element", "GraphElement") {
+        registry.insert(e, element_defaults());
     }
-    super::graph_node::define_kinds(world);
-    super::graph_frame::define_kinds(world);
+    super::graph_node::define_kinds(registry);
+    super::graph_frame::define_kinds(registry);
 }
 
 /// What every element kind starts with: Container's maximum propagation and the mouse
@@ -556,8 +556,8 @@ pub(crate) fn element_defaults() -> (UiGraphElement, UiPlace, UiMouse) {
 }
 
 /// The theme items a graph edit or graph element reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    if world.get::<UiGraphEdit>(e).is_some() {
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    if registry.get::<UiGraphEdit>(e).is_some() {
         return Some(&[
             (DATA_STYLEBOX, "panel"),
             (DATA_STYLEBOX, "panel_focus"),
@@ -573,88 +573,88 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
             (DATA_ICON, "layout"),
         ]);
     }
-    if let Some(items) = super::graph_node::theme_items(world, e) {
+    if let Some(items) = super::graph_node::theme_items(registry, e) {
         return Some(items);
     }
-    if let Some(items) = super::graph_frame::theme_items(world, e) {
+    if let Some(items) = super::graph_frame::theme_items(registry, e) {
         return Some(items);
     }
-    world
+    registry
         .get::<UiGraphElement>(e)
         .map(|_| -> &'static [(u8, &'static str)] { &[(DATA_ICON, "resizer")] })
 }
 
-pub(crate) fn edit_of(world: &World, g: Entity) -> Result<UiGraphEdit, String> {
-    world
+pub(crate) fn edit_of(registry: &Registry, g: Entity) -> Result<UiGraphEdit, String> {
+    registry
         .get::<UiGraphEdit>(g)
         .copied()
-        .filter(|_| world.get::<UiNode>(g).is_some())
+        .filter(|_| registry.get::<UiNode>(g).is_some())
         .ok_or_else(|| format!("entity {} is no graph edit", g.to_bits()))
 }
 
-pub(crate) fn element_of(world: &World, e: Entity) -> Result<UiGraphElement, String> {
-    world
+pub(crate) fn element_of(registry: &Registry, e: Entity) -> Result<UiGraphElement, String> {
+    registry
         .get::<UiGraphElement>(e)
         .copied()
-        .filter(|_| world.get::<UiNode>(e).is_some())
+        .filter(|_| registry.get::<UiNode>(e).is_some())
         .ok_or_else(|| format!("entity {} is no graph element", e.to_bits()))
 }
 
 /// Writes `v` unless `e` holds it already; returns whether it wrote.
-pub(crate) fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -> bool {
-    let differs = world.get::<T>(e) != Some(&v);
+pub(crate) fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) -> bool {
+    let differs = registry.get::<T>(e) != Some(&v);
     if differs {
-        world.insert(e, (v,));
+        registry.insert(e, (v,));
     }
     differs
 }
 
-pub(crate) fn emit_f(world: &mut World, kind: &str, cause: u32, e: Entity, f: &[f32]) {
-    let mut ev = events::event(world, kind, cause, e);
+pub(crate) fn emit_f(registry: &mut Registry, kind: &str, cause: u32, e: Entity, f: &[f32]) {
+    let mut ev = events::event(registry, kind, cause, e);
     for (i, v) in f.iter().enumerate() {
         ev.f[i] = *v as f64;
     }
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
-pub(crate) fn is_part(world: &World, e: Entity) -> bool {
-    world
+pub(crate) fn is_part(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiNode>(e)
         .is_some_and(|n| n.flags & NODE_PART != 0)
 }
 
 /// The graph elements of graph edit `g`, in child order.
-pub fn graph_elements(world: &World, g: Entity) -> Vec<Entity> {
-    let kids = tree::children(world, g);
+pub fn graph_elements(registry: &Registry, g: Entity) -> Vec<Entity> {
+    let kids = tree::children(registry, g);
     kids.into_iter()
-        .filter(|&k| world.get::<UiGraphElement>(k).is_some() && !is_part(world, k))
+        .filter(|&k| registry.get::<UiGraphElement>(k).is_some() && !is_part(registry, k))
         .collect()
 }
 
 /// The graph edit holding element `e`.
-pub(crate) fn graph_of(world: &World, e: Entity) -> Option<Entity> {
-    tree::parent(world, e).filter(|&g| world.get::<UiGraphEdit>(g).is_some())
+pub(crate) fn graph_of(registry: &Registry, e: Entity) -> Option<Entity> {
+    tree::parent(registry, e).filter(|&g| registry.get::<UiGraphEdit>(g).is_some())
 }
 
-pub(crate) fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+pub(crate) fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
 /// The scroll range of graph edit `g` as last laid out (Godot's `min_scroll_offset`,
 /// `max_scroll_offset`): every element's rect in screen space and the origin, grown by the
 /// graph edit's size on every side.
-pub fn graph_scroll_range(world: &World, g: Entity) -> Result<([f32; 2], [f32; 2]), String> {
-    let s = edit_of(world, g)?;
+pub fn graph_scroll_range(registry: &Registry, g: Entity) -> Result<([f32; 2], [f32; 2]), String> {
+    let s = edit_of(registry, g)?;
     let (mut lo, mut hi) = ([0.0f32; 2], [0.0f32; 2]);
-    for e in graph_elements(world, g) {
-        let el = world.get::<UiGraphElement>(e).unwrap();
-        let size = size_of(world, e);
+    for e in graph_elements(registry, g) {
+        let el = registry.get::<UiGraphElement>(e).unwrap();
+        let size = size_of(registry, e);
         for a in 0..2 {
             lo[a] = lo[a].min(el.position_offset[a] * s.zoom);
             hi[a] = hi[a].max((el.position_offset[a] + size[a]) * s.zoom);
         }
     }
-    let size = size_of(world, g);
+    let size = size_of(registry, g);
     Ok((
         std::array::from_fn(|a| lo[a] - size[a]),
         std::array::from_fn(|a| hi[a] + size[a]),
@@ -662,59 +662,59 @@ pub fn graph_scroll_range(world: &World, g: Entity) -> Result<([f32; 2], [f32; 2
 }
 
 /// `v` clamped to the scroll range of `g` less its size, per axis.
-fn clamp_scroll(world: &World, g: Entity, v: [f32; 2]) -> [f32; 2] {
-    let (lo, hi) = graph_scroll_range(world, g).unwrap_or(([0.0; 2], [0.0; 2]));
-    let size = size_of(world, g);
+fn clamp_scroll(registry: &Registry, g: Entity, v: [f32; 2]) -> [f32; 2] {
+    let (lo, hi) = graph_scroll_range(registry, g).unwrap_or(([0.0; 2], [0.0; 2]));
+    let size = size_of(registry, g);
     std::array::from_fn(|a| v[a].max(lo[a]).min(hi[a] - size[a]))
 }
 
 /// Scrolls graph edit `g` to `offset`, clamped to its scroll range (Godot's
 /// `set_scroll_offset`); emits nothing.
 pub fn set_graph_scroll_offset(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     offset: [f32; 2],
 ) -> Result<(), String> {
-    let s = edit_of(world, g)?;
-    let scroll_offset = clamp_scroll(world, g, offset);
-    put(world, g, UiGraphEdit { scroll_offset, ..s });
+    let s = edit_of(registry, g)?;
+    let scroll_offset = clamp_scroll(registry, g, offset);
+    put(registry, g, UiGraphEdit { scroll_offset, ..s });
     Ok(())
 }
 
-fn scrolled(world: &mut World, g: Entity, cause: u32) {
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    emit_f(world, "scroll_offset_changed", cause, g, &s.scroll_offset);
+fn scrolled(registry: &mut Registry, g: Entity, cause: u32) {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    emit_f(registry, "scroll_offset_changed", cause, g, &s.scroll_offset);
 }
 
 /// Zooms graph edit `g` to `zoom` about its centre (Godot's `set_zoom`).
-pub fn set_graph_zoom(world: &mut World, g: Entity, zoom: f32, cause: u32) {
-    let size = size_of(world, g);
-    set_graph_zoom_custom(world, g, zoom, [size[0] / 2.0, size[1] / 2.0], cause);
+pub fn set_graph_zoom(registry: &mut Registry, g: Entity, zoom: f32, cause: u32) {
+    let size = size_of(registry, g);
+    set_graph_zoom_custom(registry, g, zoom, [size[0] / 2.0, size[1] / 2.0], cause);
 }
 
 /// Zooms graph edit `g` to `zoom` (clamped to its limits) keeping the graph point under
 /// `center` (in its rect space) where it is while it shows; a change emits
 /// `scroll_offset_changed` (Godot's `set_zoom_custom`).
 pub fn set_graph_zoom_custom(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     zoom: f32,
     center: [f32; 2],
     cause: u32,
 ) {
-    let Ok(s) = edit_of(world, g) else { return };
+    let Ok(s) = edit_of(registry, g) else { return };
     let zoom = zoom.max(s.zoom_min).min(s.zoom_max);
     if zoom == s.zoom {
         return;
     }
     let anchor: [f32; 2] = std::array::from_fn(|a| (s.scroll_offset[a] + center[a]) / s.zoom);
-    let scroll_offset = if input::shown_in(world, g).is_some() {
+    let scroll_offset = if input::shown_in(registry, g).is_some() {
         std::array::from_fn(|a| anchor[a] * zoom - center[a])
     } else {
         s.scroll_offset
     };
     put(
-        world,
+        registry,
         g,
         UiGraphEdit {
             zoom,
@@ -722,23 +722,23 @@ pub fn set_graph_zoom_custom(
             ..s
         },
     );
-    scrolled(world, g, cause);
+    scrolled(registry, g, cause);
 }
 
 /// Sets the zoom limits of graph edit `g` and zooms into them (Godot's `set_zoom_min` and
 /// `set_zoom_max`); an error when `min` exceeds `max`.
 pub fn set_graph_zoom_limits(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     min: f32,
     max: f32,
 ) -> Result<(), String> {
-    let s = edit_of(world, g)?;
+    let s = edit_of(registry, g)?;
     if min > max {
         return Err(format!("the minimum zoom {min} exceeds the maximum {max}"));
     }
     put(
-        world,
+        registry,
         g,
         UiGraphEdit {
             zoom_min: min,
@@ -746,14 +746,14 @@ pub fn set_graph_zoom_limits(
             ..s
         },
     );
-    set_graph_zoom(world, g, s.zoom, events::CAUSE_API);
+    set_graph_zoom(registry, g, s.zoom, events::CAUSE_API);
     Ok(())
 }
 
 /// Sets the toolbar's zoom step of graph edit `g` (its absolute value) and its panner's wheel
 /// zoom factor (Godot's `set_zoom_step`); an error when it is not finite.
-pub fn set_graph_zoom_step(world: &mut World, g: Entity, step: f32) -> Result<(), String> {
-    let s = edit_of(world, g)?;
+pub fn set_graph_zoom_step(registry: &mut Registry, g: Entity, step: f32) -> Result<(), String> {
+    let s = edit_of(registry, g)?;
     let step = step.abs();
     if !step.is_finite() {
         return Err(format!("the zoom step {step} is not finite"));
@@ -762,34 +762,34 @@ pub fn set_graph_zoom_step(world: &mut World, g: Entity, step: f32) -> Result<()
         return Ok(());
     }
     put(
-        world,
+        registry,
         g,
         UiGraphEdit {
             zoom_step: step,
             ..s
         },
     );
-    if let Some(&p) = world.get::<widgets::panner::UiViewPanner>(g) {
+    if let Some(&p) = registry.get::<widgets::panner::UiViewPanner>(g) {
         let p = widgets::panner::UiViewPanner {
             scroll_zoom_factor: step,
             ..p
         };
-        put(world, g, p);
+        put(registry, g, p);
     }
     Ok(())
 }
 
 /// Sets the grid spacing of graph edit `g`; an error outside 2..100 (Godot's
 /// `set_snapping_distance`).
-pub fn set_snapping_distance(world: &mut World, g: Entity, distance: i32) -> Result<(), String> {
-    let s = edit_of(world, g)?;
+pub fn set_snapping_distance(registry: &mut Registry, g: Entity, distance: i32) -> Result<(), String> {
+    let s = edit_of(registry, g)?;
     if !(SNAPPING_DISTANCE_MIN..=SNAPPING_DISTANCE_MAX).contains(&distance) {
         return Err(format!(
             "the snapping distance {distance} is not within {SNAPPING_DISTANCE_MIN}..{SNAPPING_DISTANCE_MAX}"
         ));
     }
     put(
-        world,
+        registry,
         g,
         UiGraphEdit {
             snapping_distance: distance,
@@ -812,95 +812,95 @@ pub(crate) fn snapped(v: [f32; 2], step: f32) -> [f32; 2] {
 /// Moves graph element `e` to `offset` in graph space; a change emits `position_offset_changed`
 /// (Godot's `set_position_offset`).
 pub fn set_graph_position_offset(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     offset: [f32; 2],
 ) -> Result<(), String> {
-    element_of(world, e)?;
-    set_position_offset_by(world, e, offset, events::CAUSE_API);
+    element_of(registry, e)?;
+    set_position_offset_by(registry, e, offset, events::CAUSE_API);
     Ok(())
 }
 
-pub(crate) fn set_position_offset_by(world: &mut World, e: Entity, offset: [f32; 2], cause: u32) {
-    let Ok(el) = element_of(world, e) else { return };
+pub(crate) fn set_position_offset_by(registry: &mut Registry, e: Entity, offset: [f32; 2], cause: u32) {
+    let Ok(el) = element_of(registry, e) else { return };
     if el.position_offset == offset {
         return;
     }
     put(
-        world,
+        registry,
         e,
         UiGraphElement {
             position_offset: offset,
             ..el
         },
     );
-    let ev = events::event(world, "position_offset_changed", cause, e);
-    events::emit(world, ev, &[]);
+    let ev = events::event(registry, "position_offset_changed", cause, e);
+    events::emit(registry, ev, &[]);
 }
 
 /// Selects (`selected`) or deselects graph element `e` when it is selectable: a change emits
 /// `node_selected` or `node_deselected` from it, then the same from its graph edit with `item`
 /// the element (Godot's `set_selected`).
 pub fn set_graph_element_selected(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     selected: bool,
 ) -> Result<(), String> {
-    element_of(world, e)?;
-    select_by(world, e, selected, events::CAUSE_API);
+    element_of(registry, e)?;
+    select_by(registry, e, selected, events::CAUSE_API);
     Ok(())
 }
 
-pub(crate) fn select_by(world: &mut World, e: Entity, selected: bool, cause: u32) {
-    let Ok(el) = element_of(world, e) else { return };
+pub(crate) fn select_by(registry: &mut Registry, e: Entity, selected: bool, cause: u32) {
+    let Ok(el) = element_of(registry, e) else { return };
     if !el.selectable || el.selected == selected {
         return;
     }
-    put(world, e, UiGraphElement { selected, ..el });
+    put(registry, e, UiGraphElement { selected, ..el });
     let kind = if selected {
         "node_selected"
     } else {
         "node_deselected"
     };
-    let ev = events::event(world, kind, cause, e);
-    events::emit(world, ev, &[]);
-    if let Some(g) = graph_of(world, e) {
-        let mut ev = events::event(world, kind, cause, g);
+    let ev = events::event(registry, kind, cause, e);
+    events::emit(registry, ev, &[]);
+    if let Some(g) = graph_of(registry, e) {
+        let mut ev = events::event(registry, kind, cause, g);
         ev.item = Some(e);
-        events::emit(world, ev, &[]);
+        events::emit(registry, ev, &[]);
     }
 }
 
 /// Selects exactly `element` among the elements of graph edit `g`, or none (Godot's
 /// `GraphEdit.set_selected`), last element first.
 pub fn select_only_graph_element(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     element: Option<Entity>,
 ) -> Result<(), String> {
-    edit_of(world, g)?;
-    select_only_by(world, g, element, events::CAUSE_API);
+    edit_of(registry, g)?;
+    select_only_by(registry, g, element, events::CAUSE_API);
     Ok(())
 }
 
-pub(crate) fn select_only_by(world: &mut World, g: Entity, element: Option<Entity>, cause: u32) {
-    for e in graph_elements(world, g).into_iter().rev() {
-        select_by(world, e, Some(e) == element, cause);
+pub(crate) fn select_only_by(registry: &mut Registry, g: Entity, element: Option<Entity>, cause: u32) {
+    for e in graph_elements(registry, g).into_iter().rev() {
+        select_by(registry, e, Some(e) == element, cause);
     }
 }
 
 /// The child of graph edit `g` that is its part `name`, or the descendant of its toolbar
 /// that is.
-pub fn graph_part(world: &World, g: Entity, name: &str) -> Option<Entity> {
-    let sym = world.symbol(name)?.0;
-    let mut stack = tree::children(world, g);
+pub fn graph_part(registry: &Registry, g: Entity, name: &str) -> Option<Entity> {
+    let sym = registry.symbol(name)?.0;
+    let mut stack = tree::children(registry, g);
     while let Some(k) = stack.pop() {
-        let p = world.get::<UiPart>(k);
+        let p = registry.get::<UiPart>(k);
         if p.is_some_and(|p| p.owner == Some(g) && p.part == sym) {
             return Some(k);
         }
         if p.is_some_and(|p| p.owner == Some(g)) {
-            stack.extend(tree::children(world, k));
+            stack.extend(tree::children(registry, k));
         }
     }
     None
@@ -908,15 +908,15 @@ pub fn graph_part(world: &World, g: Entity, name: &str) -> Option<Entity> {
 
 /// The toolbar row of graph edit `g`, where controls may be added (Godot's `get_menu_hbox`);
 /// spawned with the other parts when missing.
-pub fn graph_toolbar(world: &mut World, g: Entity) -> Result<Entity, String> {
-    edit_of(world, g)?;
-    ensure_parts(world, g);
-    Ok(graph_part(world, g, MENU_HBOX_PART).expect("the parts were made"))
+pub fn graph_toolbar(registry: &mut Registry, g: Entity) -> Result<Entity, String> {
+    edit_of(registry, g)?;
+    ensure_parts(registry, g);
+    Ok(graph_part(registry, g, MENU_HBOX_PART).expect("the parts were made"))
 }
 
-fn tag(world: &mut World, e: Entity, g: Entity, name: &str) {
-    let part = world.intern(name).0;
-    world.insert(
+fn tag(registry: &mut Registry, e: Entity, g: Entity, name: &str) {
+    let part = registry.intern(name).0;
+    registry.insert(
         e,
         (UiPart {
             owner: Some(g),
@@ -925,47 +925,47 @@ fn tag(world: &mut World, e: Entity, g: Entity, name: &str) {
     );
 }
 
-pub(crate) fn spawn_part(world: &mut World, g: Entity, kind: &str, name: &str) -> Entity {
-    let p = spawn(world, kind, Some(g)).expect("a graph edit is a node");
-    world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-    tag(world, p, g, name);
+pub(crate) fn spawn_part(registry: &mut Registry, g: Entity, kind: &str, name: &str) -> Entity {
+    let p = spawn(registry, kind, Some(g)).expect("a graph edit is a node");
+    registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+    tag(registry, p, g, name);
     p
 }
 
 /// Spawns the toolbar: a panel at (10, 10) holding a row of controls.
-fn spawn_menu(world: &mut World, g: Entity) -> Entity {
-    let menu = spawn_part(world, g, "panel_container", MENU_PART);
-    let place = world.get_mut::<UiPlace>(menu).unwrap();
+fn spawn_menu(registry: &mut Registry, g: Entity) -> Entity {
+    let menu = spawn_part(registry, g, "panel_container", MENU_PART);
+    let place = registry.get_mut::<UiPlace>(menu).unwrap();
     place.offsets = [10.0, 10.0, 10.0, 10.0];
-    let hbox = spawn(world, "hbox", Some(menu)).expect("the toolbar is a node");
-    tag(world, hbox, g, MENU_HBOX_PART);
-    let scale = all::<UiSettings>(world)
+    let hbox = spawn(registry, "hbox", Some(menu)).expect("the toolbar is a node");
+    tag(registry, hbox, g, MENU_HBOX_PART);
+    let scale = all::<UiSettings>(registry)
         .first()
         .map_or(1.0, |(_, s)| s.theme_scale);
-    let tooltip = world.register_blob(input::TOOLTIP_BLOB);
-    let flat = world.intern("FlatButton").0;
+    let tooltip = registry.register_blob(input::TOOLTIP_BLOB);
+    let flat = registry.intern("FlatButton").0;
     for (name, kind, toggle, _, tip) in TOOLBAR {
-        let c = spawn(world, kind, Some(hbox)).expect("the toolbar row is a node");
-        tag(world, c, g, name);
+        let c = spawn(registry, kind, Some(hbox)).expect("the toolbar row is a node");
+        tag(registry, c, g, name);
         if !tip.is_empty() {
-            world.set_blob(c, tooltip, tip.as_bytes().to_vec());
+            registry.set_blob(c, tooltip, tip.as_bytes().to_vec());
         }
-        if let Some(p) = world.get_mut::<UiPressable>(c) {
+        if let Some(p) = registry.get_mut::<UiPressable>(c) {
             p.toggle_mode = toggle;
         }
         if kind == "button" {
-            world.get_mut::<UiStyle>(c).unwrap().variation = flat;
-            world.get_mut::<UiFocus>(c).unwrap().mode = FOCUS_ACCESSIBILITY;
+            registry.get_mut::<UiStyle>(c).unwrap().variation = flat;
+            registry.get_mut::<UiFocus>(c).unwrap().mode = FOCUS_ACCESSIBILITY;
         }
         if kind == "label" {
-            let l = world.get_mut::<text::UiLabel>(c).unwrap();
+            let l = registry.get_mut::<text::UiLabel>(c).unwrap();
             l.h_align = text::ALIGN_H_CENTER;
-            let place = world.get_mut::<UiPlace>(c).unwrap();
+            let place = registry.get_mut::<UiPlace>(c).unwrap();
             place.size_flags[1] = SIZE_SHRINK_CENTER;
             place.min_size = [48.0 * scale, 0.0];
         }
         if kind == "spin_box" {
-            let r = world.get_mut::<UiRange>(c).unwrap();
+            let r = registry.get_mut::<UiRange>(c).unwrap();
             (r.min, r.max, r.step) = (
                 SNAPPING_DISTANCE_MIN as f64,
                 SNAPPING_DISTANCE_MAX as f64,
@@ -977,11 +977,11 @@ fn spawn_menu(world: &mut World, g: Entity) -> Entity {
 }
 
 /// Spawns the scroll bars along the bottom and the end edge.
-fn spawn_bar(world: &mut World, g: Entity, name: &str) -> Entity {
+fn spawn_bar(registry: &mut Registry, g: Entity, name: &str) -> Entity {
     let h = name == H_SCROLL_PART;
     let kind = if h { "hscroll_bar" } else { "vscroll_bar" };
-    let bar = spawn_part(world, g, kind, name);
-    let place = world.get_mut::<UiPlace>(bar).unwrap();
+    let bar = spawn_part(registry, g, kind, name);
+    let place = registry.get_mut::<UiPlace>(bar).unwrap();
     if h {
         place.anchors = [0.0, 1.0, 1.0, 1.0];
         place.grow[1] = GROW_BEGIN;
@@ -990,7 +990,7 @@ fn spawn_bar(world: &mut World, g: Entity, name: &str) -> Entity {
         place.grow[0] = GROW_BEGIN;
     }
     // Room to scroll before the first layout.
-    let r = world.get_mut::<UiRange>(bar).unwrap();
+    let r = registry.get_mut::<UiRange>(bar).unwrap();
     (r.min, r.max) = (-10000.0, 10000.0);
     bar
 }
@@ -1011,16 +1011,16 @@ const PARTS: [&str; 5] = [
 ];
 
 /// Spawns a layer filling the graph edit that ignores the mouse.
-fn spawn_layer(world: &mut World, g: Entity, name: &str) -> Entity {
-    let l = spawn_part(world, g, "control", name);
-    world.get_mut::<UiPlace>(l).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
-    world.get_mut::<UiMouse>(l).unwrap().filter = MOUSE_IGNORE;
+fn spawn_layer(registry: &mut Registry, g: Entity, name: &str) -> Entity {
+    let l = spawn_part(registry, g, "control", name);
+    registry.get_mut::<UiPlace>(l).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    registry.get_mut::<UiMouse>(l).unwrap().filter = MOUSE_IGNORE;
     l
 }
 
-fn find_part(world: &World, g: Entity, sym: u32) -> Option<Entity> {
-    tree::children(world, g).into_iter().find(|&k| {
-        world
+fn find_part(registry: &Registry, g: Entity, sym: u32) -> Option<Entity> {
+    tree::children(registry, g).into_iter().find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_some_and(|p| p.owner == Some(g) && p.part == sym)
     })
@@ -1028,32 +1028,32 @@ fn find_part(world: &World, g: Entity, sym: u32) -> Option<Entity> {
 
 /// The parts of graph edit `g`, spawned when missing; the connections layer (returned last)
 /// is kept after the frames, the others after the elements.
-fn ensure_parts(world: &mut World, g: Entity) -> ([Entity; 5], Entity) {
+fn ensure_parts(registry: &mut Registry, g: Entity) -> ([Entity; 5], Entity) {
     let mut out = [g; 5];
     for (i, name) in PARTS.iter().enumerate() {
-        let sym = world.intern(name).0;
-        out[i] = match find_part(world, g, sym) {
+        let sym = registry.intern(name).0;
+        out[i] = match find_part(registry, g, sym) {
             Some(p) => p,
-            None if *name == MENU_PART => spawn_menu(world, g),
-            None if *name == TOP_LAYER_PART => spawn_layer(world, g, name),
-            None if *name == MINIMAP_PART => super::graph_minimap::spawn(world, g),
-            None => spawn_bar(world, g, name),
+            None if *name == MENU_PART => spawn_menu(registry, g),
+            None if *name == TOP_LAYER_PART => spawn_layer(registry, g, name),
+            None if *name == MINIMAP_PART => super::graph_minimap::spawn(registry, g),
+            None => spawn_bar(registry, g, name),
         };
     }
-    let sym = world.intern(CONNECTIONS_PART).0;
-    let layer = match find_part(world, g, sym) {
+    let sym = registry.intern(CONNECTIONS_PART).0;
+    let layer = match find_part(registry, g, sym) {
         Some(p) => p,
-        None => spawn_layer(world, g, CONNECTIONS_PART),
+        None => spawn_layer(registry, g, CONNECTIONS_PART),
     };
-    order(world, g, layer, &out);
+    order(registry, g, layer, &out);
     (out, layer)
 }
 
 /// How many frames hold element `e`, one in another.
-pub(crate) fn frame_depth(world: &World, e: Entity) -> usize {
+pub(crate) fn frame_depth(registry: &Registry, e: Entity) -> usize {
     let mut depth = 0;
     let mut x = e;
-    while let Some(f) = world.get::<UiGraphElement>(x).and_then(|el| el.frame) {
+    while let Some(f) = registry.get::<UiGraphElement>(x).and_then(|el| el.frame) {
         depth += 1;
         x = f;
         if depth > 64 {
@@ -1065,16 +1065,16 @@ pub(crate) fn frame_depth(world: &World, e: Entity) -> usize {
 
 /// Keeps the children of `g` in Godot's drawing order: frames (outer ones first), the
 /// connections layer, the other children, the parts.
-fn order(world: &mut World, g: Entity, layer: Entity, parts: &[Entity; 5]) {
-    let kids = tree::children(world, g);
-    let is_frame = |k: &Entity| world.get::<super::graph_frame::UiGraphFrame>(*k).is_some();
+fn order(registry: &mut Registry, g: Entity, layer: Entity, parts: &[Entity; 5]) {
+    let kids = tree::children(registry, g);
+    let is_frame = |k: &Entity| registry.get::<super::graph_frame::UiGraphFrame>(*k).is_some();
     let rest = |k: &Entity| *k != layer && !parts.contains(k);
     let mut frames: Vec<Entity> = kids
         .iter()
         .copied()
         .filter(|k| rest(k) && is_frame(k))
         .collect();
-    frames.sort_by_key(|&f| frame_depth(world, f));
+    frames.sort_by_key(|&f| frame_depth(registry, f));
     let others = kids.iter().copied().filter(|k| rest(k) && !is_frame(k));
     let want: Vec<Entity> = frames
         .into_iter()
@@ -1086,7 +1086,7 @@ fn order(world: &mut World, g: Entity, layer: Entity, parts: &[Entity; 5]) {
         return;
     }
     for k in want {
-        world
+        registry
             .attach(k, g, None)
             .expect("a graph edit's child attaches to it again");
     }
@@ -1094,42 +1094,42 @@ fn order(world: &mut World, g: Entity, layer: Entity, parts: &[Entity; 5]) {
 
 /// Moves element `e` in front of the other children, behind the parts (Godot's
 /// `move_to_front` of a raised node).
-fn raise(world: &mut World, e: Entity) {
-    let Some(g) = graph_of(world, e) else { return };
-    let kids = tree::children(world, g);
-    let last = kids.iter().rposition(|&k| !is_part(world, k));
+fn raise(registry: &mut Registry, e: Entity) {
+    let Some(g) = graph_of(registry, e) else { return };
+    let kids = tree::children(registry, g);
+    let last = kids.iter().rposition(|&k| !is_part(registry, k));
     if last.map(|i| kids[i]) == Some(e) {
         return;
     }
     let r = match kids.get(last.map_or(0, |i| i + 1)) {
-        Some(&p) => world.move_before(e, p),
-        None => world.attach(e, g, None),
+        Some(&p) => registry.move_before(e, p),
+        None => registry.attach(e, g, None),
     };
     r.expect("an element moves among its graph edit's children");
 }
 
-fn set_visible(world: &mut World, e: Entity, visible: bool) {
-    if let Some(&c) = world.get::<UiCanvas>(e) {
-        put(world, e, UiCanvas { visible, ..c });
+fn set_visible(registry: &mut Registry, e: Entity, visible: bool) {
+    if let Some(&c) = registry.get::<UiCanvas>(e) {
+        put(registry, e, UiCanvas { visible, ..c });
     }
 }
 
 /// Keeps every graph edit's parts and toolbar, its elements' scale and selection, and every
 /// graph node's title, before layout.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every graph edit is visited each frame; follow change logs when graph edits
     // are many.
-    for (g, s) in all::<UiGraphEdit>(world) {
-        if world.get::<UiNode>(g).is_none() {
+    for (g, s) in all::<UiGraphEdit>(registry) {
+        if registry.get::<UiNode>(g).is_none() {
             continue;
         }
-        let ([_, _, _, menu, minimap], _) = ensure_parts(world, g);
-        super::graph_connect::sync(world, g);
-        super::graph_minimap::sync(world, minimap, &s);
-        for e in graph_elements(world, g) {
-            let t = world.get::<UiTransform>(e).copied().unwrap_or_default();
+        let ([_, _, _, menu, minimap], _) = ensure_parts(registry, g);
+        super::graph_connect::sync(registry, g);
+        super::graph_minimap::sync(registry, minimap, &s);
+        for e in graph_elements(registry, g) {
+            let t = registry.get::<UiTransform>(e).copied().unwrap_or_default();
             put(
-                world,
+                registry,
                 e,
                 UiTransform {
                     scale: [s.zoom; 2],
@@ -1137,29 +1137,29 @@ pub(crate) fn sync(world: &mut World) {
                 },
             );
             // A selected element that is hidden is deselected.
-            let shown = world.get::<UiCanvas>(e).is_none_or(|c| c.visible);
-            if !shown && world.get::<UiGraphElement>(e).is_some_and(|el| el.selected) {
-                select_by(world, e, false, events::CAUSE_API);
+            let shown = registry.get::<UiCanvas>(e).is_none_or(|c| c.visible);
+            if !shown && registry.get::<UiGraphElement>(e).is_some_and(|el| el.selected) {
+                select_by(registry, e, false, events::CAUSE_API);
             }
         }
-        set_visible(world, menu, s.show_menu);
-        sync_toolbar(world, g, &s);
-        super::graph_frame::fit_all(world, g);
+        set_visible(registry, menu, s.show_menu);
+        sync_toolbar(registry, g, &s);
+        super::graph_frame::fit_all(registry, g);
     }
-    super::graph_node::sync(world);
+    super::graph_node::sync(registry);
 }
 
-fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
-    let part = |world: &World, name| graph_part(world, g, name);
-    if let Some(l) = part(world, ZOOM_LABEL_PART) {
+fn sync_toolbar(registry: &mut Registry, g: Entity, s: &UiGraphEdit) {
+    let part = |registry: &Registry, name| graph_part(registry, g, name);
+    if let Some(l) = part(registry, ZOOM_LABEL_PART) {
         let percent = format!("{}%", (s.zoom * 100.0).round() as i32);
-        if text::text(world, l) != percent {
-            text::set_text(world, l, &percent);
+        if text::text(registry, l) != percent {
+            text::set_text(registry, l, &percent);
         }
-        set_visible(world, l, s.show_zoom_label);
+        set_visible(registry, l, s.show_zoom_label);
     }
     for (name, _, _, icon, _) in TOOLBAR {
-        let Some(c) = part(world, name) else { continue };
+        let Some(c) = part(registry, name) else { continue };
         let shown = match name {
             ZOOM_OUT_PART | ZOOM_RESET_PART | ZOOM_IN_PART => s.show_zoom_buttons,
             GRID_TOGGLE_PART | SNAPPING_TOGGLE_PART | SNAPPING_DISTANCE_PART => s.show_grid_buttons,
@@ -1167,12 +1167,12 @@ fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
             ARRANGE_PART => s.show_arrange_button,
             _ => continue,
         };
-        set_visible(world, c, shown);
-        if let Some(&b) = world.get::<UiButton>(c) {
-            let icon = value(world, g, DATA_ICON, icon).entity();
-            put(world, c, UiButton { icon, ..b });
+        set_visible(registry, c, shown);
+        if let Some(&b) = registry.get::<UiButton>(c) {
+            let icon = value(registry, g, DATA_ICON, icon).entity();
+            put(registry, c, UiButton { icon, ..b });
         }
-        if let Some(&p) = world.get::<UiPressable>(c) {
+        if let Some(&p) = registry.get::<UiPressable>(c) {
             let (pressed, disabled) = match name {
                 GRID_TOGGLE_PART => (s.show_grid, false),
                 SNAPPING_TOGGLE_PART => (s.snapping_enabled, false),
@@ -1182,7 +1182,7 @@ fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
                 _ => (false, false),
             };
             put(
-                world,
+                registry,
                 c,
                 UiPressable {
                     pressed,
@@ -1192,7 +1192,7 @@ fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
             );
         }
         if name == SNAPPING_DISTANCE_PART {
-            let _ = range::set(world, c, s.snapping_distance as f64, None);
+            let _ = range::set(registry, c, s.snapping_distance as f64, None);
         }
     }
 }
@@ -1200,26 +1200,26 @@ fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
 /// Godot's `_update_scrollbars` after layout: the bars' ranges, page and value follow the
 /// scroll range and offset, a bar shows when its range exceeds its page, and neither covers
 /// the other. Returns whether a bar's visibility or placement changed.
-pub(crate) fn after_layout(world: &mut World) -> bool {
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
     let mut changed = false;
-    for (g, s) in all::<UiGraphEdit>(world) {
-        if world.get::<UiNode>(g).is_none() {
+    for (g, s) in all::<UiGraphEdit>(registry) {
+        if registry.get::<UiNode>(g).is_none() {
             continue;
         }
-        let Some(h) = graph_part(world, g, H_SCROLL_PART) else {
+        let Some(h) = graph_part(registry, g, H_SCROLL_PART) else {
             continue;
         };
-        let Some(v) = graph_part(world, g, V_SCROLL_PART) else {
+        let Some(v) = graph_part(registry, g, V_SCROLL_PART) else {
             continue;
         };
-        let (lo, hi) = graph_scroll_range(world, g).expect("a graph edit");
-        let size = size_of(world, g);
+        let (lo, hi) = graph_scroll_range(registry, g).expect("a graph edit");
+        let size = size_of(registry, g);
         let mut shows = [false; 2];
         for (a, bar) in [h, v].into_iter().enumerate() {
-            let r = *world.get::<UiRange>(bar).unwrap();
+            let r = *registry.get::<UiRange>(bar).unwrap();
             let (min, max, page) = (lo[a] as f64, hi[a] as f64, size[a] as f64);
             put(
-                world,
+                registry,
                 bar,
                 UiRange {
                     min,
@@ -1228,11 +1228,11 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
                     ..r
                 },
             );
-            let _ = range::set(world, bar, s.scroll_offset[a] as f64, None);
+            let _ = range::set(registry, bar, s.scroll_offset[a] as f64, None);
             shows[a] = max - min > page;
-            let c = *world.get::<UiCanvas>(bar).unwrap();
+            let c = *registry.get::<UiCanvas>(bar).unwrap();
             changed |= put(
-                world,
+                registry,
                 bar,
                 UiCanvas {
                     visible: shows[a],
@@ -1240,45 +1240,45 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
                 },
             );
         }
-        let min = |e: Entity| world.get::<UiMeasure>(e).map_or([0.0; 2], |m| m.min);
+        let min = |e: Entity| registry.get::<UiMeasure>(e).map_or([0.0; 2], |m| m.min);
         let (hmin, vmin) = (min(h), min(v));
-        let p = *world.get::<UiPlace>(h).unwrap();
+        let p = *registry.get::<UiPlace>(h).unwrap();
         let mut offsets = p.offsets;
         offsets[2] = if shows[1] { -vmin[0] } else { 0.0 };
-        changed |= put(world, h, UiPlace { offsets, ..p });
-        let p = *world.get::<UiPlace>(v).unwrap();
+        changed |= put(registry, h, UiPlace { offsets, ..p });
+        let p = *registry.get::<UiPlace>(v).unwrap();
         let mut offsets = p.offsets;
         offsets[3] = if shows[0] { -hmin[1] } else { 0.0 };
-        changed |= put(world, v, UiPlace { offsets, ..p });
+        changed |= put(registry, v, UiPlace { offsets, ..p });
     }
-    paint(world);
+    paint(registry);
     changed
 }
 
 /// Sets the drawing of every graph edit's connections layer, top layer and minimap.
-fn paint(world: &mut World) {
+fn paint(registry: &mut Registry) {
     // shortcut: every graph edit's layers are drawn again each frame and kept when unchanged;
     // follow change logs when graphs grow large.
-    let id = world.register_blob(crate::draw::DRAW_BLOB);
-    for (g, _) in all::<UiGraphEdit>(world) {
-        if world.get::<UiNode>(g).is_none() {
+    let id = registry.register_blob(crate::draw::DRAW_BLOB);
+    for (g, _) in all::<UiGraphEdit>(registry) {
+        if registry.get::<UiNode>(g).is_none() {
             continue;
         }
         let layers = [
             (
                 CONNECTIONS_PART,
-                super::graph_connect::draw_connections as fn(&mut World, Entity) -> DrawList,
+                super::graph_connect::draw_connections as fn(&mut Registry, Entity) -> DrawList,
             ),
             (TOP_LAYER_PART, super::graph_connect::draw_top),
             (MINIMAP_PART, super::graph_minimap::draw),
         ];
         for (name, draw) in layers {
-            let Some(part) = graph_part(world, g, name) else {
+            let Some(part) = graph_part(registry, g, name) else {
                 continue;
             };
-            let bytes = draw(world, g).to_bytes();
-            if world.blob(part, id) != Some(&bytes[..]) {
-                world.set_blob(part, id, bytes);
+            let bytes = draw(registry, g).to_bytes();
+            if registry.blob(part, id) != Some(&bytes[..]) {
+                registry.set_blob(part, id, bytes);
             }
         }
     }
@@ -1286,19 +1286,19 @@ fn paint(world: &mut World) {
 
 /// Panner output `out` for node `e`: a graph edit scrolls by a pan (clamped, Godot's
 /// `_pan_callback`) and zooms by a zoom about its origin. Returns whether `e` took it.
-pub(crate) fn pan(world: &mut World, e: Entity, out: PanOut, cause: u32) -> bool {
-    let Ok(s) = edit_of(world, e) else {
+pub(crate) fn pan(registry: &mut Registry, e: Entity, out: PanOut, cause: u32) -> bool {
+    let Ok(s) = edit_of(registry, e) else {
         return false;
     };
     match out {
         PanOut::Pan(v) => {
             let to = [s.scroll_offset[0] - v[0], s.scroll_offset[1] - v[1]];
-            let scroll_offset = clamp_scroll(world, e, to);
-            put(world, e, UiGraphEdit { scroll_offset, ..s });
-            scrolled(world, e, cause);
+            let scroll_offset = clamp_scroll(registry, e, to);
+            put(registry, e, UiGraphEdit { scroll_offset, ..s });
+            scrolled(registry, e, cause);
         }
         PanOut::Zoom { factor, origin } => {
-            set_graph_zoom_custom(world, e, s.zoom * factor, origin, cause);
+            set_graph_zoom_custom(registry, e, s.zoom * factor, origin, cause);
         }
     }
     true
@@ -1307,26 +1307,26 @@ pub(crate) fn pan(world: &mut World, e: Entity, out: PanOut, cause: u32) -> bool
 /// Button `b` emitted `pressed`: a toolbar control acts for its graph edit (zoom out, reset or
 /// in by the zoom step; the toggles set the grid, snapping and minimap; `arrange` arranges
 /// its nodes).
-pub(crate) fn pressed(world: &mut World, b: Entity, cause: u32) {
-    let Some(p) = world.get::<UiPart>(b).copied() else {
+pub(crate) fn pressed(registry: &mut Registry, b: Entity, cause: u32) {
+    let Some(p) = registry.get::<UiPart>(b).copied() else {
         return;
     };
-    let Some(g) = p.owner.filter(|&g| world.get::<UiGraphEdit>(g).is_some()) else {
+    let Some(g) = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some()) else {
         return;
     };
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let on = world.get::<UiPressable>(b).is_some_and(|p| p.pressed);
-    let name = world.symbol_name(luna_ecs::Symbol(p.part)).unwrap_or("");
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let on = registry.get::<UiPressable>(b).is_some_and(|p| p.pressed);
+    let name = registry.symbol_name(luna_ecs::Symbol(p.part)).unwrap_or("");
     match name {
-        ZOOM_OUT_PART => set_graph_zoom(world, g, s.zoom / s.zoom_step, cause),
-        ZOOM_RESET_PART => set_graph_zoom(world, g, 1.0, cause),
-        ZOOM_IN_PART => set_graph_zoom(world, g, s.zoom * s.zoom_step, cause),
+        ZOOM_OUT_PART => set_graph_zoom(registry, g, s.zoom / s.zoom_step, cause),
+        ZOOM_RESET_PART => set_graph_zoom(registry, g, 1.0, cause),
+        ZOOM_IN_PART => set_graph_zoom(registry, g, s.zoom * s.zoom_step, cause),
         GRID_TOGGLE_PART => {
-            put(world, g, UiGraphEdit { show_grid: on, ..s });
+            put(registry, g, UiGraphEdit { show_grid: on, ..s });
         }
         SNAPPING_TOGGLE_PART => {
             put(
-                world,
+                registry,
                 g,
                 UiGraphEdit {
                     snapping_enabled: on,
@@ -1336,7 +1336,7 @@ pub(crate) fn pressed(world: &mut World, b: Entity, cause: u32) {
         }
         MINIMAP_TOGGLE_PART => {
             put(
-                world,
+                registry,
                 g,
                 UiGraphEdit {
                     minimap_enabled: on,
@@ -1344,33 +1344,33 @@ pub(crate) fn pressed(world: &mut World, b: Entity, cause: u32) {
                 },
             );
         }
-        ARRANGE_PART => super::graph_arrange::arrange(world, g, cause),
+        ARRANGE_PART => super::graph_arrange::arrange(registry, g, cause),
         _ => {}
     }
 }
 
 /// Range `r` emitted `value_changed`: a graph edit's scroll bar scrolls it (with
 /// `scroll_offset_changed`), its snapping distance box sets the grid spacing.
-pub(crate) fn value_changed(world: &mut World, r: Entity, cause: u32) {
-    let Some(p) = world.get::<UiPart>(r).copied() else {
+pub(crate) fn value_changed(registry: &mut Registry, r: Entity, cause: u32) {
+    let Some(p) = registry.get::<UiPart>(r).copied() else {
         return;
     };
-    let Some(g) = p.owner.filter(|&g| world.get::<UiGraphEdit>(g).is_some()) else {
+    let Some(g) = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some()) else {
         return;
     };
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let v = world.get::<UiRange>(r).map_or(0.0, |r| r.value);
-    let name = world.symbol_name(luna_ecs::Symbol(p.part)).unwrap_or("");
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let v = registry.get::<UiRange>(r).map_or(0.0, |r| r.value);
+    let name = registry.symbol_name(luna_ecs::Symbol(p.part)).unwrap_or("");
     match name {
         H_SCROLL_PART | V_SCROLL_PART => {
             let mut scroll_offset = s.scroll_offset;
             scroll_offset[(name == V_SCROLL_PART) as usize] = v as f32;
-            put(world, g, UiGraphEdit { scroll_offset, ..s });
-            scrolled(world, g, cause);
+            put(registry, g, UiGraphEdit { scroll_offset, ..s });
+            scrolled(registry, g, cause);
         }
         SNAPPING_DISTANCE_PART => {
             put(
-                world,
+                registry,
                 g,
                 UiGraphEdit {
                     snapping_distance: v as i32,
@@ -1390,35 +1390,35 @@ pub(crate) fn cause_of(r: &InputEvent) -> u32 {
     }
 }
 
-pub(crate) fn ctrl_held(world: &World) -> bool {
+pub(crate) fn ctrl_held(registry: &Registry) -> bool {
     // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
-    world
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .is_some_and(|k| k.modifiers & MOD_CTRL != 0)
 }
 
-pub(crate) fn left(world: &World, r: &InputEvent) -> Option<bool> {
-    (r.kind == INPUT_MOUSE_BUTTON && world.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left"))
+pub(crate) fn left(registry: &Registry, r: &InputEvent) -> Option<bool> {
+    (r.kind == INPUT_MOUSE_BUTTON && registry.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left"))
         .then_some(r.flags & INPUT_PRESSED != 0)
 }
 
 /// The size of element `e`'s resizer icon.
-pub(crate) fn resizer_size(world: &World, e: Entity) -> [f32; 2] {
-    let icon = value(world, e, DATA_ICON, "resizer").entity();
-    crate::layout::arrangers::split::texture_size(world, icon).map(|v| v as f32)
+pub(crate) fn resizer_size(registry: &Registry, e: Entity) -> [f32; 2] {
+    let icon = value(registry, e, DATA_ICON, "resizer").entity();
+    crate::layout::arrangers::split::texture_size(registry, icon).map(|v| v as f32)
 }
 
 /// Pointer input on node `n`: a graph element's resizer and raising, a graph edit's ports,
 /// element selection and dragging, box selection and context requests, or its minimap.
 /// Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiGraphElement>(n).is_some() {
-        element_pointer(world, n, r, at)
-    } else if world.get::<UiGraphEdit>(n).is_some() {
-        edit_pointer(world, n, r, at)
+pub(crate) fn pointer(registry: &mut Registry, n: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiGraphElement>(n).is_some() {
+        element_pointer(registry, n, r, at)
+    } else if registry.get::<UiGraphEdit>(n).is_some() {
+        edit_pointer(registry, n, r, at)
     } else {
-        super::graph_minimap::pointer(world, n, r, at)
+        super::graph_minimap::pointer(registry, n, r, at)
     }
 }
 
@@ -1427,26 +1427,26 @@ pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: [f32; 2]
 /// edit snaps and applies; the release emits `resize_end`); any other left press emits
 /// `raise_request` and the element moves in front of the others. A press on a port's hotzone
 /// is the graph edit's.
-fn element_pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let el = *world.get::<UiGraphElement>(e).unwrap();
-    let Some(p) = input::local_point(world, e, at) else {
+fn element_pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let el = *registry.get::<UiGraphElement>(e).unwrap();
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = cause_of(r);
-    let size = size_of(world, e);
-    let autoshrink = world
+    let size = size_of(registry, e);
+    let autoshrink = registry
         .get::<super::graph_frame::UiGraphFrame>(e)
         .is_some_and(|f| f.autoshrink_enabled);
-    match left(world, r) {
+    match left(registry, r) {
         Some(true) => {
-            let g = graph_of(world, e);
-            let gp = g.and_then(|g| input::local_point(world, g, at));
+            let g = graph_of(registry, e);
+            let gp = g.and_then(|g| input::local_point(registry, g, at));
             if let (Some(g), Some(gp)) = (g, gp)
-                && super::graph_connect::port_at(world, g, gp).is_some()
+                && super::graph_connect::port_at(registry, g, gp).is_some()
             {
                 return false;
             }
-            let rs = resizer_size(world, e);
+            let rs = resizer_size(registry, e);
             if el.resizable && p[0] > size[0] - rs[0] && p[1] > size[1] - rs[1] {
                 let el = UiGraphElement {
                     resizing: true,
@@ -1454,31 +1454,31 @@ fn element_pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -
                     resize_size: size,
                     ..el
                 };
-                put(world, e, el);
+                put(registry, e, el);
                 return true;
             }
-            let ev = events::event(world, "raise_request", cause, e);
-            events::emit(world, ev, &[]);
-            raise(world, e);
+            let ev = events::event(registry, "raise_request", cause, e);
+            events::emit(registry, ev, &[]);
+            raise(registry, e);
             false
         }
         Some(false) if el.resizing => {
             put(
-                world,
+                registry,
                 e,
                 UiGraphElement {
                     resizing: false,
                     ..el
                 },
             );
-            emit_f(world, "resize_end", cause, e, &size);
+            emit_f(registry, "resize_end", cause, e, &size);
             true
         }
         _ if r.kind == INPUT_POINTER_MOVED && el.resizing => {
             if !autoshrink {
                 let want = std::array::from_fn(|a| el.resize_size[a] + p[a] - el.resize_from[a]);
-                emit_f(world, "resize_request", cause, e, &want);
-                resize(world, e, want);
+                emit_f(registry, "resize_request", cause, e, &want);
+                resize(registry, e, want);
             }
             true
         }
@@ -1488,64 +1488,64 @@ fn element_pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -
 
 /// The graph edit's answer to `resize_request`: the size, snapped while snapping is on (Ctrl
 /// inverts it); a frame that does not shrink to its elements still holds them.
-fn resize(world: &mut World, e: Entity, want: [f32; 2]) {
-    let snap = graph_of(world, e).and_then(|g| world.get::<UiGraphEdit>(g).copied());
+fn resize(registry: &mut Registry, e: Entity, want: [f32; 2]) {
+    let snap = graph_of(registry, e).and_then(|g| registry.get::<UiGraphEdit>(g).copied());
     let mut size = match snap {
-        Some(s) if s.snapping_enabled ^ ctrl_held(world) => snapped(want, snapping(&s)),
+        Some(s) if s.snapping_enabled ^ ctrl_held(registry) => snapped(want, snapping(&s)),
         _ => want,
     };
-    if let Some(min) = super::graph_frame::content_min(world, e) {
+    if let Some(min) = super::graph_frame::content_min(registry, e) {
         size = std::array::from_fn(|a| size[a].max(min[a]));
     }
-    let el = *world.get::<UiGraphElement>(e).unwrap();
-    put(world, e, UiGraphElement { size, ..el });
+    let el = *registry.get::<UiGraphElement>(e).unwrap();
+    put(registry, e, UiGraphElement { size, ..el });
 }
 
-fn edit_put(world: &mut World, g: Entity, f: impl FnOnce(&mut UiGraphEdit)) {
-    let mut s = *world.get::<UiGraphEdit>(g).unwrap();
+fn edit_put(registry: &mut Registry, g: Entity, f: impl FnOnce(&mut UiGraphEdit)) {
+    let mut s = *registry.get::<UiGraphEdit>(g).unwrap();
     f(&mut s);
-    put(world, g, s);
+    put(registry, g, s);
 }
 
-fn button(world: &World, r: &InputEvent, name: &str) -> Option<bool> {
-    (r.kind == INPUT_MOUSE_BUTTON && world.symbol_name(luna_ecs::Symbol(r.code)) == Some(name))
+fn button(registry: &Registry, r: &InputEvent, name: &str) -> Option<bool> {
+    (r.kind == INPUT_MOUSE_BUTTON && registry.symbol_name(luna_ecs::Symbol(r.code)) == Some(name))
         .then_some(r.flags & INPUT_PRESSED != 0)
 }
 
-fn shift_held(world: &World) -> bool {
-    world
+fn shift_held(registry: &Registry) -> bool {
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .is_some_and(|k| k.modifiers & MOD_SHIFT != 0)
 }
 
 /// Emits `kind` from graph edit `g` with `item` and a payload of entity bits.
 fn emit_list(
-    world: &mut World,
+    registry: &mut Registry,
     kind: &str,
     cause: u32,
     g: Entity,
     item: Option<Entity>,
     list: &[Entity],
 ) {
-    let mut ev = events::event(world, kind, cause, g);
+    let mut ev = events::event(registry, kind, cause, g);
     ev.item = item;
     let payload: Vec<u8> = list
         .iter()
         .flat_map(|e| e.to_bits().to_le_bytes())
         .collect();
-    events::emit(world, ev, &payload);
+    events::emit(registry, ev, &payload);
 }
 
 /// `e` and, for a frame, the elements attached to it, one in another.
-fn with_attached(world: &World, g: Entity, e: Entity) -> Vec<Entity> {
+fn with_attached(registry: &Registry, g: Entity, e: Entity) -> Vec<Entity> {
     let mut out = vec![e];
-    out.extend(super::graph_frame::attached_deep(world, g, e));
+    out.extend(super::graph_frame::attached_deep(registry, g, e));
     out
 }
 
-fn shown(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
+fn shown(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_none_or(|c| c.visible)
 }
 
 /// Godot's `GraphEdit::gui_input`: the connection under the pointer is hovered; ports take
@@ -1558,35 +1558,35 @@ fn shown(world: &World, e: Entity) -> bool {
 /// deselects the elements under the pointer. A left press on the empty canvas starts a box
 /// selection (Ctrl adds to the selection, Shift removes from it); the right button cancels it,
 /// ends a connection drag or emits `popup_request`.
-fn edit_pointer(world: &mut World, g: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(p) = input::local_point(world, g, at) else {
+fn edit_pointer(registry: &mut Registry, g: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(p) = input::local_point(registry, g, at) else {
         return false;
     };
     let cause = cause_of(r);
     if r.kind == INPUT_POINTER_MOVED {
-        super::graph_connect::hover(world, g, p);
+        super::graph_connect::hover(registry, g, p);
     }
-    if super::graph_connect::pointer(world, g, r, p, cause) {
+    if super::graph_connect::pointer(registry, g, r, p, cause) {
         return true;
     }
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let st = super::graph_connect::gesture(world, g);
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let st = super::graph_connect::gesture(registry, g);
     if r.kind == INPUT_POINTER_MOVED && s.dragging {
         if !s.moving {
-            let ev = events::event(world, "begin_node_move", cause, g);
-            events::emit(world, ev, &[]);
+            let ev = events::event(registry, "begin_node_move", cause, g);
+            events::emit(registry, ev, &[]);
         }
         let accum = [
             s.drag_accum[0] + p[0] - s.drag_last[0],
             s.drag_accum[1] + p[1] - s.drag_last[1],
         ];
-        edit_put(world, g, |s| {
+        edit_put(registry, g, |s| {
             s.moving = true;
             s.just_selected = true;
             s.drag_accum = accum;
             s.drag_last = p;
         });
-        let snap = s.snapping_enabled ^ ctrl_held(world);
+        let snap = s.snapping_enabled ^ ctrl_held(registry);
         let to = |el: &UiGraphElement| {
             let pos = std::array::from_fn(|a| (el.drag_from[a] * s.zoom + accum[a]) / s.zoom);
             if snap {
@@ -1595,111 +1595,111 @@ fn edit_pointer(world: &mut World, g: Entity, r: &InputEvent, at: [f32; 2]) -> b
                 pos
             }
         };
-        for e in graph_elements(world, g).into_iter().rev() {
-            let el = *world.get::<UiGraphElement>(e).unwrap();
+        for e in graph_elements(registry, g).into_iter().rev() {
+            let el = *registry.get::<UiGraphElement>(e).unwrap();
             if !el.selected || !el.draggable {
                 continue;
             }
-            for m in with_attached(world, g, e) {
-                let el = *world.get::<UiGraphElement>(m).unwrap();
-                set_position_offset_by(world, m, to(&el), cause);
+            for m in with_attached(registry, g, e) {
+                let el = *registry.get::<UiGraphElement>(m).unwrap();
+                set_position_offset_by(registry, m, to(&el), cause);
             }
         }
         return true;
     }
     if r.kind == INPUT_POINTER_MOVED && st.box_selecting {
-        box_select(world, g, st.box_from, p, st.box_additive, cause);
+        box_select(registry, g, st.box_from, p, st.box_additive, cause);
         return true;
     }
-    if button(world, r, "Right") == Some(true) {
+    if button(registry, r, "Right") == Some(true) {
         if st.box_selecting {
-            super::graph_connect::gesture_put(world, g, |st| st.box_selecting = false);
-            for e in graph_elements(world, g).into_iter().rev() {
-                let was = world.get::<UiGraphElement>(e).unwrap().box_was;
-                select_by(world, e, was, cause);
+            super::graph_connect::gesture_put(registry, g, |st| st.box_selecting = false);
+            for e in graph_elements(registry, g).into_iter().rev() {
+                let was = registry.get::<UiGraphElement>(e).unwrap().box_was;
+                select_by(registry, e, was, cause);
             }
         } else if st.connecting {
-            super::graph_connect::drag_end(world, g, cause);
+            super::graph_connect::drag_end(registry, g, cause);
         } else {
-            emit_f(world, "popup_request", cause, g, &p);
+            emit_f(registry, "popup_request", cause, g, &p);
         }
         return true;
     }
-    match left(world, r) {
+    match left(registry, r) {
         Some(false) if s.dragging => {
-            let elements = graph_elements(world, g);
-            if !s.just_selected && s.drag_accum == [0.0; 2] && ctrl_held(world) {
+            let elements = graph_elements(registry, g);
+            if !s.just_selected && s.drag_accum == [0.0; 2] && ctrl_held(registry) {
                 for &e in elements.iter().rev() {
-                    let rect = world.get::<UiRect>(e).copied().unwrap_or_default();
+                    let rect = registry.get::<UiRect>(e).copied().unwrap_or_default();
                     let inside = (0..2).all(|a| {
                         p[a] >= rect.position[a] && p[a] < rect.position[a] + rect.size[a]
                     });
                     if inside {
-                        select_by(world, e, false, cause);
+                        select_by(registry, e, false, cause);
                     }
                 }
             }
             if s.drag_accum != [0.0; 2] {
                 for &e in elements.iter().rev() {
-                    if !world.get::<UiGraphElement>(e).unwrap().selected {
+                    if !registry.get::<UiGraphElement>(e).unwrap().selected {
                         continue;
                     }
-                    for m in with_attached(world, g, e) {
-                        let el = *world.get::<UiGraphElement>(m).unwrap();
+                    for m in with_attached(registry, g, e) {
+                        let el = *registry.get::<UiGraphElement>(m).unwrap();
                         let [a, b] = el.drag_from;
                         let [c, d] = el.position_offset;
-                        emit_f(world, "dragged", cause, m, &[a, b, c, d]);
+                        emit_f(registry, "dragged", cause, m, &[a, b, c, d]);
                     }
                 }
             }
             if s.moving {
-                let ev = events::event(world, "end_node_move", cause, g);
-                events::emit(world, ev, &[]);
-                drop_on_frame(world, g, p, cause);
+                let ev = events::event(registry, "end_node_move", cause, g);
+                events::emit(registry, ev, &[]);
+                drop_on_frame(registry, g, p, cause);
             }
-            edit_put(world, g, |s| {
+            edit_put(registry, g, |s| {
                 s.moving = false;
                 s.dragging = false;
             });
             true
         }
         Some(true) => {
-            let elements = graph_elements(world, g);
+            let elements = graph_elements(registry, g);
             let hit = elements.iter().rev().copied().find(|&e| {
-                let el = world.get::<UiGraphElement>(e).unwrap();
-                shown(world, e) && !el.resizing && input::has_point(world, e, at)
+                let el = registry.get::<UiGraphElement>(e).unwrap();
+                shown(registry, e) && !el.resizing && input::has_point(registry, e, at)
             });
             let Some(hit) = hit else {
-                let panning = world
+                let panning = registry
                     .get::<widgets::panner::UiViewPanner>(g)
                     .is_some_and(|v| v.drag != widgets::panner::PAN_DRAG_NONE);
                 if panning {
                     return false;
                 }
-                box_start(world, g, p, cause);
+                box_start(registry, g, p, cause);
                 return true;
             };
-            let was = world.get::<UiGraphElement>(hit).unwrap().selected;
-            edit_put(world, g, |s| {
+            let was = registry.get::<UiGraphElement>(hit).unwrap().selected;
+            edit_put(registry, g, |s| {
                 s.dragging = true;
                 s.drag_accum = [0.0; 2];
                 s.drag_last = p;
                 s.just_selected = !was;
             });
-            if !was && !ctrl_held(world) {
+            if !was && !ctrl_held(registry) {
                 for &e in &elements {
-                    select_by(world, e, e == hit, cause);
+                    select_by(registry, e, e == hit, cause);
                 }
             }
-            select_by(world, hit, true, cause);
-            for e in graph_elements(world, g) {
-                if !world.get::<UiGraphElement>(e).unwrap().selected {
+            select_by(registry, hit, true, cause);
+            for e in graph_elements(registry, g) {
+                if !registry.get::<UiGraphElement>(e).unwrap().selected {
                     continue;
                 }
-                for m in with_attached(world, g, e) {
-                    let el = *world.get::<UiGraphElement>(m).unwrap();
+                for m in with_attached(registry, g, e) {
+                    let el = *registry.get::<UiGraphElement>(m).unwrap();
                     put(
-                        world,
+                        registry,
                         m,
                         UiGraphElement {
                             drag_from: el.position_offset,
@@ -1711,7 +1711,7 @@ fn edit_pointer(world: &mut World, g: Entity, r: &InputEvent, at: [f32; 2]) -> b
             true
         }
         Some(false) if st.box_selecting => {
-            super::graph_connect::gesture_put(world, g, |st| st.box_selecting = false);
+            super::graph_connect::gesture_put(registry, g, |st| st.box_selecting = false);
             true
         }
         _ => false,
@@ -1720,13 +1720,13 @@ fn edit_pointer(world: &mut World, g: Entity, r: &InputEvent, at: [f32; 2]) -> b
 
 /// Starts a box selection at `p`: with Ctrl adding to the selection, with Shift removing from
 /// it, else after deselecting every element.
-fn box_start(world: &mut World, g: Entity, p: [f32; 2], cause: u32) {
-    let (ctrl, shift) = (ctrl_held(world), shift_held(world));
-    for e in graph_elements(world, g).into_iter().rev() {
-        let el = *world.get::<UiGraphElement>(e).unwrap();
+fn box_start(registry: &mut Registry, g: Entity, p: [f32; 2], cause: u32) {
+    let (ctrl, shift) = (ctrl_held(registry), shift_held(registry));
+    for e in graph_elements(registry, g).into_iter().rev() {
+        let el = *registry.get::<UiGraphElement>(e).unwrap();
         let keep = (ctrl || shift) && el.selected;
         put(
-            world,
+            registry,
             e,
             UiGraphElement {
                 box_was: keep,
@@ -1734,10 +1734,10 @@ fn box_start(world: &mut World, g: Entity, p: [f32; 2], cause: u32) {
             },
         );
         if !ctrl && !shift {
-            select_by(world, e, false, cause);
+            select_by(registry, e, false, cause);
         }
     }
-    super::graph_connect::gesture_put(world, g, |st| {
+    super::graph_connect::gesture_put(registry, g, |st| {
         st.box_selecting = true;
         st.box_from = p;
         st.box_to = p;
@@ -1748,71 +1748,71 @@ fn box_start(world: &mut World, g: Entity, p: [f32; 2], cause: u32) {
 /// Godot's box selection step: an element the box meets (a frame: encloses) is selected
 /// (`additive`) or deselected, the others go back to their selection when the box began.
 fn box_select(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     from: [f32; 2],
     to: [f32; 2],
     additive: bool,
     cause: u32,
 ) {
-    super::graph_connect::gesture_put(world, g, |st| st.box_to = to);
-    let zoom = world.get::<UiGraphEdit>(g).map_or(1.0, |s| s.zoom);
+    super::graph_connect::gesture_put(registry, g, |st| st.box_to = to);
+    let zoom = registry.get::<UiGraphEdit>(g).map_or(1.0, |s| s.zoom);
     let b = [
         from[0].min(to[0]),
         from[1].min(to[1]),
         (from[0] - to[0]).abs(),
         (from[1] - to[1]).abs(),
     ];
-    for e in graph_elements(world, g).into_iter().rev() {
-        if !shown(world, e) {
+    for e in graph_elements(registry, g).into_iter().rev() {
+        if !shown(registry, e) {
             continue;
         }
-        let r = super::graph_connect::screen_rect(world, e, zoom);
-        let hit = if world.get::<super::graph_frame::UiGraphFrame>(e).is_some() {
+        let r = super::graph_connect::screen_rect(registry, e, zoom);
+        let hit = if registry.get::<super::graph_frame::UiGraphFrame>(e).is_some() {
             r[0] >= b[0] && r[1] >= b[1] && r[0] + r[2] <= b[0] + b[2] && r[1] + r[3] <= b[1] + b[3]
         } else {
             r[0] < b[0] + b[2] && r[0] + r[2] > b[0] && r[1] < b[1] + b[3] && r[1] + r[3] > b[1]
         };
-        let was = world.get::<UiGraphElement>(e).unwrap().box_was;
-        select_by(world, e, if hit { additive } else { was }, cause);
+        let was = registry.get::<UiGraphElement>(e).unwrap().box_was;
+        select_by(registry, e, if hit { additive } else { was }, cause);
     }
 }
 
 /// After a move released at `p`: the topmost frame there that was not dragged gets
 /// `graph_elements_linked_to_frame_request` (`item` the frame, payload the entity bits of the
 /// dragged elements attached to no frame).
-fn drop_on_frame(world: &mut World, g: Entity, p: [f32; 2], cause: u32) {
-    let zoom = world.get::<UiGraphEdit>(g).map_or(1.0, |s| s.zoom);
-    let elements = graph_elements(world, g);
+fn drop_on_frame(registry: &mut Registry, g: Entity, p: [f32; 2], cause: u32) {
+    let zoom = registry.get::<UiGraphEdit>(g).map_or(1.0, |s| s.zoom);
+    let elements = graph_elements(registry, g);
     let dragged: Vec<Entity> = elements
         .iter()
         .rev()
         .copied()
         .filter(|&e| {
-            let el = world.get::<UiGraphElement>(e).unwrap();
+            let el = registry.get::<UiGraphElement>(e).unwrap();
             el.selected && el.draggable
         })
         .collect();
     let frame = elements.iter().rev().copied().find(|&f| {
-        let is_frame = world.get::<super::graph_frame::UiGraphFrame>(f).is_some();
-        let resizing = world.get::<UiGraphElement>(f).is_some_and(|el| el.resizing);
+        let is_frame = registry.get::<super::graph_frame::UiGraphFrame>(f).is_some();
+        let resizing = registry.get::<UiGraphElement>(f).is_some_and(|el| el.resizing);
         is_frame
             && !resizing
             && !dragged.contains(&f)
-            && super::graph_connect::contains(super::graph_connect::screen_rect(world, f, zoom), p)
+            && super::graph_connect::contains(super::graph_connect::screen_rect(registry, f, zoom), p)
     });
     let Some(frame) = frame else { return };
     let free: Vec<Entity> = dragged
         .into_iter()
         .filter(|&e| {
-            world
+            registry
                 .get::<UiGraphElement>(e)
                 .is_some_and(|el| el.frame.is_none())
         })
         .collect();
     if !free.is_empty() {
         emit_list(
-            world,
+            registry,
             "graph_elements_linked_to_frame_request",
             cause,
             g,
@@ -1828,15 +1828,15 @@ fn drop_on_frame(world: &mut World, g: Entity, p: [f32; 2], cause: u32) {
 /// (`delete_nodes_request` with the entity bits of the selected elements in child order as its
 /// payload). `is` matches an action exactly. Returns whether it took the record.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     o: Entity,
     r: &InputEvent,
-    is: &mut dyn FnMut(&mut World, &str) -> bool,
+    is: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    let g = if world.get::<UiGraphEdit>(o).is_some() {
+    let g = if registry.get::<UiGraphEdit>(o).is_some() {
         o
-    } else if world.get::<UiGraphElement>(o).is_some()
-        && let Some(g) = graph_of(world, o)
+    } else if registry.get::<UiGraphElement>(o).is_some()
+        && let Some(g) = graph_of(registry, o)
     {
         g
     } else {
@@ -1846,7 +1846,7 @@ pub(crate) fn key(
         return false;
     }
     let cause = input::key_cause(r);
-    let mut took = super::graph_node::key(world, g, o, cause, is);
+    let mut took = super::graph_node::key(registry, g, o, cause, is);
     for (action, kind) in [
         ("ui_graph_duplicate", "duplicate_nodes_request"),
         ("ui_copy", "copy_nodes_request"),
@@ -1854,18 +1854,18 @@ pub(crate) fn key(
         ("ui_paste", "paste_nodes_request"),
         ("ui_graph_delete", "delete_nodes_request"),
     ] {
-        if !is(world, action) {
+        if !is(registry, action) {
             continue;
         }
         let selected: Vec<Entity> = if kind == "delete_nodes_request" {
-            graph_elements(world, g)
+            graph_elements(registry, g)
                 .into_iter()
-                .filter(|&e| world.get::<UiGraphElement>(e).unwrap().selected)
+                .filter(|&e| registry.get::<UiGraphElement>(e).unwrap().selected)
                 .collect()
         } else {
             vec![]
         };
-        emit_list(world, kind, cause, g, None, &selected);
+        emit_list(registry, kind, cause, g, None, &selected);
         took = true;
         break;
     }
@@ -1883,11 +1883,11 @@ pub struct GraphEdit {
 }
 
 impl GraphEdit {
-    pub fn of(world: &World, e: Entity, s: &UiGraphEdit) -> GraphEdit {
-        let elements = layout::arrangers::arranged(world, e)
+    pub fn of(registry: &Registry, e: Entity, s: &UiGraphEdit) -> GraphEdit {
+        let elements = layout::arrangers::arranged(registry, e)
             .into_iter()
             .map(|k| {
-                world
+                registry
                     .get::<UiGraphElement>(k)
                     .map(|el| (el.position_offset, el.size))
             })
@@ -1932,39 +1932,39 @@ pub(crate) fn element_measure(kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Whether node `e` draws as a graph edit or graph node.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiGraphEdit>(e).is_some()
-        || super::graph_node::draws(world, e)
-        || super::graph_frame::draws(world, e)
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiGraphEdit>(e).is_some()
+        || super::graph_node::draws(registry, e)
+        || super::graph_frame::draws(registry, e)
 }
 
 /// What a graph edit draws under its children: the `panel` box, `panel_focus` while focused
 /// and the grid while shown; a graph node's drawing.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if super::graph_frame::draws(world, e) {
-        return super::graph_frame::drawing(world, e);
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if super::graph_frame::draws(registry, e) {
+        return super::graph_frame::drawing(registry, e);
     }
-    let Some(s) = world.get::<UiGraphEdit>(e) else {
-        return super::graph_node::drawing(world, e);
+    let Some(s) = registry.get::<UiGraphEdit>(e) else {
+        return super::graph_node::drawing(registry, e);
     };
-    if world.get::<UiNode>(e).is_none() {
+    if registry.get::<UiNode>(e).is_none() {
         return vec![];
     }
-    let size = size_of(world, e);
+    let size = size_of(registry, e);
     let mut l = DrawList::new();
     let full = [0.0, 0.0, size[0], size[1]];
-    if let Some(b) = value(world, e, DATA_STYLEBOX, "panel").entity() {
+    if let Some(b) = value(registry, e, DATA_STYLEBOX, "panel").entity() {
         l.style_box(b, full);
     }
-    let focused = world
+    let focused = registry
         .get::<UiState>(e)
         .is_some_and(|st| st.flags & STATE_FOCUSED != 0);
-    if focused && let Some(b) = value(world, e, DATA_STYLEBOX, "panel_focus").entity() {
+    if focused && let Some(b) = value(registry, e, DATA_STYLEBOX, "panel_focus").entity() {
         l.style_box(b, full);
     }
     if s.show_grid {
-        let minor = value(world, e, DATA_COLOR, "grid_minor").color();
-        let major = value(world, e, DATA_COLOR, "grid_major").color();
+        let minor = value(registry, e, DATA_COLOR, "grid_minor").color();
+        let major = value(registry, e, DATA_COLOR, "grid_major").color();
         grid(&mut l, s, size, minor, major);
     }
     l.to_bytes()

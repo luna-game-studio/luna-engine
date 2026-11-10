@@ -65,7 +65,7 @@ fn entry(call: &mut ApiCall) -> i32 {
         },
     };
     let entry = call.entry;
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let Some(window) = window.filter(|&e| w.contains(e) && is_window(w, e)) else {

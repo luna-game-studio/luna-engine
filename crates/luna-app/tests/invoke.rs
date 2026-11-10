@@ -2,7 +2,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, InvokeResult, Module, ModuleContext, ModuleError,
     ModuleManifest, ModuleState, catalog_async, catalog_version, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, Stage, World};
+use luna_ecs::{Component, Stage, Registry};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -23,10 +23,10 @@ impl Module for Caller {
         ModuleManifest::new("test.caller", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        let results = world.channel_id(InvokeResult::NAME).unwrap();
-        let mut cursor = world.channel_cursor(results);
-        ctx.add_system(Stage::First, "test.caller.read", move |w: &mut World| {
+        let registry = ctx.registry();
+        let results = registry.channel_id(InvokeResult::NAME).unwrap();
+        let mut cursor = registry.channel_cursor(results);
+        ctx.add_system(Stage::First, "test.caller.read", move |w: &mut Registry| {
             let read: Vec<_> = w
                 .read_events(&mut cursor)
                 .unwrap()
@@ -34,7 +34,7 @@ impl Module for Caller {
                 .collect();
             ANSWERS.with_borrow_mut(|a| a.extend(read));
         });
-        ctx.add_system(Stage::Update, "test.caller.ask", |w: &mut World| {
+        ctx.add_system(Stage::Update, "test.caller.ask", |w: &mut Registry| {
             for (id, args) in ASKS.take() {
                 let ticket = if id == "catalog" {
                     catalog_async(w)
@@ -57,12 +57,12 @@ impl Module for Victim {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         LAST_RUNS.set(0);
-        ctx.add_system(Stage::Last, "test.victim.count", |_: &mut World| {
+        ctx.add_system(Stage::Last, "test.victim.count", |_: &mut Registry| {
             LAST_RUNS.set(LAST_RUNS.get() + 1)
         });
         ctx.capability(
             CapabilityDesc::new("victim.spawn", Effects::Mutating),
-            |app, _| Ok(json!({ "entity": app.world.spawn_empty().to_bits() })),
+            |app, _| Ok(json!({ "entity": app.registry.spawn_empty().to_bits() })),
         )?;
         ctx.capability(
             CapabilityDesc::new("victim.get", Effects::ReadOnly),
@@ -105,28 +105,28 @@ fn invocations_queued_after_a_restore_that_rewound_the_queue_still_run() {
     let saved = app.invoke("ecs.snapshot.save", json!({ "channels": true }));
     let snapshot = saved.unwrap()["snapshot"].clone();
     for _ in 0..3 {
-        invoke_async(&mut app.world, "victim.spawn", json!({})).unwrap();
+        invoke_async(&mut app.registry, "victim.spawn", json!({})).unwrap();
     }
     app.update();
     app.invoke("ecs.snapshot.restore", json!({ "snapshot": snapshot }))
         .unwrap();
-    let ticket = invoke_async(&mut app.world, "victim.spawn", json!({})).unwrap();
+    let ticket = invoke_async(&mut app.registry, "victim.spawn", json!({})).unwrap();
     assert_eq!(results_of_next_frame(&mut app), vec![ticket]);
 }
 
 /// The tickets the invoke boundary answers in the next frame.
 fn results_of_next_frame(app: &mut App) -> Vec<u64> {
-    let results = app.world.channel_id(InvokeResult::NAME).unwrap();
-    let mut cursor = app.world.channel_cursor(results);
+    let results = app.registry.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(results);
     app.update();
-    let events = app.world.read_events(&mut cursor).unwrap();
+    let events = app.registry.read_events(&mut cursor).unwrap();
     events.map(|e| invoke_result(&e).0).collect()
 }
 
 #[test]
 fn invocations_queued_in_a_restored_snapshot_do_not_run() {
     let mut saved = app();
-    invoke_async(&mut saved.world, "victim.spawn", json!({})).unwrap();
+    invoke_async(&mut saved.registry, "victim.spawn", json!({})).unwrap();
     let snapshot = saved.invoke("ecs.snapshot.save", json!({ "channels": true }));
     let mut app = app();
     app.invoke(
@@ -195,12 +195,12 @@ fn a_catalog_request_is_answered_with_the_catalog() {
 }
 
 #[test]
-fn the_catalog_version_is_world_data_updated_each_frame() {
+fn the_catalog_version_is_registry_data_updated_each_frame() {
     let mut app = app();
     app.update();
-    assert_eq!(catalog_version(&app.world), app.catalog_version());
+    assert_eq!(catalog_version(&app.registry), app.catalog_version());
 
     app.disable_module("test.victim").unwrap();
     app.update();
-    assert_eq!(catalog_version(&app.world), app.catalog_version());
+    assert_eq!(catalog_version(&app.registry), app.catalog_version());
 }

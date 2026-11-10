@@ -6,7 +6,7 @@
 //! bottom-right, bottom-left. A content margin below 0 is unset: the box's own margin (border
 //! width, texture margin, half the line thickness, 0) applies instead.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_renderer::{PrimKind, pack_color, prim_flags as pf};
 
 use crate::draw::paint::Painter;
@@ -137,11 +137,11 @@ impl Default for UiStyleBoxLine {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiStyleBoxEmpty>();
-    world.register::<UiStyleBoxFlat>();
-    world.register::<UiStyleBoxTexture>();
-    world.register::<UiStyleBoxLine>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiStyleBoxEmpty>();
+    registry.register::<UiStyleBoxFlat>();
+    registry.register::<UiStyleBoxTexture>();
+    registry.register::<UiStyleBoxLine>();
 }
 
 /// The style box an entity holds.
@@ -165,15 +165,15 @@ pub(crate) fn grow_sides(rect: [f32; 4], by: [f32; 4]) -> [f32; 4] {
 
 impl StyleBox {
     /// The style box `e` holds, if any.
-    pub fn get(world: &World, e: Entity) -> Option<StyleBox> {
-        if let Some(b) = world.get::<UiStyleBoxFlat>(e) {
+    pub fn get(registry: &Registry, e: Entity) -> Option<StyleBox> {
+        if let Some(b) = registry.get::<UiStyleBoxFlat>(e) {
             Some(StyleBox::Flat(*b))
-        } else if let Some(b) = world.get::<UiStyleBoxTexture>(e) {
+        } else if let Some(b) = registry.get::<UiStyleBoxTexture>(e) {
             Some(StyleBox::Texture(*b))
-        } else if let Some(b) = world.get::<UiStyleBoxLine>(e) {
+        } else if let Some(b) = registry.get::<UiStyleBoxLine>(e) {
             Some(StyleBox::Line(*b))
         } else {
-            world.get::<UiStyleBoxEmpty>(e).map(|b| StyleBox::Empty(*b))
+            registry.get::<UiStyleBoxEmpty>(e).map(|b| StyleBox::Empty(*b))
         }
     }
 
@@ -276,7 +276,7 @@ impl Painter<'_> {
         if !self.out.textures.contains(&e) {
             self.out.textures.push(e);
         }
-        match StyleBox::get(self.world, e) {
+        match StyleBox::get(self.registry, e) {
             Some(StyleBox::Flat(b)) => self.flat(&b, rect),
             Some(StyleBox::Texture(b)) => self.nine_patch(&b, rect),
             Some(StyleBox::Line(b)) => self.line_box(&b, rect),

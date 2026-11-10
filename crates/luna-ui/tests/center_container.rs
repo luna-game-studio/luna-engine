@@ -19,7 +19,7 @@ fn min(ui: &mut UiTestApp, e: Entity, size: [f32; 2]) {
 fn a_child_stays_centred_and_a_larger_child_grows_the_container() {
     let (mut ui, cc) = center();
     let child = ui.spawn("control", cc);
-    set_size(ui.world(), cc, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), cc, [100.0, 100.0], false).unwrap();
     ui.step();
     assert_eq!(ui.position(child), [50.0, 50.0]);
 
@@ -46,7 +46,7 @@ fn a_child_stays_centred_and_a_larger_child_grows_the_container() {
 #[test]
 fn children_are_centred_independently_and_overlap() {
     let (mut ui, cc) = center();
-    set_size(ui.world(), cc, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), cc, [100.0, 100.0], false).unwrap();
     let c1 = ui.spawn("control", cc);
     let c2 = ui.spawn("control", cc);
     ui.step();

@@ -1,6 +1,6 @@
 //! `UiFlow`: children in lines that wrap at the node's edge, as Godot's FlowContainer.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, Arranger, Kid, Me, arranged, kid};
 use crate::style::{DATA_CONSTANT, value};
@@ -44,8 +44,8 @@ struct Line {
 }
 
 impl Flow {
-    pub fn of(world: &World, e: Entity, f: &UiFlow) -> Flow {
-        let sep = |n| value(world, e, DATA_CONSTANT, n).int();
+    pub fn of(registry: &Registry, e: Entity, f: &UiFlow) -> Flow {
+        let sep = |n| value(registry, e, DATA_CONSTANT, n).int();
         Flow {
             flow: *f,
             sep: [sep("h_separation"), sep("v_separation")],
@@ -232,12 +232,12 @@ impl Flow {
 
 /// The number of lines of flow node `e` as last laid out, and the number of children in the
 /// first one; `None` when `e` is not a flow node.
-pub fn flow_lines(world: &World, e: Entity) -> Option<(usize, usize)> {
-    let Some(Arranger::Flow(f)) = Arranger::of(world, e) else {
+pub fn flow_lines(registry: &Registry, e: Entity) -> Option<(usize, usize)> {
+    let Some(Arranger::Flow(f)) = Arranger::of(registry, e) else {
         return None;
     };
-    let kids: Vec<Kid> = arranged(world, e).iter().map(|&k| kid(world, k)).collect();
-    let len = world.get::<UiRect>(e).map_or(0.0, |r| r.size[f.axis()]);
+    let kids: Vec<Kid> = arranged(registry, e).iter().map(|&k| kid(registry, k)).collect();
+    let len = registry.get::<UiRect>(e).map_or(0.0, |r| r.size[f.axis()]);
     let (lines, _) = f.lines(len as i32, &Flow::mins(&kids), &kids);
     Some((lines.len(), lines[0].count))
 }

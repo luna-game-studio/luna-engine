@@ -1,7 +1,7 @@
 //! Scroll bars (`hscroll_bar`, `vscroll_bar`; Godot's ScrollBar): a grabber as long as the
 //! page over a track between two step buttons; dragged, paged, stepped and wheeled.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{
     INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL, InputEvent,
 };
@@ -70,16 +70,16 @@ impl Default for UiScrollBar {
     }
 }
 
-pub(super) fn register(world: &mut World) {
-    world.register::<UiScrollBar>();
+pub(super) fn register(registry: &mut Registry) {
+    registry.register::<UiScrollBar>();
 }
 
-pub(super) fn define_kinds(world: &mut World) {
+pub(super) fn define_kinds(registry: &mut Registry) {
     for (name, class, vertical) in [
         ("hscroll_bar", "HScrollBar", false),
         ("vscroll_bar", "VScrollBar", true),
     ] {
-        if let Some(e) = kinds::define(world, name, class) {
+        if let Some(e) = kinds::define(registry, name, class) {
             let flags = if vertical {
                 [0, SIZE_FILL]
             } else {
@@ -101,13 +101,13 @@ pub(super) fn define_kinds(world: &mut World) {
                 vertical,
                 ..UiScrollBar::default()
             };
-            world.insert(e, (range, s, place, focus));
+            registry.insert(e, (range, s, place, focus));
         }
     }
 }
 
-pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(super) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiScrollBar>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -130,8 +130,8 @@ pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn padding(world: &World, e: Entity, name: &str) -> f32 {
-    value(world, e, DATA_CONSTANT, name).int().max(0) as f32
+fn padding(registry: &Registry, e: Entity, name: &str) -> f32 {
+    value(registry, e, DATA_CONSTANT, name).int().max(0) as f32
 }
 
 /// The bar's lengths along its axis, as Godot computes them.
@@ -147,15 +147,15 @@ struct Bar {
 }
 
 impl Bar {
-    fn of(world: &World, e: Entity, vertical: bool) -> Bar {
+    fn of(registry: &Registry, e: Entity, vertical: bool) -> Bar {
         let axis = vertical as usize;
-        let len = |name| texture_size(world, icon(world, e, name))[axis] as f64;
+        let len = |name| texture_size(registry, icon(registry, e, name))[axis] as f64;
         let (decr, incr) = (len("decrement"), len("increment"));
-        let scroll = style_box(world, e, "scroll");
+        let scroll = style_box(registry, e, "scroll");
         let margin = scroll.map_or(0.0, |b| b.1.margin(axis)) as f64;
         let track = scroll.map_or(0.0, |b| b.1.min_size()[axis]) as f64;
-        let grab_min = box_min(world, e, "grabber")[axis] as f64;
-        let area = size_of(world, e)[axis] as f64 - track - incr - decr - grab_min;
+        let grab_min = box_min(registry, e, "grabber")[axis] as f64;
+        let area = size_of(registry, e)[axis] as f64 - track - incr - decr - grab_min;
         Bar {
             axis,
             decr,
@@ -185,17 +185,17 @@ impl Bar {
 
 /// Godot's scroll bar minimum: the buttons, the track and the grabber's minimum along the
 /// axis; the widest of button and track (plus padding) across it.
-pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let s = world.get::<UiScrollBar>(e).unwrap();
+pub(super) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let s = registry.get::<UiScrollBar>(e).unwrap();
     let (a, c) = (s.vertical as usize, !s.vertical as usize);
-    let incr = texture_size(world, icon(world, e, "increment"));
-    let decr = texture_size(world, icon(world, e, "decrement"));
-    let bg = box_min(world, e, "scroll");
-    let grab = box_min(world, e, "grabber");
+    let incr = texture_size(registry, icon(registry, e, "increment"));
+    let decr = texture_size(registry, icon(registry, e, "decrement"));
+    let bg = box_min(registry, e, "scroll");
+    let grab = box_min(registry, e, "grabber");
     let pads = if s.vertical {
-        padding(world, e, "padding_left") + padding(world, e, "padding_right")
+        padding(registry, e, "padding_left") + padding(registry, e, "padding_right")
     } else {
-        padding(world, e, "padding_top") + padding(world, e, "padding_bottom")
+        padding(registry, e, "padding_top") + padding(registry, e, "padding_bottom")
     };
     let mut m = [0.0; 2];
     m[c] = incr[c].max(bg[c]) + pads;
@@ -203,20 +203,20 @@ pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
     m
 }
 
-fn delta(world: &World) -> f64 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+fn delta(registry: &Registry) -> f64 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta)
 }
 
 /// Clears the pressed state of hidden scroll bars and moves smooth scrolls toward their
 /// target.
-pub(super) fn sync(world: &mut World) {
-    let dt = delta(world);
-    for (e, s) in all::<UiScrollBar>(world) {
-        if !visible(world, e) {
+pub(super) fn sync(registry: &mut Registry) {
+    let dt = delta(registry);
+    for (e, s) in all::<UiScrollBar>(registry) {
+        if !visible(registry, e) {
             put(
-                world,
+                registry,
                 e,
                 UiScrollBar {
                     dragging: false,
@@ -229,28 +229,28 @@ pub(super) fn sync(world: &mut World) {
         if !s.scrolling {
             continue;
         }
-        let Ok(r) = model(world, e) else { continue };
+        let Ok(r) = model(registry, e) else { continue };
         let cause = events::CAUSE_API;
         if r.value == s.target {
-            stop_scrolling(world, e);
+            stop_scrolling(registry, e);
             continue;
         }
         let to = s.target - r.value;
         let dist = to.abs();
         let vel = to / dist * SMOOTH_SPEED * dt;
         if vel.abs() >= dist {
-            scroll_to(world, e, s.target, cause);
-            stop_scrolling(world, e);
+            scroll_to(registry, e, s.target, cause);
+            stop_scrolling(registry, e);
         } else {
-            scroll_to(world, e, r.value + vel, cause);
+            scroll_to(registry, e, r.value + vel, cause);
         }
     }
 }
 
-fn stop_scrolling(world: &mut World, e: Entity) {
-    let s = *world.get::<UiScrollBar>(e).unwrap();
+fn stop_scrolling(registry: &mut Registry, e: Entity) {
+    let s = *registry.get::<UiScrollBar>(e).unwrap();
     put(
-        world,
+        registry,
         e,
         UiScrollBar {
             scrolling: false,
@@ -260,22 +260,22 @@ fn stop_scrolling(world: &mut World, e: Entity) {
 }
 
 /// Godot's `scroll_to`: sets the value and emits `scrolling` when it moved.
-pub(crate) fn scroll_to(world: &mut World, e: Entity, v: f64, cause: u32) {
-    let Ok(before) = model(world, e).map(|r| r.value) else {
+pub(crate) fn scroll_to(registry: &mut Registry, e: Entity, v: f64, cause: u32) {
+    let Ok(before) = model(registry, e).map(|r| r.value) else {
         return;
     };
-    let _ = set(world, e, v, Some(cause));
-    let after = model(world, e).map_or(before, |r| r.value);
+    let _ = set(registry, e, v, Some(cause));
+    let after = model(registry, e).map_or(before, |r| r.value);
     if !approx(before, after) {
-        let ev = events::event(world, "scrolling", cause, e);
-        events::emit(world, ev, &[]);
+        let ev = events::event(registry, "scrolling", cause, e);
+        events::emit(registry, ev, &[]);
     }
 }
 
 /// Godot's `scroll`: `scroll_to` the value plus `amount`.
-pub(crate) fn scroll(world: &mut World, e: Entity, amount: f64, cause: u32) {
-    if let Ok(r) = model(world, e) {
-        scroll_to(world, e, r.value + amount, cause);
+pub(crate) fn scroll(registry: &mut Registry, e: Entity, amount: f64, cause: u32) {
+    if let Ok(r) = model(registry, e) {
+        scroll_to(registry, e, r.value + amount, cause);
     }
 }
 
@@ -289,7 +289,7 @@ fn step(s: &UiScrollBar, r: &UiRange) -> f64 {
 }
 
 /// Pages by `dir` (-1 back, 1 on): at once, or toward a target with `smooth_scroll`.
-fn page(world: &mut World, e: Entity, s: UiScrollBar, r: &UiRange, dir: f64, cause: u32) {
+fn page(registry: &mut Registry, e: Entity, s: UiScrollBar, r: &UiRange, dir: f64, cause: u32) {
     let target = if s.scrolling {
         clamp(s.target + dir * r.page, r.min, r.max - r.page)
     } else {
@@ -302,7 +302,7 @@ fn page(world: &mut World, e: Entity, s: UiScrollBar, r: &UiRange, dir: f64, cau
     };
     if s.smooth_scroll {
         put(
-            world,
+            registry,
             e,
             UiScrollBar {
                 scrolling: true,
@@ -311,19 +311,19 @@ fn page(world: &mut World, e: Entity, s: UiScrollBar, r: &UiRange, dir: f64, cau
             },
         );
     } else {
-        put(world, e, UiScrollBar { target, ..s });
-        scroll_to(world, e, target, cause);
+        put(registry, e, UiScrollBar { target, ..s });
+        scroll_to(registry, e, target, cause);
     }
 }
 
 /// Pointer input on scroll bar `e`; Godot's scroll bar accepts every button, motion and pan.
-pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&s) = world.get::<UiScrollBar>(e) else {
+pub(super) fn pointer(registry: &mut Registry, e: Entity, rec: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&s) = registry.get::<UiScrollBar>(e) else {
         return false;
     };
-    let Ok(r) = model(world, e) else { return false };
-    let bar = Bar::of(world, e, s.vertical);
-    let ofs = input::local_point(world, e, at).unwrap_or_default()[bar.axis] as f64;
+    let Ok(r) = model(registry, e) else { return false };
+    let bar = Bar::of(registry, e, s.vertical);
+    let ofs = input::local_point(registry, e, at).unwrap_or_default()[bar.axis] as f64;
     let cause = cause_of(rec);
     match rec.kind {
         INPUT_PAN => {
@@ -334,7 +334,7 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                 d[1]
             };
             if d != 0.0 {
-                scroll(world, e, d.signum() * d.abs().max(r.step), cause);
+                scroll(registry, e, d.signum() * d.abs().max(r.step), cause);
             }
             true
         }
@@ -347,7 +347,7 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                 } * rec.dy.abs() as f64;
                 // A wheel turned up scrolls back.
                 scroll(
-                    world,
+                    registry,
                     e,
                     -rec.dy.signum() as f64 * change.max(r.step),
                     cause,
@@ -356,12 +356,12 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
             true
         }
         INPUT_MOUSE_BUTTON => {
-            if world.symbol_name(Symbol(rec.code)) != Some("Left") {
+            if registry.symbol_name(Symbol(rec.code)) != Some("Left") {
                 return true;
             }
             if rec.flags & INPUT_PRESSED == 0 {
                 put(
-                    world,
+                    registry,
                     e,
                     UiScrollBar {
                         incr_active: false,
@@ -372,35 +372,35 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                 );
                 return true;
             }
-            let total = size_of(world, e)[bar.axis] as f64;
+            let total = size_of(registry, e)[bar.axis] as f64;
             let (grab_ofs, grab_len) = (bar.offset(&r), bar.grabber(&r));
             if ofs < bar.decr {
                 put(
-                    world,
+                    registry,
                     e,
                     UiScrollBar {
                         decr_active: true,
                         ..s
                     },
                 );
-                scroll(world, e, -step(&s, &r), cause);
+                scroll(registry, e, -step(&s, &r), cause);
             } else if ofs > total - bar.incr {
                 put(
-                    world,
+                    registry,
                     e,
                     UiScrollBar {
                         incr_active: true,
                         ..s
                     },
                 );
-                scroll(world, e, step(&s, &r), cause);
+                scroll(registry, e, step(&s, &r), cause);
             } else {
                 let ofs = ofs - bar.decr - bar.margin;
                 if ofs < grab_ofs {
-                    page(world, e, s, &r, -1.0, cause);
+                    page(registry, e, s, &r, -1.0, cause);
                 } else if ofs - grab_ofs < grab_len {
                     put(
-                        world,
+                        registry,
                         e,
                         UiScrollBar {
                             dragging: true,
@@ -410,7 +410,7 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                         },
                     );
                 } else {
-                    page(world, e, s, &r, 1.0, cause);
+                    page(registry, e, s, &r, 1.0, cause);
                 }
             }
             true
@@ -419,9 +419,9 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
             if s.dragging {
                 let ofs = ofs - bar.decr - bar.margin;
                 let diff = (ofs - s.drag_from as f64) / bar.area;
-                scroll_to(world, e, r.value_at_ratio(s.drag_ratio + diff), cause);
+                scroll_to(registry, e, r.value_at_ratio(s.drag_ratio + diff), cause);
             } else {
-                let total = size_of(world, e)[bar.axis] as f64;
+                let total = size_of(registry, e)[bar.axis] as f64;
                 let highlight = if ofs < bar.decr {
                     HIGHLIGHT_DECR
                 } else if ofs > total - bar.incr {
@@ -429,7 +429,7 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                 } else {
                     HIGHLIGHT_RANGE
                 };
-                put(world, e, UiScrollBar { highlight, ..s });
+                put(registry, e, UiScrollBar { highlight, ..s });
             }
             true
         }
@@ -441,21 +441,21 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
 /// its axis step it and `ui_home` / `ui_end` jump; the record goes on (Godot does not accept
 /// it).
 pub(super) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     rec: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) {
-    let Some(&s) = world.get::<UiScrollBar>(e) else {
+    let Some(&s) = registry.get::<UiScrollBar>(e) else {
         return;
     };
     let mut held = s.held;
-    let hit = actions(world, rec, &KEYS, &mut held, matches);
-    put(world, e, UiScrollBar { held, ..s });
+    let hit = actions(registry, rec, &KEYS, &mut held, matches);
+    put(registry, e, UiScrollBar { held, ..s });
     let Some(i) = (0..KEYS.len()).find(|i| hit & 1 << i != 0) else {
         return;
     };
-    let Ok(r) = model(world, e) else { return };
+    let Ok(r) = model(registry, e) else { return };
     let cause = if rec.cause == luna_platform_module::INPUT_CAUSE_AGENT {
         events::CAUSE_AGENT
     } else {
@@ -463,25 +463,25 @@ pub(super) fn key(
     };
     let st = step(&s, &r);
     match (i, s.vertical) {
-        (0, false) | (2, true) => scroll(world, e, -st, cause),
-        (1, false) | (3, true) => scroll(world, e, st, cause),
-        (4, _) => scroll_to(world, e, r.min, cause),
-        (5, _) => scroll_to(world, e, r.max, cause),
+        (0, false) | (2, true) => scroll(registry, e, -st, cause),
+        (1, false) | (3, true) => scroll(registry, e, st, cause),
+        (4, _) => scroll_to(registry, e, r.min, cause),
+        (5, _) => scroll_to(registry, e, r.max, cause),
         _ => {}
     }
 }
 
 /// Godot's scroll bar drawing: the decrement button, the track (its focus look while focused),
 /// the increment button, then the grabber.
-pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
-    let Some(&s) = world.get::<UiScrollBar>(e) else {
+pub(super) fn draw(registry: &Registry, e: Entity, l: &mut DrawList) {
+    let Some(&s) = registry.get::<UiScrollBar>(e) else {
         return;
     };
-    let Ok(r) = model(world, e) else { return };
-    let bar = Bar::of(world, e, s.vertical);
+    let Ok(r) = model(registry, e) else { return };
+    let bar = Bar::of(registry, e, s.vertical);
     let a = bar.axis;
     // The highlight ends when the pointer leaves (Godot's mouse exit).
-    let hl = if state(world, e, STATE_HOVERED) {
+    let hl = if state(registry, e, STATE_HOVERED) {
         s.highlight
     } else {
         HIGHLIGHT_NONE
@@ -494,12 +494,12 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
         } else {
             ""
         };
-        icon(world, e, &format!("{name}{suffix}"))
+        icon(registry, e, &format!("{name}{suffix}"))
     };
     let decr = button("decrement", s.decr_active, hl == HIGHLIGHT_DECR);
     let incr = button("increment", s.incr_active, hl == HIGHLIGHT_INCR);
     let grabber = style_box(
-        world,
+        registry,
         e,
         if s.dragging {
             "grabber_pressed"
@@ -509,8 +509,8 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
             "grabber"
         },
     );
-    let size = size_of(world, e);
-    let (ds, is) = (texture_size(world, decr), texture_size(world, incr));
+    let size = size_of(registry, e);
+    let (ds, is) = (texture_size(registry, decr), texture_size(registry, incr));
     if let Some(t) = decr {
         l.texture(t, [0.0; 2], [1.0; 4]);
     }
@@ -518,12 +518,12 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
     ofs[a] = ds[a];
     let mut area = size;
     area[a] -= is[a] + ds[a];
-    let track = if state(world, e, STATE_FOCUSED) {
+    let track = if state(registry, e, STATE_FOCUSED) {
         "scroll_focus"
     } else {
         "scroll"
     };
-    if let Some((b, _)) = style_box(world, e, track) {
+    if let Some((b, _)) = style_box(registry, e, track) {
         l.style_box(b, [ofs[0], ofs[1], area[0], area[1]]);
     }
     ofs[a] += area[a];
@@ -534,14 +534,14 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
     let len = bar.grabber(&r) as f32;
     let rect = if s.vertical {
         let (pl, pr) = (
-            padding(world, e, "padding_left"),
-            padding(world, e, "padding_right"),
+            padding(registry, e, "padding_left"),
+            padding(registry, e, "padding_right"),
         );
         [pl, along, size[0] - pl - pr, len]
     } else {
         let (pt, pb) = (
-            padding(world, e, "padding_top"),
-            padding(world, e, "padding_bottom"),
+            padding(registry, e, "padding_top"),
+            padding(registry, e, "padding_bottom"),
         );
         [along, pt, len, size[1] - pt - pb]
     };

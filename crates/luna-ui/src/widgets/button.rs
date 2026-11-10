@@ -9,7 +9,7 @@
 //! `pressed`; the release emits `button_up` last. A shortcut acts without `button_down` and
 //! `button_up`; `set_pressed` emits only the group's events and `toggled`.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, INPUT_TOUCH, InputEvent};
 
@@ -91,15 +91,15 @@ component! {
 /// Godot's pointing-hand cursor shape (`UiMouse::cursor`), a link button's.
 pub const CURSOR_POINTING_HAND: u8 = 2;
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiPressable>();
-    world.register::<UiButtonGroup>();
-    super::button_look::register(world);
-    super::texture_button::register(world);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiPressable>();
+    registry.register::<UiButtonGroup>();
+    super::button_look::register(registry);
+    super::texture_button::register(registry);
 }
 
 /// Defines the button kinds when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
+pub(crate) fn define_kinds(registry: &mut Registry) {
     let focus = |mode| UiFocus {
         mode,
         ..UiFocus::default()
@@ -110,9 +110,9 @@ pub(crate) fn define_kinds(world: &mut World) {
         trim_flags: 128,
         ..UiLabel::default()
     };
-    if let Some(e) = kinds::define(world, "button", "Button") {
-        world.insert(e, (UiPressable::default(), UiButton::default()));
-        world.insert(e, (text(text::ALIGN_H_CENTER), focus(FOCUS_ALL)));
+    if let Some(e) = kinds::define(registry, "button", "Button") {
+        registry.insert(e, (UiPressable::default(), UiButton::default()));
+        registry.insert(e, (text(text::ALIGN_H_CENTER), focus(FOCUS_ALL)));
     }
     let toggle = UiPressable {
         toggle_mode: true,
@@ -122,23 +122,23 @@ pub(crate) fn define_kinds(world: &mut World) {
         ("check_box", "CheckBox", CHECK_BOX),
         ("check_button", "CheckButton", CHECK_SWITCH),
     ] {
-        if let Some(e) = kinds::define(world, name, class) {
-            world.insert(e, (toggle, UiButton::default(), UiCheck { style }));
-            world.insert(e, (text(text::ALIGN_LEFT), focus(FOCUS_ALL)));
+        if let Some(e) = kinds::define(registry, name, class) {
+            registry.insert(e, (toggle, UiButton::default(), UiCheck { style }));
+            registry.insert(e, (text(text::ALIGN_LEFT), focus(FOCUS_ALL)));
         }
     }
-    if let Some(e) = kinds::define(world, "link_button", "LinkButton") {
+    if let Some(e) = kinds::define(registry, "link_button", "LinkButton") {
         let mouse = UiMouse {
             cursor: CURSOR_POINTING_HAND,
             ..UiMouse::default()
         };
-        world.insert(e, (UiPressable::default(), UiLink::default(), mouse));
-        world.insert(e, (UiLabel::default(), focus(FOCUS_ACCESSIBILITY)));
+        registry.insert(e, (UiPressable::default(), UiLink::default(), mouse));
+        registry.insert(e, (UiLabel::default(), focus(FOCUS_ACCESSIBILITY)));
     }
-    if let Some(e) = kinds::define(world, "texture_button", "TextureButton") {
+    if let Some(e) = kinds::define(registry, "texture_button", "TextureButton") {
         let b = (UiPressable::default(), UiTextureButton::default());
-        world.insert(e, b);
-        world.insert(e, (focus(FOCUS_ALL),));
+        registry.insert(e, b);
+        registry.insert(e, (focus(FOCUS_ALL),));
     }
 }
 
@@ -146,49 +146,49 @@ pub(crate) fn define_kinds(world: &mut World) {
 /// `gui/timers/button_shortcut_feedback_highlight_time`).
 const FEEDBACK_SECONDS: f64 = 0.2;
 
-fn pressable(world: &World, e: Entity) -> Option<UiPressable> {
-    world.get::<UiPressable>(e).copied()
+fn pressable(registry: &Registry, e: Entity) -> Option<UiPressable> {
+    registry.get::<UiPressable>(e).copied()
 }
 
 /// Changes `e`'s `UiPressable` with `f`; writes only when something changed.
-fn edit(world: &mut World, e: Entity, f: impl FnOnce(&mut UiPressable)) {
-    if let Some(mut p) = pressable(world, e) {
+fn edit(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiPressable)) {
+    if let Some(mut p) = pressable(registry, e) {
         f(&mut p);
-        if world.get::<UiPressable>(e) != Some(&p) {
-            *world.get_mut::<UiPressable>(e).unwrap() = p;
+        if registry.get::<UiPressable>(e) != Some(&p) {
+            *registry.get_mut::<UiPressable>(e).unwrap() = p;
         }
     }
 }
 
-fn signal(world: &mut World, kind: &str, cause: u32, e: Entity) {
-    let ev = events::event(world, kind, cause, e);
-    events::emit(world, ev, &[]);
+fn signal(registry: &mut Registry, kind: &str, cause: u32, e: Entity) {
+    let ev = events::event(registry, kind, cause, e);
+    events::emit(registry, ev, &[]);
 }
 
-fn emit_toggled(world: &mut World, e: Entity, on: bool, cause: u32) {
-    let mut ev = events::event(world, "toggled", cause, e);
+fn emit_toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32) {
+    let mut ev = events::event(registry, "toggled", cause, e);
     ev.i[0] = on as i64;
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
-/// The buttons of group `g` (Godot's `ButtonGroup::get_buttons`), in World order.
-pub fn group_buttons(world: &mut World, g: Entity) -> Vec<Entity> {
-    let all = all::<UiPressable>(world).into_iter();
+/// The buttons of group `g` (Godot's `ButtonGroup::get_buttons`), in Registry order.
+pub fn group_buttons(registry: &mut Registry, g: Entity) -> Vec<Entity> {
+    let all = all::<UiPressable>(registry).into_iter();
     all.filter(|(_, p)| p.group == Some(g))
         .map(|(e, _)| e)
         .collect()
 }
 
 /// The first button of group `g` that reads pressed (Godot's `get_pressed_button`).
-pub fn group_pressed_button(world: &mut World, g: Entity) -> Option<Entity> {
-    let buttons = group_buttons(world, g);
-    buttons.into_iter().find(|&b| is_pressed(world, b))
+pub fn group_pressed_button(registry: &mut Registry, g: Entity) -> Option<Entity> {
+    let buttons = group_buttons(registry, g);
+    buttons.into_iter().find(|&b| is_pressed(registry, b))
 }
 
 /// Whether button `e` reads pressed: its toggle state in toggle mode, else whether it is held
 /// (Godot's `is_pressed`).
-pub fn is_pressed(world: &World, e: Entity) -> bool {
-    pressable(world, e).is_some_and(|p| {
+pub fn is_pressed(registry: &Registry, e: Entity) -> bool {
+    pressable(registry, e).is_some_and(|p| {
         if p.toggle_mode {
             p.pressed
         } else {
@@ -200,155 +200,155 @@ pub fn is_pressed(world: &World, e: Entity) -> bool {
 /// Sets toggle button `e` on or off; when it changes, emits `toggled`, and when it turns on
 /// first unpresses the rest of its group and emits the group's `pressed` (Godot's
 /// `set_pressed`). Does nothing outside toggle mode.
-pub fn set_pressed(world: &mut World, e: Entity, on: bool) {
-    set_pressed_by(world, e, on, events::CAUSE_API);
+pub fn set_pressed(registry: &mut Registry, e: Entity, on: bool) {
+    set_pressed_by(registry, e, on, events::CAUSE_API);
 }
 
 /// Sets toggle button `e` on or off without emitting or touching its group (Godot's
 /// `set_pressed_no_signal`).
-pub fn set_pressed_silent(world: &mut World, e: Entity, on: bool) {
-    edit(world, e, |p| {
+pub fn set_pressed_silent(registry: &mut Registry, e: Entity, on: bool) {
+    edit(registry, e, |p| {
         if p.toggle_mode {
             p.pressed = on;
         }
     });
 }
 
-fn set_pressed_by(world: &mut World, e: Entity, on: bool, cause: u32) {
-    let Some(before) = pressable(world, e) else {
+fn set_pressed_by(registry: &mut Registry, e: Entity, on: bool, cause: u32) {
+    let Some(before) = pressable(registry, e) else {
         return;
     };
-    set_pressed_silent(world, e, on);
+    set_pressed_silent(registry, e, on);
     if !before.toggle_mode || before.pressed == on {
         return;
     }
     if on {
-        unpress_group(world, e, cause);
-        group_pressed(world, e, cause);
+        unpress_group(registry, e, cause);
+        group_pressed(registry, e, cause);
     }
-    let now = pressable(world, e).is_some_and(|p| p.pressed);
-    emit_toggled(world, e, now, cause);
+    let now = pressable(registry, e).is_some_and(|p| p.pressed);
+    emit_toggled(registry, e, now, cause);
 }
 
 /// Turns toggle mode of `e` on or off; a button on turns off first, with `toggled` (Godot's
 /// `set_toggle_mode`).
-pub fn set_toggle_mode(world: &mut World, e: Entity, on: bool) {
+pub fn set_toggle_mode(registry: &mut Registry, e: Entity, on: bool) {
     if !on {
-        set_pressed(world, e, false);
+        set_pressed(registry, e, false);
     }
-    edit(world, e, |p| p.toggle_mode = on);
+    edit(registry, e, |p| p.toggle_mode = on);
 }
 
 /// Enables or disables button `e`; disabling it while held ends the press with `button_up`
 /// (Godot's `set_disabled`).
-pub fn set_disabled(world: &mut World, e: Entity, disabled: bool) {
-    edit(world, e, |p| p.disabled = disabled);
+pub fn set_disabled(registry: &mut Registry, e: Entity, disabled: bool) {
+    edit(registry, e, |p| p.disabled = disabled);
     if disabled {
-        cancel(world, e, events::CAUSE_API);
+        cancel(registry, e, events::CAUSE_API);
     }
 }
 
 /// Ends a press of `e` without acting; a pending `button_down` gets its `button_up`.
-fn cancel(world: &mut World, e: Entity, cause: u32) {
+fn cancel(registry: &mut Registry, e: Entity, cause: u32) {
     let mut up = false;
-    edit(world, e, |p| {
+    edit(registry, e, |p| {
         p.press_attempt = false;
         p.pressing_inside = false;
         p.touch = 0;
         up = std::mem::take(&mut p.down);
     });
     if up {
-        signal(world, "button_up", cause, e);
+        signal(registry, "button_up", cause, e);
     }
 }
 
 /// Button `e` lost the focus or the pointer (a drag started from it): a press in progress
 /// ends without acting, with `button_up` when one is pending.
-pub(crate) fn end_press(world: &mut World, e: Entity, cause: u32) {
-    if pressable(world, e).is_some() {
-        cancel(world, e, cause);
+pub(crate) fn end_press(registry: &mut Registry, e: Entity, cause: u32) {
+    if pressable(registry, e).is_some() {
+        cancel(registry, e, cause);
     }
 }
 
-fn now(world: &World) -> f64 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+fn now(registry: &Registry) -> f64 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
 /// Before each routing pass: ends shortcut feedback whose time is up, and ends the presses of
 /// buttons that were disabled, hidden or taken out of their root's tree (with `button_up`).
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every button is visited each pass; keep a list of held buttons and feedback
     // timers when buttons are many.
-    let t = now(world);
-    for (e, p) in all::<UiPressable>(world) {
+    let t = now(registry);
+    for (e, p) in all::<UiPressable>(registry) {
         if p.feedback_until > 0.0 && t >= p.feedback_until {
-            edit(world, e, |p| p.feedback_until = 0.0);
+            edit(registry, e, |p| p.feedback_until = 0.0);
         }
         let held = p.press_attempt || p.down || p.touch != 0;
-        if held && (p.disabled || input::shown_in(world, e).is_none()) {
-            cancel(world, e, events::CAUSE_API);
+        if held && (p.disabled || input::shown_in(registry, e).is_none()) {
+            cancel(registry, e, events::CAUSE_API);
         }
     }
 }
 
 /// The other members of `e`'s group turn off; a toggle button in a group without
 /// `allow_unpress` stays on (Godot's `_unpress_group`).
-fn unpress_group(world: &mut World, e: Entity, cause: u32) {
-    let Some(g) = pressable(world, e).and_then(|p| p.group) else {
+fn unpress_group(registry: &mut Registry, e: Entity, cause: u32) {
+    let Some(g) = pressable(registry, e).and_then(|p| p.group) else {
         return;
     };
-    let allow = world
+    let allow = registry
         .get::<UiButtonGroup>(g)
         .is_some_and(|g| g.allow_unpress);
     if !allow {
-        edit(world, e, |p| {
+        edit(registry, e, |p| {
             if p.toggle_mode {
                 p.pressed = true;
             }
         });
     }
-    for other in group_buttons(world, g) {
+    for other in group_buttons(registry, g) {
         if other != e {
-            set_pressed_by(world, other, false, cause);
+            set_pressed_by(registry, other, false, cause);
         }
     }
 }
 
 /// The group of `e` emits `pressed` for it.
-fn group_pressed(world: &mut World, e: Entity, cause: u32) {
-    if let Some(g) = pressable(world, e).and_then(|p| p.group) {
-        let mut ev = events::event(world, "pressed", cause, g);
+fn group_pressed(registry: &mut Registry, e: Entity, cause: u32) {
+    if let Some(g) = pressable(registry, e).and_then(|p| p.group) {
+        let mut ev = events::event(registry, "pressed", cause, g);
         ev.item = Some(e);
-        events::emit(world, ev, &[]);
+        events::emit(registry, ev, &[]);
     }
 }
 
 /// The button acts: a toggle button flips (its group first) and emits `toggled`, then any
 /// button emits `pressed`. Returns whether a dialog took the press.
-fn act(world: &mut World, e: Entity, cause: u32) -> bool {
-    let Some(p) = pressable(world, e) else {
+fn act(registry: &mut Registry, e: Entity, cause: u32) -> bool {
+    let Some(p) = pressable(registry, e) else {
         return false;
     };
     if p.toggle_mode {
-        edit(world, e, |p| p.pressed = !p.pressed);
-        unpress_group(world, e, cause);
-        group_pressed(world, e, cause);
-        let on = pressable(world, e).is_some_and(|p| p.pressed);
-        emit_toggled(world, e, on, cause);
+        edit(registry, e, |p| p.pressed = !p.pressed);
+        unpress_group(registry, e, cause);
+        group_pressed(registry, e, cause);
+        let on = pressable(registry, e).is_some_and(|p| p.pressed);
+        emit_toggled(registry, e, on, cause);
     }
-    pressed(world, e, cause)
+    pressed(registry, e, cause)
 }
 
 /// `e` emits `pressed`; a link button opens its URI first, a dialog's button then acts for its
 /// dialog. Returns whether the dialog confirmed or canceled.
-fn pressed(world: &mut World, e: Entity, cause: u32) -> bool {
-    super::button_look::open_link(world, e);
-    super::menu_button::pressed(world, e, cause);
-    signal(world, "pressed", cause, e);
-    super::graph::pressed(world, e, cause);
-    super::dialog::pressed(world, e, cause)
+fn pressed(registry: &mut Registry, e: Entity, cause: u32) -> bool {
+    super::button_look::open_link(registry, e);
+    super::menu_button::pressed(registry, e, cause);
+    signal(registry, "pressed", cause, e);
+    super::graph::pressed(registry, e, cause);
+    super::dialog::pressed(registry, e, cause)
 }
 
 /// What drives a press.
@@ -362,23 +362,23 @@ enum Source {
 
 /// A press or release of `source` on button `e` (Godot's `on_action_event`). Returns whether a
 /// dialog took the press.
-fn on_action(world: &mut World, e: Entity, pressed: bool, source: Source, cause: u32) -> bool {
-    let Some(p) = pressable(world, e) else {
+fn on_action(registry: &mut Registry, e: Entity, pressed: bool, source: Source, cause: u32) -> bool {
+    let Some(p) = pressable(registry, e) else {
         return false;
     };
     let touch_inside = source == Source::Touch && pressed && p.pressing_inside;
-    if pressed && (source == Source::Accept || hovered(world, e) || touch_inside) {
+    if pressed && (source == Source::Accept || hovered(registry, e) || touch_inside) {
         let mut down = false;
-        edit(world, e, |p| {
+        edit(registry, e, |p| {
             p.press_attempt = true;
             p.pressing_inside = true;
             down = !std::mem::replace(&mut p.down, true);
         });
         if down {
-            signal(world, "button_down", cause, e);
+            signal(registry, "button_down", cause, e);
         }
     }
-    let p = pressable(world, e).unwrap();
+    let p = pressable(registry, e).unwrap();
     let mode = if pressed {
         ACTION_MODE_BUTTON_PRESS
     } else {
@@ -387,23 +387,23 @@ fn on_action(world: &mut World, e: Entity, pressed: bool, source: Source, cause:
     let mut taken = false;
     if p.press_attempt && p.pressing_inside && p.action_mode == mode {
         if p.toggle_mode && mode == ACTION_MODE_BUTTON_PRESS {
-            edit(world, e, |p| {
+            edit(registry, e, |p| {
                 p.press_attempt = false;
                 p.pressing_inside = false;
                 p.touch = 0;
             });
         }
-        taken = act(world, e, cause);
+        taken = act(registry, e, cause);
     }
     if !pressed {
         let mut up = false;
-        edit(world, e, |p| {
+        edit(registry, e, |p| {
             p.press_attempt = false;
             p.pressing_inside = false;
             up = std::mem::take(&mut p.down);
         });
         if up {
-            signal(world, "button_up", cause, e);
+            signal(registry, "button_up", cause, e);
         }
     }
     taken
@@ -412,8 +412,8 @@ fn on_action(world: &mut World, e: Entity, pressed: bool, source: Source, cause:
 /// Pointer input delivered to node `e` (Godot's `BaseButton::gui_input`): a button of its
 /// mask presses and releases it, a finger holds it, motion while held tracks whether the
 /// pointer is over it. Consumes nothing: the button's mouse filter does.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(p) = pressable(world, e).filter(|p| !p.disabled) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(p) = pressable(registry, e).filter(|p| !p.disabled) else {
         return false;
     };
     let cause = if r.cause == INPUT_CAUSE_AGENT {
@@ -423,30 +423,30 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     };
     let pressed = r.flags & INPUT_PRESSED != 0;
     match r.kind {
-        INPUT_MOUSE_BUTTON if p.button_mask & input::button_bit(world, r.code) != 0 => {
-            on_action(world, e, pressed, Source::Mouse, cause);
+        INPUT_MOUSE_BUTTON if p.button_mask & input::button_bit(registry, r.code) != 0 => {
+            on_action(registry, e, pressed, Source::Mouse, cause);
         }
         INPUT_POINTER_MOVED if p.press_attempt => {
-            let inside = input::has_point(world, e, at);
-            edit(world, e, |p| p.pressing_inside = inside);
+            let inside = input::has_point(registry, e, at);
+            edit(registry, e, |p| p.pressing_inside = inside);
         }
         INPUT_TOUCH => {
-            let (start, end) = input::touch_phase(world, r);
+            let (start, end) = input::touch_phase(registry, r);
             let finger = r.id + 1;
             if p.touch == 0 && start {
-                let inside = input::has_point(world, e, at);
-                edit(world, e, |p| {
+                let inside = input::has_point(registry, e, at);
+                edit(registry, e, |p| {
                     p.touch = finger;
                     p.press_attempt = true;
                     p.pressing_inside = inside;
                 });
-                on_action(world, e, true, Source::Touch, cause);
+                on_action(registry, e, true, Source::Touch, cause);
             } else if p.touch == finger && end {
-                edit(world, e, |p| p.touch = 0);
-                on_action(world, e, false, Source::Touch, cause);
+                edit(registry, e, |p| p.touch = 0);
+                on_action(registry, e, false, Source::Touch, cause);
             } else if p.touch == finger && p.press_attempt {
-                let inside = input::has_point(world, e, at);
-                edit(world, e, |p| p.pressing_inside = inside);
+                let inside = input::has_point(registry, e, at);
+                edit(registry, e, |p| p.pressing_inside = inside);
             }
         }
         _ => {}
@@ -457,42 +457,42 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 /// A key or gamepad record delivered to focus owner `e`: `ui_accept` (matched exactly, repeats
 /// ignored) presses and releases it like the mouse. Consumes nothing, as Godot's button, unless
 /// the press confirmed or canceled a dialog.
-pub(crate) fn key(world: &mut World, e: Entity, r: &InputEvent, accept: bool) -> bool {
-    let active = pressable(world, e).is_some_and(|p| !p.disabled);
+pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, accept: bool) -> bool {
+    let active = pressable(registry, e).is_some_and(|p| !p.disabled);
     if active && accept && r.flags & INPUT_REPEAT == 0 {
         let cause = input::key_cause(r);
         let pressed = r.flags & INPUT_PRESSED != 0;
-        return on_action(world, e, pressed, Source::Accept, cause);
+        return on_action(registry, e, pressed, Source::Accept, cause);
     }
     false
 }
 
 /// Whether node `e` may take a shortcut: anything but a disabled button.
-pub(crate) fn takes_shortcut(world: &World, e: Entity) -> bool {
-    pressable(world, e).is_none_or(|p| !p.disabled)
+pub(crate) fn takes_shortcut(registry: &Registry, e: Entity) -> bool {
+    pressable(registry, e).is_none_or(|p| !p.disabled)
 }
 
 /// Presses button `e` as an accessibility click does (Godot's `_accessibility_action_click`):
 /// a toggle button flips (turning on, it unpresses its group and the group emits `pressed`)
 /// and emits `toggled`, then `pressed`; no `button_down` or `button_up`. Fails for a disabled
 /// button or a non-button.
-pub fn press(world: &mut World, e: Entity) -> Result<(), String> {
-    press_with(world, e, events::CAUSE_API)
+pub fn press(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    press_with(registry, e, events::CAUSE_API)
 }
 
 /// [`press`] with the events' cause.
-pub(crate) fn press_with(world: &mut World, e: Entity, cause: u32) -> Result<(), String> {
-    match pressable(world, e) {
+pub(crate) fn press_with(registry: &mut Registry, e: Entity, cause: u32) -> Result<(), String> {
+    match pressable(registry, e) {
         Some(p) if !p.disabled => {
             if p.toggle_mode {
-                edit(world, e, |p| p.pressed = !p.pressed);
+                edit(registry, e, |p| p.pressed = !p.pressed);
                 if !p.pressed {
-                    unpress_group(world, e, cause);
-                    group_pressed(world, e, cause);
+                    unpress_group(registry, e, cause);
+                    group_pressed(registry, e, cause);
                 }
-                emit_toggled(world, e, !p.pressed, cause);
+                emit_toggled(registry, e, !p.pressed, cause);
             }
-            pressed(world, e, cause);
+            pressed(registry, e, cause);
             Ok(())
         }
         Some(_) => Err(format!("button {} is disabled", e.to_bits())),
@@ -502,19 +502,19 @@ pub(crate) fn press_with(world: &mut World, e: Entity, cause: u32) -> Result<(),
 
 /// Shortcut of button `e` fired: it acts without `button_down` and `button_up` and, with
 /// `shortcut_feedback`, shows pressed for a moment (Godot's `shortcut_input`).
-pub(crate) fn shortcut(world: &mut World, e: Entity, cause: u32) {
-    let Some(p) = pressable(world, e) else {
+pub(crate) fn shortcut(registry: &mut Registry, e: Entity, cause: u32) {
+    let Some(p) = pressable(registry, e) else {
         return;
     };
-    act(world, e, cause);
+    act(registry, e, cause);
     if p.shortcut_feedback {
-        let until = now(world) + FEEDBACK_SECONDS;
-        edit(world, e, |p| p.feedback_until = until);
+        let until = now(registry) + FEEDBACK_SECONDS;
+        edit(registry, e, |p| p.feedback_until = until);
     }
 }
 
-fn hovered(world: &World, e: Entity) -> bool {
-    world
+fn hovered(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_HOVERED != 0)
 }
@@ -523,51 +523,51 @@ pub(crate) use super::button_look::{TextBox, is_text_button, shift, text_color, 
 pub(crate) use super::texture_button::mask_hit;
 
 /// What button `e` draws behind its text.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let mut out = super::button_look::drawing(world, e);
-    out.extend(super::texture_button::drawing(world, e));
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    let mut out = super::button_look::drawing(registry, e);
+    out.extend(super::texture_button::drawing(registry, e));
     out
 }
 
 /// The content minimum of a button kind.
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
-    let min = if is_text_button(world, e) {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<layout::MeasureFn> {
+    let min = if is_text_button(registry, e) {
         super::button_look::measure
-    } else if world.get::<UiTextureButton>(e).is_some() {
+    } else if registry.get::<UiTextureButton>(e).is_some() {
         super::texture_button::measure
     } else {
         return None;
     };
     // A text button's minimum follows its width only when its text wraps.
-    let wraps = world
+    let wraps = registry
         .get::<crate::text::UiLabel>(e)
         .is_some_and(|l| l.autowrap != crate::text::AUTOWRAP_OFF);
     Some(layout::MeasureFn {
         min,
-        height_for_width: wraps || world.get::<UiTextureButton>(e).is_some(),
+        height_for_width: wraps || registry.get::<UiTextureButton>(e).is_some(),
     })
 }
 
 /// The theme items a button reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    super::button_look::theme_items(world, e)
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    super::button_look::theme_items(registry, e)
 }
 
 /// Whether node `e` draws as a button.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiPressable>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiPressable>(e).is_some()
 }
 
 /// How button `e` shows (`DRAW_*`, Godot's `get_draw_mode`).
-pub fn draw_mode(world: &World, e: Entity) -> u8 {
-    let Some(p) = world.get::<UiPressable>(e) else {
+pub fn draw_mode(registry: &Registry, e: Entity) -> u8 {
+    let Some(p) = registry.get::<UiPressable>(e) else {
         return DRAW_NORMAL;
     };
     if p.disabled {
         DRAW_DISABLED
     } else if p.feedback_until > 0.0 {
         DRAW_HOVER_PRESSED
-    } else if !p.press_attempt && hovered(world, e) {
+    } else if !p.press_attempt && hovered(registry, e) {
         if p.pressed {
             DRAW_HOVER_PRESSED
         } else {

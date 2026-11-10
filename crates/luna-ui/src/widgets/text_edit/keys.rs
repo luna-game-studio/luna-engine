@@ -1,7 +1,7 @@
 //! Keys, typed text and the IME on a focused text edit (Godot's TextEdit `gui_input` for keys,
 //! `NOTIFICATION_OS_IME_UPDATE` and the focus notifications), and its clipboard.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_platform::{
     ImeArea, ImeRequest, ImeSurrounding, InputEvent as Device, KeyInput, Services, TextPurpose,
 };
@@ -51,12 +51,12 @@ fn key_cause(r: &InputEvent, cause: u32) -> u32 {
     }
 }
 
-fn services(world: &World) -> Option<Services> {
-    luna_platform_module::services(world)
+fn services(registry: &Registry) -> Option<Services> {
+    luna_platform_module::services(registry)
 }
 
-fn is_focused(world: &World, e: Entity) -> bool {
-    (world.get::<UiState>(e)).is_some_and(|s| s.flags & STATE_FOCUSED != 0)
+fn is_focused(registry: &Registry, e: Entity) -> bool {
+    (registry.get::<UiState>(e)).is_some_and(|s| s.flags & STATE_FOCUSED != 0)
 }
 
 /// `ev` without Shift, for matching caret moves (Shift selects).
@@ -77,13 +77,13 @@ fn without_shift(ev: &Device) -> Device {
 /// Runs `f` as an input edit of `e`, then shows the main caret (Godot adjusts the viewport
 /// after the keys' edits and caret moves).
 fn act<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     cause: u32,
     f: impl FnOnce(&mut MultilineEdit) -> R,
 ) -> Option<R> {
-    let r = edit_caused(world, e, cause, |t, _| f(t));
-    view::adjust_viewport_to_caret(world, e, 0);
+    let r = edit_caused(registry, e, cause, |t, _| f(t));
+    view::adjust_viewport_to_caret(registry, e, 0);
     r
 }
 
@@ -93,14 +93,14 @@ type Move = fn(&mut MultilineEdit, bool);
 /// A key, text or IME record delivered to focused text edit `e` (Godot's `gui_input` for
 /// keys); returns whether it took the record.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
     payload: &[u8],
     ev: Option<&Device>,
     apple: bool,
 ) -> bool {
-    let (Some(&te), Some(&ta)) = (world.get::<UiTextEdit>(e), world.get::<UiTextArea>(e)) else {
+    let (Some(&te), Some(&ta)) = (registry.get::<UiTextEdit>(e), registry.get::<UiTextArea>(e)) else {
         return false;
     };
     let text = String::from_utf8_lossy(payload).into_owned();
@@ -110,13 +110,13 @@ pub(crate) fn key(
                 return false;
             }
             // Typed text is a key press in Godot, which ends a drag of the selection.
-            mouse::cancel_text_drag(world, e);
+            mouse::cancel_text_drag(registry, e);
             let cause = key_cause(r, CAUSE_TEXT);
             if r.kind == INPUT_IME_COMMIT {
-                set_ime(world, e, String::new(), [0, 0], cause);
+                set_ime(registry, e, String::new(), [0, 0], cause);
             }
-            type_text(world, e, &text, ta.overtype, cause);
-            crate::widgets::code_edit_assist::typed(world, e, &text);
+            type_text(registry, e, &text, ta.overtype, cause);
+            crate::widgets::code_edit_assist::typed(registry, e, &text);
             return true;
         }
         INPUT_IME_PREEDIT => {
@@ -130,7 +130,7 @@ pub(crate) fn key(
             } else {
                 [text.chars().count() as u32, 0]
             };
-            set_ime(world, e, text, sel, key_cause(r, CAUSE_TEXT));
+            set_ime(registry, e, text, sel, key_cause(r, CAUSE_TEXT));
             return true;
         }
         INPUT_IME_DELETE_SURROUNDING => {
@@ -138,7 +138,7 @@ pub(crate) fn key(
                 return false;
             }
             let (before, after) = (r.x as usize, r.y as usize);
-            act(world, e, key_cause(r, CAUSE_TEXT), |t| {
+            act(registry, e, key_cause(r, CAUSE_TEXT), |t| {
                 let (l, c) = (t.caret_line(0), t.caret_column(0));
                 let line = t.line(l);
                 let at = line.char_indices().nth(c).map_or(line.len(), |(b, _)| b);
@@ -165,7 +165,7 @@ pub(crate) fn key(
     let pressed = r.flags & INPUT_PRESSED != 0;
     let cause = key_cause(r, CAUSE_KEY);
     use crate::widgets::code_edit_assist as assist;
-    if let Some(taken) = assist::key(world, e, ev, k, pressed, apple, cause) {
+    if let Some(taken) = assist::key(registry, e, ev, k, pressed, apple, cause) {
         return taken;
     }
     // Releases and modifiers alone do nothing.
@@ -176,11 +176,11 @@ pub(crate) fn key(
     if !pressed || bare_modifier {
         return false;
     }
-    mouse::cancel_text_drag(world, e);
-    let is = |world: &mut World, name: &str| input::action_matches(world, name, ev, true, apple);
+    mouse::cancel_text_drag(registry, e);
+    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, ev, true, apple);
 
-    if let Some(f) = crate::widgets::code_edit::key_edit(world, e, &is) {
-        act(world, e, cause, f);
+    if let Some(f) = crate::widgets::code_edit::key_edit(registry, e, &is) {
+        act(registry, e, cause, f);
         return true;
     }
     let edits: [(&str, Edit); 9] = [
@@ -197,14 +197,14 @@ pub(crate) fn key(
         ("ui_text_delete", |t| t.do_delete(false, false)),
     ];
     for (name, f) in edits {
-        if is(world, name) {
-            act(world, e, cause, f);
+        if is(registry, name) {
+            act(registry, e, cause, f);
             return true;
         }
     }
     for name in ["ui_text_scroll_up", "ui_text_scroll_down"] {
-        if is(world, name) {
-            view::scroll_action(world, e, name, false, cause);
+        if is(registry, name) {
+            view::scroll_action(registry, e, name, false, cause);
             return true;
         }
     }
@@ -223,27 +223,27 @@ pub(crate) fn key(
             }),
         ];
         for (name, f) in selects {
-            if is(world, name) {
-                edit_caused(world, e, cause, |t, _| f(t));
+            if is(registry, name) {
+                edit_caused(registry, e, cause, |t, _| f(t));
                 return true;
             }
         }
         // The default binding is Escape, so it takes the key only when it did something.
-        if is(world, "ui_text_clear_carets_and_selection")
-            && edit_caused(world, e, cause, |t, _| t.clear_carets_and_selection()) == Some(true)
+        if is(registry, "ui_text_clear_carets_and_selection")
+            && edit_caused(registry, e, cause, |t, _| t.clear_carets_and_selection()) == Some(true)
         {
             return true;
         }
-        if is(world, "ui_cut") {
-            cut(world, e, cause);
+        if is(registry, "ui_cut") {
+            cut(registry, e, cause);
             return true;
         }
-        if is(world, "ui_copy") {
-            copy(world, e, cause);
+        if is(registry, "ui_copy") {
+            copy(registry, e, cause);
             return true;
         }
-        if is(world, "ui_paste") {
-            paste(world, e, cause);
+        if is(registry, "ui_paste") {
+            paste(registry, e, cause);
             return true;
         }
         let edits: [(&str, Edit); 4] = [
@@ -253,35 +253,35 @@ pub(crate) fn key(
             ("ui_text_caret_add_above", |t| t.add_caret_at_carets(false)),
         ];
         for (name, f) in edits {
-            if is(world, name) {
-                act(world, e, cause, f);
+            if is(registry, name) {
+                act(registry, e, cause, f);
                 return true;
             }
         }
     }
 
-    if is(world, "ui_menu") {
-        edit_caused(world, e, cause, |t, _| t.push_current_op());
+    if is(registry, "ui_menu") {
+        edit_caused(registry, e, cause, |t, _| t.push_current_op());
         if te.context_menu {
-            view::adjust_viewport_to_caret(world, e, 0);
-            mouse::open_menu_at_caret(world, e);
+            view::adjust_viewport_to_caret(registry, e, 0);
+            mouse::open_menu_at_caret(registry, e);
         }
         return true;
     }
-    if is(world, "ui_text_toggle_insert_mode") {
+    if is(registry, "ui_text_toggle_insert_mode") {
         let overtype = !ta.overtype;
-        world.insert(e, (UiTextArea { overtype, ..ta },));
+        registry.insert(e, (UiTextArea { overtype, ..ta },));
         return true;
     }
     // shortcut: no caret direction preference is kept for bidirectional text; the key is
     // taken.
-    if is(world, "ui_swap_input_direction") {
+    if is(registry, "ui_swap_input_direction") {
         return true;
     }
 
     let shift = k.modifiers.shift;
     let bare = without_shift(ev);
-    let is = |world: &mut World, name: &str| input::action_matches(world, name, &bare, true, apple);
+    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, &bare, true, apple);
     let moves: [(&str, Move); 10] = [
         ("ui_text_caret_word_left", |t, s| t.move_caret_left(s, true)),
         ("ui_text_caret_left", |t, s| t.move_caret_left(s, false)),
@@ -303,20 +303,20 @@ pub(crate) fn key(
         ("ui_text_caret_line_end", |t, s| t.move_caret_to_line_end(s)),
     ];
     for (name, f) in moves {
-        if is(world, name) {
-            act(world, e, cause, |t| f(t, shift));
+        if is(registry, name) {
+            act(registry, e, cause, |t| f(t, shift));
             return true;
         }
     }
     for name in ["ui_text_caret_page_up", "ui_text_caret_page_down"] {
-        if is(world, name) {
-            view::scroll_action(world, e, name, shift, cause);
+        if is(registry, name) {
+            view::scroll_action(registry, e, name, shift, cause);
             return true;
         }
     }
-    if is(world, "ui_focus_mode") {
+    if is(registry, "ui_focus_mode") {
         let tab_input_mode = !ta.tab_input_mode;
-        world.insert(
+        registry.insert(
             e,
             (UiTextArea {
                 tab_input_mode,
@@ -325,9 +325,9 @@ pub(crate) fn key(
         );
         return true;
     }
-    if ta.tab_input_mode && is(world, "ui_text_indent") {
+    if ta.tab_input_mode && is(registry, "ui_text_indent") {
         if te.editable {
-            act(world, e, cause, |t| t.insert_text_at_caret("\t", None));
+            act(registry, e, cause, |t| t.insert_text_at_caret("\t", None));
         }
         return true;
     }
@@ -344,13 +344,13 @@ pub(crate) fn key(
 }
 
 /// Types `text` at every caret, char by char, as one typing undo step with the typing before.
-fn type_text(world: &mut World, e: Entity, text: &str, overtype: bool, cause: u32) {
+fn type_text(registry: &mut Registry, e: Entity, text: &str, overtype: bool, cause: u32) {
     // Godot types no control chars (below a space).
     let chars: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
     if chars.is_empty() {
         return;
     }
-    act(world, e, cause, |t| {
+    act(registry, e, cause, |t| {
         for c in chars {
             t.handle_unicode_input(c, None, overtype);
         }
@@ -361,83 +361,83 @@ fn type_text(world: &mut World, e: Entity, text: &str, overtype: bool, cause: u3
 
 /// Copies text edit `e`'s selection (Godot's `copy`): its selected text, else its carets'
 /// whole lines while `empty_selection_clipboard`.
-pub fn text_edit_copy(world: &mut World, e: Entity) {
-    copy(world, e, CAUSE_API);
+pub fn text_edit_copy(registry: &mut Registry, e: Entity) {
+    copy(registry, e, CAUSE_API);
 }
 
 /// Cuts text edit `e`'s selection (Godot's `cut`): copies it, then removes it while editable
 /// (whole lines without a selection while `empty_selection_clipboard`).
-pub fn text_edit_cut(world: &mut World, e: Entity) {
-    cut(world, e, CAUSE_API);
+pub fn text_edit_cut(registry: &mut Registry, e: Entity) {
+    cut(registry, e, CAUSE_API);
 }
 
 /// Pastes the clipboard at text edit `e`'s carets (Godot's `paste`).
-pub fn text_edit_paste(world: &mut World, e: Entity) {
-    paste(world, e, CAUSE_API);
+pub fn text_edit_paste(registry: &mut Registry, e: Entity) {
+    paste(registry, e, CAUSE_API);
 }
 
-fn empty_selection_clipboard(world: &World, e: Entity) -> bool {
-    (world.get::<UiTextArea>(e)).is_some_and(|t| t.empty_selection_clipboard)
+fn empty_selection_clipboard(registry: &Registry, e: Entity) -> bool {
+    (registry.get::<UiTextArea>(e)).is_some_and(|t| t.empty_selection_clipboard)
 }
 
-pub(crate) fn copy(world: &mut World, e: Entity, cause: u32) {
-    let empty = empty_selection_clipboard(world, e);
-    let copied = edit_caused(world, e, cause, |t, s| {
+pub(crate) fn copy(registry: &mut Registry, e: Entity, cause: u32) {
+    let empty = empty_selection_clipboard(registry, e);
+    let copied = edit_caused(registry, e, cause, |t, s| {
         let (text, lines) = t.copy(None, empty)?;
         s.keys.cut_copy_line = lines;
         Some(text)
     });
-    if let (Some(Some(text)), Some(svc)) = (copied, services(world)) {
+    if let (Some(Some(text)), Some(svc)) = (copied, services(registry)) {
         svc.set_clipboard(&text);
     }
 }
 
-pub(crate) fn cut(world: &mut World, e: Entity, cause: u32) {
-    let empty = empty_selection_clipboard(world, e);
-    let copied = act(world, e, cause, |t| t.cut(None, empty));
+pub(crate) fn cut(registry: &mut Registry, e: Entity, cause: u32) {
+    let empty = empty_selection_clipboard(registry, e);
+    let copied = act(registry, e, cause, |t| t.cut(None, empty));
     if let Some(Some((text, lines))) = copied {
-        with_area(world, e, |_, _, s| s.keys.cut_copy_line = lines);
-        if let Some(svc) = services(world) {
+        with_area(registry, e, |_, _, s| s.keys.cut_copy_line = lines);
+        if let Some(svc) = services(registry) {
             svc.set_clipboard(&text);
         }
     }
 }
 
-pub(crate) fn paste(world: &mut World, e: Entity, cause: u32) {
-    let Some(svc) = services(world) else { return };
+pub(crate) fn paste(registry: &mut Registry, e: Entity, cause: u32) {
+    let Some(svc) = services(registry) else { return };
     svc.refresh_clipboard();
     let clipboard = svc.clipboard();
-    edit_caused(world, e, cause, |t, s| {
+    edit_caused(registry, e, cause, |t, s| {
         t.paste(&clipboard, &s.keys.cut_copy_line, None)
     });
-    view::adjust_viewport_to_caret(world, e, 0);
+    view::adjust_viewport_to_caret(registry, e, 0);
 }
 
 // The IME.
 
 /// Reports each caret's line as edited, as the composition shown on it changed (Godot's
 /// `_update_ime_text`).
-fn ime_lines_edited(world: &mut World, e: Entity, lines: Vec<usize>, cause: u32) {
+fn ime_lines_edited(registry: &mut Registry, e: Entity, lines: Vec<usize>, cause: u32) {
     for l in lines {
-        let mut r = event(world, "lines_edited_from", cause, e);
+        let mut r = event(registry, "lines_edited_from", cause, e);
         r.i = [l as i64, l as i64];
-        emit(world, r, &[]);
+        emit(registry, r, &[]);
     }
 }
 
 /// The composition changed (Godot's `NOTIFICATION_OS_IME_UPDATE`): a new one drops the
 /// selection and ends a pending drag.
-fn set_ime(world: &mut World, e: Entity, text: String, selection: [u32; 2], cause: u32) {
-    let old = super::state(world, e, |s| (s.keys.ime.clone(), s.keys.ime_selection));
+fn set_ime(registry: &mut Registry, e: Entity, text: String, selection: [u32; 2], cause: u32) {
+    let old = super::state(registry, e, |s| (s.keys.ime.clone(), s.keys.ime_selection));
     if old.as_ref() == Some(&(text.clone(), selection)) {
         return;
     }
     let had = old.is_some_and(|(t, _)| !t.is_empty());
     let has = !text.is_empty();
     if !had && has {
-        mouse::cancel_text_drag(world, e);
+        mouse::cancel_text_drag(registry, e);
     }
-    let lines = edit_caused(world, e, cause, |t, s| {
+    let lines = edit_caused(registry, e, cause, |t, s| {
         s.keys.ime = text;
         s.keys.ime_selection = selection;
         if has && t.has_selection(None) {
@@ -446,34 +446,34 @@ fn set_ime(world: &mut World, e: Entity, text: String, selection: [u32; 2], caus
         }
         t.carets().iter().map(|c| c.line).collect()
     });
-    ime_lines_edited(world, e, lines.unwrap_or_default(), cause);
-    view::adjust_viewport_to_caret(world, e, 0);
+    ime_lines_edited(registry, e, lines.unwrap_or_default(), cause);
+    view::adjust_viewport_to_caret(registry, e, 0);
 }
 
 /// Inserts text edit `e`'s composition at its carets and ends it (Godot's `apply_ime`).
-pub(crate) fn apply_ime(world: &mut World, e: Entity) {
-    let ime = super::state(world, e, |s| s.keys.ime.clone()).unwrap_or_default();
+pub(crate) fn apply_ime(registry: &mut Registry, e: Entity) {
+    let ime = super::state(registry, e, |s| s.keys.ime.clone()).unwrap_or_default();
     if ime.is_empty() {
         return;
     }
-    set_ime(world, e, String::new(), [0, 0], CAUSE_TEXT);
-    act(world, e, CAUSE_TEXT, |t| t.insert_text_at_caret(&ime, None));
+    set_ime(registry, e, String::new(), [0, 0], CAUSE_TEXT);
+    act(registry, e, CAUSE_TEXT, |t| t.insert_text_at_caret(&ime, None));
 }
 
 /// Where text edit `e`'s main caret shows, in physical pixels, for the IME window.
-fn ime_area(world: &World, e: Entity) -> Option<ImeArea> {
-    let areas = super::AREAS.read(world)?;
+fn ime_area(registry: &Registry, e: Entity) -> Option<ImeArea> {
+    let areas = super::AREAS.read(registry)?;
     let b = &areas.areas.get(&e)?.buffer;
-    let [x, y, _, h] = view::text_edit_rect_at(world, e, b.caret_line(0), b.caret_column(0));
+    let [x, y, _, h] = view::text_edit_rect_at(registry, e, b.caret_line(0), b.caret_column(0));
     if x < 0.0 {
         return None;
     }
-    let [a, b, c, d, tx, ty] = world.get::<UiGlobal>(e)?.xform;
+    let [a, b, c, d, tx, ty] = registry.get::<UiGlobal>(e)?.xform;
     let mut root = e;
-    while let Some(p) = tree::parent(world, root) {
+    while let Some(p) = tree::parent(registry, root) {
         root = p;
     }
-    let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+    let scale = registry.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
     Some(ImeArea {
         x: (a * x + c * y + tx) * scale,
         y: (b * x + d * y + ty) * scale,
@@ -484,14 +484,14 @@ fn ime_area(world: &World, e: Entity) -> Option<ImeArea> {
 
 /// Tells the platform where the main caret is, the text of its line around it, and what a
 /// copy would take.
-fn offer(world: &mut World, e: Entity) {
-    let Some(s) = services(world) else { return };
-    if let Some(area) = ime_area(world, e)
+fn offer(registry: &mut Registry, e: Entity) {
+    let Some(s) = services(registry) else { return };
+    if let Some(area) = ime_area(registry, e)
         && s.ime().is_some_and(|i| i.area != area)
     {
         s.request_ime(ImeRequest::Update { area });
     }
-    let Some(areas) = super::AREAS.read(world) else {
+    let Some(areas) = super::AREAS.read(registry) else {
         return;
     };
     let Some(b) = areas.areas.get(&e) else {
@@ -528,18 +528,18 @@ fn offer(world: &mut World, e: Entity) {
 /// Text edit `e` got (Godot's `NOTIFICATION_FOCUS_ENTER`: the IME and the virtual keyboard
 /// while editable) or lost the focus (`NOTIFICATION_FOCUS_EXIT`: the composition is applied
 /// and both go).
-pub(crate) fn focus_changed(world: &mut World, e: Entity, focused: bool) {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+pub(crate) fn focus_changed(registry: &mut Registry, e: Entity, focused: bool) {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
-    with_area(world, e, |_, _, s| s.keys.focused = focused);
+    with_area(registry, e, |_, _, s| s.keys.focused = focused);
     let purpose = TextPurpose::ALL[KEYBOARD_TYPE_MULTILINE as usize];
     if focused {
         if !te.editable {
             return;
         }
-        let Some(s) = services(world) else { return };
-        let area = ime_area(world, e).unwrap_or(ImeArea {
+        let Some(s) = services(registry) else { return };
+        let area = ime_area(registry, e).unwrap_or(ImeArea {
             x: 0.0,
             y: 0.0,
             width: 0.0,
@@ -551,8 +551,8 @@ pub(crate) fn focus_changed(world: &mut World, e: Entity, focused: bool) {
         }
         return;
     }
-    apply_ime(world, e);
-    if let Some(s) = services(world) {
+    apply_ime(registry, e);
+    if let Some(s) = services(registry) {
         if te.virtual_keyboard {
             s.hide_virtual_keyboard();
         }
@@ -563,35 +563,35 @@ pub(crate) fn focus_changed(world: &mut World, e: Entity, focused: bool) {
 
 /// Per frame before layout: the idle timer closing the typing undo step, the focus coming or
 /// going, and what the platform is offered while focused and editable.
-pub(crate) fn tick(world: &mut World, e: Entity) {
-    let last = super::state(world, e, |s| s.keys.last_edit).flatten();
-    if last.is_some_and(|t| now(world) - t >= IDLE) {
-        edit_caused(world, e, CAUSE_API, |t, s| {
+pub(crate) fn tick(registry: &mut Registry, e: Entity) {
+    let last = super::state(registry, e, |s| s.keys.last_edit).flatten();
+    if last.is_some_and(|t| now(registry) - t >= IDLE) {
+        edit_caused(registry, e, CAUSE_API, |t, s| {
             s.keys.last_edit = None;
             t.push_current_op();
         });
     }
-    let focused = is_focused(world, e);
-    if super::state(world, e, |s| s.keys.focused).unwrap_or(false) != focused {
-        focus_changed(world, e, focused);
+    let focused = is_focused(registry, e);
+    if super::state(registry, e, |s| s.keys.focused).unwrap_or(false) != focused {
+        focus_changed(registry, e, focused);
     }
-    if focused && world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
-        offer(world, e);
+    if focused && registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+        offer(registry, e);
     }
 }
 
 /// Whether text edit `e` is composing text (Godot's `has_ime_text`).
-pub(crate) fn has_ime(world: &World, e: Entity) -> bool {
-    super::state(world, e, |s| !s.keys.ime.is_empty()).unwrap_or(false)
+pub(crate) fn has_ime(registry: &Registry, e: Entity) -> bool {
+    super::state(registry, e, |s| !s.keys.ime.is_empty()).unwrap_or(false)
 }
 
 /// Cut, copy or paste (`MENU_*`) on text edit `e` through the platform clipboard.
-pub(crate) fn clipboard_option(world: &mut World, e: Entity, option: u32, cause: u32) {
+pub(crate) fn clipboard_option(registry: &mut Registry, e: Entity, option: u32, cause: u32) {
     use crate::widgets::line_edit::{MENU_COPY, MENU_CUT, MENU_PASTE};
     match option {
-        MENU_CUT => cut(world, e, cause),
-        MENU_COPY => copy(world, e, cause),
-        MENU_PASTE => paste(world, e, cause),
+        MENU_CUT => cut(registry, e, cause),
+        MENU_COPY => copy(registry, e, cause),
+        MENU_PASTE => paste(registry, e, cause),
         _ => {}
     }
 }

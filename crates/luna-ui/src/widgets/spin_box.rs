@@ -11,7 +11,7 @@
 //!   0.075 s), a right press jumps to the end, a vertical drag from a press adjusts the value,
 //!   the wheel steps while the field is being edited.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent, PLATFORM, PointerState,
@@ -92,16 +92,16 @@ impl Default for UiSpinBox {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiSpinBox>();
-    world.register_blob(PREFIX_BLOB);
-    world.register_blob(SUFFIX_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiSpinBox>();
+    registry.register_blob(PREFIX_BLOB);
+    registry.register_blob(SUFFIX_BLOB);
 }
 
 /// Defines the kind `spin_box` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "spin_box", "SpinBox") {
-        world.insert(e, (UiRange::default(), UiSpinBox::default()));
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "spin_box", "SpinBox") {
+        registry.insert(e, (UiRange::default(), UiSpinBox::default()));
     }
 }
 
@@ -117,8 +117,8 @@ const ICONS: [&str; 8] = [
 ];
 
 /// The theme items a spin box reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiSpinBox>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -158,23 +158,23 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 
 /// Spin box `e`'s line edit, spawned when missing: full size less the buttons, passing the
 /// mouse, themed as `SpinBoxInnerLineEdit`.
-pub fn spin_box_line_edit(world: &mut World, e: Entity) -> Option<Entity> {
-    world.get::<UiSpinBox>(e)?;
-    if let Some(l) = field_of(world, e) {
+pub fn spin_box_line_edit(registry: &mut Registry, e: Entity) -> Option<Entity> {
+    registry.get::<UiSpinBox>(e)?;
+    if let Some(l) = field_of(registry, e) {
         return Some(l);
     }
-    let l = spawn(world, "line_edit", Some(e)).ok()?;
-    let first = tree::children(world, e).into_iter().next();
+    let l = spawn(registry, "line_edit", Some(e)).ok()?;
+    let first = tree::children(registry, e).into_iter().next();
     if first != Some(l) {
-        world.attach(l, e, first).ok()?;
+        registry.attach(l, e, first).ok()?;
     }
-    world.get_mut::<UiNode>(l)?.flags |= NODE_PART;
-    let part = world.intern(LINE_EDIT_PART).0;
-    let variation = world.intern("SpinBoxInnerLineEdit").0;
-    world.get_mut::<UiStyle>(l)?.variation = variation;
-    world.get_mut::<UiMouse>(l)?.filter = MOUSE_PASS;
-    world.get_mut::<UiPlace>(l)?.anchors = [0.0, 0.0, 1.0, 1.0];
-    world.insert(
+    registry.get_mut::<UiNode>(l)?.flags |= NODE_PART;
+    let part = registry.intern(LINE_EDIT_PART).0;
+    let variation = registry.intern("SpinBoxInnerLineEdit").0;
+    registry.get_mut::<UiStyle>(l)?.variation = variation;
+    registry.get_mut::<UiMouse>(l)?.filter = MOUSE_PASS;
+    registry.get_mut::<UiPlace>(l)?.anchors = [0.0, 0.0, 1.0, 1.0];
+    registry.insert(
         l,
         (UiPart {
             owner: Some(e),
@@ -184,25 +184,25 @@ pub fn spin_box_line_edit(world: &mut World, e: Entity) -> Option<Entity> {
     Some(l)
 }
 
-fn field_of(world: &World, e: Entity) -> Option<Entity> {
-    let part = world.symbol(LINE_EDIT_PART)?.0;
-    tree::children(world, e).into_iter().find(|&k| {
-        world
+fn field_of(registry: &Registry, e: Entity) -> Option<Entity> {
+    let part = registry.symbol(LINE_EDIT_PART)?.0;
+    tree::children(registry, e).into_iter().find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_some_and(|p| p.owner == Some(e) && p.part == part)
     })
 }
 
 /// The spin box whose line edit is `field`.
-fn owner_of(world: &World, field: Entity) -> Option<Entity> {
-    let p = world.get::<UiPart>(field)?;
-    let owner = p.owner.filter(|&o| world.get::<UiSpinBox>(o).is_some())?;
-    (world.symbol_name(Symbol(p.part)) == Some(LINE_EDIT_PART)).then_some(owner)
+fn owner_of(registry: &Registry, field: Entity) -> Option<Entity> {
+    let p = registry.get::<UiPart>(field)?;
+    let owner = p.owner.filter(|&o| registry.get::<UiSpinBox>(o).is_some())?;
+    (registry.symbol_name(Symbol(p.part)) == Some(LINE_EDIT_PART)).then_some(owner)
 }
 
-fn blob(world: &World, e: Entity, name: &str) -> String {
-    let id = world.blob_id(name);
-    let bytes = id.and_then(|id| world.blob(e, id)).unwrap_or_default();
+fn blob(registry: &Registry, e: Entity, name: &str) -> String {
+    let id = registry.blob_id(name);
+    let bytes = id.and_then(|id| registry.blob(e, id)).unwrap_or_default();
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -259,8 +259,8 @@ pub(crate) fn num(v: f64, decimals: i32) -> String {
 }
 
 /// The text spin box `e` shows for its value now.
-fn number(world: &World, e: Entity) -> String {
-    let r = world.get::<UiRange>(e).copied().unwrap_or_default();
+fn number(registry: &Registry, e: Entity) -> String {
+    let r = registry.get::<UiRange>(e).copied().unwrap_or_default();
     num(r.value, range_step_decimals(r.step))
 }
 
@@ -441,27 +441,27 @@ pub fn evaluate(s: &str) -> Option<f64> {
 /// Godot's `_update_text`: writes the value (with prefix and suffix while not editing) into
 /// the line edit, keeping its selection; with `only_if_changed` only when the number, prefix
 /// or suffix changed since last shown.
-fn update_text(world: &mut World, e: Entity, only_if_changed: bool) {
-    let Some(field) = spin_box_line_edit(world, e) else {
+fn update_text(registry: &mut Registry, e: Entity, only_if_changed: bool) {
+    let Some(field) = spin_box_line_edit(registry, e) else {
         return;
     };
-    let s = *world.get::<UiSpinBox>(e).unwrap();
+    let s = *registry.get::<UiSpinBox>(e).unwrap();
     let shown = [
-        number(world, e),
-        blob(world, e, PREFIX_BLOB),
-        blob(world, e, SUFFIX_BLOB),
+        number(registry, e),
+        blob(registry, e, PREFIX_BLOB),
+        blob(registry, e, SUFFIX_BLOB),
     ];
     let mut fields = crate::widgets::line_edit::FIELDS
-        .take(world)
+        .take(registry)
         .unwrap_or_default();
     let last = fields.spin.insert(e, shown.clone());
-    crate::widgets::line_edit::FIELDS.put(world, fields);
+    crate::widgets::line_edit::FIELDS.put(registry, fields);
     if only_if_changed && last.as_ref() == Some(&shown) {
         return;
     }
     let [number, prefix, suffix] = shown;
     let mut text = number;
-    let editing = world.get::<UiTextEdit>(field).is_some_and(|t| t.editing);
+    let editing = registry.get::<UiTextEdit>(field).is_some_and(|t| t.editing);
     if !editing {
         if !prefix.is_empty() {
             text = format!("{prefix} {text}");
@@ -470,24 +470,24 @@ fn update_text(world: &mut World, e: Entity, only_if_changed: bool) {
             text = format!("{text} {suffix}");
         }
     }
-    let current = blob(world, field, TEXT_BLOB);
+    let current = blob(registry, field, TEXT_BLOB);
     if !s.accepted && s.update_on_text_changed && !current.replace(',', ".").contains('.') {
-        let v = world.get::<UiRange>(e).map_or(0.0, |r| r.value);
+        let v = registry.get::<UiRange>(e).map_or(0.0, |r| r.value);
         text = num(v, 0);
     }
-    line_edit::set_text_with_selection(world, field, &text);
+    line_edit::set_text_with_selection(registry, field, &text);
 }
 
 /// Godot's `_text_submitted`: sets the value from `p_string` read as an expression (prefix and
 /// suffix left out), then shows the value; text that does not parse is put back.
-fn submit(world: &mut World, e: Entity, p_string: &str, cause: u32) {
+fn submit(registry: &mut Registry, e: Entity, p_string: &str, cause: u32) {
     if p_string.is_empty() {
         return;
     }
-    let Some(&s) = world.get::<UiSpinBox>(e) else {
+    let Some(&s) = registry.get::<UiSpinBox>(e) else {
         return;
     };
-    let field = spin_box_line_edit(world, e);
+    let field = spin_box_line_edit(registry, e);
     let mut text = p_string.to_string();
     if s.update_on_text_changed {
         text = p_string.replace(',', ".");
@@ -496,13 +496,13 @@ fn submit(world: &mut World, e: Entity, p_string: &str, cause: u32) {
         }
         if text.starts_with('.') {
             if let Some(f) = field {
-                text::set_text(world, f, "0.");
-                line_edit::set_caret_column(world, f, 2);
+                text::set_text(registry, f, "0.");
+                line_edit::set_caret_column(registry, f, 2);
             }
             return;
         }
     }
-    let (prefix, suffix) = (blob(world, e, PREFIX_BLOB), blob(world, e, SUFFIX_BLOB));
+    let (prefix, suffix) = (blob(registry, e, PREFIX_BLOB), blob(registry, e, SUFFIX_BLOB));
     let trim = |t: &str| -> String {
         let t = t.strip_prefix(&format!("{prefix} ")).unwrap_or(t);
         t.strip_suffix(&format!(" {suffix}"))
@@ -511,86 +511,86 @@ fn submit(world: &mut World, e: Entity, p_string: &str, cause: u32) {
     };
     let parsed = evaluate(&trim(&text.replace(';', ","))).or_else(|| evaluate(&trim(p_string)));
     if let Some(v) = parsed {
-        let _ = set_range(world, e, v, Some(cause));
+        let _ = set_range(registry, e, v, Some(cause));
     }
-    update_text(world, e, false);
+    update_text(registry, e, false);
 }
 
 /// Commits the line edit's text as Godot's `apply`: the expression in it sets the value.
-pub fn apply(world: &mut World, e: Entity) -> Result<(), String> {
-    world
+pub fn apply(registry: &mut Registry, e: Entity) -> Result<(), String> {
+    registry
         .get::<UiSpinBox>(e)
         .ok_or_else(|| format!("entity {} is no spin box", e.to_bits()))?;
-    let field = spin_box_line_edit(world, e).ok_or("the spin box has no line edit")?;
-    let text = blob(world, field, TEXT_BLOB);
-    submit(world, e, &text, events::CAUSE_API);
+    let field = spin_box_line_edit(registry, e).ok_or("the spin box has no line edit")?;
+    let text = blob(registry, field, TEXT_BLOB);
+    submit(registry, e, &text, events::CAUSE_API);
     Ok(())
 }
 
 /// Line edit `field` submitted its text: its spin box commits it.
-pub(crate) fn submitted(world: &mut World, field: Entity) {
-    if let Some(e) = owner_of(world, field) {
-        let text = blob(world, field, TEXT_BLOB);
-        submit(world, e, &text, events::CAUSE_KEY);
+pub(crate) fn submitted(registry: &mut Registry, field: Entity) {
+    if let Some(e) = owner_of(registry, field) {
+        let text = blob(registry, field, TEXT_BLOB);
+        submit(registry, e, &text, events::CAUSE_KEY);
     }
 }
 
 /// Line edit `field` entered or left edit mode (`cancel`: by `ui_cancel`): its spin box shows
 /// the bare number while editing, and on leaving puts the value back (cancelled or empty) or
 /// commits the text.
-pub(crate) fn editing_toggled(world: &mut World, field: Entity, on: bool, cancel: bool) {
-    let Some(e) = owner_of(world, field) else {
+pub(crate) fn editing_toggled(registry: &mut Registry, field: Entity, on: bool, cancel: bool) {
+    let Some(e) = owner_of(registry, field) else {
         return;
     };
     if on {
-        let caret = world.get::<UiTextEdit>(field).map_or(0, |t| t.caret);
-        update_text(world, e, false);
-        line_edit::set_caret_column(world, field, caret);
-        let held = world
+        let caret = registry.get::<UiTextEdit>(field).map_or(0, |t| t.caret);
+        update_text(registry, e, false);
+        line_edit::set_caret_column(registry, field, caret);
+        let held = registry
             .find_singleton(PLATFORM)
-            .and_then(|p| world.get::<PointerState>(p))
+            .and_then(|p| registry.get::<PointerState>(p))
             .is_some_and(|p| p.buttons & 1 != 0);
-        let all = world
+        let all = registry
             .get::<UiTextEdit>(field)
             .is_some_and(|t| t.select_all_on_focus);
         if all && !held {
-            line_edit::select_all(world, field);
+            line_edit::select_all(registry, field);
         }
         return;
     }
-    if let Some(s) = world.get_mut::<UiSpinBox>(e) {
+    if let Some(s) = registry.get_mut::<UiSpinBox>(e) {
         s.accepted = true;
     }
-    let text = blob(world, field, TEXT_BLOB);
+    let text = blob(registry, field, TEXT_BLOB);
     if cancel || text.is_empty() {
-        update_text(world, e, false);
+        update_text(registry, e, false);
     } else {
         let trimmed = text.strip_suffix('.').unwrap_or(&text);
         let trimmed = trimmed.strip_suffix(',').unwrap_or(trimmed).to_string();
-        text::set_text(world, field, &trimmed);
-        update_text(world, e, true);
-        let text = blob(world, field, TEXT_BLOB);
-        submit(world, e, &text, events::CAUSE_KEY);
+        text::set_text(registry, field, &trimmed);
+        update_text(registry, e, true);
+        let text = blob(registry, field, TEXT_BLOB);
+        submit(registry, e, &text, events::CAUSE_KEY);
     }
 }
 
 /// Line edit `field`'s text changed by editing: with `update_on_text_changed` its spin box
 /// commits it at once, keeping the caret.
-pub(crate) fn text_changed(world: &mut World, field: Entity, text: &str) {
-    let Some(e) = owner_of(world, field) else {
+pub(crate) fn text_changed(registry: &mut Registry, field: Entity, text: &str) {
+    let Some(e) = owner_of(registry, field) else {
         return;
     };
-    let Some(&s) = world.get::<UiSpinBox>(e) else {
+    let Some(&s) = registry.get::<UiSpinBox>(e) else {
         return;
     };
     if !s.update_on_text_changed {
         return;
     }
-    world.get_mut::<UiSpinBox>(e).unwrap().accepted = false;
-    let caret = world.get::<UiTextEdit>(field).map_or(0, |t| t.caret);
-    submit(world, e, text, events::CAUSE_KEY);
+    registry.get_mut::<UiSpinBox>(e).unwrap().accepted = false;
+    let caret = registry.get::<UiTextEdit>(field).map_or(0, |t| t.caret);
+    submit(registry, e, text, events::CAUSE_KEY);
     if !text.replace(',', ".").starts_with('.') {
-        line_edit::set_caret_column(world, field, caret);
+        line_edit::set_caret_column(registry, field, caret);
     }
 }
 
@@ -610,15 +610,15 @@ struct Sizes {
     sep_left: f32,
 }
 
-fn sizes(world: &World, e: Entity) -> Sizes {
-    let int = |n: &str| value(world, e, DATA_CONSTANT, n).int();
+fn sizes(registry: &Registry, e: Entity) -> Sizes {
+    let int = |n: &str| value(registry, e, DATA_CONSTANT, n).int();
     let sep = int("field_and_buttons_separation");
     let wanted = int("buttons_width") + sep;
     let widest = ICONS
         .iter()
         .map(|n| {
-            let icon = value(world, e, DATA_ICON, n).entity();
-            crate::layout::arrangers::split::texture_size(world, icon)[0]
+            let icon = value(registry, e, DATA_ICON, n).entity();
+            crate::layout::arrangers::split::texture_size(registry, icon)[0]
         })
         .max()
         .unwrap_or(0);
@@ -628,10 +628,10 @@ fn sizes(world: &World, e: Entity) -> Sizes {
     } else {
         wanted
     };
-    let size = world
+    let size = registry
         .get::<UiRect>(e)
         .map_or([0; 2], |r| r.size.map(|v| v as i32));
-    let rtl = world
+    let rtl = registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let buttons_width = w - sep;
@@ -666,15 +666,15 @@ fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
 }
 
 /// The content minimum: the line edit's minimum plus the buttons beside it.
-pub(crate) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let m = field_of(world, e).map_or([0.0; 2], |f| {
-        crate::layout::arrangers::kid(world, f).bound_min()
+pub(crate) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let m = field_of(registry, e).map_or([0.0; 2], |f| {
+        crate::layout::arrangers::kid(registry, f).bound_min()
     });
-    [m[0] + sizes(world, e).block, m[1]]
+    [m[0] + sizes(registry, e).block, m[1]]
 }
 
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
-    world.get::<UiSpinBox>(e).map(|_| MeasureFn {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
+    registry.get::<UiSpinBox>(e).map(|_| MeasureFn {
         min: minimum,
         height_for_width: false,
     })
@@ -683,72 +683,72 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
 /// Before layout (and before the line edits' own frame): gives each spin box its line edit,
 /// hands it the alignment, editability and select-all-on-focus, keeps it clear of the buttons,
 /// drops a hover the pointer left, and shows the value when it changed.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every spin box is visited each frame; follow change logs when they are many.
-    for (e, s) in all::<UiSpinBox>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, s) in all::<UiSpinBox>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let Some(field) = spin_box_line_edit(world, e) else {
+        let Some(field) = spin_box_line_edit(registry, e) else {
             continue;
         };
-        if let Some(&le) = world.get::<UiLineEdit>(field) {
+        if let Some(&le) = registry.get::<UiLineEdit>(field) {
             let new = UiLineEdit {
                 alignment: s.alignment,
                 ..le
             };
             if new != le {
-                world.insert(field, (new,));
+                registry.insert(field, (new,));
             }
         }
-        if let Some(&te) = world.get::<UiTextEdit>(field) {
+        if let Some(&te) = registry.get::<UiTextEdit>(field) {
             let new = UiTextEdit {
                 editable: s.editable,
                 select_all_on_focus: s.select_all_on_focus,
                 ..te
             };
             if new != te {
-                world.insert(field, (new,));
+                registry.insert(field, (new,));
             }
         }
-        let block = sizes(world, e).block;
-        if let Some(p) = world.get::<UiPlace>(field).copied() {
+        let block = sizes(registry, e).block;
+        if let Some(p) = registry.get::<UiPlace>(field).copied() {
             let offsets = [0.0, 0.0, -block, 0.0];
             if p.offsets != offsets {
-                world.insert(field, (UiPlace { offsets, ..p },));
+                registry.insert(field, (UiPlace { offsets, ..p },));
             }
         }
-        let hovered = world
+        let hovered = registry
             .get::<UiState>(e)
             .is_some_and(|st| st.flags & STATE_HOVERED != 0);
         if !hovered && (s.up_hovered || s.down_hovered) {
-            let sb = world.get_mut::<UiSpinBox>(e).unwrap();
+            let sb = registry.get_mut::<UiSpinBox>(e).unwrap();
             (sb.up_hovered, sb.down_hovered) = (false, false);
         }
-        let visible = world
+        let visible = registry
             .get::<UiGlobal>(e)
             .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE != 0);
         if !visible && (s.drag_allowed || s.drag_enabled) {
-            let sb = world.get_mut::<UiSpinBox>(e).unwrap();
+            let sb = registry.get_mut::<UiSpinBox>(e).unwrap();
             (sb.drag_allowed, sb.drag_enabled) = (false, false);
         }
-        update_text(world, e, true);
+        update_text(registry, e, true);
     }
 }
 
 // Input.
 
-fn now(world: &World) -> f64 {
-    world
+fn now(registry: &Registry) -> f64 {
+    registry
         .find_singleton(luna_ecs::CORE)
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
 /// Godot's `_arrow_clicked`: steps the value up or down by the arrow step, onto the arrow
 /// step's grid first with `custom_arrow_round`.
-fn arrow(world: &mut World, e: Entity, up: bool, cause: u32) {
-    let (Some(&s), Some(&r)) = (world.get::<UiSpinBox>(e), world.get::<UiRange>(e)) else {
+fn arrow(registry: &mut Registry, e: Entity, up: bool, cause: u32) {
+    let (Some(&s), Some(&r)) = (registry.get::<UiSpinBox>(e), registry.get::<UiRange>(e)) else {
         return;
     };
     let mut step = if s.custom_arrow_step != 0.0 {
@@ -771,26 +771,26 @@ fn arrow(world: &mut World, e: Entity, up: bool, cause: u32) {
     } else {
         r.value + sign * step
     };
-    let _ = set_range(world, e, v, Some(cause));
+    let _ = set_range(registry, e, v, Some(cause));
 }
 
-fn grab_field(world: &mut World, e: Entity, cause: u32) {
-    if let Some(f) = spin_box_line_edit(world, e) {
-        let _ = input::focus_grab(world, f, true, cause);
+fn grab_field(registry: &mut Registry, e: Entity, cause: u32) {
+    if let Some(f) = spin_box_line_edit(registry, e) {
+        let _ = input::focus_grab(registry, f, true, cause);
     }
 }
 
 /// Pointer input on spin box `e` (Godot's `SpinBox::gui_input`): presses on the buttons step
 /// or jump to an end, a vertical drag after a press adjusts the value, the wheel steps while
 /// the field is being edited. Returns whether it took the record (the wheel).
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&s) = world.get::<UiSpinBox>(e) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&s) = registry.get::<UiSpinBox>(e) else {
         return false;
     };
     if !s.editable {
         return false;
     }
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = if r.cause == INPUT_CAUSE_AGENT {
@@ -798,21 +798,21 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     } else {
         events::CAUSE_POINTER
     };
-    let z = sizes(world, e);
+    let z = sizes(registry, e);
     let (on_up, on_down) = (inside(z.up(), p), inside(z.down(), p));
-    let step = world.get::<UiRange>(e).map_or(1.0, |r| r.step);
-    let value = world.get::<UiRange>(e).map_or(0.0, |r| r.value);
+    let step = registry.get::<UiRange>(e).map_or(1.0, |r| r.step);
+    let value = registry.get::<UiRange>(e).map_or(0.0, |r| r.value);
     let pressed = r.flags & INPUT_PRESSED != 0;
-    let button = world.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
+    let button = registry.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
     match r.kind {
         INPUT_MOUSE_BUTTON if pressed && button == "Left" => {
-            world.get_mut::<UiSpinBox>(e).unwrap().accepted = true;
-            grab_field(world, e, cause);
+            registry.get_mut::<UiSpinBox>(e).unwrap().accepted = true;
+            grab_field(registry, e, cause);
             if on_up || on_down {
-                arrow(world, e, on_up, cause);
+                arrow(registry, e, on_up, cause);
             }
-            let repeat_at = now(world) + REPEAT_DELAY;
-            let sb = world.get_mut::<UiSpinBox>(e).unwrap();
+            let repeat_at = now(registry) + REPEAT_DELAY;
+            let sb = registry.get_mut::<UiSpinBox>(e).unwrap();
             (sb.up_pressed, sb.down_pressed) = (on_up, on_down);
             sb.repeat_at = repeat_at;
             sb.drag_allowed = true;
@@ -820,35 +820,35 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
             false
         }
         INPUT_MOUSE_BUTTON if pressed && button == "Right" => {
-            grab_field(world, e, cause);
+            grab_field(registry, e, cause);
             if on_up || on_down {
-                let r = *world.get::<UiRange>(e).unwrap();
+                let r = *registry.get::<UiRange>(e).unwrap();
                 let v = if on_up { r.max } else { r.min };
-                let _ = set_range(world, e, v, Some(cause));
+                let _ = set_range(registry, e, v, Some(cause));
             }
             false
         }
         INPUT_MOUSE_BUTTON if !pressed && button == "Left" => {
-            let sb = world.get_mut::<UiSpinBox>(e).unwrap();
+            let sb = registry.get_mut::<UiSpinBox>(e).unwrap();
             (sb.up_pressed, sb.down_pressed) = (false, false);
             sb.repeat_at = 0.0;
             (sb.drag_enabled, sb.drag_allowed) = (false, false);
-            if let Some(f) = field_of(world, e) {
-                line_edit::clear_pending_select_all(world, f);
+            if let Some(f) = field_of(registry, e) {
+                line_edit::clear_pending_select_all(registry, f);
             }
             false
         }
         INPUT_WHEEL => {
-            let editing = field_of(world, e)
-                .and_then(|f| world.get::<UiTextEdit>(f))
+            let editing = field_of(registry, e)
+                .and_then(|f| registry.get::<UiTextEdit>(f))
                 .is_some_and(|t| t.editing);
             if editing && r.dy != 0.0 {
-                let _ = set_range(world, e, value + step * r.dy as f64, Some(cause));
+                let _ = set_range(registry, e, value + step * r.dy as f64, Some(cause));
             }
             editing
         }
         INPUT_POINTER_MOVED => {
-            let s = *world.get::<UiSpinBox>(e).unwrap();
+            let s = *registry.get::<UiSpinBox>(e).unwrap();
             let left = r.buttons & 1 != 0;
             let mut new = UiSpinBox {
                 up_hovered: on_up,
@@ -860,10 +860,10 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
                 new.drag_diff += p[1] - s.mouse[1];
                 let d = new.drag_diff as f64;
                 let diff = -0.01 * d.abs().powf(1.8) * d.signum();
-                let r = *world.get::<UiRange>(e).unwrap();
+                let r = *registry.get::<UiRange>(e).unwrap();
                 let v = (s.drag_base + step * diff).clamp(r.min, r.max.max(r.min));
-                world.insert(e, (new,));
-                let _ = set_range(world, e, v, Some(cause));
+                registry.insert(e, (new,));
+                let _ = set_range(registry, e, v, Some(cause));
                 return false;
             }
             let moved = (p[0] - s.capture[0]).hypot(p[1] - s.capture[1]);
@@ -873,7 +873,7 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
                 new.drag_diff = 0.0;
             }
             if new != s {
-                world.insert(e, (new,));
+                registry.insert(e, (new,));
             }
             false
         }
@@ -883,25 +883,25 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 
 /// After routing: a held arrow repeats, 0.6 s after the press and then every 0.075 s, while the
 /// left button stays down and no drag adjusts the value.
-pub(crate) fn tick(world: &mut World) {
-    let t = now(world);
-    let left = world
+pub(crate) fn tick(registry: &mut Registry) {
+    let t = now(registry);
+    let left = registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<PointerState>(p))
+        .and_then(|p| registry.get::<PointerState>(p))
         .is_some_and(|p| p.buttons & 1 != 0);
-    for (e, s) in all::<UiSpinBox>(world) {
+    for (e, s) in all::<UiSpinBox>(registry) {
         if s.repeat_at <= 0.0 || t < s.repeat_at {
             continue;
         }
         if !s.drag_enabled && left {
-            let z = sizes(world, e);
+            let z = sizes(registry, e);
             let (up, down) = (inside(z.up(), s.mouse), inside(z.down(), s.mouse));
             if up || down {
-                arrow(world, e, up, events::CAUSE_POINTER);
+                arrow(registry, e, up, events::CAUSE_POINTER);
             }
-            world.get_mut::<UiSpinBox>(e).unwrap().repeat_at = t + REPEAT_INTERVAL;
+            registry.get_mut::<UiSpinBox>(e).unwrap().repeat_at = t + REPEAT_INTERVAL;
         } else {
-            world.get_mut::<UiSpinBox>(e).unwrap().repeat_at = 0.0;
+            registry.get_mut::<UiSpinBox>(e).unwrap().repeat_at = 0.0;
         }
     }
 }
@@ -909,28 +909,28 @@ pub(crate) fn tick(world: &mut World) {
 // Drawing.
 
 /// Whether node `e` draws as a spin box.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiSpinBox>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiSpinBox>(e).is_some()
 }
 
 /// What a spin box draws under its line edit (Godot's `NOTIFICATION_DRAW`): the separators,
 /// each button's background and its arrow centred in it, in the state's box, icon and colour
 /// (disabled at the range's end or while not editable, else pressed, else hovered; neither
 /// while a drag adjusts the value).
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     let (Some(&s), Some(&r), Some(_)) = (
-        world.get::<UiSpinBox>(e),
-        world.get::<UiRange>(e),
-        world.get::<UiNode>(e),
+        registry.get::<UiSpinBox>(e),
+        registry.get::<UiRange>(e),
+        registry.get::<UiNode>(e),
     ) else {
         return vec![];
     };
-    let z = sizes(world, e);
-    let h = world.get::<UiRect>(e).map_or(0.0, |r| r.size[1]);
+    let z = sizes(registry, e);
+    let h = registry.get::<UiRect>(e).map_or(0.0, |r| r.size[1]);
     let mut l = DrawList::new();
     let boxed = |l: &mut DrawList, name: &str, rect: [f32; 4]| {
-        if let Some(b) = value(world, e, DATA_STYLEBOX, name).entity()
-            && StyleBox::get(world, b).is_some()
+        if let Some(b) = value(registry, e, DATA_STYLEBOX, name).entity()
+            && StyleBox::get(registry, b).is_some()
         {
             l.style_box(b, rect);
         }
@@ -980,13 +980,13 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     boxed(&mut l, &up.0, z.up());
     boxed(&mut l, &down.0, z.down());
     for ((_, icon, modulate), rect) in [(up, z.up()), (down, z.down())] {
-        let Some(t) = value(world, e, DATA_ICON, &icon).entity() else {
+        let Some(t) = value(registry, e, DATA_ICON, &icon).entity() else {
             continue;
         };
-        let size = crate::layout::arrangers::split::texture_size(world, Some(t));
+        let size = crate::layout::arrangers::split::texture_size(registry, Some(t));
         let x = rect[0] + ((rect[2] as i32 - size[0]) / 2) as f32;
         let y = rect[1] + ((rect[3] as i32 - size[1]) / 2) as f32;
-        let c = value(world, e, DATA_COLOR, &modulate).color();
+        let c = value(registry, e, DATA_COLOR, &modulate).color();
         l.texture(t, [x, y], c);
     }
     l.to_bytes()

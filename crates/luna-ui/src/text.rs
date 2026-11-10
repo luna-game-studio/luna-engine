@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use luna_ecs::{BlobId, ChangeCursor, Component, Entity, World, component};
+use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Registry, component};
 use luna_text::{
     Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, Spacing, SubpixelPositioning,
     TextStyle,
@@ -273,13 +273,13 @@ pub const DEFAULT_LINE_SPACING: f32 = 3.0;
 
 const OPEN_SANS: &[u8] = include_bytes!("../assets/fonts/OpenSans_SemiBold.woff2");
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiFont>();
-    world.register::<UiLabel>();
-    world.register::<UiLabelSettings>();
-    world.register::<UiTranslation>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiFont>();
+    registry.register::<UiLabel>();
+    registry.register::<UiLabelSettings>();
+    registry.register::<UiTranslation>();
     for name in BLOBS {
-        world.register_blob(name);
+        registry.register_blob(name);
     }
 }
 
@@ -298,48 +298,48 @@ const BLOBS: [&str; 11] = [
 ];
 
 /// Sets `e`'s text; false when `e` does not exist.
-pub fn set_text(world: &mut World, e: Entity, text: &str) -> bool {
-    let id = world.register_blob(TEXT_BLOB);
-    world.set_blob(e, id, text.as_bytes().to_vec())
+pub fn set_text(registry: &mut Registry, e: Entity, text: &str) -> bool {
+    let id = registry.register_blob(TEXT_BLOB);
+    registry.set_blob(e, id, text.as_bytes().to_vec())
 }
 
 /// `e`'s text, empty when it has none.
-pub fn text(world: &mut World, e: Entity) -> String {
-    let id = world.register_blob(TEXT_BLOB);
-    String::from_utf8_lossy(world.blob(e, id).unwrap_or(&[])).into_owned()
+pub fn text(registry: &mut Registry, e: Entity) -> String {
+    let id = registry.register_blob(TEXT_BLOB);
+    String::from_utf8_lossy(registry.blob(e, id).unwrap_or(&[])).into_owned()
 }
 
 /// Spawns a font entity holding the font file `bytes`.
-pub fn spawn_font(world: &mut World, bytes: Vec<u8>) -> Entity {
-    let id = world.register_blob(FONT_DATA_BLOB);
-    let e = world.spawn((UiFont::default(),));
-    world.set_blob(e, id, bytes);
+pub fn spawn_font(registry: &mut Registry, bytes: Vec<u8>) -> Entity {
+    let id = registry.register_blob(FONT_DATA_BLOB);
+    let e = registry.spawn((UiFont::default(),));
+    registry.set_blob(e, id, bytes);
     e
 }
 
 /// Makes font entity `font` the fallback of `scripts` (a font pack).
-pub fn set_scripts(world: &mut World, font: Entity, scripts: &[[u8; 4]]) -> bool {
-    let id = world.register_blob(SCRIPTS_BLOB);
-    world.set_blob(font, id, scripts.concat())
+pub fn set_scripts(registry: &mut Registry, font: Entity, scripts: &[[u8; 4]]) -> bool {
+    let id = registry.register_blob(SCRIPTS_BLOB);
+    registry.set_blob(font, id, scripts.concat())
 }
 
 /// Sets the fonts tried after `font`.
-pub fn set_fallbacks(world: &mut World, font: Entity, fallbacks: &[Entity]) -> bool {
-    let id = world.register_blob(FALLBACKS_BLOB);
+pub fn set_fallbacks(registry: &mut Registry, font: Entity, fallbacks: &[Entity]) -> bool {
+    let id = registry.register_blob(FALLBACKS_BLOB);
     let bytes = fallbacks.iter().flat_map(|e| e.to_bits().to_le_bytes());
-    world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+    registry.set_blob(font, id, bytes.collect::<Vec<u8>>())
 }
 
 /// Sets the page textures of bitmap font `font`, in page order.
-pub fn set_font_pages(world: &mut World, font: Entity, pages: &[Entity]) -> bool {
-    let id = world.register_blob(FONT_PAGES_BLOB);
+pub fn set_font_pages(registry: &mut Registry, font: Entity, pages: &[Entity]) -> bool {
+    let id = registry.register_blob(FONT_PAGES_BLOB);
     let bytes = pages.iter().flat_map(|e| e.to_bits().to_le_bytes());
-    world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+    registry.set_blob(font, id, bytes.collect::<Vec<u8>>())
 }
 
 /// The texture of page `page` of the bitmap font loaded as `font`.
-pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity> {
-    let t = read(world)?;
+pub(crate) fn font_page(registry: &Registry, font: FontId, page: u32) -> Option<Entity> {
+    let t = read(registry)?;
     let mut e = t
         .fonts
         .iter()
@@ -347,10 +347,10 @@ pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity
         .map(|(e, _)| *e)?;
     // A variation draws from its base's pages.
     for _ in 0..t.fonts.len() {
-        if let Some(bytes) = world.blob(e, world.blob_id(FONT_PAGES_BLOB)?) {
+        if let Some(bytes) = registry.blob(e, registry.blob_id(FONT_PAGES_BLOB)?) {
             return entities_of(Some(bytes)).nth(page as usize);
         }
-        e = world.get::<UiFont>(e)?.base?;
+        e = registry.get::<UiFont>(e)?.base?;
     }
     None
 }
@@ -365,9 +365,9 @@ fn read_floats(bytes: Option<&[u8]>) -> Vec<f32> {
 }
 
 /// Sets label `e`'s tab stops: the distances between stops, cycled.
-pub fn set_tab_stops(world: &mut World, e: Entity, stops: &[f32]) -> bool {
-    let id = world.register_blob(TAB_STOPS_BLOB);
-    world.set_blob(e, id, floats(stops.iter().copied()))
+pub fn set_tab_stops(registry: &mut Registry, e: Entity, stops: &[f32]) -> bool {
+    let id = registry.register_blob(TAB_STOPS_BLOB);
+    registry.set_blob(e, id, floats(stops.iter().copied()))
 }
 
 /// An outline drawn around the label's own outline and the stacked outlines inside it.
@@ -405,27 +405,27 @@ impl Default for StackedShadow {
 }
 
 /// Sets label settings `e`'s stacked outlines, innermost first.
-pub fn set_stacked_outlines(world: &mut World, e: Entity, outlines: &[StackedOutline]) -> bool {
-    let id = world.register_blob(STACKED_OUTLINES_BLOB);
+pub fn set_stacked_outlines(registry: &mut Registry, e: Entity, outlines: &[StackedOutline]) -> bool {
+    let id = registry.register_blob(STACKED_OUTLINES_BLOB);
     let values = outlines
         .iter()
         .flat_map(|o| [o.size].into_iter().chain(o.color));
-    world.set_blob(e, id, floats(values))
+    registry.set_blob(e, id, floats(values))
 }
 
 /// Sets label settings `e`'s stacked shadows, front first.
-pub fn set_stacked_shadows(world: &mut World, e: Entity, shadows: &[StackedShadow]) -> bool {
-    let id = world.register_blob(STACKED_SHADOWS_BLOB);
+pub fn set_stacked_shadows(registry: &mut Registry, e: Entity, shadows: &[StackedShadow]) -> bool {
+    let id = registry.register_blob(STACKED_SHADOWS_BLOB);
     let values =
         (shadows.iter()).flat_map(|s| s.offset.into_iter().chain(s.color).chain([s.outline_size]));
-    world.set_blob(e, id, floats(values))
+    registry.set_blob(e, id, floats(values))
 }
 
 /// Spawns a translation catalog for `locale` from (message, translation) pairs.
-pub fn spawn_translation(world: &mut World, locale: &str, pairs: &[(&str, &str)]) -> Entity {
-    let id = world.register_blob(TRANSLATIONS_BLOB);
-    let locale = world.intern(locale).0;
-    let e = world.spawn((UiTranslation { locale },));
+pub fn spawn_translation(registry: &mut Registry, locale: &str, pairs: &[(&str, &str)]) -> Entity {
+    let id = registry.register_blob(TRANSLATIONS_BLOB);
+    let locale = registry.intern(locale).0;
+    let e = registry.spawn((UiTranslation { locale },));
     let mut bytes = Vec::new();
     for (k, v) in pairs {
         bytes.extend_from_slice(k.as_bytes());
@@ -433,15 +433,15 @@ pub fn spawn_translation(world: &mut World, locale: &str, pairs: &[(&str, &str)]
         bytes.extend_from_slice(v.as_bytes());
         bytes.push(0);
     }
-    world.set_blob(e, id, bytes);
+    registry.set_blob(e, id, bytes);
     e
 }
 
 /// Sets `UiSettings::locale` (e.g. `ar`, `pt_BR`).
-pub fn set_locale(world: &mut World, locale: &str) {
-    let id = world.intern(locale).0;
-    if let Some(s) = settings_entity(world) {
-        world.get_mut::<UiSettings>(s).unwrap().locale = id;
+pub fn set_locale(registry: &mut Registry, locale: &str) {
+    let id = registry.intern(locale).0;
+    if let Some(s) = settings_entity(registry) {
+        registry.get_mut::<UiSettings>(s).unwrap().locale = id;
     }
 }
 
@@ -467,11 +467,11 @@ struct NodeText {
 }
 
 /// The text module cache ([`TEXT`]): the font database, font and translation tables
-/// built from the World, and each node's shaped paragraphs.
+/// built from the Registry, and each node's shaped paragraphs.
 pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
 
 thread_local! {
-    /// The text cache this thread holds read, with its World's id.
+    /// The text cache this thread holds read, with its Registry's id.
     static HELD: RefCell<Option<(u64, Rc<luna_app::SlotRef<UiText>>)>> =
         const { RefCell::new(None) };
 }
@@ -492,22 +492,22 @@ impl std::ops::Deref for TextRef {
     }
 }
 
-/// `world`'s text cache, unless it does not exist yet. Threads that read it for many nodes
+/// `registry`'s text cache, unless it does not exist yet. Threads that read it for many nodes
 /// hold it with [`hold`], so they do not contend for the slot.
-pub(crate) fn read(world: &World) -> Option<TextRef> {
+pub(crate) fn read(registry: &Registry) -> Option<TextRef> {
     let held = HELD.with_borrow(|h| match h {
-        Some((id, t)) if *id == world.id() => Some(t.clone()),
+        Some((id, t)) if *id == registry.id() => Some(t.clone()),
         _ => None,
     });
     match held {
         Some(t) => Some(TextRef::Held(t)),
-        None => TEXT.read(world).map(TextRef::Read),
+        None => TEXT.read(registry).map(TextRef::Read),
     }
 }
 
-/// Holds `world`'s text cache read on this thread until the returned guard drops.
-pub(crate) fn hold(world: &World) -> Hold {
-    let t = TEXT.read(world).map(|t| (world.id(), Rc::new(t)));
+/// Holds `registry`'s text cache read on this thread until the returned guard drops.
+pub(crate) fn hold(registry: &Registry) -> Hold {
+    let t = TEXT.read(registry).map(|t| (registry.id(), Rc::new(t)));
     Hold(HELD.replace(t))
 }
 
@@ -588,31 +588,31 @@ struct Blobs {
 }
 
 impl Blobs {
-    fn new(world: &mut World) -> Self {
+    fn new(registry: &mut Registry) -> Self {
         Blobs {
-            text: world.register_blob(TEXT_BLOB),
-            data: world.register_blob(FONT_DATA_BLOB),
-            fallbacks: world.register_blob(FALLBACKS_BLOB),
-            scripts: world.register_blob(SCRIPTS_BLOB),
-            variations: world.register_blob(VARIATIONS_BLOB),
-            features: world.register_blob(FEATURES_BLOB),
-            translations: world.register_blob(TRANSLATIONS_BLOB),
-            tab_stops: world.register_blob(TAB_STOPS_BLOB),
-            stacked_outlines: world.register_blob(STACKED_OUTLINES_BLOB),
-            stacked_shadows: world.register_blob(STACKED_SHADOWS_BLOB),
+            text: registry.register_blob(TEXT_BLOB),
+            data: registry.register_blob(FONT_DATA_BLOB),
+            fallbacks: registry.register_blob(FALLBACKS_BLOB),
+            scripts: registry.register_blob(SCRIPTS_BLOB),
+            variations: registry.register_blob(VARIATIONS_BLOB),
+            features: registry.register_blob(FEATURES_BLOB),
+            translations: registry.register_blob(TRANSLATIONS_BLOB),
+            tab_stops: registry.register_blob(TAB_STOPS_BLOB),
+            stacked_outlines: registry.register_blob(STACKED_OUTLINES_BLOB),
+            stacked_shadows: registry.register_blob(STACKED_SHADOWS_BLOB),
         }
     }
 }
 
-fn track<C: Component>(world: &mut World) -> ChangeCursor {
-    let id = world.register::<C>();
-    world.track_changes(id)
+fn track<C: Component>(registry: &mut Registry) -> ChangeCursor {
+    let id = registry.register::<C>();
+    registry.track_changes(id)
 }
 
 impl UiText {
-    fn new(world: &mut World) -> Self {
-        register(world);
-        let b = Blobs::new(world);
+    fn new(registry: &mut Registry) -> Self {
+        register(registry);
+        let b = Blobs::new(registry);
         let mut db = FontDb::new();
         let default_font = db.load(OPEN_SANS.to_vec()).expect("Open Sans loads")[0];
         UiText {
@@ -630,18 +630,18 @@ impl UiText {
             shared: (0..NODE_SHARDS).map(|_| RwLock::default()).collect(),
             shaped: AtomicU32::new(0),
             font_logs: vec![
-                track::<UiFont>(world),
-                world.track_blob_changes(b.fallbacks),
-                world.track_blob_changes(b.scripts),
-                world.track_blob_changes(b.variations),
-                world.track_blob_changes(b.features),
+                track::<UiFont>(registry),
+                registry.track_blob_changes(b.fallbacks),
+                registry.track_blob_changes(b.scripts),
+                registry.track_blob_changes(b.variations),
+                registry.track_blob_changes(b.features),
             ],
-            data_log: world.track_blob_changes(b.data),
+            data_log: registry.track_blob_changes(b.data),
             translation_logs: vec![
-                track::<UiTranslation>(world),
-                world.track_blob_changes(b.translations),
+                track::<UiTranslation>(registry),
+                registry.track_blob_changes(b.translations),
             ],
-            label_log: track::<UiLabel>(world),
+            label_log: track::<UiLabel>(registry),
             blobs: b,
         }
     }
@@ -696,65 +696,65 @@ impl UiText {
     }
 }
 
-/// Brings the text cache up to date with the World's font and translation entities. Layout
+/// Brings the text cache up to date with the Registry's font and translation entities. Layout
 /// calls it first.
-pub fn sync(world: &mut World) {
-    let mut t = match TEXT.take(world) {
+pub fn sync(registry: &mut Registry) {
+    let mut t = match TEXT.take(registry) {
         Some(t) => t,
-        None => UiText::new(world),
+        None => UiText::new(registry),
     };
     let mut missed = false;
     let mut read =
-        |world: &World, c: &mut ChangeCursor, out: &mut Vec<Entity>| match world.read_changes(c) {
+        |registry: &Registry, c: &mut ChangeCursor, out: &mut Vec<Entity>| match registry.read_changes(c) {
             Some(v) => out.extend_from_slice(v),
             None => missed = true,
         };
     let (mut fonts, mut data) = (Vec::new(), Vec::new());
     for c in &mut t.font_logs {
-        read(world, c, &mut fonts);
+        read(registry, c, &mut fonts);
     }
-    read(world, &mut t.data_log, &mut data);
+    read(registry, &mut t.data_log, &mut data);
     let mut catalogs = Vec::new();
     for c in &mut t.translation_logs {
-        read(world, c, &mut catalogs);
+        read(registry, c, &mut catalogs);
     }
     let mut labels = Vec::new();
-    read(world, &mut t.label_log, &mut labels);
+    read(registry, &mut t.label_log, &mut labels);
     {
         if missed {
             for shard in &t.nodes {
                 let mut nodes = shard.lock().unwrap();
-                nodes.retain(|&e, _| world.get::<UiLabel>(e).is_some());
+                nodes.retain(|&e, _| registry.get::<UiLabel>(e).is_some());
             }
         }
         for e in labels {
-            if world.get::<UiLabel>(e).is_none() {
+            if registry.get::<UiLabel>(e).is_none() {
                 t.node_shard(e).lock().unwrap().remove(&e);
             }
         }
     }
     let full = missed || !t.ready;
     if full || !fonts.is_empty() || !data.is_empty() {
-        sync_fonts(world, &mut t, &data, full);
+        sync_fonts(registry, &mut t, &data, full);
     }
     if full || !catalogs.is_empty() {
-        t.catalogs = read_catalogs(world, t.blobs.translations);
+        t.catalogs = read_catalogs(registry, t.blobs.translations);
     }
     t.ready = true;
-    let s = crate::all::<UiSettings>(world).first().map(|(_, s)| *s);
+    let s = crate::all::<UiSettings>(registry).first().map(|(_, s)| *s);
     let s = s.unwrap_or(UiSettings::new(0));
     t.locale = s.locale;
-    t.language = world
+    t.language = registry
         .symbol_name(Symbol(s.locale))
         .unwrap_or("")
         .to_string();
     t.default_entity = s.default_font;
-    TEXT.put(world, t);
+    TEXT.put(registry, t);
 }
 
-fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
+fn sync_fonts(registry: &mut Registry, t: &mut UiText, data: &[Entity], all: bool) {
     let b = t.blobs;
-    let entities: BTreeMap<Entity, UiFont> = crate::all::<UiFont>(world).into_iter().collect();
+    let entities: BTreeMap<Entity, UiFont> = crate::all::<UiFont>(registry).into_iter().collect();
     t.fonts.retain(|e, _| entities.contains_key(e));
     let db = &mut t.db;
     // Faces: a variation after its base, so a reloaded base reloads its variations.
@@ -785,7 +785,7 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
                 Some(&b) => db.derive(b),
                 None => continue,
             },
-            None => match world.blob(e, b.data) {
+            None => match registry.blob(e, b.data) {
                 // A font without a file is the built-in face.
                 None => t.default_font,
                 Some(data) => match db.load(data.to_vec()) {
@@ -815,11 +815,11 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
             Some(&base) => db.settings(base).clone(),
             None => FontSettings::default(),
         };
-        apply(&mut s, f, world, e, b);
+        apply(&mut s, f, registry, e, b);
         if *db.settings(id) != s {
             db.set_settings(id, s);
         }
-        let fallbacks: Vec<FontId> = entities_of(world.blob(e, b.fallbacks))
+        let fallbacks: Vec<FontId> = entities_of(registry.blob(e, b.fallbacks))
             .filter_map(|f| t.fonts.get(&f).copied())
             .collect();
         if db.fallbacks(id) != fallbacks
@@ -830,7 +830,7 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
     }
     let mut scripts: BTreeMap<[u8; 4], Vec<FontId>> = BTreeMap::new();
     for &e in entities.keys() {
-        if let (Some(&id), Some(tags)) = (t.fonts.get(&e), world.blob(e, b.scripts)) {
+        if let (Some(&id), Some(tags)) = (t.fonts.get(&e), registry.blob(e, b.scripts)) {
             for tag in tags.as_chunks::<4>().0 {
                 scripts.entry(*tag).or_default().push(id);
             }
@@ -856,7 +856,7 @@ fn entities_of(bytes: Option<&[u8]>) -> impl Iterator<Item = Entity> + '_ {
         .filter_map(|w| Entity::from_bits(u64::from_le_bytes(*w)))
 }
 
-fn apply(s: &mut FontSettings, f: &UiFont, world: &World, e: Entity, b: Blobs) {
+fn apply(s: &mut FontSettings, f: &UiFont, registry: &Registry, e: Entity, b: Blobs) {
     s.embolden = f.embolden;
     s.transform = f.transform;
     let [glyph, space, top, bottom] = f.spacing;
@@ -882,15 +882,15 @@ fn apply(s: &mut FontSettings, f: &UiFont, world: &World, e: Entity, b: Blobs) {
     };
     s.force_autohinter = f.force_autohinter;
     s.embedded_bitmaps = f.embedded_bitmaps;
-    let records = |id: BlobId| world.blob(e, id).unwrap_or(&[]).as_chunks::<8>().0.to_vec();
+    let records = |id: BlobId| registry.blob(e, id).unwrap_or(&[]).as_chunks::<8>().0.to_vec();
     let tag = |r: &[u8; 8]| [r[0], r[1], r[2], r[3]];
     let word = |r: &[u8; 8]| [r[4], r[5], r[6], r[7]];
-    if world.blob(e, b.variations).is_some() {
+    if registry.blob(e, b.variations).is_some() {
         s.variations = (records(b.variations).iter())
             .map(|r| (tag(r), f32::from_le_bytes(word(r))))
             .collect();
     }
-    if world.blob(e, b.features).is_some() {
+    if registry.blob(e, b.features).is_some() {
         s.features = (records(b.features).iter())
             .map(|r| {
                 (
@@ -902,10 +902,10 @@ fn apply(s: &mut FontSettings, f: &UiFont, world: &World, e: Entity, b: Blobs) {
     }
 }
 
-fn read_catalogs(world: &mut World, blob: BlobId) -> HashMap<u32, HashMap<String, String>> {
+fn read_catalogs(registry: &mut Registry, blob: BlobId) -> HashMap<u32, HashMap<String, String>> {
     let mut out: HashMap<u32, HashMap<String, String>> = HashMap::new();
-    for (e, t) in crate::all::<UiTranslation>(world) {
-        let bytes = world.blob(e, blob).unwrap_or(&[]);
+    for (e, t) in crate::all::<UiTranslation>(registry) {
+        let bytes = registry.blob(e, blob).unwrap_or(&[]);
         let text = String::from_utf8_lossy(bytes);
         let mut parts = text.split('\0');
         let catalog = out.entry(t.locale).or_default();
@@ -955,24 +955,24 @@ mod items {
     pub(super) static SHADOW_OUTLINE: Item = Item::new(K, "shadow_outline_size");
 }
 
-fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
-    let settings = (label.settings).and_then(|s| Some((s, *world.get::<UiLabelSettings>(s)?)));
+fn label_style(registry: &Registry, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
+    let settings = (label.settings).and_then(|s| Some((s, *registry.get::<UiLabelSettings>(s)?)));
     // A list item's text takes its list's theme.
-    let src = crate::widgets::item_list::style_source(world, e)
-        .or_else(|| crate::widgets::tree_view::style_source(world, e))
-        .or_else(|| crate::widgets::text_edit::draw::style_source(world, e))
+    let src = crate::widgets::item_list::style_source(registry, e)
+        .or_else(|| crate::widgets::tree_view::style_source(registry, e))
+        .or_else(|| crate::widgets::text_edit::draw::style_source(registry, e))
         .unwrap_or(e);
-    let theme = |item| style::item_value(world, src, item);
+    let theme = |item| style::item_value(registry, src, item);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
         .or(theme(&items::FONT).entity().filter(loaded))
         .or(t.default_entity.filter(loaded));
-    let f = entity.and_then(|e| world.get::<UiFont>(e).copied());
+    let f = entity.and_then(|e| registry.get::<UiFont>(e).copied());
     let int = |item| theme(item).int() as f32;
     let color = |item| theme(item).color();
-    let state_color = crate::widgets::button::text_color(world, e)
-        .or_else(|| crate::widgets::item_list::text_color(world, e))
-        .or_else(|| crate::widgets::tree_view::text_color(world, e));
+    let state_color = crate::widgets::button::text_color(registry, e)
+        .or_else(|| crate::widgets::item_list::text_color(registry, e))
+        .or_else(|| crate::widgets::tree_view::text_color(registry, e));
     // A button's text has no shadows and its colour follows its state.
     let plain = state_color.is_none();
     let base = LabelStyle {
@@ -1014,7 +1014,7 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
     let Some((se, s)) = settings else {
         return base;
     };
-    let floats = |id: BlobId| read_floats(world.blob(se, id));
+    let floats = |id: BlobId| read_floats(registry.blob(se, id));
     // With settings every value is theirs; only the font falls back to the theme's.
     LabelStyle {
         size: s.font_size,
@@ -1045,8 +1045,8 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
 
 /// How glyphs of font entity `font` rasterize (its oversampling, antialiasing and MSDF); the
 /// glyphs carry their own faces, sizes and colours.
-pub(crate) fn raster_style(world: &World, t: &UiText, font: Option<Entity>) -> LabelStyle {
-    let f = font.and_then(|e| world.get::<UiFont>(e).copied());
+pub(crate) fn raster_style(registry: &Registry, t: &UiText, font: Option<Entity>) -> LabelStyle {
+    let f = font.and_then(|e| registry.get::<UiFont>(e).copied());
     LabelStyle {
         font: t.face(font),
         size: DEFAULT_FONT_SIZE,
@@ -1068,8 +1068,8 @@ pub(crate) fn raster_style(world: &World, t: &UiText, font: Option<Entity>) -> L
 
 /// The width of `s` and the font's height in node `e`'s theme `font` and `font_size` (Godot's
 /// `get_string_size` width and `get_height`); `None` before the text cache exists.
-pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]> {
-    let (t, font, size) = theme_font(world, e)?;
+pub(crate) fn string_size(registry: &Registry, e: Entity, s: &str) -> Option<[f32; 2]> {
+    let (t, font, size) = theme_font(registry, e)?;
     let db = t.db();
     let height = db.metrics(font, size).height;
     if s.is_empty() {
@@ -1082,20 +1082,20 @@ pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]>
 
 /// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
 /// before the cache exists.
-pub(crate) fn theme_font(world: &World, e: Entity) -> Option<(TextRef, FontId, f32)> {
-    let t = read(world)?;
+pub(crate) fn theme_font(registry: &Registry, e: Entity) -> Option<(TextRef, FontId, f32)> {
+    let t = read(registry)?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
-    let entity = (style::item_value(world, e, &items::FONT).entity())
+    let entity = (style::item_value(registry, e, &items::FONT).entity())
         .filter(loaded)
         .or(t.default_entity.filter(loaded));
     let font = entity.map_or(t.default_font, |f| t.fonts[&f]);
-    let size = style::item_value(world, e, &items::FONT_SIZE).int() as f32;
+    let size = style::item_value(registry, e, &items::FONT_SIZE).int() as f32;
     Some((t, font, size))
 }
 
 /// The text a label shows: its translation when it auto-translates.
-fn shown_text(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> String {
-    let raw = String::from_utf8_lossy(world.blob(e, t.blobs.text).unwrap_or(&[])).into_owned();
+fn shown_text(registry: &Registry, t: &UiText, e: Entity, label: &UiLabel) -> String {
+    let raw = String::from_utf8_lossy(registry.blob(e, t.blobs.text).unwrap_or(&[])).into_owned();
     if !label.auto_translate || t.catalogs.is_empty() {
         return raw;
     }
@@ -1103,7 +1103,7 @@ fn shown_text(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> String {
     let lang = name.split(['_', '-']).next().unwrap_or("");
     let by_lang = || {
         t.catalogs.iter().find_map(|(&l, c)| {
-            let other = world.symbol_name(Symbol(l)).unwrap_or("");
+            let other = registry.symbol_name(Symbol(l)).unwrap_or("");
             (other != name && other.split(['_', '-']).next() == Some(lang)).then_some(c)
         })
     };
@@ -1128,11 +1128,11 @@ pub(crate) struct Shaped {
 }
 
 /// Shapes `e`'s paragraphs, reusing those whose text and style did not change.
-pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
-    let t = read(world)?;
-    let label = world.get::<UiLabel>(e).copied()?;
-    let style = label_style(world, &t, e, &label);
-    let shown = shown_text(world, &t, e, &label);
+pub(crate) fn shape(registry: &Registry, e: Entity) -> Option<Shaped> {
+    let t = read(registry)?;
+    let label = registry.get::<UiLabel>(e).copied()?;
+    let style = label_style(registry, &t, e, &label);
+    let shown = shown_text(registry, &t, e, &label);
     let chars = shown.chars().count() as u32;
     // Characters win over the ratio; a ratio below 1 picks whole characters.
     let (visible, ratio) = if label.visible_characters >= 0 {
@@ -1158,7 +1158,7 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     if visible >= 0 && label.visible_behavior == VC_CHARS_BEFORE_SHAPING {
         text = text.chars().take(visible as usize).collect();
     }
-    let rtl = world
+    let rtl = registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let key = Style {
@@ -1217,7 +1217,7 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
         chars,
         visible,
         ratio,
-        tab_stops: read_floats(world.blob(e, t.blobs.tab_stops)),
+        tab_stops: read_floats(registry.blob(e, t.blobs.tab_stops)),
     })
 }
 
@@ -1226,24 +1226,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_held_text_cache_serves_its_world_on_its_thread_until_the_hold_ends() {
-        let (mut world, mut other) = (World::new(), World::new());
-        let _owners = (TEXT.own(&world, None), TEXT.own(&other, None));
-        sync(&mut world);
+    fn a_held_text_cache_serves_its_registry_on_its_thread_until_the_hold_ends() {
+        let (mut registry, mut other) = (Registry::new(), Registry::new());
+        let _owners = (TEXT.own(&registry, None), TEXT.own(&other, None));
+        sync(&mut registry);
         sync(&mut other);
         {
-            let _hold = hold(&world);
-            assert!(matches!(read(&world), Some(TextRef::Held(_))));
+            let _hold = hold(&registry);
+            assert!(matches!(read(&registry), Some(TextRef::Held(_))));
             assert!(matches!(read(&other), Some(TextRef::Read(_))));
             let elsewhere = std::thread::scope(|s| {
-                s.spawn(|| matches!(read(&world), Some(TextRef::Read(_))))
+                s.spawn(|| matches!(read(&registry), Some(TextRef::Read(_))))
                     .join()
                     .unwrap()
             });
             assert!(elsewhere);
         }
-        assert!(matches!(read(&world), Some(TextRef::Read(_))));
+        assert!(matches!(read(&registry), Some(TextRef::Read(_))));
         // Taken and put back by a sync, which a read still held would forbid.
-        sync(&mut world);
+        sync(&mut registry);
     }
 }

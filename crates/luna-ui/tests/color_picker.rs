@@ -96,7 +96,7 @@ fn a_picker_starts_white_in_rgb_with_the_hsv_rectangle() {
         assert_eq!((r.value, r.max, r.step), (255.0, 255.0, 1.0));
     }
     assert_eq!(ui.get::<UiRange>(x.slider[4].unwrap()).value, 255.0);
-    assert_eq!(text::text(ui.world(), x.hex.unwrap()), "ffffff");
+    assert_eq!(text::text(ui.registry(), x.hex.unwrap()), "ffffff");
     assert!(x.main.is_some() && x.bar.is_some());
 }
 
@@ -111,7 +111,7 @@ fn writing_the_colour_moves_the_controls_and_emits_nothing() {
     let v = |i: usize| ui.get::<UiRange>(x.slider[i].unwrap()).value;
     assert!((v(0) - 51.0).abs() < 1e-3 && (v(1) - 102.0).abs() < 1e-3);
     assert_eq!(v(4), 128.0);
-    assert_eq!(text::text(ui.world(), x.hex.unwrap()), "33669980");
+    assert_eq!(text::text(ui.registry(), x.hex.unwrap()), "33669980");
     assert!(changes(&mut ui, p).is_empty());
 }
 
@@ -129,11 +129,11 @@ fn the_hsv_mode_shows_hue_saturation_and_value_and_keeps_the_hue_of_grey() {
         (r(&ui, 0).max, r(&ui, 1).max, r(&ui, 2).max),
         (359.0, 100.0, 100.0)
     );
-    assert_eq!(text::text(ui.world(), x.labels[0].unwrap()), "H");
+    assert_eq!(text::text(ui.registry(), x.labels[0].unwrap()), "H");
     // Hue 120 and saturation 0 on the sliders: grey, and the hue stays where it was put.
-    range::set_value(ui.world(), x.slider[0].unwrap(), 120.0).unwrap();
+    range::set_value(ui.registry(), x.slider[0].unwrap(), 120.0).unwrap();
     ui.step();
-    range::set_value(ui.world(), x.slider[1].unwrap(), 0.0).unwrap();
+    range::set_value(ui.registry(), x.slider[1].unwrap(), 0.0).unwrap();
     ui.step();
     let c = color(&ui, p);
     assert!(c[0] == c[1] && c[1] == c[2], "{c:?}");
@@ -207,7 +207,7 @@ fn dragging_a_slider_emits_each_change_and_records_a_recent_colour_on_release() 
     ui.mouse_button(a, Left, false);
     assert_eq!(color(&ui, p)[1], 0.0);
     assert_eq!(changes(&mut ui, p).len(), 1);
-    assert_eq!(recent_presets(ui.world(), p), vec![[1.0, 0.0, 1.0, 1.0]]);
+    assert_eq!(recent_presets(ui.registry(), p), vec![[1.0, 0.0, 1.0, 1.0]]);
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn keys_move_the_cursor_while_cursor_editing() {
     ui.get_mut::<UiColorPicker>(p).color = [0.5, 0.5, 0.5, 1.0];
     ui.step();
     let main = parts(&ui, p).main.unwrap();
-    grab_focus(ui.world(), main).unwrap();
+    grab_focus(ui.registry(), main).unwrap();
     ui.step();
     assert!(ui.get::<UiColorPickerState>(p).cursor_editing);
     ui.key("ArrowRight", true);
@@ -332,13 +332,13 @@ fn the_add_button_saves_a_swatch_and_swatches_pick_and_remove() {
     ui.events();
     ui.click(point(&ui, x.add_preset.unwrap(), [0.5, 0.5]));
     assert_events!(ui, "preset_added", [p]);
-    assert_eq!(presets(ui.world(), p), vec![[1.0, 0.0, 0.0, 1.0]]);
+    assert_eq!(presets(ui.registry(), p), vec![[1.0, 0.0, 0.0, 1.0]]);
     ui.get_mut::<UiColorPicker>(p).color = [0.0, 0.0, 1.0, 1.0];
     ui.step();
     ui.step();
-    let swatch = tree::children(ui.world(), x.presets.unwrap())
+    let swatch = tree::children(ui.registry(), x.presets.unwrap())
         .into_iter()
-        .find(|&k| ui.world().get::<UiColorSwatch>(k).is_some())
+        .find(|&k| ui.registry().get::<UiColorSwatch>(k).is_some())
         .unwrap();
     ui.events();
     ui.click(point(&ui, swatch, [0.5, 0.5]));
@@ -348,14 +348,14 @@ fn the_add_button_saves_a_swatch_and_swatches_pick_and_remove() {
     ui.mouse_button(at, Right, true);
     ui.mouse_button(at, Right, false);
     assert_events!(ui, "preset_removed", [p]);
-    assert!(presets(ui.world(), p).is_empty());
+    assert!(presets(ui.registry(), p).is_empty());
 }
 
 #[test]
 fn recent_colours_keep_the_nine_newest_and_swatches_move_to_the_end() {
     let mut ui = UiTestApp::new();
     let p = picker(&mut ui);
-    let w = ui.world();
+    let w = ui.registry();
     for i in 0..10 {
         add_recent_preset(w, p, [i as f32 / 10.0, 0.0, 0.0, 1.0]).unwrap();
     }
@@ -381,7 +381,7 @@ fn the_api_table_edits_swatches_and_makes_the_button_s_picker() {
     let root = ui.root;
     let b = ui.spawn("color_picker_button", root);
     let api = ui.app.api(color_picker_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let c = |color| ColorPickerColor {
         picker: Some(p),
         color,
@@ -408,11 +408,11 @@ fn the_eyedropper_samples_the_frame_live_and_a_left_press_keeps_the_colour() {
     ui.click(point(&ui, parts(&ui, p).pick.unwrap(), [0.5, 0.5]));
     ui.step();
     let popup = parts(&ui, p).eyedropper.unwrap();
-    assert!(overlay::is_shown(ui.world(), popup));
+    assert!(overlay::is_shown(ui.registry(), popup));
     // Headless there is no frame: give the eyedropper a 2 × 1 one, red then blue.
-    let d = tree::children(ui.world(), popup)[0];
+    let d = tree::children(ui.registry(), popup)[0];
     ui.get_mut::<UiColorEyedropper>(d).size = [2, 1];
-    let w = ui.world();
+    let w = ui.registry();
     let id = w.register_blob(CAPTURE_BLOB);
     w.set_blob(d, id, vec![255, 0, 0, 255, 0, 0, 255, 255]);
     ui.events();
@@ -423,7 +423,7 @@ fn the_eyedropper_samples_the_frame_live_and_a_left_press_keeps_the_colour() {
     assert_eq!(color(&ui, p), [1.0, 0.0, 0.0, 1.0]);
     assert_eq!(changes(&mut ui, p), vec![[1.0, 0.0, 0.0, 1.0]]);
     ui.mouse_button([0.5, 0.5], Left, false);
-    assert!(!ui.world().contains(popup));
+    assert!(!ui.registry().contains(popup));
     assert_eq!(parts(&ui, p).eyedropper, None);
 }
 
@@ -435,9 +435,9 @@ fn a_right_press_or_escape_puts_the_colour_back_from_the_eyedropper() {
         ui.click(point(&ui, parts(&ui, p).pick.unwrap(), [0.5, 0.5]));
         ui.step();
         let popup = parts(&ui, p).eyedropper.unwrap();
-        let d = tree::children(ui.world(), popup)[0];
+        let d = tree::children(ui.registry(), popup)[0];
         ui.get_mut::<UiColorEyedropper>(d).size = [1, 1];
-        let w = ui.world();
+        let w = ui.registry();
         let id = w.register_blob(CAPTURE_BLOB);
         w.set_blob(d, id, vec![0, 255, 0, 255]);
         ui.mouse_motion([0.5, 0.5]);
@@ -450,7 +450,7 @@ fn a_right_press_or_escape_puts_the_colour_back_from_the_eyedropper() {
         }
         ui.step();
         assert_eq!(color(&ui, p), [1.0; 4], "cancel by escape: {cancel}");
-        assert!(!ui.world().contains(popup));
+        assert!(!ui.registry().contains(popup));
     }
 }
 
@@ -468,14 +468,14 @@ fn the_button_opens_its_picker_below_it_and_follows_the_picker_s_colour() {
     let bt = ui.get::<UiColorPickerButton>(b);
     let (p, w) = (bt.picker.unwrap(), bt.popup.unwrap());
     assert_events!(ui, "picker_created", [b]);
-    assert!(overlay::is_shown(ui.world(), w));
+    assert!(overlay::is_shown(ui.registry(), w));
     let cp = ui.get::<UiColorPicker>(p);
     assert_eq!(
         (cp.color, cp.old_color),
         ([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0])
     );
     assert!(cp.display_old_color);
-    assert!(button::is_pressed(ui.world(), b));
+    assert!(button::is_pressed(ui.registry(), b));
     let win = ui.get::<UiWindow>(w);
     assert_eq!(win.position[1], 130.0);
     assert!((win.position[0] + win.size[0] * 0.5 - 420.0).abs() <= 1.0);
@@ -503,7 +503,7 @@ fn escape_closes_the_button_s_popup_and_puts_the_old_colour_back() {
     ui.step();
     assert_events!(ui, [("color_changed", b), ("popup_closed", b)]);
     assert_eq!(ui.get::<UiColorPickerButton>(b).color, [0.0, 0.0, 0.0, 1.0]);
-    assert!(!button::is_pressed(ui.world(), b));
+    assert!(!button::is_pressed(ui.registry(), b));
     // A press outside closes it keeping the colour.
     ui.click([120.0, 115.0]);
     ui.step();

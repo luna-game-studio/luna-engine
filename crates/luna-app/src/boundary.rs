@@ -3,7 +3,7 @@
 //! and what a chunk may touch. Hot and script modules use them; static modules are not checked.
 
 use luna_abi::status;
-use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, SystemDesc, World};
+use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, SystemDesc, Registry};
 
 use crate::module::Foreign;
 use crate::{App, Grants, ModuleContext, ModuleError};
@@ -20,8 +20,8 @@ pub struct Boundary {
 
 impl Boundary {
     /// Why the module may not write component `id`, as the end of a sentence starting "writes".
-    pub fn write_denied(&self, world: &World, id: ComponentId) -> Option<String> {
-        let d = world.component_desc(id)?;
+    pub fn write_denied(&self, registry: &Registry, id: ComponentId) -> Option<String> {
+        let d = registry.component_desc(id)?;
         if d.flags.contains(ComponentFlags::MANAGED)
             || (d.flags.contains(ComponentFlags::OUTPUT) && !self.owned.contains(&id))
         {
@@ -32,15 +32,15 @@ impl Boundary {
         }
         let (_, owner) = self.foreign.components.iter().find(|(c, _)| *c == id)?;
         Some(format!(
-            "`{}` of module `{owner}`, which its manifest's grants.world_write does not list",
+            "`{}` of module `{owner}`, which its manifest's grants.registry_write does not list",
             d.name
         ))
     }
 
     /// Why the module may not send to `channel`, as the end of a sentence starting "sends to".
-    pub fn send_denied(&self, world: &World, channel: ChannelId) -> Option<String> {
+    pub fn send_denied(&self, registry: &Registry, channel: ChannelId) -> Option<String> {
         let (_, owner) = self.foreign.channels.iter().find(|(c, _)| *c == channel)?;
-        let name = &world.channel_desc(channel)?.record.name;
+        let name = &registry.channel_desc(channel)?.record.name;
         Some(format!(
             "`{name}` of module `{owner}`, which its manifest's grants.send does not list"
         ))
@@ -87,10 +87,10 @@ impl ModuleContext<'_> {
             Access::Write(id) | Access::WriteMarked(id) => Some(id),
             _ => None,
         });
-        let world = &*self.world;
+        let registry = &*self.registry;
         let mut writes = query_writes.chain(desc.writes.iter().copied());
-        let write = writes.find_map(|id| b.write_denied(world, id));
-        let send = || desc.sends.iter().find_map(|&ch| b.send_denied(world, ch));
+        let write = writes.find_map(|id| b.write_denied(registry, id));
+        let send = || desc.sends.iter().find_map(|&ch| b.send_denied(registry, ch));
         let why = write
             .map(|why| format!("writes {why}"))
             .or_else(|| send().map(|why| format!("sends to {why}")));
@@ -115,7 +115,7 @@ pub(crate) fn grant<T>(table: &mut [T], ids: impl IntoIterator<Item = u32>, f: i
     }
 }
 
-/// What a system's chunks may read, write and send to, built once per system from the World's
+/// What a system's chunks may read, write and send to, built once per system from the Registry's
 /// registrations and the system's declaration. Ids registered after it are unknown.
 pub struct SystemAccess {
     /// Size and access bits of every registered component, by id.
@@ -129,20 +129,20 @@ pub struct SystemAccess {
 impl SystemAccess {
     /// Grants what `desc` declares. A component the query writes is never readable from a
     /// chunk: other rows of it may be written meanwhile.
-    pub fn new(world: &World, desc: &SystemDesc) -> SystemAccess {
-        Self::with(world, desc, false)
+    pub fn new(registry: &Registry, desc: &SystemDesc) -> SystemAccess {
+        Self::with(registry, desc, false)
     }
 
     /// Grants what `desc` declares, or everything if `all`.
-    pub(crate) fn with(world: &World, desc: &SystemDesc, all: bool) -> SystemAccess {
+    pub(crate) fn with(registry: &Registry, desc: &SystemDesc, all: bool) -> SystemAccess {
         let base = if all { READ | WRITE } else { 0 };
         let mut l = SystemAccess {
-            components: world.components().map(|(_, d)| (d.size, base)).collect(),
+            components: registry.components().map(|(_, d)| (d.size, base)).collect(),
             channels: (0..)
-                .map_while(|i| world.channel_desc(ChannelId(i)))
+                .map_while(|i| registry.channel_desc(ChannelId(i)))
                 .map(|d| (d.record.size, d.payload_bytes, base))
                 .collect(),
-            blobs: vec![base; world.blob_names().count()],
+            blobs: vec![base; registry.blob_names().count()],
         };
         let terms = &desc.query.terms;
         let query_reads = terms.iter().filter_map(|t| match *t {

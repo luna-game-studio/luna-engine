@@ -1,4 +1,4 @@
-//! A hot module reads the `jump` action's presses from the World, step by step.
+//! A hot module reads the `jump` action's presses from the Registry, step by step.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,7 +63,7 @@ fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + Duration::from_millis(ms));
-    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
+    luna_platform_module::hand(&app.registry, PlatformFrame { events, time });
     app.update();
 }
 

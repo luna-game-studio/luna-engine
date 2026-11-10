@@ -45,8 +45,8 @@ const ON_OUTSIDE: [f32; 2] = [-1.0, -1.0];
 
 fn add(ui: &mut UiTestApp, parent: Entity, at: [f32; 2], size: [f32; 2]) -> Entity {
     let e = ui.spawn("control", parent);
-    set_position(ui.world(), e, at, false).unwrap();
-    set_size(ui.world(), e, size, false).unwrap();
+    set_position(ui.registry(), e, at, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     ui.get_mut::<UiFocus>(e).mode = FOCUS_CLICK;
     e
 }
@@ -62,8 +62,8 @@ fn scene() -> Scene {
     let e = add(&mut ui, root, [10.0, 100.0], [10.0, 10.0]);
     let g = ui.spawn("control", e);
     ui.get_mut::<UiNode>(g).flags |= NODE_TOP_LEVEL;
-    set_position(ui.world(), g, [10.0, 100.0], false).unwrap();
-    set_size(ui.world(), g, [10.0, 10.0], false).unwrap();
+    set_position(ui.registry(), g, [10.0, 100.0], false).unwrap();
+    set_size(ui.registry(), g, [10.0, 10.0], false).unwrap();
     ui.get_mut::<UiFocus>(g).mode = FOCUS_CLICK;
     let h = add(&mut ui, root, [10.0, 120.0], [10.0, 10.0]);
     let i = add(&mut ui, h, [2.0, 0.0], [10.0, 10.0]);
@@ -86,7 +86,7 @@ fn scene() -> Scene {
 
 impl Scene {
     fn find(&mut self, at: [f32; 2]) -> Option<Entity> {
-        find_control(self.ui.world(), at)
+        find_control(self.ui.registry(), at)
     }
 
     fn filter(&mut self, e: Entity, filter: u8) {
@@ -95,7 +95,7 @@ impl Scene {
 
     fn focus(&mut self) -> Option<Entity> {
         let root = self.ui.root;
-        focus_owner(self.ui.world(), root)
+        focus_owner(self.ui.registry(), root)
     }
 
     fn press(&mut self, at: [f32; 2], button: luna_platform::MouseButton) {
@@ -131,8 +131,8 @@ fn hidden_nodes_are_never_found() {
 fn a_node_is_found_where_its_parents_transform_puts_it() {
     let mut s = scene();
     let root = s.ui.root;
-    s.ui.world().attach(s.c, root, None).unwrap();
-    set_position(s.ui.world(), s.c, [50.0, 50.0], false).unwrap();
+    s.ui.registry().attach(s.c, root, None).unwrap();
+    set_position(s.ui.registry(), s.c, [50.0, 50.0], false).unwrap();
     s.ui.step();
     assert_eq!(s.find([65.0, 65.0]), Some(s.d));
 }
@@ -170,7 +170,7 @@ fn a_left_click_focuses_the_clicked_node() {
 #[test]
 fn a_left_click_takes_the_focus_from_another_node() {
     let mut s = scene();
-    grab_focus(s.ui.world(), s.a).unwrap();
+    grab_focus(s.ui.registry(), s.a).unwrap();
     assert_eq!(s.focus(), Some(s.a));
     s.press(ON_D, Left);
     assert_eq!(s.focus(), Some(s.d));
@@ -191,7 +191,7 @@ fn a_click_on_the_background_changes_no_focus() {
     s.press(ON_BACKGROUND, Left);
     assert_eq!(s.focus(), None);
     s.release(ON_BACKGROUND, Left);
-    grab_focus(s.ui.world(), s.a).unwrap();
+    grab_focus(s.ui.registry(), s.a).unwrap();
     s.press(ON_BACKGROUND, Left);
     s.release(ON_BACKGROUND, Left);
     assert_eq!(s.focus(), Some(s.a));
@@ -228,7 +228,7 @@ fn a_left_press_focuses_while_a_button_held_over_the_background_is_down() {
 #[test]
 fn a_node_ignoring_the_mouse_takes_no_focus_from_a_click() {
     let mut s = scene();
-    grab_focus(s.ui.world(), s.d).unwrap();
+    grab_focus(s.ui.registry(), s.d).unwrap();
     s.filter(s.d, MOUSE_IGNORE);
     assert_eq!(s.focus(), Some(s.d));
     s.press(ON_D, Left);
@@ -239,7 +239,7 @@ fn a_node_ignoring_the_mouse_takes_no_focus_from_a_click() {
 #[test]
 fn the_right_button_takes_no_focus() {
     let mut s = scene();
-    grab_focus(s.ui.world(), s.a).unwrap();
+    grab_focus(s.ui.registry(), s.a).unwrap();
     s.press(ON_D, Right);
     s.release(ON_D, Right);
     assert_eq!(s.focus(), Some(s.a));
@@ -336,7 +336,7 @@ fn inputs(ui: &mut UiTestApp) -> Vec<(Entity, u32)> {
 #[test]
 fn a_disabled_subtree_receives_no_buttons() {
     let mut s = scene();
-    s.ui.world().insert(s.a, (UiInputLog {},));
+    s.ui.registry().insert(s.a, (UiInputLog {},));
     s.ui.get_mut::<UiMouse>(s.a).behavior_recursive = MOUSE_BEHAVIOR_DISABLED;
     s.ui.click(ON_A);
     assert_eq!(inputs(&mut s.ui), []);
@@ -482,8 +482,8 @@ fn a_top_level_node_ends_the_hover_chain() {
     for top in [s.c, s.i] {
         s.ui.get_mut::<UiNode>(top).flags |= NODE_TOP_LEVEL;
     }
-    set_position(s.ui.world(), s.c, [10.0, 10.0], false).unwrap();
-    set_position(s.ui.world(), s.i, [10.0, 120.0], false).unwrap();
+    set_position(s.ui.registry(), s.c, [10.0, 10.0], false).unwrap();
+    set_position(s.ui.registry(), s.i, [10.0, 120.0], false).unwrap();
     for pass in [s.d, s.i, s.j] {
         s.filter(pass, MOUSE_PASS);
     }
@@ -628,11 +628,11 @@ fn removing_the_hovered_node_takes_it_and_its_children_out_of_the_chain() {
     s.filter(s.j, MOUSE_PASS);
     s.moved(ON_J);
     s.crossings();
-    s.ui.world().detach(s.i).unwrap();
+    s.ui.registry().detach(s.i).unwrap();
     s.ui.step();
     assert_eq!([s.hover(s.h), s.hover(s.i), s.hover(s.j)], [IN, OUT, OUT]);
     assert_eq!(s.crossings(), [exited(s.j), exited(s.i)]);
-    s.ui.world().attach(s.i, s.h, None).unwrap();
+    s.ui.registry().attach(s.i, s.h, None).unwrap();
     s.ui.step();
     s.moved(ON_J);
     assert_eq!([s.hover(s.h), s.hover(s.i), s.hover(s.j)], [IN, IN, SELF]);
@@ -675,7 +675,7 @@ fn the_root_reports_the_pointer_leaving_and_entering_the_window() {
 #[test]
 fn a_disabled_subtree_receives_no_motion() {
     let mut s = scene();
-    s.ui.world().insert(s.a, (UiInputLog {},));
+    s.ui.registry().insert(s.a, (UiInputLog {},));
     s.ui.get_mut::<UiMouse>(s.a).behavior_recursive = MOUSE_BEHAVIOR_DISABLED;
     s.moved(ON_A);
     assert_eq!(inputs(&mut s.ui), []);

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
+use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, Registry};
 
 use super::cascade;
 use super::theme::*;
@@ -74,8 +74,8 @@ fn position(items: Items, dt: u8, name: &str) -> Option<usize> {
 }
 
 /// Node `e`'s resolved values: its list id and the values' bytes.
-fn resolved(world: &World, e: Entity) -> Option<(usize, &[u8])> {
-    let bytes = blob_bytes(world, e, RESOLVED_BLOB);
+fn resolved(registry: &Registry, e: Entity) -> Option<(usize, &[u8])> {
+    let bytes = blob_bytes(registry, e, RESOLVED_BLOB);
     let (head, values) = bytes.split_at_checked(16)?;
     Some((u16::from_le_bytes([head[0], head[1]]) as usize, values))
 }
@@ -87,18 +87,18 @@ fn at(values: &[u8], dt: u8, i: usize) -> Option<ThemeValue> {
 
 /// Node `e`'s value of item `name` of its own type: as last resolved when its components read
 /// the item, else looked up now.
-pub fn value(world: &World, e: Entity, dt: u8, name: &str) -> ThemeValue {
-    let kept = resolved(world, e).and_then(|(list, values)| {
+pub fn value(registry: &Registry, e: Entity, dt: u8, name: &str) -> ThemeValue {
+    let kept = resolved(registry, e).and_then(|(list, values)| {
         let i = position(LISTS[list].get()?, dt, name)?;
         at(values, dt, i)
     });
-    kept.unwrap_or_else(|| cascade::resolve(world, e, dt, name, ""))
+    kept.unwrap_or_else(|| cascade::resolve(registry, e, dt, name, ""))
 }
 
 /// [`value`] of `item`, found by index.
-pub(crate) fn item_value(world: &World, e: Entity, item: &Item) -> ThemeValue {
-    let kept = resolved(world, e).and_then(|(list, values)| at(values, item.dt, item.index(list)?));
-    kept.unwrap_or_else(|| cascade::resolve(world, e, item.dt, item.name, ""))
+pub(crate) fn item_value(registry: &Registry, e: Entity, item: &Item) -> ThemeValue {
+    let kept = resolved(registry, e).and_then(|(list, values)| at(values, item.dt, item.index(list)?));
+    kept.unwrap_or_else(|| cascade::resolve(registry, e, item.dt, item.name, ""))
 }
 
 /// Which nodes a logged change can restyle.
@@ -122,50 +122,50 @@ pub(crate) struct Styles {
 }
 
 impl Styles {
-    pub(crate) fn new(world: &mut World) -> Self {
-        fn track<C: Component>(world: &mut World, scope: Scope) -> (ChangeCursor, Scope) {
-            let id = world.register::<C>();
-            (world.track_changes(id), scope)
+    pub(crate) fn new(registry: &mut Registry) -> Self {
+        fn track<C: Component>(registry: &mut Registry, scope: Scope) -> (ChangeCursor, Scope) {
+            let id = registry.register::<C>();
+            (registry.track_changes(id), scope)
         }
         let mut logs = vec![
-            track::<UiStyle>(world, Scope::Subtree),
+            track::<UiStyle>(registry, Scope::Subtree),
             // The components whose systems read theme items decide which items a node holds.
-            track::<UiBox>(world, Scope::Node),
-            track::<text::UiLabel>(world, Scope::Node),
-            track::<UiPanelBox>(world, Scope::Node),
-            track::<UiPanel>(world, Scope::Node),
-            track::<UiSeparator>(world, Scope::Node),
-            track::<UiMargin>(world, Scope::Node),
-            track::<UiGrid>(world, Scope::Node),
-            track::<UiFlow>(world, Scope::Node),
-            track::<UiSplit>(world, Scope::Node),
-            track::<widgets::range::UiSlider>(world, Scope::Node),
-            track::<widgets::range::UiScrollBar>(world, Scope::Node),
-            track::<widgets::range::UiProgress>(world, Scope::Node),
-            track::<crate::widgets::button::UiButton>(world, Scope::Node),
-            track::<crate::widgets::button::UiCheck>(world, Scope::Node),
-            track::<crate::widgets::button::UiLink>(world, Scope::Node),
-            track::<crate::widgets::foldable::UiFoldable>(world, Scope::Node),
-            track::<crate::widgets::tabs::UiTabBar>(world, Scope::Node),
-            track::<crate::widgets::tab_container::UiTabContainer>(world, Scope::Node),
-            track::<crate::widgets::scroll::UiScroll>(world, Scope::Node),
-            track::<crate::widgets::item_list::UiItemList>(world, Scope::Node),
-            track::<crate::widgets::item_list::UiListItem>(world, Scope::Node),
-            track::<crate::widgets::rich_text::UiRichText>(world, Scope::Node),
-            track::<crate::widgets::tree::UiTree>(world, Scope::Node),
-            track::<UiNode>(world, Scope::Subtree),
-            track::<Hierarchy>(world, Scope::Moved),
-            track::<UiTheme>(world, Scope::Theme),
-            track::<UiSettings>(world, Scope::All),
-            track::<UiThemeFallbacks>(world, Scope::All),
+            track::<UiBox>(registry, Scope::Node),
+            track::<text::UiLabel>(registry, Scope::Node),
+            track::<UiPanelBox>(registry, Scope::Node),
+            track::<UiPanel>(registry, Scope::Node),
+            track::<UiSeparator>(registry, Scope::Node),
+            track::<UiMargin>(registry, Scope::Node),
+            track::<UiGrid>(registry, Scope::Node),
+            track::<UiFlow>(registry, Scope::Node),
+            track::<UiSplit>(registry, Scope::Node),
+            track::<widgets::range::UiSlider>(registry, Scope::Node),
+            track::<widgets::range::UiScrollBar>(registry, Scope::Node),
+            track::<widgets::range::UiProgress>(registry, Scope::Node),
+            track::<crate::widgets::button::UiButton>(registry, Scope::Node),
+            track::<crate::widgets::button::UiCheck>(registry, Scope::Node),
+            track::<crate::widgets::button::UiLink>(registry, Scope::Node),
+            track::<crate::widgets::foldable::UiFoldable>(registry, Scope::Node),
+            track::<crate::widgets::tabs::UiTabBar>(registry, Scope::Node),
+            track::<crate::widgets::tab_container::UiTabContainer>(registry, Scope::Node),
+            track::<crate::widgets::scroll::UiScroll>(registry, Scope::Node),
+            track::<crate::widgets::item_list::UiItemList>(registry, Scope::Node),
+            track::<crate::widgets::item_list::UiListItem>(registry, Scope::Node),
+            track::<crate::widgets::rich_text::UiRichText>(registry, Scope::Node),
+            track::<crate::widgets::tree::UiTree>(registry, Scope::Node),
+            track::<UiNode>(registry, Scope::Subtree),
+            track::<Hierarchy>(registry, Scope::Moved),
+            track::<UiTheme>(registry, Scope::Theme),
+            track::<UiSettings>(registry, Scope::All),
+            track::<UiThemeFallbacks>(registry, Scope::All),
         ];
         for (blob, scope) in [
             (OVERRIDES_BLOB, Scope::Node),
             (ITEMS_BLOB, Scope::Theme),
             (VARIATIONS_BLOB, Scope::Theme),
         ] {
-            let id = world.register_blob(blob);
-            logs.push((world.track_blob_changes(id), scope));
+            let id = registry.register_blob(blob);
+            logs.push((registry.track_blob_changes(id), scope));
         }
         Styles {
             logs,
@@ -187,51 +187,51 @@ struct Shared {
 }
 
 /// The items node `e` reads and what resolves them; none when it reads none.
-fn shared(world: &World, e: Entity) -> Option<(Items, Shared)> {
-    world.get::<UiNode>(e)?;
-    let items = kinds::theme_items(world, e);
+fn shared(registry: &Registry, e: Entity) -> Option<(Items, Shared)> {
+    registry.get::<UiNode>(e)?;
+    let items = kinds::theme_items(registry, e);
     if items.is_empty() {
         return None;
     }
-    let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
+    let s = registry.get::<UiStyle>(e).copied().unwrap_or_default();
     let key = Shared {
         items: (items.as_ptr() as usize, items.len()),
         type_name: s.type_name,
         variation: s.variation,
-        overrides: blob_bytes(world, e, OVERRIDES_BLOB).to_vec(),
-        themes: cascade::themes(world, e),
+        overrides: blob_bytes(registry, e, OVERRIDES_BLOB).to_vec(),
+        themes: cascade::themes(registry, e),
     };
     Some((items, key))
 }
 
 /// Whether the default theme is missing or was built for another scale or default font.
-fn stale_default_theme(world: &World, s: &UiSettings) -> bool {
-    let Some(theme) = default_theme(world) else {
+fn stale_default_theme(registry: &Registry, s: &UiSettings) -> bool {
+    let Some(theme) = default_theme(registry) else {
         return true;
     };
-    let t = world.get::<UiTheme>(theme).unwrap();
+    let t = registry.get::<UiTheme>(theme).unwrap();
     let font = match s.default_font {
         Some(f) => t.default_font == Some(f),
         // The built-in font is the theme's own.
         None => t
             .default_font
-            .is_some_and(|f| world.parent(f) == Some(theme)),
+            .is_some_and(|f| registry.parent(f) == Some(theme)),
     };
     t.default_base_scale != s.theme_scale.clamp(0.5, 8.0) || !font
 }
 
 /// Rebuilds the default theme when the settings ask for another one, then re-resolves the
 /// nodes the logged changes can restyle. Layout calls it first.
-pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pending) {
-    let settings = all::<UiSettings>(world).first().map(|(_, s)| *s);
-    if let Some(s) = settings.filter(|s| stale_default_theme(world, s)) {
-        super::default_theme::build(world, s.theme_scale, s.default_font);
+pub(crate) fn sync(registry: &mut Registry, st: &mut Styles, pending: &mut events::Pending) {
+    let settings = all::<UiSettings>(registry).first().map(|(_, s)| *s);
+    if let Some(s) = settings.filter(|s| stale_default_theme(registry, s)) {
+        super::default_theme::build(registry, s.theme_scale, s.default_font);
     }
     let (mut everything, mut moved) = (!st.ready, false);
     let mut nodes = luna_ecs::EntitySet::default();
     let (mut subtrees, mut themes) = (vec![], vec![]);
     for (cursor, scope) in &mut st.logs {
-        let Some(list) = world.read_changes(cursor) else {
+        let Some(list) = registry.read_changes(cursor) else {
             everything = true;
             continue;
         };
@@ -241,10 +241,10 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
                     nodes.insert(e);
                 }
                 Scope::Subtree => subtrees.push(e),
-                Scope::Moved if world.get::<UiNode>(e).is_none() => moved = true,
+                Scope::Moved if registry.get::<UiNode>(e).is_none() => moved = true,
                 Scope::Moved => {
                     moved = true;
-                    let parent = tree::parent(world, e);
+                    let parent = tree::parent(registry, e);
                     if st.parents.insert(e, parent) != Some(parent) {
                         subtrees.push(e);
                     }
@@ -256,58 +256,58 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
     }
     if !everything && !themes.is_empty() {
         let project = settings.and_then(|s| s.project_theme);
-        let global = |t: &Entity| Some(*t) == default_theme(world) || Some(*t) == project;
+        let global = |t: &Entity| Some(*t) == default_theme(registry) || Some(*t) == project;
         if themes.iter().any(global) {
             everything = true;
         } else {
-            let owners = all::<UiStyle>(world).into_iter();
+            let owners = all::<UiStyle>(registry).into_iter();
             let owners = owners.filter(|(_, s)| s.theme.is_some_and(|t| themes.contains(&t)));
             subtrees.extend(owners.map(|(e, _)| e));
         }
     }
     if everything {
-        nodes = all::<UiNode>(world).into_iter().map(|(e, _)| e).collect();
-        st.parents = nodes.iter().map(|&e| (e, tree::parent(world, e))).collect();
+        nodes = all::<UiNode>(registry).into_iter().map(|(e, _)| e).collect();
+        st.parents = nodes.iter().map(|&e| (e, tree::parent(registry, e))).collect();
     } else {
         while let Some(e) = subtrees.pop() {
             if nodes.insert(e) {
-                subtrees.extend(tree::children(world, e));
+                subtrees.extend(tree::children(registry, e));
             }
         }
     }
     if moved {
-        st.parents.retain(|&e, _| world.contains(e));
+        st.parents.retain(|&e, _| registry.contains(e));
     }
     st.ready = true;
     // In entity order, as before the set was hashed.
     let mut nodes: Vec<Entity> = nodes.into_iter().collect();
     nodes.sort_unstable();
-    restyle(world, nodes, Some(pending));
+    restyle(registry, nodes, Some(pending));
 }
 
 /// Resolves the styles of those of `nodes` that have none yet: a node's first style is not a
 /// change.
-pub(crate) fn resolve_new(world: &mut World, nodes: &[Entity]) {
-    let id = world.register_blob(RESOLVED_BLOB);
+pub(crate) fn resolve_new(registry: &mut Registry, nodes: &[Entity]) {
+    let id = registry.register_blob(RESOLVED_BLOB);
     let new = nodes
         .iter()
         .copied()
-        .filter(|&e| world.blob(e, id).is_none());
+        .filter(|&e| registry.blob(e, id).is_none());
     let new: Vec<Entity> = new.collect();
-    restyle(world, new, None);
+    restyle(registry, new, None);
 }
 
 /// Resolves the values of the items each of `nodes` reads into its resolved style, and queues
 /// `theme_changed` on `pending` for a node whose values changed.
 fn restyle(
-    world: &mut World,
+    registry: &mut Registry,
     nodes: impl IntoIterator<Item = Entity>,
     mut pending: Option<&mut events::Pending>,
 ) {
-    let id = world.register_blob(RESOLVED_BLOB);
+    let id = registry.register_blob(RESOLVED_BLOB);
     let nodes: Vec<Entity> = nodes.into_iter().collect();
     // What each node reads, worked out in parallel.
-    let keys = crate::layout::par_map(world, &nodes, |e| shared(world, e));
+    let keys = crate::layout::par_map(registry, &nodes, |e| shared(registry, e));
     // Nodes that read the same items of the same type, with the same own items, under the same
     // themes resolve the same values.
     let mut shared: HashMap<Shared, Vec<u8>> = HashMap::new();
@@ -321,16 +321,16 @@ fn restyle(
             let n = *ids.entry(list).or_insert_with(|| list_id(items));
             let mut head = [0; 16];
             head[..2].copy_from_slice(&n.to_le_bytes());
-            let values = cascade::resolve_each(world, e, items).flat_map(ThemeValue::to_bytes);
+            let values = cascade::resolve_each(registry, e, items).flat_map(ThemeValue::to_bytes);
             head.into_iter().chain(values).collect()
         });
-        let old = world.blob(e, id);
+        let old = registry.blob(e, id);
         if old != Some(&values[..]) {
             // A node's first style is not a change.
             let changed = old.is_some();
-            world.set_blob(e, id, values.clone());
+            registry.set_blob(e, id, values.clone());
             if let Some(p) = pending.as_deref_mut().filter(|_| changed) {
-                p.queue(world, "theme_changed", events::CAUSE_API, e);
+                p.queue(registry, "theme_changed", events::CAUSE_API, e);
             }
         }
     }

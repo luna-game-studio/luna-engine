@@ -29,21 +29,21 @@ impl T {
         let mut ui = UiTestApp::new();
         let e = ui.spawn("text_edit", ui.root);
         ui.step();
-        grab_focus(ui.world(), e).unwrap();
+        grab_focus(ui.registry(), e).unwrap();
         ui.step();
         ui.events();
-        let channel = unhandled_channel(ui.world());
+        let channel = unhandled_channel(ui.registry());
         let mut unhandled = EventCursor { channel, next: 0 };
-        let _ = ui.world().read_events(&mut unhandled).unwrap().count();
+        let _ = ui.registry().read_events(&mut unhandled).unwrap().count();
         T { ui, e, unhandled }
     }
 
     fn ed<R>(&mut self, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
-        text_edit(self.ui.world(), self.e, f).unwrap()
+        text_edit(self.ui.registry(), self.e, f).unwrap()
     }
 
     fn b(&mut self) -> MultilineBuffer {
-        text_edit_buffer(self.ui.world(), self.e).unwrap()
+        text_edit_buffer(self.ui.registry(), self.e).unwrap()
     }
 
     fn text(&mut self) -> String {
@@ -81,7 +81,7 @@ impl T {
 
     /// Whether no input record reached the game's unhandled input since the last check.
     fn handled(&mut self) -> bool {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         w.read_events(&mut self.unhandled).unwrap().count() == 0
     }
 
@@ -118,7 +118,7 @@ impl T {
     }
 
     fn services(&mut self) -> Services {
-        luna_platform_module::services(self.ui.world()).unwrap()
+        luna_platform_module::services(self.ui.registry()).unwrap()
     }
 
     fn clipboard(&mut self) -> String {
@@ -130,15 +130,15 @@ impl T {
     }
 
     fn cut(&mut self) {
-        text_edit_cut(self.ui.world(), self.e);
+        text_edit_cut(self.ui.registry(), self.e);
     }
 
     fn copy(&mut self) {
-        text_edit_copy(self.ui.world(), self.e);
+        text_edit_copy(self.ui.registry(), self.e);
     }
 
     fn paste(&mut self) {
-        text_edit_paste(self.ui.world(), self.e);
+        text_edit_paste(self.ui.registry(), self.e);
     }
 }
 
@@ -716,7 +716,7 @@ fn losing_the_focus_applies_the_composition() {
     assert_eq!(t.text(), "", "a composition is not text yet");
     let other = t.ui.spawn("button", t.ui.root);
     t.ui.step();
-    grab_focus(t.ui.world(), other).unwrap();
+    grab_focus(t.ui.registry(), other).unwrap();
     t.ui.step();
     assert_eq!(t.text(), "ka");
 }
@@ -752,7 +752,7 @@ impl T {
 
     /// Makes `binding` the first input bound to action `name`.
     fn bind(&mut self, name: &str, binding: &str) {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let a = luna_platform_module::action(w, name).unwrap();
         let blob = w.register_blob(luna_platform_module::BINDINGS);
         let old = String::from_utf8_lossy(w.blob(a, blob).unwrap_or_default()).into_owned();

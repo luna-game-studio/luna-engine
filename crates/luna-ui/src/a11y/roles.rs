@@ -2,7 +2,7 @@
 //! (Godot's per-control accessibility updates). A widget adds itself with one line in
 //! [`WIDGETS`].
 
-use luna_ecs::{Entity, Symbol, World};
+use luna_ecs::{Entity, Symbol, Registry};
 use luna_platform::accesskit::{
     Action, CustomAction, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
 };
@@ -94,7 +94,7 @@ pub(crate) fn role_named(name: &str) -> Option<Role> {
 }
 
 /// Fills in node `e`'s description when `e` is the widget; returns whether it was.
-type Describe = fn(&World, Entity, &mut Node) -> bool;
+type Describe = fn(&Registry, Entity, &mut Node) -> bool;
 
 /// Each widget's description, tried in order (the first that takes a node wins), with the
 /// components it reads, which a reader's tree watches for changes. One line per widget.
@@ -197,15 +197,15 @@ pub(crate) const BLOBS: &[&str] = &[
 
 /// The nodes whose description reads `e`'s state beyond its parent and children: a colour
 /// picker's shape controls, and a graph edit's slots (their port type names).
-pub(crate) fn dependents(world: &World, e: Entity) -> Vec<Entity> {
-    if let Some(x) = world.get::<UiColorPickerParts>(e) {
+pub(crate) fn dependents(registry: &Registry, e: Entity) -> Vec<Entity> {
+    if let Some(x) = registry.get::<UiColorPickerParts>(e) {
         return [x.main, x.bar].into_iter().flatten().collect();
     }
-    if world.get::<UiGraphEdit>(e).is_some() {
-        let nodes = tree::children(world, e).into_iter();
-        let nodes = nodes.filter(|&n| world.get::<UiGraphNode>(n).is_some());
+    if registry.get::<UiGraphEdit>(e).is_some() {
+        let nodes = tree::children(registry, e).into_iter();
+        let nodes = nodes.filter(|&n| registry.get::<UiGraphNode>(n).is_some());
         return nodes
-            .flat_map(|n| graph_node::slot_children(world, n))
+            .flat_map(|n| graph_node::slot_children(registry, n))
             .collect();
     }
     Vec::new()
@@ -213,51 +213,51 @@ pub(crate) fn dependents(world: &World, e: Entity) -> Vec<Entity> {
 
 /// What node `e` is within its parent, as the parent tells it (Godot's container name): a
 /// graph node's child is one of its slots.
-pub(crate) fn in_container(world: &World, e: Entity, n: &mut Node) {
-    let Some(p) = tree::parent(world, e) else {
+pub(crate) fn in_container(registry: &Registry, e: Entity, n: &mut Node) {
+    let Some(p) = tree::parent(registry, e) else {
         return;
     };
-    if world.get::<UiGraphNode>(p).is_none() {
+    if registry.get::<UiGraphNode>(p).is_none() {
         return;
     }
-    let slots = graph_node::slot_children(world, p);
+    let slots = graph_node::slot_children(registry, p);
     if let Some(i) = slots.iter().position(|&c| c == e) {
-        n.set_description(slot_text(world, p, i, false));
+        n.set_description(slot_text(registry, p, i, false));
     }
 }
 
 /// Whether `e` is among its parent's children for a reader: shown nodes but menu separators,
 /// and the tabs that are not hidden (a tab bar hides tabs scrolled out of view).
-pub(crate) fn listed(world: &World, e: Entity) -> bool {
-    if let Some(t) = world.get::<UiTab>(e) {
+pub(crate) fn listed(registry: &Registry, e: Entity) -> bool {
+    if let Some(t) = registry.get::<UiTab>(e) {
         return !t.hidden;
     }
-    world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
-        && world.get::<UiMenuItem>(e).is_none_or(|i| !i.separator)
+    registry.get::<UiCanvas>(e).is_none_or(|c| c.visible)
+        && registry.get::<UiMenuItem>(e).is_none_or(|i| !i.separator)
 }
 
 /// The item a reader's focus goes to while `e` holds the keyboard focus: a list's current
 /// item, a tab bar's current tab, a menu's highlighted item.
-pub(crate) fn focused_item(world: &World, e: Entity) -> Option<Entity> {
-    if world.get::<item_list::UiItemList>(e).is_some() {
-        return world.get::<item_list::UiItemListState>(e)?.current;
+pub(crate) fn focused_item(registry: &Registry, e: Entity) -> Option<Entity> {
+    if registry.get::<item_list::UiItemList>(e).is_some() {
+        return registry.get::<item_list::UiItemListState>(e)?.current;
     }
-    if let Some(b) = world.get::<UiTabBar>(e) {
-        let tabs = widgets::tabs::tab_list(world, e);
+    if let Some(b) = registry.get::<UiTabBar>(e) {
+        let tabs = widgets::tabs::tab_list(registry, e);
         return tabs.get(usize::try_from(b.current).ok()?).copied();
     }
-    if let Some(row) = tree_a11y::focused_row(world, e) {
+    if let Some(row) = tree_a11y::focused_row(registry, e) {
         return Some(row);
     }
-    if world.get::<UiMenu>(e).is_some() {
-        let items = widgets::menu::menu_items(world, e);
-        return items.get(widgets::menu::focused_item(world, e)?).copied();
+    if registry.get::<UiMenu>(e).is_some() {
+        let items = widgets::menu::menu_items(registry, e);
+        return items.get(widgets::menu::focused_item(registry, e)?).copied();
     }
     None
 }
 
-fn has<T: luna_ecs::Component>(world: &World, e: Entity) -> bool {
-    world.get::<T>(e).is_some()
+fn has<T: luna_ecs::Component>(registry: &Registry, e: Entity) -> bool {
+    registry.get::<T>(e).is_some()
 }
 
 fn set_role(n: &mut Node, role: Role) -> bool {
@@ -265,14 +265,14 @@ fn set_role(n: &mut Node, role: Role) -> bool {
     true
 }
 
-pub(crate) fn blob_text(world: &World, e: Entity, name: &str) -> String {
-    let id = world.blob_id(name);
-    let bytes = id.and_then(|id| world.blob(e, id)).unwrap_or_default();
+pub(crate) fn blob_text(registry: &Registry, e: Entity, name: &str) -> String {
+    let id = registry.blob_id(name);
+    let bytes = id.and_then(|id| registry.blob(e, id)).unwrap_or_default();
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn text_of(world: &World, e: Entity) -> String {
-    blob_text(world, e, TEXT_BLOB)
+fn text_of(registry: &Registry, e: Entity) -> String {
+    blob_text(registry, e, TEXT_BLOB)
 }
 
 /// A node without children of its own: what it shows is its description.
@@ -280,8 +280,8 @@ fn leaf(n: &mut Node) {
     n.clear_children();
 }
 
-fn label_from_text(world: &World, e: Entity, n: &mut Node) {
-    let text = text_of(world, e);
+fn label_from_text(registry: &Registry, e: Entity, n: &mut Node) {
+    let text = text_of(registry, e);
     if !text.is_empty() {
         n.set_label(text);
     }
@@ -294,11 +294,11 @@ fn actions(n: &mut Node, list: &[Action]) {
 }
 
 /// Item `e`'s place among its parent's children that `keep`, 1 based, and their count.
-fn place_in_set(world: &World, e: Entity, n: &mut Node, keep: impl Fn(Entity) -> bool) {
-    let Some(p) = tree::parent(world, e) else {
+fn place_in_set(registry: &Registry, e: Entity, n: &mut Node, keep: impl Fn(Entity) -> bool) {
+    let Some(p) = tree::parent(registry, e) else {
         return;
     };
-    let items: Vec<Entity> = tree::children(world, p)
+    let items: Vec<Entity> = tree::children(registry, p)
         .into_iter()
         .filter(|&c| keep(c))
         .collect();
@@ -309,8 +309,8 @@ fn place_in_set(world: &World, e: Entity, n: &mut Node, keep: impl Fn(Entity) ->
 }
 
 /// The text a field shows a reader: its own, or secret characters.
-fn field_text(world: &World, e: Entity, te: &line_edit::UiTextEdit) -> String {
-    let text = text_of(world, e);
+fn field_text(registry: &Registry, e: Entity, te: &line_edit::UiTextEdit) -> String {
+    let text = text_of(registry, e);
     if !te.secret {
         return text;
     }
@@ -321,20 +321,20 @@ fn field_text(world: &World, e: Entity, te: &line_edit::UiTextEdit) -> String {
 }
 
 /// The label part showing a line edit's text: the field's one text run.
-fn text_run(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(part) = world.get::<UiPart>(e) else {
+fn text_run(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(part) = registry.get::<UiPart>(e) else {
         return false;
     };
     let Some(te) = part
         .owner
-        .and_then(|o| world.get::<line_edit::UiTextEdit>(o))
+        .and_then(|o| registry.get::<line_edit::UiTextEdit>(o))
     else {
         return false;
     };
-    if world.symbol_name(Symbol(part.part)) != Some(line_edit::TEXT_PART) {
+    if registry.symbol_name(Symbol(part.part)) != Some(line_edit::TEXT_PART) {
         return false;
     }
-    let text = field_text(world, part.owner.unwrap(), te);
+    let text = field_text(registry, part.owner.unwrap(), te);
     n.set_role(Role::TextRun);
     n.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
     let mut starts = Vec::new();
@@ -352,22 +352,22 @@ fn text_run(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// The text label part of line edit `e`.
-fn run_of(world: &World, e: Entity) -> Option<Entity> {
-    let want = world.symbol(line_edit::TEXT_PART)?.0;
-    world.descendants(e).find(|&d| {
-        world
+fn run_of(registry: &Registry, e: Entity) -> Option<Entity> {
+    let want = registry.symbol(line_edit::TEXT_PART)?.0;
+    registry.descendants(e).find(|&d| {
+        registry
             .get::<UiPart>(d)
             .is_some_and(|p| p.owner == Some(e) && p.part == want)
     })
 }
 
-fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(te) = world.get::<line_edit::UiTextEdit>(e) else {
+fn text_field(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(te) = registry.get::<line_edit::UiTextEdit>(e) else {
         return false;
     };
     n.set_role(Role::TextInput);
-    n.set_value(field_text(world, e, te));
-    let placeholder = blob_text(world, e, line_edit::PLACEHOLDER_BLOB);
+    n.set_value(field_text(registry, e, te));
+    let placeholder = blob_text(registry, e, line_edit::PLACEHOLDER_BLOB);
     if !placeholder.is_empty() {
         n.set_placeholder(placeholder);
     }
@@ -386,7 +386,7 @@ fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
         n.add_action(Action::ShowContextMenu);
     }
     leaf(n);
-    if let Some(run) = run_of(world, e) {
+    if let Some(run) = run_of(registry, e) {
         n.push_child(node_id(run));
         let at = |column: u32| TextPosition {
             node: node_id(run),
@@ -407,15 +407,15 @@ fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
 
 /// A text edit: a multi-line field whose text label part is its one text run, with the main
 /// caret's selection.
-fn text_area(world: &World, e: Entity, n: &mut Node) -> bool {
+fn text_area(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     let (Some(_), Some(te)) = (
-        world.get::<text_edit::UiTextArea>(e),
-        world.get::<line_edit::UiTextEdit>(e),
+        registry.get::<text_edit::UiTextArea>(e),
+        registry.get::<line_edit::UiTextEdit>(e),
     ) else {
         return false;
     };
     n.set_role(Role::MultilineTextInput);
-    n.set_value(text_of(world, e));
+    n.set_value(text_of(registry, e));
     if !te.editable {
         n.set_read_only();
     }
@@ -431,13 +431,13 @@ fn text_area(world: &World, e: Entity, n: &mut Node) -> bool {
         n.add_action(Action::ShowContextMenu);
     }
     leaf(n);
-    if let Some(run) = run_of(world, e) {
+    if let Some(run) = run_of(registry, e) {
         n.push_child(node_id(run));
         let at = |i: usize| TextPosition {
             node: node_id(run),
             character_index: i,
         };
-        if let Some((anchor, focus)) = text_edit::a11y_selection(world, e) {
+        if let Some((anchor, focus)) = text_edit::a11y_selection(registry, e) {
             n.set_text_selection(TextSelection {
                 anchor: at(anchor),
                 focus: at(focus),
@@ -454,8 +454,8 @@ fn numbers(n: &mut Node, r: &UiRange) {
     n.set_numeric_value_step(if r.step > 0.0 { r.step } else { 1.0 });
 }
 
-fn spin(world: &World, e: Entity, n: &mut Node) -> bool {
-    let (Some(_), Some(r)) = (world.get::<spin_box::UiSpinBox>(e), world.get::<UiRange>(e)) else {
+fn spin(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let (Some(_), Some(r)) = (registry.get::<spin_box::UiSpinBox>(e), registry.get::<UiRange>(e)) else {
         return false;
     };
     n.set_role(Role::SpinButton);
@@ -467,17 +467,17 @@ fn spin(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn dragger(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(d) = world.get::<split::UiSplitDragger>(e) else {
+fn dragger(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(d) = registry.get::<split::UiSplitDragger>(e) else {
         return false;
     };
     n.set_role(Role::Splitter);
-    if let Some(p) = tree::parent(world, e) {
-        let offsets = split::split_offsets(world, p);
+    if let Some(p) = tree::parent(registry, e) {
+        let offsets = split::split_offsets(registry, p);
         if let Some(&o) = offsets.get(d.index as usize) {
             n.set_numeric_value(o as f64);
         }
-        if let Some(s) = world.get::<UiSplit>(p) {
+        if let Some(s) = registry.get::<UiSplit>(p) {
             // The bar between side-by-side panes stands upright.
             n.set_orientation(if s.vertical {
                 Orientation::Horizontal
@@ -490,17 +490,17 @@ fn dragger(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn range(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(r) = world.get::<UiRange>(e) else {
+fn range(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(r) = registry.get::<UiRange>(e) else {
         return false;
     };
-    let vertical = if let Some(s) = world.get::<UiSlider>(e) {
+    let vertical = if let Some(s) = registry.get::<UiSlider>(e) {
         n.set_role(Role::Slider);
         Some(s.vertical)
-    } else if let Some(b) = world.get::<UiScrollBar>(e) {
+    } else if let Some(b) = registry.get::<UiScrollBar>(e) {
         n.set_role(Role::ScrollBar);
         Some(b.vertical)
-    } else if world.get::<UiProgress>(e).is_some() || world.get::<UiTextureProgress>(e).is_some() {
+    } else if registry.get::<UiProgress>(e).is_some() || registry.get::<UiTextureProgress>(e).is_some() {
         n.set_role(Role::ProgressIndicator);
         leaf(n);
         None
@@ -521,40 +521,40 @@ fn range(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// The root of `e`'s tree.
-pub(crate) fn root_of(world: &World, e: Entity) -> Entity {
-    std::iter::successors(Some(e), |&x| tree::parent(world, x))
+pub(crate) fn root_of(registry: &Registry, e: Entity) -> Entity {
+    std::iter::successors(Some(e), |&x| tree::parent(registry, x))
         .last()
         .unwrap_or(e)
 }
 
-fn button(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(p) = world.get::<UiPressable>(e) else {
+fn button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(p) = registry.get::<UiPressable>(e) else {
         return false;
     };
-    let role = if world.get::<UiLink>(e).is_some() {
-        let uri = blob_text(world, e, URI_BLOB);
+    let role = if registry.get::<UiLink>(e).is_some() {
+        let uri = blob_text(registry, e, URI_BLOB);
         if !uri.is_empty() {
             n.set_url(uri);
         }
         Role::Link
-    } else if let Some(c) = world.get::<UiCheck>(e) {
+    } else if let Some(c) = registry.get::<UiCheck>(e) {
         match (c.style == CHECK_SWITCH, p.group.is_some()) {
             (true, _) => Role::Switch,
             (false, true) => Role::RadioButton,
             (false, false) => Role::CheckBox,
         }
-    } else if dialog::dialog_ok_button(world, root_of(world, e)) == Some(e) {
+    } else if dialog::dialog_ok_button(registry, root_of(registry, e)) == Some(e) {
         Role::DefaultButton
     } else {
         Role::Button
     };
     n.set_role(role);
-    if world.get::<UiMenuButton>(e).is_some() {
+    if registry.get::<UiMenuButton>(e).is_some() {
         n.set_has_popup(HasPopup::Menu);
-    } else if world.get::<UiOptionButton>(e).is_some() {
+    } else if registry.get::<UiOptionButton>(e).is_some() {
         n.set_has_popup(HasPopup::Listbox);
     }
-    label_from_text(world, e, n);
+    label_from_text(registry, e, n);
     if n.label().is_none()
         && let Some(t) = n.tooltip().map(str::to_owned)
     {
@@ -575,30 +575,30 @@ fn button(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn foldable(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(f) = world.get::<UiFoldable>(e) else {
+fn foldable(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(f) = registry.get::<UiFoldable>(e) else {
         return false;
     };
     n.set_role(Role::Button);
-    label_from_text(world, e, n);
+    label_from_text(registry, e, n);
     n.set_expanded(!f.folded);
     actions(n, &[Action::Click, Action::Expand, Action::Collapse]);
     true
 }
 
-fn tab(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(t) = world.get::<UiTab>(e) else {
+fn tab(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(t) = registry.get::<UiTab>(e) else {
         return false;
     };
     n.set_role(Role::Tab);
-    label_from_text(world, e, n);
-    let Some(bar) = tree::parent(world, e) else {
+    label_from_text(registry, e, n);
+    let Some(bar) = tree::parent(registry, e) else {
         return true;
     };
-    let tabs = widgets::tabs::tab_list(world, bar);
-    let current = world.get::<UiTabBar>(bar).map_or(-1, |b| b.current);
+    let tabs = widgets::tabs::tab_list(registry, bar);
+    let current = registry.get::<UiTabBar>(bar).map_or(-1, |b| b.current);
     n.set_selected(tabs.iter().position(|&x| x == e).map(|i| i as i32) == Some(current));
-    place_in_set(world, e, n, |c| world.get::<UiTab>(c).is_some());
+    place_in_set(registry, e, n, |c| registry.get::<UiTab>(c).is_some());
     if let Some(page) = t.page {
         n.push_controlled(node_id(page));
     }
@@ -610,17 +610,17 @@ fn tab(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn tab_bar(world: &World, e: Entity, n: &mut Node) -> bool {
-    world.get::<UiTabBar>(e).is_some() && set_role(n, Role::TabList)
+fn tab_bar(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    registry.get::<UiTabBar>(e).is_some() && set_role(n, Role::TabList)
 }
 
 /// A page of a tab container.
-fn tab_page(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(c) = tree::parent(world, e) else {
+fn tab_page(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(c) = tree::parent(registry, e) else {
         return false;
     };
-    if world.get::<UiTabContainer>(c).is_none()
-        || !widgets::tab_container::pages(world, c).contains(&e)
+    if registry.get::<UiTabContainer>(c).is_none()
+        || !widgets::tab_container::pages(registry, c).contains(&e)
     {
         return false;
     }
@@ -628,8 +628,8 @@ fn tab_page(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn list(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(l) = world.get::<item_list::UiItemList>(e) else {
+fn list(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(l) = registry.get::<item_list::UiItemList>(e) else {
         return false;
     };
     n.set_role(Role::ListBox);
@@ -649,19 +649,19 @@ fn list(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn list_item(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(it) = world.get::<item_list::UiListItem>(e) else {
+fn list_item(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(it) = registry.get::<item_list::UiListItem>(e) else {
         return false;
     };
     n.set_role(Role::ListBoxOption);
-    label_from_text(world, e, n);
+    label_from_text(registry, e, n);
     n.set_selected(it.selected);
     if it.disabled {
         n.set_disabled();
     }
-    place_in_set(world, e, n, |c| {
-        world.get::<item_list::UiListItem>(c).is_some()
-            && world.get::<UiCanvas>(c).is_none_or(|v| v.visible)
+    place_in_set(registry, e, n, |c| {
+        registry.get::<item_list::UiListItem>(c).is_some()
+            && registry.get::<UiCanvas>(c).is_none_or(|v| v.visible)
     });
     actions(
         n,
@@ -676,8 +676,8 @@ fn list_item(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn menu_item(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(it) = world.get::<UiMenuItem>(e) else {
+fn menu_item(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(it) = registry.get::<UiMenuItem>(e) else {
         return false;
     };
     n.set_role(match it.checkable {
@@ -685,7 +685,7 @@ fn menu_item(world: &World, e: Entity, n: &mut Node) -> bool {
         CHECKABLE_RADIO => Role::MenuItemRadio,
         _ => Role::MenuItemCheckBox,
     });
-    label_from_text(world, e, n);
+    label_from_text(registry, e, n);
     if it.checkable != CHECKABLE_NONE {
         n.set_toggled(if it.checked {
             Toggled::True
@@ -699,21 +699,21 @@ fn menu_item(world: &World, e: Entity, n: &mut Node) -> bool {
     if it.disabled {
         n.set_disabled();
     }
-    place_in_set(world, e, n, |c| {
-        world.get::<UiMenuItem>(c).is_some_and(|i| !i.separator)
+    place_in_set(registry, e, n, |c| {
+        registry.get::<UiMenuItem>(c).is_some_and(|i| !i.separator)
     });
     n.add_action(Action::Click);
     leaf(n);
     true
 }
 
-fn scroll(world: &World, e: Entity, n: &mut Node) -> bool {
-    if world.get::<UiScroll>(e).is_none() {
+fn scroll(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    if registry.get::<UiScroll>(e).is_none() {
         return false;
     }
     n.set_role(Role::ScrollView);
     for (name, horizontal) in [(H_SCROLL_PART, true), (V_SCROLL_PART, false)] {
-        let Some(r) = part(world, e, name).and_then(|b| world.get::<UiRange>(b)) else {
+        let Some(r) = part(registry, e, name).and_then(|b| registry.get::<UiRange>(b)) else {
             continue;
         };
         let top = (r.max - r.page).max(r.min);
@@ -741,39 +741,39 @@ fn scroll(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// The part `name` of `owner` among its children.
-pub(crate) fn part(world: &World, owner: Entity, name: &str) -> Option<Entity> {
-    let want = world.symbol(name)?.0;
-    tree::children(world, owner).into_iter().find(|&c| {
-        world
+pub(crate) fn part(registry: &Registry, owner: Entity, name: &str) -> Option<Entity> {
+    let want = registry.symbol(name)?.0;
+    tree::children(registry, owner).into_iter().find(|&c| {
+        registry
             .get::<UiPart>(c)
             .is_some_and(|p| p.owner == Some(owner) && p.part == want)
     })
 }
 
-fn window(world: &World, e: Entity, n: &mut Node, role: Role) -> bool {
-    let Some(w) = world.get::<UiWindow>(e) else {
+fn window(registry: &Registry, e: Entity, n: &mut Node, role: Role) -> bool {
+    let Some(w) = registry.get::<UiWindow>(e) else {
         return false;
     };
     n.set_role(role);
-    label_from_text(world, e, n);
+    label_from_text(registry, e, n);
     if w.exclusive {
         n.set_modal();
     }
     true
 }
 
-fn label(world: &World, e: Entity, n: &mut Node) -> bool {
-    if world.get::<UiLabel>(e).is_none() {
+fn label(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    if registry.get::<UiLabel>(e).is_none() {
         return false;
     }
     n.set_role(Role::Label);
-    n.set_value(text_of(world, e));
+    n.set_value(text_of(registry, e));
     leaf(n);
     true
 }
 
-fn color_rect(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(c) = world.get::<UiColorRect>(e) else {
+fn color_rect(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(c) = registry.get::<UiColorRect>(e) else {
         return false;
     };
     n.set_color_value(rgba8(c.color));
@@ -781,11 +781,11 @@ fn color_rect(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// A sub-viewport host shows a UI root: that root's nodes are the host's content.
-fn host(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(h) = world.get::<subviewport::UiSubViewportHost>(e) else {
+fn host(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(h) = registry.get::<subviewport::UiSubViewportHost>(e) else {
         return false;
     };
-    if let Some(r) = h.root.filter(|&r| world.get::<UiRoot>(r).is_some()) {
+    if let Some(r) = h.root.filter(|&r| registry.get::<UiRoot>(r).is_some()) {
         n.push_child(node_id(r));
     }
     true
@@ -806,21 +806,21 @@ fn color_name(c: [f32; 4]) -> String {
     format!("Color #{}", color::to_html(c, c[3] < 1.0))
 }
 
-fn swatch(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(s) = world.get::<UiColorSwatch>(e) else {
+fn swatch(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(s) = registry.get::<UiColorSwatch>(e) else {
         return false;
     };
-    button(world, e, n);
+    button(registry, e, n);
     n.set_label(color_name(s.color));
     n.set_color_value(rgba8(s.color));
     true
 }
 
-fn color_button(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(b) = world.get::<UiColorPickerButton>(e) else {
+fn color_button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(b) = registry.get::<UiColorPickerButton>(e) else {
         return false;
     };
-    button(world, e, n);
+    button(registry, e, n);
     if n.label().is_none() {
         n.set_label(color_name(b.color));
     }
@@ -829,8 +829,8 @@ fn color_button(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn picker(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(p) = world.get::<UiColorPicker>(e) else {
+fn picker(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(p) = registry.get::<UiColorPicker>(e) else {
         return false;
     };
     n.set_role(Role::ColorWell);
@@ -868,16 +868,16 @@ fn component(st: &UiColorPickerState, i: usize) -> (f64, f64) {
 
 /// A colour picker's shape controls: the main one a two-dimensional slider (a group telling
 /// its values), the bar a slider.
-fn color_shape(world: &World, e: Entity, n: &mut Node) -> bool {
+fn color_shape(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     // The shape box sits three levels below its picker.
-    let up = std::iter::successors(tree::parent(world, e), |&a| tree::parent(world, a));
-    let Some(p) = up.take(4).find(|&a| has::<UiColorPicker>(world, a)) else {
+    let up = std::iter::successors(tree::parent(registry, e), |&a| tree::parent(registry, a));
+    let Some(p) = up.take(4).find(|&a| has::<UiColorPicker>(registry, a)) else {
         return false;
     };
     let (Some(x), Some(cp), Some(st)) = (
-        world.get::<UiColorPickerParts>(p),
-        world.get::<UiColorPicker>(p),
-        world.get::<UiColorPickerState>(p),
+        registry.get::<UiColorPickerParts>(p),
+        registry.get::<UiColorPicker>(p),
+        registry.get::<UiColorPickerState>(p),
     ) else {
         return false;
     };
@@ -911,11 +911,11 @@ fn color_shape(world: &World, e: Entity, n: &mut Node) -> bool {
     false
 }
 
-fn file_dialog(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(d) = world.get::<file_dialog::UiFileDialog>(e) else {
+fn file_dialog(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(d) = registry.get::<file_dialog::UiFileDialog>(e) else {
         return false;
     };
-    window(world, e, n, Role::Dialog);
+    window(registry, e, n, Role::Dialog);
     if n.label().is_none() {
         let title = file_dialog::TITLES.get(d.file_mode as usize);
         n.set_label(*title.unwrap_or(&""));
@@ -923,17 +923,17 @@ fn file_dialog(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn file_entry(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(f) = world.get::<file_dialog::UiFileEntry>(e) else {
+fn file_entry(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(f) = registry.get::<file_dialog::UiFileEntry>(e) else {
         return false;
     };
-    list_item(world, e, n);
+    list_item(registry, e, n);
     n.set_description(if f.dir { "folder" } else { "file" });
     true
 }
 
-fn player(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(v) = world.get::<video::UiVideo>(e) else {
+fn player(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(v) = registry.get::<video::UiVideo>(e) else {
         return false;
     };
     n.set_role(Role::Video);
@@ -946,10 +946,10 @@ fn player(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// Graph element `e` as a group: its title and whether it is selected.
-fn element(world: &World, e: Entity, n: &mut Node) {
+fn element(registry: &Registry, e: Entity, n: &mut Node) {
     n.set_role(Role::Group);
-    label_from_text(world, e, n);
-    if let Some(el) = world.get::<UiGraphElement>(e) {
+    label_from_text(registry, e, n);
+    if let Some(el) = registry.get::<UiGraphElement>(e) {
         n.set_selected(el.selected);
     }
 }
@@ -963,13 +963,13 @@ pub(crate) const SLOT_ACTIONS: [&str; 4] = [
     "Follow Output Port Connection",
 ];
 
-fn graph_node(world: &World, e: Entity, n: &mut Node) -> bool {
-    let Some(node) = world.get::<UiGraphNode>(e) else {
+fn graph_node(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    let Some(node) = registry.get::<UiGraphNode>(e) else {
         return false;
     };
-    element(world, e, n);
-    if let Some(g) = tree::parent(world, e) {
-        let mut fed: Vec<Entity> = graph_connect::graph_connections(world, g)
+    element(registry, e, n);
+    if let Some(g) = tree::parent(registry, e) {
+        let mut fed: Vec<Entity> = graph_connect::graph_connections(registry, g)
             .into_iter()
             .filter(|c| c.from == e)
             .map(|c| c.to)
@@ -980,7 +980,7 @@ fn graph_node(world: &World, e: Entity, n: &mut Node) -> bool {
         }
     }
     if let Ok(i) = usize::try_from(node.selected_slot) {
-        n.set_description(slot_text(world, e, i, true));
+        n.set_description(slot_text(registry, e, i, true));
     }
     for (id, name) in SLOT_ACTIONS.iter().enumerate() {
         n.push_custom_action(CustomAction {
@@ -992,24 +992,24 @@ fn graph_node(world: &World, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-fn graph_frame(world: &World, e: Entity, n: &mut Node) -> bool {
-    if !has::<UiGraphFrame>(world, e) {
+fn graph_frame(registry: &Registry, e: Entity, n: &mut Node) -> bool {
+    if !has::<UiGraphFrame>(registry, e) {
         return false;
     }
-    element(world, e, n);
+    element(registry, e, n);
     true
 }
 
 /// Slot `i` of graph node `node`: its place, its ports' types and, with `links`, the nodes
 /// its ports are connected to.
-fn slot_text(world: &World, node: Entity, i: usize, links: bool) -> String {
-    let count = graph_node::slot_children(world, node).len();
+fn slot_text(registry: &Registry, node: Entity, i: usize, links: bool) -> String {
+    let count = graph_node::slot_children(registry, node).len();
     let mut out = format!("slot {} of {count}", i + 1);
-    let Some(slot) = graph_node::graph_slot(world, node, i as i32) else {
+    let Some(slot) = graph_node::graph_slot(registry, node, i as i32) else {
         return out;
     };
-    let g = tree::parent(world, node);
-    let connections = g.map_or(vec![], |g| graph_connect::graph_connections(world, g));
+    let g = tree::parent(registry, node);
+    let connections = g.map_or(vec![], |g| graph_connect::graph_connections(registry, g));
     for (output, on, kind) in [
         (false, slot.enable_left, slot.type_left),
         (true, slot.enable_right, slot.type_right),
@@ -1018,9 +1018,9 @@ fn slot_text(world: &World, node: Entity, i: usize, links: bool) -> String {
             continue;
         }
         let side = if output { "output" } else { "input" };
-        let name = g.and_then(|g| graph_connect::graph_type_name(world, g, kind));
+        let name = g.and_then(|g| graph_connect::graph_type_name(registry, g, kind));
         out += &format!(", {side} port {}", name.unwrap_or_else(|| kind.to_string()));
-        let ports = graph_node::graph_ports(world, node, output);
+        let ports = graph_node::graph_ports(registry, node, output);
         let Some(port) = ports.iter().position(|p| p.slot == i as i32) else {
             continue;
         };
@@ -1030,7 +1030,7 @@ fn slot_text(world: &World, node: Entity, i: usize, links: bool) -> String {
                 true => (c.from == node && c.from_port == port as i32).then_some(c.to),
                 false => (c.to == node && c.to_port == port as i32).then_some(c.from),
             })
-            .map(|o| text_of(world, o))
+            .map(|o| text_of(registry, o))
             .collect();
         if links && !others.is_empty() {
             out += &format!(" connected to {}", others.join(", "));

@@ -6,17 +6,17 @@ summary = "Save a subtree of entities as a scene file and load or instantiate it
 keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制体"]
 goal = "A tree of entities becomes reusable data and comes back with its references remapped."
 steps = [
-    "Build the tree in `script.eval` with `luna.world.spawn` and `luna.world.attach`; give entities `luna-scene::Transform`.",
+    "Build the tree in `script.eval` with `luna.registry.spawn` and `luna.registry.attach`; give entities `luna-scene::Transform`.",
     "Save it with `scene.save` (the root entity); the result is the scene as text (`[scene]` and `[entity name]` sections), or as bytes with `binary`.",
-    "Load it under a parent with `scene.load`, or copy a prefab already in the World with `luna.scene.v1` `instantiate`.",
+    "Load it under a parent with `scene.load`, or copy a prefab already in the Registry with `luna.scene.v1` `instantiate`.",
 ]
 refs = [scene.save, scene.load, luna.scene.v1.instantiate]
 
 [example lang=eval title="Build a two-entity tree and save it as scene text"]
 code = """
     import { Transform } from "luna.scene";
-    const root = luna.world.spawn([[Transform, { translation: [0, 1, 0] }]]);
-    luna.world.attach(luna.world.spawn([[Transform, {}]]), root);
+    const root = luna.registry.spawn([[Transform, { translation: [0, 1, 0] }]]);
+    luna.registry.attach(luna.registry.spawn([[Transform, {}]]), root);
     return luna.invoke("scene.save", { root });
     """
 
@@ -89,9 +89,9 @@ returns = "luna-scene::Root"
 code = """
     import { scene, Transform } from "luna.scene";
     import { Prefab } from "luna.core";
-    const prefab = luna.world.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
+    const prefab = luna.registry.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
     const copy = luna.api(scene).instantiate({ prefab }).root;
-    return { prefab, copy, at: luna.world.get(copy, Transform).translation };
+    return { prefab, copy, at: luna.registry.get(copy, Transform).translation };
     """
 
 [entry luna.scene.v1.load kind=api]

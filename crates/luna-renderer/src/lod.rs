@@ -65,25 +65,25 @@ pub(crate) fn perspective(fov_y: f32, width: u32, height: u32, near: f32) -> (Ma
 /// `active` and no `target`, at its `luna-scene` pose), projected as the renderer draws it.
 /// `None` without a main camera.
 pub fn camera_ray(
-    world: &mut luna_ecs::World,
+    registry: &mut luna_ecs::Registry,
     pixel: [f32; 2],
     size: [u32; 2],
 ) -> Option<([f32; 3], [f32; 3])> {
     let mut main = None;
-    world
+    registry
         .query::<(
             luna_ecs::Entity,
             &luna_scene::GlobalTransform,
             &crate::Camera,
         )>()
-        .for_each(world, |(e, t, c)| {
+        .for_each(registry, |(e, t, c)| {
             let first = main.is_none_or(|(m, ..): (luna_ecs::Entity, _, _)| e < m);
             if first && c.active != 0 && c.target.is_none() {
                 main = Some((e, *t, *c));
             }
         });
     let (e, pose, camera) = main?;
-    let pose = luna_scene::render_pose(world, e).unwrap_or(pose);
+    let pose = luna_scene::render_pose(registry, e).unwrap_or(pose);
     let (_, rotation, eye) = pose.to_scale_rotation_translation();
     let [w, h] = size.map(|s| s.max(1));
     let (_, fov_y) = perspective(camera.fov_y, w, h, camera.near.max(1e-4));

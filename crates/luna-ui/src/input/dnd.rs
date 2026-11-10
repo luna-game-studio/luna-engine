@@ -6,7 +6,7 @@
 //! The source loses the pointer capture and never sees the release. The drag's state is
 //! [`UiDrag`] on the `luna.ui` singleton and its payload the singleton's [`DRAG_DATA`] blob.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{focus, hit};
 use crate::events::{CAUSE_API, emit, event};
@@ -53,33 +53,33 @@ component! {
 }
 
 /// Registers the drag components and gives the `luna.ui` singleton its `UiDrag`.
-pub(crate) fn init(world: &mut World) {
-    world.register::<UiDragSource>();
-    world.register::<UiDropTarget>();
-    world.register::<UiDrag>();
-    world.register_blob(DRAG_DATA);
-    if let Some(s) = settings_entity(world)
-        && world.get::<UiDrag>(s).is_none()
+pub(crate) fn init(registry: &mut Registry) {
+    registry.register::<UiDragSource>();
+    registry.register::<UiDropTarget>();
+    registry.register::<UiDrag>();
+    registry.register_blob(DRAG_DATA);
+    if let Some(s) = settings_entity(registry)
+        && registry.get::<UiDrag>(s).is_none()
     {
-        world.insert(s, (UiDrag::default(),));
+        registry.insert(s, (UiDrag::default(),));
     }
 }
 
 /// The drag state, if `luna.ui` keeps one.
-pub(crate) fn state(world: &mut World) -> Option<UiDrag> {
-    let s = settings_entity(world)?;
-    world.get::<UiDrag>(s).copied()
+pub(crate) fn state(registry: &mut Registry) -> Option<UiDrag> {
+    let s = settings_entity(registry)?;
+    registry.get::<UiDrag>(s).copied()
 }
 
-fn set_state(world: &mut World, d: UiDrag) {
-    if let Some(s) = settings_entity(world) {
-        world.insert(s, (d,));
+fn set_state(registry: &mut Registry, d: UiDrag) {
+    if let Some(s) = settings_entity(registry) {
+        registry.insert(s, (d,));
     }
 }
 
 /// Whether a drag is in progress.
-pub fn dragging(world: &mut World) -> bool {
-    state(world).is_some_and(|d| d.dragging)
+pub fn dragging(registry: &mut Registry) -> bool {
+    state(registry).is_some_and(|d| d.dragging)
 }
 
 /// What routing keeps of a press that may become a drag.
@@ -104,43 +104,43 @@ impl Arm {
     /// once the movement passes the threshold. Returns whether one started.
     pub fn motion(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         capture: Entity,
         delta: [f32; 2],
         cause: u32,
     ) -> bool {
-        if self.attempted || dragging(world) {
+        if self.attempted || dragging(registry) {
             return false;
         }
         self.accum = [self.accum[0] + delta[0], self.accum[1] + delta[1]];
-        let threshold = all::<UiSettings>(world)
+        let threshold = all::<UiSettings>(registry)
             .first()
             .map_or(10.0, |(_, s)| s.drag_threshold);
         if self.accum[0].hypot(self.accum[1]) <= threshold {
             return false;
         }
         self.attempted = true;
-        let Some(src) = source_from(world, capture) else {
+        let Some(src) = source_from(registry, capture) else {
             return false;
         };
-        let s = *world.get::<UiDragSource>(src).unwrap();
-        start(world, src, s.kind, s.preview, cause).is_ok()
+        let s = *registry.get::<UiDragSource>(src).unwrap();
+        start(registry, src, s.kind, s.preview, cause).is_ok()
     }
 }
 
 /// The first node from `e` up with a drag source, stopping at a node that stops the mouse and
 /// at a top-level node.
-fn source_from(world: &World, e: Entity) -> Option<Entity> {
+fn source_from(registry: &Registry, e: Entity) -> Option<Entity> {
     let mut n = e;
     loop {
-        if world.get::<UiDragSource>(n).is_some() {
+        if registry.get::<UiDragSource>(n).is_some() {
             return Some(n);
         }
-        if hit::filter(world, n) == MOUSE_STOP || hit::is_top(world, n) {
+        if hit::filter(registry, n) == MOUSE_STOP || hit::is_top(registry, n) {
             return None;
         }
-        match tree::parent(world, n) {
-            Some(p) if !hit::is_root(world, p) => n = p,
+        match tree::parent(registry, n) {
+            Some(p) if !hit::is_root(registry, p) => n = p,
             _ => return None,
         }
     }
@@ -151,12 +151,12 @@ fn source_from(world: &World, e: Entity) -> Option<Entity> {
 /// press drops it on the pressed node. Fails while another drag is in progress or when
 /// `source` is not a UI node.
 pub fn force_drag(
-    world: &mut World,
+    registry: &mut Registry,
     source: Entity,
     kind: u32,
     preview: Option<Entity>,
 ) -> Result<(), String> {
-    start(world, source, kind, preview, CAUSE_API)
+    start(registry, source, kind, preview, CAUSE_API)
 }
 
 /// A drag key on a pressed key or gamepad record (`is`: whether it is an input of an action):
@@ -164,25 +164,25 @@ pub fn force_drag(
 /// `owner` (its own source only) or drops the drag on it, whatever the point. Returns whether
 /// the record was used.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     owner: Option<Entity>,
     cause: u32,
-    is: &mut impl FnMut(&mut World, &str) -> bool,
+    is: &mut impl FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    if dragging(world) && is(world, "ui_cancel") {
-        drop_on(world, None, None, cause);
+    if dragging(registry) && is(registry, "ui_cancel") {
+        drop_on(registry, None, None, cause);
         return true;
     }
-    if !is(world, "ui_accessibility_drag_and_drop") {
+    if !is(registry, "ui_accessibility_drag_and_drop") {
         return false;
     }
     let Some(owner) = owner else {
         return false;
     };
-    if dragging(world) {
-        drop_on(world, Some(owner), None, cause);
-    } else if let Some(s) = world.get::<UiDragSource>(owner).copied() {
-        let _ = start(world, owner, s.kind, s.preview, cause);
+    if dragging(registry) {
+        drop_on(registry, Some(owner), None, cause);
+    } else if let Some(s) = registry.get::<UiDragSource>(owner).copied() {
+        let _ = start(registry, owner, s.kind, s.preview, cause);
     } else {
         return false;
     }
@@ -190,36 +190,36 @@ pub(crate) fn key(
 }
 
 /// Ends the drag in progress without a drop (Godot: `Viewport::gui_cancel_drag`).
-pub fn cancel_drag(world: &mut World) {
-    drop_on(world, None, None, CAUSE_API);
+pub fn cancel_drag(registry: &mut Registry) {
+    drop_on(registry, None, None, CAUSE_API);
 }
 
 /// Starts a drag of `source`'s [`DRAG_DATA`] as a payload of `kind`.
 fn start(
-    world: &mut World,
+    registry: &mut Registry,
     source: Entity,
     kind: u32,
     preview: Option<Entity>,
     cause: u32,
 ) -> Result<(), String> {
-    if dragging(world) {
+    if dragging(registry) {
         return Err("a drag is in progress".into());
     }
-    if world.get::<UiNode>(source).is_none() {
+    if registry.get::<UiNode>(source).is_none() {
         return Err(format!("entity {} is not a UI node", source.to_bits()));
     }
-    let blob = world.register_blob(DRAG_DATA);
-    let payload = world.blob(source, blob).unwrap_or_default().to_vec();
-    let s = settings_entity(world).ok_or("luna.ui is not loaded")?;
-    world.set_blob(s, blob, payload);
+    let blob = registry.register_blob(DRAG_DATA);
+    let payload = registry.blob(source, blob).unwrap_or_default().to_vec();
+    let s = settings_entity(registry).ok_or("luna.ui is not loaded")?;
+    registry.set_blob(s, blob, payload);
     if let Some(p) = preview {
-        let layer = preview_layer(world);
-        world.attach(p, layer, None).map_err(|e| e.to_string())?;
-        let at = pointer(world);
-        set_position(world, p, at, false)?;
+        let layer = preview_layer(registry);
+        registry.attach(p, layer, None).map_err(|e| e.to_string())?;
+        let at = pointer(registry);
+        set_position(registry, p, at, false)?;
     }
     set_state(
-        world,
+        registry,
         UiDrag {
             source: Some(source),
             preview,
@@ -229,10 +229,10 @@ fn start(
             successful: false,
         },
     );
-    let ev = event(world, "drag_begin", cause, source);
-    let name = world.symbol_name(luna_ecs::Symbol(kind)).unwrap_or("");
+    let ev = event(registry, "drag_begin", cause, source);
+    let name = registry.symbol_name(luna_ecs::Symbol(kind)).unwrap_or("");
     let name = name.as_bytes().to_vec();
-    emit(world, ev, &name);
+    emit(registry, ev, &name);
     Ok(())
 }
 
@@ -242,17 +242,17 @@ pub const PREVIEW_LAYER: i32 = 1 << 20;
 
 /// The root showing drag previews: a screen root at [`PREVIEW_LAYER`] that takes no input,
 /// made the first time a drag shows a preview.
-fn preview_layer(world: &mut World) -> Entity {
-    let found = all::<UiRoot>(world)
+fn preview_layer(registry: &mut Registry) -> Entity {
+    let found = all::<UiRoot>(registry)
         .into_iter()
         .find(|(_, r)| r.kind == ROOT_SCREEN && r.layer == PREVIEW_LAYER);
     if let Some((e, _)) = found {
         return e;
     }
-    let main = screen_root(world).and_then(|r| world.get::<UiRoot>(r).copied());
+    let main = screen_root(registry).and_then(|r| registry.get::<UiRoot>(r).copied());
     let main = main.unwrap_or_default();
-    let e = spawn_root(world, ROOT_SCREEN, main.size);
-    let r = world.get_mut::<UiRoot>(e).unwrap();
+    let e = spawn_root(registry, ROOT_SCREEN, main.size);
+    let r = registry.get_mut::<UiRoot>(e).unwrap();
     r.layer = PREVIEW_LAYER;
     r.scale = main.scale;
     r.flags |= ROOT_DISABLE_INPUT;
@@ -260,13 +260,13 @@ fn preview_layer(world: &mut World) -> Entity {
 }
 
 /// The pointer in the screen's logical units.
-pub(crate) fn pointer(world: &mut World) -> [f32; 2] {
-    let p = world
+pub(crate) fn pointer(registry: &mut Registry) -> [f32; 2] {
+    let p = registry
         .find_singleton(luna_platform_module::PLATFORM)
-        .and_then(|e| world.get::<luna_platform_module::PointerState>(e));
+        .and_then(|e| registry.get::<luna_platform_module::PointerState>(e));
     let [x, y] = p.map_or([0.0; 2], |p| [p.x, p.y]);
-    let scale = screen_root(world)
-        .and_then(|r| world.get::<UiRoot>(r))
+    let scale = screen_root(registry)
+        .and_then(|r| registry.get::<UiRoot>(r))
         .map_or(1.0, |r| r.scale);
     let scale = if scale > 0.0 { scale } else { 1.0 };
     [x / scale, y / scale]
@@ -277,10 +277,10 @@ pub(crate) const CAN_DROP: u8 = 7;
 pub(crate) const FORBIDDEN: u8 = 8;
 
 /// Whether `p` (in `e`'s rect space) lies in the drop area `area` of `e`.
-fn in_area(world: &World, e: Entity, area: [f32; 4], p: [f32; 2]) -> bool {
+fn in_area(registry: &Registry, e: Entity, area: [f32; 4], p: [f32; 2]) -> bool {
     let [x, y, mut w, mut h] = area;
     if w == 0.0 || h == 0.0 {
-        [w, h] = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+        [w, h] = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     }
     p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h
 }
@@ -290,7 +290,7 @@ fn in_area(world: &World, e: Entity, area: [f32; 4], p: [f32; 2]) -> bool {
 /// space; the walk stops at a node that stops the mouse and at a top-level node. With
 /// `notify`, every target of the payload's kind on the way gets a `drag_over` of that cause.
 fn accepting(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     d: &UiDrag,
     at: Option<[f32; 2]>,
@@ -298,29 +298,29 @@ fn accepting(
 ) -> Option<(Entity, [f32; 2])> {
     let mut n = e;
     loop {
-        let t = world.get::<UiDropTarget>(n).copied();
+        let t = registry.get::<UiDropTarget>(n).copied();
         if let Some(t) = t.filter(|t| {
-            d.kind != 0 && t.kinds.contains(&d.kind) && widgets::tabs::accepts(world, n, d)
+            d.kind != 0 && t.kinds.contains(&d.kind) && widgets::tabs::accepts(registry, n, d)
         }) {
             let p = match at {
-                Some(at) => hit::local(world, n, widgets::subviewport::into(world, n, at)),
+                Some(at) => hit::local(registry, n, widgets::subviewport::into(registry, n, at)),
                 None => Some([f32::INFINITY; 2]),
             };
             if let (Some(cause), Some([x, y])) = (notify, p) {
-                let mut ev = event(world, "drag_over", cause, n);
+                let mut ev = event(registry, "drag_over", cause, n);
                 ev.other = d.source;
                 ev.f = [x as f64, y as f64, 0.0, 0.0];
-                emit(world, ev, &[]);
+                emit(registry, ev, &[]);
             }
-            if let Some(p) = p.filter(|&p| at.is_none() || in_area(world, n, t.area, p)) {
+            if let Some(p) = p.filter(|&p| at.is_none() || in_area(registry, n, t.area, p)) {
                 return Some((n, p));
             }
         }
-        if hit::filter(world, n) == MOUSE_STOP || hit::is_top(world, n) {
+        if hit::filter(registry, n) == MOUSE_STOP || hit::is_top(registry, n) {
             return None;
         }
-        match tree::parent(world, n) {
-            Some(p) if !hit::is_root(world, p) => n = p,
+        match tree::parent(registry, n) {
+            Some(p) if !hit::is_root(registry, p) => n = p,
             _ => return None,
         }
     }
@@ -329,26 +329,26 @@ fn accepting(
 /// The pointer moved to `at` over `under` during a drag: marks the target that takes the
 /// payload there and returns the cursor to show, `None` off every node.
 pub(crate) fn over(
-    world: &mut World,
+    registry: &mut Registry,
     under: Option<Entity>,
     at: [f32; 2],
     cause: u32,
 ) -> Option<u8> {
-    let d = state(world)?;
-    if let Some(p) = d.preview.filter(|&p| world.contains(p)) {
-        let _ = set_position(world, p, at, false);
+    let d = state(registry)?;
+    if let Some(p) = d.preview.filter(|&p| registry.contains(p)) {
+        let _ = set_position(registry, p, at, false);
     }
-    let under = under.map(|u| widgets::subviewport::drop_node(world, u));
-    let found = under.and_then(|u| accepting(world, u, &d, Some(at), Some(cause)));
+    let under = under.map(|u| widgets::subviewport::drop_node(registry, u));
+    let found = under.and_then(|u| accepting(registry, u, &d, Some(at), Some(cause)));
     let target = found.map(|(t, _)| t);
     if target != d.target {
         if let Some(old) = d.target {
-            focus::set_state(world, old, STATE_DRAG_OVER, false);
+            focus::set_state(registry, old, STATE_DRAG_OVER, false);
         }
         if let Some(new) = target {
-            focus::set_state(world, new, STATE_DRAG_OVER, true);
+            focus::set_state(registry, new, STATE_DRAG_OVER, true);
         }
-        set_state(world, UiDrag { target, ..d });
+        set_state(registry, UiDrag { target, ..d });
     }
     under.map(|_| {
         if target.is_some() {
@@ -361,40 +361,40 @@ pub(crate) fn over(
 
 /// Ends the drag with a drop on `on` at `at` (root units; `None` for a keyboard drop), or
 /// without one when `on` is `None` or nothing there takes the payload.
-pub(crate) fn drop_on(world: &mut World, on: Option<Entity>, at: Option<[f32; 2]>, cause: u32) {
-    let Some(d) = state(world).filter(|d| d.dragging) else {
+pub(crate) fn drop_on(registry: &mut Registry, on: Option<Entity>, at: Option<[f32; 2]>, cause: u32) {
+    let Some(d) = state(registry).filter(|d| d.dragging) else {
         return;
     };
-    let on = on.map(|e| widgets::subviewport::drop_node(world, e));
-    let found = on.and_then(|e| accepting(world, e, &d, at, None));
-    let blob = world.register_blob(DRAG_DATA);
-    let s = settings_entity(world).expect("a drag implies luna.ui");
-    let payload = world.blob(s, blob).unwrap_or_default().to_vec();
+    let on = on.map(|e| widgets::subviewport::drop_node(registry, e));
+    let found = on.and_then(|e| accepting(registry, e, &d, at, None));
+    let blob = registry.register_blob(DRAG_DATA);
+    let s = settings_entity(registry).expect("a drag implies luna.ui");
+    let payload = registry.blob(s, blob).unwrap_or_default().to_vec();
     if let Some((t, [x, y])) = found {
-        let mut ev = event(world, "dropped", cause, t);
+        let mut ev = event(registry, "dropped", cause, t);
         ev.other = d.source;
         ev.f = [x as f64, y as f64, 0.0, 0.0];
-        emit(world, ev, &payload);
-        widgets::tabs::dropped(world, t, &d, &payload, [x, y], cause);
+        emit(registry, ev, &payload);
+        widgets::tabs::dropped(registry, t, &d, &payload, [x, y], cause);
     }
     if let Some(t) = d.target {
-        focus::set_state(world, t, STATE_DRAG_OVER, false);
+        focus::set_state(registry, t, STATE_DRAG_OVER, false);
     }
-    if let Some(p) = d.preview.filter(|&p| world.contains(p)) {
-        let _ = world.detach(p);
+    if let Some(p) = d.preview.filter(|&p| registry.contains(p)) {
+        let _ = registry.detach(p);
     }
-    world.set_blob(s, blob, Vec::new());
+    registry.set_blob(s, blob, Vec::new());
     let successful = found.is_some();
     set_state(
-        world,
+        registry,
         UiDrag {
             successful,
             ..UiDrag::default()
         },
     );
     if let Some(src) = d.source {
-        let mut ev = event(world, "drag_end", cause, src);
+        let mut ev = event(registry, "drag_end", cause, src);
         ev.i[0] = successful as i64;
-        emit(world, ev, &[]);
+        emit(registry, ev, &[]);
     }
 }

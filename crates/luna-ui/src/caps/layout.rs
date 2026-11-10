@@ -2,14 +2,14 @@
 
 use luna_app::reflect;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::{Component, Entity, World};
+use luna_ecs::{Component, Entity, Registry};
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_schema, node_at};
 use crate::layout::arrangers::Arranger;
 use crate::*;
 
-fn reflected<T: Component>(w: &World, v: &T) -> Value {
+fn reflected<T: Component>(w: &Registry, v: &T) -> Value {
     // SAFETY: a component is plain data of exactly its descriptor's size.
     let bytes = unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) };
     reflect::read(w, &T::descriptor(), bytes).unwrap()
@@ -19,7 +19,7 @@ fn rect_json(r: &UiRect) -> Value {
     json!({"position": r.position, "size": r.size})
 }
 
-fn arranger_json(w: &World, a: &Arranger) -> Value {
+fn arranger_json(w: &Registry, a: &Arranger) -> Value {
     match a {
         Arranger::Box(b) => json!({"box": reflected(w, b)}),
         Arranger::Center(c) => json!({"center": reflected(w, c)}),
@@ -59,7 +59,7 @@ fn arranger_json(w: &World, a: &Arranger) -> Value {
 
 fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = node_at(app, &args, "entity")?;
-    let w = &app.world;
+    let w = &app.registry;
     let place = w.get::<UiPlace>(e).copied().unwrap_or_default();
     let m = w.get::<UiMeasure>(e).copied().unwrap_or_default();
     let rect = w.get::<UiRect>(e).copied().unwrap_or_default();
@@ -98,7 +98,7 @@ fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
     let s = crate::layout::LAYOUT_STATS
-        .read(&app.world)
+        .read(&app.registry)
         .map(|s| *s)
         .unwrap_or_default();
     Ok(json!({"layout": {
@@ -111,7 +111,7 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
         "arrange_ms": s.arrange_ms,
         "shaped_paragraphs": s.shaped_paragraphs,
         "rebuilt": s.rebuilt,
-    }, "draw": super::draw::stats(&app.world)}))
+    }, "draw": super::draw::stats(&app.registry)}))
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {

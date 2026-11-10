@@ -9,7 +9,7 @@
 //! sets their ranges, and shows the scroll hints (texture rect parts `hint_top_left`,
 //! `hint_bottom_right`) and the focus ring (a panel part `focus` drawn over the content).
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_TOUCH, INPUT_WHEEL, InputEvent, KeyboardState, MOD_SHIFT,
     PLATFORM,
@@ -158,7 +158,7 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, OK, WRONG_PHASE};
-    let scroller = |w: &World, e: Option<Entity>| {
+    let scroller = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| {
             w.contains(e) && w.get::<UiScroll>(e).is_some() && w.get::<UiNode>(e).is_some()
         })
@@ -168,7 +168,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<ScrollSet>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match scroller(w, i.node) {
@@ -183,7 +183,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<ScrollEnsure>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match (scroller(w, i.node), i.control.filter(|&c| w.contains(c))) {
@@ -199,13 +199,13 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&ScrollDone {})
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiScroll>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiScroll>();
 }
 
 /// Defines the kind `scroll_container` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "scroll_container", "ScrollContainer") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "scroll_container", "ScrollContainer") {
         let mouse = UiMouse {
             filter: MOUSE_PASS,
             ..UiMouse::default()
@@ -214,13 +214,13 @@ pub(crate) fn define_kinds(world: &mut World) {
             clip_contents: true,
             ..UiCanvas::default()
         };
-        world.insert(e, (UiScroll::default(), mouse, canvas));
+        registry.insert(e, (UiScroll::default(), mouse, canvas));
     }
 }
 
 /// The theme items a scroll container reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiScroll>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -236,31 +236,31 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn scroll_of(world: &World, e: Entity) -> Result<UiScroll, String> {
-    world
+fn scroll_of(registry: &Registry, e: Entity) -> Result<UiScroll, String> {
+    registry
         .get::<UiScroll>(e)
         .copied()
-        .filter(|_| world.get::<UiNode>(e).is_some())
+        .filter(|_| registry.get::<UiNode>(e).is_some())
         .ok_or_else(|| format!("entity {} is no scroll container", e.to_bits()))
 }
 
 /// Writes `v` unless `e` holds it already; returns whether it wrote.
-fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -> bool {
-    let differs = world.get::<T>(e) != Some(&v);
+fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) -> bool {
+    let differs = registry.get::<T>(e) != Some(&v);
     if differs {
-        world.insert(e, (v,));
+        registry.insert(e, (v,));
     }
     differs
 }
 
 /// The parts of scroll container `e` in `PARTS` order, when it has them all.
-fn find_parts(world: &World, e: Entity) -> Option<[Entity; 5]> {
-    let kids = tree::children(world, e);
+fn find_parts(registry: &Registry, e: Entity) -> Option<[Entity; 5]> {
+    let kids = tree::children(registry, e);
     let mut out = [e; 5];
     for (i, name) in PARTS.iter().enumerate() {
-        let sym = world.symbol(name)?.0;
+        let sym = registry.symbol(name)?.0;
         out[i] = *kids.iter().find(|&&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(e) && p.part == sym)
         })?;
@@ -269,24 +269,24 @@ fn find_parts(world: &World, e: Entity) -> Option<[Entity; 5]> {
 }
 
 /// The parts of scroll container `e`, spawned when missing and kept after its content.
-fn ensure_parts(world: &mut World, e: Entity) -> [Entity; 5] {
-    let kids = tree::children(world, e);
+fn ensure_parts(registry: &mut Registry, e: Entity) -> [Entity; 5] {
+    let kids = tree::children(registry, e);
     let mut out = [e; 5];
     for (i, name) in PARTS.iter().enumerate() {
-        let sym = world.intern(name).0;
+        let sym = registry.intern(name).0;
         let found = kids.iter().copied().find(|&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(e) && p.part == sym)
         });
         out[i] = match found {
             Some(p) => p,
-            None => spawn_part(world, e, name, sym),
+            None => spawn_part(registry, e, name, sym),
         };
     }
-    if !tree::children(world, e).ends_with(&out) {
+    if !tree::children(registry, e).ends_with(&out) {
         for p in out {
-            world
+            registry
                 .attach(p, e, None)
                 .expect("a scroll container part attaches to its container");
         }
@@ -294,17 +294,17 @@ fn ensure_parts(world: &mut World, e: Entity) -> [Entity; 5] {
     out
 }
 
-fn spawn_part(world: &mut World, e: Entity, name: &str, part: u32) -> Entity {
+fn spawn_part(registry: &mut Registry, e: Entity, name: &str, part: u32) -> Entity {
     let kind = match name {
         H_SCROLL_PART => "hscroll_bar",
         V_SCROLL_PART => "vscroll_bar",
         FOCUS_PART => "panel",
         _ => "texture_rect",
     };
-    let p = spawn(world, kind, Some(e)).expect("a scroll container is a node");
-    world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-    world.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
-    world.insert(
+    let p = spawn(registry, kind, Some(e)).expect("a scroll container is a node");
+    registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+    registry.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
+    registry.insert(
         p,
         (UiPart {
             owner: Some(e),
@@ -312,112 +312,112 @@ fn spawn_part(world: &mut World, e: Entity, name: &str, part: u32) -> Entity {
         },),
     );
     if !matches!(name, H_SCROLL_PART | V_SCROLL_PART) {
-        world.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
-        world.get_mut::<UiCanvas>(p).unwrap().visible = false;
+        registry.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
+        registry.get_mut::<UiCanvas>(p).unwrap().visible = false;
     }
     if kind == "texture_rect" {
-        world.get_mut::<UiTextureRect>(p).unwrap().expand_mode = EXPAND_IGNORE_SIZE;
+        registry.get_mut::<UiTextureRect>(p).unwrap().expand_mode = EXPAND_IGNORE_SIZE;
     }
     p
 }
 
 /// The horizontal and vertical scroll bars of scroll container `e` (Godot's `get_h_scroll_bar`
 /// and `get_v_scroll_bar`), spawned with its other parts when it has none yet.
-pub fn scroll_bars(world: &mut World, e: Entity) -> Result<[Entity; 2], String> {
-    scroll_of(world, e)?;
-    let p = ensure_parts(world, e);
+pub fn scroll_bars(registry: &mut Registry, e: Entity) -> Result<[Entity; 2], String> {
+    scroll_of(registry, e)?;
+    let p = ensure_parts(registry, e);
     Ok([p[2], p[3]])
 }
 
-fn bar_value(world: &World, bar: Entity) -> f64 {
-    world.get::<UiRange>(bar).map_or(0.0, |r| r.value)
+fn bar_value(registry: &Registry, bar: Entity) -> f64 {
+    registry.get::<UiRange>(bar).map_or(0.0, |r| r.value)
 }
 
 /// The scroll position of scroll container `e` in whole pixels (Godot's `get_h_scroll`,
 /// `get_v_scroll`): its bars' values, truncated.
-pub fn scroll_offset(world: &mut World, e: Entity) -> Result<[i32; 2], String> {
-    let [h, v] = scroll_bars(world, e)?;
-    Ok([bar_value(world, h) as i32, bar_value(world, v) as i32])
+pub fn scroll_offset(registry: &mut Registry, e: Entity) -> Result<[i32; 2], String> {
+    let [h, v] = scroll_bars(registry, e)?;
+    Ok([bar_value(registry, h) as i32, bar_value(registry, v) as i32])
 }
 
 /// Scrolls scroll container `e` along `axis` (0 horizontal, 1 vertical) to `px`, clamped to the
 /// bar's range (Godot's `set_h_scroll` / `set_v_scroll`): the bar emits `value_changed` when it
 /// moved, and a finger drag or fling ends (`scroll_ended` when it had scrolled).
-pub fn set_scroll(world: &mut World, e: Entity, axis: usize, px: i32) -> Result<(), String> {
+pub fn set_scroll(registry: &mut Registry, e: Entity, axis: usize, px: i32) -> Result<(), String> {
     if axis > 1 {
         return Err(format!("axis {axis} is not 0 or 1"));
     }
-    let bars = scroll_bars(world, e)?;
-    range::set(world, bars[axis], px as f64, Some(events::CAUSE_API))?;
-    cancel_drag(world, e, events::CAUSE_API);
+    let bars = scroll_bars(registry, e)?;
+    range::set(registry, bars[axis], px as f64, Some(events::CAUSE_API))?;
+    cancel_drag(registry, e, events::CAUSE_API);
     Ok(())
 }
 
 /// Whether `a` is a strict UI ancestor of `b`.
-fn is_ancestor(world: &World, a: Entity, b: Entity) -> bool {
-    std::iter::successors(tree::parent(world, b), |&x| tree::parent(world, x)).any(|x| x == a)
+fn is_ancestor(registry: &Registry, a: Entity, b: Entity) -> bool {
+    std::iter::successors(tree::parent(registry, b), |&x| tree::parent(registry, x)).any(|x| x == a)
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
-fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
-fn shown(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_some_and(|c| c.visible)
+fn shown(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_some_and(|c| c.visible)
 }
 
 /// Scrolls scroll container `e` by the least that shows descendant `c` whole, from the last
 /// layout (Godot's `ensure_control_visible`); a control larger than the view shows its end.
-pub fn ensure_control_visible(world: &mut World, e: Entity, c: Entity) -> Result<(), String> {
-    scroll_of(world, e)?;
-    if !is_ancestor(world, e, c) {
+pub fn ensure_control_visible(registry: &mut Registry, e: Entity, c: Entity) -> Result<(), String> {
+    scroll_of(registry, e)?;
+    if !is_ancestor(registry, e, c) {
         return Err(format!(
             "entity {} is not inside the scroll container",
             c.to_bits()
         ));
     }
-    let [h, v] = scroll_bars(world, e)?;
-    let [a, b, cc, d, x, y] = world.get::<UiGlobal>(c).map_or(IDENTITY, |g| g.xform);
-    let cs = size_of(world, c);
+    let [h, v] = scroll_bars(registry, e)?;
+    let [a, b, cc, d, x, y] = registry.get::<UiGlobal>(c).map_or(IDENTITY, |g| g.xform);
+    let cs = size_of(registry, c);
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for [px, py] in [[0.0, 0.0], [cs[0], 0.0], [0.0, cs[1]], cs] {
         let root = [a * px + cc * py + x, b * px + d * py + y];
-        let p = input::local_point(world, e, root).unwrap_or(root);
+        let p = input::local_point(registry, e, root).unwrap_or(root);
         for i in 0..2 {
             lo[i] = lo[i].min(p[i]);
             hi[i] = hi[i].max(p[i]);
         }
     }
-    let size = size_of(world, e);
-    let side = if shown(world, v) {
-        size_of(world, v)[0]
+    let size = size_of(registry, e);
+    let side = if shown(registry, v) {
+        size_of(registry, v)[0]
     } else {
         0.0
     };
-    let bottom = if shown(world, h) {
-        size_of(world, h)[1]
+    let bottom = if shown(registry, h) {
+        size_of(registry, h)[1]
     } else {
         0.0
     };
-    let rtl = is_rtl(world, e);
+    let rtl = is_rtl(registry, e);
     let dx = (lo[0] - if rtl { side } else { 0.0 })
         .min(0.0)
         .max(hi[0] - size[0] + if rtl { 0.0 } else { side });
     let dy = lo[1].min(0.0).max(hi[1] - size[1] + bottom);
-    let [sh, sv] = scroll_offset(world, e)?;
-    set_scroll(world, e, 0, (sh as f32 + dx) as i32)?;
-    set_scroll(world, e, 1, (sv as f32 + dy) as i32)
+    let [sh, sv] = scroll_offset(registry, e)?;
+    set_scroll(registry, e, 0, (sh as f32 + dx) as i32)?;
+    set_scroll(registry, e, 1, (sv as f32 + dy) as i32)
 }
 
-fn margins_of(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    let b = value(world, e, DATA_STYLEBOX, name).entity();
-    let sb = b.and_then(|b| StyleBox::get(world, b));
+fn margins_of(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    let b = value(registry, e, DATA_STYLEBOX, name).entity();
+    let sb = b.and_then(|b| StyleBox::get(registry, b));
     std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s)))
 }
 
@@ -449,22 +449,22 @@ pub struct Scroll {
 }
 
 impl Scroll {
-    pub fn of(world: &World, e: Entity, s: &UiScroll) -> Scroll {
-        let mut margins = margins_of(world, e, "panel");
+    pub fn of(registry: &Registry, e: Entity, s: &UiScroll) -> Scroll {
+        let mut margins = margins_of(registry, e, "panel");
         let panel_min = [margins[0] + margins[2], margins[1] + margins[3]];
         if s.draw_focus_border {
-            let focus = margins_of(world, e, "focus");
+            let focus = margins_of(registry, e, "focus");
             for (m, f) in margins.iter_mut().zip(focus) {
                 *m = m.max(f);
             }
         }
-        let parts = find_parts(world, e);
+        let parts = find_parts(registry, e);
         let bar = |i: usize| parts.map(|p| p[2 + i]);
-        let kid = |i: usize| bar(i).map(|b| layout::arrangers::kid(world, b));
-        let sep = |name| value(world, e, DATA_CONSTANT, name).int() as f32;
+        let kid = |i: usize| bar(i).map(|b| layout::arrangers::kid(registry, b));
+        let sep = |name| value(registry, e, DATA_CONSTANT, name).int() as f32;
         let hint = |name| {
-            let t = value(world, e, DATA_ICON, name).entity();
-            texture_size(world, t).map(|v| v as f32)
+            let t = value(registry, e, DATA_ICON, name).entity();
+            texture_size(registry, t).map(|v| v as f32)
         };
         Scroll {
             modes: [s.horizontal_mode, s.vertical_mode],
@@ -472,11 +472,11 @@ impl Scroll {
             panel_min,
             bar_min: [0, 1].map(|i| kid(i).map_or([0.0; 2], |k| k.measure.min)),
             bar_bound: [0, 1].map(|i| kid(i).map_or([0.0; 2], |k| k.bound_min())),
-            bar_shown: [0, 1].map(|i| bar(i).is_some_and(|b| shown(world, b))),
+            bar_shown: [0, 1].map(|i| bar(i).is_some_and(|b| shown(registry, b))),
             sep: [sep("scrollbar_h_separation"), sep("scrollbar_v_separation")],
             scroll: s.scroll,
-            values: [0, 1].map(|i| bar(i).map_or(0.0, |b| bar_value(world, b))),
-            max: world.get::<UiMeasure>(e).map_or([-1.0; 2], |m| m.max),
+            values: [0, 1].map(|i| bar(i).map_or(0.0, |b| bar_value(registry, b))),
+            max: registry.get::<UiMeasure>(e).map_or([-1.0; 2], |m| m.max),
             hint_mode: s.hint_mode,
             hint_size: [hint("scroll_hint_vertical"), hint("scroll_hint_horizontal")],
         }
@@ -630,14 +630,14 @@ impl Scroll {
 /// along the bottom and the end edge inside the margins, the hints at the edges and the focus
 /// ring over everything.
 pub(crate) fn place_parts(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     sc: &Scroll,
     size: [f32; 2],
     rtl: bool,
     kids: &[Kid],
 ) -> Vec<(Entity, UiRect)> {
-    let Some([tl, br, h, v, focus]) = find_parts(world, e) else {
+    let Some([tl, br, h, v, focus]) = find_parts(registry, e) else {
         return vec![];
     };
     let biggest = largest(kids, |k| k.bound_min());
@@ -684,56 +684,56 @@ pub(crate) fn place_parts(
 }
 
 /// The node whose UI root `e` is in holds the focus, when it shows it.
-fn focus_in(world: &World, e: Entity) -> Option<Entity> {
-    let top = std::iter::successors(Some(e), |&x| tree::parent(world, x)).last()?;
-    input::focus_owner(world, top)
+fn focus_in(registry: &Registry, e: Entity) -> Option<Entity> {
+    let top = std::iter::successors(Some(e), |&x| tree::parent(registry, x)).last()?;
+    input::focus_owner(registry, top)
 }
 
-fn time_delta(world: &World) -> f32 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+fn time_delta(registry: &Registry) -> f32 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta as f32)
 }
 
 /// Before layout: keeps every scroll container's parts and bar steps, runs flings and finger
 /// sampling, follows the focus and moves the content to the bars' values.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every scroll container is visited each frame; follow change logs when scroll
     // containers are many.
-    let dt = time_delta(world);
-    for (e, s) in all::<UiScroll>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    let dt = time_delta(registry);
+    for (e, s) in all::<UiScroll>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let parts = ensure_parts(world, e);
+        let parts = ensure_parts(registry, e);
         for (i, &bar) in parts[2..4].iter().enumerate() {
-            if let Some(&b) = world.get::<UiScrollBar>(bar) {
+            if let Some(&b) = registry.get::<UiScrollBar>(bar) {
                 let custom_step = s.custom_step[i] as f64;
-                put(world, bar, UiScrollBar { custom_step, ..b });
+                put(registry, bar, UiScrollBar { custom_step, ..b });
             }
         }
         if dt > 0.0 {
-            tick(world, e, parts[2], parts[3], dt);
+            tick(registry, e, parts[2], parts[3], dt);
         }
-        follow(world, e);
-        let s = *world.get::<UiScroll>(e).unwrap();
+        follow(registry, e);
+        let s = *registry.get::<UiScroll>(e).unwrap();
         let scroll = [
-            bar_value(world, parts[2]) as i32,
-            bar_value(world, parts[3]) as i32,
+            bar_value(registry, parts[2]) as i32,
+            bar_value(registry, parts[3]) as i32,
         ];
-        put(world, e, UiScroll { scroll, ..s });
+        put(registry, e, UiScroll { scroll, ..s });
     }
 }
 
 /// Scrolls a newly focused descendant into view while `follow_focus`.
-fn follow(world: &mut World, e: Entity) {
-    let s = *world.get::<UiScroll>(e).unwrap();
-    let owner = focus_in(world, e).filter(|&o| is_ancestor(world, e, o));
+fn follow(registry: &mut Registry, e: Entity) {
+    let s = *registry.get::<UiScroll>(e).unwrap();
+    let owner = focus_in(registry, e).filter(|&o| is_ancestor(registry, e, o));
     if owner == s.followed {
         return;
     }
     put(
-        world,
+        registry,
         e,
         UiScroll {
             followed: owner,
@@ -743,14 +743,14 @@ fn follow(world: &mut World, e: Entity) {
     if let Some(o) = owner
         && s.follow_focus
     {
-        let _ = ensure_control_visible(world, e, o);
+        let _ = ensure_control_visible(registry, e, o);
     }
 }
 
 /// One frame of finger scrolling: while the finger is down, how fast it moved; after a fling,
 /// the content glides on, slowing down, until both axes stop or reach an end.
-fn tick(world: &mut World, e: Entity, h: Entity, v: Entity, dt: f32) {
-    let mut s = *world.get::<UiScroll>(e).unwrap();
+fn tick(registry: &mut Registry, e: Entity, h: Entity, v: Entity, dt: f32) {
+    let mut s = *registry.get::<UiScroll>(e).unwrap();
     if !s.touching {
         return;
     }
@@ -762,14 +762,14 @@ fn tick(world: &mut World, e: Entity, h: Entity, v: Entity, dt: f32) {
         s.since_motion += dt;
         // shortcut: the finger state lives in `UiScroll`, so a held finger re-sorts the container
         // each frame; move it to a component layout does not track when content gets large.
-        put(world, e, s);
+        put(registry, e, s);
         return;
     }
     let bars = [h, v];
     let mut off = [false; 2];
     let mut pos = [0.0f32; 2];
     for i in 0..2 {
-        let r = world.get::<UiRange>(bars[i]).copied().unwrap_or_default();
+        let r = registry.get::<UiRange>(bars[i]).copied().unwrap_or_default();
         pos[i] = r.value as f32 + s.drag_speed[i] * dt;
         let end = (r.max - r.page) as f32;
         if pos[i] < 0.0 {
@@ -784,26 +784,26 @@ fn tick(world: &mut World, e: Entity, h: Entity, v: Entity, dt: f32) {
     let modes = [s.horizontal_mode, s.vertical_mode];
     for i in 0..2 {
         if modes[i] != SCROLL_MODE_DISABLED {
-            range::scroll_to(world, bars[i], pos[i] as f64, events::CAUSE_API);
+            range::scroll_to(registry, bars[i], pos[i] as f64, events::CAUSE_API);
         }
         let sign = if s.drag_speed[i] < 0.0 { -1.0 } else { 1.0 };
         let left = s.drag_speed[i].abs() - DECELERATION * dt;
         off[i] |= left < 0.0;
         s.drag_speed[i] = sign * left;
     }
-    put(world, e, s);
+    put(registry, e, s);
     if off[0] && off[1] {
-        cancel_drag(world, e, events::CAUSE_API);
+        cancel_drag(registry, e, events::CAUSE_API);
     }
 }
 
 /// Ends a finger drag or fling (Godot's `_cancel_drag`); `scroll_ended` when it had scrolled.
-fn cancel_drag(world: &mut World, e: Entity, cause: u32) {
-    let Some(&s) = world.get::<UiScroll>(e) else {
+fn cancel_drag(registry: &mut Registry, e: Entity, cause: u32) {
+    let Some(&s) = registry.get::<UiScroll>(e) else {
         return;
     };
     put(
-        world,
+        registry,
         e,
         UiScroll {
             touching: false,
@@ -817,21 +817,21 @@ fn cancel_drag(world: &mut World, e: Entity, cause: u32) {
         },
     );
     if s.beyond_deadzone {
-        let ev = events::event(world, "scroll_ended", cause, e);
-        events::emit(world, ev, &[]);
+        let ev = events::event(registry, "scroll_ended", cause, e);
+        events::emit(registry, ev, &[]);
     }
 }
 
 /// A finger drag starts scrolling: presses below the container end (Godot's
 /// `NOTIFICATION_SCROLL_BEGIN`), then `scroll_started`.
-fn begin_scroll(world: &mut World, e: Entity, cause: u32) {
-    let mut stack = tree::children(world, e);
+fn begin_scroll(registry: &mut Registry, e: Entity, cause: u32) {
+    let mut stack = tree::children(registry, e);
     while let Some(d) = stack.pop() {
-        widgets::button::end_press(world, d, cause);
-        stack.extend(tree::children(world, d));
+        widgets::button::end_press(registry, d, cause);
+        stack.extend(tree::children(registry, d));
     }
-    let ev = events::event(world, "scroll_started", cause, e);
-    events::emit(world, ev, &[]);
+    let ev = events::event(registry, "scroll_started", cause, e);
+    events::emit(registry, ev, &[]);
 }
 
 fn cause_of(r: &InputEvent) -> u32 {
@@ -842,32 +842,32 @@ fn cause_of(r: &InputEvent) -> u32 {
     }
 }
 
-fn shift_held(world: &World) -> bool {
+fn shift_held(registry: &Registry) -> bool {
     // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
-    world
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .is_some_and(|k| k.modifiers & MOD_SHIFT != 0)
 }
 
 /// Scrolls `bar` by `pages` eighths of its page.
-fn by_pages(world: &mut World, bar: Entity, pages: f64, cause: u32) {
-    let page = world.get::<UiRange>(bar).map_or(0.0, |r| r.page);
-    range::scroll(world, bar, page / PAGE_DIVISOR * pages, cause);
+fn by_pages(registry: &mut Registry, bar: Entity, pages: f64, cause: u32) {
+    let page = registry.get::<UiRange>(bar).map_or(0.0, |r| r.page);
+    range::scroll(registry, bar, page / PAGE_DIVISOR * pages, cause);
 }
 
 /// Pointer input on scroll container `e`: the wheel and pan gestures scroll it, a finger drags
 /// it. Returns whether the record moved it (so a container at its end lets the wheel go on to
 /// the one around it).
-pub(crate) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&s) = world.get::<UiScroll>(e) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, rec: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&s) = registry.get::<UiScroll>(e) else {
         return false;
     };
-    let Some(parts) = find_parts(world, e) else {
+    let Some(parts) = find_parts(registry, e) else {
         return false;
     };
     let [h, v] = [parts[2], parts[3]];
-    let before = [bar_value(world, h), bar_value(world, v)];
+    let before = [bar_value(registry, h), bar_value(registry, v)];
     let enabled = [
         s.horizontal_mode != SCROLL_MODE_DISABLED,
         s.vertical_mode != SCROLL_MODE_DISABLED,
@@ -875,46 +875,46 @@ pub(crate) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
     let cause = cause_of(rec);
     match rec.kind {
         INPUT_WHEEL => {
-            let swap = s.horizontal_by_default != shift_held(world);
+            let swap = s.horizontal_by_default != shift_held(registry);
             // Up and down scroll vertically unless swapped or the vertical bar is hidden.
             if rec.dy != 0.0 {
                 let pages = -rec.dy.signum() as f64 * rec.dy.abs() as f64;
-                let v_hidden = !shown(world, v) && s.vertical_mode != SCROLL_MODE_SHOW_NEVER;
+                let v_hidden = !shown(registry, v) && s.vertical_mode != SCROLL_MODE_SHOW_NEVER;
                 if enabled[0] && swap || v_hidden {
-                    by_pages(world, h, pages, cause);
+                    by_pages(registry, h, pages, cause);
                 } else if enabled[1] {
-                    by_pages(world, v, pages, cause);
+                    by_pages(registry, v, pages, cause);
                 }
             }
             if rec.dx != 0.0 {
                 let pages = rec.dx as f64;
-                let h_hidden = !shown(world, h) && s.horizontal_mode != SCROLL_MODE_SHOW_NEVER;
+                let h_hidden = !shown(registry, h) && s.horizontal_mode != SCROLL_MODE_SHOW_NEVER;
                 if enabled[1] && swap || h_hidden {
-                    by_pages(world, v, pages, cause);
+                    by_pages(registry, v, pages, cause);
                 } else if enabled[0] {
-                    by_pages(world, h, pages, cause);
+                    by_pages(registry, h, pages, cause);
                 }
             }
         }
         INPUT_PAN => {
             if enabled[0] {
-                by_pages(world, h, rec.dx as f64, cause);
+                by_pages(registry, h, rec.dx as f64, cause);
             }
             if enabled[1] {
-                by_pages(world, v, rec.dy as f64, cause);
+                by_pages(registry, v, rec.dy as f64, cause);
             }
         }
-        INPUT_TOUCH => touch(world, e, s, rec, at, enabled, before),
+        INPUT_TOUCH => touch(registry, e, s, rec, at, enabled, before),
         _ => return false,
     }
-    let after = [bar_value(world, h), bar_value(world, v)];
+    let after = [bar_value(registry, h), bar_value(registry, v)];
     after != before
 }
 
 /// A finger on scroll container `e` (the first one down drives it): down starts a drag, moves
 /// past the dead zone scroll by the finger's travel, lifting it flings the content on.
 fn touch(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     mut s: UiScroll,
     rec: &InputEvent,
@@ -922,7 +922,7 @@ fn touch(
     enabled: [bool; 2],
     from: [f64; 2],
 ) {
-    let (down, up) = input::touch_phase(world, rec);
+    let (down, up) = input::touch_phase(registry, rec);
     let finger = rec.id + 1;
     let cause = cause_of(rec);
     if down {
@@ -930,11 +930,11 @@ fn touch(
             return;
         }
         if s.touching {
-            cancel_drag(world, e, cause);
-            s = *world.get::<UiScroll>(e).unwrap();
+            cancel_drag(registry, e, cause);
+            s = *registry.get::<UiScroll>(e).unwrap();
         }
         put(
-            world,
+            registry,
             e,
             UiScroll {
                 finger,
@@ -956,14 +956,14 @@ fn touch(
         return;
     }
     if up {
-        put(world, e, UiScroll { finger: 0, ..s });
+        put(registry, e, UiScroll { finger: 0, ..s });
         if s.touching {
             if s.drag_speed == [0.0; 2] {
-                cancel_drag(world, e, cause);
+                cancel_drag(registry, e, cause);
             } else {
-                let s = *world.get::<UiScroll>(e).unwrap();
+                let s = *registry.get::<UiScroll>(e).unwrap();
                 put(
-                    world,
+                    registry,
                     e,
                     UiScroll {
                         decelerating: true,
@@ -986,44 +986,44 @@ fn touch(
     let past = (0..2).any(|i| enabled[i] && s.drag_accum[i].abs() > dead);
     if s.beyond_deadzone || past {
         if !s.beyond_deadzone {
-            put(world, e, s);
-            begin_scroll(world, e, cause);
+            put(registry, e, s);
+            begin_scroll(registry, e, cause);
             s.beyond_deadzone = true;
             s.drag_accum = motion.map(|m| -m);
         }
-        let Some(parts) = find_parts(world, e) else {
+        let Some(parts) = find_parts(registry, e) else {
             return;
         };
         for i in 0..2 {
             if enabled[i] {
                 let to = (s.drag_from[i] + s.drag_accum[i]) as f64;
-                range::scroll_to(world, parts[2 + i], to, cause);
+                range::scroll_to(registry, parts[2 + i], to, cause);
             } else {
                 s.drag_accum[i] = 0.0;
             }
         }
         s.since_motion = 0.0;
     }
-    put(world, e, s);
+    put(registry, e, s);
 }
 
 /// After layout: shows the bars the content needs and sets their ranges, places the content
 /// at the bars' values, and shows the hints and the focus ring. Returns whether anything a
 /// layout reads changed.
-pub(crate) fn after_layout(world: &mut World) -> bool {
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
     let mut changed = false;
-    for (e, s) in all::<UiScroll>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, s) in all::<UiScroll>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let Some([tl, br, h, v, focus]) = find_parts(world, e) else {
+        let Some([tl, br, h, v, focus]) = find_parts(registry, e) else {
             continue;
         };
-        let sc = Scroll::of(world, e, &s);
-        let size = size_of(world, e);
-        let kids: Vec<Kid> = layout::arrangers::arranged(world, e)
+        let sc = Scroll::of(registry, e, &s);
+        let size = size_of(registry, e);
+        let kids: Vec<Kid> = layout::arrangers::arranged(registry, e)
             .into_iter()
-            .map(|k| layout::arrangers::kid(world, k))
+            .map(|k| layout::arrangers::kid(registry, k))
             .collect();
         let biggest = largest(&kids, |k| k.bound_min());
         let shows = sc.bars_shown(size, biggest);
@@ -1031,9 +1031,9 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
         let view = [size[0] - t[0], size[1] - t[1]];
         let bars = [h, v];
         for i in 0..2 {
-            let c = *world.get::<UiCanvas>(bars[i]).unwrap();
+            let c = *registry.get::<UiCanvas>(bars[i]).unwrap();
             changed |= put(
-                world,
+                registry,
                 bars[i],
                 UiCanvas {
                     visible: shows[i],
@@ -1048,34 +1048,34 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
             } else {
                 view[i]
             };
-            let r = *world.get::<UiRange>(bars[i]).unwrap();
+            let r = *registry.get::<UiRange>(bars[i]).unwrap();
             let max = (biggest[i] as f64).max(r.min);
             let page = (room as f64).clamp(0.0, max - r.min);
-            put(world, bars[i], UiRange { max, page, ..r });
-            let _ = range::set(world, bars[i], r.value, Some(events::CAUSE_API));
+            put(registry, bars[i], UiRange { max, page, ..r });
+            let _ = range::set(registry, bars[i], r.value, Some(events::CAUSE_API));
         }
-        let s = *world.get::<UiScroll>(e).unwrap();
-        let scroll = [bar_value(world, h) as i32, bar_value(world, v) as i32];
-        changed |= put(world, e, UiScroll { scroll, ..s });
+        let s = *registry.get::<UiScroll>(e).unwrap();
+        let scroll = [bar_value(registry, h) as i32, bar_value(registry, v) as i32];
+        changed |= put(registry, e, UiScroll { scroll, ..s });
         // The hints read the values as they are now.
-        let sc = Scroll::of(world, e, &s);
-        let (vertical, on) = sc.hints(size, biggest, is_rtl(world, e));
+        let sc = Scroll::of(registry, e, &s);
+        let (vertical, on) = sc.hints(size, biggest, is_rtl(registry, e));
         let (icon, colour) = if vertical {
             ("scroll_hint_vertical", "scroll_hint_vertical_color")
         } else {
             ("scroll_hint_horizontal", "scroll_hint_horizontal_color")
         };
-        let texture = value(world, e, DATA_ICON, icon).entity();
-        let color = value(world, e, DATA_COLOR, colour).color();
+        let texture = value(registry, e, DATA_ICON, icon).entity();
+        let color = value(registry, e, DATA_COLOR, colour).color();
         let stretch_mode = if s.tile_hint {
             STRETCH_TILE
         } else {
             STRETCH_SCALE
         };
         for (i, p) in [tl, br].into_iter().enumerate() {
-            let tr = *world.get::<UiTextureRect>(p).unwrap();
+            let tr = *registry.get::<UiTextureRect>(p).unwrap();
             put(
-                world,
+                registry,
                 p,
                 UiTextureRect {
                     texture,
@@ -1085,11 +1085,11 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
                     ..tr
                 },
             );
-            let m = world.get::<UiModulate>(p).copied().unwrap_or_default();
-            put(world, p, UiModulate { color, ..m });
-            let c = *world.get::<UiCanvas>(p).unwrap();
+            let m = registry.get::<UiModulate>(p).copied().unwrap_or_default();
+            put(registry, p, UiModulate { color, ..m });
+            let c = *registry.get::<UiCanvas>(p).unwrap();
             changed |= put(
-                world,
+                registry,
                 p,
                 UiCanvas {
                     visible: on[i],
@@ -1098,35 +1098,35 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
             );
         }
         let ring = s.draw_focus_border
-            && focus_in(world, e).is_some_and(|o| {
-                (o == e || is_ancestor(world, e, o))
-                    && world
+            && focus_in(registry, e).is_some_and(|o| {
+                (o == e || is_ancestor(registry, e, o))
+                    && registry
                         .get::<UiState>(o)
                         .is_some_and(|st| st.flags & STATE_FOCUS_VISIBLE != 0)
             });
-        let c = *world.get::<UiCanvas>(focus).unwrap();
-        changed |= put(world, focus, UiCanvas { visible: ring, ..c });
+        let c = *registry.get::<UiCanvas>(focus).unwrap();
+        changed |= put(registry, focus, UiCanvas { visible: ring, ..c });
         if ring {
-            let b = style::resolve(world, e, DATA_STYLEBOX, "focus", "");
-            style::set_override(world, focus, "panel", b).expect("the focus ring is a node");
+            let b = style::resolve(registry, e, DATA_STYLEBOX, "focus", "");
+            style::set_override(registry, focus, "panel", b).expect("the focus ring is a node");
         }
     }
     changed
 }
 
 /// Whether node `e` draws as a scroll container.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiScroll>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiScroll>(e).is_some()
 }
 
 /// What a scroll container draws under its content: its `panel` box.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiScroll>(e).is_none() || world.get::<UiNode>(e).is_none() {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if registry.get::<UiScroll>(e).is_none() || registry.get::<UiNode>(e).is_none() {
         return vec![];
     }
     let mut l = DrawList::new();
-    if let Some(b) = value(world, e, DATA_STYLEBOX, "panel").entity() {
-        let s = size_of(world, e);
+    if let Some(b) = value(registry, e, DATA_STYLEBOX, "panel").entity() {
+        let s = size_of(registry, e);
         l.style_box(b, [0.0, 0.0, s[0], s[1]]);
     }
     l.to_bytes()

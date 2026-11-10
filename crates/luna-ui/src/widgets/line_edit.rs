@@ -1,7 +1,7 @@
 //! Line edits (`line_edit`, Godot's LineEdit): single-line text fields.
 //!
 //! The text is the node's `luna-ui::text` blob; the caret, selection and edit mode are written
-//! into [`UiTextEdit`]. Edits run on a `luna_text::TextBuffer` kept per node in the World
+//! into [`UiTextEdit`]. Edits run on a `luna_text::TextBuffer` kept per node in the Registry
 //! resource [`UiTextFields`] with the undo history and the IME composition; a text blob written
 //! from outside replaces the text as Godot's `set_text` (caret at the start, no event).
 //!
@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use luna_ecs::{ChangeCursor, Entity, EventCursor, Symbol, World, component};
+use luna_ecs::{ChangeCursor, Entity, EventCursor, Symbol, Registry, component};
 use luna_platform::{
     ImeArea, ImeRequest, ImeSurrounding, InputEvent as Device, KeyInput, Services, TextPurpose,
 };
@@ -220,7 +220,7 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, OK, WRONG_PHASE};
-    let field = |w: &World, e: Option<Entity>| {
+    let field = |w: &Registry, e: Option<Entity>| {
         e.filter(|&e| w.contains(e) && w.get::<UiLineEdit>(e).is_some())
     };
     let done = match call.entry {
@@ -228,7 +228,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<LineEditSelect>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match field(w, i.node) {
@@ -243,7 +243,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<LineEditEdit>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match field(w, i.node) {
@@ -262,7 +262,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<LineEditMenu>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match field(w, i.node) {
@@ -278,7 +278,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<SpinBoxApply>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let spin = i.node.filter(|&e| w.contains(e));
@@ -295,7 +295,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
 }
 
 /// The text fields' buffers (undo history and composition) and what the spin boxes last
-/// showed: module memory kept in the World, rebuilt from the text blobs when missing.
+/// showed: module memory kept in the Registry, rebuilt from the text blobs when missing.
 pub(crate) static FIELDS: luna_app::Slot<UiTextFields> = luna_app::Slot::new();
 
 #[derive(Default)]
@@ -322,36 +322,36 @@ struct Follow {
 }
 
 impl Follow {
-    fn new(world: &mut World) -> Self {
-        fn comp<T: luna_ecs::Component>(w: &mut World) -> ChangeCursor {
+    fn new(registry: &mut Registry) -> Self {
+        fn comp<T: luna_ecs::Component>(w: &mut Registry) -> ChangeCursor {
             let id = w.register::<T>();
             w.track_changes(id)
         }
-        fn blob(w: &mut World, name: &str) -> ChangeCursor {
+        fn blob(w: &mut Registry, name: &str) -> ChangeCursor {
             let id = w.register_blob(name);
             w.track_blob_changes(id)
         }
         let own = vec![
-            comp::<UiLineEdit>(world),
-            comp::<UiTextEdit>(world),
-            comp::<UiNode>(world),
-            blob(world, TEXT_BLOB),
-            blob(world, PLACEHOLDER_BLOB),
-            blob(world, crate::style::RESOLVED_BLOB),
+            comp::<UiLineEdit>(registry),
+            comp::<UiTextEdit>(registry),
+            comp::<UiNode>(registry),
+            blob(registry, TEXT_BLOB),
+            blob(registry, PLACEHOLDER_BLOB),
+            blob(registry, crate::style::RESOLVED_BLOB),
         ];
         let every = vec![
-            comp::<text::UiFont>(world),
-            comp::<crate::style::UiStyleBoxEmpty>(world),
-            comp::<crate::style::UiStyleBoxFlat>(world),
-            comp::<crate::style::UiStyleBoxTexture>(world),
-            comp::<crate::style::UiStyleBoxLine>(world),
-            comp::<draw::UiTexture>(world),
-            comp::<UiSettings>(world),
-            blob(world, text::FONT_DATA_BLOB),
+            comp::<text::UiFont>(registry),
+            comp::<crate::style::UiStyleBoxEmpty>(registry),
+            comp::<crate::style::UiStyleBoxFlat>(registry),
+            comp::<crate::style::UiStyleBoxTexture>(registry),
+            comp::<crate::style::UiStyleBoxLine>(registry),
+            comp::<draw::UiTexture>(registry),
+            comp::<UiSettings>(registry),
+            blob(registry, text::FONT_DATA_BLOB),
         ];
         Follow {
             own,
-            placed: vec![comp::<UiRect>(world), comp::<UiGlobal>(world)],
+            placed: vec![comp::<UiRect>(registry), comp::<UiGlobal>(registry)],
             every,
             live: HashSet::new(),
         }
@@ -359,25 +359,25 @@ impl Follow {
 
     /// The line edits to visit this frame and those only to place again; `None` for all of
     /// them.
-    fn changed(&mut self, world: &World) -> Option<(HashSet<Entity>, HashSet<Entity>)> {
+    fn changed(&mut self, registry: &Registry) -> Option<(HashSet<Entity>, HashSet<Entity>)> {
         let mut out: HashSet<Entity> = std::mem::take(&mut self.live);
         let mut placed = HashSet::new();
         let mut every = false;
         for c in &mut self.every {
-            every |= world.read_changes(c).is_none_or(|l| !l.is_empty());
+            every |= registry.read_changes(c).is_none_or(|l| !l.is_empty());
         }
         for c in &mut self.own {
-            match world.read_changes(c) {
+            match registry.read_changes(c) {
                 Some(l) => out.extend(l),
                 None => every = true,
             }
         }
         // Every node's rect changes on a resize: only the fields' matter. A field is synced in
         // full first, which keeps its buffer.
-        let kept = FIELDS.read(world);
+        let kept = FIELDS.read(registry);
         let field = |e: &&Entity| kept.as_ref().is_some_and(|f| f.buffers.contains_key(*e));
         for c in &mut self.placed {
-            match world.read_changes(c) {
+            match registry.read_changes(c) {
                 Some(l) => placed.extend(l.iter().filter(field).filter(|e| !out.contains(*e))),
                 None => every = true,
             }
@@ -386,15 +386,15 @@ impl Follow {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTextEdit>();
-    world.register::<UiLineEdit>();
-    world.register_blob(PLACEHOLDER_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTextEdit>();
+    registry.register::<UiLineEdit>();
+    registry.register_blob(PLACEHOLDER_BLOB);
 }
 
 /// Defines the kind `line_edit` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "line_edit", "LineEdit") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "line_edit", "LineEdit") {
         let mouse = UiMouse {
             filter: MOUSE_STOP,
             cursor: CURSOR_IBEAM,
@@ -404,7 +404,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             mode: FOCUS_ALL,
             ..UiFocus::default()
         };
-        world.insert(
+        registry.insert(
             e,
             (UiTextEdit::default(), UiLineEdit::default(), mouse, focus),
         );
@@ -415,8 +415,8 @@ pub(crate) fn define_kinds(world: &mut World) {
 pub const CURSOR_IBEAM: u8 = 1;
 
 /// The theme items a line edit reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiLineEdit>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -444,18 +444,18 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 
 // The buffer behind a field.
 
-fn blob_text(world: &mut World, e: Entity, name: &str) -> String {
-    let id = world.register_blob(name);
-    String::from_utf8_lossy(world.blob(e, id).unwrap_or_default()).into_owned()
+fn blob_text(registry: &mut Registry, e: Entity, name: &str) -> String {
+    let id = registry.register_blob(name);
+    String::from_utf8_lossy(registry.blob(e, id).unwrap_or_default()).into_owned()
 }
 
 /// Field `e`'s buffer, in step with its text blob and `UiTextEdit`.
-fn load(world: &mut World, e: Entity) -> Option<TextBuffer> {
-    let te = *world.get::<UiTextEdit>(e)?;
-    let text = blob_text(world, e, TEXT_BLOB);
-    let mut fields = FIELDS.take(world).unwrap_or_default();
+fn load(registry: &mut Registry, e: Entity) -> Option<TextBuffer> {
+    let te = *registry.get::<UiTextEdit>(e)?;
+    let text = blob_text(registry, e, TEXT_BLOB);
+    let mut fields = FIELDS.take(registry).unwrap_or_default();
     let mut b = fields.buffers.remove(&e).unwrap_or_default();
-    FIELDS.put(world, fields);
+    FIELDS.put(registry, fields);
     b.max_length = te.max_length;
     b.mid_grapheme = te.caret_mid_grapheme;
     b.backspace_composite = te.backspace_composite;
@@ -476,12 +476,12 @@ fn load(world: &mut World, e: Entity) -> Option<TextBuffer> {
 }
 
 /// Writes `b` back: the text blob, `UiTextEdit`'s caret and selection, and the shown text.
-fn store(world: &mut World, e: Entity, b: TextBuffer) {
-    let id = world.register_blob(TEXT_BLOB);
-    if world.blob(e, id) != Some(b.text().as_bytes()) {
-        world.set_blob(e, id, b.text().as_bytes().to_vec());
+fn store(registry: &mut Registry, e: Entity, b: TextBuffer) {
+    let id = registry.register_blob(TEXT_BLOB);
+    if registry.blob(e, id) != Some(b.text().as_bytes()) {
+        registry.set_blob(e, id, b.text().as_bytes().to_vec());
     }
-    if let Some(&te) = world.get::<UiTextEdit>(e) {
+    if let Some(&te) = registry.get::<UiTextEdit>(e) {
         let s = b.selection().map_or([0; 2], |s| [s.start, s.end]);
         let new = UiTextEdit {
             caret: b.caret(),
@@ -489,61 +489,61 @@ fn store(world: &mut World, e: Entity, b: TextBuffer) {
             anchor: b.anchor(),
             ..te
         };
-        put(world, e, new);
+        put(registry, e, new);
     }
-    let shown = shown_text(world, e, &b);
-    if let Some(l) = part(world, e, TEXT_PART) {
-        let id = world.register_blob(TEXT_BLOB);
-        if world.blob(l, id) != Some(shown.as_bytes()) {
-            world.set_blob(l, id, shown.into_bytes());
+    let shown = shown_text(registry, e, &b);
+    if let Some(l) = part(registry, e, TEXT_PART) {
+        let id = registry.register_blob(TEXT_BLOB);
+        if registry.blob(l, id) != Some(shown.as_bytes()) {
+            registry.set_blob(l, id, shown.into_bytes());
         }
     }
-    let mut fields = FIELDS.take(world).unwrap_or_default();
+    let mut fields = FIELDS.take(registry).unwrap_or_default();
     fields.buffers.insert(e, b);
-    FIELDS.put(world, fields);
+    FIELDS.put(registry, fields);
 }
 
 /// Runs `f` on field `e`'s buffer and writes it back.
 fn with<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
-    f: impl FnOnce(&mut World, &mut TextBuffer) -> R,
+    f: impl FnOnce(&mut Registry, &mut TextBuffer) -> R,
 ) -> Option<R> {
-    let mut b = load(world, e)?;
-    let r = f(world, &mut b);
-    store(world, e, b);
+    let mut b = load(registry, e)?;
+    let r = f(registry, &mut b);
+    store(registry, e, b);
     Some(r)
 }
 
-fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) {
-    if world.get::<T>(e) != Some(&v) {
-        world.insert(e, (v,));
+fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) {
+    if registry.get::<T>(e) != Some(&v) {
+        registry.insert(e, (v,));
     }
 }
 
-fn edit_le(world: &mut World, e: Entity, f: impl FnOnce(&mut UiLineEdit)) {
-    if let Some(&le) = world.get::<UiLineEdit>(e) {
+fn edit_le(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiLineEdit)) {
+    if let Some(&le) = registry.get::<UiLineEdit>(e) {
         let mut new = le;
         f(&mut new);
-        put(world, e, new);
+        put(registry, e, new);
     }
 }
 
-fn edit_te(world: &mut World, e: Entity, f: impl FnOnce(&mut UiTextEdit)) {
-    if let Some(&te) = world.get::<UiTextEdit>(e) {
+fn edit_te(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiTextEdit)) {
+    if let Some(&te) = registry.get::<UiTextEdit>(e) {
         let mut new = te;
         f(&mut new);
-        put(world, e, new);
+        put(registry, e, new);
     }
 }
 
 /// What field `e` shows: the placeholder while text and composition are empty, secret
 /// characters while `secret`, else the text with the composition at the caret. Line breaks
 /// show as spaces.
-fn shown_text(world: &mut World, e: Entity, b: &TextBuffer) -> String {
-    let te = world.get::<UiTextEdit>(e).copied().unwrap_or_default();
+fn shown_text(registry: &mut Registry, e: Entity, b: &TextBuffer) -> String {
+    let te = registry.get::<UiTextEdit>(e).copied().unwrap_or_default();
     let shown = if b.is_empty() && b.ime().0.is_empty() {
-        blob_text(world, e, PLACEHOLDER_BLOB)
+        blob_text(registry, e, PLACEHOLDER_BLOB)
     } else if te.secret {
         let c = char::from_u32(te.secret_char).unwrap_or('•');
         let n = b.len() as usize + b.ime().0.chars().count();
@@ -572,42 +572,42 @@ fn key_cause(r: &InputEvent) -> u32 {
     }
 }
 
-fn emit_text(world: &mut World, e: Entity, kind: &str, cause: u32, text: &str) {
-    let ev = event(world, kind, cause, e);
-    emit(world, ev, text.as_bytes());
+fn emit_text(registry: &mut Registry, e: Entity, kind: &str, cause: u32, text: &str) {
+    let ev = event(registry, kind, cause, e);
+    emit(registry, ev, text.as_bytes());
 }
 
-fn toggled(world: &mut World, e: Entity, on: bool, cause: u32, cancel: bool) {
-    let mut ev = event(world, "editing_toggled", cause, e);
+fn toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32, cancel: bool) {
+    let mut ev = event(registry, "editing_toggled", cause, e);
     ev.i[0] = on as i64;
-    emit(world, ev, &[]);
-    super::spin_box::editing_toggled(world, e, on, cancel);
+    emit(registry, ev, &[]);
+    super::spin_box::editing_toggled(registry, e, on, cancel);
 }
 
 /// The text changed: an undo step, then `text_changed` (the text as payload).
-fn changed(world: &mut World, e: Entity, b: &mut TextBuffer, cause: u32) {
+fn changed(registry: &mut Registry, e: Entity, b: &mut TextBuffer, cause: u32) {
     b.commit();
-    emit_text(world, e, "text_changed", cause, b.text());
-    super::spin_box::text_changed(world, e, b.text());
+    emit_text(registry, e, "text_changed", cause, b.text());
+    super::spin_box::text_changed(registry, e, b.text());
 }
 
 /// Inserts `s` at the caret; what did not fit is reported with `text_change_rejected`.
-fn insert(world: &mut World, e: Entity, b: &mut TextBuffer, s: &str, cause: u32) {
+fn insert(registry: &mut Registry, e: Entity, b: &mut TextBuffer, s: &str, cause: u32) {
     if let Some(rejected) = b.insert_at_caret(s) {
-        emit_text(world, e, "text_change_rejected", cause, &rejected);
+        emit_text(registry, e, "text_change_rejected", cause, &rejected);
     }
 }
 
 // Edit mode.
 
-fn is_focused(world: &World, e: Entity) -> bool {
-    world
+fn is_focused(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_FOCUSED != 0)
 }
 
-fn services(world: &World) -> Option<Services> {
-    luna_platform_module::services(world)
+fn services(registry: &Registry) -> Option<Services> {
+    luna_platform_module::services(registry)
 }
 
 fn purpose(te: &UiTextEdit) -> TextPurpose {
@@ -615,27 +615,27 @@ fn purpose(te: &UiTextEdit) -> TextPurpose {
 }
 
 /// Starts edit mode on focused field `e` (Godot's `_edit`); returns whether it started.
-fn start_editing(world: &mut World, e: Entity) -> bool {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+fn start_editing(registry: &mut Registry, e: Entity) -> bool {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return false;
     };
     if !te.editable || te.editing {
         return false;
     }
-    let held = world
+    let held = registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<luna_platform_module::PointerState>(p))
+        .and_then(|p| registry.get::<luna_platform_module::PointerState>(p))
         .is_some_and(|p| p.buttons & 1 != 0);
-    edit_te(world, e, |t| t.editing = true);
+    edit_te(registry, e, |t| t.editing = true);
     if te.select_all_on_focus {
         if held {
-            edit_le(world, e, |l| l.pending_select_all = true);
+            edit_le(registry, e, |l| l.pending_select_all = true);
         } else {
-            select_all(world, e);
+            select_all(registry, e);
         }
     }
-    if let Some(s) = services(world) {
-        let area = ime_area(world, e).unwrap_or(ImeArea {
+    if let Some(s) = services(registry) {
+        let area = ime_area(registry, e).unwrap_or(ImeArea {
             x: 0.0,
             y: 0.0,
             width: 0.0,
@@ -654,41 +654,41 @@ fn start_editing(world: &mut World, e: Entity) -> bool {
 
 /// Puts field `e` in edit mode (Godot's `edit`): grabs the focus first when it lacks it (which
 /// starts editing), else starts editing. Emits nothing itself.
-pub fn edit(world: &mut World, e: Entity) {
-    if !is_focused(world, e) {
-        let _ = input::focus_grab(world, e, false, CAUSE_API);
+pub fn edit(registry: &mut Registry, e: Entity) {
+    if !is_focused(registry, e) {
+        let _ = input::focus_grab(registry, e, false, CAUSE_API);
         return;
     }
-    start_editing(world, e);
+    start_editing(registry, e);
 }
 
 /// Puts field `e` in edit mode with a hidden focus and emits `editing_toggled` once if edit mode
 /// started (focus taken here starts it and emits).
-fn edit_reported(world: &mut World, e: Entity, cause: u32) {
-    if !is_focused(world, e) {
-        let _ = input::focus_grab(world, e, true, cause);
+fn edit_reported(registry: &mut Registry, e: Entity, cause: u32) {
+    if !is_focused(registry, e) {
+        let _ = input::focus_grab(registry, e, true, cause);
         return;
     }
-    if start_editing(world, e) {
-        toggled(world, e, true, cause, false);
+    if start_editing(registry, e) {
+        toggled(registry, e, true, cause, false);
     }
 }
 
 /// Leaves edit mode (Godot's `unedit`): the composition is applied, the virtual keyboard
 /// hidden, and the selection dropped unless kept for a drag. Emits nothing itself.
-pub fn unedit(world: &mut World, e: Entity) {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+pub fn unedit(registry: &mut Registry, e: Entity) {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
-    edit_te(world, e, |t| t.editing = false);
-    let drag = world.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
-    with(world, e, |world, b| {
-        insert_ime(world, e, b, CAUSE_API);
+    edit_te(registry, e, |t| t.editing = false);
+    let drag = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    with(registry, e, |registry, b| {
+        insert_ime(registry, e, b, CAUSE_API);
         if te.deselect_on_focus_loss && !drag {
             b.deselect();
         }
     });
-    if let Some(s) = services(world) {
+    if let Some(s) = services(registry) {
         s.request_ime(ImeRequest::Disable);
         s.hide_virtual_keyboard();
         s.set_copy_text(None);
@@ -696,43 +696,43 @@ pub fn unedit(world: &mut World, e: Entity) {
 }
 
 /// Applies the composition (Godot's `apply_ime`); returns whether text was inserted.
-fn insert_ime(world: &mut World, e: Entity, b: &mut TextBuffer, cause: u32) -> bool {
+fn insert_ime(registry: &mut Registry, e: Entity, b: &mut TextBuffer, cause: u32) -> bool {
     let ime = b.ime().0.to_string();
     if ime.is_empty() {
         return false;
     }
     b.cancel_ime();
-    insert(world, e, b, &ime, cause);
+    insert(registry, e, b, &ime, cause);
     true
 }
 
 /// Focus came to line edit `e`: edit mode starts unless an arrow action brought it, with
 /// `editing_toggled`.
-pub(crate) fn focus_entered(world: &mut World, e: Entity, cause: u32) {
-    if world.get::<UiLineEdit>(e).is_none() {
+pub(crate) fn focus_entered(registry: &mut Registry, e: Entity, cause: u32) {
+    if registry.get::<UiLineEdit>(e).is_none() {
         return;
     }
     let arrows = ["ui_up", "ui_down", "ui_left", "ui_right"];
     let by_arrow = arrows.iter().any(|n| {
-        luna_platform_module::action(world, n)
-            .and_then(|a| world.get::<Action>(a))
+        luna_platform_module::action(registry, n)
+            .and_then(|a| registry.get::<Action>(a))
             .is_some_and(|a| a.pressed != 0)
     });
-    if !by_arrow && start_editing(world, e) {
-        toggled(world, e, true, cause, false);
+    if !by_arrow && start_editing(registry, e) {
+        toggled(registry, e, true, cause, false);
     }
 }
 
 /// Focus left line edit `e`: edit mode ends with `editing_toggled`, or the selection drops.
-pub(crate) fn focus_exited(world: &mut World, e: Entity, cause: u32) {
-    let (Some(&te), Some(&le)) = (world.get::<UiTextEdit>(e), world.get::<UiLineEdit>(e)) else {
+pub(crate) fn focus_exited(registry: &mut Registry, e: Entity, cause: u32) {
+    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e)) else {
         return;
     };
     if te.editing {
-        unedit(world, e);
-        toggled(world, e, false, cause, false);
+        unedit(registry, e);
+        toggled(registry, e, false, cause, false);
     } else if te.deselect_on_focus_loss && !le.drag_attempt {
-        deselect(world, e);
+        deselect(registry, e);
     }
 }
 
@@ -740,38 +740,38 @@ pub(crate) fn focus_exited(world: &mut World, e: Entity, cause: u32) {
 
 /// Selects columns `from..to` of field `e` (Godot's `select`): (0, 0) deselects, `to` below 0
 /// or past the end is the end, an empty range changes nothing.
-pub fn select(world: &mut World, e: Entity, from: i64, to: i64) {
-    with(world, e, |_, b| b.select(from, to));
+pub fn select(registry: &mut Registry, e: Entity, from: i64, to: i64) {
+    with(registry, e, |_, b| b.select(from, to));
 }
 
 /// Selects all of field `e`'s text (with no text the caret goes to the start).
-pub fn select_all(world: &mut World, e: Entity) {
-    with(world, e, |_, b| b.select_all());
+pub fn select_all(registry: &mut Registry, e: Entity) {
+    with(registry, e, |_, b| b.select_all());
 }
 
-pub fn deselect(world: &mut World, e: Entity) {
-    with(world, e, |_, b| b.deselect());
+pub fn deselect(registry: &mut Registry, e: Entity) {
+    with(registry, e, |_, b| b.deselect());
 }
 
 /// Moves field `e`'s caret to `column` (at most the end).
-pub fn set_caret_column(world: &mut World, e: Entity, column: u32) {
-    with(world, e, |_, b| b.set_caret(column));
+pub fn set_caret_column(registry: &mut Registry, e: Entity, column: u32) {
+    with(registry, e, |_, b| b.set_caret(column));
 }
 
 /// Inserts `s` at field `e`'s caret (Godot's `insert_text_at_caret`): emits
 /// `text_change_rejected` for what does not fit, not `text_changed`.
-pub fn insert_text_at_caret(world: &mut World, e: Entity, s: &str) {
-    with(world, e, |world, b| {
-        insert(world, e, b, s, CAUSE_API);
+pub fn insert_text_at_caret(registry: &mut Registry, e: Entity, s: &str) {
+    with(registry, e, |registry, b| {
+        insert(registry, e, b, s, CAUSE_API);
         b.commit();
     });
 }
 
 /// Deletes columns `from..to` of field `e`, with `text_changed` (Godot's `delete_text`).
-pub fn delete_text(world: &mut World, e: Entity, from: u32, to: u32) -> Result<(), String> {
-    with(world, e, |world, b| {
+pub fn delete_text(registry: &mut Registry, e: Entity, from: u32, to: u32) -> Result<(), String> {
+    with(registry, e, |registry, b| {
         b.delete_text(from, to)?;
-        changed(world, e, b, CAUSE_API);
+        changed(registry, e, b, CAUSE_API);
         Ok(())
     })
     .unwrap_or_else(|| Err(format!("entity {} is no line edit", e.to_bits())))
@@ -779,28 +779,28 @@ pub fn delete_text(world: &mut World, e: Entity, from: u32, to: u32) -> Result<(
 
 /// Replaces field `e`'s text keeping the selection (Godot's `set_text_with_selection`); emits
 /// nothing.
-pub fn set_text_with_selection(world: &mut World, e: Entity, text: &str) {
-    with(world, e, |_, b| {
+pub fn set_text_with_selection(registry: &mut Registry, e: Entity, text: &str) {
+    with(registry, e, |_, b| {
         b.set_text_with_selection(text);
     });
 }
 
 /// The selected text of field `e`.
-pub fn selected_text(world: &mut World, e: Entity) -> String {
-    with(world, e, |_, b| b.selected_text().to_string()).unwrap_or_default()
+pub fn selected_text(registry: &mut Registry, e: Entity) -> String {
+    with(registry, e, |_, b| b.selected_text().to_string()).unwrap_or_default()
 }
 
-pub fn has_undo(world: &mut World, e: Entity) -> bool {
-    with(world, e, |_, b| b.has_undo()).unwrap_or(false)
+pub fn has_undo(registry: &mut Registry, e: Entity) -> bool {
+    with(registry, e, |_, b| b.has_undo()).unwrap_or(false)
 }
 
-pub fn has_redo(world: &mut World, e: Entity) -> bool {
-    with(world, e, |_, b| b.has_redo()).unwrap_or(false)
+pub fn has_redo(registry: &mut Registry, e: Entity) -> bool {
+    with(registry, e, |_, b| b.has_redo()).unwrap_or(false)
 }
 
 /// The composition shown at field `e`'s caret and its caret and selected length.
-pub fn ime_text(world: &mut World, e: Entity) -> (String, [u32; 2]) {
-    with(world, e, |_, b| {
+pub fn ime_text(registry: &mut Registry, e: Entity) -> (String, [u32; 2]) {
+    with(registry, e, |_, b| {
         let (t, s) = b.ime();
         (t.to_string(), s)
     })
@@ -810,51 +810,51 @@ pub fn ime_text(world: &mut World, e: Entity) -> (String, [u32; 2]) {
 /// A screen reader's action on field `e`: `set_value` replaces the text and
 /// `replace_selected_text` types over the selection (each one undo step with `text_changed`),
 /// `show_context_menu` opens the menu at the caret.
-pub(crate) fn a11y_action(world: &mut World, e: Entity, action: &str, value: &str, cause: u32) {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+pub(crate) fn a11y_action(registry: &mut Registry, e: Entity, action: &str, value: &str, cause: u32) {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
     match action {
         "set_value" | "replace_selected_text" if te.editable => {
-            with(world, e, |world, b| {
+            with(registry, e, |registry, b| {
                 if action == "set_value" {
                     b.select_all();
                 }
                 b.delete_selection();
-                insert(world, e, b, value, cause);
-                changed(world, e, b, cause);
+                insert(registry, e, b, value, cause);
+                changed(registry, e, b, cause);
             });
         }
-        "show_context_menu" if te.context_menu => open_menu_at_caret(world, e),
+        "show_context_menu" if te.context_menu => open_menu_at_caret(registry, e),
         _ => {}
     }
 }
 
 /// Runs a context menu action on field `e` (Godot's `menu_option`, `MENU_*`), as its menu item
 /// would, with `text_changed` where the text changed.
-pub fn menu_option(world: &mut World, e: Entity, option: u32) {
-    menu_action(world, e, option, CAUSE_API);
+pub fn menu_option(registry: &mut Registry, e: Entity, option: u32) {
+    menu_action(registry, e, option, CAUSE_API);
 }
 
-fn menu_action(world: &mut World, e: Entity, option: u32, cause: u32) {
-    let Some(&te) = world.get::<UiTextEdit>(e) else {
+fn menu_action(registry: &mut Registry, e: Entity, option: u32, cause: u32) {
+    let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
     match option {
-        MENU_CUT if te.editable => cut(world, e, cause),
-        MENU_CUT | MENU_COPY => copy(world, e),
-        MENU_PASTE => paste(world, e, cause),
-        MENU_CLEAR => clear(world, e, cause),
-        MENU_SELECT_ALL => select(world, e, 0, -1),
+        MENU_CUT if te.editable => cut(registry, e, cause),
+        MENU_CUT | MENU_COPY => copy(registry, e),
+        MENU_PASTE => paste(registry, e, cause),
+        MENU_CLEAR => clear(registry, e, cause),
+        MENU_SELECT_ALL => select(registry, e, 0, -1),
         MENU_UNDO | MENU_REDO if te.editable => {
-            with(world, e, |world, b| {
+            with(registry, e, |registry, b| {
                 let moved = if option == MENU_UNDO {
                     b.undo()
                 } else {
                     b.redo()
                 };
                 if moved {
-                    emit_text(world, e, "text_changed", cause, b.text());
+                    emit_text(registry, e, "text_changed", cause, b.text());
                 }
             });
         }
@@ -862,22 +862,22 @@ fn menu_action(world: &mut World, e: Entity, option: u32, cause: u32) {
     }
 }
 
-fn copy(world: &mut World, e: Entity) {
-    let secret = world.get::<UiTextEdit>(e).is_some_and(|t| t.secret);
-    let s = selected_text(world, e);
+fn copy(registry: &mut Registry, e: Entity) {
+    let secret = registry.get::<UiTextEdit>(e).is_some_and(|t| t.secret);
+    let s = selected_text(registry, e);
     if !s.is_empty()
         && !secret
-        && let Some(svc) = services(world)
+        && let Some(svc) = services(registry)
     {
         svc.set_clipboard(&s);
     }
 }
 
-fn cut(world: &mut World, e: Entity, cause: u32) {
-    copy(world, e);
-    with(world, e, |world, b| {
+fn cut(registry: &mut Registry, e: Entity, cause: u32) {
+    copy(registry, e);
+    with(registry, e, |registry, b| {
         if b.delete_selection() {
-            changed(world, e, b, cause);
+            changed(registry, e, b, cause);
         }
     });
 }
@@ -887,71 +887,71 @@ fn stripped(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
-fn paste(world: &mut World, e: Entity, cause: u32) {
-    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+fn paste(registry: &mut Registry, e: Entity, cause: u32) {
+    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
-    let Some(svc) = services(world) else { return };
+    let Some(svc) = services(registry) else { return };
     svc.refresh_clipboard();
     let text = stripped(&svc.clipboard());
     if text.is_empty() {
         return;
     }
-    with(world, e, |world, b| {
+    with(registry, e, |registry, b| {
         let before = b.text().to_string();
         b.delete_selection();
-        insert(world, e, b, &text, cause);
+        insert(registry, e, b, &text, cause);
         if b.text() != before {
-            changed(world, e, b, cause);
+            changed(registry, e, b, cause);
         }
     });
 }
 
 /// Empties field `e` (Godot's `clear`): `text_changed` unless it was empty.
-pub fn clear(world: &mut World, e: Entity, cause: u32) {
-    with(world, e, |world, b| {
+pub fn clear(registry: &mut Registry, e: Entity, cause: u32) {
+    with(registry, e, |registry, b| {
         let was_empty = b.is_empty();
         b.set_text("");
         b.clear_undo();
         if !was_empty {
-            emit_text(world, e, "text_changed", cause, "");
+            emit_text(registry, e, "text_changed", cause, "");
         }
     });
 }
 
 // Geometry.
 
-fn part(world: &World, e: Entity, name: &str) -> Option<Entity> {
-    let sym = world.symbol(name)?;
+fn part(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
+    let sym = registry.symbol(name)?;
     let is = |k: &Entity| {
-        world
+        registry
             .get::<UiPart>(*k)
             .is_some_and(|p| p.owner == Some(e) && p.part == sym.0)
     };
     // The text part sits inside the clip part.
-    let kids = tree::children(world, e);
+    let kids = tree::children(registry, e);
     kids.iter()
         .copied()
         .find(is)
-        .or_else(|| kids.iter().flat_map(|&k| tree::children(world, k)).find(is))
+        .or_else(|| kids.iter().flat_map(|&k| tree::children(registry, k)).find(is))
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
 /// The shaped line field `e` shows (its text label's first paragraph).
-fn line(world: &World, e: Entity) -> Option<ShapedText> {
-    let l = part(world, e, TEXT_PART)?;
-    let shaped = text::shape(world, l)?;
+fn line(registry: &Registry, e: Entity) -> Option<ShapedText> {
+    let l = part(registry, e, TEXT_PART)?;
+    let shaped = text::shape(registry, l)?;
     let (_, p) = shaped.paras.into_iter().next()?;
     p.shaped().cloned()
 }
 
-fn icon_size(world: &World, icon: Option<Entity>) -> [f32; 2] {
-    let s = crate::layout::arrangers::split::texture_size(world, icon);
+fn icon_size(registry: &Registry, icon: Option<Entity>) -> [f32; 2] {
+    let s = crate::layout::arrangers::split::texture_size(registry, icon);
     [s[0] as f32, s[1] as f32]
 }
 
@@ -974,31 +974,31 @@ struct Geometry {
     rtl: bool,
 }
 
-fn geometry(world: &World, e: Entity, line: Option<&ShapedText>, draw: bool) -> Geometry {
-    let le = world.get::<UiLineEdit>(e).copied().unwrap_or_default();
-    geometry_of(world, e, &le, line, draw)
+fn geometry(registry: &Registry, e: Entity, line: Option<&ShapedText>, draw: bool) -> Geometry {
+    let le = registry.get::<UiLineEdit>(e).copied().unwrap_or_default();
+    geometry_of(registry, e, &le, line, draw)
 }
 
 /// [`geometry`] for field `e` as `le` sets it.
 fn geometry_of(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     le: &UiLineEdit,
     line: Option<&ShapedText>,
     draw: bool,
 ) -> Geometry {
-    let te = world.get::<UiTextEdit>(e).copied().unwrap_or_default();
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let te = registry.get::<UiTextEdit>(e).copied().unwrap_or_default();
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let name = if te.editable { "normal" } else { "read_only" };
-    let sb = value(world, e, DATA_STYLEBOX, name)
+    let sb = value(registry, e, DATA_STYLEBOX, name)
         .entity()
-        .and_then(|b| StyleBox::get(world, b));
+        .and_then(|b| StyleBox::get(registry, b));
     let margins: [f32; 4] = std::array::from_fn(|s| sb.map_or(0.0, |b| b.margin(s)));
     let (offset, min) = sb.map_or(([0.0; 2], [0.0; 2]), |b| (b.offset(), b.min_size()));
-    let rtl = is_rtl(world, e);
+    let rtl = is_rtl(registry, e);
     let [ml, _, mr, _] = margins;
     let text_w = line.map_or(0.0, |l| l.width);
-    let font_h = text::string_size(world, e, "").map_or(0.0, |s| s[1]);
+    let font_h = text::string_size(registry, e, "").map_or(0.0, |s| s[1]);
     let (ascent, text_h) = line.map_or((font_h * 0.8, font_h), |l| {
         (l.ascent, (l.ascent + l.descent).max(font_h))
     });
@@ -1019,10 +1019,10 @@ fn geometry_of(
     };
     let mut ofs_max = size[0] - mr;
     let mut right = mr;
-    let has_text = !blob_text_ref(world, e).is_empty();
+    let has_text = !blob_text_ref(registry, e).is_empty();
     let clear = (le.clear_button && te.editable && has_text).then(|| {
-        let icon = value(world, e, DATA_ICON, "clear").entity();
-        icon.map(|i| (i, icon_size(world, Some(i))))
+        let icon = value(registry, e, DATA_ICON, "clear").entity();
+        icon.map(|i| (i, icon_size(registry, Some(i))))
     });
     let clear = clear.flatten();
     if let Some((_, isz)) = clear {
@@ -1063,10 +1063,10 @@ fn geometry_of(
     }
 }
 
-fn blob_text_ref(world: &World, e: Entity) -> &[u8] {
-    world
+fn blob_text_ref(registry: &Registry, e: Entity) -> &[u8] {
+    registry
         .blob_id(TEXT_BLOB)
-        .and_then(|id| world.blob(e, id))
+        .and_then(|id| registry.blob(e, id))
         .unwrap_or_default()
 }
 
@@ -1079,11 +1079,11 @@ fn caret_x(line: Option<&ShapedText>, column: u32) -> f32 {
 }
 
 /// The column of the shown line at `x` of field `e`'s rect (Godot's `set_caret_at_pixel_pos`).
-fn column_at(world: &World, e: Entity, x: f32) -> Option<u32> {
-    let l = line(world, e)?;
-    let g = geometry(world, e, Some(&l), false);
-    let scroll = world.get::<UiLineEdit>(e)?.scroll;
-    let mid = world.get::<UiTextEdit>(e)?.caret_mid_grapheme;
+fn column_at(registry: &Registry, e: Entity, x: f32) -> Option<u32> {
+    let l = line(registry, e)?;
+    let g = geometry(registry, e, Some(&l), false);
+    let scroll = registry.get::<UiLineEdit>(e)?.scroll;
+    let mid = registry.get::<UiTextEdit>(e)?.caret_mid_grapheme;
     let pos = l.hit_test_position(x - g.x_ofs - scroll)?;
     Some(if mid {
         pos
@@ -1092,8 +1092,8 @@ fn column_at(world: &World, e: Entity, x: f32) -> Option<u32> {
     })
 }
 
-fn over_clear(world: &World, e: Entity, p: [f32; 2]) -> bool {
-    let g = geometry(world, e, None, false);
+fn over_clear(registry: &Registry, e: Entity, p: [f32; 2]) -> bool {
+    let g = geometry(registry, e, None, false);
     let Some((_, isz)) = g.clear else {
         return false;
     };
@@ -1107,14 +1107,14 @@ fn over_clear(world: &World, e: Entity, p: [f32; 2]) -> bool {
 /// The scroll offset that keeps the caret (and the composition) in view, as Godot's
 /// `set_caret_column` fits it.
 fn fitted_scroll(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     le: &UiLineEdit,
     b: &TextBuffer,
     line: Option<&ShapedText>,
 ) -> f32 {
     let mut scroll = le.scroll;
-    let g = geometry_of(world, e, le, line, false);
+    let g = geometry_of(registry, e, le, line, false);
     let (ime, [at, sel]) = b.ime();
     let start = b.caret() + if ime.is_empty() { 0 } else { at };
     let end = match (ime.is_empty(), sel) {
@@ -1136,18 +1136,18 @@ fn fitted_scroll(
 }
 
 /// Field `e`'s caret in physical pixels, for the IME window.
-fn ime_area(world: &World, e: Entity) -> Option<ImeArea> {
-    let l = line(world, e);
-    let g = geometry(world, e, l.as_ref(), false);
-    let te = world.get::<UiTextEdit>(e)?;
-    let scroll = world.get::<UiLineEdit>(e)?.scroll;
+fn ime_area(registry: &Registry, e: Entity) -> Option<ImeArea> {
+    let l = line(registry, e);
+    let g = geometry(registry, e, l.as_ref(), false);
+    let te = registry.get::<UiTextEdit>(e)?;
+    let scroll = registry.get::<UiLineEdit>(e)?.scroll;
     let x = g.x_ofs + scroll + caret_x(l.as_ref(), te.caret);
-    let [a, b, c, d, tx, ty] = world.get::<UiGlobal>(e)?.xform;
+    let [a, b, c, d, tx, ty] = registry.get::<UiGlobal>(e)?.xform;
     let mut root = e;
-    while let Some(p) = tree::parent(world, root) {
+    while let Some(p) = tree::parent(registry, root) {
         root = p;
     }
-    let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+    let scale = registry.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
     let p = |x: f32, y: f32| [a * x + c * y + tx, b * x + d * y + ty];
     let top = p(x, g.y_ofs);
     Some(ImeArea {
@@ -1161,26 +1161,26 @@ fn ime_area(world: &World, e: Entity) -> Option<ImeArea> {
 /// The content minimum (Godot's `get_minimum_size`): `minimum_character_width` widths of `W`
 /// (or the text with the caret when it expands to it) beside the clear button, a line high,
 /// within the larger of the `normal` and `read_only` boxes' minimums.
-pub(crate) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let le = world.get::<UiLineEdit>(e).copied().unwrap_or_default();
-    let w = text::string_size(world, e, "W").unwrap_or([0.0; 2]);
-    let chars = value(world, e, DATA_CONSTANT, "minimum_character_width").int() as f32;
+pub(crate) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let le = registry.get::<UiLineEdit>(e).copied().unwrap_or_default();
+    let w = text::string_size(registry, e, "W").unwrap_or([0.0; 2]);
+    let chars = value(registry, e, DATA_CONSTANT, "minimum_character_width").int() as f32;
     let mut m = [chars * w[0], w[1]];
-    if let Some(l) = line(world, e) {
+    if let Some(l) = line(registry, e) {
         if le.expand_to_text_length {
-            let caret = value(world, e, DATA_CONSTANT, "caret_width").int() as f32;
+            let caret = value(registry, e, DATA_CONSTANT, "caret_width").int() as f32;
             m[0] = m[0].max(l.width + caret);
         }
         m[1] = m[1].max(l.ascent + l.descent);
     }
     if le.clear_button {
-        let isz = icon_size(world, value(world, e, DATA_ICON, "clear").entity());
+        let isz = icon_size(registry, value(registry, e, DATA_ICON, "clear").entity());
         m[1] = m[1].max(isz[1]);
         m[0] += isz[0];
     }
     let boxes = ["normal", "read_only"].map(|n| {
-        let b = value(world, e, DATA_STYLEBOX, n).entity();
-        b.and_then(|b| StyleBox::get(world, b))
+        let b = value(registry, e, DATA_STYLEBOX, n).entity();
+        b.and_then(|b| StyleBox::get(registry, b))
             .map_or([0.0; 2], |b| b.min_size())
     });
     [
@@ -1189,8 +1189,8 @@ pub(crate) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
     ]
 }
 
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
-    world.get::<UiLineEdit>(e).map(|_| MeasureFn {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
+    registry.get::<UiLineEdit>(e).map(|_| MeasureFn {
         min: minimum,
         height_for_width: false,
     })
@@ -1198,15 +1198,15 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
 
 // Parts.
 
-fn spawn_part(world: &mut World, e: Entity, parent: Entity, kind: &str, name: &str) -> Entity {
-    let p = spawn(world, kind, Some(parent)).expect("a line edit is a node");
-    world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-    let sym = world.intern(name).0;
+fn spawn_part(registry: &mut Registry, e: Entity, parent: Entity, kind: &str, name: &str) -> Entity {
+    let p = spawn(registry, kind, Some(parent)).expect("a line edit is a node");
+    registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+    let sym = registry.intern(name).0;
     let mouse = UiMouse {
         filter: MOUSE_IGNORE,
         ..UiMouse::default()
     };
-    world.insert(
+    registry.insert(
         p,
         (
             UiPart {
@@ -1220,42 +1220,42 @@ fn spawn_part(world: &mut World, e: Entity, parent: Entity, kind: &str, name: &s
 }
 
 /// Spawns the clip and text parts of each of `fields`, which have none, a batch per part.
-fn spawn_parts(world: &mut World, fields: &[Entity]) {
-    let batch = |world: &mut World, kind: &str, parents: &[Entity], name: &str| {
+fn spawn_parts(registry: &mut Registry, fields: &[Entity]) {
+    let batch = |registry: &mut Registry, kind: &str, parents: &[Entity], name: &str| {
         let mouse = UiMouse {
             filter: MOUSE_IGNORE,
             ..UiMouse::default()
         };
         let part = UiPart {
             owner: None,
-            part: world.intern(name).0,
+            part: registry.intern(name).0,
         };
-        let extra = vec![kinds::bytes_of(world, mouse), kinds::bytes_of(world, part)];
-        let parts = kinds::spawn_batch_with(world, kind, parents, extra);
+        let extra = vec![kinds::bytes_of(registry, mouse), kinds::bytes_of(registry, part)];
+        let parts = kinds::spawn_batch_with(registry, kind, parents, extra);
         let parts = parts.expect("a line edit is a node");
         for (&p, &e) in parts.iter().zip(fields) {
-            world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-            world.get_mut::<UiPart>(p).unwrap().owner = Some(e);
+            registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+            registry.get_mut::<UiPart>(p).unwrap().owner = Some(e);
         }
         parts
     };
-    let clips = batch(world, "control", fields, CLIP_PART);
+    let clips = batch(registry, "control", fields, CLIP_PART);
     for (&c, &e) in clips.iter().zip(fields) {
-        world.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
-        let first = tree::children(world, e).into_iter().next();
+        registry.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
+        let first = tree::children(registry, e).into_iter().next();
         if first != Some(c) {
-            world.attach(c, e, first).expect("the clip part attaches");
+            registry.attach(c, e, first).expect("the clip part attaches");
         }
     }
-    for l in batch(world, "label", &clips, TEXT_PART) {
-        world.get_mut::<UiLabel>(l).unwrap().auto_translate = false;
+    for l in batch(registry, "label", &clips, TEXT_PART) {
+        registry.get_mut::<UiLabel>(l).unwrap().auto_translate = false;
     }
 }
 
 /// The theme values field `e` gives its text part: its font, its size, its outline and the
 /// colour of an empty, editable or read-only field.
-fn text_items(world: &World, e: Entity, empty: bool) -> [(&'static str, style::ThemeValue); 5] {
-    let editable = world.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
+fn text_items(registry: &Registry, e: Entity, empty: bool) -> [(&'static str, style::ThemeValue); 5] {
+    let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
     let colour = if empty {
         "font_placeholder_color"
     } else if editable {
@@ -1264,72 +1264,72 @@ fn text_items(world: &World, e: Entity, empty: bool) -> [(&'static str, style::T
         "font_uneditable_color"
     };
     [
-        ("font_color", value(world, e, DATA_COLOR, colour)),
+        ("font_color", value(registry, e, DATA_COLOR, colour)),
         (
             "font_outline_color",
-            value(world, e, DATA_COLOR, "font_outline_color"),
+            value(registry, e, DATA_COLOR, "font_outline_color"),
         ),
         (
             "outline_size",
-            value(world, e, DATA_CONSTANT, "outline_size"),
+            value(registry, e, DATA_CONSTANT, "outline_size"),
         ),
-        ("font", value(world, e, DATA_FONT, "font")),
-        ("font_size", value(world, e, DATA_FONT_SIZE, "font_size")),
+        ("font", value(registry, e, DATA_FONT, "font")),
+        ("font_size", value(registry, e, DATA_FONT_SIZE, "font_size")),
     ]
 }
 
 /// Gives each of `fields` that has no parts yet its parts in batches, its text part the field's
 /// theme values, and both of them their styles, so they are read resolved this frame.
-fn add_parts(world: &mut World, fields: &[Entity]) {
+fn add_parts(registry: &mut Registry, fields: &[Entity]) {
     let new: Vec<Entity> = fields
         .iter()
         .copied()
         .filter(|&e| {
-            world.get::<UiNode>(e).is_some()
-                && world.get::<UiLineEdit>(e).is_some()
-                && part(world, e, CLIP_PART).is_none()
-                && part(world, e, TEXT_PART).is_none()
+            registry.get::<UiNode>(e).is_some()
+                && registry.get::<UiLineEdit>(e).is_some()
+                && part(registry, e, CLIP_PART).is_none()
+                && part(registry, e, TEXT_PART).is_none()
         })
         .collect();
     if new.is_empty() {
         return;
     }
-    style::resolve_new(world, &new);
-    spawn_parts(world, &new);
+    style::resolve_new(registry, &new);
+    spawn_parts(registry, &new);
     let mut labels = Vec::with_capacity(new.len());
     for &e in &new {
-        let label = part(world, e, TEXT_PART).expect("just spawned");
-        let empty = blob_text_ref(world, e).is_empty();
-        style::set_overrides(world, label, text_items(world, e, empty))
+        let label = part(registry, e, TEXT_PART).expect("just spawned");
+        let empty = blob_text_ref(registry, e).is_empty();
+        style::set_overrides(registry, label, text_items(registry, e, empty))
             .expect("the text label is a node");
         labels.push(label);
     }
-    style::resolve_new(world, &labels);
+    style::resolve_new(registry, &labels);
 }
 
 /// The clip and text parts of line edit `e`, spawned when missing.
-fn parts(world: &mut World, e: Entity) -> (Entity, Entity) {
-    let clip = match part(world, e, CLIP_PART) {
+fn parts(registry: &mut Registry, e: Entity) -> (Entity, Entity) {
+    let clip = match part(registry, e, CLIP_PART) {
         Some(c) => c,
         None => {
-            let c = spawn_part(world, e, e, "control", CLIP_PART);
-            world.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
-            let first = tree::children(world, e).into_iter().next();
+            let c = spawn_part(registry, e, e, "control", CLIP_PART);
+            registry.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
+            let first = tree::children(registry, e).into_iter().next();
             if first != Some(c) {
-                world.attach(c, e, first).expect("the clip part attaches");
+                registry.attach(c, e, first).expect("the clip part attaches");
             }
             c
         }
     };
-    let label = match part(world, e, TEXT_PART) {
+    let label = match part(registry, e, TEXT_PART) {
         Some(l) => l,
         None => {
-            let l = spawn_part(world, e, clip, "label", TEXT_PART);
+            let l = spawn_part(registry, e, clip, "label", TEXT_PART);
             let label = UiLabel {
                 auto_translate: false,
-                ..*world.get::<UiLabel>(l).unwrap()
+                ..*registry.get::<UiLabel>(l).unwrap()
             };
-            world.insert(l, (label,));
+            registry.insert(l, (label,));
             l
         }
     };
@@ -1341,17 +1341,17 @@ fn parts(world: &mut World, e: Entity) -> (Entity, Entity) {
 /// Before layout: applies the frame's context menu choices, drops and drag ends, then keeps each
 /// line edit's parts (shown text, its font and colour, the scroll and placement), its drag
 /// source and drop target, and the IME of the one being edited.
-pub(crate) fn sync(world: &mut World) {
-    react(world);
-    let mut fields = FIELDS.take(world).unwrap_or_default();
+pub(crate) fn sync(registry: &mut Registry) {
+    react(registry);
+    let mut fields = FIELDS.take(registry).unwrap_or_default();
     let kept = fields.follow.take();
-    FIELDS.put(world, fields);
+    FIELDS.put(registry, fields);
     let (mut follow, changed) = match kept {
         Some(mut f) => {
-            let changed = f.changed(world);
+            let changed = f.changed(registry);
             (f, changed)
         }
-        None => (Follow::new(world), None),
+        None => (Follow::new(registry), None),
     };
     let sorted = |c: HashSet<Entity>| {
         let mut c: Vec<Entity> = c.into_iter().collect();
@@ -1361,55 +1361,55 @@ pub(crate) fn sync(world: &mut World) {
     let (mut fields, placed) = match changed {
         Some((c, p)) => (sorted(c), sorted(p)),
         None => {
-            let all = all::<UiLineEdit>(world).into_iter().map(|(e, _)| e);
+            let all = all::<UiLineEdit>(registry).into_iter().map(|(e, _)| e);
             (all.collect(), vec![])
         }
     };
     let placements = {
-        let kept = FIELDS.read(world);
-        let world = &*world;
-        crate::layout::par_map(world, &placed, |e| {
+        let kept = FIELDS.read(registry);
+        let registry = &*registry;
+        crate::layout::par_map(registry, &placed, |e| {
             let f = kept.as_ref()?;
             let was = f.sizes.get(&e).copied();
-            kept_placement(world, e, was?)
-                .or_else(|| placement(world, e, f.buffers.get(&e)?, was.map(|s| s[0])))
+            kept_placement(registry, e, was?)
+                .or_else(|| placement(registry, e, f.buffers.get(&e)?, was.map(|s| s[0])))
         })
     };
     for (&e, p) in placed.iter().zip(placements) {
         match p {
-            Some(p) => place(world, e, p),
+            Some(p) => place(registry, e, p),
             // Never synced: visited in full.
             None => fields.push(e),
         }
     }
-    add_parts(world, &fields);
+    add_parts(registry, &fields);
     let mut visited = Vec::with_capacity(fields.len());
     for e in fields {
-        if world.get::<UiNode>(e).is_none() || world.get::<UiLineEdit>(e).is_none() {
+        if registry.get::<UiNode>(e).is_none() || registry.get::<UiLineEdit>(e).is_none() {
             continue;
         }
-        let (_, label) = parts(world, e);
-        let te = *world.get::<UiTextEdit>(e).unwrap();
+        let (_, label) = parts(registry, e);
+        let te = *registry.get::<UiTextEdit>(e).unwrap();
         if te.editing && !te.editable {
-            unedit(world, e);
-            toggled(world, e, false, CAUSE_API, false);
+            unedit(registry, e);
+            toggled(registry, e, false, CAUSE_API, false);
         }
-        let Some(b) = load(world, e) else { continue };
+        let Some(b) = load(registry, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
-        let te = *world.get::<UiTextEdit>(e).unwrap();
-        style::set_overrides(world, label, text_items(world, e, empty))
+        let te = *registry.get::<UiTextEdit>(e).unwrap();
+        style::set_overrides(registry, label, text_items(registry, e, empty))
             .expect("the text label is a node");
-        store(world, e, b);
-        let b = load(world, e).unwrap();
+        store(registry, e, b);
+        let b = load(registry, e).unwrap();
         let width = FIELDS
-            .read(world)
+            .read(registry)
             .and_then(|f| f.sizes.get(&e).map(|s| s[0]));
         visited.push((e, te, b, width));
     }
     // Where each field's parts go, worked out in parallel: a field's placement reads only its
     // own parts.
     let placements = {
-        let w = &*world;
+        let w = &*registry;
         crate::layout::par_map(w, &(0..visited.len()).collect::<Vec<_>>(), |k| {
             let (e, _, b, width) = &visited[k];
             placement(w, *e, b, *width)
@@ -1417,22 +1417,22 @@ pub(crate) fn sync(world: &mut World) {
     };
     for ((e, te, b, _), p) in visited.into_iter().zip(placements) {
         if let Some(p) = p {
-            place(world, e, p);
+            place(registry, e, p);
         }
-        drag_and_drop(world, e, &te, &b);
-        if te.editing && is_focused(world, e) {
-            offer(world, e, &te, &b);
+        drag_and_drop(registry, e, &te, &b);
+        if te.editing && is_focused(registry, e) {
+            offer(registry, e, &te, &b);
         }
-        store(world, e, b);
-        let dragging = world.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt)
-            || world.get::<UiDragSource>(e).is_some();
+        store(registry, e, b);
+        let dragging = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt)
+            || registry.get::<UiDragSource>(e).is_some();
         if te.editing || dragging {
             follow.live.insert(e);
         }
     }
-    let mut fields = FIELDS.take(world).unwrap_or_default();
+    let mut fields = FIELDS.take(registry).unwrap_or_default();
     fields.follow = Some(follow);
-    FIELDS.put(world, fields);
+    FIELDS.put(registry, fields);
 }
 
 /// Where a field's parts sit for its rect: the field with its scroll, its width, and its clip
@@ -1445,27 +1445,27 @@ struct Placement {
 
 /// Field `e` placed for its rect: its scroll (started over when its width is not `fitted`, as
 /// Godot does on a resize, then fitted to its caret) and where its parts sit.
-fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> Option<Placement> {
-    world.get::<UiNode>(e)?;
-    let mut le = *world.get::<UiLineEdit>(e)?;
-    let (clip, label) = (part(world, e, CLIP_PART)?, part(world, e, TEXT_PART)?);
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+fn placement(registry: &Registry, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> Option<Placement> {
+    registry.get::<UiNode>(e)?;
+    let mut le = *registry.get::<UiLineEdit>(e)?;
+    let (clip, label) = (part(registry, e, CLIP_PART)?, part(registry, e, TEXT_PART)?);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     if fitted != Some(size[0]) {
         le.scroll = 0.0;
     }
-    let l = line(world, e);
-    le.scroll = fitted_scroll(world, e, &le, b, l.as_ref());
-    let g = geometry_of(world, e, &le, l.as_ref(), true);
+    let l = line(registry, e);
+    le.scroll = fitted_scroll(registry, e, &le, b, l.as_ref());
+    let g = geometry_of(registry, e, &le, l.as_ref(), true);
     let clip_place = UiPlace {
         anchors: [0.0, 0.0, 1.0, 1.0],
         offsets: [g.x_ofs, 0.0, -g.right, 0.0],
-        ..*world.get::<UiPlace>(clip)?
+        ..*registry.get::<UiPlace>(clip)?
     };
     let scroll = le.scroll;
     let label_place = UiPlace {
         anchors: [0.0; 4],
         offsets: [scroll, g.y_ofs, scroll + g.text_w, g.y_ofs + g.text_h],
-        ..*world.get::<UiPlace>(label)?
+        ..*registry.get::<UiPlace>(label)?
     };
     let parts = [(clip, clip_place), (label, label_place)];
     Some(Placement { le, size, parts })
@@ -1474,20 +1474,20 @@ fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> O
 /// Field `e`'s placement when it was fitted at size `was` and only its width changed, while
 /// its text sits unscrolled at the left, fits the new width and has no clear button beside it:
 /// the scroll starts over at 0 and stays there, and its parts keep their places.
-fn kept_placement(world: &World, e: Entity, was: [f32; 2]) -> Option<Placement> {
-    let size = world.get::<UiRect>(e)?.size;
-    let le = *world.get::<UiLineEdit>(e)?;
-    let te = world.get::<UiTextEdit>(e)?;
-    let clear = le.clear_button && te.editable && !blob_text_ref(world, e).is_empty();
-    let left = le.alignment == text::ALIGN_LEFT && !is_rtl(world, e);
+fn kept_placement(registry: &Registry, e: Entity, was: [f32; 2]) -> Option<Placement> {
+    let size = registry.get::<UiRect>(e)?.size;
+    let le = *registry.get::<UiLineEdit>(e)?;
+    let te = registry.get::<UiTextEdit>(e)?;
+    let clear = le.clear_button && te.editable && !blob_text_ref(registry, e).is_empty();
+    let left = le.alignment == text::ALIGN_LEFT && !is_rtl(registry, e);
     if size[1] != was[1] || le.scroll != 0.0 || !left || clear {
         return None;
     }
-    let (clip, label) = (part(world, e, CLIP_PART)?, part(world, e, TEXT_PART)?);
-    let (at, text) = (*world.get::<UiPlace>(clip)?, *world.get::<UiPlace>(label)?);
+    let (clip, label) = (part(registry, e, CLIP_PART)?, part(registry, e, TEXT_PART)?);
+    let (at, text) = (*registry.get::<UiPlace>(clip)?, *registry.get::<UiPlace>(label)?);
     let name = if te.editable { "normal" } else { "read_only" };
-    let sb = value(world, e, DATA_STYLEBOX, name).entity();
-    let sb = sb.and_then(|b| StyleBox::get(world, b));
+    let sb = value(registry, e, DATA_STYLEBOX, name).entity();
+    let sb = sb.and_then(|b| StyleBox::get(registry, b));
     let [ml, mr] = [0, 2].map(|s| sb.map_or(0.0, |b| b.margin(s)));
     let text_w = text.offsets[2];
     let fits = text.offsets[0] == 0.0 && ml + text_w < size[0] - mr;
@@ -1499,64 +1499,64 @@ fn kept_placement(world: &World, e: Entity, was: [f32; 2]) -> Option<Placement> 
     })
 }
 
-fn place(world: &mut World, e: Entity, p: Placement) {
-    put(world, e, p.le);
+fn place(registry: &mut Registry, e: Entity, p: Placement) {
+    put(registry, e, p.le);
     for (part, at) in p.parts {
-        put(world, part, at);
+        put(registry, part, at);
     }
-    if let Some(mut f) = FIELDS.write(world) {
+    if let Some(mut f) = FIELDS.write(registry) {
         f.sizes.insert(e, p.size);
     }
 }
 
 /// Keeps line edit `e` a drop target for text while editable, and a drag source of its
 /// selection while a press in it may start a drag.
-fn drag_and_drop(world: &mut World, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
-    let kind = world.intern("text").0;
+fn drag_and_drop(registry: &mut Registry, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
+    let kind = registry.intern("text").0;
     if te.editable {
         put(
-            world,
+            registry,
             e,
             UiDropTarget {
                 kinds: [kind, 0, 0, 0],
                 area: [0.0; 4],
             },
         );
-    } else if world.get::<UiDropTarget>(e).is_some() {
-        world.remove::<UiDropTarget>(e);
+    } else if registry.get::<UiDropTarget>(e).is_some() {
+        registry.remove::<UiDropTarget>(e);
     }
-    let attempt = world.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    let attempt = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
     if attempt && b.selection().is_some() {
         put(
-            world,
+            registry,
             e,
             UiDragSource {
                 preview: None,
                 kind,
             },
         );
-        let data = world.register_blob(DRAG_DATA);
+        let data = registry.register_blob(DRAG_DATA);
         let s = b.selected_text().as_bytes();
-        if world.blob(e, data) != Some(s) {
-            world.set_blob(e, data, s.to_vec());
+        if registry.blob(e, data) != Some(s) {
+            registry.set_blob(e, data, s.to_vec());
         }
-    } else if world.get::<UiDragSource>(e).is_some() && !dnd_from(world, e) {
-        world.remove::<UiDragSource>(e);
+    } else if registry.get::<UiDragSource>(e).is_some() && !dnd_from(registry, e) {
+        registry.remove::<UiDragSource>(e);
     }
 }
 
-fn dnd_from(world: &World, e: Entity) -> bool {
-    world
+fn dnd_from(registry: &Registry, e: Entity) -> bool {
+    registry
         .find_singleton(UI)
-        .and_then(|s| world.get::<UiDrag>(s))
+        .and_then(|s| registry.get::<UiDrag>(s))
         .is_some_and(|d| d.dragging && d.source == Some(e))
 }
 
 /// Tells the platform where the edited field's caret is, the text around it, and what a copy
 /// would take.
-fn offer(world: &mut World, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
-    let Some(s) = services(world) else { return };
-    if let Some(area) = ime_area(world, e)
+fn offer(registry: &mut Registry, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
+    let Some(s) = services(registry) else { return };
+    if let Some(area) = ime_area(registry, e)
         && s.ime().is_some_and(|i| i.area != area)
     {
         s.request_ime(ImeRequest::Update { area });
@@ -1596,86 +1596,86 @@ fn offer(world: &mut World, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
 
 /// Applies the events the frame's routing left for line edits: context menu items pressed,
 /// text dropped on a line edit, and drags from one ending.
-fn react(world: &mut World) {
-    let mut fields = FIELDS.take(world).unwrap_or_default();
+fn react(registry: &mut Registry) {
+    let mut fields = FIELDS.take(registry).unwrap_or_default();
     let mut cursor = fields
         .events
         .take()
-        .unwrap_or_else(|| events::cursor(world));
-    let read = events::read(world, &mut cursor).unwrap_or_default();
+        .unwrap_or_else(|| events::cursor(registry));
+    let read = events::read(registry, &mut cursor).unwrap_or_default();
     fields.events = Some(cursor);
-    FIELDS.put(world, fields);
-    let name = |world: &World, k: u32| world.symbol_name(Symbol(k)).unwrap_or("").to_string();
+    FIELDS.put(registry, fields);
+    let name = |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
     for (ev, payload) in read {
-        let Some(src) = ev.source.filter(|&s| world.contains(s)) else {
+        let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
         };
-        match name(world, ev.kind).as_str() {
+        match name(registry, ev.kind).as_str() {
             "id_pressed" => {
-                let owner = world.get::<UiWindow>(src).and_then(|w| w.owner);
+                let owner = registry.get::<UiWindow>(src).and_then(|w| w.owner);
                 let field = owner.filter(|&o| {
-                    world.get::<UiLineEdit>(o).is_some()
-                        && world
+                    registry.get::<UiLineEdit>(o).is_some()
+                        && registry
                             .get::<UiTextEdit>(o)
                             .is_some_and(|t| t.menu == Some(src))
                 });
                 if let Some(field) = field {
-                    menu_action(world, field, ev.i[0] as u32, ev.cause);
+                    menu_action(registry, field, ev.i[0] as u32, ev.cause);
                 }
             }
-            "dropped" if world.get::<UiLineEdit>(src).is_some() => {
+            "dropped" if registry.get::<UiLineEdit>(src).is_some() => {
                 let text = String::from_utf8_lossy(&payload).into_owned();
                 let at = [ev.f[0] as f32, ev.f[1] as f32];
-                drop_text(world, src, ev.other, &text, at, ev.cause);
+                drop_text(registry, src, ev.other, &text, at, ev.cause);
             }
-            "drag_end" if world.get::<UiLineEdit>(src).is_some() => {
-                drag_ended(world, src, ev.i[0] != 0);
+            "drag_end" if registry.get::<UiLineEdit>(src).is_some() => {
+                drag_ended(registry, src, ev.i[0] != 0);
             }
             _ => {}
         }
     }
 }
 
-fn mods(world: &World) -> u32 {
-    world
+fn mods(registry: &Registry) -> u32 {
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .map_or(0, |k| k.modifiers)
 }
 
 /// Ctrl, or Command on Apple systems: copy instead of move when dragging text.
-fn command_held(world: &World) -> bool {
+fn command_held(registry: &Registry) -> bool {
     let bit = if luna_platform::command_is_meta() {
         MOD_META
     } else {
         MOD_CTRL
     };
-    mods(world) & bit != 0
+    mods(registry) & bit != 0
 }
 
 /// Godot's `drop_data`: text dropped at `at` (infinite: keep the caret) goes in at the caret;
 /// a drag from the field's own selection moves it (copies with Ctrl), a drop on a selection
 /// replaces it; the inserted text ends selected.
 fn drop_text(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     from: Option<Entity>,
     s: &str,
     at: [f32; 2],
     cause: u32,
 ) {
-    if !world.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
+    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
     let column = at[0]
         .is_finite()
-        .then(|| column_at(world, e, at[0]))
+        .then(|| column_at(registry, e, at[0]))
         .flatten();
-    let own = from == Some(e) && world.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
-    let ctrl = command_held(world);
+    let own = from == Some(e) && registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    let ctrl = command_held(registry);
     let mut focus = false;
-    with(world, e, |world, b| {
-        insert_ime(world, e, b, cause);
+    with(registry, e, |registry, b| {
+        insert_ime(registry, e, b, cause);
         if let Some(c) = column {
             b.set_caret(c);
         }
@@ -1698,58 +1698,58 @@ fn drop_text(
                     b.delete_selection();
                 }
                 b.set_caret(tmp);
-                insert(world, e, b, s, cause);
+                insert(registry, e, b, s, cause);
             }
         } else if let Some(r) = sel.filter(|r| b.caret() >= r.start && b.caret() <= r.end) {
             tmp = r.start;
             b.delete_selection();
             b.set_caret(tmp);
-            insert(world, e, b, s, cause);
+            insert(registry, e, b, s, cause);
             focus = true;
         } else {
-            insert(world, e, b, s, cause);
+            insert(registry, e, b, s, cause);
             focus = true;
         }
         let caret = b.caret();
         b.select(tmp as i64, caret as i64);
-        changed(world, e, b, cause);
+        changed(registry, e, b, cause);
     });
     if own {
-        edit_le(world, e, |l| l.drag_attempt = false);
+        edit_le(registry, e, |l| l.drag_attempt = false);
     }
     if focus {
-        let _ = input::focus_grab(world, e, true, cause);
+        let _ = input::focus_grab(registry, e, true, cause);
     }
 }
 
 /// Godot's `NOTIFICATION_DRAG_END`: a drag of the field's own selection that was dropped
 /// elsewhere takes the text away (unless Ctrl copied it).
-fn drag_ended(world: &mut World, e: Entity, success: bool) {
-    let Some(&le) = world.get::<UiLineEdit>(e) else {
+fn drag_ended(registry: &mut Registry, e: Entity, success: bool) {
+    let Some(&le) = registry.get::<UiLineEdit>(e) else {
         return;
     };
     if success && le.drag_attempt {
-        let te = *world.get::<UiTextEdit>(e).unwrap();
-        let ctrl = command_held(world);
-        with(world, e, |world, b| {
+        let te = *registry.get::<UiTextEdit>(e).unwrap();
+        let ctrl = command_held(registry);
+        with(registry, e, |registry, b| {
             if te.editable && !ctrl {
                 if b.delete_selection() {
-                    changed(world, e, b, CAUSE_POINTER);
+                    changed(registry, e, b, CAUSE_POINTER);
                 }
             } else if te.deselect_on_focus_loss {
                 b.deselect();
             }
         });
     }
-    edit_le(world, e, |l| l.drag_attempt = false);
+    edit_le(registry, e, |l| l.drag_attempt = false);
 }
 
 // Pointer input.
 
-fn now(world: &World) -> f64 {
-    world
+fn now(registry: &Registry) -> f64 {
+    registry
         .find_singleton(luna_ecs::CORE)
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
@@ -1761,47 +1761,47 @@ fn near(a: [f32; 2], b: [f32; 2]) -> bool {
 /// and select (double click a word, triple click everything), drags extend the selection,
 /// the clear button clears, the right button opens the context menu, the middle button pastes
 /// the primary selection. Returns whether it took the record (button presses).
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiLineEdit>(e).is_none() {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiLineEdit>(e).is_none() {
         return false;
     }
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = cause_of(r);
     match r.kind {
         INPUT_MOUSE_BUTTON => {
             let pressed = r.flags & INPUT_PRESSED != 0;
-            match world.symbol_name(Symbol(r.code)) {
+            match registry.symbol_name(Symbol(r.code)) {
                 Some("Right") if pressed => {
-                    right_press(world, e, p, at, cause);
+                    right_press(registry, e, p, at, cause);
                     true
                 }
-                Some("Middle") if pressed => middle_press(world, e, p, cause),
+                Some("Middle") if pressed => middle_press(registry, e, p, cause),
                 Some("Left") if pressed => {
-                    left_press(world, e, p, cause);
+                    left_press(registry, e, p, cause);
                     true
                 }
                 Some("Left") => {
-                    left_release(world, e, p, cause);
+                    left_release(registry, e, p, cause);
                     false
                 }
                 _ => false,
             }
         }
         INPUT_POINTER_MOVED => {
-            motion(world, e, p, r.buttons & 1 != 0);
+            motion(registry, e, p, r.buttons & 1 != 0);
             false
         }
         _ => false,
     }
 }
 
-fn right_press(world: &mut World, e: Entity, p: [f32; 2], at: [f32; 2], cause: u32) {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let column = column_at(world, e, p[0]);
-    with(world, e, |world, b| {
-        insert_ime(world, e, b, cause);
+fn right_press(registry: &mut Registry, e: Entity, p: [f32; 2], at: [f32; 2], cause: u32) {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let column = column_at(registry, e, p[0]);
+    with(registry, e, |registry, b| {
+        insert_ime(registry, e, b, cause);
         if te.editable
             && b.selection().is_none()
             && let Some(c) = column
@@ -1810,71 +1810,71 @@ fn right_press(world: &mut World, e: Entity, p: [f32; 2], at: [f32; 2], cause: u
         }
     });
     if te.context_menu {
-        open_menu(world, e, at);
+        open_menu(registry, e, at);
     }
     if te.editable && !te.editing {
-        edit_reported(world, e, cause);
+        edit_reported(registry, e, cause);
     }
 }
 
-fn middle_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) -> bool {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
+fn middle_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) -> bool {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
     if !(te.editable && te.middle_mouse_paste) {
         return false;
     }
-    let paste = services(world).map_or(String::new(), |s| stripped(&s.primary()));
-    let column = column_at(world, e, p[0]);
-    with(world, e, |world, b| {
-        insert_ime(world, e, b, cause);
+    let paste = services(registry).map_or(String::new(), |s| stripped(&s.primary()));
+    let column = column_at(registry, e, p[0]);
+    with(registry, e, |registry, b| {
+        insert_ime(registry, e, b, cause);
         b.deselect();
         if let Some(c) = column {
             b.set_caret(c);
         }
     });
     if !te.editing {
-        edit_reported(world, e, cause);
+        edit_reported(registry, e, cause);
     }
     if !paste.is_empty() {
-        with(world, e, |world, b| {
-            insert(world, e, b, &paste, cause);
-            changed(world, e, b, cause);
+        with(registry, e, |registry, b| {
+            insert(registry, e, b, &paste, cause);
+            changed(registry, e, b, cause);
         });
     }
     true
 }
 
-fn set_primary(world: &World, text: &str) {
-    if let Some(s) = services(world) {
+fn set_primary(registry: &Registry, text: &str) {
+    if let Some(s) = services(registry) {
         s.set_primary(text);
     }
 }
 
-fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let le = *world.get::<UiLineEdit>(e).unwrap();
-    with(world, e, |world, b| {
-        insert_ime(world, e, b, cause);
+fn left_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let le = *registry.get::<UiLineEdit>(e).unwrap();
+    with(registry, e, |registry, b| {
+        insert_ime(registry, e, b, cause);
     });
-    let has_text = !blob_text_ref(world, e).is_empty();
-    if te.editable && has_text && over_clear(world, e, p) {
-        edit_le(world, e, |l| {
+    let has_text = !blob_text_ref(registry, e).is_empty();
+    if te.editable && has_text && over_clear(registry, e, p) {
+        edit_le(registry, e, |l| {
             (l.clear_pressed, l.clear_inside) = (true, true)
         });
         return;
     }
-    let t = now(world);
+    let t = now(registry);
     let double = t - le.last_click < DOUBLE_CLICK && near(p, le.click_at);
     let triple = !double && t - le.last_double < TRIPLE_CLICK && near(p, le.double_at);
     // A double click starts over, so the next press is a triple click, not another double.
     let last_click = if double { f64::NEG_INFINITY } else { t };
-    edit_le(world, e, |l| (l.last_click, l.click_at) = (last_click, p));
-    let shift = mods(world) & MOD_SHIFT != 0;
-    let column = column_at(world, e, p[0]);
+    edit_le(registry, e, |l| (l.last_click, l.click_at) = (last_click, p));
+    let shift = mods(registry) & MOD_SHIFT != 0;
+    let column = column_at(registry, e, p[0]);
     let mut primary = None;
     let mut state = le;
     state.last_click = last_click;
     state.click_at = p;
-    with(world, e, |_, b| {
+    with(registry, e, |_, b| {
         if shift && b.selection().is_none() {
             b.set_anchor(b.caret());
         }
@@ -1922,36 +1922,36 @@ fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
             }
         }
     });
-    put(world, e, state);
+    put(registry, e, state);
     if let Some(text) = primary.filter(|_| !te.secret) {
-        set_primary(world, &text);
+        set_primary(registry, &text);
     }
     if te.editable && !te.editing {
-        edit_reported(world, e, cause);
+        edit_reported(registry, e, cause);
     }
 }
 
-fn left_release(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let le = *world.get::<UiLineEdit>(e).unwrap();
-    let selected = selected_text(world, e);
+fn left_release(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let le = *registry.get::<UiLineEdit>(e).unwrap();
+    let selected = selected_text(registry, e);
     if !selected.is_empty() && !te.secret {
-        set_primary(world, &selected);
+        set_primary(registry, &selected);
     }
-    let has_text = !blob_text_ref(world, e).is_empty();
+    let has_text = !blob_text_ref(registry, e).is_empty();
     if te.editable && has_text && le.clear_button {
-        edit_le(world, e, |l| l.clear_pressed = false);
-        if le.clear_pressed && le.clear_inside && over_clear(world, e, p) {
-            clear(world, e, cause);
+        edit_le(registry, e, |l| l.clear_pressed = false);
+        if le.clear_pressed && le.clear_inside && over_clear(registry, e, p) {
+            clear(registry, e, cause);
             return;
         }
     }
-    let dragging = dnd_from(world, e);
-    let le = *world.get::<UiLineEdit>(e).unwrap();
+    let dragging = dnd_from(registry, e);
+    let le = *registry.get::<UiLineEdit>(e).unwrap();
     if !le.creating && !le.double_click {
-        deselect(world, e);
+        deselect(registry, e);
     }
-    edit_le(world, e, |l| {
+    edit_le(registry, e, |l| {
         l.creating = false;
         l.double_click = false;
         if !dragging {
@@ -1960,27 +1960,27 @@ fn left_release(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
         l.pending_select_all = false;
     });
     if le.pending_select_all {
-        select_all(world, e);
+        select_all(registry, e);
     }
     if te.editable
         && te.virtual_keyboard
-        && let Some(s) = services(world)
+        && let Some(s) = services(registry)
     {
         s.show_virtual_keyboard(purpose(&te));
     }
 }
 
-fn motion(world: &mut World, e: Entity, p: [f32; 2], left: bool) {
-    let le = *world.get::<UiLineEdit>(e).unwrap();
+fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool) {
+    let le = *registry.get::<UiLineEdit>(e).unwrap();
     if le.clear_pressed {
-        let inside = over_clear(world, e, p);
-        edit_le(world, e, |l| l.clear_inside = inside);
+        let inside = over_clear(registry, e, p);
+        edit_le(registry, e, |l| l.clear_inside = inside);
     }
     if !(left && le.creating) {
         return;
     }
-    let column = column_at(world, e, p[0]);
-    with(world, e, |_, b| {
+    let column = column_at(registry, e, p[0]);
+    with(registry, e, |_, b| {
         if let Some(c) = column {
             b.set_caret(c);
         }
@@ -2000,8 +2000,8 @@ fn motion(world: &mut World, e: Entity, p: [f32; 2], left: bool) {
 }
 
 /// Ends the press bookkeeping of line edit `e` (Godot's `clear_pending_select_all_on_focus`).
-pub(crate) fn clear_pending_select_all(world: &mut World, e: Entity) {
-    edit_le(world, e, |l| l.pending_select_all = false);
+pub(crate) fn clear_pending_select_all(registry: &mut Registry, e: Entity) {
+    edit_le(registry, e, |l| l.pending_select_all = false);
 }
 
 // Keys, text and the IME.
@@ -2024,14 +2024,14 @@ fn without_shift(ev: &Device) -> Device {
 /// A key, text or IME record delivered to focused line edit `e` (Godot's `gui_input` for keys
 /// and `NOTIFICATION_OS_IME_UPDATE`); returns whether it took the record.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
     payload: &[u8],
     ev: Option<&Device>,
     apple: bool,
 ) -> bool {
-    let (Some(&te), Some(&le)) = (world.get::<UiTextEdit>(e), world.get::<UiLineEdit>(e)) else {
+    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e)) else {
         return false;
     };
     let text = String::from_utf8_lossy(payload).into_owned();
@@ -2044,12 +2044,12 @@ pub(crate) fn key(
             if s.is_empty() {
                 return true;
             }
-            with(world, e, |world, b| {
+            with(registry, e, |registry, b| {
                 b.delete_selection();
                 let before = b.len();
-                insert(world, e, b, &s, CAUSE_TEXT);
+                insert(registry, e, b, &s, CAUSE_TEXT);
                 if b.len() != before {
-                    changed(world, e, b, CAUSE_TEXT);
+                    changed(registry, e, b, CAUSE_TEXT);
                 }
             });
             return true;
@@ -2065,17 +2065,17 @@ pub(crate) fn key(
             } else {
                 [text.chars().count() as u32, 0]
             };
-            with(world, e, |_, b| b.set_ime(&text, sel));
+            with(registry, e, |_, b| b.set_ime(&text, sel));
             return true;
         }
         INPUT_IME_COMMIT => {
             if !(te.editing && te.editable) {
                 return false;
             }
-            with(world, e, |world, b| {
+            with(registry, e, |registry, b| {
                 b.cancel_ime();
-                insert(world, e, b, &text, CAUSE_TEXT);
-                changed(world, e, b, CAUSE_TEXT);
+                insert(registry, e, b, &text, CAUSE_TEXT);
+                changed(registry, e, b, CAUSE_TEXT);
             });
             return true;
         }
@@ -2083,9 +2083,9 @@ pub(crate) fn key(
             if !(te.editing && te.editable) {
                 return false;
             }
-            with(world, e, |world, b| {
+            with(registry, e, |registry, b| {
                 b.delete_surrounding(r.x as usize, r.y as usize);
-                changed(world, e, b, CAUSE_TEXT);
+                changed(registry, e, b, CAUSE_TEXT);
             });
             return true;
         }
@@ -2097,14 +2097,14 @@ pub(crate) fn key(
     let cause = key_cause(r);
     let pressed = r.flags & INPUT_PRESSED != 0;
     let repeat = r.flags & INPUT_REPEAT != 0;
-    let is = |world: &mut World, name: &str| input::action_matches(world, name, ev, true, apple);
-    if te.editable && !te.editing && pressed && !repeat && is(world, "ui_text_submit") {
-        edit_reported(world, e, cause);
+    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, ev, true, apple);
+    if te.editable && !te.editing && pressed && !repeat && is(registry, "ui_text_submit") {
+        edit_reported(registry, e, cause);
         return true;
     }
-    if te.context_menu && is(world, "ui_menu") {
+    if te.context_menu && is(registry, "ui_menu") {
         if pressed {
-            open_menu_at_caret(world, e);
+            open_menu_at_caret(registry, e);
         }
         return true;
     }
@@ -2114,9 +2114,9 @@ pub(crate) fn key(
             ("ui_text_select_all", MENU_SELECT_ALL),
             ("ui_cut", MENU_CUT),
         ] {
-            if is(world, name) {
+            if is(registry, name) {
                 if pressed {
-                    menu_action(world, e, option, cause);
+                    menu_action(registry, e, option, cause);
                 }
                 return true;
             }
@@ -2125,19 +2125,19 @@ pub(crate) fn key(
     if !te.editing || !pressed {
         return false;
     }
-    if !repeat && is(world, "ui_text_submit") {
-        let text = text_of(world, e);
-        emit_text(world, e, "text_submitted", cause, &text);
-        super::spin_box::submitted(world, e);
-        if !le.keep_editing_on_submit && world.get::<UiTextEdit>(e).is_some_and(|t| t.editing) {
-            unedit(world, e);
-            toggled(world, e, false, cause, false);
+    if !repeat && is(registry, "ui_text_submit") {
+        let text = text_of(registry, e);
+        emit_text(registry, e, "text_submitted", cause, &text);
+        super::spin_box::submitted(registry, e);
+        if !le.keep_editing_on_submit && registry.get::<UiTextEdit>(e).is_some_and(|t| t.editing) {
+            unedit(registry, e);
+            toggled(registry, e, false, cause, false);
         }
         return true;
     }
-    if is(world, "ui_cancel") {
-        unedit(world, e);
-        toggled(world, e, false, cause, true);
+    if is(registry, "ui_cancel") {
+        unedit(registry, e);
+        toggled(registry, e, false, cause, true);
         return true;
     }
     if te.shortcut_keys {
@@ -2146,8 +2146,8 @@ pub(crate) fn key(
             ("ui_undo", MENU_UNDO),
             ("ui_redo", MENU_REDO),
         ] {
-            if is(world, name) {
-                menu_action(world, e, option, cause);
+            if is(registry, name) {
+                menu_action(registry, e, option, cause);
                 return true;
             }
         }
@@ -2161,16 +2161,16 @@ pub(crate) fn key(
         ("ui_text_delete", false, false, false),
     ];
     for (name, back, word, all) in deletes {
-        if is(world, name) {
+        if is(registry, name) {
             if te.editable {
-                with(world, e, |world, b| {
+                with(registry, e, |registry, b| {
                     let done = if back {
                         b.backspace(word, all)
                     } else {
                         b.delete(word, all)
                     };
                     if done {
-                        changed(world, e, b, cause);
+                        changed(registry, e, b, cause);
                     }
                 });
             }
@@ -2205,9 +2205,9 @@ pub(crate) fn key(
     for (names, f) in moves {
         if names
             .iter()
-            .any(|n| input::action_matches(world, n, &bare, true, apple))
+            .any(|n| input::action_matches(registry, n, &bare, true, apple))
         {
-            with(world, e, |_, b| f(b, shift));
+            with(registry, e, |_, b| f(b, shift));
             return true;
         }
     }
@@ -2216,51 +2216,51 @@ pub(crate) fn key(
     plain && !text.is_empty() && !text.chars().any(char::is_control)
 }
 
-fn text_of(world: &mut World, e: Entity) -> String {
-    blob_text(world, e, TEXT_BLOB)
+fn text_of(registry: &mut Registry, e: Entity) -> String {
+    blob_text(registry, e, TEXT_BLOB)
 }
 
 // The context menu.
 
 /// Whether line edit `e`'s context menu is shown (Godot's `is_menu_visible`).
-pub fn is_menu_visible(world: &World, e: Entity) -> bool {
-    world
+pub fn is_menu_visible(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiTextEdit>(e)
         .and_then(|t| t.menu)
-        .is_some_and(|m| world.contains(m) && is_shown(world, m))
+        .is_some_and(|m| registry.contains(m) && is_shown(registry, m))
 }
 
 /// The context menu of text field `e`, built on first use: a `popup_menu` it owns whose item
 /// ids are the `MENU_*` options.
-fn menu(world: &mut World, e: Entity) -> Option<Entity> {
-    if let Some(m) = world
+fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
+    if let Some(m) = registry
         .get::<UiTextEdit>(e)?
         .menu
-        .filter(|&m| world.contains(m))
+        .filter(|&m| registry.contains(m))
     {
         return Some(m);
     }
-    let m = spawn(world, "popup_menu", None).ok()?;
-    world.get_mut::<UiWindow>(m)?.owner = Some(e);
+    let m = spawn(registry, "popup_menu", None).ok()?;
+    registry.get_mut::<UiWindow>(m)?.owner = Some(e);
     for item in MENU {
         match item {
-            Some((option, label)) => widgets::menu::add_item(world, m, label, option as i64),
-            None => widgets::menu::add_separator(world, m, "", -1),
+            Some((option, label)) => widgets::menu::add_item(registry, m, label, option as i64),
+            None => widgets::menu::add_separator(registry, m, "", -1),
         }
         .ok()?;
     }
-    edit_te(world, e, |t| t.menu = Some(m));
+    edit_te(registry, e, |t| t.menu = Some(m));
     Some(m)
 }
 
 /// Updates the items' states (Godot's `_update_context_menu`) and pops the menu up at `at`
 /// (the screen's logical units).
-fn open_menu(world: &mut World, e: Entity, at: [f32; 2]) {
-    let Some(m) = menu(world, e) else { return };
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let (undo, redo) = (has_undo(world, e), has_redo(world, e));
-    for i in widgets::menu::menu_items(world, m) {
-        let Some(it) = world.get_mut::<widgets::menu::UiMenuItem>(i) else {
+fn open_menu(registry: &mut Registry, e: Entity, at: [f32; 2]) {
+    let Some(m) = menu(registry, e) else { return };
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let (undo, redo) = (has_undo(registry, e), has_redo(registry, e));
+    for i in widgets::menu::menu_items(registry, m) {
+        let Some(it) = registry.get_mut::<widgets::menu::UiMenuItem>(i) else {
             continue;
         };
         let disabled = match it.id as u32 {
@@ -2275,56 +2275,56 @@ fn open_menu(world: &mut World, e: Entity, at: [f32; 2]) {
             it.disabled = disabled;
         }
     }
-    if let Some(w) = world.get_mut::<UiWindow>(m) {
+    if let Some(w) = registry.get_mut::<UiWindow>(m) {
         w.position = at;
     }
-    let _ = widgets::menu::open_menu(world, m, None);
+    let _ = widgets::menu::open_menu(registry, m, None);
 }
 
 /// `ui_menu`: the menu opens at the caret, vertically centred on the field.
-fn open_menu_at_caret(world: &mut World, e: Entity) {
-    let l = line(world, e);
-    let g = geometry(world, e, l.as_ref(), false);
-    let te = *world.get::<UiTextEdit>(e).unwrap();
-    let scroll = world.get::<UiLineEdit>(e).unwrap().scroll;
+fn open_menu_at_caret(registry: &mut Registry, e: Entity) {
+    let l = line(registry, e);
+    let g = geometry(registry, e, l.as_ref(), false);
+    let te = *registry.get::<UiTextEdit>(e).unwrap();
+    let scroll = registry.get::<UiLineEdit>(e).unwrap().scroll;
     let x = g.x_ofs + scroll + caret_x(l.as_ref(), te.caret);
-    let font_h = text::string_size(world, e, "").map_or(0.0, |s| s[1]);
+    let font_h = text::string_size(registry, e, "").map_or(0.0, |s| s[1]);
     let y = (g.size[1] + font_h) / 2.0;
-    let [a, b, c, d, tx, ty] = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
-    open_menu(world, e, [a * x + c * y + tx, b * x + d * y + ty]);
+    let [a, b, c, d, tx, ty] = registry.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+    open_menu(registry, e, [a * x + c * y + tx, b * x + d * y + ty]);
 }
 
 // Drawing.
 
 /// Whether node `e` draws as a line edit.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiLineEdit>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiLineEdit>(e).is_some()
 }
 
 /// What a line edit draws under its text (Godot's `NOTIFICATION_DRAW` without the glyphs,
 /// which its text label draws): its box, the focus box, the clear button, the selection, the
 /// caret and the composition's underline.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     let (Some(&te), Some(&le), Some(_)) = (
-        world.get::<UiTextEdit>(e),
-        world.get::<UiLineEdit>(e),
-        world.get::<UiNode>(e),
+        registry.get::<UiTextEdit>(e),
+        registry.get::<UiLineEdit>(e),
+        registry.get::<UiNode>(e),
     ) else {
         return vec![];
     };
     let mut out = DrawList::new();
-    let l = line(world, e);
-    let g = geometry(world, e, l.as_ref(), true);
+    let l = line(registry, e);
+    let g = geometry(registry, e, l.as_ref(), true);
     let [w, h] = g.size;
     let name = if te.editable { "normal" } else { "read_only" };
     if !le.flat
-        && let Some(b) = value(world, e, DATA_STYLEBOX, name).entity()
+        && let Some(b) = value(registry, e, DATA_STYLEBOX, name).entity()
     {
         out.style_box(b, [0.0, 0.0, w, h]);
     }
-    let state = world.get::<UiState>(e).map_or(0, |s| s.flags);
+    let state = registry.get::<UiState>(e).map_or(0, |s| s.flags);
     if state & STATE_FOCUS_VISIBLE != 0
-        && let Some(b) = value(world, e, DATA_STYLEBOX, "focus").entity()
+        && let Some(b) = value(registry, e, DATA_STYLEBOX, "focus").entity()
     {
         out.style_box(b, [0.0, 0.0, w, h]);
     }
@@ -2334,7 +2334,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         } else {
             "clear_button_color"
         };
-        let c = value(world, e, DATA_COLOR, colour).color();
+        let c = value(registry, e, DATA_COLOR, colour).color();
         let x = if g.rtl {
             g.margins[0]
         } else {
@@ -2362,7 +2362,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if from < to
         && let Some(l) = &l
     {
-        let c = value(world, e, DATA_COLOR, "selection_color").color();
+        let c = value(registry, e, DATA_COLOR, "selection_color").color();
         for r in l.selection(from, to) {
             if let Some(rect) = band([ox + r.start, g.y_ofs, r.end - r.start, g.text_h]) {
                 out.rect(rect, c, true, -1.0, false);
@@ -2373,9 +2373,9 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if !shown {
         return out.to_bytes();
     }
-    let caret_w = value(world, e, DATA_CONSTANT, "caret_width").int().max(1) as f32;
-    let colour = value(world, e, DATA_COLOR, "caret_color").color();
-    let fields = FIELDS.read(world);
+    let caret_w = value(registry, e, DATA_CONSTANT, "caret_width").int().max(1) as f32;
+    let colour = value(registry, e, DATA_COLOR, "caret_color").color();
+    let fields = FIELDS.read(registry);
     let (ime, [at, sel]) =
         fields
             .as_ref()
@@ -2388,9 +2388,9 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if ime.is_empty() || sel == 0 {
         let column = te.caret + if ime.is_empty() { 0 } else { at };
         let carets = l.as_ref().map(|l| l.carets(column)).unwrap_or_default();
-        let empty = blob_text_ref(world, e).is_empty() && ime.is_empty();
+        let empty = blob_text_ref(registry, e).is_empty() && ime.is_empty();
         if empty || (carets.leading.is_none() && carets.trailing.is_none()) {
-            let font_h = text::string_size(world, e, "").map_or(g.text_h, |s| s[1]);
+            let font_h = text::string_size(registry, e, "").map_or(g.text_h, |s| s[1]);
             let y = (g.offset[1] + ((h - g.min[1]).trunc() - font_h) / 2.0).trunc();
             let x = match le.alignment {
                 text::ALIGN_H_CENTER => {

@@ -3,7 +3,7 @@
 //! connections and the visible view. A press or drag on it moves the view there; its resizer
 //! at the top-left resizes it.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_platform_module::{INPUT_POINTER_MOVED, InputEvent};
 
 use crate::draw::DrawList;
@@ -28,28 +28,28 @@ const THEME: &str = "GraphEditMinimap";
 type V2 = [f32; 2];
 
 /// Spawns the minimap of graph edit `g`.
-pub(crate) fn spawn(world: &mut World, g: Entity) -> Entity {
-    let m = super::graph::spawn_part(world, g, "control", MINIMAP_PART);
-    let place = world.get_mut::<UiPlace>(m).unwrap();
+pub(crate) fn spawn(registry: &mut Registry, g: Entity) -> Entity {
+    let m = super::graph::spawn_part(registry, g, "control", MINIMAP_PART);
+    let place = registry.get_mut::<UiPlace>(m).unwrap();
     place.anchors = [1.0; 4];
     place.min_size = [50.0, 50.0];
     m
 }
 
 /// Keeps minimap `m` at the bottom-right at its size and opacity, shown while enabled.
-pub(crate) fn sync(world: &mut World, m: Entity, s: &UiGraphEdit) {
+pub(crate) fn sync(registry: &mut Registry, m: Entity, s: &UiGraphEdit) {
     let [w, h] = s.minimap_size;
-    let p = *world.get::<UiPlace>(m).unwrap();
+    let p = *registry.get::<UiPlace>(m).unwrap();
     let offsets = [
         -w - MINIMAP_OFFSET,
         -h - MINIMAP_OFFSET,
         -MINIMAP_OFFSET,
         -MINIMAP_OFFSET,
     ];
-    put(world, m, UiPlace { offsets, ..p });
-    let c = *world.get::<UiCanvas>(m).unwrap();
+    put(registry, m, UiPlace { offsets, ..p });
+    let c = *registry.get::<UiCanvas>(m).unwrap();
     put(
-        world,
+        registry,
         m,
         UiCanvas {
             visible: s.minimap_enabled,
@@ -57,11 +57,11 @@ pub(crate) fn sync(world: &mut World, m: Entity, s: &UiGraphEdit) {
         },
     );
     let color = [1.0, 1.0, 1.0, s.minimap_opacity];
-    let md = world.get::<UiModulate>(m).copied().unwrap_or(UiModulate {
+    let md = registry.get::<UiModulate>(m).copied().unwrap_or(UiModulate {
         color,
         self_color: [1.0; 4],
     });
-    put(world, m, UiModulate { color, ..md });
+    put(registry, m, UiModulate { color, ..md });
 }
 
 /// Godot's `update_minimap`: how graph points map into the minimap.
@@ -78,10 +78,10 @@ struct Map {
 }
 
 impl Map {
-    fn of(world: &World, g: Entity, m: Entity) -> Option<Map> {
-        let s = world.get::<UiGraphEdit>(g)?;
-        let (lo, hi) = graph_scroll_range(world, g).ok()?;
-        let size = size_of(world, m);
+    fn of(registry: &Registry, g: Entity, m: Entity) -> Option<Map> {
+        let s = registry.get::<UiGraphEdit>(g)?;
+        let (lo, hi) = graph_scroll_range(registry, g).ok()?;
+        let size = size_of(registry, m);
         let render = [
             size[0] - 2.0 * MINIMAP_PADDING,
             size[1] - 2.0 * MINIMAP_PADDING,
@@ -105,7 +105,7 @@ impl Map {
             render,
             offset: [0.0; 2],
             camera_pos: [s.scroll_offset[0] - lo[0], s.scroll_offset[1] - lo[1]],
-            camera_size: size_of(world, g),
+            camera_size: size_of(registry, g),
         };
         let p = map.scale_in(padding);
         map.offset = [MINIMAP_PADDING + p[0], MINIMAP_PADDING + p[1]];
@@ -128,8 +128,8 @@ impl Map {
 }
 
 /// `box`'s flat look recoloured with `bg` over `rect`, or `box` as it is.
-fn recoloured(world: &World, l: &mut DrawList, b: Entity, bg: Option<[f32; 4]>, rect: [f32; 4]) {
-    match (world.get::<UiStyleBoxFlat>(b), bg) {
+fn recoloured(registry: &Registry, l: &mut DrawList, b: Entity, bg: Option<[f32; 4]>, rect: [f32; 4]) {
+    match (registry.get::<UiStyleBoxFlat>(b), bg) {
         (Some(sb), Some(bg)) => {
             l.rounded_box(
                 rect,
@@ -150,57 +150,57 @@ fn recoloured(world: &World, l: &mut DrawList, b: Entity, bg: Option<[f32; 4]>, 
 /// Godot's `_minimap_draw`: the `panel` box, the frames and then the graph nodes as the
 /// `node` box in their panels' colours, the connections as thin gradients, the view as the
 /// `camera` box and the `resizer` at the top-left.
-pub(crate) fn draw(world: &mut World, g: Entity) -> DrawList {
+pub(crate) fn draw(registry: &mut Registry, g: Entity) -> DrawList {
     let mut l = DrawList::new();
-    let Some(m) = super::graph::graph_part(world, g, MINIMAP_PART) else {
+    let Some(m) = super::graph::graph_part(registry, g, MINIMAP_PART) else {
         return l;
     };
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let Some(map) = Map::of(world, g, m).filter(|_| s.minimap_enabled) else {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let Some(map) = Map::of(registry, g, m).filter(|_| s.minimap_enabled) else {
         return l;
     };
-    let size = size_of(world, m);
-    let theme = |world: &World, dt, name| resolve(world, g, dt, name, THEME);
-    if let Some(b) = theme(world, DATA_STYLEBOX, "panel").entity() {
+    let size = size_of(registry, m);
+    let theme = |registry: &Registry, dt, name| resolve(registry, g, dt, name, THEME);
+    if let Some(b) = theme(registry, DATA_STYLEBOX, "panel").entity() {
         l.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
-    let node_box = theme(world, DATA_STYLEBOX, "node").entity();
-    let elements = graph_elements(world, g);
+    let node_box = theme(registry, DATA_STYLEBOX, "node").entity();
+    let elements = graph_elements(registry, g);
     for frames in [true, false] {
         for &e in elements.iter().rev() {
-            let frame = world.get::<super::graph_frame::UiGraphFrame>(e).copied();
-            let shown = world.get::<UiCanvas>(e).is_none_or(|c| c.visible);
+            let frame = registry.get::<super::graph_frame::UiGraphFrame>(e).copied();
+            let shown = registry.get::<UiCanvas>(e).is_none_or(|c| c.visible);
             let kind_fits = if frames {
                 frame.is_some()
             } else {
-                world.get::<UiGraphNode>(e).is_some()
+                registry.get::<UiGraphNode>(e).is_some()
             };
             let (true, true, Some(b)) = (kind_fits, shown, node_box) else {
                 continue;
             };
-            let el = world.get::<UiGraphElement>(e).unwrap();
+            let el = registry.get::<UiGraphElement>(e).unwrap();
             let name = if el.selected {
                 "panel_selected"
             } else {
                 "panel"
             };
-            let panel = value(world, e, DATA_STYLEBOX, name).entity();
+            let panel = value(registry, e, DATA_STYLEBOX, name).entity();
             let mut bg = panel
-                .and_then(|p| world.get::<UiStyleBoxFlat>(p))
+                .and_then(|p| registry.get::<UiStyleBoxFlat>(p))
                 .map(|sb| sb.bg_color);
             if let Some(f) = frame.filter(|f| f.tint_color_enabled) {
                 bg = Some(f.tint_color);
             }
             let at = map.at(el.position_offset.map(|v| v * s.zoom));
-            let sz = map.scale_in(size_of(world, e).map(|v| v * s.zoom));
-            recoloured(world, &mut l, b, bg, [at[0], at[1], sz[0], sz[1]]);
+            let sz = map.scale_in(size_of(registry, e).map(|v| v * s.zoom));
+            recoloured(registry, &mut l, b, bg, [at[0], at[1], sz[0], sz[1]]);
         }
     }
-    let activity = value(world, g, DATA_COLOR, "activity").color();
-    for c in graph_connections(world, g) {
+    let activity = value(registry, g, DATA_COLOR, "activity").color();
+    for c in graph_connections(registry, g) {
         let port = |n: Entity, i: i32, out: bool| {
-            let p = *graph_ports(world, n, out).get(usize::try_from(i).ok()?)?;
-            let o = world.get::<UiGraphElement>(n)?.position_offset;
+            let p = *graph_ports(registry, n, out).get(usize::try_from(i).ok()?)?;
+            let o = registry.get::<UiGraphElement>(n)?.position_offset;
             Some((
                 [
                     (o[0] + p.position[0]) * s.zoom,
@@ -235,7 +235,7 @@ pub(crate) fn draw(world: &mut World, g: Entity) -> DrawList {
             .collect();
         l.polyline(&points, &colors, 0.5, s.connection_lines_antialiased);
     }
-    if let Some(b) = theme(world, DATA_STYLEBOX, "camera").entity() {
+    if let Some(b) = theme(registry, DATA_STYLEBOX, "camera").entity() {
         let centre = map.scale_in([
             map.camera_pos[0] + map.camera_size[0] / 2.0,
             map.camera_pos[1] + map.camera_size[1] / 2.0,
@@ -247,63 +247,63 @@ pub(crate) fn draw(world: &mut World, g: Entity) -> DrawList {
         ];
         l.style_box(b, [at[0], at[1], view[0], view[1]]);
     }
-    if let Some(icon) = theme(world, DATA_ICON, "resizer").entity() {
-        let color = theme(world, DATA_COLOR, "resizer_color").color();
+    if let Some(icon) = theme(registry, DATA_ICON, "resizer").entity() {
+        let color = theme(registry, DATA_COLOR, "resizer_color").color();
         l.texture(icon, [0.0; 2], color);
     }
     l
 }
 
 /// The graph edit whose minimap `n` is.
-fn owner(world: &World, n: Entity) -> Option<Entity> {
-    let p = world.get::<UiPart>(n)?;
-    let g = p.owner.filter(|&g| world.get::<UiGraphEdit>(g).is_some())?;
-    (world.symbol_name(luna_ecs::Symbol(p.part)) == Some(MINIMAP_PART)).then_some(g)
+fn owner(registry: &Registry, n: Entity) -> Option<Entity> {
+    let p = registry.get::<UiPart>(n)?;
+    let g = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some())?;
+    (registry.symbol_name(luna_ecs::Symbol(p.part)) == Some(MINIMAP_PART)).then_some(g)
 }
 
 /// Godot's `_adjust_graph_scroll`: centres the view on the graph point under minimap point
 /// `p`.
-fn adjust(world: &mut World, g: Entity, m: Entity, p: V2) {
-    let Some(map) = Map::of(world, g, m) else {
+fn adjust(registry: &mut Registry, g: Entity, m: Entity, p: V2) {
+    let Some(map) = Map::of(registry, g, m) else {
         return;
     };
     let q = map.scale_out([p[0] - MINIMAP_PADDING, p[1] - MINIMAP_PADDING]);
     let to = std::array::from_fn(|a| {
         q[a] - map.padding[a] + map.graph_offset[a] - map.camera_size[a] / 2.0
     });
-    let _ = set_graph_scroll_offset(world, g, to);
+    let _ = set_graph_scroll_offset(registry, g, to);
 }
 
 /// Godot's `GraphEditMinimap::gui_input` on minimap `n`: a left press on the resizer starts
 /// resizing (motion grows the minimap toward the top-left, at most the graph edit less the
 /// padding), elsewhere it and the motion after it centre the view there. Returns whether it
 /// took the event.
-pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: V2) -> bool {
-    let Some(g) = owner(world, n) else {
+pub(crate) fn pointer(registry: &mut Registry, n: Entity, r: &InputEvent, at: V2) -> bool {
+    let Some(g) = owner(registry, n) else {
         return false;
     };
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let Some(p) = input::local_point(world, n, at).filter(|_| s.minimap_enabled) else {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let Some(p) = input::local_point(registry, n, at).filter(|_| s.minimap_enabled) else {
         return false;
     };
-    let st = gesture(world, g);
-    match left(world, r) {
+    let st = gesture(registry, g);
+    match left(registry, r) {
         Some(true) => {
-            let icon = resolve(world, g, DATA_ICON, "resizer", THEME).entity();
-            let rs = texture_size(world, icon).map(|v| v as f32);
+            let icon = resolve(registry, g, DATA_ICON, "resizer", THEME).entity();
+            let rs = texture_size(registry, icon).map(|v| v as f32);
             let on_resizer = super::graph_connect::contains([0.0, 0.0, rs[0], rs[1]], p);
-            gesture_put(world, g, |st| {
+            gesture_put(registry, g, |st| {
                 st.minimap_pressing = true;
                 st.minimap_resizing = on_resizer;
                 st.minimap_last = at;
             });
             if !on_resizer {
-                adjust(world, g, n, p);
+                adjust(registry, g, n, p);
             }
             true
         }
         Some(false) => {
-            gesture_put(world, g, |st| {
+            gesture_put(registry, g, |st| {
                 st.minimap_pressing = false;
                 st.minimap_resizing = false;
             });
@@ -311,14 +311,14 @@ pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: V2) -> b
         }
         _ if r.kind == INPUT_POINTER_MOVED && st.minimap_pressing => {
             if st.minimap_resizing {
-                let size = size_of(world, n);
-                let room = size_of(world, g);
+                let size = size_of(registry, n);
+                let room = size_of(registry, g);
                 let want: V2 = std::array::from_fn(|a| {
                     (size[a] - (at[a] - st.minimap_last[a])).min(room[a] - 2.0 * MINIMAP_PADDING)
                 });
-                let s = *world.get::<UiGraphEdit>(g).unwrap();
+                let s = *registry.get::<UiGraphEdit>(g).unwrap();
                 put(
-                    world,
+                    registry,
                     g,
                     UiGraphEdit {
                         minimap_size: want,
@@ -326,9 +326,9 @@ pub(crate) fn pointer(world: &mut World, n: Entity, r: &InputEvent, at: V2) -> b
                     },
                 );
             } else {
-                adjust(world, g, n, p);
+                adjust(registry, g, n, p);
             }
-            gesture_put(world, g, |st| st.minimap_last = at);
+            gesture_put(registry, g, |st| st.minimap_last = at);
             true
         }
         _ => false,

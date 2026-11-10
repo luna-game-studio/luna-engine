@@ -8,7 +8,7 @@ use crate::*;
 
 /// The pointer at `e`'s centre, in physical pixels.
 fn centre(app: &mut App, e: Entity) -> [f32; 2] {
-    let w = &app.world;
+    let w = &app.registry;
     let [sx, sy] = w.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let x = w.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
     let (u, v) = (sx / 2.0, sy / 2.0);
@@ -19,7 +19,7 @@ fn centre(app: &mut App, e: Entity) -> [f32; 2] {
 
 /// The scale of `e`'s root, or of the screen root.
 fn root_scale(app: &mut App, e: Option<Entity>) -> f32 {
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let mut top = e.or_else(|| screen_root(w));
     while let Some(p) = top.and_then(|t| tree::parent(w, t)) {
         top = Some(p);

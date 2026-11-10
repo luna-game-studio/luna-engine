@@ -1,7 +1,7 @@
 //! The overlay manager: which windows are shown, their stacking order, the window focus and
 //! modality (Godot's embedded sub-window manager in `Viewport`).
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::window::*;
 use crate::events::{emit, event};
@@ -37,98 +37,98 @@ component! {
     }
 }
 
-fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
-    let ev = event(world, kind, cause, e);
-    emit(world, ev, &[]);
+fn signal(registry: &mut Registry, kind: &str, e: Entity, cause: u32) {
+    let ev = event(registry, kind, cause, e);
+    emit(registry, ev, &[]);
 }
 
 /// The root of the tree `e` is in.
-fn root_of(world: &World, e: Entity) -> Option<Entity> {
+fn root_of(registry: &Registry, e: Entity) -> Option<Entity> {
     let mut x = e;
-    while let Some(p) = tree::parent(world, x) {
+    while let Some(p) = tree::parent(registry, x) {
         x = p;
     }
-    world.get::<UiRoot>(x).is_some().then_some(x)
+    registry.get::<UiRoot>(x).is_some().then_some(x)
 }
 
 /// Every window root (shown or not).
-pub fn windows(world: &mut World) -> Vec<Entity> {
-    all::<UiWindow>(world)
+pub fn windows(registry: &mut Registry) -> Vec<Entity> {
+    all::<UiWindow>(registry)
         .into_iter()
         .map(|(e, _)| e)
-        .filter(|&e| is_window(world, e))
+        .filter(|&e| is_window(registry, e))
         .collect()
 }
 
 /// Whether `e` is a window root.
-pub fn is_window(world: &World, e: Entity) -> bool {
-    world.get::<UiNode>(e).is_some()
-        && world.get::<UiWindow>(e).is_some()
-        && world
+pub fn is_window(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiNode>(e).is_some()
+        && registry.get::<UiWindow>(e).is_some()
+        && registry
             .get::<UiRoot>(e)
             .is_some_and(|r| r.kind == ROOT_WINDOW)
-        && tree::parent(world, e).is_none()
+        && tree::parent(registry, e).is_none()
 }
 
-pub(crate) fn window_state(world: &World, w: Entity) -> UiWindowState {
-    world.get::<UiWindowState>(w).copied().unwrap_or_default()
+pub(crate) fn window_state(registry: &Registry, w: Entity) -> UiWindowState {
+    registry.get::<UiWindowState>(w).copied().unwrap_or_default()
 }
 
-pub(crate) fn set_window_state(world: &mut World, w: Entity, s: UiWindowState) {
-    if world.get::<UiWindowState>(w) != Some(&s) {
-        world.insert(w, (s,));
+pub(crate) fn set_window_state(registry: &mut Registry, w: Entity, s: UiWindowState) {
+    if registry.get::<UiWindowState>(w) != Some(&s) {
+        registry.insert(w, (s,));
     }
 }
 
-fn flags(world: &World, w: Entity) -> u32 {
-    world.get::<UiWindow>(w).map_or(0, |w| w.flags)
+fn flags(registry: &Registry, w: Entity) -> u32 {
+    registry.get::<UiWindow>(w).map_or(0, |w| w.flags)
 }
 
 /// Whether window `w` is shown (registered with the overlay manager).
-pub fn is_shown(world: &World, w: Entity) -> bool {
-    window_state(world, w).shown
+pub fn is_shown(registry: &Registry, w: Entity) -> bool {
+    window_state(registry, w).shown
 }
 
 /// The shown windows, bottom first.
-pub fn stack(world: &mut World) -> Vec<Entity> {
-    let mut list: Vec<(i32, u64, Entity)> = windows(world)
+pub fn stack(registry: &mut Registry) -> Vec<Entity> {
+    let mut list: Vec<(i32, u64, Entity)> = windows(registry)
         .into_iter()
-        .filter(|&w| is_shown(world, w))
-        .map(|w| (world.get::<UiRoot>(w).unwrap().layer, w.to_bits(), w))
+        .filter(|&w| is_shown(registry, w))
+        .map(|w| (registry.get::<UiRoot>(w).unwrap().layer, w.to_bits(), w))
         .collect();
     list.sort();
     list.into_iter().map(|(_, _, w)| w).collect()
 }
 
 /// The window holding the window focus; none while the screen holds it.
-pub fn focused_window(world: &World) -> Option<Entity> {
-    let s = world.find_singleton(UI)?;
-    world.get::<UiOverlays>(s)?.focused
+pub fn focused_window(registry: &Registry) -> Option<Entity> {
+    let s = registry.find_singleton(UI)?;
+    registry.get::<UiOverlays>(s)?.focused
 }
 
-fn set_focused(world: &mut World, w: Option<Entity>) {
-    if let Some(s) = world.find_singleton(UI) {
-        world.insert(s, (UiOverlays { focused: w },));
+fn set_focused(registry: &mut Registry, w: Option<Entity>) {
+    if let Some(s) = registry.find_singleton(UI) {
+        registry.insert(s, (UiOverlays { focused: w },));
     }
 }
 
 /// The screen root windows are embedded in.
-pub(crate) fn embedder(world: &mut World) -> Option<Entity> {
-    screen_root(world)
+pub(crate) fn embedder(registry: &mut Registry) -> Option<Entity> {
+    screen_root(registry)
 }
 
 /// The nearest shown window above `w` (Godot's `get_parent_visible_window`): the window of
 /// its owner, or that window's parent while it is hidden; the screen root when none.
-pub fn parent_window(world: &mut World, w: Entity) -> Option<Entity> {
-    let screen = embedder(world);
-    let mut owner = world.get::<UiWindow>(w).and_then(|w| w.owner);
-    while let Some(o) = owner.filter(|&o| world.contains(o)) {
-        match root_of(world, o) {
-            Some(r) if r != w && is_window(world, r) => {
-                if is_shown(world, r) {
+pub fn parent_window(registry: &mut Registry, w: Entity) -> Option<Entity> {
+    let screen = embedder(registry);
+    let mut owner = registry.get::<UiWindow>(w).and_then(|w| w.owner);
+    while let Some(o) = owner.filter(|&o| registry.contains(o)) {
+        match root_of(registry, o) {
+            Some(r) if r != w && is_window(registry, r) => {
+                if is_shown(registry, r) {
                     return Some(r);
                 }
-                owner = world.get::<UiWindow>(r).and_then(|w| w.owner);
+                owner = registry.get::<UiWindow>(r).and_then(|w| w.owner);
             }
             _ => break,
         }
@@ -138,26 +138,26 @@ pub fn parent_window(world: &mut World, w: Entity) -> Option<Entity> {
 
 /// Whether root `root` (a window or the screen) has a shown exclusive child, which blocks its
 /// input and close requests.
-pub fn blocked(world: &mut World, root: Entity) -> bool {
-    stack(world).into_iter().any(|w| {
-        world.get::<UiWindow>(w).is_some_and(|x| x.exclusive)
-            && parent_window(world, w) == Some(root)
+pub fn blocked(registry: &mut Registry, root: Entity) -> bool {
+    stack(registry).into_iter().any(|w| {
+        registry.get::<UiWindow>(w).is_some_and(|x| x.exclusive)
+            && parent_window(registry, w) == Some(root)
     })
 }
 
 /// Rewrites the layers of the shown windows from `order` (bottom first): always-on-top windows
 /// (and exclusive children of always-on-top parents) go last, then each shown exclusive child
 /// goes just above its parent (Godot's `_sub_window_update_order`).
-fn restack(world: &mut World, order: Vec<Entity>) {
-    let on_top = |world: &mut World, w: Entity| {
-        let parent = parent_window(world, w);
-        let parent_top = parent.is_some_and(|p| flags(world, p) & WINDOW_ALWAYS_ON_TOP != 0);
-        let exclusive = world.get::<UiWindow>(w).is_some_and(|x| x.exclusive);
-        flags(world, w) & WINDOW_ALWAYS_ON_TOP != 0 || parent_top && exclusive
+fn restack(registry: &mut Registry, order: Vec<Entity>) {
+    let on_top = |registry: &mut Registry, w: Entity| {
+        let parent = parent_window(registry, w);
+        let parent_top = parent.is_some_and(|p| flags(registry, p) & WINDOW_ALWAYS_ON_TOP != 0);
+        let exclusive = registry.get::<UiWindow>(w).is_some_and(|x| x.exclusive);
+        flags(registry, w) & WINDOW_ALWAYS_ON_TOP != 0 || parent_top && exclusive
     };
     let (mut list, mut top) = (Vec::new(), Vec::new());
     for w in order {
-        if on_top(world, w) {
+        if on_top(registry, w) {
             top.push(w);
         } else {
             list.push(w);
@@ -168,8 +168,8 @@ fn restack(world: &mut World, order: Vec<Entity>) {
     while i < list.len() {
         let p = list[i];
         let child = list[..i].iter().position(|&c| {
-            world.get::<UiWindow>(c).is_some_and(|x| x.exclusive)
-                && parent_window(world, c) == Some(p)
+            registry.get::<UiWindow>(c).is_some_and(|x| x.exclusive)
+                && parent_window(registry, c) == Some(p)
         });
         if let Some(k) = child {
             let c = list.remove(k);
@@ -180,98 +180,98 @@ fn restack(world: &mut World, order: Vec<Entity>) {
     }
     for (i, w) in list.into_iter().enumerate() {
         let layer = WINDOW_LAYER + i as i32;
-        if world.get::<UiRoot>(w).is_some_and(|r| r.layer != layer) {
-            world.get_mut::<UiRoot>(w).unwrap().layer = layer;
+        if registry.get::<UiRoot>(w).is_some_and(|r| r.layer != layer) {
+            registry.get_mut::<UiRoot>(w).unwrap().layer = layer;
         }
     }
 }
 
 /// Moves shown window `w` to the top of its stacking partition.
-pub fn raise(world: &mut World, w: Entity) {
-    let mut order = stack(world);
+pub fn raise(registry: &mut Registry, w: Entity) {
+    let mut order = stack(registry);
     order.retain(|&x| x != w);
     order.push(w);
-    restack(world, order);
+    restack(registry, order);
 }
 
 /// Gives the window focus to `w`, or to the screen with `None` (Godot's
 /// `_sub_window_grab_focus`): the window losing it emits `window_focus_exited`, the one taking
 /// it `window_focus_entered` and is raised, and popups below the one taking it close. A window
 /// with `WINDOW_NO_FOCUS` takes no focus: the focused window loses it and `w` is only raised.
-pub fn grab_window_focus(world: &mut World, w: Option<Entity>, cause: u32) {
-    let focused = focused_window(world);
+pub fn grab_window_focus(registry: &mut Registry, w: Option<Entity>, cause: u32) {
+    let focused = focused_window(registry);
     let Some(w) = w else {
         if let Some(f) = focused {
-            set_focused(world, None);
-            signal(world, "window_focus_exited", f, cause);
+            set_focused(registry, None);
+            signal(registry, "window_focus_exited", f, cause);
         }
-        if let Some(screen) = embedder(world) {
-            focus_entered(world, screen, cause);
+        if let Some(screen) = embedder(registry) {
+            focus_entered(registry, screen, cause);
         }
         return;
     };
-    if flags(world, w) & WINDOW_NO_FOCUS != 0 {
+    if flags(registry, w) & WINDOW_NO_FOCUS != 0 {
         if let Some(f) = focused {
-            set_focused(world, None);
-            signal(world, "window_focus_exited", f, cause);
+            set_focused(registry, None);
+            signal(registry, "window_focus_exited", f, cause);
         }
-        raise(world, w);
+        raise(registry, w);
         return;
     }
     if focused == Some(w) {
         return;
     }
     match focused {
-        Some(f) => signal(world, "window_focus_exited", f, cause),
+        Some(f) => signal(registry, "window_focus_exited", f, cause),
         None => {
-            if let Some(screen) = embedder(world) {
-                signal(world, "window_focus_exited", screen, cause);
+            if let Some(screen) = embedder(registry) {
+                signal(registry, "window_focus_exited", screen, cause);
             }
         }
     }
-    set_focused(world, Some(w));
-    focus_entered(world, w, cause);
-    raise(world, w);
+    set_focused(registry, Some(w));
+    focus_entered(registry, w, cause);
+    raise(registry, w);
 }
 
 /// `root` takes the window focus: it emits `window_focus_entered`, and every popped-up popup
 /// with `root` among its parent windows starts closing (Godot's `Popup::_parent_focused`).
-fn focus_entered(world: &mut World, root: Entity, cause: u32) {
-    signal(world, "window_focus_entered", root, cause);
-    crate::widgets::dialog::parent_focused(world, root, cause);
-    for p in stack(world) {
-        let s = window_state(world, p);
-        if !s.popped_up || world.get::<UiPopup>(p).is_none() || flags(world, p) & WINDOW_POPUP == 0
+fn focus_entered(registry: &mut Registry, root: Entity, cause: u32) {
+    signal(registry, "window_focus_entered", root, cause);
+    crate::widgets::dialog::parent_focused(registry, root, cause);
+    for p in stack(registry) {
+        let s = window_state(registry, p);
+        if !s.popped_up || registry.get::<UiPopup>(p).is_none() || flags(registry, p) & WINDOW_POPUP == 0
         {
             continue;
         }
-        let mut up = parent_window(world, p);
+        let mut up = parent_window(registry, p);
         let mut below = false;
         while let Some(a) = up {
             if a == root {
                 below = true;
                 break;
             }
-            if !is_window(world, a) {
+            if !is_window(registry, a) {
                 break;
             }
-            up = parent_window(world, a);
+            up = parent_window(registry, a);
         }
         if below {
-            close_popup(world, p, HIDE_REASON_UNFOCUSED);
+            close_popup(registry, p, HIDE_REASON_UNFOCUSED);
         }
     }
 }
 
 /// Starts closing popup `p`: it hides at the end of the frame (Godot's `_close_pressed`).
-pub(crate) fn close_popup(world: &mut World, p: Entity, reason: u8) {
-    let mut s = window_state(world, p);
+pub(crate) fn close_popup(registry: &mut Registry, p: Entity, reason: u8) {
+    let mut s = window_state(registry, p);
     if s.hide_reason == HIDE_REASON_NONE {
         s.hide_reason = reason;
     }
     s.popped_up = false;
     s.closing = true;
-    set_window_state(world, p, s);
+    set_window_state(registry, p, s);
 }
 
 /// Registers the windows shown and unregisters the windows hidden since the last call, with
@@ -279,122 +279,122 @@ pub(crate) fn close_popup(world: &mut World, p: Entity, reason: u8) {
 /// `WINDOW_NO_FOCUS`) then emits `visibility_changed`; hiding hands a held focus to the parent
 /// window, then a popup emits `popup_hidden`, then `visibility_changed`. A despawned focused
 /// window hands the focus to the screen.
-pub fn sync_windows(world: &mut World, cause: u32) {
-    if let Some(f) = focused_window(world)
-        && !(world.contains(f) && is_window(world, f))
+pub fn sync_windows(registry: &mut Registry, cause: u32) {
+    if let Some(f) = focused_window(registry)
+        && !(registry.contains(f) && is_window(registry, f))
     {
-        set_focused(world, None);
-        if let Some(screen) = embedder(world) {
-            focus_entered(world, screen, cause);
+        set_focused(registry, None);
+        if let Some(screen) = embedder(registry) {
+            focus_entered(registry, screen, cause);
         }
     }
-    for w in windows(world) {
-        let visible = world.get::<UiCanvas>(w).is_none_or(|c| c.visible);
-        let shown = is_shown(world, w);
+    for w in windows(registry) {
+        let visible = registry.get::<UiCanvas>(w).is_none_or(|c| c.visible);
+        let shown = is_shown(registry, w);
         if visible && !shown {
-            show(world, w, cause);
+            show(registry, w, cause);
         } else if !visible && shown {
-            hide(world, w, cause);
+            hide(registry, w, cause);
         }
     }
 }
 
-fn show(world: &mut World, w: Entity, cause: u32) {
-    if crate::widgets::file_dialog::popup_native(world, w) {
+fn show(registry: &mut Registry, w: Entity, cause: u32) {
+    if crate::widgets::file_dialog::popup_native(registry, w) {
         return;
     }
-    let popup = world.get::<UiPopup>(w).is_some();
+    let popup = registry.get::<UiPopup>(w).is_some();
     let s = UiWindowState {
         safe_rect: [0.0; 4],
         shown: true,
         popped_up: popup,
         closing: false,
         hide_reason: HIDE_REASON_NONE,
-        ..window_state(world, w)
+        ..window_state(registry, w)
     };
-    set_window_state(world, w, s);
-    let win = *world.get::<UiWindow>(w).unwrap();
+    set_window_state(registry, w, s);
+    let win = *registry.get::<UiWindow>(w).unwrap();
     if win.initial_position != INITIAL_POSITION_ABSOLUTE
-        && let Some(screen) = embedder(world)
+        && let Some(screen) = embedder(registry)
     {
-        let parent = root_frame(world, screen).0;
+        let parent = root_frame(registry, screen).0;
         let at = std::array::from_fn(|i| ((parent[i] - win.size[i]) / 2.0).trunc());
-        world.get_mut::<UiWindow>(w).unwrap().position = at;
+        registry.get_mut::<UiWindow>(w).unwrap().position = at;
     }
     if win.flags & WINDOW_NO_FOCUS != 0 {
-        raise(world, w);
+        raise(registry, w);
     } else {
-        grab_window_focus(world, Some(w), cause);
+        grab_window_focus(registry, Some(w), cause);
     }
-    crate::widgets::dialog::shown(world, w);
-    signal(world, "visibility_changed", w, cause);
+    crate::widgets::dialog::shown(registry, w);
+    signal(registry, "visibility_changed", w, cause);
 }
 
-fn hide(world: &mut World, w: Entity, cause: u32) {
-    let mut s = window_state(world, w);
+fn hide(registry: &mut Registry, w: Entity, cause: u32) {
+    let mut s = window_state(registry, w);
     s.shown = false;
     s.closing = false;
     // Handing the focus back below must not read as the hiding popup losing it.
     s.popped_up = false;
     s.pending = 0;
     s.safe_rect = [0.0; 4];
-    set_window_state(world, w, s);
-    if focused_window(world) == Some(w) {
-        signal(world, "window_focus_exited", w, cause);
-        let parent = parent_window(world, w);
-        let window = parent.filter(|&p| is_window(world, p));
-        set_focused(world, window);
+    set_window_state(registry, w, s);
+    if focused_window(registry) == Some(w) {
+        signal(registry, "window_focus_exited", w, cause);
+        let parent = parent_window(registry, w);
+        let window = parent.filter(|&p| is_window(registry, p));
+        set_focused(registry, window);
         if let Some(p) = parent {
-            focus_entered(world, p, cause);
+            focus_entered(registry, p, cause);
         }
     }
-    let order = stack(world);
-    restack(world, order);
-    if world.get::<UiPopup>(w).is_some() {
-        let mut s = window_state(world, w);
+    let order = stack(registry);
+    restack(registry, order);
+    if registry.get::<UiPopup>(w).is_some() {
+        let mut s = window_state(registry, w);
         if s.hide_reason == HIDE_REASON_NONE {
             s.hide_reason = HIDE_REASON_CANCELED;
         }
         s.popped_up = false;
-        set_window_state(world, w, s);
-        signal(world, "popup_hidden", w, cause);
+        set_window_state(registry, w, s);
+        signal(registry, "popup_hidden", w, cause);
     }
-    signal(world, "visibility_changed", w, cause);
+    signal(registry, "visibility_changed", w, cause);
 }
 
 /// Shows window `w` at once (Godot's `show`).
-pub fn show_window(world: &mut World, w: Entity) -> Result<(), String> {
-    set_visible(world, w, true)
+pub fn show_window(registry: &mut Registry, w: Entity) -> Result<(), String> {
+    set_visible(registry, w, true)
 }
 
 /// Hides window `w` at once (Godot's `hide`): a popup emits `popup_hidden`, then the window
 /// `visibility_changed`.
-pub fn hide_window(world: &mut World, w: Entity) -> Result<(), String> {
-    set_visible(world, w, false)
+pub fn hide_window(registry: &mut Registry, w: Entity) -> Result<(), String> {
+    set_visible(registry, w, false)
 }
 
-fn set_visible(world: &mut World, w: Entity, on: bool) -> Result<(), String> {
-    if !world.contains(w) || !is_window(world, w) {
+fn set_visible(registry: &mut Registry, w: Entity, on: bool) -> Result<(), String> {
+    if !registry.contains(w) || !is_window(registry, w) {
         return Err(format!("entity {} is not a window root", w.to_bits()));
     }
-    if world.get::<UiCanvas>(w).is_none_or(|c| c.visible != on) {
-        let c = world.get::<UiCanvas>(w).copied().unwrap_or_default();
-        world.insert(w, (UiCanvas { visible: on, ..c },));
+    if registry.get::<UiCanvas>(w).is_none_or(|c| c.visible != on) {
+        let c = registry.get::<UiCanvas>(w).copied().unwrap_or_default();
+        registry.insert(w, (UiCanvas { visible: on, ..c },));
     }
-    sync_windows(world, events::CAUSE_API);
+    sync_windows(registry, events::CAUSE_API);
     Ok(())
 }
 
 /// Asks window `w` to close, as its close button does (Godot's close request): ignored while
 /// it has a shown exclusive child; a popup starts closing; then `close_requested`. The window
 /// stays shown unless a popup or the game hides it.
-pub fn request_close(world: &mut World, w: Entity, cause: u32) {
-    if blocked(world, w) {
+pub fn request_close(registry: &mut Registry, w: Entity, cause: u32) {
+    if blocked(registry, w) {
         return;
     }
-    if world.get::<UiPopup>(w).is_some() {
-        close_popup(world, w, HIDE_REASON_UNFOCUSED);
+    if registry.get::<UiPopup>(w).is_some() {
+        close_popup(registry, w, HIDE_REASON_UNFOCUSED);
     }
-    crate::widgets::dialog::close_requested(world, w, cause);
-    signal(world, "close_requested", w, cause);
+    crate::widgets::dialog::close_requested(registry, w, cause);
+    signal(registry, "close_requested", w, cause);
 }

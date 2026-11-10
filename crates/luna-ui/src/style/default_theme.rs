@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use luna_ecs::{Component, Entity, World};
+use luna_ecs::{Component, Entity, Registry};
 
 use super::icons::ICONS;
 use super::stylebox::*;
@@ -35,7 +35,7 @@ const WHITE: Color = rgb(1.0, 1.0, 1.0);
 
 /// Collects the theme's items and spawns its resources.
 struct Builder<'w> {
-    w: &'w mut World,
+    w: &'w mut Registry,
     theme: Entity,
     s: f32,
     items: BTreeMap<(u32, u32, u8), [u8; 16]>,
@@ -164,15 +164,15 @@ fn svg_size(svg: &[u8]) -> [f32; 2] {
 
 /// Builds the default theme at `scale` with `font` (none: the built-in Open Sans) into the
 /// `luna.ui.default_theme` entity, replacing what an earlier build made.
-pub(crate) fn build(world: &mut World, scale: f32, font: Option<Entity>) -> Entity {
+pub(crate) fn build(registry: &mut Registry, scale: f32, font: Option<Entity>) -> Entity {
     let s = scale.clamp(0.5, 8.0);
-    let theme = world.singleton(DEFAULT_THEME);
-    let old: Vec<Entity> = world.children(theme).collect();
+    let theme = registry.singleton(DEFAULT_THEME);
+    let old: Vec<Entity> = registry.children(theme).collect();
     for e in old {
-        world.despawn(e);
+        registry.despawn(e);
     }
     let mut b = Builder {
-        w: world,
+        w: registry,
         theme,
         s,
         items: BTreeMap::new(),
@@ -238,13 +238,13 @@ pub(crate) fn build(world: &mut World, scale: f32, font: Option<Entity>) -> Enti
         default_font_size: (DEFAULT_FONT_SIZE * s).round() as i32,
         default_base_scale: s,
     };
-    world.insert(theme, (t, fallbacks));
+    registry.insert(theme, (t, fallbacks));
     let (items_blob, variations_blob) = (
-        world.register_blob(ITEMS_BLOB),
-        world.register_blob(VARIATIONS_BLOB),
+        registry.register_blob(ITEMS_BLOB),
+        registry.register_blob(VARIATIONS_BLOB),
     );
-    world.set_blob(theme, items_blob, items);
-    world.set_blob(theme, variations_blob, variations);
+    registry.set_blob(theme, items_blob, items);
+    registry.set_blob(theme, variations_blob, variations);
     theme
 }
 
@@ -1789,7 +1789,7 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 }
 
 /// The colour picker's hue bar: 800 × 6 texels from red through the hues back to red.
-fn hue_texture(world: &mut World) -> Entity {
+fn hue_texture(registry: &mut Registry) -> Entity {
     let (w, h) = (800u32, 6u32);
     let stops = [
         rgb(1.0, 0.0, 0.0),
@@ -1809,11 +1809,11 @@ fn hue_texture(world: &mut World) -> Entity {
         row.extend(c.map(|v| (v * 255.0).round() as u8));
     }
     let pixels = row.repeat(h as usize);
-    let e = world.spawn((UiTexture {
+    let e = registry.spawn((UiTexture {
         width: w,
         height: h,
     },));
-    let id = world.register_blob(PIXELS_BLOB);
-    world.set_blob(e, id, pixels);
+    let id = registry.register_blob(PIXELS_BLOB);
+    registry.set_blob(e, id, pixels);
     e
 }

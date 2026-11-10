@@ -26,40 +26,40 @@ fn events(ui: &mut UiTestApp, e: Entity, kinds: &[&str]) -> Vec<(String, [i64; 2
 }
 
 fn name(ui: &mut UiTestApp, e: Entity, g: usize) -> String {
-    let w = ui.world();
+    let w = ui.registry();
     let n = gutters(w, e).get(g).map_or(0, |g| g.name);
     w.symbol_name(luna_ecs::Symbol(n)).unwrap_or("").to_string()
 }
 
 fn set_name(ui: &mut UiTestApp, e: Entity, g: usize, name: &str) {
-    let w = ui.world();
+    let w = ui.registry();
     let n = w.intern(name).0;
     assert!(text_edit_set_gutter(w, e, g, |g| g.name = n));
 }
 
 fn set_width(ui: &mut UiTestApp, e: Entity, g: usize, width: i32) {
-    assert!(text_edit_set_gutter(ui.world(), e, g, |g| g.width = width));
+    assert!(text_edit_set_gutter(ui.registry(), e, g, |g| g.width = width));
 }
 
 fn width(ui: &mut UiTestApp, e: Entity, g: usize) -> i32 {
-    gutters(ui.world(), e)[g].width
+    gutters(ui.registry(), e)[g].width
 }
 
 fn total(ui: &mut UiTestApp, e: Entity) -> f32 {
-    text_edit_total_gutter_width(ui.world(), e)
+    text_edit_total_gutter_width(ui.registry(), e)
 }
 
 #[test]
 fn gutters_are_added_anywhere_removed_and_sized() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    text_edit(ui.world(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
+    text_edit(ui.registry(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
     let added = |ui: &mut UiTestApp| events(ui, e, &["gutter_added"]).len();
     let removed = |ui: &mut UiTestApp| events(ui, e, &["gutter_removed"]).len();
     ui.events();
 
-    text_edit_add_gutter(ui.world(), e, -1);
-    assert_eq!(gutters(ui.world(), e).len(), 1);
+    text_edit_add_gutter(ui.registry(), e, -1);
+    assert_eq!(gutters(ui.registry(), e).len(), 1);
     assert_eq!(width(&mut ui, e, 0), 24);
     assert_eq!(total(&mut ui, e), 24.0 + 2.0);
     assert_eq!(added(&mut ui), 1);
@@ -70,44 +70,44 @@ fn gutters_are_added_anywhere_removed_and_sized() {
     assert_eq!(width(&mut ui, e, 0), 10);
     assert_eq!(total(&mut ui, e), 10.0 + 2.0);
 
-    text_edit_add_gutter(ui.world(), e, -100);
+    text_edit_add_gutter(ui.registry(), e, -100);
     set_width(&mut ui, e, 1, 10);
     assert_eq!(width(&mut ui, e, 1), 10);
     assert_eq!(total(&mut ui, e), 20.0 + 2.0);
-    assert_eq!(gutters(ui.world(), e).len(), 2);
+    assert_eq!(gutters(ui.registry(), e).len(), 2);
     assert_eq!(name(&mut ui, e, 0), "test_gutter");
     assert_eq!(added(&mut ui), 1);
 
-    text_edit_set_gutter(ui.world(), e, 1, |g| g.flags &= !GUTTER_DRAW);
+    text_edit_set_gutter(ui.registry(), e, 1, |g| g.flags &= !GUTTER_DRAW);
     assert_eq!(total(&mut ui, e), 10.0 + 2.0);
 
-    text_edit_add_gutter(ui.world(), e, 100);
-    assert_eq!(gutters(ui.world(), e).len(), 3);
+    text_edit_add_gutter(ui.registry(), e, 100);
+    assert_eq!(gutters(ui.registry(), e).len(), 3);
     assert_eq!(width(&mut ui, e, 2), 24);
     assert_eq!(total(&mut ui, e), 34.0 + 2.0);
     assert_eq!(name(&mut ui, e, 0), "test_gutter");
     assert_eq!(added(&mut ui), 1);
 
-    text_edit_add_gutter(ui.world(), e, 0);
-    assert_eq!(gutters(ui.world(), e).len(), 4);
+    text_edit_add_gutter(ui.registry(), e, 0);
+    assert_eq!(gutters(ui.registry(), e).len(), 4);
     assert_eq!(width(&mut ui, e, 0), 24);
     assert_eq!(total(&mut ui, e), 58.0 + 2.0);
     assert_eq!(name(&mut ui, e, 1), "test_gutter");
     assert_eq!(added(&mut ui), 1);
 
-    assert!(text_edit_remove_gutter(ui.world(), e, 2));
+    assert!(text_edit_remove_gutter(ui.registry(), e, 2));
     assert_eq!(name(&mut ui, e, 1), "test_gutter");
-    assert_eq!(gutters(ui.world(), e).len(), 3);
+    assert_eq!(gutters(ui.registry(), e).len(), 3);
     assert_eq!(total(&mut ui, e), 58.0 + 2.0);
     assert_eq!(removed(&mut ui), 1);
 
-    assert!(text_edit_remove_gutter(ui.world(), e, 0));
+    assert!(text_edit_remove_gutter(ui.registry(), e, 0));
     assert_eq!(name(&mut ui, e, 0), "test_gutter");
-    assert_eq!(gutters(ui.world(), e).len(), 2);
+    assert_eq!(gutters(ui.registry(), e).len(), 2);
     assert_eq!(total(&mut ui, e), 34.0 + 2.0);
     assert_eq!(removed(&mut ui), 1);
 
-    assert!(!text_edit_remove_gutter(ui.world(), e, 100));
+    assert!(!text_edit_remove_gutter(ui.registry(), e, 100));
     assert_eq!(removed(&mut ui), 0);
     assert_eq!(name(&mut ui, e, 100), "");
 }
@@ -116,20 +116,20 @@ fn gutters_are_added_anywhere_removed_and_sized() {
 fn each_line_keeps_its_own_gutter_cells_in_range_only() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    text_edit_add_gutter(ui.world(), e, -1);
-    assert!(text_edit_set_gutter(ui.world(), e, 0, |g| {
+    text_edit_add_gutter(ui.registry(), e, -1);
+    assert!(text_edit_set_gutter(ui.registry(), e, 0, |g| {
         g.width = 10;
         g.flags |= GUTTER_CLICKABLE | GUTTER_OVERWRITABLE;
         g.kind = GUTTER_TYPE_CUSTOM;
     }));
-    let g = gutters(ui.world(), e)[0];
+    let g = gutters(ui.registry(), e)[0];
     assert_eq!((g.width, g.kind), (10, GUTTER_TYPE_CUSTOM));
     assert_ne!(g.flags & GUTTER_CLICKABLE, 0);
     assert_ne!(g.flags & GUTTER_OVERWRITABLE, 0);
-    text_edit(ui.world(), e, |t| t.set_text("test\ntext"));
+    text_edit(ui.registry(), e, |t| t.set_text("test\ntext"));
 
     let red = [1.0, 0.0, 0.0, 1.0];
-    let w = ui.world();
+    let w = ui.registry();
     // In range: line 1, gutter 0; out of range: gutter 2, line 2.
     assert!(set_text_edit_line_gutter(w, e, 1, 0, |c| {
         c.metadata = 7;
@@ -155,11 +155,11 @@ fn each_line_keeps_its_own_gutter_cells_in_range_only() {
 fn line_background_colours_stay_on_their_lines() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    text_edit(ui.world(), e, |t| {
+    text_edit(ui.registry(), e, |t| {
         t.set_text("test\nline 2\nline 3\nline 4")
     });
     let red = [1.0, 0.0, 0.0, 1.0];
-    let w = ui.world();
+    let w = ui.registry();
     assert!(set_text_edit_line_background(w, e, 1, red));
     assert_eq!(text_edit_line_background(w, e, 1), red);
     assert_eq!(text_edit_line_background(w, e, 0), [0.0; 4]);
@@ -199,7 +199,7 @@ fn line_background_colours_stay_on_their_lines() {
 fn gutter_cells_are_the_nodes_blob_and_follow_their_gutters() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    let w = ui.world();
+    let w = ui.registry();
     text_edit(w, e, |t| t.set_text("a\nb\nc"));
     text_edit_add_gutter(w, e, -1);
     text_edit_add_gutter(w, e, -1);
@@ -236,24 +236,24 @@ fn the_pointer_hovers_and_clicks_gutters() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
     ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
-    text_edit(ui.world(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
-    input::grab_focus(ui.world(), e).unwrap();
+    text_edit(ui.registry(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
+    input::grab_focus(ui.registry(), e).unwrap();
     for (n, clickable) in [
         ("test_gutter", true),
         ("test_gutter_not_clickable", false),
         ("test_gutter_3", true),
     ] {
-        let g = text_edit_add_gutter(ui.world(), e, -1).unwrap();
+        let g = text_edit_add_gutter(ui.registry(), e, -1).unwrap();
         set_name(&mut ui, e, g, n);
         set_width(&mut ui, e, g, 10);
         let flag = if clickable { GUTTER_CLICKABLE } else { 0 };
-        text_edit_set_gutter(ui.world(), e, g, |g| g.flags |= flag);
+        text_edit_set_gutter(ui.registry(), e, g, |g| g.flags |= flag);
     }
-    assert_eq!(gutters(ui.world(), e).len(), 3);
+    assert_eq!(gutters(ui.registry(), e).len(), 3);
     ui.step();
     ui.events();
-    let lh = text_edit_line_height(ui.world(), e);
-    let hovered = |ui: &mut UiTestApp| text_edit_hovered_gutter(ui.world(), e);
+    let lh = text_edit_line_height(ui.registry(), e);
+    let hovered = |ui: &mut UiTestApp| text_edit_hovered_gutter(ui.registry(), e);
     let clicked = |ui: &mut UiTestApp| events(ui, e, &["gutter_clicked"]);
     let press = |ui: &mut UiTestApp, at: [f32; 2]| {
         ui.mouse_button(at, MouseButton::Left, true);
@@ -304,7 +304,7 @@ fn the_pointer_hovers_and_clicks_gutters() {
     // Removing a gutter and resizing one change what is hovered.
     ui.mouse_motion([25.0, lh + lh / 2.0]);
     assert_eq!(hovered(&mut ui), Some((1, 2)));
-    text_edit_remove_gutter(ui.world(), e, 2);
+    text_edit_remove_gutter(ui.registry(), e, 2);
     assert_eq!(hovered(&mut ui), None);
     set_width(&mut ui, e, 1, 20);
     assert_eq!(hovered(&mut ui), Some((1, 1)));
@@ -315,10 +315,10 @@ fn the_api_table_adds_removes_and_merges_gutters_and_runs_the_clipboard() {
     use luna_abi::status::{INVALID, NOT_FOUND};
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    text_edit(ui.world(), e, |t| t.set_text("one\ntwo")).unwrap();
+    text_edit(ui.registry(), e, |t| t.set_text("one\ntwo")).unwrap();
     ui.events();
     let api = ui.app.api(text_edit_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let at = |at| TextEditGutterAt { node: Some(e), at };
     assert_eq!(
         text_edit_api::add_gutter(&api, &mut *w, &at(-1))

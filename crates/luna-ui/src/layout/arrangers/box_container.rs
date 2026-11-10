@@ -1,6 +1,6 @@
 //! `UiBox`: children in a row (or a column when `vertical`), as Godot's BoxContainer.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::{Kid, Me};
 use crate::*;
@@ -176,17 +176,17 @@ impl UiBox {
 
 /// Adds an empty child that takes the free space along the box (Godot's `add_spacer`), first
 /// when `begin`, else last.
-pub fn add_spacer(world: &mut World, b: Entity, begin: bool) -> Result<Entity, String> {
-    let vertical = world
+pub fn add_spacer(registry: &mut Registry, b: Entity, begin: bool) -> Result<Entity, String> {
+    let vertical = registry
         .get::<UiBox>(b)
         .ok_or_else(|| format!("entity {} has no UiBox", b.to_bits()))?
         .vertical;
-    let first = tree::children(world, b).first().copied();
-    let e = spawn(world, "control", Some(b))?;
-    world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
-    world.get_mut::<UiPlace>(e).unwrap().size_flags[vertical as usize] = SIZE_FILL | SIZE_EXPAND;
+    let first = tree::children(registry, b).first().copied();
+    let e = spawn(registry, "control", Some(b))?;
+    registry.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
+    registry.get_mut::<UiPlace>(e).unwrap().size_flags[vertical as usize] = SIZE_FILL | SIZE_EXPAND;
     if let (true, Some(f)) = (begin, first) {
-        world.move_before(e, f).map_err(|err| err.to_string())?;
+        registry.move_before(e, f).map_err(|err| err.to_string())?;
     }
     Ok(e)
 }

@@ -1,16 +1,16 @@
-//! Names, kinds and settings are World data: symbols, `UiKindDef` entities and the `luna.ui`
+//! Names, kinds and settings are Registry data: symbols, `UiKindDef` entities and the `luna.ui`
 //! singleton.
 
-use luna_ecs::{Symbol, World};
+use luna_ecs::{Symbol, Registry};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 #[test]
-fn kind_and_event_names_are_world_symbols() {
+fn kind_and_event_names_are_registry_symbols() {
     let mut ui = UiTestApp::new();
     let label = ui.spawn("label", ui.root);
     let kind = ui.get::<UiKind>(label).kind;
-    assert_eq!(ui.world().symbol_name(Symbol(kind)), Some("label"));
+    assert_eq!(ui.registry().symbol_name(Symbol(kind)), Some("label"));
     ui.step();
     let ev = ui
         .events()
@@ -18,7 +18,7 @@ fn kind_and_event_names_are_world_symbols() {
         .next()
         .expect("the first layout sends events");
     let name = ui
-        .world()
+        .registry()
         .symbol_name(Symbol(ev.0.kind))
         .unwrap()
         .to_string();
@@ -32,27 +32,27 @@ fn kind_and_event_names_are_world_symbols() {
 fn the_settings_live_on_the_luna_ui_singleton() {
     let mut ui = UiTestApp::new();
     let single = ui
-        .world()
+        .registry()
         .find_singleton(UI)
         .expect("luna.ui has a singleton");
-    assert_eq!(settings_entity(ui.world()), Some(single));
-    assert!(ui.world().get::<UiSettings>(single).is_some());
+    assert_eq!(settings_entity(ui.registry()), Some(single));
+    assert!(ui.registry().get::<UiSettings>(single).is_some());
 }
 
-fn kind_names(world: &mut World) -> Vec<String> {
-    let mut q = world.query::<&UiKindDef>();
+fn kind_names(registry: &mut Registry) -> Vec<String> {
+    let mut q = registry.query::<&UiKindDef>();
     let mut names = Vec::new();
-    q.for_each(world, |d| names.push(d.name));
+    q.for_each(registry, |d| names.push(d.name));
     let names = names
         .into_iter()
-        .map(|n| world.symbol_name(Symbol(n)).unwrap().to_string());
+        .map(|n| registry.symbol_name(Symbol(n)).unwrap().to_string());
     names.collect()
 }
 
 #[test]
 fn the_built_in_kinds_are_kind_definition_entities() {
     let mut ui = UiTestApp::new();
-    let names = kind_names(ui.world());
+    let names = kind_names(ui.registry());
     for kind in [
         "control",
         "box",
@@ -73,8 +73,8 @@ fn the_built_in_kinds_are_kind_definition_entities() {
 }
 
 /// A kind defined at run time: a node ignoring the mouse, styled as a label, at least 40 × 20.
-fn define_badge(world: &mut World) -> u32 {
-    let name = world.intern("game.badge").0;
+fn define_badge(registry: &mut Registry) -> u32 {
+    let name = registry.intern("game.badge").0;
     let place = UiPlace {
         min_size: [40.0, 20.0],
         ..UiPlace::default()
@@ -84,52 +84,52 @@ fn define_badge(world: &mut World) -> u32 {
         ..UiMouse::default()
     };
     let style = UiStyle {
-        type_name: world.intern("Label").0,
+        type_name: registry.intern("Label").0,
         ..UiStyle::default()
     };
-    world.spawn((UiKindDef { name }, place, mouse, style));
+    registry.spawn((UiKindDef { name }, place, mouse, style));
     name
 }
 
 #[test]
 fn a_kind_defined_as_data_gives_new_nodes_its_values() {
     let mut ui = UiTestApp::new();
-    define_badge(ui.world());
+    define_badge(ui.registry());
     let badge = ui.spawn("game.badge", ui.root);
     ui.step();
     assert_eq!(ui.get::<UiMouse>(badge).filter, MOUSE_IGNORE);
     assert_eq!(ui.size(badge), [40.0, 20.0]);
     let ty = ui.get::<UiStyle>(badge).type_name;
-    assert_eq!(ui.world().symbol_name(Symbol(ty)), Some("Label"));
-    assert!(ui.world().get::<UiKindDef>(badge).is_none());
+    assert_eq!(ui.registry().symbol_name(Symbol(ty)), Some("Label"));
+    assert!(ui.registry().get::<UiKindDef>(badge).is_none());
 }
 
 #[test]
 fn a_batch_gives_each_parent_a_node_of_the_kind_attached_last() {
     let mut ui = UiTestApp::new();
-    define_badge(ui.world());
+    define_badge(ui.registry());
     let root = ui.root;
     let boxes = [ui.spawn("vbox", root), ui.spawn("hbox", root)];
     let first = ui.spawn("label", boxes[0]);
-    let badges = spawn_batch(ui.world(), "game.badge", &boxes).unwrap();
+    let badges = spawn_batch(ui.registry(), "game.badge", &boxes).unwrap();
     ui.step();
-    assert_eq!(tree::children(ui.world(), boxes[0]), vec![first, badges[0]]);
-    assert_eq!(tree::children(ui.world(), boxes[1]), vec![badges[1]]);
+    assert_eq!(tree::children(ui.registry(), boxes[0]), vec![first, badges[0]]);
+    assert_eq!(tree::children(ui.registry(), boxes[1]), vec![badges[1]]);
     for b in badges {
         assert_eq!(ui.get::<UiMouse>(b).filter, MOUSE_IGNORE);
         assert_eq!(ui.size(b), [40.0, 20.0]);
-        assert!(ui.world().get::<UiKindDef>(b).is_none());
+        assert!(ui.registry().get::<UiKindDef>(b).is_none());
     }
-    let err = spawn_batch(ui.world(), "nope", &boxes).unwrap_err();
+    let err = spawn_batch(ui.registry(), "nope", &boxes).unwrap_err();
     assert!(err.contains("unknown UI kind `nope`"), "{err}");
 }
 
 #[test]
 fn an_entity_given_only_a_kind_becomes_a_node_of_that_kind_next_frame() {
     let mut ui = UiTestApp::new();
-    let kind = define_badge(ui.world());
+    let kind = define_badge(ui.registry());
     let root = ui.root;
-    let w = ui.world();
+    let w = ui.registry();
     let e = w.spawn((UiKind { kind },));
     w.attach(e, root, None).unwrap();
     let mouse = UiMouse {
@@ -138,21 +138,21 @@ fn an_entity_given_only_a_kind_becomes_a_node_of_that_kind_next_frame() {
     };
     w.insert(e, (mouse,));
     ui.step();
-    assert!(ui.world().get::<UiNode>(e).is_some());
+    assert!(ui.registry().get::<UiNode>(e).is_some());
     assert_eq!(ui.size(e), [40.0, 20.0]);
     assert_eq!(
         ui.get::<UiMouse>(e).filter,
         MOUSE_PASS,
         "values the entity already has stay"
     );
-    assert_eq!(tree::children(ui.world(), root), vec![e]);
+    assert_eq!(tree::children(ui.registry(), root), vec![e]);
 }
 
 #[test]
 fn spawning_an_unknown_kind_names_the_known_ones() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let err = spawn(ui.world(), "nope", Some(root)).unwrap_err();
+    let err = spawn(ui.registry(), "nope", Some(root)).unwrap_err();
     assert!(err.contains("unknown UI kind `nope`"), "{err}");
     assert!(err.contains("label"), "{err}");
 }
@@ -162,12 +162,12 @@ fn a_node_given_a_box_later_resolves_the_box_theme_items() {
     let mut ui = UiTestApp::new();
     let c = ui.spawn("control", ui.root);
     ui.step();
-    let blob = ui.world().register_blob(style::RESOLVED_BLOB);
-    assert_eq!(ui.world().blob(c, blob), None);
-    ui.world().insert(c, (UiBox::default(),));
+    let blob = ui.registry().register_blob(style::RESOLVED_BLOB);
+    assert_eq!(ui.registry().blob(c, blob), None);
+    ui.registry().insert(c, (UiBox::default(),));
     ui.step();
     assert_eq!(
-        ui.world().blob(c, blob).map(<[u8]>::len),
+        ui.registry().blob(c, blob).map(<[u8]>::len),
         Some(32),
         "the item list, then `separation`"
     );

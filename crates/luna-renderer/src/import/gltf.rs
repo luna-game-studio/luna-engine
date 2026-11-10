@@ -10,7 +10,7 @@ use glam::{Quat, Vec3};
 use gltf::Gltf;
 use luna_abi::status;
 use luna_app::ApiCall;
-use luna_ecs::{Entity, Prefab, World};
+use luna_ecs::{Entity, Prefab, Registry};
 use luna_scene::{DEPS_BLOB, Import, Name, SOURCE_BLOB, Transform};
 use luna_vgeo::builder::SourceMesh;
 
@@ -29,7 +29,7 @@ pub(super) fn import_gltf(call: &mut ApiCall) -> i32 {
         return status::INVALID;
     };
     let entry = call.entry;
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let blob = w.register_blob(SOURCE_BLOB);
@@ -163,7 +163,7 @@ fn unique(name: Option<&str>, fallback: String, taken: &mut Vec<String>) -> Stri
 }
 
 /// An entity named `name`, the last child of `parent`.
-fn child(w: &mut World, parent: Entity, name: &str) -> Entity {
+fn child(w: &mut Registry, parent: Entity, name: &str) -> Entity {
     let name = w.intern(name).0;
     let e = w.spawn((Name { name },));
     w.attach(e, parent, None).unwrap();
@@ -171,13 +171,13 @@ fn child(w: &mut World, parent: Entity, name: &str) -> Entity {
 }
 
 /// The group entity `name` below the asset, spawned on first use.
-fn group(w: &mut World, asset: Entity, name: &str, at: &mut Option<Entity>) -> Entity {
+fn group(w: &mut Registry, asset: Entity, name: &str, at: &mut Option<Entity>) -> Entity {
     *at.get_or_insert_with(|| child(w, asset, name))
 }
 
 /// Writes the parts of `gltf` below `asset`. `given` holds the dependencies by path.
 fn build(
-    w: &mut World,
+    w: &mut Registry,
     asset: Entity,
     gltf: &Gltf,
     given: &HashMap<String, Entity>,
@@ -384,7 +384,7 @@ impl Nodes {
     /// Spawns `node` and its subtree below `parent`, whose rotation in the scene is `turn`.
     fn spawn(
         &self,
-        w: &mut World,
+        w: &mut Registry,
         parent: Entity,
         node: &gltf::Node,
         turn: Quat,

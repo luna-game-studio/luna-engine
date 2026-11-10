@@ -19,13 +19,13 @@ const AUTOWRAPS: [u8; 3] = [AUTOWRAP_ARBITRARY, AUTOWRAP_WORD, AUTOWRAP_WORD_SMA
 fn rich(ui: &mut UiTestApp, text: &str) -> Entity {
     let root = ui.root;
     let e = ui.spawn("rich_text_label", root);
-    assert!(set_text(ui.world(), e, text));
+    assert!(set_text(ui.registry(), e, text));
     e
 }
 
 fn sized(ui: &mut UiTestApp, text: &str, size: [f32; 2]) -> Entity {
     let e = rich(ui, text);
-    set_size(ui.world(), e, size, false).unwrap();
+    set_size(ui.registry(), e, size, false).unwrap();
     ui.step();
     e
 }
@@ -38,7 +38,7 @@ fn lines(n: usize) -> String {
 }
 
 fn bar(ui: &mut UiTestApp, e: Entity) -> (Entity, UiRange, bool) {
-    let b = rich_text_scroll_bar(ui.world(), e).unwrap();
+    let b = rich_text_scroll_bar(ui.registry(), e).unwrap();
     let visible = ui.get::<UiCanvas>(b).visible;
     (b, ui.get::<UiRange>(b), visible)
 }
@@ -51,7 +51,7 @@ fn custom_minimum_size_with_fit_content() {
     ui.get_mut::<UiRichText>(e).fit_content = true;
     ui.place(e).min_size = [50.0, 0.0];
     ui.get_mut::<UiRichText>(e).autowrap = AUTOWRAP_OFF;
-    set_text(ui.world(), e, LONG);
+    set_text(ui.registry(), e, LONG);
     ui.step();
     assert!(ui.size(e)[0] > 50.0, "autowrap off: {:?}", ui.size(e));
     for mode in AUTOWRAPS {
@@ -70,7 +70,7 @@ fn sizing_with_fit_content() {
     ui.place(e).max_size = [50.0, -1.0];
     ui.place(e).min_size = [25.0, 0.0];
     ui.get_mut::<UiRichText>(e).autowrap = AUTOWRAP_OFF;
-    set_text(ui.world(), e, LONG);
+    set_text(ui.registry(), e, LONG);
     ui.step();
     for mode in [AUTOWRAP_OFF].into_iter().chain(AUTOWRAPS) {
         ui.get_mut::<UiRichText>(e).autowrap = mode;
@@ -85,11 +85,11 @@ fn fit_content_grows_with_the_text_and_wraps_at_the_width() {
     let mut ui = UiTestApp::new();
     let e = rich(&mut ui, "one");
     ui.get_mut::<UiRichText>(e).fit_content = true;
-    set_size(ui.world(), e, [80.0, 0.0], false).unwrap();
+    set_size(ui.registry(), e, [80.0, 0.0], false).unwrap();
     ui.step();
     let one = ui.size(e)[1];
     assert!(one > 0.0);
-    set_text(ui.world(), e, LONG);
+    set_text(ui.registry(), e, LONG);
     ui.step();
     let state = ui.get::<UiRichTextState>(e);
     assert!(state.lines > 3, "{}", state.lines);
@@ -101,7 +101,7 @@ fn bbcode_tags_are_parsed_only_with_bbcode_on() {
     let mut ui = UiTestApp::new();
     let e = rich(&mut ui, "[b]bold[/b] [color=red]red[/color]");
     ui.step();
-    let parsed = |ui: &mut UiTestApp| rich_text_parsed_text(ui.world(), e).unwrap();
+    let parsed = |ui: &mut UiTestApp| rich_text_parsed_text(ui.registry(), e).unwrap();
     assert_eq!(parsed(&mut ui), "[b]bold[/b] [color=red]red[/color]");
     ui.get_mut::<UiRichText>(e).bbcode = true;
     ui.step();
@@ -115,26 +115,26 @@ fn the_push_and_pop_api_appends_to_the_document() {
     let e = rich(&mut ui, "start");
     ui.get_mut::<UiRichText>(e).bbcode = true;
     ui.step();
-    rich_text_edit(ui.world(), e, |d| {
+    rich_text_edit(ui.registry(), e, |d| {
         d.add_newline();
         d.push_color([0.0, 1.0, 0.0, 1.0]);
         d.add_text("green");
         d.pop();
     })
     .unwrap();
-    rich_text_append(ui.world(), e, "[i]more[/i]").unwrap();
+    rich_text_append(ui.registry(), e, "[i]more[/i]").unwrap();
     ui.step();
     assert_eq!(
-        rich_text_parsed_text(ui.world(), e).unwrap(),
+        rich_text_parsed_text(ui.registry(), e).unwrap(),
         "start\ngreenmore"
     );
     assert_eq!(ui.get::<UiRichTextState>(e).paragraphs, 2);
     // Setting the text again replaces what the API built.
-    set_text(ui.world(), e, "fresh");
+    set_text(ui.registry(), e, "fresh");
     ui.step();
-    assert_eq!(rich_text_parsed_text(ui.world(), e).unwrap(), "fresh");
+    assert_eq!(rich_text_parsed_text(ui.registry(), e).unwrap(), "fresh");
     let root = ui.root;
-    assert!(rich_text_edit(ui.world(), root, |_| ()).is_err());
+    assert!(rich_text_edit(ui.registry(), root, |_| ()).is_err());
 }
 
 #[test]
@@ -178,20 +178,20 @@ fn following_keeps_the_end_in_view_until_scrolled_away() {
     let mut ui = UiTestApp::new();
     let e = rich(&mut ui, &lines(40));
     ui.get_mut::<UiRichText>(e).scroll_following = true;
-    set_size(ui.world(), e, [200.0, 100.0], false).unwrap();
+    set_size(ui.registry(), e, [200.0, 100.0], false).unwrap();
     ui.step();
     let at_end = |ui: &mut UiTestApp| {
         let (_, r, _) = bar(ui, e);
         r.value == r.max - r.page
     };
     assert!(at_end(&mut ui));
-    rich_text_append(ui.world(), e, "\nmore\nand more").unwrap();
+    rich_text_append(ui.registry(), e, "\nmore\nand more").unwrap();
     ui.step();
     assert!(at_end(&mut ui), "follows new text");
-    let b = rich_text_scroll_bar(ui.world(), e).unwrap();
-    widgets::range::set_value(ui.world(), b, 0.0).unwrap();
+    let b = rich_text_scroll_bar(ui.registry(), e).unwrap();
+    widgets::range::set_value(ui.registry(), b, 0.0).unwrap();
     ui.step();
-    rich_text_append(ui.world(), e, "\nyet more").unwrap();
+    rich_text_append(ui.registry(), e, "\nyet more").unwrap();
     ui.step();
     assert_eq!(
         bar(&mut ui, e).1.value,
@@ -204,12 +204,12 @@ fn following_keeps_the_end_in_view_until_scrolled_away() {
 fn scrolling_to_lines_and_paragraphs() {
     let mut ui = UiTestApp::new();
     let e = sized(&mut ui, &lines(40), [200.0, 100.0]);
-    rich_text_scroll_to_paragraph(ui.world(), e, 10).unwrap();
-    let p10 = rich_text_read(ui.world(), e, |_, l| l.paragraph_offset(10)).unwrap();
+    rich_text_scroll_to_paragraph(ui.registry(), e, 10).unwrap();
+    let p10 = rich_text_read(ui.registry(), e, |_, l| l.paragraph_offset(10)).unwrap();
     assert_eq!(bar(&mut ui, e).1.value as f32, p10);
-    rich_text_scroll_to_line(ui.world(), e, 0).unwrap();
+    rich_text_scroll_to_line(ui.registry(), e, 0).unwrap();
     assert_eq!(bar(&mut ui, e).1.value, 0.0);
-    rich_text_scroll_to_paragraph(ui.world(), e, 999).unwrap();
+    rich_text_scroll_to_paragraph(ui.registry(), e, 999).unwrap();
     let (_, r, _) = bar(&mut ui, e);
     assert_eq!(r.value, r.max - r.page);
 }
@@ -219,9 +219,9 @@ fn page_and_end_keys_scroll_the_focused_label() {
     let mut ui = UiTestApp::new();
     let e = sized(&mut ui, &lines(40), [200.0, 100.0]);
     // Focusable only for accessibility by default.
-    assert!(grab_focus(ui.world(), e).is_err());
+    assert!(grab_focus(ui.registry(), e).is_err());
     ui.get_mut::<UiFocus>(e).mode = FOCUS_ALL;
-    grab_focus(ui.world(), e).unwrap();
+    grab_focus(ui.registry(), e).unwrap();
     ui.step();
     ui.action("ui_page_down");
     ui.step();
@@ -243,7 +243,7 @@ fn finished_is_emitted_when_the_text_is_laid_out() {
     assert_eq!(ui.take(&["finished"]), vec![("finished".into(), e)]);
     ui.step();
     assert!(ui.take(&["finished"]).is_empty(), "nothing changed");
-    set_text(ui.world(), e, "again");
+    set_text(ui.registry(), e, "again");
     ui.step();
     assert_eq!(ui.take(&["finished"]).len(), 1);
 }
@@ -253,7 +253,7 @@ fn the_api_table_appends_and_scrolls() {
     let mut ui = UiTestApp::new();
     let e = sized(&mut ui, &lines(40), [200.0, 100.0]);
     let api = ui.app.api(rich_text_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let id = w.register_blob(RICH_APPEND_BLOB);
     w.set_blob(e, id, b"\nappended".to_vec());
     let node = RichTextNode { node: Some(e) };
@@ -298,14 +298,14 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// The colours of the drawn glyphs, runs of one colour once.
 fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let glyphs = prims.filter(|p| p.kind_flags & 0xff == PrimKind::GlyphGray as u32);
     let mut out: Vec<[f32; 4]> = glyphs
@@ -318,8 +318,8 @@ fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn glyphs_draw_in_the_colour_of_their_tags() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let w = &mut app.world;
+    let root = screen_root(&mut app.registry).unwrap();
+    let w = &mut app.registry;
     let e = spawn(w, "rich_text_label", Some(root)).unwrap();
     set_size(w, e, [190.0, 100.0], false).unwrap();
     w.get_mut::<UiRichText>(e).unwrap().bbcode = true;

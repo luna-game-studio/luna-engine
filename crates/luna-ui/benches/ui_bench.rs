@@ -36,7 +36,7 @@ fn harness(bindless: bool) -> UiTestApp {
 /// 3 buttons, a line edit and a slider. Returns the labels and buttons.
 fn scene(ui: &mut UiTestApp) -> (Vec<Entity>, Vec<Entity>) {
     let root = ui.root;
-    let w = ui.world();
+    let w = ui.registry();
     let grid = spawn(w, "grid", Some(root)).unwrap();
     w.get_mut::<UiGrid>(grid).unwrap().columns = 25;
     set_anchors_and_offsets_preset(w, grid, LayoutPreset::FullRect, PresetMode::MinSize, 0)
@@ -72,7 +72,7 @@ fn scene(ui: &mut UiTestApp) -> (Vec<Entity>, Vec<Entity>) {
 }
 
 fn render_stats(ui: &UiTestApp) -> Value {
-    let r = luna_renderer::renderer_handle(&ui.app.world).unwrap();
+    let r = luna_renderer::renderer_handle(&ui.app.registry).unwrap();
     r.with(|r| r.stats()).unwrap()
 }
 
@@ -90,7 +90,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// The platform's window takes `size`, as when the user resizes it.
 fn resize_window(ui: &mut UiTestApp, size: [f32; 2]) {
-    let w = ui.world();
+    let w = ui.registry();
     let platform = w.singleton(PLATFORM);
     let [width, height] = size;
     w.insert(
@@ -132,14 +132,14 @@ fn measure(bindless: bool) -> Measured {
     });
     let (labels, buttons) = parts;
     // The screen root, the grid, the widgets and the parts line edits and sliders own.
-    let nodes = layout_stats(&ui.app.world).unwrap().nodes;
+    let nodes = layout_stats(&ui.app.registry).unwrap().nodes;
     assert!(nodes > 10_000, "{nodes} nodes");
     for _ in 0..5 {
         ui.step();
     }
     let steady = median((0..200).map(|_| ms(|| ui.step())).collect());
     let steady_uploaded = render_stats(&ui)["ui_uploaded_bytes"].as_u64().unwrap();
-    let painted = draw_stats(&ui.app.world).unwrap().painted_nodes;
+    let painted = draw_stats(&ui.app.registry).unwrap().painted_nodes;
     assert_eq!(painted, 0, "an unchanged frame paints nothing");
 
     let label = median(
@@ -147,7 +147,7 @@ fn measure(bindless: bool) -> Measured {
             .map(|i| {
                 let l = labels[i * 37];
                 ms(|| {
-                    text::set_text(ui.world(), l, &format!("C{i:03}.0"));
+                    text::set_text(ui.registry(), l, &format!("C{i:03}.0"));
                     ui.step();
                 })
             })
@@ -203,7 +203,7 @@ fn measure(bindless: bool) -> Measured {
     let pointer = (median(moves) - idle).max(0.0);
 
     ui.step();
-    let batches = draw_stats(&ui.app.world).unwrap().batches;
+    let batches = draw_stats(&ui.app.registry).unwrap().batches;
     let draws = render_stats(&ui)["ui_draws"].as_u64().unwrap();
     Measured {
         cold,

@@ -12,7 +12,7 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
-use luna_ecs::{Component, Entity, Stage, Symbol, World, component};
+use luna_ecs::{Component, Entity, Stage, Symbol, Registry, component};
 use luna_format::{Document, Span};
 use serde_json::{Value, json};
 
@@ -197,12 +197,12 @@ impl AssetsModule {
 
 /// The sections of the project file of kind `kind` named `name`, `[when]` sections applied for
 /// the App's feature tags.
-pub(crate) fn project_sections(world: &World, kind: &str, name: &str) -> Vec<luna_format::Section> {
-    let Some(text) = luna_app::state_blob(world, ASSETS, PROJECT_BLOB) else {
+pub(crate) fn project_sections(registry: &Registry, kind: &str, name: &str) -> Vec<luna_format::Section> {
+    let Some(text) = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB) else {
         return Vec::new();
     };
     let doc = match luna_format::parse(&String::from_utf8_lossy(text)) {
-        Ok(doc) => doc.resolve(&luna_app::tags(world)),
+        Ok(doc) => doc.resolve(&luna_app::tags(registry)),
         Err(e) => {
             log::error!("luna.assets: project.luna:{e}");
             return Vec::new();
@@ -213,9 +213,9 @@ pub(crate) fn project_sections(world: &World, kind: &str, name: &str) -> Vec<lun
 }
 
 /// Writes the lines of the project's `[singleton <module>]` sections to the module's singleton.
-fn write_singleton(world: &mut World, module: &str) {
-    for s in project_sections(world, "singleton", module) {
-        let Some(e) = world.find_singleton(module) else {
+fn write_singleton(registry: &mut Registry, module: &str) {
+    for s in project_sections(registry, "singleton", module) {
+        let Some(e) = registry.find_singleton(module) else {
             log::error!(
                 "project.luna:{}:{}: `{module}` has no singleton",
                 s.span.line,
@@ -223,7 +223,7 @@ fn write_singleton(world: &mut World, module: &str) {
             );
             continue;
         };
-        if let Err(errors) = crate::text::write_lines(world, e, &s.lines) {
+        if let Err(errors) = crate::text::write_lines(registry, e, &s.lines) {
             for e in errors {
                 log::error!("project.luna:{e}");
             }
@@ -241,20 +241,20 @@ impl Default for AssetsModule {
 /// `luna.assets.v1` `register_kind` does. Modules that own such a component call it from their
 /// `load`; while `luna.assets` is not loaded nothing reads data files, so nothing is registered.
 /// `INVALID` for `scene` or a name with a space.
-pub fn register_kind(world: &mut World, kind: &str, component: &str) -> Result<(), i32> {
+pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Result<(), i32> {
     if kind == "scene" || kind.contains(' ') || component.contains(' ') {
         return Err(status::INVALID);
     }
-    if world.find_singleton(ASSETS).is_none() {
+    if registry.find_singleton(ASSETS).is_none() {
         return Ok(());
     }
-    let mut lines: Vec<String> = kinds(world)
+    let mut lines: Vec<String> = kinds(registry)
         .into_iter()
         .filter(|k| k.0 != kind)
         .map(|(k, c)| format!("{k} {c}"))
         .collect();
     lines.push(format!("{kind} {component}"));
-    set_state_blob(world, ASSETS, KINDS_BLOB, lines.join("\n").into_bytes());
+    set_state_blob(registry, ASSETS, KINDS_BLOB, lines.join("\n").into_bytes());
     Ok(())
 }
 
@@ -285,35 +285,35 @@ impl Module for AssetsModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        world.register::<Asset>();
-        world.register::<AssetSettings>();
-        world.register_blob(SOURCE_BLOB);
-        world.register_blob(DEPS_BLOB);
-        world.register_blob(KINDS_BLOB);
+        let registry = ctx.registry();
+        registry.register::<Asset>();
+        registry.register::<AssetSettings>();
+        registry.register_blob(SOURCE_BLOB);
+        registry.register_blob(DEPS_BLOB);
+        registry.register_blob(KINDS_BLOB);
         let db: Shared = Arc::new(Mutex::new(Database {
             root: self.root.clone(),
             ..Database::default()
         }));
-        world.register_blob(CONTRACTS_BLOB);
+        registry.register_blob(CONTRACTS_BLOB);
         if self.packs.is_empty() {
             lock(&db).scan();
         }
         lock(&db).mounts.clone_from(&self.packs);
-        database::publish(world, &db);
+        database::publish(registry, &db);
         let singleton = ctx.singleton();
-        ctx.world().insert(singleton, (AssetSettings::default(),));
-        let world = ctx.world();
-        world.register_blob(PROJECT_BLOB);
+        ctx.registry().insert(singleton, (AssetSettings::default(),));
+        let registry = ctx.registry();
+        registry.register_blob(PROJECT_BLOB);
         if !self.project.is_empty() {
             set_state_blob(
-                world,
+                registry,
                 ASSETS,
                 PROJECT_BLOB,
                 self.project.clone().into_bytes(),
             );
         }
-        ctx.on_module_enabled(|world, exports| write_singleton(world, &exports.manifest.name));
+        ctx.on_module_enabled(|registry, exports| write_singleton(registry, &exports.manifest.name));
         follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {
@@ -325,8 +325,8 @@ impl Module for AssetsModule {
             move |call| register_importer(&d, call),
         )?;
         let d = db.clone();
-        ctx.add_system(Stage::Last, WATCH, move |world| {
-            crate::import::watch(world, &d)
+        ctx.add_system(Stage::Last, WATCH, move |registry| {
+            crate::import::watch(registry, &d)
         });
         capabilities(ctx, db)
     }
@@ -341,7 +341,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
         else {
             return status::INVALID;
         };
-        let Some(w) = call.world.write() else {
+        let Some(w) = call.registry.write() else {
             return status::WRONG_PHASE;
         };
         let bytes = w.blob_id(SOURCE_BLOB).and_then(|b| w.blob(source, b));
@@ -360,7 +360,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
         let Ok(n) = call.input::<KindName>() else {
             return status::INVALID;
         };
-        let Some(w) = call.world.write() else {
+        let Some(w) = call.registry.write() else {
             return status::WRONG_PHASE;
         };
         let (Some(kind), Some(component)) = (
@@ -384,7 +384,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
             Err(s) => return s,
         },
     };
-    let w = call.world.read();
+    let w = call.registry.read();
     let path = (path != u32::MAX)
         .then(|| w.symbol_name(Symbol(path)).map(str::to_string))
         .flatten()
@@ -399,7 +399,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
             })
             .ok_or_else(String::new),
         (_, id) => {
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return status::WRONG_PHASE;
             };
             match id {
@@ -423,7 +423,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
 }
 
 /// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`], then, as each module is
-/// enabled, writes its contract file and drops it from the list: from then on the World holds
+/// enabled, writes its contract file and drops it from the list: from then on the Registry holds
 /// the module's descriptors, which stay registered when it unloads.
 fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     // The browser has no files, and loads the modules whose data its scenes hold.
@@ -433,20 +433,20 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     let found = contract::files::read_all(root);
     let lines: Vec<String> = found.into_iter().flat_map(|(_, l)| l).collect();
     set_state_blob(
-        ctx.world(),
+        ctx.registry(),
         ASSETS,
         CONTRACTS_BLOB,
         lines.join("\n").into_bytes(),
     );
     let (root, db) = (root.to_string(), db.clone());
-    ctx.on_module_enabled(move |world, exports| {
+    ctx.on_module_enabled(move |registry, exports| {
         let importers = lock(&db).importers.clone();
-        let doc = contract::contract(world, exports, &importers);
+        let doc = contract::contract(registry, exports, &importers);
         let module = &exports.manifest.name;
         if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
             eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
         }
-        let held = luna_app::state_blob(world, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
+        let held = luna_app::state_blob(registry, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
         let prefix = format!("{module} ");
         let lines: Vec<&str> = std::str::from_utf8(held)
             .unwrap_or_default()
@@ -454,7 +454,7 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
             .filter(|l| !l.starts_with(&prefix))
             .collect();
         let lines = lines.join("\n").into_bytes();
-        set_state_blob(world, ASSETS, CONTRACTS_BLOB, lines);
+        set_state_blob(registry, ASSETS, CONTRACTS_BLOB, lines);
     });
 }
 
@@ -462,7 +462,7 @@ fn register_importer(db: &Shared, call: &mut ApiCall) -> i32 {
     let Ok(n) = call.input::<ImporterName>() else {
         return status::INVALID;
     };
-    let w = call.world.read();
+    let w = call.registry.read();
     let name = |s: u32| w.symbol_name(Symbol(s)).map(str::to_string);
     let (Some(ext), Some(table)) = (name(n.extension), name(n.importer)) else {
         return status::NOT_FOUND;
@@ -527,10 +527,10 @@ fn file_of(path: &str) -> String {
 }
 
 /// The diagnostics of `.luna` text as file `path`: syntax, then for an entity file every error
-/// against the World's descriptors, then each reference whose path hint is not where the
+/// against the Registry's descriptors, then each reference whose path hint is not where the
 /// project has the asset. With `fix`, the hints are rewritten and the fixed document returned.
 fn check_text(
-    world: &mut World,
+    registry: &mut Registry,
     db: &Shared,
     path: &str,
     text: &str,
@@ -547,8 +547,8 @@ fn check_text(
         .map_or("", |s| s.kind.as_str())
         .to_string();
     let kind = kind.as_str();
-    if kind == "scene" || kinds(world).iter().any(|k| k.0 == kind) {
-        if let Err(errors) = database::read_doc(world, &doc) {
+    if kind == "scene" || kinds(registry).iter().any(|k| k.0 == kind) {
+        if let Err(errors) = database::read_doc(registry, &doc) {
             out.extend(
                 errors
                     .iter()
@@ -556,7 +556,7 @@ fn check_text(
             );
         }
     } else if !SCHEMA_KINDS.contains(&kind) {
-        let known: Vec<String> = kinds(world).into_iter().map(|k| k.0).collect();
+        let known: Vec<String> = kinds(registry).into_iter().map(|k| k.0).collect();
         let message = format!(
             "no file kind is named \"{kind}\"; kinds: scene, {}, {}",
             known.join(", "),
@@ -710,8 +710,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 let e = v.as_u64().and_then(Entity::from_bits).ok_or_else(|| {
                     CapError::InvalidArgs("`source` is an entity".into())
                 })?;
-                let blob = app.world.blob_id(SOURCE_BLOB);
-                let bytes = blob.and_then(|b| app.world.blob(e, b)).ok_or_else(|| {
+                let blob = app.registry.blob_id(SOURCE_BLOB);
+                let bytes = blob.and_then(|b| app.registry.blob(e, b)).ok_or_else(|| {
                     CapError::NotFound(format!("entity {v} holds no `{SOURCE_BLOB}` blob"))
                 })?;
                 Ok::<_, CapError>(bytes.to_vec())
@@ -733,8 +733,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let force = args["force"].as_bool() == Some(true);
             let (asset, cached) =
-                crate::import::import(&mut app.world, &d, &path, bytes, id, force)?;
-            let id = app.world.get::<AssetId>(asset).map(AssetId::to_string);
+                crate::import::import(&mut app.registry, &d, &path, bytes, id, force)?;
+            let id = app.registry.get::<AssetId>(asset).map(AssetId::to_string);
             Ok(json!({ "asset": asset.to_bits(), "id": id, "cached": cached }))
         },
     )?;
@@ -749,7 +749,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           (`import`), from the index of the last scan (when `luna.assets` loaded, \
                           or `asset.check` without `path` and `text`), the assets of mounted \
                           packs (which win for the same id), and sources imported without one. \
-                          `state` is `ready` or `failed` for an asset in the World, \
+                          `state` is `ready` or `failed` for an asset in the Registry, \
                           else `unloaded`. `kind` keeps only that kind; `under` only paths below \
                           that directory. Sorted by path."
                 .into(),
@@ -800,9 +800,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             assets.sort();
             let state = |id: u64| {
                 let e = d.loaded.get(&id).copied().filter(|&e| {
-                    app.world.get::<AssetId>(e).map(|a| a.id) == Some(id)
+                    app.registry.get::<AssetId>(e).map(|a| a.id) == Some(id)
                 });
-                match e.and_then(|e| app.world.get::<Asset>(e)).map(|a| a.state) {
+                match e.and_then(|e| app.registry.get::<Asset>(e)).map(|a| a.state) {
                     Some(Asset::FAILED) => "failed",
                     Some(_) => "ready",
                     None => "unloaded",
@@ -897,7 +897,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             title: "Save asset".into(),
             summary: "Checks `.luna` text and writes it to a project file in canonical form.".into(),
             description: "Parses `text`, checks an entity file (`scene` or a data kind) against \
-                          the World's component descriptors, and writes it to `path` in \
+                          the Registry's component descriptors, and writes it to `path` in \
                           canonical form, comments kept. A file kind with ids (`scene`, data \
                           kinds, `import`, `preset`) keeps the id of the file it replaces, else \
                           takes the text's `id=` unless another file has it, else gets a new id. \
@@ -923,7 +923,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             let text = required(&args, "text")?;
-            let (errors, _) = check_text(&mut app.world, &d, &path, text, false);
+            let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
             let errors: Vec<String> = errors
                 .iter()
                 .filter(|e| !e["message"].as_str().unwrap_or("").contains("the asset is at"))
@@ -933,7 +933,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 return Err(CapError::InvalidArgs(errors.join("\n")));
             }
             let doc = luna_format::parse(text).unwrap();
-            let (path, id) = database::save(&app.world, &d, &path, doc, false)?;
+            let (path, id) = database::save(&app.registry, &d, &path, doc, false)?;
             Ok(json!({ "path": path, "id": id.map(id_text) }))
         },
     )?;
@@ -947,7 +947,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           with neither, scans the project again (repairing descriptions whose \
                           source moved and duplicate ids, as at load) and checks every `.luna` \
                           file. A file is checked for syntax, an entity file (`scene` or a data \
-                          kind) also against the World's component descriptors, and every asset \
+                          kind) also against the Registry's component descriptors, and every asset \
                           reference whose path hint is not where the project has the asset now \
                           is reported. Returns `{errors, fixed, repairs, hashed}`: `errors` as \
                           `{path, line, col, message}`, `repairs` what the scan changed, \
@@ -978,7 +978,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let path = string(&args, "path")?.map(normalize).transpose()?;
             if let Some(text) = string(&args, "text")? {
                 let at = path.as_deref().unwrap_or("text");
-                let (errors, fixed) = check_text(&mut app.world, &d, at, text, fix);
+                let (errors, fixed) = check_text(&mut app.registry, &d, at, text, fix);
                 let mut out = json!({ "errors": errors, "fixed": [], "repairs": [], "hashed": 0 });
                 if fix {
                     out["text"] = json!(fixed.map_or(text.to_string(), |doc| luna_format::write(&doc)));
@@ -999,7 +999,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &files {
                 let bytes = database::read(&root, p)?;
                 let text = String::from_utf8_lossy(&bytes);
-                let (e, doc) = check_text(&mut app.world, &d, p, &text, fix);
+                let (e, doc) = check_text(&mut app.registry, &d, p, &text, fix);
                 errors.extend(e);
                 if let Some(doc) = doc {
                     database::write(&root, p, luna_format::write(&doc).as_bytes())?;
@@ -1092,7 +1092,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           (`<path>.luna`). Returns `{removed, dangling}`: the deleted files and \
                           the project files that still reference the asset, which fail to load \
                           until they are fixed. The asset's entity, if loaded, stays in the \
-                          World. NOT_FOUND when no file is at `path`; FAILED in the browser."
+                          Registry. NOT_FOUND when no file is at `path`; FAILED in the browser."
                 .into(),
             keywords: ["asset", "remove", "delete", "file"]
                 .map(String::from)
@@ -1207,7 +1207,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let package = crate::Package::from_text(&text)
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
-            let cooked = crate::cook(&mut app.world, &package).map_err(CapError::InvalidArgs)?;
+            let cooked = crate::cook(&mut app.registry, &package).map_err(CapError::InvalidArgs)?;
             let entries = crate::Pack::read(cooked.pack.clone()).map_err(CapError::Failed)?;
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)
@@ -1258,29 +1258,29 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let entity = args["entity"]
                 .as_u64()
                 .and_then(Entity::from_bits)
-                .filter(|&e| app.world.contains(e))
+                .filter(|&e| app.registry.contains(e))
                 .ok_or_else(|| CapError::NotFound(format!("no entity {}", args["entity"])))?;
             let path = normalize(required(&args, "path")?)?;
             let root_dir = lock(&d).root.clone();
             if Path::new(&root_dir).join(&path).exists() {
                 return Err(CapError::Conflict(format!("`{path}` exists")));
             }
-            let mut doc = write_scene(&app.world, entity, &codecs(&app.world)).map_err(CapError::Failed)?;
+            let mut doc = write_scene(&app.registry, entity, &codecs(&app.registry)).map_err(CapError::Failed)?;
             doc.sections[0].attrs.retain(|a| a.0 != "id");
-            let (path, id) = database::save(&app.world, &d, &path, doc, false)?;
+            let (path, id) = database::save(&app.registry, &d, &path, doc, false)?;
             let id = id.unwrap();
-            let asset = database::load_asset(&mut app.world, id, &path).map_err(CapError::Failed)?;
-            let from = tree(&app.world, entity);
-            let to = tree(&app.world, asset);
+            let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
+            let from = tree(&app.registry, entity);
+            let to = tree(&app.registry, asset);
             let map = from.iter().copied().zip(to).collect();
-            let top = app.world.ancestors(entity).last().unwrap_or(entity);
-            let rest: Vec<Entity> = tree(&app.world, top)
+            let top = app.registry.ancestors(entity).last().unwrap_or(entity);
+            let rest: Vec<Entity> = tree(&app.registry, top)
                 .into_iter()
                 .filter(|e| !from.contains(e))
                 .collect();
-            repoint(&mut app.world, &rest, &map);
-            let part = import_part(&app.world, entity);
-            app.world.despawn(entity);
+            repoint(&mut app.registry, &rest, &map);
+            let part = import_part(&app.registry, entity);
+            app.registry.despawn(entity);
             // An import's part stays replaced by the file at every import after this one.
             if let Some((source, part)) = part {
                 let file = format!("{source}.luna");
@@ -1288,7 +1288,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 let to = luna_format::Value::Asset { path: path.clone(), id: Some(id_text(id)), part: None };
                 let text = format!("{}\n\n[entity root/{part} use={}]\n", text.trim_end(), to.to_text());
                 database::write(&root_dir, &file, text.as_bytes())?;
-                crate::import::import(&mut app.world, &d, &source, None, None, false)?;
+                crate::import::import(&mut app.registry, &d, &source, None, None, false)?;
             }
             Ok(json!({ "path": path, "id": id_text(id), "asset": asset.to_bits() }))
         },
@@ -1296,22 +1296,22 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
 }
 
 /// The source path of the import `e` is a part of, and the part's path below the import.
-fn import_part(world: &World, e: Entity) -> Option<(String, String)> {
+fn import_part(registry: &Registry, e: Entity) -> Option<(String, String)> {
     let name = |e| {
         Some(
-            world
-                .symbol_name(Symbol(world.get::<Name>(e)?.name))?
+            registry
+                .symbol_name(Symbol(registry.get::<Name>(e)?.name))?
                 .to_string(),
         )
     };
     let mut path = vec![name(e)?];
-    for a in world.ancestors(e) {
-        let kind = world
+    for a in registry.ancestors(e) {
+        let kind = registry
             .get::<Asset>(a)
-            .and_then(|x| world.symbol_name(Symbol(x.kind)));
+            .and_then(|x| registry.symbol_name(Symbol(x.kind)));
         if kind == Some("import") {
             path.reverse();
-            let source = database::asset_path(world, world.get::<AssetId>(a)?.id)?;
+            let source = database::asset_path(registry, registry.get::<AssetId>(a)?.id)?;
             return Some((source, path.join("/")));
         }
         path.push(name(a)?);

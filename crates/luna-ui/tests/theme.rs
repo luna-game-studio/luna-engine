@@ -1,17 +1,17 @@
 //! Themes as data: item names, type names and variations (Godot's `test_theme.cpp`).
 
-use luna_ecs::World;
+use luna_ecs::Registry;
 use luna_ui::style::*;
 use luna_ui::text::UiFont;
 
-fn world() -> World {
-    let mut w = World::new();
+fn registry() -> Registry {
+    let mut w = Registry::new();
     luna_ui::init(&mut w);
     w
 }
 
 /// One valid value of each data type.
-fn valid_data(w: &mut World) -> Vec<ThemeValue> {
+fn valid_data(w: &mut Registry) -> Vec<ThemeValue> {
     let font = w.spawn((UiFont::default(),));
     let icon = luna_ui::draw::spawn_texture(w, 1, 1, vec![255; 4]);
     let style = w.spawn((UiStyleBoxFlat::default(),));
@@ -51,7 +51,7 @@ const BAD_ITEMS: [&str; 5] = [
 
 #[test]
 fn good_type_names_are_accepted() {
-    let mut w = world();
+    let mut w = registry();
     for name in GOOD_TYPES {
         let t = spawn_theme(&mut w);
         assert!(add_type(&mut w, t, name).is_ok(), "add_type {name:?}");
@@ -72,7 +72,7 @@ fn good_type_names_are_accepted() {
 
 #[test]
 fn bad_type_names_are_rejected() {
-    let mut w = world();
+    let mut w = registry();
     for name in BAD_TYPES {
         let t = spawn_theme(&mut w);
         assert!(add_type(&mut w, t, name).is_err(), "add_type {name:?}");
@@ -91,7 +91,7 @@ fn bad_type_names_are_rejected() {
 
 #[test]
 fn good_item_names_are_set_and_renamed() {
-    let mut w = world();
+    let mut w = registry();
     for name in GOOD_ITEMS {
         for v in valid_data(&mut w) {
             let dt = v.data_type();
@@ -110,7 +110,7 @@ fn good_item_names_are_set_and_renamed() {
 
 #[test]
 fn bad_item_names_are_rejected() {
-    let mut w = world();
+    let mut w = registry();
     for name in BAD_ITEMS {
         for v in valid_data(&mut w) {
             let dt = v.data_type();
@@ -130,15 +130,15 @@ fn bad_item_names_are_rejected() {
 // The cascade: a node's own items, then its ancestors' themes nearest first, each trying the
 // node's whole type chain, then the project theme and the default theme.
 
-fn node(w: &mut World, kind: &str, parent: luna_ecs::Entity) -> luna_ecs::Entity {
+fn node(w: &mut Registry, kind: &str, parent: luna_ecs::Entity) -> luna_ecs::Entity {
     luna_ui::spawn(w, kind, Some(parent)).unwrap()
 }
 
-fn root(w: &mut World) -> luna_ecs::Entity {
+fn root(w: &mut Registry) -> luna_ecs::Entity {
     luna_ui::screen_root(w).unwrap()
 }
 
-fn give_theme(w: &mut World, e: luna_ecs::Entity, items: &[(&str, &str, ThemeValue)]) {
+fn give_theme(w: &mut Registry, e: luna_ecs::Entity, items: &[(&str, &str, ThemeValue)]) {
     let t = spawn_theme(w);
     for (ty, name, v) in items {
         set_item(w, t, name, ty, *v).unwrap();
@@ -146,13 +146,13 @@ fn give_theme(w: &mut World, e: luna_ecs::Entity, items: &[(&str, &str, ThemeVal
     w.get_mut::<luna_ui::UiStyle>(e).unwrap().theme = Some(t);
 }
 
-fn separation(w: &World, e: luna_ecs::Entity, ty: &str) -> i32 {
+fn separation(w: &Registry, e: luna_ecs::Entity, ty: &str) -> i32 {
     resolve(w, e, DATA_CONSTANT, "separation", ty).int()
 }
 
 #[test]
 fn a_nearer_theme_s_base_type_item_beats_a_farther_theme_s_exact_type_item() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let far = node(&mut w, "control", r);
     let near = node(&mut w, "control", far);
@@ -175,7 +175,7 @@ fn a_nearer_theme_s_base_type_item_beats_a_farther_theme_s_exact_type_item() {
 
 #[test]
 fn the_project_theme_s_base_type_item_beats_the_default_theme_s_exact_type_item() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let hbox = node(&mut w, "hbox", r);
     assert_eq!(
@@ -199,7 +199,7 @@ fn the_project_theme_s_base_type_item_beats_the_default_theme_s_exact_type_item(
 
 #[test]
 fn a_node_s_own_item_wins_only_for_its_own_type() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let hbox = node(&mut w, "hbox", r);
     give_theme(
@@ -218,7 +218,7 @@ fn a_node_s_own_item_wins_only_for_its_own_type() {
 
 #[test]
 fn own_items_set_together_are_those_set_one_by_one() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let (one, all) = (node(&mut w, "hbox", r), node(&mut w, "hbox", r));
     let values = [
@@ -244,7 +244,7 @@ fn own_items_set_together_are_those_set_one_by_one() {
 
 #[test]
 fn a_declared_variation_is_searched_before_its_base() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let hbox = node(&mut w, "hbox", r);
     let theme = spawn_theme(&mut w);
@@ -271,7 +271,7 @@ fn a_declared_variation_is_searched_before_its_base() {
 
 #[test]
 fn a_theme_s_default_font_answers_every_font_except_a_variation_s() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let label = node(&mut w, "label", r);
     let font = w.spawn((UiFont::default(),));
@@ -286,7 +286,7 @@ fn a_theme_s_default_font_answers_every_font_except_a_variation_s() {
     set_type_variation(&mut w, theme, "Big", "Label").unwrap();
     let big = w.intern("Big").0;
     w.get_mut::<luna_ui::UiStyle>(label).unwrap().variation = big;
-    let size = |w: &World| resolve(w, label, DATA_FONT_SIZE, "font_size", "").int();
+    let size = |w: &Registry| resolve(w, label, DATA_FONT_SIZE, "font_size", "").int();
     w.get_mut::<UiTheme>(theme).unwrap().default_font_size = 30;
     assert_eq!(
         size(&w),
@@ -299,7 +299,7 @@ fn a_theme_s_default_font_answers_every_font_except_a_variation_s() {
 
 #[test]
 fn a_missing_item_falls_back_to_black_zero_and_the_fallback_box() {
-    let mut w = world();
+    let mut w = registry();
     let r = root(&mut w);
     let c = node(&mut w, "control", r);
     assert_eq!(

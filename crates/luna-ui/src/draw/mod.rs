@@ -20,7 +20,7 @@ mod tess;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
+use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, Registry, component};
 use luna_renderer::{
     GpuTexture, PrimKind, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE, UI_LIST_BLOBS,
     UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTarget,
@@ -95,50 +95,50 @@ pub struct UiDrawStats {
 }
 
 /// Sets `e`'s custom drawing; returns false when `e` does not exist.
-pub fn set_draw(world: &mut World, e: Entity, list: &DrawList) -> bool {
-    let id = world.register_blob(DRAW_BLOB);
-    world.set_blob(e, id, list.to_bytes())
+pub fn set_draw(registry: &mut Registry, e: Entity, list: &DrawList) -> bool {
+    let id = registry.register_blob(DRAW_BLOB);
+    registry.set_blob(e, id, list.to_bytes())
 }
 
 /// Sets material `e`'s custom fragment function (see [`WGSL_BLOB`]); returns false when `e`
 /// does not exist.
-pub fn set_wgsl(world: &mut World, e: Entity, body: &str) -> bool {
-    let id = world.register_blob(WGSL_BLOB);
-    world.set_blob(e, id, body.as_bytes())
+pub fn set_wgsl(registry: &mut Registry, e: Entity, body: &str) -> bool {
+    let id = registry.register_blob(WGSL_BLOB);
+    registry.set_blob(e, id, body.as_bytes())
 }
 
 /// Spawns a texture entity holding `rgba` (`width * height * 4` bytes).
-pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
-    let id = world.register_blob(PIXELS_BLOB);
-    let e = world.spawn((UiTexture { width, height },));
-    world.set_blob(e, id, rgba);
+pub fn spawn_texture(registry: &mut Registry, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
+    let id = registry.register_blob(PIXELS_BLOB);
+    let e = registry.spawn((UiTexture { width, height },));
+    registry.set_blob(e, id, rgba);
     e
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTexture>();
-    world.register::<UiMaterial>();
-    world.register_blob(DRAW_BLOB);
-    world.register_blob(PIXELS_BLOB);
-    world.register_blob(WGSL_BLOB);
-    world.register_blob(SVG_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTexture>();
+    registry.register::<UiMaterial>();
+    registry.register_blob(DRAW_BLOB);
+    registry.register_blob(PIXELS_BLOB);
+    registry.register_blob(WGSL_BLOB);
+    registry.register_blob(SVG_BLOB);
 }
 
 /// Takes every published draw list off its root and despawns the published textures.
-pub(crate) fn unpublish(world: &mut World) {
-    for (e, _) in all::<UiDrawList>(world) {
-        unpublish_root(world, e);
+pub(crate) fn unpublish(registry: &mut Registry) {
+    for (e, _) in all::<UiDrawList>(registry) {
+        unpublish_root(registry, e);
     }
-    for (e, _) in all::<UiDrawTexture>(world) {
-        world.despawn(e);
+    for (e, _) in all::<UiDrawTexture>(registry) {
+        registry.despawn(e);
     }
 }
 
-fn unpublish_root(world: &mut World, e: Entity) {
-    world.remove::<UiDrawList>(e);
+fn unpublish_root(registry: &mut Registry, e: Entity) {
+    registry.remove::<UiDrawList>(e);
     for name in UI_LIST_BLOBS.into_iter().chain([UI_CHANGES_BLOB]) {
-        let id = world.register_blob(name);
-        world.remove_blob(e, id);
+        let id = registry.register_blob(name);
+        registry.remove_blob(e, id);
     }
 }
 
@@ -355,8 +355,8 @@ fn resized_boxes(bytes: &[u8], size: [f32; 2]) -> Vec<u8> {
 }
 
 /// Node `e` drawn from `r` at its current size; none when that takes painting it.
-fn relocate(world: &World, e: Entity, r: &Reloc, textures: &atlas::Textures) -> Option<Relocated> {
-    let geometry = glyphs::geometry(world, e);
+fn relocate(registry: &Registry, e: Entity, r: &Reloc, textures: &atlas::Textures) -> Option<Relocated> {
+    let geometry = glyphs::geometry(registry, e);
     if geometry.1 != r.geometry.1 {
         return None;
     }
@@ -366,7 +366,7 @@ fn relocate(world: &World, e: Entity, r: &Reloc, textures: &atlas::Textures) -> 
         missing |= got.is_none();
         got
     };
-    let boxes = paint::paint(&resized_boxes(&r.behind, geometry.0), world, &mut placed);
+    let boxes = paint::paint(&resized_boxes(&r.behind, geometry.0), registry, &mut placed);
     if missing || boxes.prims.len() != r.boxes as usize || !boxes.customs.is_empty() {
         return None;
     }
@@ -384,49 +384,49 @@ fn relocate(world: &World, e: Entity, r: &Reloc, textures: &atlas::Textures) -> 
     })
 }
 
-fn changed<C: Component>(world: &mut World) -> ChangeCursor {
-    let id = world.register::<C>();
-    world.track_changes(id)
+fn changed<C: Component>(registry: &mut Registry) -> ChangeCursor {
+    let id = registry.register::<C>();
+    registry.track_changes(id)
 }
 
 impl Draw {
-    pub fn new(world: &mut World) -> Self {
-        register(world);
+    pub fn new(registry: &mut Registry) -> Self {
+        register(registry);
         let (draw, pixels) = (
-            world.register_blob(DRAW_BLOB),
-            world.register_blob(PIXELS_BLOB),
+            registry.register_blob(DRAW_BLOB),
+            registry.register_blob(PIXELS_BLOB),
         );
-        let wgsl = world.register_blob(WGSL_BLOB);
+        let wgsl = registry.register_blob(WGSL_BLOB);
         Draw {
             draw,
             pixels,
             wgsl,
-            lists: UI_LIST_BLOBS.map(|name| world.register_blob(name)),
-            changes: world.register_blob(UI_CHANGES_BLOB),
-            texels: world.register_blob(luna_renderer::PIXELS_BLOB),
-            written: world.register_blob(UI_WRITTEN_BLOB),
-            draw_log: world.track_blob_changes(draw),
+            lists: UI_LIST_BLOBS.map(|name| registry.register_blob(name)),
+            changes: registry.register_blob(UI_CHANGES_BLOB),
+            texels: registry.register_blob(luna_renderer::PIXELS_BLOB),
+            written: registry.register_blob(UI_WRITTEN_BLOB),
+            draw_log: registry.track_blob_changes(draw),
             style_log: {
-                let id = world.register_blob(crate::style::RESOLVED_BLOB);
-                world.track_blob_changes(id)
+                let id = registry.register_blob(crate::style::RESOLVED_BLOB);
+                registry.track_blob_changes(id)
             },
-            pixels_log: world.track_blob_changes(pixels),
-            texture_log: changed::<UiTexture>(world),
-            target_log: changed::<GpuTexture>(world),
+            pixels_log: registry.track_blob_changes(pixels),
+            texture_log: changed::<UiTexture>(registry),
+            target_log: changed::<GpuTexture>(registry),
             box_logs: vec![
-                changed::<crate::style::UiStyleBoxEmpty>(world),
-                changed::<crate::style::UiStyleBoxFlat>(world),
-                changed::<crate::style::UiStyleBoxTexture>(world),
-                changed::<crate::style::UiStyleBoxLine>(world),
+                changed::<crate::style::UiStyleBoxEmpty>(registry),
+                changed::<crate::style::UiStyleBoxFlat>(registry),
+                changed::<crate::style::UiStyleBoxTexture>(registry),
+                changed::<crate::style::UiStyleBoxLine>(registry),
             ],
             walk_logs: vec![
-                changed::<UiNode>(world),
-                changed::<Hierarchy>(world),
-                changed::<UiCanvas>(world),
-                changed::<UiModulate>(world),
-                changed::<UiMaterial>(world),
-                changed::<UiSettings>(world),
-                world.track_blob_changes(wgsl),
+                changed::<UiNode>(registry),
+                changed::<Hierarchy>(registry),
+                changed::<UiCanvas>(registry),
+                changed::<UiModulate>(registry),
+                changed::<UiMaterial>(registry),
+                changed::<UiSettings>(registry),
+                registry.track_blob_changes(wgsl),
             ],
             runs: Default::default(),
             pools: Default::default(),
@@ -440,72 +440,72 @@ impl Draw {
             ready: false,
             glyphs: glyphs::Glyphs::new(),
             relocs: Default::default(),
-            root_log: changed::<UiRoot>(world),
+            root_log: changed::<UiRoot>(registry),
             scales: HashMap::new(),
             walked: vec![],
             snapped: true,
             reshaped: false,
             label_logs: {
-                let text = world.register_blob(text::TEXT_BLOB);
-                let stops = world.register_blob(text::TAB_STOPS_BLOB);
+                let text = registry.register_blob(text::TEXT_BLOB);
+                let stops = registry.register_blob(text::TAB_STOPS_BLOB);
                 vec![
-                    changed::<text::UiLabel>(world),
-                    changed::<widgets::text_edit::draw::UiTextEditPaint>(world),
-                    changed::<widgets::rich_text::UiRichText>(world),
-                    changed::<widgets::rich_text::UiRichTextState>(world),
-                    world.track_blob_changes(text),
-                    world.track_blob_changes(stops),
+                    changed::<text::UiLabel>(registry),
+                    changed::<widgets::text_edit::draw::UiTextEditPaint>(registry),
+                    changed::<widgets::rich_text::UiRichText>(registry),
+                    changed::<widgets::rich_text::UiRichTextState>(registry),
+                    registry.track_blob_changes(text),
+                    registry.track_blob_changes(stops),
                 ]
             },
             geometry_logs: vec![
-                changed::<UiRect>(world),
-                changed::<UiGlobal>(world),
-                changed::<widgets::visuals::UiPanel>(world),
-                changed::<widgets::visuals::UiColorRect>(world),
-                changed::<widgets::visuals::UiReferenceRect>(world),
-                changed::<widgets::visuals::UiSeparator>(world),
-                changed::<widgets::visuals::UiNinePatch>(world),
-                changed::<widgets::visuals::UiTextureRect>(world),
-                changed::<widgets::joystick::UiJoystick>(world),
-                changed::<widgets::joystick::UiJoystickState>(world),
-                changed::<widgets::range::UiRange>(world),
-                changed::<widgets::range::UiSlider>(world),
-                changed::<widgets::range::UiScrollBar>(world),
-                changed::<widgets::range::UiProgress>(world),
-                changed::<widgets::range::UiTextureProgress>(world),
+                changed::<UiRect>(registry),
+                changed::<UiGlobal>(registry),
+                changed::<widgets::visuals::UiPanel>(registry),
+                changed::<widgets::visuals::UiColorRect>(registry),
+                changed::<widgets::visuals::UiReferenceRect>(registry),
+                changed::<widgets::visuals::UiSeparator>(registry),
+                changed::<widgets::visuals::UiNinePatch>(registry),
+                changed::<widgets::visuals::UiTextureRect>(registry),
+                changed::<widgets::joystick::UiJoystick>(registry),
+                changed::<widgets::joystick::UiJoystickState>(registry),
+                changed::<widgets::range::UiRange>(registry),
+                changed::<widgets::range::UiSlider>(registry),
+                changed::<widgets::range::UiScrollBar>(registry),
+                changed::<widgets::range::UiProgress>(registry),
+                changed::<widgets::range::UiTextureProgress>(registry),
                 // Hover and focus light sliders and scroll bars.
-                changed::<widgets::button::UiPressable>(world),
-                changed::<widgets::button::UiButton>(world),
-                changed::<widgets::button::UiCheck>(world),
-                changed::<widgets::button::UiLink>(world),
-                changed::<widgets::button::UiTextureButton>(world),
-                changed::<widgets::foldable::UiFoldable>(world),
-                changed::<widgets::line_edit::UiTextEdit>(world),
-                changed::<widgets::line_edit::UiLineEdit>(world),
-                changed::<widgets::spin_box::UiSpinBox>(world),
-                changed::<widgets::menu::UiMenuItem>(world),
-                changed::<widgets::menu::UiMenuRow>(world),
-                changed::<widgets::menu_button::UiOptionButton>(world),
-                changed::<widgets::item_list::UiItemList>(world),
-                changed::<widgets::item_list::UiListItem>(world),
-                changed::<widgets::subviewport::UiSubViewportHost>(world),
-                changed::<widgets::video::UiVideo>(world),
-                changed::<widgets::graph::UiGraphEdit>(world),
-                changed::<widgets::graph::UiGraphElement>(world),
-                changed::<widgets::graph_node::UiGraphNode>(world),
-                changed::<widgets::graph_frame::UiGraphFrame>(world),
+                changed::<widgets::button::UiPressable>(registry),
+                changed::<widgets::button::UiButton>(registry),
+                changed::<widgets::button::UiCheck>(registry),
+                changed::<widgets::button::UiLink>(registry),
+                changed::<widgets::button::UiTextureButton>(registry),
+                changed::<widgets::foldable::UiFoldable>(registry),
+                changed::<widgets::line_edit::UiTextEdit>(registry),
+                changed::<widgets::line_edit::UiLineEdit>(registry),
+                changed::<widgets::spin_box::UiSpinBox>(registry),
+                changed::<widgets::menu::UiMenuItem>(registry),
+                changed::<widgets::menu::UiMenuRow>(registry),
+                changed::<widgets::menu_button::UiOptionButton>(registry),
+                changed::<widgets::item_list::UiItemList>(registry),
+                changed::<widgets::item_list::UiListItem>(registry),
+                changed::<widgets::subviewport::UiSubViewportHost>(registry),
+                changed::<widgets::video::UiVideo>(registry),
+                changed::<widgets::graph::UiGraphEdit>(registry),
+                changed::<widgets::graph::UiGraphElement>(registry),
+                changed::<widgets::graph_node::UiGraphNode>(registry),
+                changed::<widgets::graph_frame::UiGraphFrame>(registry),
                 {
-                    let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
-                    world.track_blob_changes(id)
+                    let id = registry.register_blob(widgets::graph_node::SLOTS_BLOB);
+                    registry.track_blob_changes(id)
                 },
-                changed::<UiState>(world),
+                changed::<UiState>(registry),
             ],
             text_logs: {
                 let mut logs = vec![
-                    changed::<text::UiLabelSettings>(world),
-                    changed::<text::UiFont>(world),
-                    changed::<text::UiTranslation>(world),
-                    changed::<UiSettings>(world),
+                    changed::<text::UiLabelSettings>(registry),
+                    changed::<text::UiFont>(registry),
+                    changed::<text::UiTranslation>(registry),
+                    changed::<UiSettings>(registry),
                 ];
                 for name in [
                     text::FONT_DATA_BLOB,
@@ -518,21 +518,21 @@ impl Draw {
                     text::STACKED_SHADOWS_BLOB,
                     text::FONT_PAGES_BLOB,
                 ] {
-                    let id = world.register_blob(name);
-                    logs.push(world.track_blob_changes(id));
+                    let id = registry.register_blob(name);
+                    logs.push(registry.track_blob_changes(id));
                 }
                 logs
             },
         }
     }
 
-    pub fn run(&mut self, world: &mut World) {
-        if luna_renderer::renderer_handle(world).is_none() {
+    pub fn run(&mut self, registry: &mut Registry) {
+        if luna_renderer::renderer_handle(registry).is_none() {
             self.ready = false;
             return;
         }
         let mut missed = false;
-        let mut read = |world: &World, c: &mut ChangeCursor| match world.read_changes(c) {
+        let mut read = |registry: &Registry, c: &mut ChangeCursor| match registry.read_changes(c) {
             Some(v) => v.to_vec(),
             None => {
                 missed = true;
@@ -540,29 +540,29 @@ impl Draw {
             }
         };
         // Gathered hashed, then sorted once for painting.
-        let mut drawn: luna_ecs::EntitySet = read(world, &mut self.draw_log).into_iter().collect();
-        drawn.extend(read(world, &mut self.style_log));
+        let mut drawn: luna_ecs::EntitySet = read(registry, &mut self.draw_log).into_iter().collect();
+        drawn.extend(read(registry, &mut self.style_log));
         let mut textures: BTreeSet<Entity> =
-            read(world, &mut self.pixels_log).into_iter().collect();
-        textures.extend(read(world, &mut self.texture_log));
-        textures.extend(read(world, &mut self.target_log));
+            read(registry, &mut self.pixels_log).into_iter().collect();
+        textures.extend(read(registry, &mut self.texture_log));
+        textures.extend(read(registry, &mut self.target_log));
         let mut boxes = vec![];
         for c in &mut self.box_logs {
-            boxes.extend(read(world, c));
+            boxes.extend(read(registry, c));
         }
         let mut walk = false;
         for c in &mut self.walk_logs {
-            walk |= !read(world, c).is_empty();
+            walk |= !read(registry, c).is_empty();
         }
         let mut labels = luna_ecs::EntitySet::default();
         for c in &mut self.label_logs {
-            labels.extend(read(world, c));
+            labels.extend(read(registry, c));
         }
         let (mut sized, mut moved): (Vec<Entity>, luna_ecs::EntitySet) = Default::default();
         for (i, c) in self.geometry_logs.iter_mut().enumerate() {
             match i < RECT_LOGS {
-                true => sized.extend(read(world, c)),
-                false => moved.extend(read(world, c)),
+                true => sized.extend(read(registry, c)),
+                false => moved.extend(read(registry, c)),
             }
         }
         sized.sort_unstable();
@@ -570,12 +570,12 @@ impl Draw {
         let geometry = sized.clone();
         let mut all_labels = false;
         for c in &mut self.text_logs {
-            all_labels |= !read(world, c).is_empty();
+            all_labels |= !read(registry, c).is_empty();
         }
-        let roots = read(world, &mut self.root_log);
+        let roots = read(registry, &mut self.root_log);
         let rooted = !roots.is_empty();
         for e in roots {
-            let scale = world.get::<UiRoot>(e).map(|r| r.scale);
+            let scale = registry.get::<UiRoot>(e).map(|r| r.scale);
             let was = match scale {
                 Some(s) => self.scales.insert(e, s),
                 None => self.scales.remove(&e),
@@ -589,10 +589,10 @@ impl Draw {
         if !full {
             // Worked out in parallel: what each resized node needs.
             let (relocs, kept) = (&self.relocs, &moved);
-            let needs = layout::par_map(world, &sized, |e| {
+            let needs = layout::par_map(registry, &sized, |e| {
                 let only_rect = !all_labels && !kept.contains(&e) && !labels.contains(&e);
                 (relocs.get(&e).filter(|_| only_rect))
-                    .map(|r| r.geometry != glyphs::geometry(world, e))
+                    .map(|r| r.geometry != glyphs::geometry(registry, e))
             });
             for (e, need) in sized.into_iter().zip(needs) {
                 match need {
@@ -606,34 +606,34 @@ impl Draw {
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
             let panel = |e: Entity| {
-                world.get::<UiPanelBox>(e).is_some()
-                    || widgets::visuals::draws(world, e)
-                    || widgets::joystick::draws(world, e)
-                    || widgets::range::draws(world, e)
-                    || widgets::button::draws(world, e)
-                    || widgets::foldable::draws(world, e)
-                    || widgets::line_edit::draws(world, e)
-                    || widgets::spin_box::draws(world, e)
-                    || widgets::menu::draws(world, e)
-                    || widgets::scroll::draws(world, e)
-                    || widgets::item_list::draws(world, e)
-                    || widgets::subviewport::draws(world, e)
-                    || widgets::video::draws(world, e)
-                    || widgets::text_edit::draw::draws(world, e)
-                    || widgets::rich_text::draws(world, e)
-                    || widgets::graph::draws(world, e)
+                registry.get::<UiPanelBox>(e).is_some()
+                    || widgets::visuals::draws(registry, e)
+                    || widgets::joystick::draws(registry, e)
+                    || widgets::range::draws(registry, e)
+                    || widgets::button::draws(registry, e)
+                    || widgets::foldable::draws(registry, e)
+                    || widgets::line_edit::draws(registry, e)
+                    || widgets::spin_box::draws(registry, e)
+                    || widgets::menu::draws(registry, e)
+                    || widgets::scroll::draws(registry, e)
+                    || widgets::item_list::draws(registry, e)
+                    || widgets::subviewport::draws(registry, e)
+                    || widgets::video::draws(registry, e)
+                    || widgets::text_edit::draw::draws(registry, e)
+                    || widgets::rich_text::draws(registry, e)
+                    || widgets::graph::draws(registry, e)
             };
             let label = |e: Entity| {
-                world.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(world, e)
+                registry.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(registry, e)
             };
             let moved: Vec<Entity> = moved.into_iter().collect();
             let glyphs = &self.glyphs;
-            let needs = layout::par_map(world, &moved, |e| {
+            let needs = layout::par_map(registry, &moved, |e| {
                 (
                     panel(e),
                     // A graph node draws its ports where its children are.
-                    widgets::graph_node::slot_owner(world, e),
-                    label(e) && glyphs.reshaped(world, e),
+                    widgets::graph_node::slot_owner(registry, e),
+                    label(e) && glyphs.reshaped(registry, e),
                 )
             });
             for (e, (panel, owner, label)) in moved.into_iter().zip(needs) {
@@ -647,39 +647,39 @@ impl Draw {
             }
         }
         if full || all_labels {
-            labels = text_nodes(world).into_iter().collect();
+            labels = text_nodes(registry).into_iter().collect();
         }
         // Former labels too: painting a node that is gone frees its primitives.
         drawn.extend(labels.into_iter().filter(|&e| {
-            world.get::<text::UiLabel>(e).is_some()
-                || widgets::rich_text::draws(world, e)
+            registry.get::<text::UiLabel>(e).is_some()
+                || widgets::rich_text::draws(registry, e)
                 || self.glyphs.was_painted(e)
         }));
         self.glyphs.next_frame();
         if full {
-            self.reset(world);
+            self.reset(registry);
             let mut nodes = vec![];
-            world
+            registry
                 .query::<(Entity, &UiNode)>()
-                .for_each(world, |(e, _)| nodes.push(e));
+                .for_each(registry, |(e, _)| nodes.push(e));
             drawn.extend(nodes.into_iter().filter(|&e| {
-                world.blob(e, self.draw).is_some()
-                    || world.get::<UiPanelBox>(e).is_some()
-                    || widgets::visuals::draws(world, e)
-                    || widgets::joystick::draws(world, e)
-                    || widgets::range::draws(world, e)
-                    || widgets::button::draws(world, e)
-                    || widgets::foldable::draws(world, e)
-                    || widgets::line_edit::draws(world, e)
-                    || widgets::spin_box::draws(world, e)
-                    || widgets::menu::draws(world, e)
-                    || widgets::scroll::draws(world, e)
-                    || widgets::item_list::draws(world, e)
-                    || widgets::subviewport::draws(world, e)
-                    || widgets::video::draws(world, e)
-                    || widgets::text_edit::draw::draws(world, e)
-                    || widgets::rich_text::draws(world, e)
-                    || widgets::graph::draws(world, e)
+                registry.blob(e, self.draw).is_some()
+                    || registry.get::<UiPanelBox>(e).is_some()
+                    || widgets::visuals::draws(registry, e)
+                    || widgets::joystick::draws(registry, e)
+                    || widgets::range::draws(registry, e)
+                    || widgets::button::draws(registry, e)
+                    || widgets::foldable::draws(registry, e)
+                    || widgets::line_edit::draws(registry, e)
+                    || widgets::spin_box::draws(registry, e)
+                    || widgets::menu::draws(registry, e)
+                    || widgets::scroll::draws(registry, e)
+                    || widgets::item_list::draws(registry, e)
+                    || widgets::subviewport::draws(registry, e)
+                    || widgets::video::draws(registry, e)
+                    || widgets::text_edit::draw::draws(registry, e)
+                    || widgets::rich_text::draws(registry, e)
+                    || widgets::graph::draws(registry, e)
             }));
             textures.clear();
         }
@@ -687,13 +687,13 @@ impl Draw {
             if self.textures.get(t).is_none() {
                 continue;
             }
-            let moved = match target_size(world, t) {
+            let moved = match target_size(registry, t) {
                 Some(size) => self.textures.place_target(t, Some(size), &mut self.images),
                 None if self.images.targets.values().any(|v| v.0 == t) => {
                     self.textures.place_target(t, None, &mut self.images)
                 }
                 None => {
-                    let image = image(world, t, self.pixels);
+                    let image = image(registry, t, self.pixels);
                     self.textures.place(t, image, &mut self.images)
                 }
             };
@@ -706,19 +706,19 @@ impl Draw {
         }
         let mut drawn: BTreeSet<Entity> = drawn.into_iter().collect();
         relocate.retain(|e| !drawn.contains(e));
-        self.relocate(world, relocate, &mut drawn);
+        self.relocate(registry, relocate, &mut drawn);
         let moving = rooted || !geometry.is_empty();
         let mut before = patch::before(self, &drawn, full || walk || moving);
-        self.paint_all(world, &drawn);
+        self.paint_all(registry, &drawn);
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
             before = None;
-            let labels: BTreeSet<Entity> = text_nodes(world).into_iter().collect();
-            self.paint_all(world, &labels);
+            let labels: BTreeSet<Entity> = text_nodes(registry).into_iter().collect();
+            self.paint_all(registry, &labels);
             self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
         }
-        let patched = patch::apply(self, world, before);
+        let patched = patch::apply(self, registry, before);
         let mut entries: Vec<Entity> = drawn.iter().copied().collect();
         entries.extend(geometry);
         let moved = !patched
@@ -726,26 +726,26 @@ impl Draw {
             && !walk
             && !self.reshaped
             && (moving || !drawn.is_empty())
-            && self.moves(world, &entries);
+            && self.moves(registry, &entries);
         if moved {
             let roots: Vec<(Entity, i32)> = self.walked.iter().map(|r| (r.0, r.1)).collect();
-            self.publish(world, &roots, false);
+            self.publish(registry, &roots, false);
         } else if !patched && (full || walk || moving || !drawn.is_empty()) {
-            let (mut roots, misplaced) = self.walk(world);
+            let (mut roots, misplaced) = self.walk(registry);
             if !misplaced.is_empty() {
                 // Nodes moved to another root: their primitives move to its pool.
                 for &e in &misplaced {
-                    self.paint(world, e);
+                    self.paint(registry, e);
                 }
                 drawn.extend(misplaced);
-                roots = self.walk(world).0;
+                roots = self.walk(registry).0;
             }
-            self.publish(world, &roots, full);
+            self.publish(registry, &roots, full);
         }
-        self.publish_images(world);
+        self.publish_images(registry);
         let (pages, loose) = self.textures.counts();
         DRAW_STATS.put(
-            world,
+            registry,
             UiDrawStats {
                 painted_nodes: drawn.len() as u32,
                 drawn_nodes: self.drawn,
@@ -758,7 +758,7 @@ impl Draw {
         self.ready = true;
     }
 
-    fn reset(&mut self, world: &mut World) {
+    fn reset(&mut self, registry: &mut Registry) {
         self.runs.clear();
         self.pools.clear();
         self.textures = atlas::Textures::default();
@@ -766,7 +766,7 @@ impl Draw {
         self.relocs.clear();
         self.users.clear();
         for e in std::mem::take(&mut self.images).entities.into_values() {
-            world.despawn(e);
+            registry.despawn(e);
         }
     }
 
@@ -789,9 +789,9 @@ impl Draw {
 
     /// Draws `nodes` again at their new size from what they keep, working that out in
     /// parallel; the nodes this cannot draw go to `drawn` to be painted.
-    fn relocate(&mut self, world: &World, nodes: Vec<Entity>, drawn: &mut BTreeSet<Entity>) {
+    fn relocate(&mut self, registry: &Registry, nodes: Vec<Entity>, drawn: &mut BTreeSet<Entity>) {
         let (relocs, textures) = (&self.relocs, &self.textures);
-        let moved = layout::par_map(world, &nodes, |e| relocate(world, e, &relocs[&e], textures));
+        let moved = layout::par_map(registry, &nodes, |e| relocate(registry, e, &relocs[&e], textures));
         for (e, m) in nodes.into_iter().zip(moved) {
             let (Some(m), Some(run)) = (m, self.runs.get(&e)) else {
                 drawn.insert(e);
@@ -808,7 +808,7 @@ impl Draw {
                 let ids = &mut self.textures;
                 let (text, bitmaps) =
                     self.glyphs
-                        .prims(world, d, &mut || ids.id(), &mut self.images);
+                        .prims(registry, d, &mut || ids.id(), &mut self.images);
                 if !bitmaps.is_empty() || r.boxes as usize + text.len() != run.count as usize {
                     drawn.insert(e);
                     continue;
@@ -828,23 +828,23 @@ impl Draw {
     }
 
     /// Rebuilds `e`'s primitives from its `draw` blob into its root's pool.
-    fn paint(&mut self, world: &World, e: Entity) {
-        let drawing = drawing(world, e, self.draw);
-        self.place(world, e, drawing, None);
+    fn paint(&mut self, registry: &Registry, e: Entity) {
+        let drawing = drawing(registry, e, self.draw);
+        self.place(registry, e, drawing, None);
     }
 
-    fn place_texture(&mut self, world: &World, t: Entity) {
-        place_texture(world, t, self.pixels, &mut self.textures, &mut self.images);
+    fn place_texture(&mut self, registry: &Registry, t: Entity) {
+        place_texture(registry, t, self.pixels, &mut self.textures, &mut self.images);
     }
 
     /// Paints `nodes`, working out their drawings in parallel when there are many.
-    fn paint_all(&mut self, world: &World, nodes: &BTreeSet<Entity>) {
+    fn paint_all(&mut self, registry: &Registry, nodes: &BTreeSet<Entity>) {
         let nodes: Vec<Entity> = nodes.iter().copied().collect();
         let draw = self.draw;
         let (glyphs, textures) = (&self.glyphs, &self.textures);
-        let mut drawings = layout::par_map(world, &nodes, |e| {
-            let d = drawing(world, e, draw);
-            let ready = ready(world, &d, glyphs, textures);
+        let mut drawings = layout::par_map(registry, &nodes, |e| {
+            let d = drawing(registry, e, draw);
+            let ready = ready(registry, &d, glyphs, textures);
             (d, ready)
         });
         // The glyphs and textures not placed yet are placed once for all the nodes that draw
@@ -860,13 +860,13 @@ impl Draw {
         if !again.is_empty() {
             let ids = &mut self.textures;
             self.glyphs
-                .place(world, &keys, &mut || ids.id(), &mut self.images);
+                .place(registry, &keys, &mut || ids.id(), &mut self.images);
             for t in missing {
-                self.place_texture(world, t);
+                self.place_texture(registry, t);
             }
             let (glyphs, textures, ds) = (&self.glyphs, &self.textures, &drawings);
             let built =
-                layout::par_map(world, &again, |k| ready(world, &ds[k].0, glyphs, textures));
+                layout::par_map(registry, &again, |k| ready(registry, &ds[k].0, glyphs, textures));
             for (k, r) in again.into_iter().zip(built) {
                 drawings[k].1 = r;
             }
@@ -879,13 +879,13 @@ impl Draw {
             let ready = ready.ok();
             // A page cleared for a node painted here takes glyphs the others found.
             let ready = ready.filter(|_| self.glyphs.cleared() == cleared);
-            self.place(world, e, d, ready);
+            self.place(registry, e, d, ready);
         }
     }
 
     /// Turns `e`'s drawing into primitives in its root's pool, from its primitives when they
     /// are `ready`.
-    fn place(&mut self, world: &World, e: Entity, d: Drawing, ready: Option<Ready>) {
+    fn place(&mut self, registry: &Registry, e: Entity, d: Drawing, ready: Option<Ready>) {
         let Drawing {
             geometry,
             behind,
@@ -895,24 +895,24 @@ impl Draw {
         } = d;
         let (text, boxes, mut painted, own_drawing) = match ready {
             Some(r) => {
-                self.glyphs.painted(world, e, shown.as_ref(), &r.pages);
+                self.glyphs.painted(registry, e, shown.as_ref(), &r.pages);
                 (r.text, r.boxes, r.own, r.own_drawing)
             }
             None => {
                 let ids = &mut self.textures;
                 let (text, bitmaps) =
                     self.glyphs
-                        .paint(world, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
+                        .paint(registry, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
                 let pixels = self.pixels;
                 let (textures, images) = (&mut self.textures, &mut self.images);
                 let mut place = |t: Entity| {
-                    place_texture(world, t, pixels, textures, images);
+                    place_texture(registry, t, pixels, textures, images);
                     textures.get(t)
                 };
-                let boxes = paint::paint(&behind, world, &mut place);
+                let boxes = paint::paint(&behind, registry, &mut place);
                 let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
                 let bytes = [own.0, bitmaps.to_bytes(), own.1].concat();
-                let painted = paint::paint(&bytes, world, &mut place);
+                let painted = paint::paint(&bytes, registry, &mut place);
                 (text, boxes, painted, own_drawing)
             }
         };
@@ -1002,7 +1002,7 @@ impl Draw {
 
     /// Writes the draw lists that changed onto their `roots` (with their layers) and takes the
     /// lists off entities that are no longer drawn roots. `full`: everything changed.
-    fn publish(&mut self, world: &mut World, roots: &[(Entity, i32)], full: bool) {
+    fn publish(&mut self, registry: &mut Registry, roots: &[(Entity, i32)], full: bool) {
         for &(root, layer) in roots {
             let pool = self.pools.entry(root).or_default();
             if full {
@@ -1033,8 +1033,8 @@ impl Draw {
                 cast(&pool.clips),
                 cast(&pool.batches),
             ];
-            let list = world.get::<UiDrawList>(root).copied();
-            let r = world.get::<UiRoot>(root).copied().unwrap_or_default();
+            let list = registry.get::<UiDrawList>(root).copied();
+            let r = registry.get::<UiRoot>(root).copied().unwrap_or_default();
             let header = target::list(&r, layer);
             if pool.changes.is_empty()
                 && list.is_some_and(|l| UiDrawList { version: 0, ..l } == header)
@@ -1043,16 +1043,16 @@ impl Draw {
             }
             for (k, &id) in self.lists.iter().enumerate() {
                 let mut changed = pool.changes.iter().filter(|r| r.buffer == k as u32);
-                let same = world.blob(root, id).map(<[u8]>::len) == Some(bytes[k].len());
+                let same = registry.blob(root, id).map(<[u8]>::len) == Some(bytes[k].len());
                 if same {
                     for r in changed {
                         let s = sizes[k];
                         let at = (r.start as usize * s).min(bytes[k].len());
                         let end = (r.end as usize * s).min(bytes[k].len());
-                        world.write_blob_at(root, id, at, &bytes[k][at..end]);
+                        registry.write_blob_at(root, id, at, &bytes[k][at..end]);
                     }
                 } else if changed.next().is_some() {
-                    world.set_blob(root, id, bytes[k]);
+                    registry.set_blob(root, id, bytes[k]);
                 }
             }
             let version = match list {
@@ -1060,13 +1060,13 @@ impl Draw {
                 Some(l) => l.version.wrapping_add(1),
                 None => 1,
             };
-            world.set_blob(root, self.changes, cast(&pool.changes));
-            world.insert(root, (UiDrawList { version, ..header },));
+            registry.set_blob(root, self.changes, cast(&pool.changes));
+            registry.insert(root, (UiDrawList { version, ..header },));
             pool.changes.clear();
         }
         let now: BTreeSet<Entity> = roots.iter().map(|r| r.0).collect();
         for &e in self.published.difference(&now) {
-            unpublish_root(world, e);
+            unpublish_root(registry, e);
         }
         // Only drawn roots publish; pools of other trees start over when they are drawn.
         self.pools.retain(|e, p| {
@@ -1078,12 +1078,12 @@ impl Draw {
 
     /// Writes the textures written since the last publish onto their entities and despawns
     /// those of textures that are gone.
-    fn publish_images(&mut self, world: &mut World) {
+    fn publish_images(&mut self, registry: &mut Registry) {
         let images = &mut self.images;
         images.entities.retain(|id, &mut e| {
             let kept = images.textures.contains_key(id) || images.targets.contains_key(id);
             if !kept {
-                world.despawn(e);
+                registry.despawn(e);
             }
             kept
         });
@@ -1091,7 +1091,7 @@ impl Draw {
             let e = *images
                 .entities
                 .entry(id)
-                .or_insert_with(|| world.spawn_empty());
+                .or_insert_with(|| registry.spawn_empty());
             let t = UiDrawTexture {
                 id,
                 width,
@@ -1101,11 +1101,11 @@ impl Draw {
             let source = UiDrawTarget {
                 texture: Some(texture),
             };
-            if world.get::<UiDrawTexture>(e) != Some(&t) {
-                world.insert(e, (t,));
+            if registry.get::<UiDrawTexture>(e) != Some(&t) {
+                registry.insert(e, (t,));
             }
-            if world.get::<UiDrawTarget>(e) != Some(&source) {
-                world.insert(e, (source,));
+            if registry.get::<UiDrawTarget>(e) != Some(&source) {
+                registry.insert(e, (source,));
             }
         }
         let mut written: BTreeMap<u32, Vec<[u32; 4]>> = BTreeMap::new();
@@ -1119,37 +1119,37 @@ impl Draw {
             let e = *images
                 .entities
                 .entry(id)
-                .or_insert_with(|| world.spawn_empty());
-            let version = world
+                .or_insert_with(|| registry.spawn_empty());
+            let version = registry
                 .get::<UiDrawTexture>(e)
                 .map_or(1, |t| t.version.wrapping_add(1));
-            // shortcut: the whole page is copied into the World on every write; write ranges
+            // shortcut: the whole page is copied into the Registry on every write; write ranges
             // in place once blobs can be edited in place.
-            world.set_blob(e, self.texels, image.rgba.clone());
-            world.set_blob(e, self.written, cast(&rects));
+            registry.set_blob(e, self.texels, image.rgba.clone());
+            registry.set_blob(e, self.written, cast(&rects));
             let t = UiDrawTexture {
                 id,
                 width: image.width,
                 height: image.height,
                 version,
             };
-            world.insert(e, (t,));
+            registry.insert(e, (t,));
         }
     }
 
     /// Rebuilds the order list, transform and clip entries and batches of every screen and
     /// window root, marking what differs from before. Returns the roots with their layers, and
     /// the nodes found under a root other than the one whose pool holds their primitives.
-    fn walk(&mut self, world: &mut World) -> (Vec<(Entity, i32)>, Vec<Entity>) {
-        let snap = all::<UiSettings>(world)
+    fn walk(&mut self, registry: &mut Registry) -> (Vec<(Entity, i32)>, Vec<Entity>) {
+        let snap = all::<UiSettings>(registry)
             .first()
             .is_none_or(|(_, s)| s.snap_controls_to_pixels);
-        let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(world)
+        let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(registry)
             .into_iter()
             .filter(|(e, r)| {
                 target::drawn(r)
-                    && world.get::<UiNode>(*e).is_some()
-                    && tree::parent(world, *e).is_none()
+                    && registry.get::<UiNode>(*e).is_some()
+                    && tree::parent(registry, *e).is_none()
             })
             .map(|(e, r)| {
                 (
@@ -1163,12 +1163,12 @@ impl Draw {
         roots.sort_by_key(|r| (r.0, r.1));
         self.walked = roots.iter().map(|r| (r.2, r.0, r.3)).collect();
         self.snapped = snap;
-        let world: &World = world;
+        let registry: &Registry = registry;
         let mut misplaced = vec![];
         (self.drawn, self.primitives, self.batches) = (0, 0, 0);
         for &(_, _, root, scale) in &roots {
             let mut w = Walk {
-                world,
+                registry,
                 runs: &self.runs,
                 root,
                 pool: self.pools.entry(root).or_default(),
@@ -1183,7 +1183,7 @@ impl Draw {
                 seen: vec![],
                 snap,
                 scale,
-                origin: overlay::draw_origin(world, root),
+                origin: overlay::draw_origin(registry, root),
             };
             let inherit = Inherit {
                 nearest: false,
@@ -1233,16 +1233,16 @@ struct Ready {
 
 /// Places texture `t` in the atlas (or as a target) unless it is placed.
 fn place_texture(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     pixels: BlobId,
     textures: &mut atlas::Textures,
     images: &mut Images,
 ) {
     if textures.get(t).is_none() {
-        match target_size(world, t) {
+        match target_size(registry, t) {
             Some(size) => textures.place_target(t, Some(size), images),
-            None => textures.place(t, image(world, t, pixels), images),
+            None => textures.place(t, image(registry, t, pixels), images),
         };
     }
 }
@@ -1291,13 +1291,13 @@ struct Missing {
 /// The primitives of drawing `d` when every glyph and texture it reads is placed already;
 /// otherwise what is not.
 fn ready(
-    world: &World,
+    registry: &Registry,
     d: &Drawing,
     glyphs: &glyphs::Glyphs,
     textures: &atlas::Textures,
 ) -> Result<Ready, Missing> {
     let mut missing = Missing::default();
-    let (text, bitmaps, pages) = match glyphs.ready(world, d.text.as_ref()) {
+    let (text, bitmaps, pages) = match glyphs.ready(registry, d.text.as_ref()) {
         Ok(r) => r,
         Err(keys) => {
             missing.glyphs = keys;
@@ -1311,12 +1311,12 @@ fn ready(
         }
         got
     };
-    let boxes = paint::paint(&d.behind, world, &mut placed);
+    let boxes = paint::paint(&d.behind, registry, &mut placed);
     let own = &d.own;
     let own_drawing = !own.0.is_empty() || !bitmaps.is_empty() || !own.1.is_empty();
     let painted = if own_drawing {
         let bytes = [&own.0[..], &bitmaps.to_bytes(), &own.1].concat();
-        paint::paint(&bytes, world, &mut placed)
+        paint::paint(&bytes, registry, &mut placed)
     } else {
         paint::Painted::default()
     };
@@ -1332,7 +1332,7 @@ fn ready(
     })
 }
 
-/// What node `e` draws, worked out from the World alone: its boxes and visuals, its text's
+/// What node `e` draws, worked out from the Registry alone: its boxes and visuals, its text's
 /// glyphs, and its own drawing (`own.0` before its bitmap glyphs, its `draw` blob after).
 struct Drawing {
     /// The size and direction it is drawn at.
@@ -1344,54 +1344,54 @@ struct Drawing {
     root: Entity,
 }
 
-fn drawing(world: &World, e: Entity, draw: BlobId) -> Drawing {
-    let blob = world
+fn drawing(registry: &Registry, e: Entity, draw: BlobId) -> Drawing {
+    let blob = registry
         .get::<UiNode>(e)
-        .and_then(|_| world.blob(e, draw))
+        .and_then(|_| registry.blob(e, draw))
         .unwrap_or(&[]);
     // A panel's or label's box and a static visual draw first, then the label's text, then the
     // node's own drawing.
     let behind = [
-        layout::arrangers::panel::drawing(world, e),
-        widgets::visuals::drawing(world, e),
-        widgets::joystick::drawing(world, e),
-        widgets::label::drawing(world, e),
-        widgets::range::drawing(world, e),
-        widgets::button::drawing(world, e),
-        widgets::line_edit::drawing(world, e),
-        widgets::spin_box::drawing(world, e),
-        widgets::menu::drawing(world, e),
-        widgets::scroll::drawing(world, e),
-        widgets::item_list::drawing(world, e),
-        widgets::subviewport::drawing(world, e),
-        widgets::video::drawing(world, e),
-        widgets::text_edit::draw::drawing(world, e),
-        widgets::code_edit_assist::drawing(world, e),
-        widgets::rich_text::drawing(world, e),
-        widgets::graph::drawing(world, e),
+        layout::arrangers::panel::drawing(registry, e),
+        widgets::visuals::drawing(registry, e),
+        widgets::joystick::drawing(registry, e),
+        widgets::label::drawing(registry, e),
+        widgets::range::drawing(registry, e),
+        widgets::button::drawing(registry, e),
+        widgets::line_edit::drawing(registry, e),
+        widgets::spin_box::drawing(registry, e),
+        widgets::menu::drawing(registry, e),
+        widgets::scroll::drawing(registry, e),
+        widgets::item_list::drawing(registry, e),
+        widgets::subviewport::drawing(registry, e),
+        widgets::video::drawing(registry, e),
+        widgets::text_edit::draw::drawing(registry, e),
+        widgets::code_edit_assist::drawing(registry, e),
+        widgets::rich_text::drawing(registry, e),
+        widgets::graph::drawing(registry, e),
     ]
     .concat();
-    let text = glyphs::text(world, e);
+    let text = glyphs::text(registry, e);
     // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
     // text label's underlines and `[fgcolor]` boxes go over its glyphs.
     let own = [
-        widgets::foldable::drawing(world, e),
-        widgets::rich_text::front(world, e),
-        widgets::text_edit::draw::over(world, e),
+        widgets::foldable::drawing(registry, e),
+        widgets::rich_text::front(registry, e),
+        widgets::text_edit::draw::over(registry, e),
     ]
     .concat();
     Drawing {
-        geometry: glyphs::geometry(world, e),
+        geometry: glyphs::geometry(registry, e),
         behind,
         text,
         own: (own, blob.to_vec()),
-        root: top(world, e),
+        root: top(registry, e),
     }
 }
 
 /// The top of `e`'s UI tree.
-fn top(world: &World, mut e: Entity) -> Entity {
-    while let Some(p) = tree::parent(world, e) {
+fn top(registry: &Registry, mut e: Entity) -> Entity {
+    while let Some(p) = tree::parent(registry, e) {
         e = p;
     }
     e
@@ -1402,34 +1402,34 @@ fn cast<T: bytemuck::Pod>(items: &[T]) -> &[u8] {
 }
 
 /// Label nodes.
-fn text_nodes(world: &mut World) -> Vec<Entity> {
+fn text_nodes(registry: &mut Registry) -> Vec<Entity> {
     let mut out = vec![];
-    world
+    registry
         .query::<(Entity, &text::UiLabel, &UiNode)>()
-        .for_each(world, |(e, _, _)| out.push(e));
-    let rich = all::<widgets::rich_text::UiRichText>(world)
+        .for_each(registry, |(e, _, _)| out.push(e));
+    let rich = all::<widgets::rich_text::UiRichText>(registry)
         .into_iter()
         .map(|(e, _)| e);
-    out.extend(rich.filter(|&e| widgets::rich_text::draws(world, e)));
+    out.extend(rich.filter(|&e| widgets::rich_text::draws(registry, e)));
     out
 }
 
 /// The size of `t` when it is a render target UI primitives can sample (`RGBA8` or `RGBA16F`
 /// with `RENDER_TARGET` usage).
-fn target_size(world: &World, t: Entity) -> Option<[u32; 2]> {
-    let g = world.get::<GpuTexture>(t)?;
+fn target_size(registry: &Registry, t: Entity) -> Option<[u32; 2]> {
+    let g = registry.get::<GpuTexture>(t)?;
     let format = matches!(g.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F);
     (format && g.usage & GpuTexture::RENDER_TARGET != 0).then_some([g.width, g.height])
 }
 
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.
-fn image(world: &World, t: Entity, pixels: BlobId) -> Option<UiImage> {
-    let tex = world.get::<UiTexture>(t)?;
-    let svg = world.blob_id(SVG_BLOB).and_then(|id| world.blob(t, id));
-    if let (None, Some(svg)) = (world.blob(t, pixels), svg) {
+fn image(registry: &Registry, t: Entity, pixels: BlobId) -> Option<UiImage> {
+    let tex = registry.get::<UiTexture>(t)?;
+    let svg = registry.blob_id(SVG_BLOB).and_then(|id| registry.blob(t, id));
+    if let (None, Some(svg)) = (registry.blob(t, pixels), svg) {
         return svg::rasterize(svg, tex.width, tex.height);
     }
-    let rgba = world.blob(t, pixels)?;
+    let rgba = registry.blob(t, pixels)?;
     if tex.width == 0 || tex.height == 0 || rgba.len() != (tex.width * tex.height * 4) as usize {
         log::warn!(
             "texture {} has {} bytes of pixels for {} x {}; it is not drawn",
@@ -1468,7 +1468,7 @@ struct Inherit {
 }
 
 struct Walk<'a> {
-    world: &'a World,
+    registry: &'a Registry,
     runs: &'a luna_ecs::EntityMap<Run>,
     root: Entity,
     pool: &'a mut Pool,
@@ -1518,9 +1518,9 @@ impl Walk<'_> {
     }
 
     fn visit_node(&mut self, e: Entity, inherit: Inherit, k: usize) {
-        let world = self.world;
-        let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
-        let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        let registry = self.registry;
+        let canvas = registry.get::<UiCanvas>(e).copied().unwrap_or_default();
+        let mut g = registry.get::<UiGlobal>(e).copied().unwrap_or_default();
         g.xform[4] -= self.origin[0];
         g.xform[5] -= self.origin[1];
         if !canvas.visible || g.modulate[3] < MIN_ALPHA {
@@ -1540,9 +1540,9 @@ impl Walk<'_> {
             },
             clip: inherit.clip,
         };
-        let clip_text = world.get::<text::UiLabel>(e).is_some_and(|l| l.clip_text);
+        let clip_text = registry.get::<text::UiLabel>(e).is_some_and(|l| l.clip_text);
         if canvas.clip_contents || clip_text {
-            let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+            let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
             match self.clip(g.xform, size, inherit.clip) {
                 Some(c) => {
                     here.clip = c;
@@ -1553,7 +1553,7 @@ impl Walk<'_> {
         }
         let blend = canvas
             .material
-            .and_then(|m| world.get::<UiMaterial>(m))
+            .and_then(|m| registry.get::<UiMaterial>(m))
             .map_or(UiBlend::Mix, |m| match m.blend {
                 BLEND_ADD => UiBlend::Add,
                 BLEND_SUB => UiBlend::Subtract,
@@ -1564,7 +1564,7 @@ impl Walk<'_> {
             });
         let custom = canvas
             .material
-            .filter(|&m| world.blob(m, self.wgsl).is_some())
+            .filter(|&m| registry.blob(m, self.wgsl).is_some())
             .map_or(0, Entity::to_bits);
         let run = self.runs.get(&e).filter(|r| r.count > 0);
         if run.is_some_and(|r| r.root != self.root) {
@@ -1583,7 +1583,7 @@ impl Walk<'_> {
                 scale: self.scale,
             };
             at.entries(
-                world,
+                registry,
                 self.pool,
                 &self.runs[&e],
                 e,
@@ -1594,11 +1594,11 @@ impl Walk<'_> {
             );
         }
         let behind = |c: &Entity| {
-            world
+            registry
                 .get::<UiCanvas>(*c)
                 .is_some_and(|c| c.show_behind_parent)
         };
-        let children = tree::children(world, e);
+        let children = tree::children(registry, e);
         let item = |layer, shows| Item {
             z,
             node: e,
@@ -1726,7 +1726,7 @@ impl Placing {
     #[allow(clippy::too_many_arguments)]
     fn entries(
         &self,
-        world: &World,
+        registry: &Registry,
         pool: &mut Pool,
         run: &Run,
         e: Entity,
@@ -1735,7 +1735,7 @@ impl Placing {
         clip: u32,
         dirty: &mut Vec<u32>,
     ) {
-        let values = self.values(world, run, e, g, flags, clip);
+        let values = self.values(registry, run, e, g, flags, clip);
         write_entries(pool, run.xforms, values, dirty);
     }
 
@@ -1744,7 +1744,7 @@ impl Placing {
     #[allow(clippy::too_many_arguments)]
     fn values(
         &self,
-        world: &World,
+        registry: &Registry,
         run: &Run,
         e: Entity,
         g: &UiGlobal,
@@ -1756,7 +1756,7 @@ impl Placing {
             x[4] = (x[4] * self.scale).round() / self.scale;
             x[5] = (x[5] * self.scale).round() / self.scale;
         }
-        let own = world
+        let own = registry
             .get::<UiModulate>(e)
             .map_or([1.0; 4], |m| m.self_color);
         let entry = |m: [f32; 6]| UiXform {
@@ -1811,16 +1811,16 @@ impl Draw {
     /// a walk would order, batch or clip anything differently: a root added, removed or
     /// rescaled, a moved node that was culled, changes its z or turns transparent, or a clip
     /// that leaves nothing; the walk then rewrites the entries.
-    fn moves(&mut self, world: &mut World, nodes: &[Entity]) -> bool {
-        let snap = all::<UiSettings>(world)
+    fn moves(&mut self, registry: &mut Registry, nodes: &[Entity]) -> bool {
+        let snap = all::<UiSettings>(registry)
             .first()
             .is_none_or(|(_, s)| s.snap_controls_to_pixels);
-        let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(world)
+        let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(registry)
             .into_iter()
             .filter(|(e, r)| {
                 target::drawn(r)
-                    && world.get::<UiNode>(*e).is_some()
-                    && tree::parent(world, *e).is_none()
+                    && registry.get::<UiNode>(*e).is_some()
+                    && tree::parent(registry, *e).is_none()
             })
             .map(|(e, r)| {
                 let scale = if r.scale > 0.0 { r.scale } else { 1.0 };
@@ -1835,17 +1835,17 @@ impl Draw {
         if snap != self.snapped || !same {
             return false;
         }
-        let world: &World = world;
+        let registry: &Registry = registry;
         for &(_, _, root, scale) in &roots {
             let Some(pool) = self.pools.get_mut(&root) else {
                 return false;
             };
-            let origin = overlay::draw_origin(world, root);
+            let origin = overlay::draw_origin(registry, root);
             if origin != pool.origin {
                 return false;
             }
             let global = |e: Entity| {
-                let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+                let mut g = registry.get::<UiGlobal>(e).copied().unwrap_or_default();
                 g.xform[4] -= origin[0];
                 g.xform[5] -= origin[1];
                 g
@@ -1861,7 +1861,7 @@ impl Draw {
             ks.dedup();
             let placing = Placing { snap, scale };
             let (seen, runs) = (&pool.seen, &self.runs);
-            let moved = layout::par_map(world, &ks, |k| {
+            let moved = layout::par_map(registry, &ks, |k| {
                 let s = seen[k as usize];
                 if s.hidden {
                     return Move::Hidden;
@@ -1874,14 +1874,14 @@ impl Draw {
                     return Move::Walk;
                 }
                 // A label that starts or stops clipping its text.
-                let clip_text = world.get::<text::UiLabel>(s.e).is_some_and(|l| l.clip_text);
-                let clip_contents = world.get::<UiCanvas>(s.e).is_some_and(|c| c.clip_contents);
+                let clip_text = registry.get::<text::UiLabel>(s.e).is_some_and(|l| l.clip_text);
+                let clip_contents = registry.get::<UiCanvas>(s.e).is_some_and(|c| c.clip_contents);
                 if (clip_text || clip_contents) != (s.own_clip != NO_CLIP) {
                     return Move::Walk;
                 }
                 let run = runs.get(&s.e).filter(|r| r.count > 0 && r.root == root);
                 let entries = run.map(|run| {
-                    let values = placing.values(world, run, s.e, &g, s.flags, s.clip);
+                    let values = placing.values(registry, run, s.e, &g, s.flags, s.clip);
                     (run.xforms, values)
                 });
                 Move::Entries(entries, s.own_clip != NO_CLIP)
@@ -1911,7 +1911,7 @@ impl Draw {
             let (mut clips, mut aabbs) = (pool.clips.clone(), pool.aabbs.clone());
             for k in clipping {
                 let s = pool.seen[k as usize];
-                let size = world.get::<UiRect>(s.e).map_or([0.0; 2], |r| r.size);
+                let size = registry.get::<UiRect>(s.e).map_or([0.0; 2], |r| r.size);
                 let made = clip_entry(
                     global(s.e).xform,
                     size,

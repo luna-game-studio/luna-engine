@@ -1,14 +1,14 @@
-//! Scenes and prefabs. A scene is a tree of entities saved by [`World::snapshot_tree`] (its
+//! Scenes and prefabs. A scene is a tree of entities saved by [`Registry::snapshot_tree`] (its
 //! binary form) or written as text (`crate::text`); a prefab is a scene whose entities carry the core tag
 //! [`Prefab`], so queries skip them, and [`instantiate`] copies it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use luna_abi::status;
-use luna_app::{Api, ApiWorld};
+use luna_app::{Api, ApiRegistry};
 use luna_ecs::{
     BlobId, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab,
-    ScalarKind, Symbol, World, component,
+    ScalarKind, Symbol, Registry, component,
 };
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
@@ -134,17 +134,17 @@ component! {
 
 /// Spawns the entities of a binary scene as new ones and attaches its root under `parent`.
 /// When the root is a prefab, every loaded entity is tagged [`Prefab`]. Returns the root.
-pub fn load(world: &mut World, scene: &[u8], parent: Option<Entity>) -> Result<Entity, EcsError> {
-    check_alive(world, parent)?;
-    let loaded = spawn(world, scene)?;
-    let root = root_of(world, &loaded)?;
-    if world.get::<Prefab>(root).is_some() {
+pub fn load(registry: &mut Registry, scene: &[u8], parent: Option<Entity>) -> Result<Entity, EcsError> {
+    check_alive(registry, parent)?;
+    let loaded = spawn(registry, scene)?;
+    let root = root_of(registry, &loaded)?;
+    if registry.get::<Prefab>(root).is_some() {
         for &e in &loaded {
-            world.insert(e, (Prefab {},));
+            registry.insert(e, (Prefab {},));
         }
     }
     if let Some(p) = parent {
-        world.attach(root, p, None)?;
+        registry.attach(root, p, None)?;
     }
     Ok(root)
 }
@@ -154,57 +154,57 @@ pub fn load(world: &mut World, scene: &[u8], parent: Option<Entity>) -> Result<E
 /// and the asset's [`AssetId`] and `Asset` from the copy's root, records [`PrefabInstance`] on the copy's root and attaches it under `parent`. Returns the
 /// copy's root.
 pub fn instantiate(
-    world: &mut World,
+    registry: &mut Registry,
     prefab: Entity,
     parent: Option<Entity>,
 ) -> Result<Entity, EcsError> {
-    check_alive(world, parent)?;
+    check_alive(registry, parent)?;
     let tree: Vec<Entity> = std::iter::once(prefab)
-        .chain(world.descendants(prefab))
+        .chain(registry.descendants(prefab))
         .collect();
-    let scene = world.snapshot_tree(prefab)?;
-    let pairs = world.load_remapped(&scene)?;
+    let scene = registry.snapshot_tree(prefab)?;
+    let pairs = registry.load_remapped(&scene)?;
     // The snapshot numbers the tree in pre-order and clears references that leave it.
     for &(saved, copy) in &pairs {
-        keep_outside_references(world, tree[saved.index() as usize], copy);
+        keep_outside_references(registry, tree[saved.index() as usize], copy);
     }
     let copies: Vec<Entity> = pairs.into_iter().map(|p| p.1).collect();
-    let root = root_of(world, &copies)?;
+    let root = root_of(registry, &copies)?;
     for &e in &copies {
-        world.remove::<Prefab>(e);
+        registry.remove::<Prefab>(e);
     }
-    unmark_copy(world, root);
-    world.insert(
+    unmark_copy(registry, root);
+    registry.insert(
         root,
         (PrefabInstance {
             prefab: Some(prefab),
         },),
     );
     if let Some(p) = parent {
-        world.attach(root, p, None)?;
+        registry.attach(root, p, None)?;
     }
     Ok(root)
 }
 
-/// The binary form of the tree of `root` ([`World::snapshot_tree`]). Entity fields that point
+/// The binary form of the tree of `root` ([`Registry::snapshot_tree`]). Entity fields that point
 /// outside the tree at an asset, or at a part of one, keep pointing at it by id
 /// ([`ASSET_REFS_BLOB`]); other references outside the tree are cleared.
-pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
-    let scene = world.snapshot_tree(root)?;
+pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
+    let scene = registry.snapshot_tree(root)?;
     let tree: Vec<Entity> = std::iter::once(root)
-        .chain(world.descendants(root))
+        .chain(registry.descendants(root))
         .collect();
     let inside: HashSet<Entity> = tree.iter().copied().collect();
     let mut held = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
         let mut refs = Vec::new();
-        for (id, desc) in world.components() {
+        for (id, desc) in registry.components() {
             if desc.flags.contains(ComponentFlags::TRANSIENT)
                 || desc.flags.contains(ComponentFlags::MANAGED)
             {
                 continue;
             }
-            let Some(p) = world.get_raw(e, id) else {
+            let Some(p) = registry.get_raw(e, id) else {
                 continue;
             };
             // SAFETY: the row holds `desc.size` bytes of this component.
@@ -212,17 +212,17 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
             for (field, element, target) in entity_slots(desc, bytes) {
                 let Some((asset, part)) = target
                     .filter(|t| !inside.contains(t))
-                    .and_then(|t| asset_of(world, t))
+                    .and_then(|t| asset_of(registry, t))
                 else {
                     continue;
                 };
-                let id = world.get::<AssetId>(asset).unwrap().id;
+                let id = registry.get::<AssetId>(asset).unwrap().id;
                 refs.push(AssetRef {
                     component: desc.name.clone(),
                     field: field.to_string(),
                     element,
                     id,
-                    path: crate::database::asset_path(world, id).unwrap_or_default(),
+                    path: crate::database::asset_path(registry, id).unwrap_or_default(),
                     part,
                 });
             }
@@ -234,8 +234,8 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
     if held.is_empty() {
         return Ok(scene);
     }
-    // The snapshot numbers the tree in pre-order; its copy in a scratch World carries the blobs.
-    let mut w = World::new();
+    // The snapshot numbers the tree in pre-order; its copy in a scratch Registry carries the blobs.
+    let mut w = Registry::new();
     let copies: HashMap<u32, Entity> = w
         .load_remapped(&scene)?
         .into_iter()
@@ -250,25 +250,25 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
 
 /// Drops the [`AssetId`] and `Asset` a copy's root took from the asset it copies: the copy is not
 /// that asset.
-pub(crate) fn unmark_copy(world: &mut World, root: Entity) {
+pub(crate) fn unmark_copy(registry: &mut Registry, root: Entity) {
     for name in [AssetId::NAME, crate::Asset::NAME] {
-        if let Some(id) = world.component_id_by_name(name) {
-            world.remove_raw(root, id);
+        if let Some(id) = registry.component_id_by_name(name) {
+            registry.remove_raw(root, id);
         }
     }
 }
 
 /// Every entity with an [`AssetId`] by its id, prefabs included.
-pub(crate) fn assets_by_id(world: &mut World) -> BTreeMap<u64, Entity> {
+pub(crate) fn assets_by_id(registry: &mut Registry) -> BTreeMap<u64, Entity> {
     let mut all = BTreeMap::new();
-    world
+    registry
         .query::<(Entity, &AssetId)>()
-        .for_each(world, |(e, a)| {
+        .for_each(registry, |(e, a)| {
             all.insert(a.id, e);
         });
-    world
+    registry
         .query::<(Entity, &AssetId, &Prefab)>()
-        .for_each(world, |(e, a, _)| {
+        .for_each(registry, |(e, a, _)| {
             all.insert(a.id, e);
         });
     all
@@ -276,13 +276,13 @@ pub(crate) fn assets_by_id(world: &mut World) -> BTreeMap<u64, Entity> {
 
 /// The entity below `asset` whose [`Name`] path from it is `part` (`/`-joined; empty for
 /// `asset` itself); the first child with a name wins.
-pub(crate) fn part_of(world: &World, asset: Entity, part: &str) -> Option<Entity> {
+pub(crate) fn part_of(registry: &Registry, asset: Entity, part: &str) -> Option<Entity> {
     part.split('/')
         .filter(|s| !s.is_empty())
         .try_fold(asset, |at, name| {
-            world
+            registry
                 .children(at)
-                .find(|&c| name_of(world, c) == Some(name))
+                .find(|&c| name_of(registry, c) == Some(name))
         })
 }
 
@@ -303,38 +303,38 @@ pub(crate) fn entity_slots<'a>(
 
 /// The asset (an entity with an [`AssetId`]) `e` is or is a part of, and the [`Name`] path
 /// from the asset to `e`.
-fn asset_of(world: &World, mut e: Entity) -> Option<(Entity, String)> {
+fn asset_of(registry: &Registry, mut e: Entity) -> Option<(Entity, String)> {
     let mut path = Vec::new();
     loop {
-        if world.get::<AssetId>(e).is_some() {
+        if registry.get::<AssetId>(e).is_some() {
             path.reverse();
             return Some((e, path.join("/")));
         }
-        path.push(name_of(world, e)?);
-        e = world.parent(e)?;
+        path.push(name_of(registry, e)?);
+        e = registry.parent(e)?;
     }
 }
 
-pub(crate) fn name_of(world: &World, e: Entity) -> Option<&str> {
-    world.symbol_name(Symbol(world.get::<Name>(e)?.name))
+pub(crate) fn name_of(registry: &Registry, e: Entity) -> Option<&str> {
+    registry.symbol_name(Symbol(registry.get::<Name>(e)?.name))
 }
 
 /// Points the entity fields of `copy` that its snapshot cleared at what `from`'s point at.
-fn keep_outside_references(world: &mut World, from: Entity, copy: Entity) {
-    let ids: Vec<ComponentId> = world
+fn keep_outside_references(registry: &mut Registry, from: Entity, copy: Entity) {
+    let ids: Vec<ComponentId> = registry
         .components()
         .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        let size = world.component_desc(id).unwrap().size as usize;
-        let Some(p) = world.get_raw(from, id) else {
+        let size = registry.component_desc(id).unwrap().size as usize;
+        let Some(p) = registry.get_raw(from, id) else {
             continue;
         };
         // SAFETY: the row holds `size` bytes of this component.
         let original = unsafe { std::slice::from_raw_parts(p, size) }.to_vec();
-        let desc = world.component_desc(id).unwrap().clone();
-        let Some(p) = world.get_raw_mut(copy, id) else {
+        let desc = registry.component_desc(id).unwrap().clone();
+        let Some(p) = registry.get_raw_mut(copy, id) else {
             continue;
         };
         // SAFETY: as above, in the copy's row.
@@ -353,14 +353,14 @@ fn keep_outside_references(world: &mut World, from: Entity, copy: Entity) {
 /// Spawns a binary scene as new entities and points the fields it names by asset id at those
 /// assets ([`crate::load_asset`]: the asset entity, loaded from the project when it is not
 /// yet). Spawns nothing when an id or part matches no entity.
-fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
-    let loaded = spawn_tree(world, scene)?;
-    let resolved = resolve_refs(world, &loaded, &mut |w, id, hint| {
+fn spawn(registry: &mut Registry, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
+    let loaded = spawn_tree(registry, scene)?;
+    let resolved = resolve_refs(registry, &loaded, &mut |w, id, hint| {
         crate::database::load_asset(w, id, hint)
     });
     if let Err(e) = resolved {
         for &e in &loaded {
-            world.despawn(e);
+            registry.despawn(e);
         }
         return Err(e);
     }
@@ -368,8 +368,8 @@ fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
 }
 
 /// Spawns a binary scene as new entities, leaving its asset references unresolved.
-pub(crate) fn spawn_tree(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
-    Ok(world
+pub(crate) fn spawn_tree(registry: &mut Registry, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
+    Ok(registry
         .load_remapped(scene)?
         .into_iter()
         .map(|p| p.1)
@@ -378,7 +378,7 @@ pub(crate) fn spawn_tree(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>,
 
 /// The asset references a binary scene holds: the records of its [`ASSET_REFS_BLOB`] blobs.
 pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let loaded = spawn_tree(&mut w, scene)?;
     let Some(blob) = w.blob_id(ASSET_REFS_BLOB) else {
         return Ok(Vec::new());
@@ -396,41 +396,41 @@ pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
 }
 
 /// Finds the asset of an id and a path hint, loading it if needed; the message says why not.
-pub(crate) type Resolve<'a> = dyn FnMut(&mut World, u64, &str) -> Result<Entity, String> + 'a;
+pub(crate) type Resolve<'a> = dyn FnMut(&mut Registry, u64, &str) -> Result<Entity, String> + 'a;
 
 /// Points the entity fields that blob [`ASSET_REFS_BLOB`] of `loaded` names at the assets
 /// `resolve` finds, then down their children by [`Name`], and drops the blobs.
 pub(crate) fn resolve_refs(
-    world: &mut World,
+    registry: &mut Registry,
     loaded: &[Entity],
     resolve: &mut Resolve,
 ) -> Result<(), EcsError> {
-    let Some(blob) = world.blob_id(ASSET_REFS_BLOB) else {
+    let Some(blob) = registry.blob_id(ASSET_REFS_BLOB) else {
         return Ok(());
     };
     let bad = EcsError::InvalidSnapshot;
     for &e in loaded {
-        let Some(bytes) = world.blob(e, blob) else {
+        let Some(bytes) = registry.blob(e, blob) else {
             continue;
         };
         let refs = read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
-        world.remove_blob(e, blob);
+        registry.remove_blob(e, blob);
         for r in refs {
-            let asset = resolve(world, r.id, &r.path)
+            let asset = resolve(registry, r.id, &r.path)
                 .map_err(|m| bad(format!("no asset is {}: {m}", r.text())))?;
-            let mut target = part_of(world, asset, &r.part);
+            let mut target = part_of(registry, asset, &r.part);
             // A part an import description replaced with `use=` is that asset now.
             if target.is_none()
-                && let Some(to) = crate::database::used(world, r.id, &r.part)
+                && let Some(to) = crate::database::used(registry, r.id, &r.part)
             {
-                let asset = resolve(world, to.id, &to.path)
+                let asset = resolve(registry, to.id, &to.path)
                     .map_err(|m| bad(format!("no asset is {}: {m}", to.text())))?;
-                target = part_of(world, asset, &to.part);
+                target = part_of(registry, asset, &to.part);
             }
             let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
-            let at = world
+            let at = registry
                 .component_id_by_name(&r.component)
-                .and_then(|id| Some((id, world.component_desc(id)?)))
+                .and_then(|id| Some((id, registry.component_desc(id)?)))
                 .and_then(|(id, d)| {
                     let f = d.fields.iter().find(|f| f.name == r.field)?;
                     (f.kind == ScalarKind::Entity && r.element < f.count)
@@ -438,7 +438,7 @@ pub(crate) fn resolve_refs(
                 });
             let (id, at) =
                 at.ok_or_else(|| bad(format!("`{}.{}` is no entity field", r.component, r.field)))?;
-            let p = world.get_raw_mut(e, id).ok_or_else(|| {
+            let p = registry.get_raw_mut(e, id).ok_or_else(|| {
                 bad(format!(
                     "asset references into `{}`, which the entity lacks",
                     r.component
@@ -456,23 +456,23 @@ pub(crate) fn resolve_refs(
 }
 
 /// The entity and its descendants, in pre-order.
-pub(crate) fn tree(world: &World, root: Entity) -> Vec<Entity> {
+pub(crate) fn tree(registry: &Registry, root: Entity) -> Vec<Entity> {
     std::iter::once(root)
-        .chain(world.descendants(root))
+        .chain(registry.descendants(root))
         .collect()
 }
 
 /// Points every entity field of `entities` that names a key of `map` at its value.
-pub(crate) fn repoint(world: &mut World, entities: &[Entity], map: &HashMap<Entity, Entity>) {
-    let ids: Vec<ComponentId> = world
+pub(crate) fn repoint(registry: &mut Registry, entities: &[Entity], map: &HashMap<Entity, Entity>) {
+    let ids: Vec<ComponentId> = registry
         .components()
         .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        let desc = world.component_desc(id).unwrap().clone();
+        let desc = registry.component_desc(id).unwrap().clone();
         for &e in entities {
-            let Some(p) = world.get_raw_mut(e, id) else {
+            let Some(p) = registry.get_raw_mut(e, id) else {
                 continue;
             };
             // SAFETY: the row holds `desc.size` bytes of this component.
@@ -498,75 +498,75 @@ pub(crate) fn repoint(world: &mut World, entities: &[Entity], map: &HashMap<Enti
 /// counterpart name the counterpart, and asset references are resolved with `resolve`. Returns
 /// the tree.
 pub(crate) fn load_into(
-    world: &mut World,
+    registry: &mut Registry,
     target: Entity,
     scene: &[u8],
     resolve: &mut Resolve,
 ) -> Result<Vec<Entity>, EcsError> {
     // shortcut: a component or blob the scene's entity lacks stays on its counterpart, so data
     // other modules keep on an asset (the UI's copy of a texture's texels) survives, and so does
-    // one a file stopped naming, until the next session; drop such data once the World can tell
+    // one a file stopped naming, until the next session; drop such data once the Registry can tell
     // the two apart.
-    let new = spawn_tree(world, scene)?;
-    let root = root_of(world, &new)?;
+    let new = spawn_tree(registry, scene)?;
+    let root = root_of(registry, &new)?;
     let mut map = HashMap::from([(root, target)]);
     let mut walk = vec![root];
     while let Some(n) = walk.pop() {
-        let mut old: Vec<Entity> = world.children(map[&n]).collect();
-        for c in world.children(n).collect::<Vec<_>>() {
-            let name = name_of(world, c);
+        let mut old: Vec<Entity> = registry.children(map[&n]).collect();
+        for c in registry.children(n).collect::<Vec<_>>() {
+            let name = name_of(registry, c);
             let same = old
                 .iter()
-                .position(|&o| name.is_some() && name_of(world, o) == name);
+                .position(|&o| name.is_some() && name_of(registry, o) == name);
             match same {
                 Some(i) => {
                     map.insert(c, old.remove(i));
                     walk.push(c);
                 }
-                None => world.attach(c, map[&n], None)?,
+                None => registry.attach(c, map[&n], None)?,
             }
         }
         for o in old {
-            world.despawn(o);
+            registry.despawn(o);
         }
     }
-    let comps: Vec<(ComponentId, u32)> = world
+    let comps: Vec<(ComponentId, u32)> = registry
         .components()
         .filter(|(_, d)| !d.flags.contains(ComponentFlags::MANAGED))
         .map(|(id, d)| (id, d.size))
         .collect();
     for (&n, &o) in &map {
         for &(id, size) in &comps {
-            if let Some(p) = world.get_raw(n, id) {
+            if let Some(p) = registry.get_raw(n, id) {
                 // SAFETY: the row holds `size` bytes of this component.
                 let row = unsafe { std::slice::from_raw_parts(p, size as usize) }.to_vec();
-                world.insert_raw(o, &[(id, &row)])?;
+                registry.insert_raw(o, &[(id, &row)])?;
             }
         }
         let blobs: Vec<(BlobId, Vec<u8>)> =
-            world.blobs_of(n).map(|(b, v)| (b, v.to_vec())).collect();
+            registry.blobs_of(n).map(|(b, v)| (b, v.to_vec())).collect();
         for (b, bytes) in blobs {
-            world.set_blob(o, b, bytes);
+            registry.set_blob(o, b, bytes);
         }
     }
-    let all = tree(world, target);
-    repoint(world, &all, &map);
+    let all = tree(registry, target);
+    repoint(registry, &all, &map);
     // What is left of the scene's tree is what was copied.
-    world.despawn(root);
-    resolve_refs(world, &all, resolve)?;
+    registry.despawn(root);
+    resolve_refs(registry, &all, resolve)?;
     Ok(all)
 }
 
-fn check_alive(world: &World, e: Option<Entity>) -> Result<(), EcsError> {
+fn check_alive(registry: &Registry, e: Option<Entity>) -> Result<(), EcsError> {
     match e {
-        Some(e) if !world.contains(e) => Err(EcsError::DeadEntity(e)),
+        Some(e) if !registry.contains(e) => Err(EcsError::DeadEntity(e)),
         _ => Ok(()),
     }
 }
 
 /// The one loaded entity without a parent.
-pub(crate) fn root_of(world: &World, loaded: &[Entity]) -> Result<Entity, EcsError> {
-    let mut roots = loaded.iter().filter(|&&e| world.parent(e).is_none());
+pub(crate) fn root_of(registry: &Registry, loaded: &[Entity]) -> Result<Entity, EcsError> {
+    let mut roots = loaded.iter().filter(|&&e| registry.parent(e).is_none());
     match (roots.next(), roots.next()) {
         (Some(&r), None) => Ok(r),
         _ => Err(EcsError::InvalidSnapshot(
@@ -575,15 +575,15 @@ pub(crate) fn root_of(world: &World, loaded: &[Entity]) -> Result<Entity, EcsErr
     }
 }
 
-/// Calls codec entry `entry` on blob `blob` of `e`; the codec reads and writes `world`.
+/// Calls codec entry `entry` on blob `blob` of `e`; the codec reads and writes `registry`.
 pub(crate) fn run_codec(
     api: &Api,
     entry: u32,
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     blob: &str,
 ) -> Result<(), String> {
-    let id = world.register_blob(blob);
+    let id = registry.register_blob(blob);
     let input = BlobRef {
         entity: Some(e),
         blob: id.0,
@@ -592,7 +592,7 @@ pub(crate) fn run_codec(
     let input = unsafe {
         std::slice::from_raw_parts(&input as *const BlobRef as *const u8, size_of::<BlobRef>())
     };
-    match api.call_raw(entry, ApiWorld::Exclusive(world), input, &mut []) {
+    match api.call_raw(entry, ApiRegistry::Exclusive(registry), input, &mut []) {
         s if s < 0 => Err(format!(
             "the codec `{}` of blob `{blob}` failed with {}",
             api.name(),

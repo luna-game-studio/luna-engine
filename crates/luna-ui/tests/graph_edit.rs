@@ -12,7 +12,7 @@ use luna_ui::*;
 /// A graph edit of 800 × 600 at the screen's origin.
 fn graph(ui: &mut UiTestApp) -> Entity {
     let g = ui.spawn("graph_edit", ui.root);
-    set_size(ui.world(), g, [800.0, 600.0], false).unwrap();
+    set_size(ui.registry(), g, [800.0, 600.0], false).unwrap();
     g
 }
 
@@ -58,7 +58,7 @@ fn removing_a_graph_nodes_only_child_leaves_it_without_children() {
     let n = ui.spawn("graph_node", ui.root);
     let child = ui.spawn("control", n);
     set_graph_slot(
-        ui.world(),
+        ui.registry(),
         n,
         0,
         GraphSlot {
@@ -68,15 +68,15 @@ fn removing_a_graph_nodes_only_child_leaves_it_without_children() {
     )
     .unwrap();
     ui.step();
-    ui.world().detach(child).unwrap();
+    ui.registry().detach(child).unwrap();
     ui.step();
-    let kids = tree::children(ui.world(), n);
+    let kids = tree::children(ui.registry(), n);
     let own: Vec<_> = kids
         .into_iter()
         .filter(|&k| ui.get::<UiNode>(k).flags & NODE_PART == 0)
         .collect();
     assert!(own.is_empty());
-    assert!(graph_ports(ui.world(), n, false).is_empty());
+    assert!(graph_ports(ui.registry(), n, false).is_empty());
 }
 
 #[test]
@@ -139,13 +139,13 @@ fn the_scroll_range_holds_the_elements_and_the_origin_grown_by_the_size() {
     let g = graph(&mut ui);
     node(&mut ui, g, [100.0, 200.0], [50.0, 50.0]);
     ui.step();
-    let (lo, hi) = graph_scroll_range(ui.world(), g).unwrap();
-    let n = graph_elements(ui.world(), g)[0];
+    let (lo, hi) = graph_scroll_range(ui.registry(), g).unwrap();
+    let n = graph_elements(ui.registry(), g)[0];
     let size = ui.size(n);
     assert_eq!(lo, [-800.0, -600.0]);
     assert_eq!(hi, [100.0 + size[0] + 800.0, 200.0 + size[1] + 600.0]);
 
-    set_graph_scroll_offset(ui.world(), g, [-5000.0, 5000.0]).unwrap();
+    set_graph_scroll_offset(ui.registry(), g, [-5000.0, 5000.0]).unwrap();
     assert_eq!(
         ui.get::<UiGraphEdit>(g).scroll_offset,
         [-800.0, hi[1] - 600.0]
@@ -159,7 +159,7 @@ fn zooming_clamps_keeps_the_point_under_the_centre_and_reports_the_scroll() {
     let g = graph(&mut ui);
     ui.step();
     ui.events();
-    set_graph_zoom(ui.world(), g, 2.0, events::CAUSE_API);
+    set_graph_zoom(ui.registry(), g, 2.0, events::CAUSE_API);
     let s = ui.get::<UiGraphEdit>(g);
     assert_eq!(s.zoom, 2.0);
     // The graph point (400, 300) under the centre stays there.
@@ -168,16 +168,16 @@ fn zooming_clamps_keeps_the_point_under_the_centre_and_reports_the_scroll() {
     assert_eq!(names(&evs), vec![("scroll_offset_changed", g)]);
     assert_eq!(evs[0].4[..2], [400.0, 300.0]);
 
-    set_graph_zoom(ui.world(), g, 50.0, events::CAUSE_API);
+    set_graph_zoom(ui.registry(), g, 50.0, events::CAUSE_API);
     assert_eq!(ui.get::<UiGraphEdit>(g).zoom, 2.073_600_3);
-    set_graph_zoom_custom(ui.world(), g, 2.073_600_3, [0.0; 2], events::CAUSE_API);
+    set_graph_zoom_custom(ui.registry(), g, 2.073_600_3, [0.0; 2], events::CAUSE_API);
     assert_eq!(
         seen(&mut ui, &["scroll_offset_changed"]).len(),
         1,
         "no change, no event"
     );
-    assert!(set_graph_zoom_limits(ui.world(), g, 3.0, 1.0).is_err());
-    set_graph_zoom_limits(ui.world(), g, 0.5, 1.5).unwrap();
+    assert!(set_graph_zoom_limits(ui.registry(), g, 3.0, 1.0).is_err());
+    set_graph_zoom_limits(ui.registry(), g, 0.5, 1.5).unwrap();
     assert_eq!(ui.get::<UiGraphEdit>(g).zoom, 1.5);
 }
 
@@ -240,7 +240,7 @@ fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
             ("node_selected", g)
         ]
     );
-    assert_eq!(graph_elements(ui.world(), g)[1], b, "raised in front of a");
+    assert_eq!(graph_elements(ui.registry(), g)[1], b, "raised in front of a");
 
     hold_ctrl(&mut ui, true);
     ui.click([20.0, 130.0]);
@@ -340,11 +340,11 @@ fn a_graph_node_stacks_its_children_below_the_title_bar_inside_the_panel() {
     let (n, a) = node(&mut ui, g, [0.0, 0.0], [100.0, 30.0]);
     let b = ui.spawn("control", n);
     ui.place(b).min_size = [60.0, 20.0];
-    text::set_text(ui.world(), n, "Node");
+    text::set_text(ui.registry(), n, "Node");
     ui.step();
-    let row = graph_node_titlebar(ui.world(), n).unwrap();
-    let label = graph_node_title_label(ui.world(), n).unwrap();
-    assert_eq!(text::text(ui.world(), label), "Node");
+    let row = graph_node_titlebar(ui.registry(), n).unwrap();
+    let label = graph_node_title_label(ui.registry(), n).unwrap();
+    assert_eq!(text::text(ui.registry(), label), "Node");
     let title = ui.get::<UiMeasure>(row).min;
     // The default theme: panel margins 18, 12, 18, 12; title bar margins 4; separation 2.
     let width = (title[0] + 8.0).max(136.0);
@@ -360,7 +360,7 @@ fn a_graph_node_stacks_its_children_below_the_title_bar_inside_the_panel() {
     assert_eq!(ui.position(b), [18.0, top + 32.0]);
 
     // An expanding child takes the height left, reaching the panel's bottom.
-    set_size_flags(ui.world(), b, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
+    set_size_flags(ui.registry(), b, 1, SIZE_FILL | SIZE_EXPAND).unwrap();
     ui.get_mut::<UiGraphElement>(n).size = [0.0, 300.0];
     ui.step();
     assert_eq!(ui.position(b), [18.0, top + 32.0]);
@@ -385,9 +385,9 @@ fn slots_follow_godots_setters_and_give_ports_at_their_childrens_centres() {
         color_left: red,
         ..GraphSlot::default()
     };
-    set_graph_slot(ui.world(), n, 0, input).unwrap();
-    assert!(set_graph_slot(ui.world(), n, -1, input).is_err());
-    let w = ui.world();
+    set_graph_slot(ui.registry(), n, 0, input).unwrap();
+    assert!(set_graph_slot(ui.registry(), n, -1, input).is_err());
+    let w = ui.registry();
     assert!(set_graph_slot_field(w, n, 1, GraphSlotField::TypeRight(2)).is_err());
     set_graph_slot_field(w, n, 1, GraphSlotField::EnabledRight(true)).unwrap();
     set_graph_slot_field(w, n, 1, GraphSlotField::EnabledRight(true)).unwrap();
@@ -400,7 +400,7 @@ fn slots_follow_godots_setters_and_give_ports_at_their_childrens_centres() {
         vec![0, 1, 1, 1],
         "a change, or the style box setter"
     );
-    assert_eq!(graph_slot(ui.world(), n, 1).unwrap().type_right, 2);
+    assert_eq!(graph_slot(ui.registry(), n, 1).unwrap().type_right, 2);
 
     ui.step();
     let width = ui.size(n)[0];
@@ -408,22 +408,22 @@ fn slots_follow_godots_setters_and_give_ports_at_their_childrens_centres() {
         let r = ui.get::<UiRect>(c);
         (r.position[1] + r.size[1] * 0.5).trunc()
     };
-    let ins = graph_ports(ui.world(), n, false);
+    let ins = graph_ports(ui.registry(), n, false);
     assert_eq!(ins.len(), 1);
     assert_eq!(ins[0].position, [0.0, centre(&ui, a)]);
     assert_eq!((ins[0].slot, ins[0].kind, ins[0].color), (0, 3, red));
     // Slot 1 is the second visible child: the hidden one does not count.
-    let outs = graph_ports(ui.world(), n, true);
+    let outs = graph_ports(ui.registry(), n, true);
     assert_eq!(outs.len(), 1);
     assert_eq!(outs[0].position, [width.trunc(), centre(&ui, b)]);
     assert_eq!((outs[0].slot, outs[0].kind), (1, 2));
 
     // A blank slot is erased, silently.
-    set_graph_slot(ui.world(), n, 0, GraphSlot::default()).unwrap();
-    assert_eq!(graph_slot(ui.world(), n, 0), None);
+    set_graph_slot(ui.registry(), n, 0, GraphSlot::default()).unwrap();
+    assert_eq!(graph_slot(ui.registry(), n, 0), None);
     assert!(seen(&mut ui, &["slot_updated"]).is_empty());
-    clear_graph_slots(ui.world(), n);
-    assert_eq!(graph_slot(ui.world(), n, 1), None);
+    clear_graph_slots(ui.registry(), n);
+    assert_eq!(graph_slot(ui.registry(), n, 1), None);
 }
 
 #[test]
@@ -431,28 +431,28 @@ fn the_toolbar_zooms_and_toggles_the_grid_and_follows_the_graph_edit() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
     ui.step();
-    let zoom_in = graph_part(ui.world(), g, ZOOM_IN_PART).unwrap();
-    let grid = graph_part(ui.world(), g, GRID_TOGGLE_PART).unwrap();
-    let label = graph_part(ui.world(), g, ZOOM_LABEL_PART).unwrap();
-    let menu = graph_part(ui.world(), g, MENU_PART).unwrap();
-    let row = graph_toolbar(ui.world(), g).unwrap();
-    assert!(tree::children(ui.world(), row).contains(&zoom_in));
+    let zoom_in = graph_part(ui.registry(), g, ZOOM_IN_PART).unwrap();
+    let grid = graph_part(ui.registry(), g, GRID_TOGGLE_PART).unwrap();
+    let label = graph_part(ui.registry(), g, ZOOM_LABEL_PART).unwrap();
+    let menu = graph_part(ui.registry(), g, MENU_PART).unwrap();
+    let row = graph_toolbar(ui.registry(), g).unwrap();
+    assert!(tree::children(ui.registry(), row).contains(&zoom_in));
     assert_eq!(ui.position(menu), [10.0, 10.0]);
-    assert!(widgets::button::is_pressed(ui.world(), grid));
+    assert!(widgets::button::is_pressed(ui.registry(), grid));
     assert!(!ui.get::<UiCanvas>(label).visible);
 
-    widgets::button::press(ui.world(), zoom_in).unwrap();
+    widgets::button::press(ui.registry(), zoom_in).unwrap();
     assert_eq!(ui.get::<UiGraphEdit>(g).zoom, 1.2);
-    widgets::button::press(ui.world(), grid).unwrap();
+    widgets::button::press(ui.registry(), grid).unwrap();
     assert!(!ui.get::<UiGraphEdit>(g).show_grid);
 
     ui.get_mut::<UiGraphEdit>(g).show_zoom_label = true;
     ui.get_mut::<UiGraphEdit>(g).show_grid = true;
     ui.get_mut::<UiGraphEdit>(g).zoom = 2.073_600_3;
     ui.step();
-    assert_eq!(text::text(ui.world(), label), "207%");
+    assert_eq!(text::text(ui.registry(), label), "207%");
     assert!(ui.get::<UiCanvas>(label).visible);
-    assert!(widgets::button::is_pressed(ui.world(), grid));
+    assert!(widgets::button::is_pressed(ui.registry(), grid));
     assert!(ui.get::<widgets::button::UiPressable>(zoom_in).disabled);
 
     ui.get_mut::<UiGraphEdit>(g).show_menu = false;
@@ -465,12 +465,12 @@ fn the_snapping_box_sets_the_grid_spacing_and_the_setter_checks_it() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
     ui.step();
-    let spin = graph_part(ui.world(), g, SNAPPING_DISTANCE_PART).unwrap();
+    let spin = graph_part(ui.registry(), g, SNAPPING_DISTANCE_PART).unwrap();
     assert_eq!(ui.get::<widgets::range::UiRange>(spin).value, 20.0);
-    widgets::range::set_value(ui.world(), spin, 35.0).unwrap();
+    widgets::range::set_value(ui.registry(), spin, 35.0).unwrap();
     assert_eq!(ui.get::<UiGraphEdit>(g).snapping_distance, 35);
-    assert!(set_snapping_distance(ui.world(), g, 1).is_err());
-    set_snapping_distance(ui.world(), g, 50).unwrap();
+    assert!(set_snapping_distance(ui.registry(), g, 1).is_err());
+    set_snapping_distance(ui.registry(), g, 50).unwrap();
     ui.step();
     assert_eq!(ui.get::<widgets::range::UiRange>(spin).value, 50.0);
 }
@@ -480,8 +480,8 @@ fn scroll_bars_show_when_the_range_exceeds_the_view_and_scroll_the_graph() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
     ui.step();
-    let h = graph_part(ui.world(), g, H_SCROLL_PART).unwrap();
-    let v = graph_part(ui.world(), g, V_SCROLL_PART).unwrap();
+    let h = graph_part(ui.registry(), g, H_SCROLL_PART).unwrap();
+    let v = graph_part(ui.registry(), g, V_SCROLL_PART).unwrap();
     // The range always spans twice the view, so both bars show.
     assert!(ui.get::<UiCanvas>(h).visible && ui.get::<UiCanvas>(v).visible);
     let r = ui.get::<widgets::range::UiRange>(h);
@@ -493,7 +493,7 @@ fn scroll_bars_show_when_the_range_exceeds_the_view_and_scroll_the_graph() {
     assert_eq!(vr.position[0] + vr.size[0], 800.0);
 
     ui.events();
-    widgets::range::set_value(ui.world(), h, -100.0).unwrap();
+    widgets::range::set_value(ui.registry(), h, -100.0).unwrap();
     assert_eq!(ui.get::<UiGraphEdit>(g).scroll_offset, [-100.0, 0.0]);
     let evs = seen(&mut ui, &["scroll_offset_changed"]);
     assert_eq!(names(&evs), vec![("scroll_offset_changed", g)]);
@@ -504,9 +504,9 @@ fn an_unchanged_graph_edit_lays_nothing_out() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
     let (n, _) = node(&mut ui, g, [0.0, 100.0], [100.0, 30.0]);
-    text::set_text(ui.world(), n, "Node");
+    text::set_text(ui.registry(), n, "Node");
     set_graph_slot(
-        ui.world(),
+        ui.registry(),
         n,
         0,
         GraphSlot {
@@ -519,7 +519,7 @@ fn an_unchanged_graph_edit_lays_nothing_out() {
     ui.step();
     ui.step();
     ui.step();
-    let stats = luna_ui::layout_stats(&ui.app.world).unwrap();
+    let stats = luna_ui::layout_stats(&ui.app.registry).unwrap();
     assert_eq!((stats.measured, stats.arranged), (0, 0));
 }
 
@@ -528,12 +528,12 @@ fn a_selected_element_that_hides_is_deselected() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
     let (n, _) = node(&mut ui, g, [0.0, 0.0], [10.0, 10.0]);
-    set_graph_element_selected(ui.world(), n, true).unwrap();
+    set_graph_element_selected(ui.registry(), n, true).unwrap();
     ui.get_mut::<UiCanvas>(n).visible = false;
     ui.step();
     assert!(!ui.get::<UiGraphElement>(n).selected);
     ui.get_mut::<UiGraphElement>(n).selectable = false;
-    set_graph_element_selected(ui.world(), n, true).unwrap();
+    set_graph_element_selected(ui.registry(), n, true).unwrap();
     assert!(!ui.get::<UiGraphElement>(n).selected, "not selectable");
 }
 
@@ -550,14 +550,14 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// The drawn primitives of `kind`, back to front: their rects.
 fn prims(app: &mut App, kind: PrimKind) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let all = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let of = all.filter(|p| p.kind_flags & 0xff == kind as u32);
     of.map(|p| p.rect).collect()
@@ -566,10 +566,10 @@ fn prims(app: &mut App, kind: PrimKind) -> Vec<[f32; 4]> {
 #[test]
 fn the_grid_draws_a_line_per_step_across_the_view() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let g = spawn(&mut app.world, "graph_edit", Some(root)).unwrap();
-    set_size(&mut app.world, g, [100.0, 60.0], false).unwrap();
-    app.world.get_mut::<UiGraphEdit>(g).unwrap().show_menu = false;
+    let root = screen_root(&mut app.registry).unwrap();
+    let g = spawn(&mut app.registry, "graph_edit", Some(root)).unwrap();
+    set_size(&mut app.registry, g, [100.0, 60.0], false).unwrap();
+    app.registry.get_mut::<UiGraphEdit>(g).unwrap().show_menu = false;
     app.update();
     // Steps of 20 from 0: 6 vertical and 4 horizontal lines; the scroll bars draw none.
     let lines = prims(&mut app, PrimKind::Line);
@@ -581,7 +581,7 @@ fn the_grid_draws_a_line_per_step_across_the_view() {
     assert_eq!(xs, vec![0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
     assert_eq!(lines.len(), 10);
 
-    app.world.get_mut::<UiGraphEdit>(g).unwrap().show_grid = false;
+    app.registry.get_mut::<UiGraphEdit>(g).unwrap().show_grid = false;
     app.update();
     assert!(prims(&mut app, PrimKind::Line).is_empty());
 }
@@ -589,21 +589,21 @@ fn the_grid_draws_a_line_per_step_across_the_view() {
 #[test]
 fn a_graph_node_draws_its_panel_title_bar_and_ports() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let n = spawn(&mut app.world, "graph_node", Some(root)).unwrap();
-    let c = spawn(&mut app.world, "control", Some(n)).unwrap();
-    app.world.get_mut::<UiPlace>(c).unwrap().min_size = [50.0, 20.0];
+    let root = screen_root(&mut app.registry).unwrap();
+    let n = spawn(&mut app.registry, "graph_node", Some(root)).unwrap();
+    let c = spawn(&mut app.registry, "control", Some(n)).unwrap();
+    app.registry.get_mut::<UiPlace>(c).unwrap().min_size = [50.0, 20.0];
     let slot = GraphSlot {
         enable_left: true,
         enable_right: true,
         ..GraphSlot::default()
     };
-    set_graph_slot(&mut app.world, n, 0, slot).unwrap();
+    set_graph_slot(&mut app.registry, n, 0, slot).unwrap();
     app.update();
     let boxes = prims(&mut app, PrimKind::StyleBox);
-    let size = app.world.get::<UiRect>(n).unwrap().size;
-    let row = graph_node_titlebar(&app.world, n).unwrap();
-    let title_h = app.world.get::<UiRect>(row).unwrap().size[1] + 8.0;
+    let size = app.registry.get::<UiRect>(n).unwrap().size;
+    let row = graph_node_titlebar(&app.registry, n).unwrap();
+    let title_h = app.registry.get::<UiRect>(row).unwrap().size[1] + 8.0;
     let body = [0.0, title_h, size[0], size[1] - title_h];
     assert_eq!(boxes[0], body, "the panel below the title");
     assert_eq!(boxes[1], [0.0, 0.0, size[0], title_h], "the title bar");
@@ -620,7 +620,7 @@ fn the_api_table_zooms_scrolls_selects_and_edits_slots() {
     let (n, _) = node(&mut ui, g, [0.0, 0.0], [100.0, 30.0]);
     ui.step();
     let api = ui.app.api(graph_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let zoom = GraphZoom {
         node: Some(g),
         center: [0.0; 2],
@@ -662,7 +662,7 @@ fn the_api_table_zooms_scrolls_selects_and_edits_slots() {
     graph_api::set_slot(&api, &mut *w, &slot).unwrap();
     assert_eq!(graph_slot(w, n, 0).unwrap().type_left, 7);
     ui.step();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let port = GraphPortOf {
         node: Some(n),
         index: 0,

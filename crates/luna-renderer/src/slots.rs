@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use luna_ecs::{BlobId, Entity, QueryState, Symbol, World, component};
+use luna_ecs::{BlobId, Entity, QueryState, Symbol, Registry, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
@@ -182,8 +182,8 @@ impl Slot {
     }
 
     /// The symbol [`RenderPass::slot`] holds for this slot.
-    pub fn symbol(self, world: &mut World) -> u32 {
-        world.intern(self.name()).0
+    pub fn symbol(self, registry: &mut Registry) -> u32 {
+        registry.intern(self.name()).0
     }
 
     /// The frame image draws without a `target` go into.
@@ -291,21 +291,21 @@ impl Binding {
 }
 
 /// Spawns an entity holding `wgsl` as its [`WGSL_BLOB`], for [`RenderPass::shader`].
-pub fn spawn_shader(world: &mut World, wgsl: &str) -> Entity {
-    let blob = world.register_blob(WGSL_BLOB);
-    let e = world.spawn_empty();
-    world.set_blob(e, blob, wgsl.as_bytes());
+pub fn spawn_shader(registry: &mut Registry, wgsl: &str) -> Entity {
+    let blob = registry.register_blob(WGSL_BLOB);
+    let e = registry.spawn_empty();
+    registry.set_blob(e, blob, wgsl.as_bytes());
     e
 }
 
 /// Sets `pass`'s [`BINDINGS_BLOB`]: `bindings[i]` for binding `i`.
-pub fn set_pass_bindings(world: &mut World, pass: Entity, bindings: &[Binding]) {
-    let blob = world.register_blob(BINDINGS_BLOB);
+pub fn set_pass_bindings(registry: &mut Registry, pass: Entity, bindings: &[Binding]) {
+    let blob = registry.register_blob(BINDINGS_BLOB);
     let bytes: Vec<u8> = bindings
         .iter()
         .flat_map(|b| b.to_bits().to_le_bytes())
         .collect();
-    world.set_blob(pass, blob, bytes);
+    registry.set_blob(pass, blob, bytes);
 }
 
 /// The state GPU data rests in between frames.
@@ -427,14 +427,14 @@ struct Blobs {
 }
 
 impl Blobs {
-    fn new(world: &mut World) -> Self {
+    fn new(registry: &mut Registry) -> Self {
         Blobs {
-            data: world.register_blob(DATA_BLOB),
-            pixels: world.register_blob(crate::PIXELS_BLOB),
-            wgsl: world.register_blob(WGSL_BLOB),
-            bindings: world.register_blob(BINDINGS_BLOB),
-            readback: world.register_blob(READBACK_BLOB),
-            error: world.register_blob(ERROR_BLOB),
+            data: registry.register_blob(DATA_BLOB),
+            pixels: registry.register_blob(crate::PIXELS_BLOB),
+            wgsl: registry.register_blob(WGSL_BLOB),
+            bindings: registry.register_blob(BINDINGS_BLOB),
+            readback: registry.register_blob(READBACK_BLOB),
+            error: registry.register_blob(ERROR_BLOB),
         }
     }
 }
@@ -475,24 +475,24 @@ impl Slots {
         (format && t.usage & GpuTexture::RENDER_TARGET != 0).then_some((t.handle, t.desc, t.state))
     }
 
-    /// Follows the World's slot entities: creates, uploads and frees GPU data, drops the
+    /// Follows the Registry's slot entities: creates, uploads and frees GPU data, drops the
     /// programs of changed shaders, and resolves every pass for this frame.
-    pub fn prepare(&mut self, device: &mut Device, world: &mut World) -> Result<SlotFrame> {
-        let blobs = Blobs::new(world);
-        self.sync_buffers(device, world, blobs)?;
-        self.sync_textures(device, world, blobs)?;
-        self.sync_shaders(device, world, blobs)?;
+    pub fn prepare(&mut self, device: &mut Device, registry: &mut Registry) -> Result<SlotFrame> {
+        let blobs = Blobs::new(registry);
+        self.sync_buffers(device, registry, blobs)?;
+        self.sync_textures(device, registry, blobs)?;
+        self.sync_shaders(device, registry, blobs)?;
         self.compiled = 0;
 
-        let query = self.passes.get_or_insert_with(|| world.query());
+        let query = self.passes.get_or_insert_with(|| registry.query());
         let mut passes = vec![];
-        query.for_each(world, |(e, p)| passes.push((e, *p)));
-        let slot_of = |p: &RenderPass| world.symbol_name(Symbol(p.slot)).and_then(Slot::from_name);
+        query.for_each(registry, |(e, p)| passes.push((e, *p)));
+        let slot_of = |p: &RenderPass| registry.symbol_name(Symbol(p.slot)).and_then(Slot::from_name);
         passes.sort_by_key(|(e, p)| (slot_of(p), p.order, *e));
         let mut frame = SlotFrame::default();
         let mut errors = vec![];
         for (e, p) in passes {
-            match self.resolve(device, world, blobs, e, &p) {
+            match self.resolve(device, registry, blobs, e, &p) {
                 Ok(pass) => {
                     for b in &pass.bindings {
                         if let Bound::Res(Res::Texture(t, ..), _) = b {
@@ -517,7 +517,7 @@ impl Slots {
             if !why.is_empty() {
                 log::warn!("render pass {} is not recorded: {why}", e.to_bits());
             }
-            world.set_blob(e, blobs.error, why.as_bytes());
+            registry.set_blob(e, blobs.error, why.as_bytes());
             self.errors.insert(e, why);
         }
         Ok(frame)
@@ -525,16 +525,16 @@ impl Slots {
 
     /// After a frame ran: its textures rest in shader-read state, and readbacks start (at most
     /// three in flight each) and land.
-    pub fn finish(&mut self, device: &mut Device, world: &mut World, frame: &SlotFrame) {
+    pub fn finish(&mut self, device: &mut Device, registry: &mut Registry, frame: &SlotFrame) {
         for t in self.textures.values_mut() {
             if frame.textures.contains(&t.handle) {
                 t.state = REST;
             }
         }
-        let blob = Blobs::new(world).readback;
-        let query = self.readback_query.get_or_insert_with(|| world.query());
+        let blob = Blobs::new(registry).readback;
+        let query = self.readback_query.get_or_insert_with(|| registry.query());
         let mut wanted = vec![];
-        query.for_each(world, |(e, r)| wanted.push((e, *r)));
+        query.for_each(registry, |(e, r)| wanted.push((e, *r)));
         self.readbacks
             .retain(|e, _| wanted.iter().any(|(w, _)| w == e));
         if wanted.is_empty() {
@@ -550,7 +550,7 @@ impl Slots {
             }
             match newest {
                 Some(Ok(bytes)) => {
-                    world.set_blob(e, blob, bytes);
+                    registry.set_blob(e, blob, bytes);
                 }
                 Some(Err(err)) => log::warn!("readback {} failed: {err}", e.to_bits()),
                 None => {}
@@ -579,22 +579,22 @@ impl Slots {
         (b.usage & GpuBuffer::STORAGE != 0).then_some((b.handle, b.desc.size))
     }
 
-    fn sync_buffers(&mut self, device: &mut Device, world: &mut World, b: Blobs) -> Result<()> {
-        let id = world.register::<GpuBuffer>();
-        let logged = self.buffer_logs.changed(world, |w| {
+    fn sync_buffers(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
+        let id = registry.register::<GpuBuffer>();
+        let logged = self.buffer_logs.changed(registry, |w| {
             vec![w.track_changes(id), w.track_blob_changes(b.data)]
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.buffers.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &GpuBuffer)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
         });
         for e in changed {
-            let want = world.get::<GpuBuffer>(e).copied().filter(|g| g.size > 0);
+            let want = registry.get::<GpuBuffer>(e).copied().filter(|g| g.size > 0);
             let held = self.buffers.get(&e).copied();
             let same = matches!((held, want), (Some(h), Some(w)) if h.usage == w.usage && h.desc.size == u64::from(w.size));
             if !same {
@@ -629,7 +629,7 @@ impl Slots {
                     },
                 );
             }
-            let (Some(buffer), Some(data)) = (self.buffers.get(&e), world.blob(e, b.data)) else {
+            let (Some(buffer), Some(data)) = (self.buffers.get(&e), registry.blob(e, b.data)) else {
                 continue;
             };
             let len = data.len().min(buffer.desc.size as usize) & !3;
@@ -640,23 +640,23 @@ impl Slots {
         Ok(())
     }
 
-    fn sync_textures(&mut self, device: &mut Device, world: &mut World, b: Blobs) -> Result<()> {
-        let id = world.register::<GpuTexture>();
-        let logged = self.texture_logs.changed(world, |w| {
+    fn sync_textures(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
+        let id = registry.register::<GpuTexture>();
+        let logged = self.texture_logs.changed(registry, |w| {
             vec![w.track_changes(id), w.track_blob_changes(b.pixels)]
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.textures.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &GpuTexture)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
             all
         });
         let mut uploaded = vec![];
         for e in changed {
-            let want = world.get::<GpuTexture>(e).copied().and_then(|t| {
+            let want = registry.get::<GpuTexture>(e).copied().and_then(|t| {
                 let format = texture_format(t.format)?;
                 (t.width > 0 && t.height > 0).then_some((t, format))
             });
@@ -697,7 +697,7 @@ impl Slots {
             };
             let bpp = t.desc.format.bytes_per_pixel();
             let row = t.desc.width * bpp;
-            let Some(texels) = world
+            let Some(texels) = registry
                 .blob(e, b.pixels)
                 .filter(|p| p.len() == (row * t.desc.height) as usize)
             else {
@@ -734,10 +734,10 @@ impl Slots {
     }
 
     /// Drops the programs of shader entities whose WGSL was set or that were despawned.
-    fn sync_shaders(&mut self, device: &mut Device, world: &mut World, b: Blobs) -> Result<()> {
+    fn sync_shaders(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
         let logged = self
             .shader_logs
-            .changed(world, |w| vec![w.track_blob_changes(b.wgsl)]);
+            .changed(registry, |w| vec![w.track_blob_changes(b.wgsl)]);
         let stale: Vec<_> = match logged {
             Some(changed) => {
                 let changed: HashSet<Entity> = changed.into_iter().collect();
@@ -767,12 +767,12 @@ impl Slots {
     fn resolve(
         &mut self,
         device: &mut Device,
-        world: &World,
+        registry: &Registry,
         blobs: Blobs,
         e: Entity,
         p: &RenderPass,
     ) -> std::result::Result<FramePass, String> {
-        let slot_name = world.symbol_name(Symbol(p.slot)).unwrap_or("");
+        let slot_name = registry.symbol_name(Symbol(p.slot)).unwrap_or("");
         let slot = Slot::from_name(slot_name).ok_or_else(|| {
             format!("slot `{slot_name}` is none of simulate, after_gbuffer, after_lighting, post_process, overlay, ui")
         })?;
@@ -813,7 +813,7 @@ impl Slots {
         let program = match self.programs.entry(key) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
             std::collections::hash_map::Entry::Vacant(v) => {
-                let source = world
+                let source = registry
                     .blob(shader, blobs.wgsl)
                     .ok_or("the shader entity has no WGSL blob")?;
                 let source =
@@ -825,7 +825,7 @@ impl Slots {
         let program = program.as_ref().map_err(Clone::clone)?;
         let (pipe, layout, wanted) = (program.pipe, program.layout, program.bindings.clone());
 
-        let entries: Vec<u64> = world
+        let entries: Vec<u64> = registry
             .blob(e, blobs.bindings)
             .unwrap_or(&[])
             .as_chunks::<8>()

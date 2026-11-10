@@ -63,7 +63,7 @@ impl Module for Combat {
             ctx.api(assets_api::NAME)?,
             ctx.api(importer_api::NAME)?,
         );
-        let w = ctx.world();
+        let w = ctx.registry();
         w.register_dynamic(health("game::Health")).unwrap();
         w.register_blob("game::shape");
         w.register_blob("game::note");
@@ -105,7 +105,7 @@ impl Module for Medic {
             count: 1,
             hint: FieldHint::None,
         });
-        ctx.world().register_dynamic(desc).unwrap();
+        ctx.registry().register_dynamic(desc).unwrap();
         Ok(())
     }
 }
@@ -134,10 +134,10 @@ fn contract_path(root: &Path, module: &str) -> PathBuf {
     root.join(format!(".luna-cache/contracts/{module}.luna"))
 }
 
-/// The errors of reading `text` as an entity file against `app`'s World, one per line.
+/// The errors of reading `text` as an entity file against `app`'s Registry, one per line.
 fn check(app: &App, text: &str) -> Result<(), String> {
     let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    read_scene(&app.world, &doc, &Codecs::new(), &|_| None)
+    read_scene(&app.registry, &doc, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -200,7 +200,7 @@ fn a_file_is_checked_against_the_contract_of_a_module_that_is_not_loaded() {
 
     app(&root, vec![Box::new(Combat)]);
     let offline = app(&root, vec![]);
-    assert!(offline.world.component_id_by_name("game::Health").is_none());
+    assert!(offline.registry.component_id_by_name("game::Health").is_none());
     check(&offline, zone).unwrap();
     let err = check(&offline, "[scene]\nHealth.curent = 5\n").unwrap_err();
     assert!(

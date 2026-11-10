@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use luna_ecs::{ChannelId, Component, EventCursor, Schedule, SystemId, World};
+use luna_ecs::{ChannelId, Component, EventCursor, Schedule, SystemId, Registry};
 use serde_json::Value;
 
 use crate::api::ApiBroker;
@@ -36,8 +36,8 @@ impl ModuleRecord {
     pub(crate) fn exports(&self, apis: &ApiBroker) -> ModuleExports {
         let mut owned = self.owned.clone();
         if self.manifest.name == CORE {
-            // What every World registers before any module loads belongs to the core.
-            let w = World::new();
+            // What every Registry registers before any module loads belongs to the core.
+            let w = Registry::new();
             let new = |have: &[String], n: &str| !have.iter().any(|h| h == n);
             for (_, d) in w.components() {
                 if new(&owned.components, &d.name) {
@@ -59,10 +59,10 @@ impl ModuleRecord {
     }
 }
 
-/// A running game: the World, its Schedule, the modules and the capability catalog. Systems
+/// A running game: the Registry, its Schedule, the modules and the capability catalog. Systems
 /// run only as part of a module: the schedule is reached through [`ModuleContext`].
 pub struct App {
-    pub world: World,
+    pub registry: Registry,
     pub(crate) schedule: Schedule,
     /// In dependency order: every module comes after the modules it depends on.
     pub(crate) modules: Vec<ModuleRecord>,
@@ -86,13 +86,13 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a panic without a message".into())
 }
 
-/// How many components, channels and blobs `world` has registered.
-fn registered(world: &World) -> [usize; 3] {
-    let channels = (0..).take_while(|&i| world.channel_desc(ChannelId(i)).is_some());
+/// How many components, channels and blobs `registry` has registered.
+fn registered(registry: &Registry) -> [usize; 3] {
+    let channels = (0..).take_while(|&i| registry.channel_desc(ChannelId(i)).is_some());
     [
-        world.components().count(),
+        registry.components().count(),
         channels.count(),
-        world.blob_names().count(),
+        registry.blob_names().count(),
     ]
 }
 
@@ -107,16 +107,16 @@ fn speaks(abi: &str) -> bool {
 }
 
 /// The names registered after `before` was taken with [`registered`].
-fn registered_since(world: &World, [c, ch, b]: [usize; 3]) -> Contract {
-    let channels = (ch as u32..).map_while(|i| world.channel_desc(ChannelId(i)));
+fn registered_since(registry: &Registry, [c, ch, b]: [usize; 3]) -> Contract {
+    let channels = (ch as u32..).map_while(|i| registry.channel_desc(ChannelId(i)));
     Contract {
-        components: world
+        components: registry
             .components()
             .skip(c)
             .map(|(_, d)| d.name.clone())
             .collect(),
         channels: channels.map(|d| d.record.name.clone()).collect(),
-        blobs: world
+        blobs: registry
             .blob_names()
             .skip(b)
             .map(|(_, n)| n.to_string())
@@ -128,7 +128,7 @@ fn registered_since(world: &World, [c, ch, b]: [usize; 3]) -> Contract {
 impl App {
     pub fn new() -> Self {
         let mut app = App {
-            world: World::new(),
+            registry: Registry::new(),
             schedule: Schedule::new(),
             modules: Vec::new(),
             capabilities: CapabilityRegistry::default(),
@@ -139,11 +139,11 @@ impl App {
                 next: 0,
             },
         };
-        app.apis.publish(&app.world);
+        app.apis.publish(&app.registry);
         app.add_module(CoreModule)
             .expect("the core module always loads");
-        let requests = app.world.channel_id(crate::InvokeRequest::NAME).unwrap();
-        app.requests = app.world.channel_cursor(requests);
+        let requests = app.registry.channel_id(crate::InvokeRequest::NAME).unwrap();
+        app.requests = app.registry.channel_cursor(requests);
         app
     }
 
@@ -158,7 +158,7 @@ impl App {
                 m.module.begin_frame();
             }
         }
-        self.schedule.run(&mut self.world);
+        self.schedule.run(&mut self.registry);
         self.unload_system_faults();
         self.run_invocations();
     }
@@ -166,7 +166,7 @@ impl App {
     /// Runs `n` fixed steps now (the `Fixed` stage only, paused or not), then unloads modules
     /// that faulted during them, as [`App::update`] does.
     pub fn run_fixed(&mut self, n: u64) {
-        self.schedule.run_fixed(&mut self.world, n);
+        self.schedule.run_fixed(&mut self.registry, n);
         self.unload_system_faults();
     }
 
@@ -294,7 +294,7 @@ impl App {
     }
 
     /// Removes the module's systems and capabilities and runs its unload; a hot module's code
-    /// is closed. World data stays. The module stays registered, so it can be reloaded.
+    /// is closed. Registry data stays. The module stays registered, so it can be reloaded.
     pub fn unload_module(&mut self, name: &str) -> Result<(), ModuleError> {
         self.disable_module(name)
     }
@@ -439,7 +439,7 @@ impl App {
         let others = self.modules.iter().enumerate();
         for (_, rec) in others.filter(|(j, _)| Some(*j) != except) {
             let owner = &rec.manifest.name;
-            if !grants.world_write.contains(owner) {
+            if !grants.registry_write.contains(owner) {
                 let gpu = rec
                     .manifest
                     .contract
@@ -447,7 +447,7 @@ impl App {
                     .map_or(&[][..], |c| &c.gpu[..]);
                 let opened = |n: &&String| grants.gpu && gpu.iter().any(|l| names_match(l, n));
                 let ids = rec.owned.components.iter().filter(|n| !opened(n));
-                let ids = ids.filter_map(|n| self.world.component_id_by_name(n));
+                let ids = ids.filter_map(|n| self.registry.component_id_by_name(n));
                 f.components.extend(ids.map(|id| (id, owner.clone())));
             }
             let channels = rec
@@ -455,7 +455,7 @@ impl App {
                 .channels
                 .iter()
                 .filter(|n| !grants.send.contains(n));
-            let ids = channels.filter_map(|n| self.world.channel_id(n));
+            let ids = channels.filter_map(|n| self.registry.channel_id(n));
             f.channels.extend(ids.map(|id| (id, owner.clone())));
         }
         f
@@ -497,13 +497,13 @@ impl App {
                 dependency: dep.clone(),
             });
         }
-        let before = registered(&self.world);
-        let singletons: Vec<String> = self.world.singletons().map(|(n, _)| n.into()).collect();
+        let before = registered(&self.registry);
+        let singletons: Vec<String> = self.registry.singletons().map(|(n, _)| n.into()).collect();
         let foreign = self.foreign(i);
         let (earlier, rest) = self.modules.split_at_mut(i);
         let rec = &mut rest[0];
         let mut ctx = ModuleContext {
-            world: &mut self.world,
+            registry: &mut self.registry,
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
             manifest: &rec.manifest,
@@ -518,11 +518,11 @@ impl App {
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
         rec.hooks = ctx.hooks;
-        let new = registered_since(&self.world, before);
+        let new = registered_since(&self.registry, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);
-        let made = self.world.singletons().map(|(n, _)| n.to_string());
+        let made = self.registry.singletons().map(|(n, _)| n.to_string());
         let made: Vec<String> = made.filter(|n| !singletons.contains(n)).collect();
         rec.singletons.extend(made);
         let undeclared = rec.manifest.contract.as_ref().and_then(|c| {
@@ -538,7 +538,7 @@ impl App {
         }
         if let Some(e) = undeclared {
             self.remove_registrations(i);
-            self.modules[i].module.unload(&mut self.world);
+            self.modules[i].module.unload(&mut self.registry);
             return Err(e);
         }
         let rec = &self.modules[i];
@@ -572,7 +572,7 @@ impl App {
             for &j in heard {
                 let exports = self.modules[j].exports(&self.apis);
                 for hook in &mut hooks {
-                    hook(&mut self.world, &exports);
+                    hook(&mut self.registry, &exports);
                 }
             }
             self.modules[k].hooks = hooks;
@@ -582,14 +582,14 @@ impl App {
     /// The active feature tags: the built-in ones, then those added with [`App::add_tags`].
     /// Manifests, import descriptions, presets and the project's sections follow them.
     pub fn tags(&self) -> Vec<String> {
-        crate::tags(&self.world)
+        crate::tags(&self.registry)
     }
 
     /// Adds feature tags (a project's `tags`) to the active ones, for files read from now on.
     pub fn add_tags(&mut self, tags: &[&str]) {
         let mut set = self.tags();
         set.extend(tags.iter().map(|t| t.to_string()));
-        crate::set_tags(&mut self.world, &set);
+        crate::set_tags(&mut self.registry, &set);
     }
 
     /// Reads static modules' doc files from `root` (their paths are relative to it) instead of
@@ -612,12 +612,12 @@ impl App {
                 "module `{name}` is not enabled"
             )));
         }
-        let before = registered(&self.world);
+        let before = registered(&self.registry);
         let foreign = self.foreign(i);
         let (earlier, rest) = self.modules.split_at_mut(i);
         let rec = &mut rest[0];
         let mut ctx = ModuleContext {
-            world: &mut self.world,
+            registry: &mut self.registry,
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
             manifest: &rec.manifest,
@@ -632,7 +632,7 @@ impl App {
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
         rec.hooks.extend(ctx.hooks);
-        let new = registered_since(&self.world, before);
+        let new = registered_since(&self.registry, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);
@@ -659,7 +659,7 @@ impl App {
     }
 
     /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
-    /// enabled dependents are suspended first, in reverse dependency order. World data stays.
+    /// enabled dependents are suspended first, in reverse dependency order. Registry data stays.
     /// Disabling a suspended module keeps it unloaded when its dependencies come back.
     pub fn disable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
@@ -695,7 +695,7 @@ impl App {
     fn unload_one(&mut self, i: usize, state: ModuleState) {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
-        rec.module.unload(&mut self.world);
+        rec.module.unload(&mut self.registry);
         rec.state = state;
     }
 
@@ -793,13 +793,13 @@ impl App {
         };
         let owner = self.capabilities.get(id).map(|d| d.module.clone());
         // One tick for every write of the invocation, unless it runs inside a system's run.
-        let outer = self.world.in_run();
+        let outer = self.registry.in_run();
         if !outer {
-            self.world.begin_run();
+            self.registry.begin_run();
         }
         let r = catch_unwind(AssertUnwindSafe(|| handler(self, args)));
         if !outer {
-            self.world.end_run();
+            self.registry.end_run();
         }
         let r = r.unwrap_or_else(|p| {
             let why = format!("capability `{id}` panicked: {}", panic_text(&*p));

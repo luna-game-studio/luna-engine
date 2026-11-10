@@ -1,5 +1,5 @@
 use luna_app::App;
-use luna_ecs::{CORE, Entity, QueryState, Stage, SystemDesc, Time, World};
+use luna_ecs::{CORE, Entity, QueryState, Stage, SystemDesc, Time, Registry};
 use luna_scene::{
     GlobalTransform, InheritedVisibility, Interpolated, RenderTransform, SceneModule, Transform,
     Visibility,
@@ -12,7 +12,7 @@ fn app() -> App {
 }
 
 fn global_translation(app: &App, e: Entity) -> [f32; 3] {
-    app.world.get::<GlobalTransform>(e).unwrap().translation
+    app.registry.get::<GlobalTransform>(e).unwrap().translation
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn the_scene_module_keeps_the_module_contract() {
 fn the_scene_capabilities_are_described_and_their_examples_run() {
     let with_an_entity = || {
         let mut app = app();
-        app.world.spawn((Transform::IDENTITY,));
+        app.registry.spawn((Transform::IDENTITY,));
         app
     };
     luna_app::testing::check_capabilities(with_an_entity, luna_scene::SCENE).unwrap();
@@ -34,16 +34,16 @@ fn the_scene_capabilities_are_described_and_their_examples_run() {
 fn moving_a_parent_moves_its_childs_global_transform() {
     let mut app = app();
     let parent = app
-        .world
+        .registry
         .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
     let child = app
-        .world
+        .registry
         .spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
-    app.world.attach(child, parent, None).unwrap();
+    app.registry.attach(child, parent, None).unwrap();
     app.update();
     assert_eq!(global_translation(&app, child), [1.0, 2.0, 0.0]);
 
-    app.world.get_mut::<Transform>(parent).unwrap().translation = [5.0, 0.0, 0.0];
+    app.registry.get_mut::<Transform>(parent).unwrap().translation = [5.0, 0.0, 0.0];
     app.update();
     assert_eq!(global_translation(&app, child), [5.0, 2.0, 0.0]);
 }
@@ -52,20 +52,20 @@ fn moving_a_parent_moves_its_childs_global_transform() {
 fn an_unchanged_frame_propagates_no_rows() {
     let mut app = app();
     let parent = app
-        .world
+        .registry
         .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
     let child = app
-        .world
+        .registry
         .spawn((Transform::IDENTITY, Visibility::default()));
-    app.world.attach(child, parent, None).unwrap();
+    app.registry.attach(child, parent, None).unwrap();
     app.update();
-    let globals = app.world.register::<GlobalTransform>();
-    let mut globals = app.world.track_changes(globals);
-    let visible = app.world.register::<InheritedVisibility>();
-    let mut visible = app.world.track_changes(visible);
+    let globals = app.registry.register::<GlobalTransform>();
+    let mut globals = app.registry.track_changes(globals);
+    let visible = app.registry.register::<InheritedVisibility>();
+    let mut visible = app.registry.track_changes(visible);
     app.update();
-    assert_eq!(app.world.read_changes(&mut globals), Some(&[][..]));
-    assert_eq!(app.world.read_changes(&mut visible), Some(&[][..]));
+    assert_eq!(app.registry.read_changes(&mut globals), Some(&[][..]));
+    assert_eq!(app.registry.read_changes(&mut visible), Some(&[][..]));
 }
 
 #[test]
@@ -76,9 +76,9 @@ fn a_root_global_transform_equals_its_transform() {
         rotation: [0.0, 0.0, 0.70710677, 0.70710677],
         scale: [2.0, 2.0, 2.0],
     };
-    let e = app.world.spawn((t,));
+    let e = app.registry.spawn((t,));
     app.update();
-    let g = *app.world.get::<GlobalTransform>(e).unwrap();
+    let g = *app.registry.get::<GlobalTransform>(e).unwrap();
     assert!(g.affine().abs_diff_eq(t.affine(), 1e-6));
 }
 
@@ -86,21 +86,21 @@ fn a_root_global_transform_equals_its_transform() {
 fn hiding_a_parent_hides_its_subtree_and_showing_it_shows_it_again() {
     let mut app = app();
     let parent = app
-        .world
+        .registry
         .spawn((Transform::IDENTITY, Visibility::default()));
-    let child = app.world.spawn((Transform::IDENTITY,));
-    let grandchild = app.world.spawn((Transform::IDENTITY,));
-    app.world.attach(child, parent, None).unwrap();
-    app.world.attach(grandchild, child, None).unwrap();
-    let visible = |app: &App, e| app.world.get::<InheritedVisibility>(e).unwrap().visible;
+    let child = app.registry.spawn((Transform::IDENTITY,));
+    let grandchild = app.registry.spawn((Transform::IDENTITY,));
+    app.registry.attach(child, parent, None).unwrap();
+    app.registry.attach(grandchild, child, None).unwrap();
+    let visible = |app: &App, e| app.registry.get::<InheritedVisibility>(e).unwrap().visible;
     app.update();
     assert!(visible(&app, grandchild));
 
-    app.world.get_mut::<Visibility>(parent).unwrap().visible = false;
+    app.registry.get_mut::<Visibility>(parent).unwrap().visible = false;
     app.update();
     assert!(!visible(&app, parent) && !visible(&app, child) && !visible(&app, grandchild));
 
-    app.world.get_mut::<Visibility>(parent).unwrap().visible = true;
+    app.registry.get_mut::<Visibility>(parent).unwrap().visible = true;
     app.update();
     assert!(visible(&app, grandchild));
 }
@@ -109,14 +109,14 @@ fn hiding_a_parent_hides_its_subtree_and_showing_it_shows_it_again() {
 fn a_detached_child_keeps_only_its_own_transform() {
     let mut app = app();
     let parent = app
-        .world
+        .registry
         .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
     let child = app
-        .world
+        .registry
         .spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
-    app.world.attach(child, parent, None).unwrap();
+    app.registry.attach(child, parent, None).unwrap();
     app.update();
-    app.world.detach(child).unwrap();
+    app.registry.detach(child).unwrap();
     app.update();
     assert_eq!(global_translation(&app, child), [0.0, 2.0, 0.0]);
 }
@@ -124,40 +124,40 @@ fn a_detached_child_keeps_only_its_own_transform() {
 #[test]
 fn removing_the_transform_removes_the_global_transform() {
     let mut app = app();
-    let e = app.world.spawn((Transform::IDENTITY,));
+    let e = app.registry.spawn((Transform::IDENTITY,));
     app.update();
-    app.world.remove::<Transform>(e);
+    app.registry.remove::<Transform>(e);
     app.update();
-    assert!(app.world.get::<GlobalTransform>(e).is_none());
+    assert!(app.registry.get::<GlobalTransform>(e).is_none());
 }
 
 #[test]
 fn an_interpolated_entity_is_drawn_between_its_last_two_fixed_steps() {
     let mut app = app();
-    let e = app.world.spawn((Transform::IDENTITY, Interpolated {}));
+    let e = app.registry.spawn((Transform::IDENTITY, Interpolated {}));
     // Gameplay in the fixed step moves the entity one unit per step.
-    let transform = app.world.register::<Transform>();
+    let transform = app.registry.register::<Transform>();
     let mover = SystemDesc {
         writes: vec![transform],
         ..SystemDesc::new("test.move", Stage::Fixed)
     };
     app.with_module("luna.core", |ctx| {
-        ctx.system(mover, move |w: &mut World, _: &mut QueryState<()>| {
+        ctx.system(mover, move |w: &mut Registry, _: &mut QueryState<()>| {
             w.get_mut::<Transform>(e).unwrap().translation[0] += 1.0;
         })
     })
     .unwrap()
     .unwrap();
-    let core = app.world.singleton(CORE);
+    let core = app.registry.singleton(CORE);
     let dt = 1.0 / 60.0;
     let render_x = |app: &mut App, delta: f64| {
         let time = Time {
             delta,
             ..Time::default()
         };
-        app.world.insert(core, (time,));
+        app.registry.insert(core, (time,));
         app.update();
-        app.world.get::<RenderTransform>(e).unwrap().translation[0]
+        app.registry.get::<RenderTransform>(e).unwrap().translation[0]
     };
     // 1.5 steps: one step runs (x = 1); the entity is new, so both steps are x = 1.
     assert!((render_x(&mut app, 1.5 * dt) - 1.0).abs() < 1e-4);
@@ -167,9 +167,9 @@ fn an_interpolated_entity_is_drawn_between_its_last_two_fixed_steps() {
     assert!((render_x(&mut app, 0.25 * dt) - 2.75).abs() < 1e-4);
     assert_eq!(global_translation(&app, e), [3.0, 0.0, 0.0]);
 
-    app.world.remove::<Interpolated>(e);
+    app.registry.remove::<Interpolated>(e);
     app.update();
-    assert!(app.world.get::<RenderTransform>(e).is_none());
+    assert!(app.registry.get::<RenderTransform>(e).is_none());
 }
 
 #[test]

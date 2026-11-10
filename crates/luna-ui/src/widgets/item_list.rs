@@ -11,7 +11,7 @@
 //! after it `after_layout` sets the bars from the content, scrolls the current item into view
 //! when asked, and writes each item's `look` (hovered, cursor, focus, guide line) for drawing.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
     INPUT_PRESSED, INPUT_REPEAT, INPUT_WHEEL, InputEvent, KeyboardState, MOD_ALT, MOD_CTRL,
@@ -223,7 +223,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<ItemListSelect>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match (i.node, i.item) {
@@ -237,7 +237,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<ItemListDeselect>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             match (i.node.filter(|&l| w.contains(l)), i.item) {
@@ -255,16 +255,16 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&ItemListDone {})
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiItemList>();
-    world.register::<UiItemListState>();
-    world.register::<UiListItem>();
-    world.register_blob(SEARCH_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiItemList>();
+    registry.register::<UiItemListState>();
+    registry.register::<UiListItem>();
+    registry.register_blob(SEARCH_BLOB);
 }
 
 /// Defines the kinds `item_list` and `list_item` when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "item_list", "ItemList") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "item_list", "ItemList") {
         let canvas = UiCanvas {
             clip_contents: true,
             ..UiCanvas::default()
@@ -274,23 +274,23 @@ pub(crate) fn define_kinds(world: &mut World) {
             ..UiFocus::default()
         };
         let state = UiItemListState::default();
-        world.insert(e, (UiItemList::default(), state, canvas, focus));
+        registry.insert(e, (UiItemList::default(), state, canvas, focus));
     }
-    if let Some(e) = kinds::define(world, "list_item", "ItemList") {
+    if let Some(e) = kinds::define(registry, "list_item", "ItemList") {
         let mouse = UiMouse {
             filter: MOUSE_IGNORE,
             ..UiMouse::default()
         };
-        world.insert(e, (UiListItem::default(), UiLabel::default(), mouse));
+        registry.insert(e, (UiListItem::default(), UiLabel::default(), mouse));
     }
 }
 
 /// The theme items an item list reads; its items read their list's.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    if world.get::<UiListItem>(e).is_some() {
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    if registry.get::<UiListItem>(e).is_some() {
         return Some(&[]);
     }
-    world
+    registry
         .get::<UiItemList>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -322,50 +322,50 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn list_of(world: &World, e: Entity) -> Result<UiItemList, String> {
-    world
+fn list_of(registry: &Registry, e: Entity) -> Result<UiItemList, String> {
+    registry
         .get::<UiItemList>(e)
         .copied()
-        .filter(|_| world.get::<UiNode>(e).is_some())
+        .filter(|_| registry.get::<UiNode>(e).is_some())
         .ok_or_else(|| format!("entity {} is no item list", e.to_bits()))
 }
 
-fn state(world: &World, e: Entity) -> UiItemListState {
-    world.get::<UiItemListState>(e).copied().unwrap_or_default()
+fn state(registry: &Registry, e: Entity) -> UiItemListState {
+    registry.get::<UiItemListState>(e).copied().unwrap_or_default()
 }
 
 /// Writes `v` unless `e` holds it already; returns whether it wrote.
-fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -> bool {
-    let differs = world.get::<T>(e) != Some(&v);
+fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) -> bool {
+    let differs = registry.get::<T>(e) != Some(&v);
     if differs {
-        world.insert(e, (v,));
+        registry.insert(e, (v,));
     }
     differs
 }
 
-fn item(world: &World, e: Entity) -> UiListItem {
-    world.get::<UiListItem>(e).copied().unwrap_or_default()
+fn item(registry: &Registry, e: Entity) -> UiListItem {
+    registry.get::<UiListItem>(e).copied().unwrap_or_default()
 }
 
 /// The items of item list `e` in index order: its visible children that are not parts.
-pub fn list_items(world: &World, e: Entity) -> Vec<Entity> {
-    layout::arrangers::arranged(world, e)
+pub fn list_items(registry: &Registry, e: Entity) -> Vec<Entity> {
+    layout::arrangers::arranged(registry, e)
 }
 
-fn can_select(world: &World, it: Entity) -> bool {
-    world
+fn can_select(registry: &Registry, it: Entity) -> bool {
+    registry
         .get::<UiListItem>(it)
         .is_some_and(|i| i.selectable && !i.disabled)
 }
 
-fn set_selected(world: &mut World, it: Entity, on: bool) {
-    if let Some(&i) = world.get::<UiListItem>(it) {
-        put(world, it, UiListItem { selected: on, ..i });
+fn set_selected(registry: &mut Registry, it: Entity, on: bool) {
+    if let Some(&i) = registry.get::<UiListItem>(it) {
+        put(registry, it, UiListItem { selected: on, ..i });
     }
 }
 
-fn index_in(world: &World, l: Entity, it: Entity) -> Result<usize, String> {
-    list_items(world, l)
+fn index_in(registry: &Registry, l: Entity, it: Entity) -> Result<usize, String> {
+    list_items(registry, l)
         .iter()
         .position(|&x| x == it)
         .ok_or_else(|| format!("entity {} is no item of the list", it.to_bits()))
@@ -374,11 +374,11 @@ fn index_in(world: &World, l: Entity, it: Entity) -> Result<usize, String> {
 /// Selects item `it` of item list `l` (Godot's `select`): with `single` or in single mode it
 /// becomes the only selected item and the current one (unless it cannot be selected); else
 /// it is added to the selection. Emits nothing.
-pub fn select_item(world: &mut World, l: Entity, it: Entity, single: bool) -> Result<(), String> {
-    let list = list_of(world, l)?;
-    index_in(world, l, it)?;
+pub fn select_item(registry: &mut Registry, l: Entity, it: Entity, single: bool) -> Result<(), String> {
+    let list = list_of(registry, l)?;
+    index_in(registry, l, it)?;
     select(
-        world,
+        registry,
         l,
         it,
         single || list.select_mode == LIST_SELECT_SINGLE,
@@ -386,17 +386,17 @@ pub fn select_item(world: &mut World, l: Entity, it: Entity, single: bool) -> Re
     Ok(())
 }
 
-fn select(world: &mut World, l: Entity, it: Entity, single: bool) {
-    if !can_select(world, it) {
+fn select(registry: &mut Registry, l: Entity, it: Entity, single: bool) {
+    if !can_select(registry, it) {
         return;
     }
     if single {
-        for x in list_items(world, l) {
-            set_selected(world, x, x == it);
+        for x in list_items(registry, l) {
+            set_selected(registry, x, x == it);
         }
-        let s = state(world, l);
+        let s = state(registry, l);
         put(
-            world,
+            registry,
             l,
             UiItemListState {
                 current: Some(it),
@@ -405,54 +405,54 @@ fn select(world: &mut World, l: Entity, it: Entity, single: bool) {
             },
         );
     } else {
-        set_selected(world, it, true);
+        set_selected(registry, it, true);
     }
 }
 
 /// Deselects item `it` of item list `l` (Godot's `deselect`); in single mode the list has no
 /// current item afterwards. Emits nothing.
-pub fn deselect_item(world: &mut World, l: Entity, it: Entity) -> Result<(), String> {
-    let list = list_of(world, l)?;
-    index_in(world, l, it)?;
-    deselect(world, l, it, list.select_mode);
+pub fn deselect_item(registry: &mut Registry, l: Entity, it: Entity) -> Result<(), String> {
+    let list = list_of(registry, l)?;
+    index_in(registry, l, it)?;
+    deselect(registry, l, it, list.select_mode);
     Ok(())
 }
 
-fn deselect(world: &mut World, l: Entity, it: Entity, mode: u8) {
-    set_selected(world, it, false);
+fn deselect(registry: &mut Registry, l: Entity, it: Entity, mode: u8) {
+    set_selected(registry, it, false);
     if mode == LIST_SELECT_SINGLE {
-        set_current_raw(world, l, None);
+        set_current_raw(registry, l, None);
     }
 }
 
-fn set_current_raw(world: &mut World, l: Entity, current: Option<Entity>) {
-    let s = state(world, l);
-    put(world, l, UiItemListState { current, ..s });
+fn set_current_raw(registry: &mut Registry, l: Entity, current: Option<Entity>) {
+    let s = state(registry, l);
+    put(registry, l, UiItemListState { current, ..s });
 }
 
 /// Deselects every item of item list `l`, which has no current item afterwards (Godot's
 /// `deselect_all`; nothing happens to an empty list). Emits nothing.
-pub fn deselect_all_items(world: &mut World, l: Entity) -> Result<(), String> {
-    list_of(world, l)?;
-    let items = list_items(world, l);
+pub fn deselect_all_items(registry: &mut Registry, l: Entity) -> Result<(), String> {
+    list_of(registry, l)?;
+    let items = list_items(registry, l);
     if items.is_empty() {
         return Ok(());
     }
     for it in items {
-        set_selected(world, it, false);
+        set_selected(registry, it, false);
     }
-    set_current_raw(world, l, None);
+    set_current_raw(registry, l, None);
     Ok(())
 }
 
 /// The selected items of item list `l` in index order; in single mode only the first.
-pub fn selected_items(world: &World, l: Entity) -> Vec<Entity> {
-    let single = world
+pub fn selected_items(registry: &Registry, l: Entity) -> Vec<Entity> {
+    let single = registry
         .get::<UiItemList>(l)
         .is_some_and(|s| s.select_mode == LIST_SELECT_SINGLE);
-    let mut out: Vec<Entity> = list_items(world, l)
+    let mut out: Vec<Entity> = list_items(registry, l)
         .into_iter()
-        .filter(|&x| item(world, x).selected)
+        .filter(|&x| item(registry, x).selected)
         .collect();
     if single {
         out.truncate(1);
@@ -462,11 +462,11 @@ pub fn selected_items(world: &World, l: Entity) -> Vec<Entity> {
 
 /// Scrolls item list `l` so its current item shows, at the next layout (Godot's
 /// `ensure_current_is_visible`).
-pub fn ensure_current_item_visible(world: &mut World, l: Entity) -> Result<(), String> {
-    list_of(world, l)?;
-    let s = state(world, l);
+pub fn ensure_current_item_visible(registry: &mut Registry, l: Entity) -> Result<(), String> {
+    list_of(registry, l)?;
+    let s = state(registry, l);
     put(
-        world,
+        registry,
         l,
         UiItemListState {
             ensure_visible: true,
@@ -477,47 +477,47 @@ pub fn ensure_current_item_visible(world: &mut World, l: Entity) -> Result<(), S
 }
 
 /// Godot's `set_current`: in single mode selects `it` alone; else only moves the cursor.
-fn set_current(world: &mut World, l: Entity, it: Entity, mode: u8) {
-    if state(world, l).current == Some(it) {
+fn set_current(registry: &mut Registry, l: Entity, it: Entity, mode: u8) {
+    if state(registry, l).current == Some(it) {
         return;
     }
     if mode == LIST_SELECT_SINGLE {
-        select(world, l, it, true);
+        select(registry, l, it, true);
     } else {
-        set_current_raw(world, l, Some(it));
+        set_current_raw(registry, l, Some(it));
     }
 }
 
 // ---- metrics and layout ----
 
-fn int(world: &World, e: Entity, name: &str) -> f32 {
-    value(world, e, DATA_CONSTANT, name).int() as f32
+fn int(registry: &Registry, e: Entity, name: &str) -> f32 {
+    value(registry, e, DATA_CONSTANT, name).int() as f32
 }
 
-fn margins(world: &World, e: Entity) -> [f32; 4] {
-    let b = value(world, e, DATA_STYLEBOX, "panel").entity();
-    let sb = b.and_then(|b| StyleBox::get(world, b));
+fn margins(registry: &Registry, e: Entity) -> [f32; 4] {
+    let b = value(registry, e, DATA_STYLEBOX, "panel").entity();
+    let sb = b.and_then(|b| StyleBox::get(registry, b));
     std::array::from_fn(|s| sb.map_or(0.0, |sb| sb.margin(s)))
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
-fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
-fn shown(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_some_and(|c| c.visible)
+fn shown(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_some_and(|c| c.visible)
 }
 
 /// The size an item's icon takes before scaling: its region, else its texture, swapped when
 /// transposed; `None` without a texture.
-fn icon_size(world: &World, i: &UiListItem) -> Option<[f32; 2]> {
-    let t = i.icon.and_then(|t| world.get::<UiTexture>(t))?;
+fn icon_size(registry: &Registry, i: &UiListItem) -> Option<[f32; 2]> {
+    let t = i.icon.and_then(|t| registry.get::<UiTexture>(t))?;
     let r = i.icon_region;
     let mut s = if r[2] != 0.0 && r[3] != 0.0 {
         [r[2].abs(), r[3].abs()]
@@ -539,8 +539,8 @@ fn icon_scale(list: &UiItemList) -> f32 {
 }
 
 /// The size an item's icon is drawn at: the fixed icon size or its own, scaled.
-fn icon_box(world: &World, list: &UiItemList, i: &UiListItem) -> Option<[f32; 2]> {
-    let own = icon_size(world, i)?;
+fn icon_box(registry: &Registry, list: &UiItemList, i: &UiListItem) -> Option<[f32; 2]> {
+    let own = icon_size(registry, i)?;
     let s = icon_scale(list);
     let f = list.fixed_icon_size;
     Some(if f[0] > 0 && f[1] > 0 {
@@ -550,16 +550,16 @@ fn icon_box(world: &World, list: &UiItemList, i: &UiListItem) -> Option<[f32; 2]
     })
 }
 
-fn has_text(world: &World, it: Entity) -> bool {
-    let id = world.blob_id(TEXT_BLOB);
-    id.and_then(|id| world.blob(it, id))
+fn has_text(registry: &Registry, it: Entity) -> bool {
+    let id = registry.blob_id(TEXT_BLOB);
+    id.and_then(|id| registry.blob(it, id))
         .is_some_and(|t| !t.is_empty())
 }
 
 /// The size of an item's text when it is `width` wide: its widest shown line by the shown
 /// lines' height (Godot's `TextParagraph::get_size`).
-fn text_size(world: &World, it: Entity, width: f32) -> [f32; 2] {
-    let Some(l) = Lines::with_inset(world, it, width, Inset::default()) else {
+fn text_size(registry: &Registry, it: Entity, width: f32) -> [f32; 2] {
+    let Some(l) = Lines::with_inset(registry, it, width, Inset::default()) else {
         return [0.0; 2];
     };
     let max = l.s.label.max_lines_visible;
@@ -573,19 +573,19 @@ fn text_size(world: &World, it: Entity, width: f32) -> [f32; 2] {
 
 /// Godot's item minimum: icon, icon margin and text, the fixed column width, plus the
 /// separations.
-pub(crate) fn item_min(world: &World, it: Entity, _width: f32) -> [f32; 2] {
-    let Some(l) = tree::parent(world, it).filter(|&l| world.get::<UiItemList>(l).is_some()) else {
+pub(crate) fn item_min(registry: &Registry, it: Entity, _width: f32) -> [f32; 2] {
+    let Some(l) = tree::parent(registry, it).filter(|&l| registry.get::<UiItemList>(l).is_some()) else {
         return [0.0; 2];
     };
-    let list = *world.get::<UiItemList>(l).unwrap();
-    let i = item(world, it);
+    let list = *registry.get::<UiItemList>(l).unwrap();
+    let i = item(registry, it);
     let top = list.icon_mode == ICON_MODE_TOP;
-    let text = has_text(world, it);
+    let text = has_text(registry, it);
     let mut m = [0.0f32; 2];
-    if let Some(s) = icon_box(world, &list, &i) {
+    if let Some(s) = icon_box(registry, &list, &i) {
         m = s;
         if text {
-            m[if top { 1 } else { 0 }] += int(world, l, "icon_margin");
+            m[if top { 1 } else { 0 }] += int(registry, l, "icon_margin");
         }
     }
     if text {
@@ -593,10 +593,10 @@ pub(crate) fn item_min(world: &World, it: Entity, _width: f32) -> [f32; 2] {
             w if w > 0 => w as f32,
             _ => f32::MAX,
         };
-        let s = text_size(world, it, wrap);
+        let s = text_size(registry, it, wrap);
         if top {
             m[0] = m[0].max(s[0]);
-            m[1] += s[1] + int(world, l, "line_separation") * max_lines(&list) as f32;
+            m[1] += s[1] + int(registry, l, "line_separation") * max_lines(&list) as f32;
         } else {
             m[1] = m[1].max(s[1]);
             m[0] += s[0];
@@ -605,8 +605,8 @@ pub(crate) fn item_min(world: &World, it: Entity, _width: f32) -> [f32; 2] {
     if list.fixed_column_width > 0 {
         m[0] = list.fixed_column_width as f32;
     }
-    m[1] += int(world, l, "v_separation").max(0.0);
-    m[0] += int(world, l, "h_separation").max(0.0);
+    m[1] += int(registry, l, "v_separation").max(0.0);
+    m[0] += int(registry, l, "h_separation").max(0.0);
     m
 }
 
@@ -615,8 +615,8 @@ fn max_lines(list: &UiItemList) -> i32 {
 }
 
 /// The measure function of list items.
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
-    world.get::<UiListItem>(e)?;
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<layout::MeasureFn> {
+    registry.get::<UiListItem>(e)?;
     Some(layout::MeasureFn {
         min: item_min,
         height_for_width: false,
@@ -654,13 +654,13 @@ pub struct ItemList {
 }
 
 impl ItemList {
-    pub fn of(world: &World, e: Entity, l: &UiItemList) -> ItemList {
-        let bars = find_parts(world, e);
-        let kid = |i: usize| bars.map(|b| layout::arrangers::kid(world, b[i]));
+    pub fn of(registry: &Registry, e: Entity, l: &UiItemList) -> ItemList {
+        let bars = find_parts(registry, e);
+        let kid = |i: usize| bars.map(|b| layout::arrangers::kid(registry, b[i]));
         let v = kid(0);
         let h = kid(1);
         let room = |k: Option<Kid>, i: usize, a: usize| match (k, bars) {
-            (Some(k), Some(b)) if shown(world, b[i]) => k.bound_min()[a],
+            (Some(k), Some(b)) if shown(registry, b[i]) => k.bound_min()[a],
             _ => 0.0,
         };
         ItemList {
@@ -668,9 +668,9 @@ impl ItemList {
             auto: [l.auto_width, l.auto_height],
             wrap: l.wraparound_items,
             same_width: l.same_column_width,
-            rtl: is_rtl(world, e),
-            hsep: int(world, e, "h_separation").max(0.0),
-            margins: margins(world, e),
+            rtl: is_rtl(registry, e),
+            hsep: int(registry, e, "h_separation").max(0.0),
+            margins: margins(registry, e),
             scroll: l.scroll,
             bar_min: [
                 v.map_or(0.0, |k| k.measure.min[0]),
@@ -802,26 +802,26 @@ impl ItemList {
 }
 
 /// The grid of item list `e` at its current size, from its items' measures.
-fn current_grid(world: &World, e: Entity) -> Option<(ItemList, Grid)> {
-    let l = world.get::<UiItemList>(e)?;
-    let il = ItemList::of(world, e, l);
-    let mins: Vec<[f32; 2]> = list_items(world, e)
+fn current_grid(registry: &Registry, e: Entity) -> Option<(ItemList, Grid)> {
+    let l = registry.get::<UiItemList>(e)?;
+    let il = ItemList::of(registry, e, l);
+    let mins: Vec<[f32; 2]> = list_items(registry, e)
         .into_iter()
-        .map(|k| layout::arrangers::kid(world, k).measure.min)
+        .map(|k| layout::arrangers::kid(registry, k).measure.min)
         .collect();
-    let g = il.grid(size_of(world, e), &mins);
+    let g = il.grid(size_of(registry, e), &mins);
     Some((il, g))
 }
 
 // ---- parts ----
 
 /// The vertical and horizontal scroll bars of item list `e`, when it has them.
-fn find_parts(world: &World, e: Entity) -> Option<[Entity; 2]> {
-    let kids = tree::children(world, e);
+fn find_parts(registry: &Registry, e: Entity) -> Option<[Entity; 2]> {
+    let kids = tree::children(registry, e);
     let find = |name: &str| {
-        let sym = world.symbol(name)?.0;
+        let sym = registry.symbol(name)?.0;
         kids.iter().copied().find(|&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(e) && p.part == sym)
         })
@@ -829,8 +829,8 @@ fn find_parts(world: &World, e: Entity) -> Option<[Entity; 2]> {
     Some([find(LIST_V_SCROLL_PART)?, find(LIST_H_SCROLL_PART)?])
 }
 
-fn ensure_parts(world: &mut World, e: Entity) -> [Entity; 2] {
-    if let Some(p) = find_parts(world, e) {
+fn ensure_parts(registry: &mut Registry, e: Entity) -> [Entity; 2] {
+    if let Some(p) = find_parts(registry, e) {
         return p;
     }
     let mut out = [e; 2];
@@ -841,19 +841,19 @@ fn ensure_parts(world: &mut World, e: Entity) -> [Entity; 2] {
     .into_iter()
     .enumerate()
     {
-        let sym = world.intern(name).0;
-        let kids = tree::children(world, e);
+        let sym = registry.intern(name).0;
+        let kids = tree::children(registry, e);
         let found = kids.into_iter().find(|&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(e) && p.part == sym)
         });
         out[i] = found.unwrap_or_else(|| {
-            let p = spawn(world, kind, Some(e)).expect("an item list is a node");
-            world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-            world.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
-            world.get_mut::<UiCanvas>(p).unwrap().visible = false;
-            world.insert(
+            let p = spawn(registry, kind, Some(e)).expect("an item list is a node");
+            registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+            registry.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
+            registry.get_mut::<UiCanvas>(p).unwrap().visible = false;
+            registry.insert(
                 p,
                 (UiPart {
                     owner: Some(e),
@@ -868,18 +868,18 @@ fn ensure_parts(world: &mut World, e: Entity) -> [Entity; 2] {
 
 /// The vertical and horizontal scroll bars of item list `e` (Godot's `get_v_scroll_bar` and
 /// `get_h_scroll_bar`), spawned when it has none yet.
-pub fn item_list_scroll_bars(world: &mut World, e: Entity) -> Result<[Entity; 2], String> {
-    list_of(world, e)?;
-    Ok(ensure_parts(world, e))
+pub fn item_list_scroll_bars(registry: &mut Registry, e: Entity) -> Result<[Entity; 2], String> {
+    list_of(registry, e)?;
+    Ok(ensure_parts(registry, e))
 }
 
-fn bar_value(world: &World, bar: Entity) -> f64 {
-    world.get::<UiRange>(bar).map_or(0.0, |r| r.value)
+fn bar_value(registry: &Registry, bar: Entity) -> f64 {
+    registry.get::<UiRange>(bar).map_or(0.0, |r| r.value)
 }
 
 /// What the measured items depend on in their list, hashed.
-fn layout_key(world: &World, e: Entity, l: &UiItemList) -> u64 {
-    let font = value(world, e, DATA_FONT, "font").entity();
+fn layout_key(registry: &Registry, e: Entity, l: &UiItemList) -> u64 {
+    let font = value(registry, e, DATA_FONT, "font").entity();
     let words = [
         l.icon_mode as u64,
         l.max_text_lines as u64,
@@ -889,11 +889,11 @@ fn layout_key(world: &World, e: Entity, l: &UiItemList) -> u64 {
         l.icon_scale.to_bits() as u64,
         l.text_overrun as u64,
         font.map_or(0, Entity::to_bits),
-        value(world, e, DATA_FONT_SIZE, "font_size").int() as u64,
-        int(world, e, "icon_margin") as u64,
-        int(world, e, "line_separation") as u64,
-        int(world, e, "h_separation") as u64,
-        int(world, e, "v_separation") as u64,
+        value(registry, e, DATA_FONT_SIZE, "font_size").int() as u64,
+        int(registry, e, "icon_margin") as u64,
+        int(registry, e, "line_separation") as u64,
+        int(registry, e, "h_separation") as u64,
+        int(registry, e, "v_separation") as u64,
     ];
     // FNV-1a.
     words.iter().fold(0xcbf2_9ce4_8422_2325, |h, w| {
@@ -903,30 +903,30 @@ fn layout_key(world: &World, e: Entity, l: &UiItemList) -> u64 {
 
 /// Before layout: keeps every item list's scroll bars and scroll position, forgets the
 /// hovered item once the pointer left, and gives each item the list's text settings.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every item of every list is visited each frame; follow change logs when lists
     // get long.
-    for (e, l) in all::<UiItemList>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, l) in all::<UiItemList>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let [v, h] = ensure_parts(world, e);
-        let scroll = [bar_value(world, h) as i32, bar_value(world, v) as i32];
-        put(world, e, UiItemList { scroll, ..l });
-        let mut s = state(world, e);
-        let inside = world
+        let [v, h] = ensure_parts(registry, e);
+        let scroll = [bar_value(registry, h) as i32, bar_value(registry, v) as i32];
+        put(registry, e, UiItemList { scroll, ..l });
+        let mut s = state(registry, e);
+        let inside = registry
             .get::<UiState>(e)
             .is_some_and(|st| st.flags & STATE_HOVERED != 0);
         if !inside {
             s.hovered = None;
         }
-        let key = layout_key(world, e, &l);
+        let key = layout_key(registry, e, &l);
         let touch = s.layout_key != key;
         s.layout_key = key;
-        put(world, e, s);
+        put(registry, e, s);
         let top = l.icon_mode == ICON_MODE_TOP;
-        for it in list_items(world, e) {
-            if let Some(&old) = world.get::<UiLabel>(it) {
+        for it in list_items(registry, e) {
+            if let Some(&old) = registry.get::<UiLabel>(it) {
                 let label = UiLabel {
                     h_align: if top {
                         text::ALIGN_H_CENTER
@@ -943,11 +943,11 @@ pub(crate) fn sync(world: &mut World) {
                     v_align: text::VALIGN_TOP,
                     ..old
                 };
-                put(world, it, label);
+                put(registry, it, label);
             }
-            if touch && world.get::<UiListItem>(it).is_some() {
+            if touch && registry.get::<UiListItem>(it).is_some() {
                 // Measured again with the list's new settings.
-                world.get_mut::<UiListItem>(it);
+                registry.get_mut::<UiListItem>(it);
             }
         }
     }
@@ -956,24 +956,24 @@ pub(crate) fn sync(world: &mut World) {
 /// After layout: sets the bars from the content (showing those it needs) and places them,
 /// scrolls the current item into view when asked, and writes each item's look. Returns whether
 /// anything a layout reads changed.
-pub(crate) fn after_layout(world: &mut World) -> bool {
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
     let mut changed = false;
-    for (e, l) in all::<UiItemList>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, l) in all::<UiItemList>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let Some([v, h]) = find_parts(world, e) else {
+        let Some([v, h]) = find_parts(registry, e) else {
             continue;
         };
-        let Some((il, g)) = current_grid(world, e) else {
+        let Some((il, g)) = current_grid(registry, e) else {
             continue;
         };
-        let size = size_of(world, e);
+        let size = size_of(registry, e);
         let [[vp, vm], [hp, hm]] = il.ranges(size, g.content);
         let rtl = il.rtl;
-        let r = world.get::<UiRange>(v).copied().unwrap_or_default();
+        let r = registry.get::<UiRange>(v).copied().unwrap_or_default();
         put(
-            world,
+            registry,
             v,
             UiRange {
                 min: 0.0,
@@ -987,9 +987,9 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
         } else {
             (0.0, hm as f64)
         };
-        let r = world.get::<UiRange>(h).copied().unwrap_or_default();
+        let r = registry.get::<UiRange>(h).copied().unwrap_or_default();
         put(
-            world,
+            registry,
             h,
             UiRange {
                 min: h_min,
@@ -999,19 +999,19 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
             },
         );
         for (bar, need) in [(v, vm > vp), (h, hm > hp)] {
-            let value = if need { bar_value(world, bar) } else { 0.0 };
-            let _ = range::set(world, bar, value, Some(events::CAUSE_API));
-            let c = *world.get::<UiCanvas>(bar).unwrap();
-            changed |= put(world, bar, UiCanvas { visible: need, ..c });
+            let value = if need { bar_value(registry, bar) } else { 0.0 };
+            let _ = range::set(registry, bar, value, Some(events::CAUSE_API));
+            let c = *registry.get::<UiCanvas>(bar).unwrap();
+            changed |= put(registry, bar, UiCanvas { visible: need, ..c });
         }
-        let s = state(world, e);
+        let s = state(registry, e);
         if s.ensure_visible {
-            let items = list_items(world, e);
+            let items = list_items(registry, e);
             if let Some(i) = s.current.and_then(|c| items.iter().position(|&x| x == c)) {
-                reveal(world, g.cells[i], v, h);
+                reveal(registry, g.cells[i], v, h);
             }
             put(
-                world,
+                registry,
                 e,
                 UiItemListState {
                     ensure_visible: false,
@@ -1019,19 +1019,19 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
                 },
             );
         }
-        changed |= place_bars(world, e, v, h, rtl);
-        let scroll = [bar_value(world, h) as i32, bar_value(world, v) as i32];
-        changed |= put(world, e, UiItemList { scroll, ..l });
-        write_looks(world, e, &l, &g);
+        changed |= place_bars(registry, e, v, h, rtl);
+        let scroll = [bar_value(registry, h) as i32, bar_value(registry, v) as i32];
+        changed |= put(registry, e, UiItemList { scroll, ..l });
+        write_looks(registry, e, &l, &g);
     }
     changed
 }
 
 /// Godot's ensure-selected-visible: the least scroll that shows `cell`.
-fn reveal(world: &mut World, cell: [f32; 4], v: Entity, h: Entity) {
+fn reveal(registry: &mut Registry, cell: [f32; 4], v: Entity, h: Entity) {
     let [x, y, w, ht] = cell;
     for (bar, pos, len) in [(v, y, ht), (h, x, w)] {
-        let Some(r) = world.get::<UiRange>(bar).copied() else {
+        let Some(r) = registry.get::<UiRange>(bar).copied() else {
             continue;
         };
         let from = r.value as i32;
@@ -1044,18 +1044,18 @@ fn reveal(world: &mut World, cell: [f32; 4], v: Entity, h: Entity) {
             None
         };
         if let Some(t) = target {
-            let _ = range::set(world, bar, t, Some(events::CAUSE_API));
+            let _ = range::set(registry, bar, t, Some(events::CAUSE_API));
         }
     }
 }
 
 /// Anchors the bars inside the panel margins as Godot does on each draw: the vertical one at
 /// the end side above the horizontal one, the horizontal one along the bottom.
-fn place_bars(world: &mut World, e: Entity, v: Entity, h: Entity, rtl: bool) -> bool {
-    let [ml, mt, mr, mb] = margins(world, e);
+fn place_bars(registry: &mut Registry, e: Entity, v: Entity, h: Entity, rtl: bool) -> bool {
+    let [ml, mt, mr, mb] = margins(registry, e);
     let room = |b: Entity| {
-        if shown(world, b) {
-            layout::arrangers::kid(world, b).bound_min()
+        if shown(registry, b) {
+            layout::arrangers::kid(registry, b).bound_min()
         } else {
             [0.0; 2]
         }
@@ -1075,9 +1075,9 @@ fn place_bars(world: &mut World, e: Entity, v: Entity, h: Entity, rtl: bool) -> 
             [lm, -hmin[1] - mb, -rm - vmin[0], -mb],
         ),
     ] {
-        let p = *world.get::<UiPlace>(bar).unwrap();
+        let p = *registry.get::<UiPlace>(bar).unwrap();
         changed |= put(
-            world,
+            registry,
             bar,
             UiPlace {
                 anchors,
@@ -1090,15 +1090,15 @@ fn place_bars(world: &mut World, e: Entity, v: Entity, h: Entity, rtl: bool) -> 
 }
 
 /// Writes each item's `look` from the list's state, focus and grid.
-fn write_looks(world: &mut World, e: Entity, l: &UiItemList, g: &Grid) {
-    let s = state(world, e);
-    let focus = world
+fn write_looks(registry: &mut Registry, e: Entity, l: &UiItemList, g: &Grid) {
+    let s = state(registry, e);
+    let focus = registry
         .get::<UiState>(e)
         .is_some_and(|st| st.flags & STATE_FOCUS_VISIBLE != 0);
     let cursor_mode = l.select_mode != LIST_SELECT_SINGLE;
     let guides = l.icon_mode != ICON_MODE_TOP;
-    for (i, it) in list_items(world, e).into_iter().enumerate() {
-        let Some(&old) = world.get::<UiListItem>(it) else {
+    for (i, it) in list_items(registry, e).into_iter().enumerate() {
+        let Some(&old) = registry.get::<UiListItem>(it) else {
             continue;
         };
         let mut look = 0;
@@ -1114,39 +1114,39 @@ fn write_looks(world: &mut World, e: Entity, l: &UiItemList, g: &Grid) {
         if guides && i as i64 >= g.columns && i as i64 % g.columns == 0 {
             look |= LOOK_GUIDE;
         }
-        put(world, it, UiListItem { look, ..old });
+        put(registry, it, UiListItem { look, ..old });
     }
 }
 
 // ---- input ----
 
-pub(crate) fn now(world: &World) -> f64 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+pub(crate) fn now(registry: &Registry) -> f64 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
-pub(crate) fn modifiers(world: &World) -> u32 {
+pub(crate) fn modifiers(registry: &Registry) -> u32 {
     // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
-    world
+    registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<KeyboardState>(p))
+        .and_then(|p| registry.get::<KeyboardState>(p))
         .map_or(0, |k| k.modifiers)
 }
 
-pub(crate) fn command_held(world: &World) -> bool {
+pub(crate) fn command_held(registry: &Registry) -> bool {
     let bit = if luna_platform::command_is_meta() {
         MOD_META
     } else {
         MOD_CTRL
     };
-    modifiers(world) & bit != 0
+    modifiers(registry) & bit != 0
 }
 
 /// Godot's mouse button index of a button symbol (left 1, right 2, middle 3, back 8,
 /// forward 9).
-pub(crate) fn button_index(world: &World, code: u32) -> i64 {
-    match world.symbol_name(Symbol(code)) {
+pub(crate) fn button_index(registry: &Registry, code: u32) -> i64 {
+    match registry.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,
         Some("Middle") => 3,
@@ -1158,7 +1158,7 @@ pub(crate) fn button_index(world: &World, code: u32) -> i64 {
 
 /// Emits `kind` from list `l` about item `it` (`item`, `i0` its index).
 fn emit_item(
-    world: &mut World,
+    registry: &mut Registry,
     l: Entity,
     kind: &str,
     cause: u32,
@@ -1166,24 +1166,24 @@ fn emit_item(
     i1: i64,
     f: [f32; 2],
 ) {
-    let index = list_items(world, l).iter().position(|&x| x == it);
-    let mut ev = events::event(world, kind, cause, l);
+    let index = list_items(registry, l).iter().position(|&x| x == it);
+    let mut ev = events::event(registry, kind, cause, l);
     ev.item = Some(it);
     ev.i = [index.map_or(-1, |i| i as i64), i1];
     ev.f[0] = f[0] as f64;
     ev.f[1] = f[1] as f64;
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
 /// The item of list `e` under point `p` of its rect space (Godot's exact
 /// `get_item_at_position`): the last item of each row reaches the list's end.
-pub fn item_at_position(world: &World, e: Entity, p: [f32; 2]) -> Option<Entity> {
-    let (_, g) = current_grid(world, e)?;
-    let size = size_of(world, e);
-    let rtl = is_rtl(world, e);
-    let items = list_items(world, e);
+pub fn item_at_position(registry: &Registry, e: Entity, p: [f32; 2]) -> Option<Entity> {
+    let (_, g) = current_grid(registry, e)?;
+    let size = size_of(registry, e);
+    let rtl = is_rtl(registry, e);
+    let items = list_items(registry, e);
     items.into_iter().enumerate().find_map(|(i, it)| {
-        let r = world.get::<UiRect>(it)?;
+        let r = registry.get::<UiRect>(it)?;
         let [mut x, y] = r.position;
         let [mut w, h] = r.size;
         if i as i64 % g.columns == g.columns - 1 {
@@ -1210,36 +1210,36 @@ fn pointer_cause(r: &InputEvent) -> u32 {
 /// Pointer input on item list `e` (Godot's `gui_input` for the mouse): motion tracks the
 /// hovered item, presses select and emit the click events, the wheel and pan gestures scroll.
 /// Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    let Some(&l) = world.get::<UiItemList>(e) else {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    let Some(&l) = registry.get::<UiItemList>(e) else {
         return false;
     };
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = pointer_cause(r);
-    let mut s = state(world, e);
+    let mut s = state(registry, e);
     match r.kind {
         INPUT_POINTER_MOVED => {
             if s.deferred.is_some() {
                 s.deferred = None;
             } else {
-                s.hovered = item_at_position(world, e, p);
+                s.hovered = item_at_position(registry, e, p);
             }
-            put(world, e, s);
+            put(registry, e, s);
             false
         }
         INPUT_MOUSE_BUTTON => {
-            let button = button_index(world, r.code);
+            let button = button_index(registry, r.code);
             if r.flags & INPUT_PRESSED == 0 {
                 if button == 1
                     && let Some(d) = s.deferred
                 {
-                    select(world, e, d, true);
-                    emit_item(world, e, "multi_selected", cause, d, 1, [0.0; 2]);
-                    let s = state(world, e);
+                    select(registry, e, d, true);
+                    emit_item(registry, e, "multi_selected", cause, d, 1, [0.0; 2]);
+                    let s = state(registry, e);
                     put(
-                        world,
+                        registry,
                         e,
                         UiItemListState {
                             deferred: None,
@@ -1249,18 +1249,18 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
                 }
                 return false;
             }
-            press(world, e, &l, button, p, at, cause);
+            press(registry, e, &l, button, p, at, cause);
             false
         }
-        INPUT_WHEEL => wheel(world, e, r, cause),
+        INPUT_WHEEL => wheel(registry, e, r, cause),
         INPUT_PAN => {
-            let Some([v, h]) = find_parts(world, e) else {
+            let Some([v, h]) = find_parts(registry, e) else {
                 return false;
             };
             for (bar, d) in [(v, r.dy), (h, r.dx)] {
-                let r = world.get::<UiRange>(bar).copied().unwrap_or_default();
+                let r = registry.get::<UiRange>(bar).copied().unwrap_or_default();
                 let to = r.value + r.page * d as f64 / PAGE_DIVISOR;
-                let _ = range::set(world, bar, to, Some(cause));
+                let _ = range::set(registry, bar, to, Some(cause));
             }
             false
         }
@@ -1270,7 +1270,7 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 
 /// A button press at `p` (Godot's mouse-press rules, in their order).
 fn press(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     l: &UiItemList,
     button: i64,
@@ -1278,9 +1278,9 @@ fn press(
     at: [f32; 2],
     cause: u32,
 ) {
-    clear_search(world, e);
-    let mut s = state(world, e);
-    let t = now(world);
+    clear_search(registry, e);
+    let mut s = state(registry, e);
+    let t = now(registry);
     let mut double = false;
     if button == 1 {
         let near = (at[0] - s.click_at[0]).hypot(at[1] - s.click_at[1]) < DOUBLE_CLICK_DISTANCE;
@@ -1290,20 +1290,20 @@ fn press(
     } else {
         s.clicked = false;
     }
-    put(world, e, s);
-    let Some(it) = item_at_position(world, e, p) else {
-        let mut ev = events::event(world, "empty_clicked", cause, e);
+    put(registry, e, s);
+    let Some(it) = item_at_position(registry, e, p) else {
+        let mut ev = events::event(registry, "empty_clicked", cause, e);
         ev.i[1] = button;
         ev.f[0] = p[0] as f64;
         ev.f[1] = p[1] as f64;
-        events::emit(world, ev, &[]);
+        events::emit(registry, ev, &[]);
         return;
     };
-    let i = item(world, it);
+    let i = item(registry, it);
     let selects = button == 1 || l.allow_rmb_select && button == 2;
     if !selects {
         if !i.disabled {
-            emit_item(world, e, "item_clicked", cause, it, button, p);
+            emit_item(registry, e, "item_clicked", cause, it, button, p);
         }
         return;
     }
@@ -1311,15 +1311,15 @@ fn press(
         return;
     }
     let mode = l.select_mode;
-    let command = command_held(world);
-    let shift = modifiers(world) & MOD_SHIFT != 0;
-    let items = list_items(world, e);
+    let command = command_held(registry);
+    let shift = modifiers(registry) & MOD_SHIFT != 0;
+    let items = list_items(registry, e);
     let current = s.current.and_then(|c| items.iter().position(|&x| x == c));
     let at_index = items.iter().position(|&x| x == it).unwrap_or(0);
     if mode == LIST_SELECT_MULTI && i.selected && command {
-        deselect(world, e, it, mode);
-        emit_item(world, e, "multi_selected", cause, it, 0, [0.0; 2]);
-        emit_item(world, e, "item_clicked", cause, it, button, p);
+        deselect(registry, e, it, mode);
+        emit_item(registry, e, "multi_selected", cause, it, 0, [0.0; 2]);
+        emit_item(registry, e, "item_clicked", cause, it, button, p);
         return;
     }
     if mode == LIST_SELECT_MULTI
@@ -1327,23 +1327,23 @@ fn press(
         && let Some(c) = current.filter(|&c| c != at_index)
     {
         for &j in &items[c.min(at_index)..=c.max(at_index)] {
-            if !can_select(world, j) {
+            if !can_select(registry, j) {
                 continue;
             }
-            let was = item(world, j).selected;
-            select(world, e, j, false);
+            let was = item(registry, j).selected;
+            select(registry, e, j, false);
             if !was {
-                emit_item(world, e, "multi_selected", cause, j, 1, [0.0; 2]);
+                emit_item(registry, e, "multi_selected", cause, j, 1, [0.0; 2]);
             }
         }
-        emit_item(world, e, "item_clicked", cause, it, button, p);
+        emit_item(registry, e, "item_clicked", cause, it, button, p);
         return;
     }
     if !double && !command && mode == LIST_SELECT_MULTI && i.selectable && i.selected && button == 1
     {
-        let s = state(world, e);
+        let s = state(registry, e);
         put(
-            world,
+            registry,
             e,
             UiItemListState {
                 deferred: Some(it),
@@ -1356,66 +1356,66 @@ fn press(
         if i.selectable {
             let on = !i.selected;
             if on {
-                select(world, e, it, false);
+                select(registry, e, it, false);
             } else {
-                deselect(world, e, it, mode);
+                deselect(registry, e, it, mode);
             }
-            set_current_raw(world, e, Some(it));
-            emit_item(world, e, "multi_selected", cause, it, on as i64, [0.0; 2]);
+            set_current_raw(registry, e, Some(it));
+            emit_item(registry, e, "multi_selected", cause, it, on as i64, [0.0; 2]);
         }
     } else if i.selectable && (!i.selected || l.allow_reselect) {
-        select(world, e, it, mode == LIST_SELECT_SINGLE || !command);
+        select(registry, e, it, mode == LIST_SELECT_SINGLE || !command);
         if mode == LIST_SELECT_SINGLE {
-            emit_item(world, e, "item_selected", cause, it, 0, [0.0; 2]);
+            emit_item(registry, e, "item_selected", cause, it, 0, [0.0; 2]);
         } else {
-            emit_item(world, e, "multi_selected", cause, it, 1, [0.0; 2]);
+            emit_item(registry, e, "multi_selected", cause, it, 1, [0.0; 2]);
         }
     }
-    emit_item(world, e, "item_clicked", cause, it, button, p);
+    emit_item(registry, e, "item_clicked", cause, it, button, p);
     if button == 1 && double {
-        emit_item(world, e, "item_activated", cause, it, 0, [0.0; 2]);
+        emit_item(registry, e, "item_activated", cause, it, 0, [0.0; 2]);
     }
 }
 
 /// The wheel scrolls an eighth of a page per line, vertically unless Shift is held or the
 /// vertical bar is hidden. Returns whether a bar moved.
-fn wheel(world: &mut World, e: Entity, r: &InputEvent, cause: u32) -> bool {
-    let Some([v, h]) = find_parts(world, e) else {
+fn wheel(registry: &mut Registry, e: Entity, r: &InputEvent, cause: u32) -> bool {
+    let Some([v, h]) = find_parts(registry, e) else {
         return false;
     };
-    let before = [bar_value(world, v), bar_value(world, h)];
-    let shift = modifiers(world) & MOD_SHIFT != 0;
-    let by_pages = |world: &mut World, bar: Entity, lines: f64| {
-        let page = world.get::<UiRange>(bar).map_or(0.0, |r| r.page);
-        range::scroll(world, bar, page / PAGE_DIVISOR * lines, cause);
+    let before = [bar_value(registry, v), bar_value(registry, h)];
+    let shift = modifiers(registry) & MOD_SHIFT != 0;
+    let by_pages = |registry: &mut Registry, bar: Entity, lines: f64| {
+        let page = registry.get::<UiRange>(bar).map_or(0.0, |r| r.page);
+        range::scroll(registry, bar, page / PAGE_DIVISOR * lines, cause);
     };
     if r.dy != 0.0 {
-        let bar = if shift || !shown(world, v) { h } else { v };
-        by_pages(world, bar, -r.dy as f64);
+        let bar = if shift || !shown(registry, v) { h } else { v };
+        by_pages(registry, bar, -r.dy as f64);
     }
     if r.dx != 0.0 {
-        let bar = if shift || !shown(world, h) { v } else { h };
-        by_pages(world, bar, r.dx as f64);
+        let bar = if shift || !shown(registry, h) { v } else { h };
+        by_pages(registry, bar, r.dx as f64);
     }
-    [bar_value(world, v), bar_value(world, h)] != before
+    [bar_value(registry, v), bar_value(registry, h)] != before
 }
 
-fn clear_search(world: &mut World, e: Entity) {
-    let id = world.register_blob(SEARCH_BLOB);
-    if world.blob(e, id).is_some_and(|b| !b.is_empty()) {
-        world.set_blob(e, id, vec![]);
+fn clear_search(registry: &mut Registry, e: Entity) {
+    let id = registry.register_blob(SEARCH_BLOB);
+    if registry.blob(e, id).is_some_and(|b| !b.is_empty()) {
+        registry.set_blob(e, id, vec![]);
     }
 }
 
-fn search_text(world: &World, e: Entity) -> String {
-    let id = world.blob_id(SEARCH_BLOB);
-    let b = id.and_then(|id| world.blob(e, id)).unwrap_or_default();
+fn search_text(registry: &Registry, e: Entity) -> String {
+    let id = registry.blob_id(SEARCH_BLOB);
+    let b = id.and_then(|id| registry.blob(e, id)).unwrap_or_default();
     String::from_utf8_lossy(b).into_owned()
 }
 
-fn item_text(world: &World, it: Entity) -> String {
-    let id = world.blob_id(TEXT_BLOB);
-    let b = id.and_then(|id| world.blob(it, id)).unwrap_or_default();
+fn item_text(registry: &Registry, it: Entity) -> String {
+    let id = registry.blob_id(TEXT_BLOB);
+    let b = id.and_then(|id| registry.blob(it, id)).unwrap_or_default();
     String::from_utf8_lossy(b).into_owned()
 }
 
@@ -1428,11 +1428,11 @@ fn key_cause(r: &InputEvent) -> u32 {
 }
 
 /// The character a key record types, for the type-ahead search.
-fn typed(world: &World, r: &InputEvent) -> Option<char> {
+fn typed(registry: &Registry, r: &InputEvent) -> Option<char> {
     if r.kind != INPUT_KEY || r.flags & (MOD_CTRL | MOD_META | MOD_ALT) != 0 {
         return None;
     }
-    let name = world.symbol_name(Symbol(r.key))?;
+    let name = registry.symbol_name(Symbol(r.key))?;
     let mut chars = name.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) if !c.is_control() => Some(c),
@@ -1445,20 +1445,20 @@ fn typed(world: &World, r: &InputEvent) -> Option<char> {
 /// selection, `ui_select` toggles, `ui_accept` activates, `ui_menu` clicks. `matches(name,
 /// echo)` tells whether the record is that action. Returns whether it took the record.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    let Some(&l) = world.get::<UiItemList>(e) else {
+    let Some(&l) = registry.get::<UiItemList>(e) else {
         return false;
     };
     let pressed = r.flags & INPUT_PRESSED != 0;
     let echo = r.flags & INPUT_REPEAT != 0;
-    if r.kind == INPUT_KEY && !pressed && world.symbol_name(Symbol(r.key)) == Some("Shift") {
-        let s = state(world, e);
+    if r.kind == INPUT_KEY && !pressed && registry.symbol_name(Symbol(r.key)) == Some("Shift") {
+        let s = state(registry, e);
         put(
-            world,
+            registry,
             e,
             UiItemListState {
                 shift_anchor: None,
@@ -1466,59 +1466,59 @@ pub(crate) fn key(
             },
         );
     }
-    let items = list_items(world, e);
+    let items = list_items(registry, e);
     if !pressed || items.is_empty() {
         return false;
     }
-    let Some((_, g)) = current_grid(world, e) else {
+    let Some((_, g)) = current_grid(registry, e) else {
         return false;
     };
     let cause = key_cause(r);
     let n = items.len() as i64;
     let cols = g.columns;
     let mode = l.select_mode;
-    let s = state(world, e);
+    let s = state(registry, e);
     let current = s
         .current
         .and_then(|c| items.iter().position(|&x| x == c))
         .map_or(-1, |c| c as i64);
     let shift = r.flags & MOD_SHIFT != 0;
     let multi = mode == LIST_SELECT_MULTI;
-    let ok = |w: &World, i: i64| i >= 0 && i < n && can_select(w, items[i as usize]);
+    let ok = |w: &Registry, i: i64| i >= 0 && i < n && can_select(w, items[i as usize]);
     // Moves the current item to `i`, scrolls to it and reports it in single mode.
-    let go = |world: &mut World, i: i64| {
+    let go = |registry: &mut Registry, i: i64| {
         let it = items[i as usize];
-        set_current(world, e, it, mode);
-        let _ = ensure_current_item_visible(world, e);
+        set_current(registry, e, it, mode);
+        let _ = ensure_current_item_visible(registry, e);
         if mode == LIST_SELECT_SINGLE {
-            emit_item(world, e, "item_selected", cause, it, 0, [0.0; 2]);
+            emit_item(registry, e, "item_selected", cause, it, 0, [0.0; 2]);
         }
     };
-    let mut is = |world: &mut World, name: &str, allow_echo: bool| {
-        (allow_echo || !echo) && matches(world, name)
+    let mut is = |registry: &mut Registry, name: &str, allow_echo: bool| {
+        (allow_echo || !echo) && matches(registry, name)
     };
-    if is(world, "ui_menu", true) && current != -1 && l.allow_rmb_select {
+    if is(registry, "ui_menu", true) && current != -1 && l.allow_rmb_select {
         let it = items[current as usize];
-        if item(world, it).disabled {
+        if item(registry, it).disabled {
             return false;
         }
-        let pos = world.get::<UiRect>(it).map_or([0.0; 2], |r| r.position);
-        emit_item(world, e, "item_clicked", cause, it, 2, pos);
+        let pos = registry.get::<UiRect>(it).map_or([0.0; 2], |r| r.position);
+        emit_item(registry, e, "item_clicked", cause, it, 2, pos);
         return true;
     }
-    let search = search_text(world, e);
-    let searching = !search.is_empty() && now(world) - s.search_time < SEARCH_INTERVAL * 2.0;
-    let type_ahead = |world: &mut World, range: Vec<i64>| {
+    let search = search_text(registry, e);
+    let searching = !search.is_empty() && now(registry) - s.search_time < SEARCH_INTERVAL * 2.0;
+    let type_ahead = |registry: &mut Registry, range: Vec<i64>| {
         let hit = range
             .into_iter()
-            .find(|&i| ok(world, i) && item_text(world, items[i as usize]).starts_with(&search));
+            .find(|&i| ok(registry, i) && item_text(registry, items[i as usize]).starts_with(&search));
         if let Some(i) = hit {
-            go(world, i);
+            go(registry, i);
         }
     };
-    if multi && shift && is(world, "ui_up", false) {
+    if multi && shift && is(registry, "ui_up", false) {
         shift_range(
-            world,
+            registry,
             e,
             &items,
             current,
@@ -1527,119 +1527,119 @@ pub(crate) fn key(
         );
         return true;
     }
-    if is(world, "ui_up", true) {
+    if is(registry, "ui_up", true) {
         if searching {
-            type_ahead(world, (0..current).rev().collect());
+            type_ahead(registry, (0..current).rev().collect());
             return true;
         }
         if current >= cols {
             let mut next = current - cols;
-            while next >= 0 && !ok(world, next) {
+            while next >= 0 && !ok(registry, next) {
                 next -= cols;
             }
             if next >= 0 {
-                go(world, next);
+                go(registry, next);
             }
             return true;
         }
         return false;
     }
-    if multi && shift && is(world, "ui_down", false) {
+    if multi && shift && is(registry, "ui_down", false) {
         let to = (current + l.max_columns as i64).min(n - 1);
-        shift_range(world, e, &items, current, to, cause);
+        shift_range(registry, e, &items, current, to, cause);
         return true;
     }
-    if is(world, "ui_down", true) {
+    if is(registry, "ui_down", true) {
         if searching {
-            type_ahead(world, (current + 1..n).collect());
+            type_ahead(registry, (current + 1..n).collect());
             return true;
         }
         if current < n - cols {
             let mut next = current + cols;
-            while next < n && !ok(world, next) {
+            while next < n && !ok(registry, next) {
                 next += cols;
             }
             if next < n {
-                go(world, next);
+                go(registry, next);
             }
             return true;
         }
         return false;
     }
     for (name, dir) in [("ui_page_up", -1), ("ui_page_down", 1)] {
-        if is(world, name, true) {
-            clear_search(world, e);
+        if is(registry, name, true) {
+            clear_search(registry, e);
             for k in (1..=4).rev() {
                 let i = current + dir * cols.saturating_mul(k);
-                if ok(world, i) {
-                    go(world, i);
+                if ok(registry, i) {
+                    go(registry, i);
                     return true;
                 }
             }
             return false;
         }
     }
-    if multi && shift && is(world, "ui_left", false) {
-        shift_range(world, e, &items, current, (current - 1).max(0), cause);
+    if multi && shift && is(registry, "ui_left", false) {
+        shift_range(registry, e, &items, current, (current - 1).max(0), cause);
         return true;
     }
-    if is(world, "ui_left", true) {
-        clear_search(world, e);
+    if is(registry, "ui_left", true) {
+        clear_search(registry, e);
         if current % cols != 0 {
             let row = current / cols;
             let mut next = current - 1;
-            while next >= 0 && !ok(world, next) {
+            while next >= 0 && !ok(registry, next) {
                 next -= 1;
             }
             if next >= 0 && next / cols == row {
-                go(world, next);
+                go(registry, next);
             }
             return true;
         }
         return false;
     }
-    if multi && shift && is(world, "ui_right", false) {
-        shift_range(world, e, &items, current, (current + 1).min(n - 1), cause);
+    if multi && shift && is(registry, "ui_right", false) {
+        shift_range(registry, e, &items, current, (current + 1).min(n - 1), cause);
         return true;
     }
-    if is(world, "ui_right", true) {
-        clear_search(world, e);
+    if is(registry, "ui_right", true) {
+        clear_search(registry, e);
         if current % cols != cols - 1 && current + 1 < n {
             let row = current / cols;
             let mut next = current + 1;
-            while next < n && !ok(world, next) {
+            while next < n && !ok(registry, next) {
                 next += 1;
             }
             if next < n && next / cols == row {
-                go(world, next);
+                go(registry, next);
             }
             return true;
         }
         return false;
     }
-    if is(world, "ui_cancel", true) {
-        clear_search(world, e);
+    if is(registry, "ui_cancel", true) {
+        clear_search(registry, e);
         return false;
     }
-    if mode != LIST_SELECT_SINGLE && is(world, "ui_select", true) {
+    if mode != LIST_SELECT_SINGLE && is(registry, "ui_select", true) {
         if current >= 0 {
             let it = items[current as usize];
-            let i = item(world, it);
-            if can_select(world, it) && !i.selected {
-                select(world, e, it, false);
-                emit_item(world, e, "multi_selected", cause, it, 1, [0.0; 2]);
+            let i = item(registry, it);
+            if can_select(registry, it) && !i.selected {
+                select(registry, e, it, false);
+                emit_item(registry, e, "multi_selected", cause, it, 1, [0.0; 2]);
             } else if i.selected {
-                deselect(world, e, it, mode);
-                emit_item(world, e, "multi_selected", cause, it, 0, [0.0; 2]);
+                deselect(registry, e, it, mode);
+                emit_item(registry, e, "multi_selected", cause, it, 0, [0.0; 2]);
             }
         }
         return false;
     }
-    if is(world, "ui_accept", true) {
-        clear_search(world, e);
-        if current >= 0 && !item(world, items[current as usize]).disabled {
+    if is(registry, "ui_accept", true) {
+        clear_search(registry, e);
+        if current >= 0 && !item(registry, items[current as usize]).disabled {
             emit_item(
-                world,
+                registry,
                 e,
                 "item_activated",
                 cause,
@@ -1651,20 +1651,20 @@ pub(crate) fn key(
         return false;
     }
     if l.allow_search
-        && let Some(c) = typed(world, r)
+        && let Some(c) = typed(registry, r)
     {
-        type_search(world, e, &items, current, c, mode, cause);
+        type_search(registry, e, &items, current, c, mode, cause);
     }
     false
 }
 
 /// Godot's `_shift_range_select`: selects every item between the anchor and `to`, deselects
 /// the selected ones outside, in index order, and makes `to` current.
-fn shift_range(world: &mut World, e: Entity, items: &[Entity], from: i64, to: i64, cause: u32) {
+fn shift_range(registry: &mut Registry, e: Entity, items: &[Entity], from: i64, to: i64, cause: u32) {
     if from < 0 || to < 0 {
         return;
     }
-    let mut s = state(world, e);
+    let mut s = state(registry, e);
     let anchor = match s
         .shift_anchor
         .and_then(|a| items.iter().position(|&x| x == a))
@@ -1677,19 +1677,19 @@ fn shift_range(world: &mut World, e: Entity, items: &[Entity], from: i64, to: i6
     };
     s.current = Some(items[to as usize]);
     s.ensure_visible = true;
-    put(world, e, s);
+    put(registry, e, s);
     let (lo, hi) = (anchor.min(to), anchor.max(to));
     for (i, &it) in items.iter().enumerate() {
         let i = i as i64;
-        let was = item(world, it).selected;
+        let was = item(registry, it).selected;
         if (lo..=hi).contains(&i) {
-            if !was && can_select(world, it) {
-                set_selected(world, it, true);
-                emit_item(world, e, "multi_selected", cause, it, 1, [0.0; 2]);
+            if !was && can_select(registry, it) {
+                set_selected(registry, it, true);
+                emit_item(registry, e, "multi_selected", cause, it, 1, [0.0; 2]);
             }
         } else if was {
-            set_selected(world, it, false);
-            emit_item(world, e, "multi_selected", cause, it, 0, [0.0; 2]);
+            set_selected(registry, it, false);
+            emit_item(registry, e, "multi_selected", cause, it, 0, [0.0; 2]);
         }
     }
 }
@@ -1697,7 +1697,7 @@ fn shift_range(world: &mut World, e: Entity, items: &[Entity], from: i64, to: i6
 /// A typed character extends the type-ahead text (a repeated single character cycles) and
 /// moves to the next item whose text starts with it, ignoring case, wrapping around.
 fn type_search(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     items: &[Entity],
     current: i64,
@@ -1705,19 +1705,19 @@ fn type_search(
     mode: u8,
     cause: u32,
 ) {
-    let t = now(world);
-    let mut s = state(world, e);
-    let mut search = search_text(world, e);
+    let t = now(registry);
+    let mut s = state(registry, e);
+    let mut search = search_text(registry, e);
     if t - s.search_time > SEARCH_INTERVAL {
         search.clear();
     }
     s.search_time = t;
-    put(world, e, s);
+    put(registry, e, s);
     if search != c.to_string() {
         search.push(c);
     }
-    let id = world.register_blob(SEARCH_BLOB);
-    world.set_blob(e, id, search.clone().into_bytes());
+    let id = registry.register_blob(SEARCH_BLOB);
+    registry.set_blob(e, id, search.clone().into_bytes());
     let n = items.len() as i64;
     let lower = search.to_lowercase();
     let mut i = current + 1;
@@ -1731,15 +1731,15 @@ fn type_search(
         if i == current {
             break;
         }
-        if item_text(world, items[i as usize])
+        if item_text(registry, items[i as usize])
             .to_lowercase()
             .starts_with(&lower)
         {
             let it = items[i as usize];
-            set_current(world, e, it, mode);
-            let _ = ensure_current_item_visible(world, e);
+            set_current(registry, e, it, mode);
+            let _ = ensure_current_item_visible(registry, e);
             if mode == LIST_SELECT_SINGLE {
-                emit_item(world, e, "item_selected", cause, it, 0, [0.0; 2]);
+                emit_item(registry, e, "item_selected", cause, it, 0, [0.0; 2]);
             }
             break;
         }
@@ -1750,31 +1750,31 @@ fn type_search(
 // ---- drawing ----
 
 /// Whether node `e` draws as an item list or a list item.
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiItemList>(e).is_some() || world.get::<UiListItem>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiItemList>(e).is_some() || registry.get::<UiListItem>(e).is_some()
 }
 
 /// Whether `e` is an item of an item list (its text is placed by the list).
-pub(crate) fn is_item(world: &World, e: Entity) -> bool {
-    world.get::<UiListItem>(e).is_some() && parent_list(world, e).is_some()
+pub(crate) fn is_item(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiListItem>(e).is_some() && parent_list(registry, e).is_some()
 }
 
-fn parent_list(world: &World, it: Entity) -> Option<(Entity, UiItemList)> {
-    let l = tree::parent(world, it)?;
-    Some((l, *world.get::<UiItemList>(l)?))
+fn parent_list(registry: &Registry, it: Entity) -> Option<(Entity, UiItemList)> {
+    let l = tree::parent(registry, it)?;
+    Some((l, *registry.get::<UiItemList>(l)?))
 }
 
 /// The node an item's text style comes from: its list.
-pub(crate) fn style_source(world: &World, e: Entity) -> Option<Entity> {
-    world.get::<UiListItem>(e)?;
-    parent_list(world, e).map(|(l, _)| l)
+pub(crate) fn style_source(registry: &Registry, e: Entity) -> Option<Entity> {
+    registry.get::<UiListItem>(e)?;
+    parent_list(registry, e).map(|(l, _)| l)
 }
 
 /// The colour of an item's text: its custom colour, else the list's for its state; half
 /// alpha while disabled.
-pub(crate) fn text_color(world: &World, e: Entity) -> Option<[f32; 4]> {
-    let i = world.get::<UiListItem>(e)?;
-    let (l, _) = parent_list(world, e)?;
+pub(crate) fn text_color(registry: &Registry, e: Entity) -> Option<[f32; 4]> {
+    let i = registry.get::<UiListItem>(e)?;
+    let (l, _) = parent_list(registry, e)?;
     let hovered = i.look & LOOK_HOVERED != 0;
     let mut c = if i.custom_fg[3] > 0.0 {
         i.custom_fg
@@ -1785,7 +1785,7 @@ pub(crate) fn text_color(world: &World, e: Entity) -> Option<[f32; 4]> {
             (false, true) => "font_hovered_color",
             _ => "font_color",
         };
-        value(world, l, DATA_COLOR, name).color()
+        value(registry, l, DATA_COLOR, name).color()
     };
     if i.disabled {
         c[3] *= 0.5;
@@ -1800,16 +1800,16 @@ struct ItemLook {
     text: [f32; 3],
 }
 
-fn item_look(world: &World, it: Entity, l: Entity, list: &UiItemList, size: [f32; 2]) -> ItemLook {
-    let i = item(world, it);
-    let hsep = int(world, l, "h_separation").max(0.0);
-    let vsep = int(world, l, "v_separation").max(0.0);
+fn item_look(registry: &Registry, it: Entity, l: Entity, list: &UiItemList, size: [f32; 2]) -> ItemLook {
+    let i = item(registry, it);
+    let hsep = int(registry, l, "h_separation").max(0.0);
+    let vsep = int(registry, l, "v_separation").max(0.0);
     let top = list.icon_mode == ICON_MODE_TOP;
-    let width = ItemList::of(world, l, list).width(size_of(world, l));
+    let width = ItemList::of(registry, l, list).width(size_of(registry, l));
     let mut ofs = [0.0f32; 2];
     let mut icon = None;
-    if let Some(s) = icon_box(world, list, &i) {
-        let margin = int(world, l, "icon_margin");
+    if let Some(s) = icon_box(registry, list, &i) {
+        let margin = int(registry, l, "icon_margin");
         let pos = if top {
             ofs[1] = s[1] + margin;
             [((size[0] - s[0]) / 2.0).floor(), (vsep as i32 / 2) as f32]
@@ -1842,34 +1842,34 @@ fn item_look(world: &World, it: Entity, l: Entity, list: &UiItemList, size: [f32
 /// The glyphs of list item `e` at `size`, placed where the list puts its text: under a top
 /// icon, centred; beside a left icon, vertically centred (mirrored under RTL).
 pub(crate) fn text_draws(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let (l, list) = parent_list(world, e)?;
-    if !has_text(world, e) {
+    let (l, list) = parent_list(registry, e)?;
+    if !has_text(registry, e) {
         return None;
     }
-    let look = item_look(world, e, l, &list, size);
+    let look = item_look(registry, e, l, &list, size);
     let [x, mut y, w] = look.text;
     let w = w.max(1.0);
     let area_h = if list.icon_mode == ICON_MODE_TOP {
         1e6
     } else {
-        let h = text_size(world, e, w)[1];
+        let h = text_size(registry, e, w)[1];
         y += (size[1] - h) / 2.0;
         h
     };
-    let (style, mut glyphs) = draws_with(world, e, [w, area_h], Inset::default())?;
-    let x = if is_rtl(world, e) { size[0] - x - w } else { x };
+    let (style, mut glyphs) = draws_with(registry, e, [w, area_h], Inset::default())?;
+    let x = if is_rtl(registry, e) { size[0] - x - w } else { x };
     for g in &mut glyphs {
         g.at = [g.at[0] + x, g.at[1] + y];
     }
     Some((style, glyphs))
 }
 
-fn style_box(world: &World, e: Entity, name: &str) -> Option<Entity> {
-    value(world, e, DATA_STYLEBOX, name).entity()
+fn style_box(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
+    value(registry, e, DATA_STYLEBOX, name).entity()
 }
 
 /// Godot's `_adjust_to_max_size`: `size` fitted into `max`, centred, in whole units.
@@ -1887,27 +1887,27 @@ fn adjust_to_max(size: [f32; 2], max: [f32; 2]) -> [f32; 4] {
 
 /// What a list item draws behind its text: its selected or hovered box and custom
 /// background, the guide line above its row, its icon and the cursor.
-fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
-    let Some((l, list)) = parent_list(world, it) else {
+fn item_drawing(registry: &Registry, it: Entity) -> Vec<u8> {
+    let Some((l, list)) = parent_list(registry, it) else {
         return vec![];
     };
-    let i = item(world, it);
-    let size = size_of(world, it);
+    let i = item(registry, it);
+    let size = size_of(registry, it);
     let full = [0.0, 0.0, size[0], size[1]];
-    let rtl = is_rtl(world, l);
+    let rtl = is_rtl(registry, l);
     let focus = i.look & LOOK_FOCUS != 0;
     let hovered = i.look & LOOK_HOVERED != 0;
     let mut d = DrawList::new();
     if i.look & LOOK_GUIDE != 0 {
-        let il = ItemList::of(world, l, &list);
-        let ls = size_of(world, l);
+        let il = ItemList::of(registry, l, &list);
+        let ls = size_of(registry, l);
         let width = il.width(ls);
-        let pos = world.get::<UiRect>(it).map_or([0.0; 2], |r| r.position);
+        let pos = registry.get::<UiRect>(it).map_or([0.0; 2], |r| r.position);
         let mut x0 = il.margins[0];
         if rtl {
             x0 += il.bar_room[0];
         }
-        let color = value(world, l, DATA_COLOR, "guide_color").color();
+        let color = value(registry, l, DATA_COLOR, "guide_color").color();
         d.line(
             [x0 - pos[0], 0.0],
             [x0 + width - pos[0], 0.0],
@@ -1917,11 +1917,11 @@ fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
         );
     }
     let bg = match (i.selected, hovered, focus) {
-        (true, false, true) => style_box(world, l, "selected_focus"),
-        (true, false, false) => style_box(world, l, "selected"),
-        (true, true, true) => style_box(world, l, "hovered_selected_focus"),
-        (true, true, false) => style_box(world, l, "hovered_selected"),
-        (false, true, _) => style_box(world, l, "hovered"),
+        (true, false, true) => style_box(registry, l, "selected_focus"),
+        (true, false, false) => style_box(registry, l, "selected"),
+        (true, true, true) => style_box(registry, l, "hovered_selected_focus"),
+        (true, true, false) => style_box(registry, l, "hovered_selected"),
+        (false, true, _) => style_box(registry, l, "hovered"),
         _ => None,
     };
     if let Some(b) = bg {
@@ -1930,12 +1930,12 @@ fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
     if i.custom_bg[3] > 0.001 {
         d.rect(full, i.custom_bg, true, -1.0, false);
     }
-    if let (Some(t), Some([x, y, w, h])) = (i.icon, item_look(world, it, l, &list, size).icon) {
+    if let (Some(t), Some([x, y, w, h])) = (i.icon, item_look(registry, it, l, &list, size).icon) {
         let mut r = [x, y, w, h];
         let f = list.fixed_icon_size;
         if f[0] > 0
             && f[1] > 0
-            && let Some(own) = icon_size(world, &i)
+            && let Some(own) = icon_size(registry, &i)
         {
             let s = icon_scale(&list);
             let a = adjust_to_max([own[0] * s, own[1] * s], [w, h]);
@@ -1944,7 +1944,7 @@ fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
         if i.icon_transposed {
             r.swap(2, 3);
         }
-        let tex = world.get::<UiTexture>(t).copied();
+        let tex = registry.get::<UiTexture>(t).copied();
         let region = match i.icon_region {
             [_, _, rw, rh] if rw != 0.0 && rh != 0.0 => i.icon_region,
             _ => [
@@ -1965,7 +1965,7 @@ fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
     }
     if i.look & LOOK_CURSOR != 0 {
         let name = if focus { "cursor" } else { "cursor_unfocused" };
-        if let Some(b) = style_box(world, l, name) {
+        if let Some(b) = style_box(registry, l, name) {
             d.style_box(b, full);
         }
     }
@@ -1974,33 +1974,33 @@ fn item_drawing(world: &World, it: Entity) -> Vec<u8> {
 
 /// What an item list draws under its items: its panel, the scroll hints and, while it shows
 /// the focus, the focus box; a list item draws its own look.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiNode>(e).is_none() {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if registry.get::<UiNode>(e).is_none() {
         return vec![];
     }
-    if world.get::<UiListItem>(e).is_some() {
-        return item_drawing(world, e);
+    if registry.get::<UiListItem>(e).is_some() {
+        return item_drawing(registry, e);
     }
-    let Some(l) = world.get::<UiItemList>(e) else {
+    let Some(l) = registry.get::<UiItemList>(e) else {
         return vec![];
     };
-    let size = size_of(world, e);
+    let size = size_of(registry, e);
     let mut d = DrawList::new();
-    if let Some(b) = style_box(world, e, "panel") {
+    if let Some(b) = style_box(registry, e, "panel") {
         d.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
-    let bars = find_parts(world, e);
+    let bars = find_parts(registry, e);
     let range = |i: usize| {
-        bars.and_then(|b| world.get::<UiRange>(b[i]).copied())
+        bars.and_then(|b| registry.get::<UiRange>(b[i]).copied())
             .unwrap_or_default()
     };
     if l.scroll_hint_mode != LIST_HINT_DISABLED
-        && let Some(t) = value(world, e, DATA_ICON, "scroll_hint").entity()
+        && let Some(t) = value(registry, e, DATA_ICON, "scroll_hint").entity()
     {
         let v = range(0);
         let below = v.value < v.max - v.page - 1.0;
-        let th = world.get::<UiTexture>(t).map_or(0.0, |t| t.height as f32);
-        let color = value(world, e, DATA_COLOR, "scroll_hint_color").color();
+        let th = registry.get::<UiTexture>(t).map_or(0.0, |t| t.height as f32);
+        let color = value(registry, e, DATA_COLOR, "scroll_hint_color").color();
         let mode = l.scroll_hint_mode;
         if matches!(mode, LIST_HINT_BOTH | LIST_HINT_TOP) && v.value > 1.0 {
             d.texture_rect(t, [0.0, 0.0, size[0], th], l.tile_scroll_hint, color, false);
@@ -2010,10 +2010,10 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
             d.texture_rect(t, r, l.tile_scroll_hint, color, false);
         }
     }
-    let focus = world
+    let focus = registry
         .get::<UiState>(e)
         .is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0);
-    if focus && let Some(b) = style_box(world, e, "focus") {
+    if focus && let Some(b) = style_box(registry, e, "focus") {
         let h = range(1);
         let w = size[0] - (h.max - h.page) as f32;
         d.style_box(b, [0.0, 0.0, w, size[1]]);

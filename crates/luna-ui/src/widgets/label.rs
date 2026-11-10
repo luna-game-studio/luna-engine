@@ -2,7 +2,7 @@
 //! minimum and desired size, the lines that fit its height, and the glyph draws of its layers
 //! (shadows, stacked shadows, stacked outlines, outline, fill) inside its `normal` style box.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_text::{BreakFlags, FontDb, FontId, GlyphFlags, JustifyFlags, OverrunFlags, ShapedText};
 
 use crate::draw::DrawList;
@@ -34,9 +34,9 @@ pub(crate) struct Inset {
     pub right: f32,
 }
 
-fn inset(world: &World, e: Entity) -> Inset {
-    let entity = value(world, e, DATA_STYLEBOX, "normal").entity();
-    let Some(b) = entity.and_then(|b| StyleBox::get(world, b)) else {
+fn inset(registry: &Registry, e: Entity) -> Inset {
+    let entity = value(registry, e, DATA_STYLEBOX, "normal").entity();
+    let Some(b) = entity.and_then(|b| StyleBox::get(registry, b)) else {
         return Inset::default();
     };
     Inset {
@@ -62,18 +62,18 @@ pub(crate) struct Lines {
 
 impl Lines {
     /// `e`'s lines when it is `width` wide.
-    pub fn new(world: &World, e: Entity, width: f32) -> Option<Lines> {
-        Self::with_inset(world, e, width, inset(world, e))
+    pub fn new(registry: &Registry, e: Entity, width: f32) -> Option<Lines> {
+        Self::with_inset(registry, e, width, inset(registry, e))
     }
 
     /// `e`'s lines when it is `width` wide with the text `inset` from its edges.
-    pub fn with_inset(world: &World, e: Entity, width: f32, inset: Inset) -> Option<Lines> {
-        let s = text::shape(world, e)?;
-        let t = crate::text::read(world)?;
+    pub fn with_inset(registry: &Registry, e: Entity, width: f32, inset: Inset) -> Option<Lines> {
+        let s = text::shape(registry, e)?;
+        let t = crate::text::read(registry)?;
         let db = t.db();
         let label = s.label;
         let font_h = db.metrics(s.style.font, s.style.size).height;
-        let max = world.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
+        let max = registry.get::<UiMeasure>(e).map_or(-1.0, |m| m.max[0]);
         let wraps = label.autowrap != AUTOWRAP_OFF;
         let with_max = wraps && max > 0.0;
         let maximum = ((max - inset.min[0]) as i32).max(1) as f32;
@@ -261,22 +261,22 @@ impl Lines {
 }
 
 /// Label `e`'s content minimum at `width`.
-pub(crate) fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
-    Lines::new(world, e, width).map_or([0.0; 2], |l| l.minimum())
+pub(crate) fn measure(registry: &Registry, e: Entity, width: f32) -> [f32; 2] {
+    Lines::new(registry, e, width).map_or([0.0; 2], |l| l.minimum())
 }
 
 /// Label `e`'s desired size when it has a maximum width: its text unclipped, as wide as the
 /// maximum allows.
-pub(crate) fn desired(world: &World, e: Entity, width: f32) -> Option<[f32; 2]> {
-    world.get::<UiLabel>(e)?;
-    if super::button_look::is_text_button(world, e) {
+pub(crate) fn desired(registry: &Registry, e: Entity, width: f32) -> Option<[f32; 2]> {
+    registry.get::<UiLabel>(e)?;
+    if super::button_look::is_text_button(registry, e) {
         return None;
     }
-    let max = world.get::<UiMeasure>(e)?.max[0];
+    let max = registry.get::<UiMeasure>(e)?.max[0];
     if max < 0.0 {
         return None;
     }
-    let l = Lines::new(world, e, width)?;
+    let l = Lines::new(registry, e, width)?;
     let [iw, ih] = l.inset.min;
     Some([(l.min[0] + iw).min(max.trunc()), l.min[1] + ih])
 }
@@ -438,32 +438,32 @@ impl Lines {
 /// What label `e` draws at `size`: its text style, its glyphs back to front, and its lines when
 /// they can be placed again at another size.
 pub(crate) fn draws(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>, Option<Kept>)> {
-    let l = Lines::with_inset(world, e, size[0], inset(world, e))?;
-    draws_kept(world, e, size, l)
+    let l = Lines::with_inset(registry, e, size[0], inset(registry, e))?;
+    draws_kept(registry, e, size, l)
 }
 
 /// What `e`'s text draws in a box of `size` with the text `inset` from its edges.
 pub(crate) fn draws_with(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     size: [f32; 2],
     inset: Inset,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    draws_lines(world, e, size, Lines::with_inset(world, e, size[0], inset)?)
+    draws_lines(registry, e, size, Lines::with_inset(registry, e, size[0], inset)?)
 }
 
 /// What `e`'s text draws in a box of `size` from its lines `l`, broken at that width.
 pub(crate) fn draws_lines(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     size: [f32; 2],
     l: Lines,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let (style, out, _) = draws_kept(world, e, size, l)?;
+    let (style, out, _) = draws_kept(registry, e, size, l)?;
     Some((style, out))
 }
 
@@ -486,14 +486,14 @@ impl Kept {
 /// [`draws_lines`], with the lines kept when the glyphs follow the box size only by where the
 /// lines are placed.
 pub(crate) fn draws_kept(
-    world: &World,
+    registry: &Registry,
     e: Entity,
     size: [f32; 2],
     mut l: Lines,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>, Option<Kept>)> {
     let shown = l.fitting(size[1]);
-    l.fit(crate::text::read(world)?.db(), shown);
-    let rtl = world
+    l.fit(crate::text::read(registry)?.db(), shown);
+    let rtl = registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let out = emit(&l, size, rtl, shown);
@@ -593,18 +593,18 @@ fn emit(l: &Lines, size: [f32; 2], rtl_layout: bool, shown: usize) -> Vec<GlyphD
 }
 
 /// What a label draws behind its text: its `normal` style box over its rect.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiLabel>(e).is_none()
-        || super::button_look::is_text_button(world, e)
-        || super::item_list::is_item(world, e)
-        || super::text_edit::draw::is_text(world, e)
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    if registry.get::<UiLabel>(e).is_none()
+        || super::button_look::is_text_button(registry, e)
+        || super::item_list::is_item(registry, e)
+        || super::text_edit::draw::is_text(registry, e)
     {
         return vec![];
     }
-    let Some(b) = inset(world, e).entity else {
+    let Some(b) = inset(registry, e).entity else {
         return vec![];
     };
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let mut l = DrawList::new();
     l.style_box(b, [0.0, 0.0, size[0], size[1]]);
     l.to_bytes()

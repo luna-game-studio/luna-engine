@@ -51,7 +51,7 @@ fn is_lcd(p: &UiPrim) -> bool {
 
 /// Puts the painted nodes' new primitives where their old ones were in the order lists and
 /// publishes; false when a walk is needed (then what it changed is rebuilt by the walk).
-pub(super) fn apply(d: &mut Draw, world: &mut World, before: Option<Vec<Before>>) -> bool {
+pub(super) fn apply(d: &mut Draw, registry: &mut Registry, before: Option<Vec<Before>>) -> bool {
     let Some(before) = before else {
         return false;
     };
@@ -63,9 +63,9 @@ pub(super) fn apply(d: &mut Draw, world: &mut World, before: Option<Vec<Before>>
     let roots: Vec<(Entity, i32)> = d
         .published
         .iter()
-        .map(|&r| (r, world.get::<UiRoot>(r).map_or(0, |u| u.layer)))
+        .map(|&r| (r, registry.get::<UiRoot>(r).map_or(0, |u| u.layer)))
         .collect();
-    d.publish(world, &roots, false);
+    d.publish(registry, &roots, false);
     true
 }
 

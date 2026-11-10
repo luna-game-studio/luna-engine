@@ -7,7 +7,7 @@ use luna_ui::text::*;
 fn label(ui: &mut UiTestApp, text: &str) -> luna_ecs::Entity {
     let root = ui.root;
     let e = ui.spawn("label", root);
-    assert!(set_text(ui.world(), e, text));
+    assert!(set_text(ui.registry(), e, text));
     e
 }
 
@@ -49,7 +49,7 @@ fn a_label_grows_past_its_custom_minimum_only_when_nothing_cuts_or_wraps_its_tex
 }
 
 fn shaped(ui: &UiTestApp) -> u32 {
-    luna_ui::layout_stats(&ui.app.world)
+    luna_ui::layout_stats(&ui.app.registry)
         .unwrap()
         .shaped_paragraphs
 }
@@ -63,7 +63,7 @@ fn changing_one_paragraph_of_a_label_reshapes_only_that_paragraph() {
     assert_eq!(shaped(&ui), 4);
     let height = ui.size(a)[1];
 
-    assert!(set_text(ui.world(), a, "first\nchanged\nthird"));
+    assert!(set_text(ui.registry(), a, "first\nchanged\nthird"));
     ui.step();
     assert_eq!(shaped(&ui), 1, "only the changed paragraph");
     assert_eq!(ui.size(a)[1], height);
@@ -71,7 +71,7 @@ fn changing_one_paragraph_of_a_label_reshapes_only_that_paragraph() {
     ui.step();
     assert_eq!(shaped(&ui), 0, "an unchanged frame shapes nothing");
 
-    assert!(set_text(ui.world(), b, "another label, longer"));
+    assert!(set_text(ui.registry(), b, "another label, longer"));
     ui.step();
     assert_eq!(shaped(&ui), 1, "other labels keep theirs");
 }
@@ -90,7 +90,7 @@ fn a_label_is_as_tall_as_its_lines_with_line_spacing_between_them() {
 #[test]
 fn a_label_shows_the_translation_for_the_locale_or_its_language() {
     let mut ui = UiTestApp::new();
-    spawn_translation(ui.world(), "fr", &[("Hi", "Bonjour tout le monde")]);
+    spawn_translation(ui.registry(), "fr", &[("Hi", "Bonjour tout le monde")]);
     let shown = label(&mut ui, "Hi");
     let kept = label(&mut ui, "Hi");
     ui.get_mut::<UiLabel>(kept).auto_translate = false;
@@ -98,12 +98,12 @@ fn a_label_shows_the_translation_for_the_locale_or_its_language() {
     let narrow = ui.size(shown)[0];
     assert_eq!(ui.size(kept)[0], narrow, "no catalog for en");
 
-    set_locale(ui.world(), "fr_CA");
+    set_locale(ui.registry(), "fr_CA");
     ui.step();
     assert!(ui.size(shown)[0] > 2.0 * narrow, "fr_CA falls back to fr");
     assert_eq!(ui.size(kept)[0], narrow, "auto-translate off");
 
-    spawn_translation(ui.world(), "fr_CA", &[("Hi", "Allo")]);
+    spawn_translation(ui.registry(), "fr_CA", &[("Hi", "Allo")]);
     ui.step();
     let allo = ui.size(shown)[0];
     assert!(
@@ -118,10 +118,10 @@ fn a_label_uses_its_settings_font_and_size() {
     let plain = label(&mut ui, "Hello");
     let big = label(&mut ui, "Hello");
     let font = spawn_font(
-        ui.world(),
+        ui.registry(),
         include_bytes!("../../luna-text/tests/fonts/Inter_Regular.woff2").to_vec(),
     );
-    let settings = ui.world().spawn((UiLabelSettings {
+    let settings = ui.registry().spawn((UiLabelSettings {
         font: Some(font),
         font_size: 32.0,
         ..UiLabelSettings::default()
@@ -132,12 +132,12 @@ fn a_label_uses_its_settings_font_and_size() {
     assert!(b[0] > 1.5 * p[0] && b[1] > 1.5 * p[1], "{p:?} {b:?}");
 
     // A font that fails to load leaves the label on the default font.
-    let broken = spawn_font(ui.world(), b"not a font".to_vec());
-    ui.world()
+    let broken = spawn_font(ui.registry(), b"not a font".to_vec());
+    ui.registry()
         .get_mut::<UiLabelSettings>(settings)
         .unwrap()
         .font = Some(broken);
-    ui.world()
+    ui.registry()
         .get_mut::<UiLabelSettings>(settings)
         .unwrap()
         .font_size = 16.0;
@@ -149,16 +149,16 @@ fn a_label_uses_its_settings_font_and_size() {
 fn a_font_variation_shares_its_base_and_relayouts_its_labels_when_changed() {
     let mut ui = UiTestApp::new();
     let base = spawn_font(
-        ui.world(),
+        ui.registry(),
         include_bytes!("../../luna-text/tests/fonts/Inter_Regular.woff2").to_vec(),
     );
-    let bold = ui.world().spawn((UiFont {
+    let bold = ui.registry().spawn((UiFont {
         base: Some(base),
         ..UiFont::default()
     },));
     let [plain, emboldened] = [base, bold].map(|font| {
         let e = label(&mut ui, "Hello world");
-        let settings = ui.world().spawn((UiLabelSettings {
+        let settings = ui.registry().spawn((UiLabelSettings {
             font: Some(font),
             ..UiLabelSettings::default()
         },));
@@ -168,7 +168,7 @@ fn a_font_variation_shares_its_base_and_relayouts_its_labels_when_changed() {
     ui.step();
     assert_eq!(ui.size(plain), ui.size(emboldened));
 
-    ui.world().get_mut::<UiFont>(bold).unwrap().embolden = 1.0;
+    ui.registry().get_mut::<UiFont>(bold).unwrap().embolden = 1.0;
     ui.step();
     assert!(ui.size(emboldened)[0] > ui.size(plain)[0]);
     assert_eq!(shaped(&ui), 1, "only the variation's paragraph");
@@ -182,15 +182,15 @@ fn a_font_pack_serves_its_script_until_it_is_despawned() {
     let boxes = ui.size(e)[0];
 
     let pack = spawn_font(
-        ui.world(),
+        ui.registry(),
         include_bytes!("../../luna-text/tests/fonts/NotoSansThai_Regular.woff2").to_vec(),
     );
-    set_scripts(ui.world(), pack, &[*b"Thai"]);
+    set_scripts(ui.registry(), pack, &[*b"Thai"]);
     ui.step();
     let thai = ui.size(e)[0];
     assert!(thai < boxes, "glyphs instead of hex boxes: {thai} {boxes}");
 
-    ui.world().despawn(pack);
+    ui.registry().despawn(pack);
     ui.step();
     assert_eq!(ui.size(e)[0], boxes);
 }

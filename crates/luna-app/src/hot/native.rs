@@ -14,7 +14,7 @@ use luna_abi::{AbiFn, export};
 use luna_abi::{
     ApiCallFn, InvokeFn, LoadFn, LunaHostV2, ModuleEntries, RunChunkFn, UnloadFn, status,
 };
-use luna_ecs::{Entity, QueryState, RawChunk, World};
+use luna_ecs::{Entity, QueryState, RawChunk, Registry};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
@@ -199,18 +199,18 @@ struct Part {
     len: usize,
 }
 
-/// The World, shared read-only by the chunks of one system run.
+/// The Registry, shared read-only by the chunks of one system run.
 #[derive(Clone, Copy)]
-struct Reader(*const World);
+struct Reader(*const Registry);
 
 impl Reader {
     // A method, so closures capture the whole `Reader` rather than its pointer field.
-    fn get(self) -> *const World {
+    fn get(self) -> *const Registry {
         self.0
     }
 }
 
-// SAFETY: parts cover disjoint rows, and the World stays borrowed until all of them are done;
+// SAFETY: parts cover disjoint rows, and the Registry stays borrowed until all of them are done;
 // chunk reads never touch a column the query writes.
 unsafe impl Send for Part {}
 unsafe impl Sync for Part {}
@@ -223,14 +223,14 @@ unsafe impl Sync for Reader {}
 /// in chunk order, as a serial run would.
 pub(crate) fn parallel_chunks(
     query: &mut QueryState,
-    world: &mut World,
+    registry: &mut Registry,
     layouts: &SystemAccess,
     terms: &Terms,
     apis: &[Api],
     call: impl Fn(u64, &RawChunk) -> i32 + Sync,
 ) -> (Vec<Op>, i32) {
     let mut parts = Vec::new();
-    query.for_each_chunk_raw(world, |c| {
+    query.for_each_chunk_raw(registry, |c| {
         for start in (0..c.len).step_by(PAR_CHUNK) {
             parts.push(Part {
                 entities: c.entities[start..].as_ptr(),
@@ -244,12 +244,12 @@ pub(crate) fn parallel_chunks(
             });
         }
     });
-    let reader = Reader(world);
+    let reader = Reader(registry);
     let run = |p: &Part| {
         let mut marks = vec![0u8; if terms.marked.is_empty() { 0 } else { p.len }];
         let mut scope = Scope::Chunk {
             layouts,
-            world: reader.get(),
+            registry: reader.get(),
             marks: if marks.is_empty() {
                 std::ptr::null_mut()
             } else {
@@ -286,7 +286,7 @@ pub(crate) fn parallel_chunks(
             // SAFETY: as above; the parts' tables are unchanged until the ops apply.
             let e = unsafe { *p.entities.add(row) };
             for &id in &terms.marked {
-                world.get_raw_mut(e, id);
+                registry.get_raw_mut(e, id);
             }
         }
     }

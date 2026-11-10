@@ -1,10 +1,10 @@
-//! Scene files as text: `scene.load` reads them against the World's descriptors and
+//! Scene files as text: `scene.load` reads them against the Registry's descriptors and
 //! `scene.save` writes them back in canonical form.
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    ComponentDesc, Entity, FieldDesc, FieldHint, Prefab, ScalarKind, Symbol, World, component,
+    ComponentDesc, Entity, FieldDesc, FieldHint, Prefab, ScalarKind, Symbol, Registry, component,
 };
 use luna_scene::{
     Asset, AssetId, AssetsModule, BlobRef, CodecName, KindName, Name, SceneModule, Transform,
@@ -69,11 +69,11 @@ fn app() -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(AssetsModule::new(project())).unwrap();
-    app.world.register::<Body>();
-    app.world.register::<Paint>();
-    app.world.register::<Timer>();
-    app.world.register::<Draw>();
-    app.world.register::<Transform>();
+    app.registry.register::<Body>();
+    app.registry.register::<Paint>();
+    app.registry.register::<Timer>();
+    app.registry.register::<Draw>();
+    app.registry.register::<Transform>();
     app
 }
 
@@ -90,13 +90,13 @@ fn save(app: &mut App, root: Entity) -> String {
 }
 
 fn error(app: &mut App, text: &str) -> String {
-    let before = app.world.entity_count();
+    let before = app.registry.entity_count();
     let err = load(app, text).unwrap_err().to_string();
-    assert_eq!(app.world.entity_count(), before, "nothing is spawned");
+    assert_eq!(app.registry.entity_count(), before, "nothing is spawned");
     err
 }
 
-fn name(w: &World, e: Entity) -> Option<&str> {
+fn name(w: &Registry, e: Entity) -> Option<&str> {
     w.symbol_name(Symbol(w.get::<Name>(e)?.name))
 }
 
@@ -112,8 +112,8 @@ Body
 Transform
 ";
     let root = load(&mut app, text).unwrap();
-    let part = app.world.children(root).next().unwrap();
-    let w = &app.world;
+    let part = app.registry.children(root).next().unwrap();
+    let w = &app.registry;
     assert_eq!(w.get::<AssetId>(root).unwrap().to_string(), "4nqfxpn5nv");
     assert_eq!(
         *w.get::<Body>(root).unwrap(),
@@ -143,8 +143,8 @@ Timer.flags = [repeat]
 Paint.tint = (0.3, 0.2, 0.1, 0.5)
 ";
     let root = load(&mut app, text).unwrap();
-    let other = app.world.children(root).next().unwrap();
-    let w = &app.world;
+    let other = app.registry.children(root).next().unwrap();
+    let w = &app.registry;
     let body = w.get::<Body>(root).unwrap();
     assert_eq!((body.motion_type, body.mass), (0, 5000.0));
     assert_eq!(w.get::<Timer>(root).unwrap().flags, 1);
@@ -159,7 +159,7 @@ Paint.tint = (0.3, 0.2, 0.1, 0.5)
     assert_eq!(save(&mut app, root), text);
 
     let grams = load(&mut app, "[scene]\nBody.mass = 500g\n").unwrap();
-    assert_eq!(app.world.get::<Body>(grams).unwrap().mass, 0.5);
+    assert_eq!(app.registry.get::<Body>(grams).unwrap().mass, 0.5);
     assert_eq!(save(&mut app, grams), "[scene]\nBody.mass = 0.5kg\n");
     let err = error(&mut app, "[scene]\nBody.mass = 2m\n");
     assert!(err.contains("2:1:") && err.contains("mass"), "{err}");
@@ -185,8 +185,8 @@ fn sized(name: &str) -> ComponentDesc {
 #[test]
 fn short_component_names_resolve_and_an_ambiguous_one_is_an_error_naming_both() {
     let mut app = app();
-    app.world.register_dynamic(sized("game.a::Shape")).unwrap();
-    app.world.register_dynamic(sized("game.b::Shape")).unwrap();
+    app.registry.register_dynamic(sized("game.a::Shape")).unwrap();
+    app.registry.register_dynamic(sized("game.b::Shape")).unwrap();
 
     let text = "\
 [scene]
@@ -194,9 +194,9 @@ game.a::Shape.size = 2
 Body.mass = 3kg
 ";
     let root = load(&mut app, text).unwrap();
-    assert_eq!(app.world.get::<Body>(root).unwrap().mass, 3.0);
+    assert_eq!(app.registry.get::<Body>(root).unwrap().mass, 3.0);
     let full = load(&mut app, "[scene]\nluna-scene::Body.mass = 3kg\n").unwrap();
-    assert_eq!(app.world.get::<Body>(full).unwrap().mass, 3.0);
+    assert_eq!(app.registry.get::<Body>(full).unwrap().mass, 3.0);
     assert_eq!(
         save(&mut app, root),
         text,
@@ -230,9 +230,9 @@ fn an_unknown_field_is_an_error_with_its_line_and_the_nearest_name() {
 /// The asset `ROCK`, loaded from `rock.luna`, with its part `lid`.
 fn rock(app: &mut App) -> (Entity, Entity) {
     let id = luna_format::AssetId::parse(ROCK).unwrap().bits();
-    let rock = luna_scene::load_asset(&mut app.world, id, "").unwrap();
-    assert!(app.world.get::<Asset>(rock).is_some());
-    let lid = app.world.children(rock).next().unwrap();
+    let rock = luna_scene::load_asset(&mut app.registry, id, "").unwrap();
+    assert!(app.registry.get::<Asset>(rock).is_some());
+    let lid = app.registry.children(rock).next().unwrap();
     (rock, lid)
 }
 
@@ -251,12 +251,12 @@ Body.shape = &root
 "
     );
     let root = load(&mut app, &text).unwrap();
-    let part = app.world.children(root).next().unwrap();
-    let draw = *app.world.get::<Draw>(root).unwrap();
+    let part = app.registry.children(root).next().unwrap();
+    let draw = *app.registry.get::<Draw>(root).unwrap();
     assert_eq!(draw.mesh, Some(rock));
     assert_eq!(draw.parts, [Some(part), Some(lid)]);
-    assert_eq!(app.world.get::<Body>(part).unwrap().shape, Some(root));
-    assert_eq!(app.world.blobs_of(root).count(), 0, "no trace of the ids");
+    assert_eq!(app.registry.get::<Body>(part).unwrap().shape, Some(root));
+    assert_eq!(app.registry.blobs_of(root).count(), 0, "no trace of the ids");
     assert_eq!(save(&mut app, root), text);
 
     let err = error(&mut app, "[scene]\nDraw.mesh = &nobody\n");
@@ -301,7 +301,7 @@ fn shape_codec(call: &mut ApiCall) -> i32 {
         return status::INVALID;
     };
     let entry = call.entry;
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
     let (e, blob, value) = (
@@ -350,16 +350,16 @@ impl Module for Shapes {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(SHAPE_CODEC, shape_codec)?;
-        ctx.world().register_blob(SHAPE);
-        ctx.world().register_blob("game::note");
-        ctx.world().register_blob("game::sound");
+        ctx.registry().register_blob(SHAPE);
+        ctx.registry().register_blob("game::note");
+        ctx.registry().register_blob("game::sound");
         let registry = ctx.api(codec_api::NAME)?;
-        let world = ctx.world();
+        let registry = ctx.registry();
         let name = CodecName {
-            blob: world.intern(SHAPE).0,
-            codec: world.intern("game.shapes.codec.v1").0,
+            blob: registry.intern(SHAPE).0,
+            codec: registry.intern("game.shapes.codec.v1").0,
         };
-        codec_api::register(&registry, world, &name)
+        codec_api::register(&registry, registry, &name)
             .map_err(|s| ModuleError::Failed(format!("register failed: {s}")))?;
         Ok(())
     }
@@ -380,8 +380,8 @@ shape = {half_extents = (2, 1, 2)}
 sound = base64\"AQID\"
 ";
     let root = load(&mut app, text).unwrap();
-    let part = app.world.children(root).next().unwrap();
-    let w = &app.world;
+    let part = app.registry.children(root).next().unwrap();
+    let w = &app.registry;
     let half: Vec<u8> = [2.0f32, 1.0, 2.0]
         .iter()
         .flat_map(|x| x.to_le_bytes())
@@ -408,10 +408,10 @@ fn a_data_kind_file_whose_root_lacks_the_kind_component_is_refused() {
     let mut app = app();
     let api = app.api(assets_api::NAME).unwrap();
     let kind = KindName {
-        kind: app.world.intern("paint").0,
-        component: app.world.intern("luna-scene::Paint").0,
+        kind: app.registry.intern("paint").0,
+        component: app.registry.intern("luna-scene::Paint").0,
     };
-    assets_api::register_kind(&api, &mut app.world, &kind).unwrap();
+    assets_api::register_kind(&api, &mut app.registry, &kind).unwrap();
 
     let err = error(&mut app, "[paint]\nBody.mass = 2kg\n");
     assert!(
@@ -439,13 +439,13 @@ Body
 Body
 ";
     let root = load(&mut app, text).unwrap();
-    let lid = app.world.children(root).next().unwrap();
-    let knob = app.world.children(lid).next().unwrap();
-    assert_eq!(name(&app.world, root), Some("root"));
-    assert_eq!(name(&app.world, lid), Some("lid"));
-    assert_eq!(name(&app.world, knob), Some("knob"));
+    let lid = app.registry.children(root).next().unwrap();
+    let knob = app.registry.children(lid).next().unwrap();
+    assert_eq!(name(&app.registry, root), Some("root"));
+    assert_eq!(name(&app.registry, lid), Some("lid"));
+    assert_eq!(name(&app.registry, knob), Some("knob"));
 
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let lit = w.spawn((Transform::IDENTITY,));
     let empty = w.spawn_empty();
     let lid_name = w.intern("lid").0;

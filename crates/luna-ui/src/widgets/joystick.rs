@@ -8,7 +8,7 @@
 //! the finger goes past the clamp zone inside the control. The state is `UiJoystickState`,
 //! written by `luna.ui`; the base rests at `initial_offset_ratio` of the size.
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_TOUCH, InputEvent};
 
 use crate::draw::DrawList;
@@ -65,16 +65,16 @@ component! {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiJoystick>();
-    world.register::<UiJoystickState>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiJoystick>();
+    registry.register::<UiJoystickState>();
 }
 
 /// Defines the kind `virtual_joystick` when it is missing.
-pub(crate) fn define_kinds(world: &mut World) {
+pub(crate) fn define_kinds(registry: &mut Registry) {
     let [action_left, action_right, action_up, action_down] =
-        ["ui_left", "ui_right", "ui_up", "ui_down"].map(|a| world.intern(a).0);
-    if let Some(e) = kinds::define(world, "virtual_joystick", "VirtualJoystick") {
+        ["ui_left", "ui_right", "ui_up", "ui_down"].map(|a| registry.intern(a).0);
+    if let Some(e) = kinds::define(registry, "virtual_joystick", "VirtualJoystick") {
         let j = UiJoystick {
             action_left,
             action_right,
@@ -88,13 +88,13 @@ pub(crate) fn define_kinds(world: &mut World) {
             mode: JOYSTICK_FIXED,
             visibility: VISIBILITY_ALWAYS,
         };
-        world.insert(e, (j, UiJoystickState::default()));
+        registry.insert(e, (j, UiJoystickState::default()));
     }
 }
 
 /// The theme items a joystick reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiJoystick>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -106,8 +106,8 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
-fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
 /// Whether `p` lies in the rect at `origin` of `size` (Godot's half-open `Rect2::has_point`).
@@ -115,60 +115,60 @@ fn inside(p: [f32; 2], origin: [f32; 2], size: [f32; 2]) -> bool {
     (0..2).all(|i| p[i] >= origin[i] && p[i] < origin[i] + size[i])
 }
 
-fn set_state(world: &mut World, e: Entity, s: UiJoystickState) {
-    if world.get::<UiJoystickState>(e) != Some(&s) {
-        world.insert(e, (s,));
+fn set_state(registry: &mut Registry, e: Entity, s: UiJoystickState) {
+    if registry.get::<UiJoystickState>(e) != Some(&s) {
+        registry.insert(e, (s,));
     }
 }
 
 /// Presses or releases the four actions of `j` for input vector `v` (Godot's
 /// `_handle_input_actions`): an axis' action is held with the strength of its component.
-fn hold_actions(world: &mut World, e: Entity, j: &UiJoystick, v: [f32; 2]) {
+fn hold_actions(registry: &mut Registry, e: Entity, j: &UiJoystick, v: [f32; 2]) {
     for (neg, pos, x) in [
         (j.action_left, j.action_right, v[0]),
         (j.action_up, j.action_down, v[1]),
     ] {
         for (name, strength) in [(neg, -x), (pos, x)] {
-            let Some(a) = action_entity(world, name) else {
+            let Some(a) = action_entity(registry, name) else {
                 continue;
             };
             if strength > 0.0 {
-                luna_platform_module::press_action(world, a, strength, Some(e));
+                luna_platform_module::press_action(registry, a, strength, Some(e));
             } else {
-                luna_platform_module::release_action(world, a, Some(e));
+                luna_platform_module::release_action(registry, a, Some(e));
             }
         }
     }
 }
 
-fn action_entity(world: &mut World, name: u32) -> Option<Entity> {
-    let name = world.symbol_name(Symbol(name))?.to_string();
-    luna_platform_module::action(world, &name)
+fn action_entity(registry: &mut Registry, name: u32) -> Option<Entity> {
+    let name = registry.symbol_name(Symbol(name))?.to_string();
+    luna_platform_module::action(registry, &name)
 }
 
 /// Back to rest, released (Godot's `_reset`).
-fn reset(world: &mut World, e: Entity, j: &UiJoystick, rest: [f32; 2]) {
-    hold_actions(world, e, j, [0.0; 2]);
+fn reset(registry: &mut Registry, e: Entity, j: &UiJoystick, rest: [f32; 2]) {
+    hold_actions(registry, e, j, [0.0; 2]);
     let s = UiJoystickState {
         base: rest,
         tip: rest,
         rest,
         ..UiJoystickState::default()
     };
-    set_state(world, e, s);
+    set_state(registry, e, s);
 }
 
-fn signal(world: &mut World, kind: &str, e: Entity, cause: u32, f: Option<[f32; 2]>) {
-    let mut ev = events::event(world, kind, cause, e);
+fn signal(registry: &mut Registry, kind: &str, e: Entity, cause: u32, f: Option<[f32; 2]>) {
+    let mut ev = events::event(registry, kind, cause, e);
     if let Some([x, y]) = f {
         ev.f[0] = x as f64;
         ev.f[1] = y as f64;
     }
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
 /// Moves the tip toward `p` (Godot's `_update_joystick`).
-fn update(world: &mut World, e: Entity, j: &UiJoystick, s: &mut UiJoystickState, p: [f32; 2]) {
+fn update(registry: &mut Registry, e: Entity, j: &UiJoystick, s: &mut UiJoystickState, p: [f32; 2]) {
     let mut offset = [p[0] - s.base[0], p[1] - s.base[1]];
     let mut length = offset[0].hypot(offset[1]);
     let dir = if length > 0.0 {
@@ -177,7 +177,7 @@ fn update(world: &mut World, e: Entity, j: &UiJoystick, s: &mut UiJoystickState,
         [0.0; 2]
     };
     let clamp = j.joystick_size * 0.5 * j.clampzone_ratio;
-    if j.mode == JOYSTICK_FOLLOWING && length > clamp && inside(p, [0.0; 2], size_of(world, e)) {
+    if j.mode == JOYSTICK_FOLLOWING && length > clamp && inside(p, [0.0; 2], size_of(registry, e)) {
         s.base = [p[0] - dir[0] * clamp, p[1] - dir[1] * clamp];
     }
     if length > clamp {
@@ -201,15 +201,15 @@ fn update(world: &mut World, e: Entity, j: &UiJoystick, s: &mut UiJoystickState,
 }
 
 /// Touch input on joystick `e`; returns whether it took the record.
-pub(crate) fn touch(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+pub(crate) fn touch(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
     if r.kind != INPUT_TOUCH {
         return false;
     }
-    let (Some(&j), Some(&state)) = (world.get::<UiJoystick>(e), world.get::<UiJoystickState>(e))
+    let (Some(&j), Some(&state)) = (registry.get::<UiJoystick>(e), registry.get::<UiJoystickState>(e))
     else {
         return false;
     };
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
     let cause = if r.cause == INPUT_CAUSE_AGENT {
@@ -218,9 +218,9 @@ pub(crate) fn touch(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) 
         events::CAUSE_POINTER
     };
     let mut s = state;
-    match world.symbol_name(Symbol(r.code)) {
+    match registry.symbol_name(Symbol(r.code)) {
         Some("Started") => {
-            if s.pressed || !inside(p, [0.0; 2], size_of(world, e)) {
+            if s.pressed || !inside(p, [0.0; 2], size_of(registry, e)) {
                 return false;
             }
             let half = j.joystick_size * 0.5;
@@ -231,26 +231,26 @@ pub(crate) fn touch(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) 
             if j.mode != JOYSTICK_FIXED {
                 s.base = p;
             }
-            set_state(world, e, s);
-            signal(world, "pressed", e, cause, None);
+            set_state(registry, e, s);
+            signal(registry, "pressed", e, cause, None);
             s.pressed = true;
             s.touch = r.id;
-            move_tip(world, e, &j, s, p, cause);
+            move_tip(registry, e, &j, s, p, cause);
             true
         }
         Some("Moved") if s.pressed && r.id == s.touch => {
             s.has_moved = true;
-            move_tip(world, e, &j, s, p, cause);
+            move_tip(registry, e, &j, s, p, cause);
             true
         }
         Some("Ended" | "Cancelled") if s.pressed && r.id == s.touch => {
-            signal(world, "released", e, cause, Some(s.input));
+            signal(registry, "released", e, cause, Some(s.input));
             if !s.flick_canceled && !s.has_moved {
-                signal(world, "tapped", e, cause, None);
+                signal(registry, "tapped", e, cause, None);
             } else if s.has_input && s.has_moved {
-                signal(world, "flicked", e, cause, Some(s.input));
+                signal(registry, "flicked", e, cause, Some(s.input));
             }
-            reset(world, e, &j, s.rest);
+            reset(registry, e, &j, s.rest);
             true
         }
         _ => false,
@@ -260,7 +260,7 @@ pub(crate) fn touch(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) 
 /// Updates the tip for `p`, emits `flick_canceled` when the stick goes back into the dead
 /// zone, then holds the actions.
 fn move_tip(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     j: &UiJoystick,
     mut s: UiJoystickState,
@@ -268,52 +268,52 @@ fn move_tip(
     cause: u32,
 ) {
     let had = s.has_input;
-    update(world, e, j, &mut s, p);
+    update(registry, e, j, &mut s, p);
     if !s.flick_canceled && had && !s.has_input {
         s.flick_canceled = true;
-        signal(world, "flick_canceled", e, cause, None);
+        signal(registry, "flick_canceled", e, cause, None);
     } else if s.flick_canceled && !had && s.has_input {
         s.flick_canceled = false;
     }
-    hold_actions(world, e, j, s.input);
-    set_state(world, e, s);
+    hold_actions(registry, e, j, s.input);
+    set_state(registry, e, s);
 }
 
 /// After layout: a joystick at rest follows its resting point; a pressed one that was hidden,
 /// left its tree or whose resting point moved (a resize) is reset, releasing its actions.
-pub(crate) fn sync(world: &mut World) {
+pub(crate) fn sync(registry: &mut Registry) {
     // shortcut: every joystick is visited each frame; follow change logs when they are many.
-    for (e, j) in all::<UiJoystick>(world) {
-        let Some(&s) = world.get::<UiJoystickState>(e) else {
+    for (e, j) in all::<UiJoystick>(registry) {
+        let Some(&s) = registry.get::<UiJoystickState>(e) else {
             continue;
         };
-        let size = size_of(world, e);
+        let size = size_of(registry, e);
         let rest = [
             size[0] * j.initial_offset_ratio[0],
             size[1] * j.initial_offset_ratio[1],
         ];
-        let shown = input::shown_in(world, e).is_some();
+        let shown = input::shown_in(registry, e).is_some();
         if s.pressed && shown && s.rest == rest {
             continue;
         }
         if s.pressed || s.base != rest || s.tip != rest || s.rest != rest {
-            reset(world, e, &j, rest);
+            reset(registry, e, &j, rest);
         }
     }
 }
 
 /// Whether `e` is a joystick (its drawing follows its state).
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiJoystick>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiJoystick>(e).is_some()
 }
 
 /// The base's and the tip's style boxes, under the node's own drawing; nothing while
 /// `VISIBILITY_WHEN_TOUCHED` and not pressed.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let (Some(j), Some(s)) = (world.get::<UiJoystick>(e), world.get::<UiJoystickState>(e)) else {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    let (Some(j), Some(s)) = (registry.get::<UiJoystick>(e), registry.get::<UiJoystickState>(e)) else {
         return vec![];
     };
-    if world.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed {
+    if registry.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed {
         return vec![];
     }
     let mut l = DrawList::new();
@@ -323,7 +323,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
         ("normal_joystick", "normal_tip")
     };
     for (name, c, side) in [(base, s.base, j.joystick_size), (tip, s.tip, j.tip_size)] {
-        if let Some(b) = value(world, e, DATA_STYLEBOX, name).entity() {
+        if let Some(b) = value(registry, e, DATA_STYLEBOX, name).entity() {
             l.style_box(b, [c[0] - side * 0.5, c[1] - side * 0.5, side, side]);
         }
     }

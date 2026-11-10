@@ -3,11 +3,11 @@
 //! A node's own items (Godot's `add_theme_*_override`) are its `theme_overrides` blob, in the
 //! same record format.
 //!
-//! Names are World symbols. A type name is ASCII letters, digits and `_` (empty allowed); an
+//! Names are Registry symbols. A type name is ASCII letters, digits and `_` (empty allowed); an
 //! item name is the same and not empty. A resource item (font, icon, style box) may hold no
 //! entity and a font size may be -1: such a placeholder means "the theme's default".
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::*;
 
@@ -270,53 +270,53 @@ fn check_item(name: &str) -> Result<(), String> {
     }
 }
 
-fn check_theme(world: &World, theme: Entity) -> Result<(), String> {
-    match world.get::<UiTheme>(theme) {
+fn check_theme(registry: &Registry, theme: Entity) -> Result<(), String> {
+    match registry.get::<UiTheme>(theme) {
         Some(_) => Ok(()),
         None => Err(format!("entity {} is not a theme", theme.to_bits())),
     }
 }
 
-pub(crate) fn blob_bytes<'a>(world: &'a World, e: Entity, blob: &str) -> &'a [u8] {
-    let id = world.blob_id(blob);
-    id.and_then(|id| world.blob(e, id)).unwrap_or(&[])
+pub(crate) fn blob_bytes<'a>(registry: &'a Registry, e: Entity, blob: &str) -> &'a [u8] {
+    let id = registry.blob_id(blob);
+    id.and_then(|id| registry.blob(e, id)).unwrap_or(&[])
 }
 
-fn set_blob(world: &mut World, e: Entity, blob: &str, bytes: Vec<u8>) {
-    let id = world.register_blob(blob);
-    if world.blob(e, id) != Some(&bytes[..]) {
-        world.set_blob(e, id, bytes);
+fn set_blob(registry: &mut Registry, e: Entity, blob: &str, bytes: Vec<u8>) {
+    let id = registry.register_blob(blob);
+    if registry.blob(e, id) != Some(&bytes[..]) {
+        registry.set_blob(e, id, bytes);
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTheme>();
-    world.register::<UiThemeFallbacks>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTheme>();
+    registry.register::<UiThemeFallbacks>();
     for b in [ITEMS_BLOB, VARIATIONS_BLOB, OVERRIDES_BLOB] {
-        world.register_blob(b);
+        registry.register_blob(b);
     }
 }
 
 /// Spawns an empty theme.
-pub fn spawn_theme(world: &mut World) -> Entity {
-    world.spawn((UiTheme::default(),))
+pub fn spawn_theme(registry: &mut Registry) -> Entity {
+    registry.spawn((UiTheme::default(),))
 }
 
-fn id(world: &World, name: &str) -> Option<u32> {
-    world.symbol(name).map(|s| s.0)
+fn id(registry: &Registry, name: &str) -> Option<u32> {
+    registry.symbol(name).map(|s| s.0)
 }
 
 /// Edits the item records of `e`'s `blob`.
 fn edit_items<R>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     blob: &str,
     f: impl FnOnce(&mut Vec<Item>) -> Result<R, String>,
 ) -> Result<R, String> {
-    let mut items = read_items(blob_bytes(world, e, blob));
+    let mut items = read_items(blob_bytes(registry, e, blob));
     let r = f(&mut items)?;
     items.sort_by_key(Item::key);
-    set_blob(world, e, blob, write_items(&items));
+    set_blob(registry, e, blob, write_items(&items));
     Ok(r)
 }
 
@@ -329,17 +329,17 @@ fn put(items: &mut Vec<Item>, item: Item) {
 
 /// Sets item `name` of `ty` (Godot's `set_theme_item`).
 pub fn set_item(
-    world: &mut World,
+    registry: &mut Registry,
     theme: Entity,
     name: &str,
     ty: &str,
     value: ThemeValue,
 ) -> Result<(), String> {
-    check_theme(world, theme)?;
+    check_theme(registry, theme)?;
     check_type(ty)?;
     check_item(name)?;
-    let (ty, name) = (world.intern(ty).0, world.intern(name).0);
-    edit_items(world, theme, ITEMS_BLOB, |items| {
+    let (ty, name) = (registry.intern(ty).0, registry.intern(name).0);
+    edit_items(registry, theme, ITEMS_BLOB, |items| {
         let (dt, value) = (value.data_type(), value.to_bytes());
         put(
             items,
@@ -356,9 +356,9 @@ pub fn set_item(
 
 /// Every item of `theme`, placeholders included: (type, item name, value), sorted by type
 /// and item.
-pub fn items(world: &World, theme: Entity) -> Vec<(String, String, ThemeValue)> {
-    let name = |id: u32| world.symbol_name(Symbol(id)).unwrap_or("").to_string();
-    let mut out: Vec<_> = read_items(blob_bytes(world, theme, ITEMS_BLOB))
+pub fn items(registry: &Registry, theme: Entity) -> Vec<(String, String, ThemeValue)> {
+    let name = |id: u32| registry.symbol_name(Symbol(id)).unwrap_or("").to_string();
+    let mut out: Vec<_> = read_items(blob_bytes(registry, theme, ITEMS_BLOB))
         .into_iter()
         .map(|i| (name(i.ty), name(i.name), i.value()))
         .collect();
@@ -367,21 +367,21 @@ pub fn items(world: &World, theme: Entity) -> Vec<(String, String, ThemeValue)> 
 }
 
 /// The stored value of an item, placeholders included.
-pub fn item(world: &World, theme: Entity, dt: u8, name: &str, ty: &str) -> Option<ThemeValue> {
-    let (ty, name) = (id(world, ty)?, id(world, name)?);
-    find(blob_bytes(world, theme, ITEMS_BLOB), ty, name, dt)
+pub fn item(registry: &Registry, theme: Entity, dt: u8, name: &str, ty: &str) -> Option<ThemeValue> {
+    let (ty, name) = (id(registry, ty)?, id(registry, name)?);
+    find(blob_bytes(registry, theme, ITEMS_BLOB), ty, name, dt)
 }
 
 /// Whether `theme` answers item `name` of `ty` (Godot's `has_theme_item`): a stored value
 /// that is not a placeholder, or for fonts and font sizes of a type that is not a variation,
 /// the theme's default.
-pub fn has_item(world: &World, theme: Entity, dt: u8, name: &str, ty: &str) -> bool {
-    match (id(world, ty), id(world, name)) {
-        (Some(ty), Some(name)) => has_id(world, theme, dt, name, ty),
+pub fn has_item(registry: &Registry, theme: Entity, dt: u8, name: &str, ty: &str) -> bool {
+    match (id(registry, ty), id(registry, name)) {
+        (Some(ty), Some(name)) => has_id(registry, theme, dt, name, ty),
         (ty, _) => {
             // An unknown item name holds nothing, but the defaults still answer.
-            let variation = ty.is_some_and(|ty| variation_base(world, theme, ty).is_some());
-            let t = world.get::<UiTheme>(theme);
+            let variation = ty.is_some_and(|ty| variation_base(registry, theme, ty).is_some());
+            let t = registry.get::<UiTheme>(theme);
             !variation && t.is_some_and(|t| default_answers(t, dt))
         }
     }
@@ -395,40 +395,40 @@ fn default_answers(t: &UiTheme, dt: u8) -> bool {
     }
 }
 
-pub(crate) fn has_id(world: &World, theme: Entity, dt: u8, name: u32, ty: u32) -> bool {
-    let Some(t) = world.get::<UiTheme>(theme) else {
+pub(crate) fn has_id(registry: &Registry, theme: Entity, dt: u8, name: u32, ty: u32) -> bool {
+    let Some(t) = registry.get::<UiTheme>(theme) else {
         return false;
     };
-    let stored = find(blob_bytes(world, theme, ITEMS_BLOB), ty, name, dt);
+    let stored = find(blob_bytes(registry, theme, ITEMS_BLOB), ty, name, dt);
     stored.is_some_and(|v| v.is_set())
-        || (default_answers(t, dt) && variation_base(world, theme, ty).is_none())
+        || (default_answers(t, dt) && variation_base(registry, theme, ty).is_none())
 }
 
 /// The value `theme` gives item `name` of `ty` (Godot's `get_theme_item`): the stored value,
 /// else the theme's default font or size, else the fallback (black, 0, the default theme's
 /// font and size, its fallback icon and style box).
-pub fn get_item(world: &World, theme: Entity, dt: u8, name: &str, ty: &str) -> ThemeValue {
-    match (id(world, ty), id(world, name)) {
-        (Some(ty), Some(name)) => get_id(world, theme, dt, name, ty),
-        _ => with_defaults(world, theme, ThemeValue::missing(dt)),
+pub fn get_item(registry: &Registry, theme: Entity, dt: u8, name: &str, ty: &str) -> ThemeValue {
+    match (id(registry, ty), id(registry, name)) {
+        (Some(ty), Some(name)) => get_id(registry, theme, dt, name, ty),
+        _ => with_defaults(registry, theme, ThemeValue::missing(dt)),
     }
 }
 
-pub(crate) fn get_id(world: &World, theme: Entity, dt: u8, name: u32, ty: u32) -> ThemeValue {
-    let stored = find(blob_bytes(world, theme, ITEMS_BLOB), ty, name, dt);
-    with_defaults(world, theme, stored.unwrap_or(ThemeValue::missing(dt)))
+pub(crate) fn get_id(registry: &Registry, theme: Entity, dt: u8, name: u32, ty: u32) -> ThemeValue {
+    let stored = find(blob_bytes(registry, theme, ITEMS_BLOB), ty, name, dt);
+    with_defaults(registry, theme, stored.unwrap_or(ThemeValue::missing(dt)))
 }
 
 /// Fills a placeholder from `theme`'s defaults, then from the fallbacks.
-fn with_defaults(world: &World, theme: Entity, v: ThemeValue) -> ThemeValue {
+fn with_defaults(registry: &Registry, theme: Entity, v: ThemeValue) -> ThemeValue {
     if v.is_set() {
         return v;
     }
-    let t = world.get::<UiTheme>(theme).copied().unwrap_or_default();
-    let base = default_theme(world);
-    let d = base.and_then(|d| world.get::<UiTheme>(d).copied());
+    let t = registry.get::<UiTheme>(theme).copied().unwrap_or_default();
+    let base = default_theme(registry);
+    let d = base.and_then(|d| registry.get::<UiTheme>(d).copied());
     let d = d.unwrap_or_default();
-    let f = base.and_then(|d| world.get::<UiThemeFallbacks>(d).copied());
+    let f = base.and_then(|d| registry.get::<UiThemeFallbacks>(d).copied());
     let f = f.unwrap_or_default();
     match v {
         ThemeValue::Font(_) => ThemeValue::Font(t.default_font.or(d.default_font)),
@@ -448,25 +448,25 @@ fn with_defaults(world: &World, theme: Entity, v: ThemeValue) -> ThemeValue {
 pub const DEFAULT_THEME: &str = "luna.ui.default_theme";
 
 /// The default theme entity.
-pub fn default_theme(world: &World) -> Option<Entity> {
-    let t = world.find_singleton(DEFAULT_THEME);
-    t.filter(|&t| world.get::<UiTheme>(t).is_some())
+pub fn default_theme(registry: &Registry) -> Option<Entity> {
+    let t = registry.find_singleton(DEFAULT_THEME);
+    t.filter(|&t| registry.get::<UiTheme>(t).is_some())
 }
 
 /// Removes item `name` of `ty`.
 pub fn clear_item(
-    world: &mut World,
+    registry: &mut Registry,
     theme: Entity,
     dt: u8,
     name: &str,
     ty: &str,
 ) -> Result<(), String> {
-    check_theme(world, theme)?;
+    check_theme(registry, theme)?;
     let missing = || format!("theme has no item `{name}` of type `{ty}`");
-    let (Some(ty_id), Some(name_id)) = (id(world, ty), id(world, name)) else {
+    let (Some(ty_id), Some(name_id)) = (id(registry, ty), id(registry, name)) else {
         return Err(missing());
     };
-    edit_items(world, theme, ITEMS_BLOB, |items| {
+    edit_items(registry, theme, ITEMS_BLOB, |items| {
         let at = items.iter().position(|i| i.key() == (ty_id, name_id, dt));
         items.remove(at.ok_or_else(missing)?);
         Ok(())
@@ -475,22 +475,22 @@ pub fn clear_item(
 
 /// Renames item `old` of `ty` to `new`; fails when `old` is missing or `new` exists.
 pub fn rename_item(
-    world: &mut World,
+    registry: &mut Registry,
     theme: Entity,
     dt: u8,
     old: &str,
     new: &str,
     ty: &str,
 ) -> Result<(), String> {
-    check_theme(world, theme)?;
+    check_theme(registry, theme)?;
     check_type(ty)?;
     check_item(new)?;
     let missing = || format!("theme has no item `{old}` of type `{ty}`");
-    let (Some(ty_id), Some(old_id)) = (id(world, ty), id(world, old)) else {
+    let (Some(ty_id), Some(old_id)) = (id(registry, ty), id(registry, old)) else {
         return Err(missing());
     };
-    let new_id = world.intern(new).0;
-    edit_items(world, theme, ITEMS_BLOB, |items| {
+    let new_id = registry.intern(new).0;
+    edit_items(registry, theme, ITEMS_BLOB, |items| {
         if items.iter().any(|i| i.key() == (ty_id, new_id, dt)) {
             return Err(format!("theme already has item `{new}` of type `{ty}`"));
         }
@@ -502,24 +502,24 @@ pub fn rename_item(
 
 /// Checks a type name for a theme. A type exists while it has items, so an empty type is
 /// not stored.
-pub fn add_type(world: &mut World, theme: Entity, ty: &str) -> Result<(), String> {
-    check_theme(world, theme)?;
+pub fn add_type(registry: &mut Registry, theme: Entity, ty: &str) -> Result<(), String> {
+    check_theme(registry, theme)?;
     check_type(ty)
 }
 
 /// As [`add_type`], for one data type.
-pub fn add_item_type(world: &mut World, theme: Entity, _dt: u8, ty: &str) -> Result<(), String> {
-    add_type(world, theme, ty)
+pub fn add_item_type(registry: &mut Registry, theme: Entity, _dt: u8, ty: &str) -> Result<(), String> {
+    add_type(registry, theme, ty)
 }
 
 /// Declares `variation` a variation of `base`, replacing an earlier base.
 pub fn set_type_variation(
-    world: &mut World,
+    registry: &mut Registry,
     theme: Entity,
     variation: &str,
     base: &str,
 ) -> Result<(), String> {
-    check_theme(world, theme)?;
+    check_theme(registry, theme)?;
     check_type(variation)?;
     check_type(base)?;
     if variation.is_empty() || base.is_empty() {
@@ -528,41 +528,41 @@ pub fn set_type_variation(
     if crate::kinds::is_class(variation) {
         return Err(format!("`{variation}` is a widget class, not a variation"));
     }
-    let (v, b) = (world.intern(variation).0, world.intern(base).0);
-    let mut pairs = read_pairs(blob_bytes(world, theme, VARIATIONS_BLOB));
+    let (v, b) = (registry.intern(variation).0, registry.intern(base).0);
+    let mut pairs = read_pairs(blob_bytes(registry, theme, VARIATIONS_BLOB));
     pairs.retain(|p| p.0 != v);
     pairs.push((v, b));
     pairs.sort();
-    set_blob(world, theme, VARIATIONS_BLOB, write_pairs(&pairs));
+    set_blob(registry, theme, VARIATIONS_BLOB, write_pairs(&pairs));
     Ok(())
 }
 
 /// Removes the variation `variation`.
 pub fn clear_type_variation(
-    world: &mut World,
+    registry: &mut Registry,
     theme: Entity,
     variation: &str,
 ) -> Result<(), String> {
-    check_theme(world, theme)?;
-    let v = id(world, variation);
-    let mut pairs = read_pairs(blob_bytes(world, theme, VARIATIONS_BLOB));
+    check_theme(registry, theme)?;
+    let v = id(registry, variation);
+    let mut pairs = read_pairs(blob_bytes(registry, theme, VARIATIONS_BLOB));
     let n = pairs.len();
     pairs.retain(|p| Some(p.0) != v);
     if pairs.len() == n {
         return Err(format!("`{variation}` is not a type variation"));
     }
-    set_blob(world, theme, VARIATIONS_BLOB, write_pairs(&pairs));
+    set_blob(registry, theme, VARIATIONS_BLOB, write_pairs(&pairs));
     Ok(())
 }
 
 /// The base of type variation `variation` in `theme`.
-pub fn type_variation_base(world: &World, theme: Entity, variation: &str) -> Option<String> {
-    let b = variation_base(world, theme, id(world, variation)?)?;
-    world.symbol_name(Symbol(b)).map(str::to_string)
+pub fn type_variation_base(registry: &Registry, theme: Entity, variation: &str) -> Option<String> {
+    let b = variation_base(registry, theme, id(registry, variation)?)?;
+    registry.symbol_name(Symbol(b)).map(str::to_string)
 }
 
-pub(crate) fn variation_base(world: &World, theme: Entity, variation: u32) -> Option<u32> {
-    let pairs = blob_bytes(world, theme, VARIATIONS_BLOB).as_chunks::<8>().0;
+pub(crate) fn variation_base(registry: &Registry, theme: Entity, variation: u32) -> Option<u32> {
+    let pairs = blob_bytes(registry, theme, VARIATIONS_BLOB).as_chunks::<8>().0;
     let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
     let pair = pairs.iter().find(|p| word(&p[..4]) == variation);
     pair.map(|p| word(&p[4..]))
@@ -570,25 +570,25 @@ pub(crate) fn variation_base(world: &World, theme: Entity, variation: u32) -> Op
 
 /// Copies every item and variation of `from` into `into` (overwriting equal keys), and the
 /// defaults `from` sets (Godot's `merge_with`).
-pub fn merge(world: &mut World, into: Entity, from: Entity) -> Result<(), String> {
-    check_theme(world, into)?;
-    check_theme(world, from)?;
-    let theirs = read_items(blob_bytes(world, from, ITEMS_BLOB));
-    edit_items(world, into, ITEMS_BLOB, |items| {
+pub fn merge(registry: &mut Registry, into: Entity, from: Entity) -> Result<(), String> {
+    check_theme(registry, into)?;
+    check_theme(registry, from)?;
+    let theirs = read_items(blob_bytes(registry, from, ITEMS_BLOB));
+    edit_items(registry, into, ITEMS_BLOB, |items| {
         for i in theirs {
             put(items, i);
         }
         Ok(())
     })?;
-    let mut pairs = read_pairs(blob_bytes(world, into, VARIATIONS_BLOB));
-    for (v, b) in read_pairs(blob_bytes(world, from, VARIATIONS_BLOB)) {
+    let mut pairs = read_pairs(blob_bytes(registry, into, VARIATIONS_BLOB));
+    for (v, b) in read_pairs(blob_bytes(registry, from, VARIATIONS_BLOB)) {
         pairs.retain(|p| p.0 != v);
         pairs.push((v, b));
     }
     pairs.sort();
-    set_blob(world, into, VARIATIONS_BLOB, write_pairs(&pairs));
-    let f = *world.get::<UiTheme>(from).unwrap();
-    let t = world.get_mut::<UiTheme>(into).unwrap();
+    set_blob(registry, into, VARIATIONS_BLOB, write_pairs(&pairs));
+    let f = *registry.get::<UiTheme>(from).unwrap();
+    let t = registry.get_mut::<UiTheme>(into).unwrap();
     if f.default_font.is_some() {
         t.default_font = f.default_font;
     }
@@ -602,37 +602,37 @@ pub fn merge(world: &mut World, into: Entity, from: Entity) -> Result<(), String
 }
 
 /// Removes every item and variation of `theme`.
-pub fn clear(world: &mut World, theme: Entity) -> Result<(), String> {
-    check_theme(world, theme)?;
-    set_blob(world, theme, ITEMS_BLOB, vec![]);
-    set_blob(world, theme, VARIATIONS_BLOB, vec![]);
+pub fn clear(registry: &mut Registry, theme: Entity) -> Result<(), String> {
+    check_theme(registry, theme)?;
+    set_blob(registry, theme, ITEMS_BLOB, vec![]);
+    set_blob(registry, theme, VARIATIONS_BLOB, vec![]);
     Ok(())
 }
 
 /// Gives node `e` its own item `name` (Godot's `add_theme_*_override`): it wins over every
 /// theme when the node looks up its own type. A placeholder value removes it.
 pub fn set_override(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     name: &str,
     value: ThemeValue,
 ) -> Result<(), String> {
-    set_overrides(world, e, [(name, value)])
+    set_overrides(registry, e, [(name, value)])
 }
 
 /// Sets several of node `e`'s own items at once, each as [`set_override`] sets it.
 pub fn set_overrides<'a>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     values: impl IntoIterator<Item = (&'a str, ThemeValue)>,
 ) -> Result<(), String> {
-    tree::node(world, e)?;
+    tree::node(registry, e)?;
     let mut named = vec![];
     for (name, value) in values {
         check_item(name)?;
-        named.push((world.intern(name).0, value));
+        named.push((registry.intern(name).0, value));
     }
-    edit_items(world, e, OVERRIDES_BLOB, |items| {
+    edit_items(registry, e, OVERRIDES_BLOB, |items| {
         for (name, value) in named {
             let dt = value.data_type();
             items.retain(|i| i.key() != (0, name, dt));
@@ -651,19 +651,19 @@ pub fn set_overrides<'a>(
 }
 
 /// Removes node `e`'s own item `name`.
-pub fn clear_override(world: &mut World, e: Entity, dt: u8, name: &str) -> Result<(), String> {
-    tree::node(world, e)?;
-    let Some(name) = id(world, name) else {
+pub fn clear_override(registry: &mut Registry, e: Entity, dt: u8, name: &str) -> Result<(), String> {
+    tree::node(registry, e)?;
+    let Some(name) = id(registry, name) else {
         return Ok(());
     };
-    edit_items(world, e, OVERRIDES_BLOB, |items| {
+    edit_items(registry, e, OVERRIDES_BLOB, |items| {
         items.retain(|i| i.key() != (0, name, dt));
         Ok(())
     })
 }
 
 /// Node `e`'s own item `name`.
-pub(crate) fn override_of(world: &World, e: Entity, dt: u8, name: u32) -> Option<ThemeValue> {
-    let v = find(blob_bytes(world, e, OVERRIDES_BLOB), 0, name, dt);
+pub(crate) fn override_of(registry: &Registry, e: Entity, dt: u8, name: u32) -> Option<ThemeValue> {
+    let v = find(blob_bytes(registry, e, OVERRIDES_BLOB), 0, name, dt);
     v.filter(ThemeValue::is_set)
 }

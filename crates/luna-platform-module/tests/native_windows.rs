@@ -22,13 +22,13 @@ fn app() -> App {
 fn frame(app: &mut App, events: Vec<InputEvent>) {
     let mut time = Time::new(Instant::now());
     time.tick(Instant::now());
-    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
+    luna_platform_module::hand(&app.registry, PlatformFrame { events, time });
     app.update();
 }
 
 /// The kinds, ids and causes of the input records sent since `cursor`.
 fn records(app: &mut App, cursor: &mut luna_ecs::EventCursor) -> Vec<(u32, u64, u32)> {
-    app.world
+    app.registry
         .read_events(cursor)
         .unwrap()
         .map(|e| {
@@ -40,10 +40,10 @@ fn records(app: &mut App, cursor: &mut luna_ecs::EventCursor) -> Vec<(u32, u64, 
 
 fn input_cursor(app: &mut App) -> luna_ecs::EventCursor {
     let channel = app
-        .world
+        .registry
         .channel_id(luna_platform_module::InputEvent::NAME)
         .unwrap();
-    app.world.channel_cursor(channel)
+    app.registry.channel_cursor(channel)
 }
 
 #[test]
@@ -100,21 +100,21 @@ fn with_windows() -> (App, Arc<PlatformHost>) {
     let services = Services::default();
     services.emulate_native_windows(2.0);
     let host = PlatformHost::new(None, services);
-    luna_platform_module::attach(&app.world, &host);
+    luna_platform_module::attach(&app.registry, &host);
     (app, host)
 }
 
 fn services(app: &App) -> Services {
-    luna_platform_module::services(&app.world).unwrap()
+    luna_platform_module::services(&app.registry).unwrap()
 }
 
 #[test]
 fn a_native_window_entity_opens_an_os_window_that_answers_with_its_size() {
     let (mut app, _host) = with_windows();
     frame(&mut app, vec![]);
-    let platform = app.world.find_singleton(PLATFORM).unwrap();
-    assert!(app.world.get::<NativeWindows>(platform).is_some());
-    let e: Entity = app.world.spawn((NativeWindow {
+    let platform = app.registry.find_singleton(PLATFORM).unwrap();
+    assert!(app.registry.get::<NativeWindows>(platform).is_some());
+    let e: Entity = app.registry.spawn((NativeWindow {
         present: None,
         position: [10.0, 20.0],
         size: [100.0, 50.0],
@@ -126,52 +126,52 @@ fn a_native_window_entity_opens_an_os_window_that_answers_with_its_size() {
     assert_eq!((r.position, r.size), ([10.0, 20.0], [100.0, 50.0]));
     assert_eq!(r.flags, NATIVE_BORDERLESS | NATIVE_POPUP);
     frame(&mut app, vec![]);
-    let w = *app.world.get::<Window>(e).unwrap();
+    let w = *app.registry.get::<Window>(e).unwrap();
     assert_eq!((w.width, w.height, w.scale), (100.0, 50.0, 2.0));
 
-    app.world.remove::<NativeWindow>(e);
+    app.registry.remove::<NativeWindow>(e);
     frame(&mut app, vec![]);
     assert!(services(&app).native_window_requests().is_empty());
     frame(&mut app, vec![]);
-    assert!(app.world.get::<Window>(e).is_none(), "closed");
+    assert!(app.registry.get::<Window>(e).is_none(), "closed");
 }
 
 #[test]
 fn without_native_windows_the_platform_says_so() {
     let mut app = app();
     frame(&mut app, vec![]);
-    let platform = app.world.find_singleton(PLATFORM).unwrap();
-    assert!(app.world.get::<NativeWindows>(platform).is_none());
+    let platform = app.registry.find_singleton(PLATFORM).unwrap();
+    assert!(app.registry.get::<NativeWindows>(platform).is_none());
 }
 
 #[test]
 fn a_native_windows_screen_reader_shows_on_its_entity() {
     let (mut app, _host) = with_windows();
-    let e: Entity = app.world.spawn((NativeWindow {
+    let e: Entity = app.registry.spawn((NativeWindow {
         present: None,
         position: [0.0; 2],
         size: [100.0, 50.0],
         flags: 0,
     },));
     frame(&mut app, vec![]);
-    assert!(app.world.get::<ScreenReader>(e).is_none(), "no reader yet");
+    assert!(app.registry.get::<ScreenReader>(e).is_none(), "no reader yet");
     services(&app).activate_a11y_in(e.to_bits());
     frame(&mut app, vec![]);
-    let r = *app.world.get::<ScreenReader>(e).unwrap();
+    let r = *app.registry.get::<ScreenReader>(e).unwrap();
     assert_eq!((r.active, r.requests), (1, 1));
-    let platform = app.world.find_singleton(PLATFORM).unwrap();
-    let main = *app.world.get::<ScreenReader>(platform).unwrap();
+    let platform = app.registry.find_singleton(PLATFORM).unwrap();
+    let main = *app.registry.get::<ScreenReader>(platform).unwrap();
     assert_eq!(main.active, 0, "the main window's reader is apart");
 
     services(&app).deactivate_a11y_in(e.to_bits());
     frame(&mut app, vec![]);
-    assert_eq!(app.world.get::<ScreenReader>(e).unwrap().active, 0);
+    assert_eq!(app.registry.get::<ScreenReader>(e).unwrap().active, 0);
     services(&app).activate_a11y_in(e.to_bits());
-    app.world.remove::<NativeWindow>(e);
+    app.registry.remove::<NativeWindow>(e);
     frame(&mut app, vec![]);
     frame(&mut app, vec![]);
     assert!(
-        app.world.get::<ScreenReader>(e).is_none(),
+        app.registry.get::<ScreenReader>(e).is_none(),
         "a closed window has no reader"
     );
 }

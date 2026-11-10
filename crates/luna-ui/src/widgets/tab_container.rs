@@ -4,10 +4,10 @@
 //!
 //! Before each layout `sync` keeps the bar's tabs in step with the pages (a page added, removed
 //! or moved is a tab added, removed or moved, with the tab bar's rules), forwards the
-//! container's tab theme items to the bar, and follows pages shown or hidden in the World: a
+//! container's tab theme items to the bar, and follows pages shown or hidden in the Registry: a
 //! page shown becomes current, the current page hidden hands over to the next available one.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{INPUT_MOUSE_BUTTON, INPUT_PRESSED, InputEvent};
 
 use super::button::{ACTION_MODE_BUTTON_PRESS, UiPressable};
@@ -72,13 +72,13 @@ impl Default for UiTabContainer {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTabContainer>();
-    world.register_blob(NAME_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTabContainer>();
+    registry.register_blob(NAME_BLOB);
 }
 
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "tab_container", "TabContainer") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "tab_container", "TabContainer") {
         let place = UiPlace {
             propagate_max: true,
             ..UiPlace::default()
@@ -87,7 +87,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             filter: MOUSE_PASS,
             ..UiMouse::default()
         };
-        world.insert(e, (UiTabContainer::default(), place, mouse));
+        registry.insert(e, (UiTabContainer::default(), place, mouse));
     }
 }
 
@@ -120,8 +120,8 @@ const FORWARD: [(u8, &str, &str); 25] = [
     (DATA_CONSTANT, "icon_max_width", "icon_max_width"),
 ];
 
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world.get::<UiTabContainer>(e)?;
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry.get::<UiTabContainer>(e)?;
     Some(&[
         (DATA_STYLEBOX, "panel"),
         (DATA_STYLEBOX, "tabbar_background"),
@@ -157,30 +157,30 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
     ])
 }
 
-fn tc(world: &World, c: Entity) -> UiTabContainer {
-    world.get::<UiTabContainer>(c).copied().unwrap_or_default()
+fn tc(registry: &Registry, c: Entity) -> UiTabContainer {
+    registry.get::<UiTabContainer>(c).copied().unwrap_or_default()
 }
 
-fn put_tc(world: &mut World, c: Entity, v: UiTabContainer) {
-    if world.get::<UiTabContainer>(c) != Some(&v) {
-        world.insert(c, (v,));
+fn put_tc(registry: &mut Registry, c: Entity, v: UiTabContainer) {
+    if registry.get::<UiTabContainer>(c) != Some(&v) {
+        registry.insert(c, (v,));
     }
 }
 
 /// The child of `e` that is its part named `part`.
-fn part(world: &World, e: Entity, part: &str) -> Option<Entity> {
-    let name = world.symbol(part)?.0;
-    tree::children(world, e).into_iter().find(|&k| {
-        world
+fn part(registry: &Registry, e: Entity, part: &str) -> Option<Entity> {
+    let name = registry.symbol(part)?.0;
+    tree::children(registry, e).into_iter().find(|&k| {
+        registry
             .get::<UiPart>(k)
             .is_some_and(|p| p.owner == Some(e) && p.part == name)
     })
 }
 
-fn make_part(world: &mut World, owner: Entity, e: Entity, name: &str) {
-    world.get_mut::<UiNode>(e).unwrap().flags |= NODE_PART;
-    let part = world.intern(name).0;
-    world.insert(
+fn make_part(registry: &mut Registry, owner: Entity, e: Entity, name: &str) {
+    registry.get_mut::<UiNode>(e).unwrap().flags |= NODE_PART;
+    let part = registry.intern(name).0;
+    registry.insert(
         e,
         (UiPart {
             owner: Some(owner),
@@ -190,122 +190,122 @@ fn make_part(world: &mut World, owner: Entity, e: Entity, name: &str) {
 }
 
 /// The tab bar of tab container `c`, made when it has none.
-pub fn container_bar(world: &mut World, c: Entity) -> Entity {
-    if let Some(b) = part(world, c, TAB_BAR_PART) {
+pub fn container_bar(registry: &mut Registry, c: Entity) -> Entity {
+    if let Some(b) = part(registry, c, TAB_BAR_PART) {
         return b;
     }
-    let b = spawn(world, "tab_bar", Some(c)).expect("a tab container is a node");
-    let first = tree::children(world, c).into_iter().next();
+    let b = spawn(registry, "tab_bar", Some(c)).expect("a tab container is a node");
+    let first = tree::children(registry, c).into_iter().next();
     if first != Some(b) {
-        world
+        registry
             .attach(b, c, first)
             .expect("the tab bar attaches to its container");
     }
-    make_part(world, c, b, TAB_BAR_PART);
+    make_part(registry, c, b, TAB_BAR_PART);
     // The container keeps the bar's tabs, so the bar has applied every change.
-    record(world, b, &[]);
+    record(registry, b, &[]);
     b
 }
 
 /// The tab container whose bar is `bar`.
-pub(crate) fn container_of(world: &World, bar: Entity) -> Option<Entity> {
-    let name = world.symbol(TAB_BAR_PART)?.0;
-    let p = world.get::<UiPart>(bar).filter(|p| p.part == name)?;
+pub(crate) fn container_of(registry: &Registry, bar: Entity) -> Option<Entity> {
+    let name = registry.symbol(TAB_BAR_PART)?.0;
+    let p = registry.get::<UiPart>(bar).filter(|p| p.part == name)?;
     p.owner
-        .filter(|&c| world.get::<UiTabContainer>(c).is_some())
+        .filter(|&c| registry.get::<UiTabContainer>(c).is_some())
 }
 
 /// Whether tab bar `bar` draws its tabs upside down (a tab container's bar at the bottom).
-pub(crate) fn flips_tabs(world: &World, bar: Entity) -> bool {
-    container_of(world, bar).is_some_and(|c| tc(world, c).tabs_position == POSITION_BOTTOM)
+pub(crate) fn flips_tabs(registry: &Registry, bar: Entity) -> bool {
+    container_of(registry, bar).is_some_and(|c| tc(registry, c).tabs_position == POSITION_BOTTOM)
 }
 
 /// The pages of tab container `c`: its children that are not parts or top-level, in order.
-pub fn pages(world: &World, c: Entity) -> Vec<Entity> {
-    tree::children(world, c)
+pub fn pages(registry: &Registry, c: Entity) -> Vec<Entity> {
+    tree::children(registry, c)
         .into_iter()
         .filter(|&k| {
-            let n = world.get::<UiNode>(k).map_or(0, |n| n.flags);
+            let n = registry.get::<UiNode>(k).map_or(0, |n| n.flags);
             n & (NODE_PART | NODE_TOP_LEVEL) == 0
         })
         .collect()
 }
 
 /// Page `i` of tab container `c` (Godot's `get_tab_control`).
-pub fn tab_control(world: &mut World, c: Entity, i: i32) -> Option<Entity> {
-    let p = pages(world, c);
+pub fn tab_control(registry: &mut Registry, c: Entity, i: i32) -> Option<Entity> {
+    let p = pages(registry, c);
     usize::try_from(i).ok().and_then(|i| p.get(i).copied())
 }
 
 /// The tab index of page `page` of tab container `c` (Godot's `get_tab_idx_from_control`).
-pub fn tab_idx_from_control(world: &mut World, c: Entity, page: Entity) -> Result<i32, String> {
-    if tree::parent(world, page) != Some(c) {
+pub fn tab_idx_from_control(registry: &mut Registry, c: Entity, page: Entity) -> Result<i32, String> {
+    if tree::parent(registry, page) != Some(c) {
         return Err(format!(
             "entity {} is no child of the tab container",
             page.to_bits()
         ));
     }
-    Ok(pages(world, c)
+    Ok(pages(registry, c)
         .iter()
         .position(|&p| p == page)
         .map_or(-1, |i| i as i32))
 }
 
 /// The current page of tab container `c`.
-pub fn current_tab_control(world: &mut World, c: Entity) -> Option<Entity> {
-    let i = current_tab(world, c);
-    tab_control(world, c, i)
+pub fn current_tab_control(registry: &mut Registry, c: Entity) -> Option<Entity> {
+    let i = current_tab(registry, c);
+    tab_control(registry, c, i)
 }
 
-fn visible(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
+fn visible(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_none_or(|c| c.visible)
 }
 
-fn set_visible(world: &mut World, e: Entity, v: bool) {
-    if let Some(&c) = world.get::<UiCanvas>(e).filter(|c| c.visible != v) {
-        world.insert(e, (UiCanvas { visible: v, ..c },));
+fn set_visible(registry: &mut Registry, e: Entity, v: bool) {
+    if let Some(&c) = registry.get::<UiCanvas>(e).filter(|c| c.visible != v) {
+        registry.insert(e, (UiCanvas { visible: v, ..c },));
     }
 }
 
 /// Shows the current page and hides the others (Godot's `_repaint`); what it shows is no
-/// change made in the World.
-fn repaint(world: &mut World, c: Entity) {
-    let bar = container_bar(world, c);
-    let current = get_bar(world, bar).current;
-    for (i, p) in pages(world, c).into_iter().enumerate() {
-        set_visible(world, p, i as i32 == current);
+/// change made in the Registry.
+fn repaint(registry: &mut Registry, c: Entity) {
+    let bar = container_bar(registry, c);
+    let current = get_bar(registry, bar).current;
+    for (i, p) in pages(registry, c).into_iter().enumerate() {
+        set_visible(registry, p, i as i32 == current);
     }
-    let mut t = tc(world, c);
+    let mut t = tc(registry, c);
     t.last_current = current;
-    put_tc(world, c, t);
-    snapshot(world, c, bar);
+    put_tc(registry, c, t);
+    snapshot(registry, c, bar);
 }
 
 /// Blob on a tab container: each page (entity bits, `u64` little-endian) with whether it was
 /// visible and its tab hidden (a byte each) when `luna.ui` last looked.
 const PAGES_BLOB: &str = "luna-ui::tab_pages";
 
-fn snapshot(world: &mut World, c: Entity, bar: Entity) {
-    let tabs = tab_list(world, bar);
+fn snapshot(registry: &mut Registry, c: Entity, bar: Entity) {
+    let tabs = tab_list(registry, bar);
     let mut bytes = Vec::new();
-    for (i, p) in pages(world, c).into_iter().enumerate() {
+    for (i, p) in pages(registry, c).into_iter().enumerate() {
         let hidden = tabs
             .get(i)
-            .is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
+            .is_some_and(|&t| registry.get::<UiTab>(t).is_some_and(|t| t.hidden));
         bytes.extend(p.to_bits().to_le_bytes());
-        bytes.push(visible(world, p) as u8);
+        bytes.push(visible(registry, p) as u8);
         bytes.push(hidden as u8);
     }
-    let id = world.register_blob(PAGES_BLOB);
-    if world.blob(c, id) != Some(&bytes[..]) {
-        world.set_blob(c, id, bytes);
+    let id = registry.register_blob(PAGES_BLOB);
+    if registry.blob(c, id) != Some(&bytes[..]) {
+        registry.set_blob(c, id, bytes);
     }
 }
 
 /// The pages' state at the last snapshot: (page, visible, tab hidden).
-fn snapshotted(world: &World, c: Entity) -> Vec<(Entity, bool, bool)> {
-    let id = world.blob_id(PAGES_BLOB);
-    let bytes = id.and_then(|id| world.blob(c, id)).unwrap_or_default();
+fn snapshotted(registry: &Registry, c: Entity) -> Vec<(Entity, bool, bool)> {
+    let id = registry.blob_id(PAGES_BLOB);
+    let bytes = id.and_then(|id| registry.blob(c, id)).unwrap_or_default();
     bytes
         .as_chunks::<10>()
         .0
@@ -317,97 +317,97 @@ fn snapshotted(world: &World, c: Entity) -> Vec<(Entity, bool, bool)> {
         .collect()
 }
 
-fn get_bar(world: &World, bar: Entity) -> UiTabBar {
-    world.get::<UiTabBar>(bar).copied().unwrap_or_default()
+fn get_bar(registry: &Registry, bar: Entity) -> UiTabBar {
+    registry.get::<UiTabBar>(bar).copied().unwrap_or_default()
 }
 
 /// The current tab of tab bar `bar` changed: its tab container shows the new page.
-pub(crate) fn current_changed(world: &mut World, bar: Entity) {
-    if let Some(c) = container_of(world, bar) {
-        repaint(world, c);
+pub(crate) fn current_changed(registry: &mut Registry, bar: Entity) {
+    if let Some(c) = container_of(registry, bar) {
+        repaint(registry, c);
     }
 }
 
 /// Godot's `TabContainer::set_current_tab`: out of a root's tree the tab waits for the
 /// container to enter one.
-pub(crate) fn set_current(world: &mut World, c: Entity, i: i32) -> Result<(), String> {
-    sync_container(world, c);
-    apply_current(world, c, i)
+pub(crate) fn set_current(registry: &mut Registry, c: Entity, i: i32) -> Result<(), String> {
+    sync_container(registry, c);
+    apply_current(registry, c, i)
 }
 
-fn apply_current(world: &mut World, c: Entity, i: i32) -> Result<(), String> {
-    if !in_tree(world, c) {
-        let mut t = tc(world, c);
+fn apply_current(registry: &mut Registry, c: Entity, i: i32) -> Result<(), String> {
+    if !in_tree(registry, c) {
+        let mut t = tc(registry, c);
         t.setup_current = i;
-        put_tc(world, c, t);
+        put_tc(registry, c, t);
         return Ok(());
     }
-    let bar = container_bar(world, c);
-    super::tabs::set_current(world, bar, i, events::CAUSE_API)
+    let bar = container_bar(registry, c);
+    super::tabs::set_current(registry, bar, i, events::CAUSE_API)
 }
 
 /// Moves page `from` of tab container `c` to index `to` among its pages; its tab follows.
-pub(crate) fn move_page(world: &mut World, c: Entity, from: i32, to: i32) -> Result<(), String> {
-    sync_container(world, c);
+pub(crate) fn move_page(registry: &mut Registry, c: Entity, from: i32, to: i32) -> Result<(), String> {
+    sync_container(registry, c);
     if from == to {
         return Ok(());
     }
-    let p = pages(world, c);
+    let p = pages(registry, c);
     let n = p.len() as i32;
     if !(0..n).contains(&from) || !(0..n).contains(&to) {
         return Err(format!("page {from} or {to} is out of range ({n} pages)"));
     }
     let page = p[from as usize];
     let rest: Vec<Entity> = p.into_iter().filter(|&x| x != page).collect();
-    world
+    registry
         .attach(page, c, rest.get(to as usize).copied())
         .map_err(|e| e.to_string())?;
-    sync_container(world, c);
+    sync_container(registry, c);
     Ok(())
 }
 
 /// Godot's `move_tab_from_tab_container`: page `from` of `src` moves to index `to` of `dst`
 /// with its tab's title, tooltip, icons and flags, and becomes current there when enabled.
 pub(crate) fn move_page_from(
-    world: &mut World,
+    registry: &mut Registry,
     src: Entity,
     from: i32,
     dst: Entity,
     to: i32,
     cause: u32,
 ) {
-    sync_container(world, src);
-    let Some(page) = tab_control(world, src, from) else {
+    sync_container(registry, src);
+    let Some(page) = tab_control(registry, src, from) else {
         return;
     };
-    let Ok(old) = tab_at(world, src, from) else {
+    let Ok(old) = tab_at(registry, src, from) else {
         return;
     };
-    let text = world.register_blob(TEXT_BLOB);
-    let tooltip = world.register_blob(TOOLTIP_BLOB);
-    let title = world.blob(old, text).unwrap_or_default().to_vec();
-    let tip = world.blob(old, tooltip).map(<[u8]>::to_vec);
-    let props = world.get::<UiTab>(old).copied().unwrap_or_default();
-    if world.attach(page, dst, None).is_err() {
+    let text = registry.register_blob(TEXT_BLOB);
+    let tooltip = registry.register_blob(TOOLTIP_BLOB);
+    let title = registry.blob(old, text).unwrap_or_default().to_vec();
+    let tip = registry.blob(old, tooltip).map(<[u8]>::to_vec);
+    let props = registry.get::<UiTab>(old).copied().unwrap_or_default();
+    if registry.attach(page, dst, None).is_err() {
         return;
     }
-    sync_container(world, src);
-    sync_container(world, dst);
-    let count = pages(world, dst).len() as i32;
+    sync_container(registry, src);
+    sync_container(registry, dst);
+    let count = pages(registry, dst).len() as i32;
     let to = if to < 0 || to > count - 1 {
         count - 1
     } else {
         to
     };
-    let _ = move_page(world, dst, count - 1, to);
-    let Ok(t) = tab_at(world, dst, to) else {
+    let _ = move_page(registry, dst, count - 1, to);
+    let Ok(t) = tab_at(registry, dst, to) else {
         return;
     };
-    world.set_blob(t, text, title);
+    registry.set_blob(t, text, title);
     if let Some(tip) = tip {
-        world.set_blob(t, tooltip, tip);
+        registry.set_blob(t, tooltip, tip);
     }
-    world.insert(
+    registry.insert(
         t,
         (UiTab {
             page: Some(page),
@@ -415,39 +415,39 @@ pub(crate) fn move_page_from(
         },),
     );
     if !props.disabled {
-        let bar = container_bar(world, dst);
-        let _ = super::tabs::set_current(world, bar, to, cause);
+        let bar = container_bar(registry, dst);
+        let _ = super::tabs::set_current(registry, bar, to, cause);
     }
 }
 
 /// Before layout: every tab container's sync.
-pub(crate) fn sync_all(world: &mut World) {
-    for (c, _) in all::<UiTabContainer>(world) {
-        sync_container(world, c);
+pub(crate) fn sync_all(registry: &mut Registry) {
+    for (c, _) in all::<UiTabContainer>(registry) {
+        sync_container(registry, c);
     }
 }
 
 /// Applies what changed in tab container `c`: pages added, removed or moved, entering a root's
 /// tree, pages shown or hidden; then shows only the page it shows and styles its bar.
-pub(crate) fn sync_container(world: &mut World, c: Entity) {
-    if world.get::<UiNode>(c).is_none() || world.get::<UiTabContainer>(c).is_none() {
+pub(crate) fn sync_container(registry: &mut Registry, c: Entity) {
+    if registry.get::<UiNode>(c).is_none() || registry.get::<UiTabContainer>(c).is_none() {
         return;
     }
-    let bar = container_bar(world, c);
-    forward_theme(world, c, bar);
-    sync_menu_button(world, c);
-    let t = tc(world, c);
-    set_visible(world, bar, t.tabs_visible);
-    let pages = pages(world, c);
+    let bar = container_bar(registry, c);
+    forward_theme(registry, c, bar);
+    sync_menu_button(registry, c);
+    let t = tc(registry, c);
+    set_visible(registry, bar, t.tabs_visible);
+    let pages = pages(registry, c);
     let mut repaint = false;
-    let mut list = super::tabs::recorded(world, bar);
+    let mut list = super::tabs::recorded(registry, bar);
     // Tabs whose page left (or that are no tabs of this bar any more).
     let mut i = 0;
     while i < list.len() {
         let tab = list[i];
-        let kept = world.contains(tab)
-            && world.parent(tab) == Some(bar)
-            && world
+        let kept = registry.contains(tab)
+            && registry.parent(tab) == Some(bar)
+            && registry
                 .get::<UiTab>(tab)
                 .and_then(|t| t.page)
                 .is_some_and(|p| pages.contains(&p));
@@ -455,102 +455,102 @@ pub(crate) fn sync_container(world: &mut World, c: Entity) {
             i += 1;
             continue;
         }
-        if world.contains(tab) && world.parent(tab) == Some(bar) {
-            world.despawn(tab);
+        if registry.contains(tab) && registry.parent(tab) == Some(bar) {
+            registry.despawn(tab);
         }
         list.remove(i);
-        record(world, bar, &list);
-        super::tabs::removed(world, bar, &list, i as i32, events::CAUSE_API);
+        record(registry, bar, &list);
+        super::tabs::removed(registry, bar, &list, i as i32, events::CAUSE_API);
     }
     // Tabs added to the bar by hand stand for no page.
-    for tab in tab_list(world, bar) {
+    for tab in tab_list(registry, bar) {
         if !list.contains(&tab) {
-            world.despawn(tab);
+            registry.despawn(tab);
         }
     }
     // Pages without a tab.
-    let name = world.register_blob(NAME_BLOB);
-    let text = world.register_blob(TEXT_BLOB);
+    let name = registry.register_blob(NAME_BLOB);
+    let text = registry.register_blob(TEXT_BLOB);
     for &p in &pages {
         let has = list
             .iter()
-            .any(|&tab| world.get::<UiTab>(tab).and_then(|t| t.page) == Some(p));
+            .any(|&tab| registry.get::<UiTab>(tab).and_then(|t| t.page) == Some(p));
         if has {
             continue;
         }
-        set_visible(world, p, false);
-        repaint |= !in_tree(world, c);
-        let tab = spawn(world, "tab", Some(bar)).expect("a tab bar is a node");
-        super::tabs::adopt(world, bar, tab);
-        let title = world.blob(p, name).unwrap_or_default().to_vec();
-        world.set_blob(tab, text, title);
-        world.get_mut::<UiTab>(tab).unwrap().page = Some(p);
+        set_visible(registry, p, false);
+        repaint |= !in_tree(registry, c);
+        let tab = spawn(registry, "tab", Some(bar)).expect("a tab bar is a node");
+        super::tabs::adopt(registry, bar, tab);
+        let title = registry.blob(p, name).unwrap_or_default().to_vec();
+        registry.set_blob(tab, text, title);
+        registry.get_mut::<UiTab>(tab).unwrap().page = Some(p);
         list.push(tab);
-        record(world, bar, &list);
-        super::tabs::added(world, bar, &list);
+        record(registry, bar, &list);
+        super::tabs::added(registry, bar, &list);
     }
     // Tabs follow their pages' order.
     for (to, &p) in pages.iter().enumerate() {
         let from = list
             .iter()
-            .position(|&tab| world.get::<UiTab>(tab).and_then(|t| t.page) == Some(p))
+            .position(|&tab| registry.get::<UiTab>(tab).and_then(|t| t.page) == Some(p))
             .unwrap();
         if from != to {
             let tab = list.remove(from);
             list.insert(to, tab);
-            super::tabs::moved(world, bar, from as i32, to as i32);
+            super::tabs::moved(registry, bar, from as i32, to as i32);
         }
     }
-    if tab_list(world, bar) != list {
+    if tab_list(registry, bar) != list {
         for &tab in &list {
-            let _ = world.attach(tab, bar, None);
+            let _ = registry.attach(tab, bar, None);
         }
     }
-    record(world, bar, &list);
-    super::tabs::settle_offset(world, bar);
+    record(registry, bar, &list);
+    super::tabs::settle_offset(registry, bar);
     // Entering a root's tree applies a current tab set before.
-    let inside = in_tree(world, c);
-    let mut t = tc(world, c);
+    let inside = in_tree(registry, c);
+    let mut t = tc(registry, c);
     if inside != t.entered {
         t.entered = inside;
         let setup = t.setup_current;
         if inside {
             t.setup_current = SETUP_NONE;
         }
-        put_tc(world, c, t);
+        put_tc(registry, c, t);
         if inside && setup > SETUP_NONE {
-            let _ = super::tabs::set_current(world, bar, setup, events::CAUSE_API);
+            let _ = super::tabs::set_current(registry, bar, setup, events::CAUSE_API);
         }
     }
     // A current tab written to the bar directly.
-    if get_bar(world, bar).current != tc(world, c).last_current {
+    if get_bar(registry, bar).current != tc(registry, c).last_current {
         repaint = true;
     }
-    if follow_visibility(world, c, bar) {
+    if follow_visibility(registry, c, bar) {
         repaint = true;
     }
     if repaint {
-        self::repaint(world, c);
+        self::repaint(registry, c);
     }
-    snapshot(world, c, bar);
+    snapshot(registry, c, bar);
 }
 
-/// Applies pages shown or hidden in the World since the last snapshot (Godot's
+/// Applies pages shown or hidden in the Registry since the last snapshot (Godot's
 /// `_on_tab_visibility_changed`): a page shown becomes current; the current page hidden hands
 /// over to the next available tab, else the previous, else none, but stays shown as the only tab
 /// when tabs cannot be deselected. A tab newly hidden or shown hides its page. Returns whether
 /// the pages must be shown again as the current tab says.
-fn follow_visibility(world: &mut World, c: Entity, bar: Entity) -> bool {
-    let snap = snapshotted(world, c);
-    let pages = pages(world, c);
-    let tabs = tab_list(world, bar);
+fn follow_visibility(registry: &mut Registry, c: Entity, bar: Entity) -> bool {
+    let snap = snapshotted(registry, c);
+    let pages = pages(registry, c);
+    let tabs = tab_list(registry, bar);
     let mut again = false;
     for (i, &p) in pages.iter().enumerate() {
         let hidden = tabs
             .get(i)
-            .is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
+            .is_some_and(|&t| registry.get::<UiTab>(t).is_some_and(|t| t.hidden));
         if snap.iter().any(|s| s.0 == p && s.2 != hidden) {
-            set_visible(world, p, false);
+            set_visible(registry, p, false);
             again = true;
         }
     }
@@ -559,99 +559,99 @@ fn follow_visibility(world: &mut World, c: Entity, bar: Entity) -> bool {
         .enumerate()
         .filter_map(|(i, &p)| {
             let was = snap.iter().find(|s| s.0 == p)?.1;
-            let now = visible(world, p);
+            let now = visible(registry, p);
             (now != was).then_some((i as i32, p, now))
         })
         .collect();
     for (i, p, shown) in changed {
-        let current = get_bar(world, bar).current;
+        let current = get_bar(registry, bar).current;
         if !shown && current == i {
             let count = pages.len();
-            if get_bar(world, bar).deselect_enabled || count == 0 {
-                let _ = apply_current(world, c, -1);
+            if get_bar(registry, bar).deselect_enabled || count == 0 {
+                let _ = apply_current(registry, c, -1);
             } else if count == 1 {
-                set_visible(world, p, true);
-            } else if !select_next_available(world, bar) && !select_previous_available(world, bar) {
-                let _ = apply_current(world, c, -1);
+                set_visible(registry, p, true);
+            } else if !select_next_available(registry, bar) && !select_previous_available(registry, bar) {
+                let _ = apply_current(registry, c, -1);
             }
         } else if shown && current != i {
-            let _ = apply_current(world, c, i);
+            let _ = apply_current(registry, c, i);
         }
     }
     again
 }
 
 /// Hands the container's tab theme items to its bar as the bar's own.
-fn forward_theme(world: &mut World, c: Entity, bar: Entity) {
+fn forward_theme(registry: &mut Registry, c: Entity, bar: Entity) {
     for (dt, to, from) in FORWARD {
-        let v = style::resolve(world, c, dt, from, "");
-        style::set_override(world, bar, to, v).expect("the tab bar is a node");
+        let v = style::resolve(registry, c, dt, from, "");
+        style::set_override(registry, bar, to, v).expect("the tab bar is a node");
     }
-    let v = style::resolve(world, c, DATA_CONSTANT, "outline_size", "");
-    style::set_override(world, bar, "outline_size", v).expect("the tab bar is a node");
+    let v = style::resolve(registry, c, DATA_CONSTANT, "outline_size", "");
+    style::set_override(registry, bar, "outline_size", v).expect("the tab bar is a node");
 }
 
 /// Keeps the menu button: shown while the container has a popup, with the `menu` icon
 /// (`menu_highlight` while hovered).
-fn sync_menu_button(world: &mut World, c: Entity) {
-    let popup = tc(world, c).popup.filter(|&p| world.contains(p));
-    let btn = match part(world, c, MENU_BUTTON_PART) {
+fn sync_menu_button(registry: &mut Registry, c: Entity) {
+    let popup = tc(registry, c).popup.filter(|&p| registry.contains(p));
+    let btn = match part(registry, c, MENU_BUTTON_PART) {
         Some(b) => b,
         None if popup.is_none() => return,
         None => {
-            let b = spawn(world, "button", Some(c)).expect("a tab container is a node");
-            make_part(world, c, b, MENU_BUTTON_PART);
+            let b = spawn(registry, "button", Some(c)).expect("a tab container is a node");
+            make_part(registry, c, b, MENU_BUTTON_PART);
             let press = UiPressable {
                 action_mode: ACTION_MODE_BUTTON_PRESS,
-                ..world.get::<UiPressable>(b).copied().unwrap_or_default()
+                ..registry.get::<UiPressable>(b).copied().unwrap_or_default()
             };
-            world.insert(b, (press,));
-            if let Some(f) = world.get_mut::<UiFocus>(b) {
+            registry.insert(b, (press,));
+            if let Some(f) = registry.get_mut::<UiFocus>(b) {
                 f.mode = FOCUS_NONE;
             }
             b
         }
     };
-    set_visible(world, btn, popup.is_some());
-    let hovered = world
+    set_visible(registry, btn, popup.is_some());
+    let hovered = registry
         .get::<UiState>(btn)
         .is_some_and(|s| s.flags & STATE_HOVERED != 0);
     let icon = value(
-        world,
+        registry,
         c,
         DATA_ICON,
         if hovered { "menu_highlight" } else { "menu" },
     )
     .entity();
-    let old = world.get::<UiButton>(btn).copied().unwrap_or_default();
+    let old = registry.get::<UiButton>(btn).copied().unwrap_or_default();
     let want = UiButton {
         icon,
         flat: true,
         ..old
     };
     if want != old {
-        world.insert(btn, (want,));
+        registry.insert(btn, (want,));
     }
 }
 
 /// The menu button of a tab container takes a left press: `pre_popup_pressed`, then the popup
 /// opens at the button's end edge, below it (above for tabs at the bottom).
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent) -> bool {
-    let name = world.symbol(MENU_BUTTON_PART).map(|s| s.0);
-    let Some(c) = world
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent) -> bool {
+    let name = registry.symbol(MENU_BUTTON_PART).map(|s| s.0);
+    let Some(c) = registry
         .get::<UiPart>(e)
         .filter(|p| Some(p.part) == name)
         .and_then(|p| p.owner)
-        .filter(|&c| world.get::<UiTabContainer>(c).is_some())
+        .filter(|&c| registry.get::<UiTabContainer>(c).is_some())
     else {
         return false;
     };
-    let left = world.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left");
+    let left = registry.symbol_name(luna_ecs::Symbol(r.code)) == Some("Left");
     if r.kind != INPUT_MOUSE_BUTTON || r.flags & INPUT_PRESSED == 0 || !left {
         return false;
     }
-    let t = tc(world, c);
-    let Some(popup) = t.popup.filter(|&p| world.contains(p)) else {
+    let t = tc(registry, c);
+    let Some(popup) = t.popup.filter(|&p| registry.contains(p)) else {
         return false;
     };
     let cause = if r.cause == luna_platform_module::INPUT_CAUSE_AGENT {
@@ -659,12 +659,12 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent) -> bool {
     } else {
         events::CAUSE_POINTER
     };
-    let ev = events::event(world, "pre_popup_pressed", cause, c);
-    events::emit(world, ev, &[]);
-    let g = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let psize = world.get::<UiWindow>(popup).map_or([0.0; 2], |w| w.size);
-    let rtl = world
+    let ev = events::event(registry, "pre_popup_pressed", cause, c);
+    events::emit(registry, ev, &[]);
+    let g = registry.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let psize = registry.get::<UiWindow>(popup).map_or([0.0; 2], |w| w.size);
+    let rtl = registry
         .get::<UiGlobal>(c)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let x = g[4] + if rtl { 0.0 } else { size[0] - psize[0] };
@@ -673,12 +673,12 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent) -> bool {
     } else {
         g[5] + size[1]
     };
-    let _ = popup_window(world, popup, [x, y, psize[0], psize[1]]);
+    let _ = popup_window(registry, popup, [x, y, psize[0], psize[1]]);
     true
 }
 
-fn popup_window(world: &mut World, w: Entity, rect: [f32; 4]) -> Result<(), String> {
-    crate::overlay::popup(world, w, rect)
+fn popup_window(registry: &mut Registry, w: Entity, rect: [f32; 4]) -> Result<(), String> {
+    crate::overlay::popup(registry, w, rect)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -703,29 +703,29 @@ pub struct Tc {
     hidden: Option<([f32; 2], [f32; 2])>,
 }
 
-fn margins(world: &World, e: Entity, name: &str) -> [f32; 4] {
-    let b = value(world, e, DATA_STYLEBOX, name).entity();
-    let sb = b.and_then(|b| crate::style::StyleBox::get(world, b));
+fn margins(registry: &Registry, e: Entity, name: &str) -> [f32; 4] {
+    let b = value(registry, e, DATA_STYLEBOX, name).entity();
+    let sb = b.and_then(|b| crate::style::StyleBox::get(registry, b));
     std::array::from_fn(|i| sb.map_or(0.0, |s| s.margin(i)))
 }
 
 impl Tc {
-    pub fn of(world: &World, c: Entity, t: &UiTabContainer) -> Tc {
-        let bar = part(world, c, TAB_BAR_PART);
-        let tabs = bar.map_or(0, |b| tab_list(world, b).len());
-        let m = |e: Option<Entity>| e.and_then(|e| world.get::<UiMeasure>(e).copied());
+    pub fn of(registry: &Registry, c: Entity, t: &UiTabContainer) -> Tc {
+        let bar = part(registry, c, TAB_BAR_PART);
+        let tabs = bar.map_or(0, |b| tab_list(registry, b).len());
+        let m = |e: Option<Entity>| e.and_then(|e| registry.get::<UiMeasure>(e).copied());
         let bm = m(bar).unwrap_or_default();
-        let menu = part(world, c, MENU_BUTTON_PART)
-            .filter(|&b| visible(world, b))
+        let menu = part(registry, c, MENU_BUTTON_PART)
+            .filter(|&b| visible(registry, b))
             .map(|b| {
                 let bm = m(Some(b)).unwrap_or_default();
                 (b, bm.min, bm.desired)
             });
         let hidden = t.use_hidden_tabs_for_min_size.then(|| {
-            let kids: Vec<_> = pages(world, c)
+            let kids: Vec<_> = pages(registry, c)
                 .into_iter()
-                .filter(|&p| !visible(world, p))
-                .map(|p| layout::arrangers::kid(world, p))
+                .filter(|&p| !visible(registry, p))
+                .map(|p| layout::arrangers::kid(registry, p))
                 .collect();
             (
                 layout::arrangers::largest(&kids, |k| k.bound_min()),
@@ -740,10 +740,10 @@ impl Tc {
             bar_min: bm.min,
             bar_desired: bm.desired,
             menu,
-            bg: margins(world, c, "tabbar_background"),
-            panel: margins(world, c, "panel"),
-            side: value(world, c, DATA_CONSTANT, "side_margin").int() as f32,
-            alignment: bar.map_or(ALIGNMENT_LEFT, |b| get_bar(world, b).alignment),
+            bg: margins(registry, c, "tabbar_background"),
+            panel: margins(registry, c, "panel"),
+            side: value(registry, c, DATA_CONSTANT, "side_margin").int() as f32,
+            alignment: bar.map_or(ALIGNMENT_LEFT, |b| get_bar(registry, b).alignment),
             hidden,
         }
     }
@@ -887,21 +887,21 @@ impl Tc {
 
 /// Each tab container's `draw` blob: the `tabbar_background` box behind the bar and the `panel`
 /// box behind the page (over everything when the bar is hidden).
-pub(crate) fn paint(world: &mut World) {
-    let id = world.register_blob(DRAW_BLOB);
-    for (c, t) in all::<UiTabContainer>(world) {
-        if world.get::<UiNode>(c).is_none() {
+pub(crate) fn paint(registry: &mut Registry) {
+    let id = registry.register_blob(DRAW_BLOB);
+    for (c, t) in all::<UiTabContainer>(registry) {
+        if registry.get::<UiNode>(c).is_none() {
             continue;
         }
-        let size = world.get::<UiRect>(c).map_or([0.0; 2], |r| r.size);
+        let size = registry.get::<UiRect>(c).map_or([0.0; 2], |r| r.size);
         let mut l = DrawList::new();
-        let sb = |name: &str| value(world, c, DATA_STYLEBOX, name).entity();
+        let sb = |name: &str| value(registry, c, DATA_STYLEBOX, name).entity();
         if !t.tabs_visible {
             if let Some(p) = sb("panel") {
                 l.style_box(p, [0.0, 0.0, size[0], size[1]]);
             }
         } else {
-            let h = Tc::of(world, c, &t).header();
+            let h = Tc::of(registry, c, &t).header();
             let top = t.tabs_position == POSITION_TOP;
             let y = if top { 0.0 } else { size[1] - h };
             if let Some(bg) = sb("tabbar_background") {
@@ -913,8 +913,8 @@ pub(crate) fn paint(world: &mut World) {
             }
         }
         let bytes = l.to_bytes();
-        if world.blob(c, id) != Some(&bytes[..]) {
-            world.set_blob(c, id, bytes);
+        if registry.blob(c, id) != Some(&bytes[..]) {
+            registry.set_blob(c, id, bytes);
         }
     }
 }

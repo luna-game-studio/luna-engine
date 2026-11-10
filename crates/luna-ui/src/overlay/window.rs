@@ -1,6 +1,6 @@
 //! Window roots: their properties, content scale and size limits.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::*;
 
@@ -108,14 +108,14 @@ impl Default for UiContentScale {
 }
 
 /// Defines the kinds `window`, `popup` and `popup_panel`.
-pub(crate) fn define_kinds(world: &mut World) {
+pub(crate) fn define_kinds(registry: &mut Registry) {
     let root = UiRoot {
         kind: ROOT_WINDOW,
         layer: WINDOW_LAYER,
         ..UiRoot::default()
     };
-    if let Some(e) = kinds::define(world, "window", "Window") {
-        world.insert(e, (root, UiWindow::default()));
+    if let Some(e) = kinds::define(registry, "window", "Window") {
+        registry.insert(e, (root, UiWindow::default()));
     }
     // Godot's Popup: hidden, borderless, unresizable, auto-closing, sized to its content.
     let popup = UiWindow {
@@ -127,16 +127,16 @@ pub(crate) fn define_kinds(world: &mut World) {
         visible: false,
         ..UiCanvas::default()
     };
-    if let Some(e) = kinds::define(world, "popup", "Popup") {
-        world.insert(e, (root, popup, hidden, UiPopup {}));
+    if let Some(e) = kinds::define(registry, "popup", "Popup") {
+        registry.insert(e, (root, popup, hidden, UiPopup {}));
     }
     // Godot's PopupPanel: children laid out inside its `panel` style box.
-    if let Some(e) = kinds::define(world, "popup_panel", "PopupPanel") {
+    if let Some(e) = kinds::define(registry, "popup_panel", "PopupPanel") {
         let window = UiWindow {
             flags: popup.flags | WINDOW_TRANSPARENT,
             ..popup
         };
-        world.insert(e, (root, window, hidden, UiPopup {}, UiPanelBox {}));
+        registry.insert(e, (root, window, hidden, UiPopup {}, UiPanelBox {}));
     }
 }
 
@@ -215,13 +215,13 @@ pub fn content_scale(cs: &UiContentScale, video: [f32; 2]) -> ([f32; 2], [f32; 6
 
 /// The logical size of root `e` and the transform from its space into the screen's logical
 /// units: a window's position and content scale, a screen root's content scale.
-pub(crate) fn root_frame(world: &World, e: Entity) -> ([f32; 2], [f32; 6]) {
-    let window = world.get::<UiWindow>(e);
+pub(crate) fn root_frame(registry: &Registry, e: Entity) -> ([f32; 2], [f32; 6]) {
+    let window = registry.get::<UiWindow>(e);
     let video = match window {
         Some(w) => w.size,
-        None => world.get::<UiRoot>(e).map_or([0.0; 2], |r| r.size),
+        None => registry.get::<UiRoot>(e).map_or([0.0; 2], |r| r.size),
     };
-    let (size, mut xform) = match world.get::<UiContentScale>(e) {
+    let (size, mut xform) = match registry.get::<UiContentScale>(e) {
         Some(cs) => content_scale(cs, video),
         None => (video, IDENTITY),
     };
@@ -233,6 +233,6 @@ pub(crate) fn root_frame(world: &World, e: Entity) -> ([f32; 2], [f32; 6]) {
 }
 
 /// Whether input reaching root `e` must lie in its content (windows and letterboxed roots).
-pub(crate) fn clips_input(world: &World, e: Entity) -> bool {
-    world.get::<UiWindow>(e).is_some() || world.get::<UiContentScale>(e).is_some()
+pub(crate) fn clips_input(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiWindow>(e).is_some() || registry.get::<UiContentScale>(e).is_some()
 }

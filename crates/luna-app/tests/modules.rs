@@ -13,8 +13,8 @@ component! { struct Count { n: u32 } }
 struct Counter;
 
 fn count(app: &App) -> u32 {
-    let e = app.world.find_singleton("game.counter").unwrap();
-    app.world.get::<Count>(e).unwrap().n
+    let e = app.registry.find_singleton("game.counter").unwrap();
+    app.registry.get::<Count>(e).unwrap().n
 }
 
 impl Module for Counter {
@@ -23,15 +23,15 @@ impl Module for Counter {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let e = ctx.singleton();
-        if ctx.world().get::<Count>(e).is_none() {
-            ctx.world().insert(e, (Count { n: 0 },));
+        if ctx.registry().get::<Count>(e).is_none() {
+            ctx.registry().insert(e, (Count { n: 0 },));
         }
         ctx.add_system(Stage::Update, "count", move |w| {
             w.get_mut::<Count>(e).unwrap().n += 1
         });
         ctx.capability(
             CapabilityDesc::new("counter.get", Effects::ReadOnly),
-            move |app, _| Ok(json!(app.world.get::<Count>(e).unwrap().n)),
+            move |app, _| Ok(json!(app.registry.get::<Count>(e).unwrap().n)),
         )
     }
 }
@@ -46,7 +46,7 @@ fn a_static_module_runs_its_systems_and_serves_its_capabilities() {
 }
 
 #[test]
-fn disabling_a_module_removes_its_systems_and_capabilities_but_keeps_world_data() {
+fn disabling_a_module_removes_its_systems_and_capabilities_but_keeps_registry_data() {
     let mut app = App::new();
     app.add_module(Counter).unwrap();
     app.update();
@@ -101,7 +101,7 @@ impl Module for Probe {
             |_, _| Ok(json!("pong")),
         )
     }
-    fn unload(&mut self, _: &mut luna_ecs::World) {
+    fn unload(&mut self, _: &mut luna_ecs::Registry) {
         LOG.with_borrow_mut(|l| l.push(format!("unload {}", self.name)));
     }
 }
@@ -448,9 +448,9 @@ impl Module for Spinner {
         ModuleManifest::new("game.spin", "0.1.0").contract_components(&["Spin"])
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().register::<Spin>();
+        ctx.registry().register::<Spin>();
         if self.stray {
-            ctx.world().register::<Stray>();
+            ctx.registry().register::<Stray>();
         }
         Ok(())
     }
@@ -487,19 +487,19 @@ impl Module for Resumable {
         ModuleManifest::new("game.resume", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let start = luna_app::state_blob(ctx.world(), "game.resume", "game.resume::count")
+        let start = luna_app::state_blob(ctx.registry(), "game.resume", "game.resume::count")
             .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
         *self.count.lock().unwrap() = start;
         let count = self.count.clone();
         ctx.add_system(Stage::Update, "game.resume.count", move |_| {
             *count.lock().unwrap() += 1
         });
-        assert_eq!(ctx.singleton(), ctx.world().singleton("game.resume"));
+        assert_eq!(ctx.singleton(), ctx.registry().singleton("game.resume"));
         Ok(())
     }
-    fn unload(&mut self, world: &mut luna_ecs::World) {
+    fn unload(&mut self, registry: &mut luna_ecs::Registry) {
         let n = std::mem::take(&mut *self.count.lock().unwrap());
-        luna_app::set_state_blob(world, "game.resume", "game.resume::count", n.to_le_bytes());
+        luna_app::set_state_blob(registry, "game.resume", "game.resume::count", n.to_le_bytes());
     }
 }
 
@@ -516,10 +516,10 @@ fn a_module_continues_from_the_state_blob_it_left_on_its_singleton() {
     app.reload_module("game.resume").unwrap();
     app.update();
     assert_eq!(*count.lock().unwrap(), 3);
-    let singleton = app.world.find_singleton("game.resume").unwrap();
-    let blob = app.world.blob_id("game.resume::count").unwrap();
+    let singleton = app.registry.find_singleton("game.resume").unwrap();
+    let blob = app.registry.blob_id("game.resume::count").unwrap();
     assert_eq!(
-        app.world.blob(singleton, blob),
+        app.registry.blob(singleton, blob),
         Some(&2u32.to_le_bytes()[..])
     );
 }
@@ -596,7 +596,7 @@ fn registrations_added_to_an_enabled_module_after_load_are_owned_by_it() {
             let e = ctx.singleton();
             ctx.capability(
                 CapabilityDesc::new("counter.twice", Effects::ReadOnly),
-                move |app, _| Ok(json!(2 * app.world.get::<Count>(e).unwrap().n)),
+                move |app, _| Ok(json!(2 * app.registry.get::<Count>(e).unwrap().n)),
             )
             .unwrap();
             ctx.add_system(Stage::Update, "count_again", move |w| {

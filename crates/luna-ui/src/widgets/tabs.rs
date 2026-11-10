@@ -2,7 +2,7 @@
 //!
 //! A tab is a child node of kind `tab`: a label part of the bar (its title is the tab's
 //! `luna-ui::text` blob) with `UiTab` for the rest. The bar's current tab is an index into its
-//! tabs in child order, as Godot's. Adding, removing and moving tab nodes in the World is adding,
+//! tabs in child order, as Godot's. Adding, removing and moving tab nodes in the Registry is adding,
 //! removing and moving tabs: before each layout `sync` compares a bar's tabs with the list it
 //! last saw (blob `luna-ui::tabs`) and applies Godot's rules for the change, events included.
 //! The functions here apply the change at once.
@@ -11,7 +11,7 @@
 //! labels and, after layout, keeps the offset in range, shows the drawn tabs and paints its
 //! `draw` blob (tab boxes, icons, buttons, offset arrows, drop mark).
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, Symbol, Registry, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent,
@@ -201,14 +201,14 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{FAILED, INVALID, NOT_FOUND, OK, WRONG_PHASE};
     let tabs =
-        |w: &mut World, e: Option<Entity>| e.filter(|&e| w.contains(e)).and_then(|e| bar_of(w, e));
+        |w: &mut Registry, e: Option<Entity>| e.filter(|&e| w.contains(e)).and_then(|e| bar_of(w, e));
     let done = match call.entry {
         0 | 3 => {
             let Ok(i) = call.input::<TabSelect>() else {
                 return INVALID;
             };
             let entry = call.entry;
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             let Some(bar) = tabs(w, i.node) else {
@@ -226,7 +226,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<TabStep>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             if tabs(w, i.node).is_none() {
@@ -244,7 +244,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Ok(i) = call.input::<TabMove>() else {
                 return INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return WRONG_PHASE;
             };
             if tabs(w, i.node).is_none() {
@@ -262,24 +262,24 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&TabsDone {})
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiTabBar>();
-    world.register::<UiTabBarState>();
-    world.register::<UiTab>();
-    world.register_blob(TABS_BLOB);
-    super::tab_container::register(world);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiTabBar>();
+    registry.register::<UiTabBarState>();
+    registry.register::<UiTab>();
+    registry.register_blob(TABS_BLOB);
+    super::tab_container::register(registry);
 }
 
 /// Defines the kinds `tab_bar` and `tab` when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "tab_bar", "TabBar") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "tab_bar", "TabBar") {
         let focus = UiFocus {
             mode: FOCUS_ALL,
             ..UiFocus::default()
         };
-        world.insert(e, (UiTabBar::default(), UiTabBarState::default(), focus));
+        registry.insert(e, (UiTabBar::default(), UiTabBarState::default(), focus));
     }
-    if let Some(e) = kinds::define(world, "tab", "Label") {
+    if let Some(e) = kinds::define(registry, "tab", "Label") {
         let mouse = UiMouse {
             filter: MOUSE_IGNORE,
             ..UiMouse::default()
@@ -288,14 +288,14 @@ pub(crate) fn define_kinds(world: &mut World) {
             text_direction: text::TEXT_DIR_INHERITED,
             ..UiLabel::default()
         };
-        world.insert(e, (UiTab::default(), label, mouse));
+        registry.insert(e, (UiTab::default(), label, mouse));
     }
-    super::tab_container::define_kinds(world);
+    super::tab_container::define_kinds(registry);
 }
 
 /// The theme items a tab bar or tab container reads.
-pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    if world.get::<UiTabBar>(e).is_some() {
+pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    if registry.get::<UiTabBar>(e).is_some() {
         return Some(&[
             (DATA_STYLEBOX, "tab_unselected"),
             (DATA_STYLEBOX, "tab_hovered"),
@@ -329,64 +329,64 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
             (DATA_FONT_SIZE, "font_size"),
         ]);
     }
-    super::tab_container::theme_items(world, e)
+    super::tab_container::theme_items(registry, e)
 }
 
 // ---------------------------------------------------------------------------------------------
 // The tab list and the bar's data.
 
-pub(crate) fn get(world: &World, bar: Entity) -> (UiTabBar, UiTabBarState) {
+pub(crate) fn get(registry: &Registry, bar: Entity) -> (UiTabBar, UiTabBarState) {
     (
-        world.get::<UiTabBar>(bar).copied().unwrap_or_default(),
-        world.get::<UiTabBarState>(bar).copied().unwrap_or_default(),
+        registry.get::<UiTabBar>(bar).copied().unwrap_or_default(),
+        registry.get::<UiTabBarState>(bar).copied().unwrap_or_default(),
     )
 }
 
-pub(crate) fn put(world: &mut World, bar: Entity, b: UiTabBar, s: UiTabBarState) {
-    if world.get::<UiTabBar>(bar) != Some(&b) {
-        world.insert(bar, (b,));
+pub(crate) fn put(registry: &mut Registry, bar: Entity, b: UiTabBar, s: UiTabBarState) {
+    if registry.get::<UiTabBar>(bar) != Some(&b) {
+        registry.insert(bar, (b,));
     }
-    if world.get::<UiTabBarState>(bar) != Some(&s) {
-        world.insert(bar, (s,));
+    if registry.get::<UiTabBarState>(bar) != Some(&s) {
+        registry.insert(bar, (s,));
     }
 }
 
 /// The tab bar `e` stands for: itself, or a tab container's bar.
-pub fn bar_of(world: &mut World, e: Entity) -> Option<Entity> {
-    if world.get::<UiTabBar>(e).is_some() {
+pub fn bar_of(registry: &mut Registry, e: Entity) -> Option<Entity> {
+    if registry.get::<UiTabBar>(e).is_some() {
         return Some(e);
     }
-    world.get::<UiTabContainer>(e)?;
-    Some(super::tab_container::container_bar(world, e))
+    registry.get::<UiTabContainer>(e)?;
+    Some(super::tab_container::container_bar(registry, e))
 }
 
 /// The tabs of tab bar `bar` (or of a tab container's bar), in order.
-pub fn tab_entities(world: &mut World, e: Entity) -> Vec<Entity> {
-    match bar_of(world, e) {
-        Some(bar) => tab_list(world, bar),
+pub fn tab_entities(registry: &mut Registry, e: Entity) -> Vec<Entity> {
+    match bar_of(registry, e) {
+        Some(bar) => tab_list(registry, bar),
         None => vec![],
     }
 }
 
-pub(crate) fn tab_list(world: &World, bar: Entity) -> Vec<Entity> {
-    let kids = tree::children(world, bar);
+pub(crate) fn tab_list(registry: &Registry, bar: Entity) -> Vec<Entity> {
+    let kids = tree::children(registry, bar);
     kids.into_iter()
-        .filter(|&k| world.get::<UiTab>(k).is_some())
+        .filter(|&k| registry.get::<UiTab>(k).is_some())
         .collect()
 }
 
-pub(crate) fn tab_of(world: &World, t: Entity) -> UiTab {
-    world.get::<UiTab>(t).copied().unwrap_or_default()
+pub(crate) fn tab_of(registry: &Registry, t: Entity) -> UiTab {
+    registry.get::<UiTab>(t).copied().unwrap_or_default()
 }
 
-pub(crate) fn available(world: &World, t: Entity) -> bool {
-    let tab = tab_of(world, t);
+pub(crate) fn available(registry: &Registry, t: Entity) -> bool {
+    let tab = tab_of(registry, t);
     !tab.disabled && !tab.hidden
 }
 
-pub(crate) fn recorded(world: &World, bar: Entity) -> Vec<Entity> {
-    let id = world.blob_id(TABS_BLOB);
-    let bytes = id.and_then(|id| world.blob(bar, id)).unwrap_or_default();
+pub(crate) fn recorded(registry: &Registry, bar: Entity) -> Vec<Entity> {
+    let id = registry.blob_id(TABS_BLOB);
+    let bytes = id.and_then(|id| registry.blob(bar, id)).unwrap_or_default();
     bytes
         .as_chunks::<8>()
         .0
@@ -395,61 +395,61 @@ pub(crate) fn recorded(world: &World, bar: Entity) -> Vec<Entity> {
         .collect()
 }
 
-pub(crate) fn record(world: &mut World, bar: Entity, list: &[Entity]) {
-    let id = world.register_blob(TABS_BLOB);
+pub(crate) fn record(registry: &mut Registry, bar: Entity, list: &[Entity]) {
+    let id = registry.register_blob(TABS_BLOB);
     let bytes: Vec<u8> = list
         .iter()
         .flat_map(|e| e.to_bits().to_le_bytes())
         .collect();
-    if world.blob(bar, id) != Some(&bytes[..]) {
-        world.set_blob(bar, id, bytes);
+    if registry.blob(bar, id) != Some(&bytes[..]) {
+        registry.set_blob(bar, id, bytes);
     }
 }
 
 /// Whether node `e` is in a root's tree (Godot's `is_inside_tree`).
-pub(crate) fn in_tree(world: &World, e: Entity) -> bool {
+pub(crate) fn in_tree(registry: &Registry, e: Entity) -> bool {
     let mut n = e;
-    while let Some(p) = tree::parent(world, n) {
+    while let Some(p) = tree::parent(registry, n) {
         n = p;
     }
-    world.get::<UiRoot>(n).is_some()
+    registry.get::<UiRoot>(n).is_some()
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
-fn width_of(world: &World, e: Entity) -> f32 {
-    world.get::<UiRect>(e).map_or(0.0, |r| r.size[0])
+fn width_of(registry: &Registry, e: Entity) -> f32 {
+    registry.get::<UiRect>(e).map_or(0.0, |r| r.size[0])
 }
 
-fn can_deselect(world: &World, b: &UiTabBar, list: &[Entity]) -> bool {
-    b.deselect_enabled || list.iter().all(|&t| !available(world, t))
+fn can_deselect(registry: &Registry, b: &UiTabBar, list: &[Entity]) -> bool {
+    b.deselect_enabled || list.iter().all(|&t| !available(registry, t))
 }
 
 /// Godot's `get_next_available` from the current tab: the next tab that is neither disabled nor
 /// hidden, not wrapping past the end.
-fn next_available(world: &World, list: &[Entity], current: i32) -> i32 {
+fn next_available(registry: &Registry, list: &[Entity], current: i32) -> i32 {
     let n = list.len() as i32;
     for i in 1..n - current {
         let t = (current + i) % n;
-        if available(world, list[t as usize]) {
+        if available(registry, list[t as usize]) {
             return t;
         }
     }
     -1
 }
 
-fn previous_available(world: &World, list: &[Entity], current: i32) -> i32 {
+fn previous_available(registry: &Registry, list: &[Entity], current: i32) -> i32 {
     let n = list.len() as i32;
     for i in 1..current + 1 {
         let mut t = current - i;
         if t < 0 {
             t += n;
         }
-        if available(world, list[t as usize]) {
+        if available(registry, list[t as usize]) {
             return t;
         }
     }
@@ -471,22 +471,22 @@ const FORWARDED: [&str; 6] = [
 
 /// Emits `kind` from tab bar `bar` with `i0` the tab index and `item` the tab; a tab container
 /// holding the bar sends the forwarded kinds again with `item` the page.
-pub(crate) fn emit_tab(world: &mut World, bar: Entity, kind: &str, idx: i32, cause: u32) {
-    let list = tab_list(world, bar);
+pub(crate) fn emit_tab(registry: &mut Registry, bar: Entity, kind: &str, idx: i32, cause: u32) {
+    let list = tab_list(registry, bar);
     let tab = (idx >= 0)
         .then(|| list.get(idx as usize).copied())
         .flatten();
-    let mut ev = events::event(world, kind, cause, bar);
+    let mut ev = events::event(registry, kind, cause, bar);
     ev.i[0] = idx as i64;
     ev.item = tab;
-    events::emit(world, ev, &[]);
-    if let Some(c) = super::tab_container::container_of(world, bar)
+    events::emit(registry, ev, &[]);
+    if let Some(c) = super::tab_container::container_of(registry, bar)
         && FORWARDED.contains(&kind)
     {
-        let mut ev = events::event(world, kind, cause, c);
+        let mut ev = events::event(registry, kind, cause, c);
         ev.i[0] = idx as i64;
-        ev.item = tab.and_then(|t| tab_of(world, t).page);
-        events::emit(world, ev, &[]);
+        ev.item = tab.and_then(|t| tab_of(registry, t).page);
+        events::emit(registry, ev, &[]);
     }
 }
 
@@ -495,46 +495,46 @@ pub(crate) fn emit_tab(world: &mut World, bar: Entity, kind: &str, idx: i32, cau
 
 /// Makes tab `i` current (Godot's `set_current_tab` once checked): `tab_selected`, then
 /// `tab_changed` when the tab changed.
-pub(crate) fn select(world: &mut World, bar: Entity, i: i32, cause: u32) {
-    let (mut b, mut s) = get(world, bar);
+pub(crate) fn select(registry: &mut Registry, bar: Entity, i: i32, cause: u32) {
+    let (mut b, mut s) = get(registry, bar);
     s.previous = b.current;
     b.current = i;
-    put(world, bar, b, s);
-    emit_tab(world, bar, "tab_selected", i, cause);
+    put(registry, bar, b, s);
+    emit_tab(registry, bar, "tab_selected", i, cause);
     if i == s.previous {
         return;
     }
     if b.scroll_to_selected {
-        let _ = ensure_tab_visible(world, bar, i);
+        let _ = ensure_tab_visible(registry, bar, i);
     }
-    super::tab_container::current_changed(world, bar);
-    emit_tab(world, bar, "tab_changed", i, cause);
+    super::tab_container::current_changed(registry, bar);
+    emit_tab(registry, bar, "tab_changed", i, cause);
 }
 
 /// Godot's `TabBar::set_current_tab` on bar `bar`.
 pub(crate) fn set_current(
-    world: &mut World,
+    registry: &mut Registry,
     bar: Entity,
     i: i32,
     cause: u32,
 ) -> Result<(), String> {
-    let list = tab_list(world, bar);
-    let (b, mut s) = get(world, bar);
+    let list = tab_list(registry, bar);
+    let (b, mut s) = get(registry, bar);
     if i == -1 {
-        if !can_deselect(world, &b, &list) {
+        if !can_deselect(registry, &b, &list) {
             return Err("cannot deselect tabs: deselection is not enabled".into());
         }
     } else {
         if !s.initialized && i >= list.len() as i32 {
             s.queued = i;
-            put(world, bar, b, s);
+            put(registry, bar, b, s);
             return Ok(());
         }
         if i < 0 || i >= list.len() as i32 {
             return Err(format!("tab {i} is out of range ({} tabs)", list.len()));
         }
     }
-    select(world, bar, i, cause);
+    select(registry, bar, i, cause);
     Ok(())
 }
 
@@ -542,83 +542,83 @@ pub(crate) fn set_current(
 /// or no tab can be selected): `tab_selected`, then `tab_changed` when the tab changed. A tab
 /// container out of a root's tree keeps it until it enters one; a bar that never had tabs keeps
 /// an index past its tabs until its tab count is first set.
-pub fn set_current_tab(world: &mut World, e: Entity, i: i32) -> Result<(), String> {
-    if world.get::<UiTabContainer>(e).is_some() {
-        return super::tab_container::set_current(world, e, i);
+pub fn set_current_tab(registry: &mut Registry, e: Entity, i: i32) -> Result<(), String> {
+    if registry.get::<UiTabContainer>(e).is_some() {
+        return super::tab_container::set_current(registry, e, i);
     }
-    let bar = bar_checked(world, e)?;
-    sync_bar(world, bar);
-    set_current(world, bar, i, events::CAUSE_API)
+    let bar = bar_checked(registry, e)?;
+    sync_bar(registry, bar);
+    set_current(registry, bar, i, events::CAUSE_API)
 }
 
-fn bar_checked(world: &mut World, e: Entity) -> Result<Entity, String> {
-    bar_of(world, e).ok_or_else(|| format!("entity {} is no tab bar or tab container", e.to_bits()))
+fn bar_checked(registry: &mut Registry, e: Entity) -> Result<Entity, String> {
+    bar_of(registry, e).ok_or_else(|| format!("entity {} is no tab bar or tab container", e.to_bits()))
 }
 
 /// The current tab of tab bar or tab container `e` (-1 none).
-pub fn current_tab(world: &mut World, e: Entity) -> i32 {
-    bar_of(world, e).map_or(-1, |bar| get(world, bar).0.current)
+pub fn current_tab(registry: &mut Registry, e: Entity) -> i32 {
+    bar_of(registry, e).map_or(-1, |bar| get(registry, bar).0.current)
 }
 
 /// The tab that was current before the current one (-1 none).
-pub fn previous_tab(world: &mut World, e: Entity) -> i32 {
-    bar_of(world, e).map_or(-1, |bar| get(world, bar).1.previous)
+pub fn previous_tab(registry: &mut Registry, e: Entity) -> i32 {
+    bar_of(registry, e).map_or(-1, |bar| get(registry, bar).1.previous)
 }
 
 /// The tab under the pointer (-1 none).
-pub fn hovered_tab(world: &mut World, e: Entity) -> i32 {
-    bar_of(world, e).map_or(-1, |bar| get(world, bar).1.hover)
+pub fn hovered_tab(registry: &mut Registry, e: Entity) -> i32 {
+    bar_of(registry, e).map_or(-1, |bar| get(registry, bar).1.hover)
 }
 
 /// Selects the next tab that is neither disabled nor hidden, without wrapping (Godot's
 /// `select_next_available`); false when there is none.
-pub fn select_next_available(world: &mut World, e: Entity) -> bool {
-    step(world, e, true, events::CAUSE_API)
+pub fn select_next_available(registry: &mut Registry, e: Entity) -> bool {
+    step(registry, e, true, events::CAUSE_API)
 }
 
 /// Selects the previous tab that is neither disabled nor hidden; false when there is none.
-pub fn select_previous_available(world: &mut World, e: Entity) -> bool {
-    step(world, e, false, events::CAUSE_API)
+pub fn select_previous_available(registry: &mut Registry, e: Entity) -> bool {
+    step(registry, e, false, events::CAUSE_API)
 }
 
-fn step(world: &mut World, e: Entity, forward: bool, cause: u32) -> bool {
-    let Some(bar) = bar_of(world, e) else {
+fn step(registry: &mut Registry, e: Entity, forward: bool, cause: u32) -> bool {
+    let Some(bar) = bar_of(registry, e) else {
         return false;
     };
-    sync_bar(world, bar);
-    let list = tab_list(world, bar);
-    let current = get(world, bar).0.current;
+    sync_bar(registry, bar);
+    let list = tab_list(registry, bar);
+    let current = get(registry, bar).0.current;
     let t = if forward {
-        next_available(world, &list, current)
+        next_available(registry, &list, current)
     } else {
-        previous_available(world, &list, current)
+        previous_available(registry, &list, current)
     };
     if t != -1 {
-        let _ = set_current(world, bar, t, cause);
+        let _ = set_current(registry, bar, t, cause);
     }
     t != -1
 }
 
 /// Sets whether the tabs of `e` may all be deselected; disabling it with no current tab selects
 /// the first available one (with events).
-pub fn set_deselect_enabled(world: &mut World, e: Entity, enabled: bool) -> Result<(), String> {
-    let bar = bar_checked(world, e)?;
-    sync_bar(world, bar);
-    let (mut b, s) = get(world, bar);
+pub fn set_deselect_enabled(registry: &mut Registry, e: Entity, enabled: bool) -> Result<(), String> {
+    let bar = bar_checked(registry, e)?;
+    sync_bar(registry, bar);
+    let (mut b, s) = get(registry, bar);
     if b.deselect_enabled == enabled {
         return Ok(());
     }
     b.deselect_enabled = enabled;
-    put(world, bar, b, s);
-    if !enabled && b.current == -1 && !tab_list(world, bar).is_empty() {
-        step(world, bar, true, events::CAUSE_API);
+    put(registry, bar, b, s);
+    if !enabled && b.current == -1 && !tab_list(registry, bar).is_empty() {
+        step(registry, bar, true, events::CAUSE_API);
     }
     Ok(())
 }
 
 /// Godot's `remove_tab` bookkeeping after tab `p` left `list` (already without it).
-pub(crate) fn removed(world: &mut World, bar: Entity, list: &[Entity], p: i32, cause: u32) {
-    let (mut b, mut s) = get(world, bar);
+pub(crate) fn removed(registry: &mut Registry, bar: Entity, list: &[Entity], p: i32, cause: u32) {
+    let (mut b, mut s) = get(registry, bar);
     let changing = b.current == p;
     if b.current >= p && b.current > 0 {
         b.current -= 1;
@@ -633,46 +633,46 @@ pub(crate) fn removed(world: &mut World, bar: Entity, list: &[Entity], p: i32, c
     } else {
         if b.current != -1 {
             let n = list.len() as i32;
-            if let Some(i) = (b.current..n).find(|&i| available(world, list[i as usize])) {
+            if let Some(i) = (b.current..n).find(|&i| available(registry, list[i as usize])) {
                 b.current = i;
             }
-            if !available(world, list[b.current as usize])
+            if !available(registry, list[b.current as usize])
                 && let Some(i) = (0..b.current)
                     .rev()
-                    .find(|&i| available(world, list[i as usize]))
+                    .find(|&i| available(registry, list[i as usize]))
             {
                 b.current = i;
             }
-            if !available(world, list[b.current as usize]) {
+            if !available(registry, list[b.current as usize]) {
                 b.current = -1;
             }
         }
         b.offset = b.offset.min(list.len() as i32 - 1);
     }
-    put(world, bar, b, s);
-    if changing && in_tree(world, bar) {
-        super::tab_container::current_changed(world, bar);
-        emit_tab(world, bar, "tab_changed", b.current, cause);
+    put(registry, bar, b, s);
+    if changing && in_tree(registry, bar) {
+        super::tab_container::current_changed(registry, bar);
+        emit_tab(registry, bar, "tab_changed", b.current, cause);
     }
 }
 
 /// Godot's `add_tab` bookkeeping after a tab joined the end of `list`.
-pub(crate) fn added(world: &mut World, bar: Entity, list: &[Entity]) {
-    let (mut b, mut s) = get(world, bar);
+pub(crate) fn added(registry: &mut Registry, bar: Entity, list: &[Entity]) {
+    let (mut b, mut s) = get(registry, bar);
     if !b.deselect_enabled && list.len() == 1 {
-        if in_tree(world, bar) {
-            let _ = set_current(world, bar, 0, events::CAUSE_API);
+        if in_tree(registry, bar) {
+            let _ = set_current(registry, bar, 0, events::CAUSE_API);
         } else {
             b.current = 0;
             s.previous = -1;
-            put(world, bar, b, s);
+            put(registry, bar, b, s);
         }
     }
 }
 
 /// Godot's `move_tab` bookkeeping: the current and previous tabs follow their tabs.
-pub(crate) fn moved(world: &mut World, bar: Entity, from: i32, to: i32) {
-    let (mut b, mut s) = get(world, bar);
+pub(crate) fn moved(registry: &mut Registry, bar: Entity, from: i32, to: i32) {
+    let (mut b, mut s) = get(registry, bar);
     let follow = |i: &mut i32| {
         if *i == from {
             *i = to;
@@ -684,21 +684,21 @@ pub(crate) fn moved(world: &mut World, bar: Entity, from: i32, to: i32) {
     };
     follow(&mut b.current);
     follow(&mut s.previous);
-    put(world, bar, b, s);
+    put(registry, bar, b, s);
 }
 
 /// After a structural change: Godot's offset correction and scrolling to the current tab.
-pub(crate) fn settle_offset(world: &mut World, bar: Entity) {
-    let _ = ensure_no_over_offset(world, bar);
-    let b = get(world, bar).0;
+pub(crate) fn settle_offset(registry: &mut Registry, bar: Entity) {
+    let _ = ensure_no_over_offset(registry, bar);
+    let b = get(registry, bar).0;
     if b.scroll_to_selected {
-        let _ = ensure_tab_visible(world, bar, b.current);
+        let _ = ensure_tab_visible(registry, bar, b.current);
     }
 }
 
 /// Applies the differences between `bar`'s tabs and `was` (the list last applied) with Godot's
 /// rules: removals as `remove_tab`, additions as `add_tab`, then moves as `move_tab`.
-fn apply_diff(world: &mut World, bar: Entity, was: Vec<Entity>, now: &[Entity], cause: u32) {
+fn apply_diff(registry: &mut Registry, bar: Entity, was: Vec<Entity>, now: &[Entity], cause: u32) {
     let mut list = was;
     let mut i = 0;
     while i < list.len() {
@@ -706,13 +706,13 @@ fn apply_diff(world: &mut World, bar: Entity, was: Vec<Entity>, now: &[Entity], 
             i += 1;
         } else {
             list.remove(i);
-            removed(world, bar, &list, i as i32, cause);
+            removed(registry, bar, &list, i as i32, cause);
         }
     }
     for &t in now {
         if !list.contains(&t) {
             list.push(t);
-            added(world, bar, &list);
+            added(registry, bar, &list);
         }
     }
     for (to, &t) in now.iter().enumerate() {
@@ -720,24 +720,24 @@ fn apply_diff(world: &mut World, bar: Entity, was: Vec<Entity>, now: &[Entity], 
         if from != to {
             let e = list.remove(from);
             list.insert(to, e);
-            moved(world, bar, from as i32, to as i32);
+            moved(registry, bar, from as i32, to as i32);
         }
     }
-    record(world, bar, now);
-    settle_offset(world, bar);
+    record(registry, bar, now);
+    settle_offset(registry, bar);
 }
 
 /// Makes tab node `t` a part of bar `bar`.
-pub(crate) fn adopt(world: &mut World, bar: Entity, t: Entity) {
-    let part = world.intern(TAB_PART).0;
+pub(crate) fn adopt(registry: &mut Registry, bar: Entity, t: Entity) {
+    let part = registry.intern(TAB_PART).0;
     let want = UiPart {
         owner: Some(bar),
         part,
     };
-    if world.get::<UiPart>(t) != Some(&want) {
-        world.insert(t, (want,));
+    if registry.get::<UiPart>(t) != Some(&want) {
+        registry.insert(t, (want,));
     }
-    if let Some(n) = world.get_mut::<UiNode>(t)
+    if let Some(n) = registry.get_mut::<UiNode>(t)
         && n.flags & NODE_PART == 0
     {
         n.flags |= NODE_PART;
@@ -745,30 +745,30 @@ pub(crate) fn adopt(world: &mut World, bar: Entity, t: Entity) {
 }
 
 /// Applies what changed in tab bar `bar` since it was last synced: entering or leaving a root's
-/// tree, and tabs added, removed or moved in the World.
-pub(crate) fn sync_bar(world: &mut World, bar: Entity) {
-    if world.get::<UiTabBar>(bar).is_none() || world.get::<UiNode>(bar).is_none() {
+/// tree, and tabs added, removed or moved in the Registry.
+pub(crate) fn sync_bar(registry: &mut Registry, bar: Entity) {
+    if registry.get::<UiTabBar>(bar).is_none() || registry.get::<UiNode>(bar).is_none() {
         return;
     }
-    let inside = in_tree(world, bar);
-    let (b, mut s) = get(world, bar);
+    let inside = in_tree(registry, bar);
+    let (b, mut s) = get(registry, bar);
     if inside != s.entered {
         s.entered = inside;
         s.initialized |= inside;
-        put(world, bar, b, s);
+        put(registry, bar, b, s);
         if inside && b.scroll_to_selected {
-            let _ = ensure_tab_visible(world, bar, b.current);
+            let _ = ensure_tab_visible(registry, bar, b.current);
         }
     }
-    let now = tab_list(world, bar);
+    let now = tab_list(registry, bar);
     for &t in &now {
-        adopt(world, bar, t);
+        adopt(registry, bar, t);
     }
-    let was = recorded(world, bar);
+    let was = recorded(registry, bar);
     if now != was {
-        apply_diff(world, bar, was, &now, events::CAUSE_API);
+        apply_diff(registry, bar, was, &now, events::CAUSE_API);
     }
-    let (mut b, s) = get(world, bar);
+    let (mut b, s) = get(registry, bar);
     let n = now.len() as i32;
     // Raw writes: the current tab stays a tab; an unclipped bar has no offset.
     let fixed = UiTabBar {
@@ -782,64 +782,64 @@ pub(crate) fn sync_bar(world: &mut World, bar: Entity) {
     };
     if fixed != b {
         b = fixed;
-        put(world, bar, b, s);
+        put(registry, bar, b, s);
     }
 }
 
 /// Adds a tab titled `title` at the end of tab bar `bar` (Godot's `add_tab`): the first tab
 /// becomes current (with events while the bar is in a root's tree) unless deselection is
 /// enabled. Returns the tab.
-pub fn add_tab(world: &mut World, bar: Entity, title: &str) -> Result<Entity, String> {
-    if world.get::<UiTabBar>(bar).is_none() {
+pub fn add_tab(registry: &mut Registry, bar: Entity, title: &str) -> Result<Entity, String> {
+    if registry.get::<UiTabBar>(bar).is_none() {
         return Err(format!("entity {} is no tab bar", bar.to_bits()));
     }
-    sync_bar(world, bar);
-    let t = spawn(world, "tab", Some(bar))?;
-    text::set_text(world, t, title);
-    sync_bar(world, bar);
+    sync_bar(registry, bar);
+    let t = spawn(registry, "tab", Some(bar))?;
+    text::set_text(registry, t, title);
+    sync_bar(registry, bar);
     Ok(t)
 }
 
 /// Removes tab `i` of tab bar `bar` (Godot's `remove_tab`): `tab_changed` when it was current.
-pub fn remove_tab(world: &mut World, bar: Entity, i: i32) -> Result<(), String> {
-    sync_bar(world, bar);
-    let list = tab_list(world, bar);
+pub fn remove_tab(registry: &mut Registry, bar: Entity, i: i32) -> Result<(), String> {
+    sync_bar(registry, bar);
+    let list = tab_list(registry, bar);
     let t = *list
         .get(usize::try_from(i).map_err(|_| format!("tab {i} is out of range"))?)
         .ok_or_else(|| format!("tab {i} is out of range ({} tabs)", list.len()))?;
-    world.despawn(t);
-    sync_bar(world, bar);
+    registry.despawn(t);
+    sync_bar(registry, bar);
     Ok(())
 }
 
 /// Removes every tab of tab bar `bar` at once, silently (Godot's `clear_tabs`).
-pub fn clear_tabs(world: &mut World, bar: Entity) -> Result<(), String> {
-    sync_bar(world, bar);
-    let list = tab_list(world, bar);
+pub fn clear_tabs(registry: &mut Registry, bar: Entity) -> Result<(), String> {
+    sync_bar(registry, bar);
+    let list = tab_list(registry, bar);
     if list.is_empty() {
         return Ok(());
     }
     for t in list {
-        world.despawn(t);
+        registry.despawn(t);
     }
-    let (mut b, mut s) = get(world, bar);
+    let (mut b, mut s) = get(registry, bar);
     b.offset = 0;
     b.current = -1;
     s.previous = -1;
-    put(world, bar, b, s);
-    record(world, bar, &[]);
+    put(registry, bar, b, s);
+    record(registry, bar, &[]);
     Ok(())
 }
 
 /// Sets the number of tabs of tab bar `bar` (Godot's `set_tab_count`): new tabs are untitled,
 /// extra tabs go from the end; silent, except that the first count applies a current tab set
 /// before (with events).
-pub fn set_tab_count(world: &mut World, bar: Entity, count: i32) -> Result<(), String> {
-    if world.get::<UiTabBar>(bar).is_none() {
+pub fn set_tab_count(registry: &mut Registry, bar: Entity, count: i32) -> Result<(), String> {
+    if registry.get::<UiTabBar>(bar).is_none() {
         return Err(format!("entity {} is no tab bar", bar.to_bits()));
     }
-    sync_bar(world, bar);
-    let mut list = tab_list(world, bar);
+    sync_bar(registry, bar);
+    let mut list = tab_list(registry, bar);
     if count < 0 {
         return Err(format!("a tab count cannot be negative ({count})"));
     }
@@ -847,15 +847,15 @@ pub fn set_tab_count(world: &mut World, bar: Entity, count: i32) -> Result<(), S
         return Ok(());
     }
     while list.len() > count as usize {
-        world.despawn(list.pop().unwrap());
+        registry.despawn(list.pop().unwrap());
     }
     while list.len() < count as usize {
-        let t = spawn(world, "tab", Some(bar))?;
-        adopt(world, bar, t);
+        let t = spawn(registry, "tab", Some(bar))?;
+        adopt(registry, bar, t);
         list.push(t);
     }
-    record(world, bar, &list);
-    let (mut b, mut s) = get(world, bar);
+    record(registry, bar, &list);
+    let (mut b, mut s) = get(registry, bar);
     if count == 0 {
         b.offset = 0;
         b.current = -1;
@@ -863,21 +863,21 @@ pub fn set_tab_count(world: &mut World, bar: Entity, count: i32) -> Result<(), S
     } else {
         b.offset = b.offset.min(count - 1);
         b.current = b.current.min(count - 1);
-        if b.current == -1 && !can_deselect(world, &b, &list) {
+        if b.current == -1 && !can_deselect(registry, &b, &list) {
             b.current = 0;
         }
     }
-    put(world, bar, b, s);
+    put(registry, bar, b, s);
     if count > 0 {
-        settle_offset(world, bar);
+        settle_offset(registry, bar);
     }
-    let (b, mut s) = get(world, bar);
+    let (b, mut s) = get(registry, bar);
     if !s.initialized {
         s.initialized = true;
-        put(world, bar, b, s);
+        put(registry, bar, b, s);
         if s.queued != QUEUED_NONE && s.queued != b.current {
             // A queued index past the tabs is dropped, as if set after.
-            let _ = set_current(world, bar, s.queued, events::CAUSE_API);
+            let _ = set_current(registry, bar, s.queued, events::CAUSE_API);
         }
     }
     Ok(())
@@ -885,61 +885,61 @@ pub fn set_tab_count(world: &mut World, bar: Entity, count: i32) -> Result<(), S
 
 /// Moves tab `from` of tab bar `bar` to index `to` (Godot's `move_tab`); the current tab
 /// follows its tab, nothing is emitted. On a tab container this moves the page.
-pub fn move_tab(world: &mut World, e: Entity, from: i32, to: i32) -> Result<(), String> {
-    if world.get::<UiTabContainer>(e).is_some() {
-        return super::tab_container::move_page(world, e, from, to);
+pub fn move_tab(registry: &mut Registry, e: Entity, from: i32, to: i32) -> Result<(), String> {
+    if registry.get::<UiTabContainer>(e).is_some() {
+        return super::tab_container::move_page(registry, e, from, to);
     }
-    let bar = bar_checked(world, e)?;
-    sync_bar(world, bar);
+    let bar = bar_checked(registry, e)?;
+    sync_bar(registry, bar);
     if from == to {
         return Ok(());
     }
-    let list = tab_list(world, bar);
+    let list = tab_list(registry, bar);
     let n = list.len() as i32;
     if !(0..n).contains(&from) || !(0..n).contains(&to) {
         return Err(format!("tab {from} or {to} is out of range ({n} tabs)"));
     }
-    place_at(world, bar, list[from as usize], to)?;
-    sync_bar(world, bar);
+    place_at(registry, bar, list[from as usize], to)?;
+    sync_bar(registry, bar);
     Ok(())
 }
 
 /// Moves child `e` of `parent` so that it ends at index `to` among the children listed by
 /// `list_of`.
 pub(crate) fn place_at(
-    world: &mut World,
+    registry: &mut Registry,
     parent: Entity,
     e: Entity,
     to: i32,
 ) -> Result<(), String> {
-    let rest: Vec<Entity> = tab_list(world, parent)
+    let rest: Vec<Entity> = tab_list(registry, parent)
         .into_iter()
         .filter(|&x| x != e)
         .collect();
     let before = rest.get(to as usize).copied();
-    world
+    registry
         .attach(e, parent, before)
         .map_err(|err| err.to_string())
 }
 
 /// Sets the title of tab `i` of tab bar or tab container `e`.
-pub fn set_tab_title(world: &mut World, e: Entity, i: i32, title: &str) -> Result<(), String> {
-    let t = tab_at(world, e, i)?;
-    text::set_text(world, t, title);
+pub fn set_tab_title(registry: &mut Registry, e: Entity, i: i32, title: &str) -> Result<(), String> {
+    let t = tab_at(registry, e, i)?;
+    text::set_text(registry, t, title);
     Ok(())
 }
 
 /// The title of tab `i` of tab bar or tab container `e` (empty when out of range).
-pub fn tab_title(world: &mut World, e: Entity, i: i32) -> String {
-    match tab_at(world, e, i) {
-        Ok(t) => text::text(world, t),
+pub fn tab_title(registry: &mut Registry, e: Entity, i: i32) -> String {
+    match tab_at(registry, e, i) {
+        Ok(t) => text::text(registry, t),
         Err(_) => String::new(),
     }
 }
 
 /// Tab `i` of tab bar or tab container `e`.
-pub fn tab_at(world: &mut World, e: Entity, i: i32) -> Result<Entity, String> {
-    let list = tab_entities(world, e);
+pub fn tab_at(registry: &mut Registry, e: Entity, i: i32) -> Result<Entity, String> {
+    let list = tab_entities(registry, e);
     usize::try_from(i)
         .ok()
         .and_then(|i| list.get(i).copied())
@@ -959,9 +959,9 @@ pub(crate) struct Sb {
 }
 
 impl Sb {
-    fn of(world: &World, e: Entity, name: &str) -> Sb {
-        let b = value(world, e, DATA_STYLEBOX, name).entity();
-        let sb = b.and_then(|b| StyleBox::get(world, b));
+    fn of(registry: &Registry, e: Entity, name: &str) -> Sb {
+        let b = value(registry, e, DATA_STYLEBOX, name).entity();
+        let sb = b.and_then(|b| StyleBox::get(registry, b));
         Sb {
             e: b,
             min: sb.map_or([0.0; 2], |s| s.min_size()),
@@ -1030,23 +1030,23 @@ const SELECTED: usize = 2;
 const DISABLED: usize = 3;
 
 impl Bar {
-    pub fn of(world: &World, bar: Entity) -> Bar {
-        let (b, s) = get(world, bar);
-        let icon_max = value(world, bar, DATA_CONSTANT, "icon_max_width")
+    pub fn of(registry: &Registry, bar: Entity) -> Bar {
+        let (b, s) = get(registry, bar);
+        let icon_max = value(registry, bar, DATA_CONSTANT, "icon_max_width")
             .int()
             .max(0);
-        let tabs = tab_list(world, bar)
+        let tabs = tab_list(registry, bar)
             .into_iter()
             .map(|t| {
-                let tab = tab_of(world, t);
-                let lines = widgets::label::Lines::new(world, t, 1.0e9);
+                let tab = tab_of(registry, t);
+                let lines = widgets::label::Lines::new(registry, t, 1.0e9);
                 let text = lines.map_or([0.0; 2], |l| [l.min[0].ceil(), l.min[1].max(l.font_h)]);
-                let has_text = world
+                let has_text = registry
                     .blob_id(TEXT_BLOB)
-                    .and_then(|id| world.blob(t, id))
+                    .and_then(|id| registry.blob(t, id))
                     .is_some_and(|b| !b.is_empty());
                 let icon = tab.icon.map(|i| {
-                    let [w, h] = texture_size(world, Some(i)).map(|v| v as f32);
+                    let [w, h] = texture_size(registry, Some(i)).map(|v| v as f32);
                     let mut max = icon_max;
                     if tab.icon_max_width > 0 && (max == 0 || tab.icon_max_width < max) {
                         max = tab.icon_max_width;
@@ -1059,7 +1059,7 @@ impl Bar {
                 });
                 let button = tab
                     .button_icon
-                    .map(|i| texture_size(world, Some(i)).map(|v| v as f32));
+                    .map(|i| texture_size(registry, Some(i)).map(|v| v as f32));
                 TabMetrics {
                     e: t,
                     tab,
@@ -1070,24 +1070,24 @@ impl Bar {
                 }
             })
             .collect();
-        let icon = |name| texture_size(world, value(world, bar, DATA_ICON, name).entity());
+        let icon = |name| texture_size(registry, value(registry, bar, DATA_ICON, name).entity());
         Bar {
             tabs,
             bar: b,
             hover: s.hover,
             styles: [
-                Sb::of(world, bar, "tab_unselected"),
-                Sb::of(world, bar, "tab_hovered"),
-                Sb::of(world, bar, "tab_selected"),
-                Sb::of(world, bar, "tab_disabled"),
+                Sb::of(registry, bar, "tab_unselected"),
+                Sb::of(registry, bar, "tab_hovered"),
+                Sb::of(registry, bar, "tab_selected"),
+                Sb::of(registry, bar, "tab_disabled"),
             ],
-            button: Sb::of(world, bar, "button_highlight"),
+            button: Sb::of(registry, bar, "button_highlight"),
             close: icon("close").map(|v| v as f32),
             inc: icon("increment"),
             dec: icon("decrement"),
-            h_sep: value(world, bar, DATA_CONSTANT, "h_separation").int(),
-            tab_sep: value(world, bar, DATA_CONSTANT, "tab_separation").int(),
-            max: world.get::<UiMeasure>(bar).map_or(-1.0, |m| m.max[0]),
+            h_sep: value(registry, bar, DATA_CONSTANT, "h_separation").int(),
+            tab_sep: value(registry, bar, DATA_CONSTANT, "tab_separation").int(),
+            max: registry.get::<UiMeasure>(bar).map_or(-1.0, |m| m.max[0]),
         }
     }
 
@@ -1471,61 +1471,61 @@ pub(crate) fn place_parts(bar: &Bar, size: [f32; 2], rtl: bool) -> Vec<(Entity, 
 }
 
 /// Godot's `get_tab_rect` for tab `i` of tab bar or tab container `e`, in the bar's rect space.
-pub fn tab_rect(world: &mut World, e: Entity, i: i32) -> [f32; 4] {
-    let Some(bar) = bar_of(world, e) else {
+pub fn tab_rect(registry: &mut Registry, e: Entity, i: i32) -> [f32; 4] {
+    let Some(bar) = bar_of(registry, e) else {
         return [0.0; 4];
     };
-    let b = Bar::of(world, bar);
+    let b = Bar::of(registry, bar);
     if !(0..b.tabs.len() as i32).contains(&i) {
         return [0.0; 4];
     }
-    let size = world.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
+    let size = registry.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
     let c = b.cache(size[0]);
-    b.tab_rect(&c, i as usize, size, is_rtl(world, bar))
+    b.tab_rect(&c, i as usize, size, is_rtl(registry, bar))
 }
 
 /// The drawn tab of tab bar or tab container `e` at `p` (the bar's rect space), -1 none.
-pub fn tab_idx_at_point(world: &mut World, e: Entity, p: [f32; 2]) -> i32 {
-    let Some(bar) = bar_of(world, e) else {
+pub fn tab_idx_at_point(registry: &mut Registry, e: Entity, p: [f32; 2]) -> i32 {
+    let Some(bar) = bar_of(registry, e) else {
         return -1;
     };
-    let b = Bar::of(world, bar);
-    let size = world.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
+    let b = Bar::of(registry, bar);
+    let size = registry.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
     let c = b.cache(size[0]);
-    b.tab_at_point(&c, size, is_rtl(world, bar), p)
+    b.tab_at_point(&c, size, is_rtl(registry, bar), p)
 }
 
 /// Whether the offset arrows of tab bar or tab container `e` show (tabs are clipped).
-pub fn offset_buttons_visible(world: &mut World, e: Entity) -> bool {
-    let Some(bar) = bar_of(world, e) else {
+pub fn offset_buttons_visible(registry: &mut Registry, e: Entity) -> bool {
+    let Some(bar) = bar_of(registry, e) else {
         return false;
     };
-    Bar::of(world, bar)
-        .cache(width_of(world, bar))
+    Bar::of(registry, bar)
+        .cache(width_of(registry, bar))
         .buttons_visible
 }
 
 /// Sets the first drawn tab of tab bar `e` (Godot's `set_tab_offset`).
-pub fn set_tab_offset(world: &mut World, e: Entity, offset: i32) -> Result<(), String> {
-    let bar = bar_checked(world, e)?;
-    let n = tab_list(world, bar).len() as i32;
+pub fn set_tab_offset(registry: &mut Registry, e: Entity, offset: i32) -> Result<(), String> {
+    let bar = bar_checked(registry, e)?;
+    let n = tab_list(registry, bar).len() as i32;
     if !(0..n).contains(&offset) {
         return Err(format!("offset {offset} is out of range ({n} tabs)"));
     }
-    let (mut b, s) = get(world, bar);
+    let (mut b, s) = get(registry, bar);
     b.offset = offset;
-    put(world, bar, b, s);
+    put(registry, bar, b, s);
     Ok(())
 }
 
 /// Scrolls tab bar `e` so tab `i` is drawn (Godot's `ensure_tab_visible`): nothing for -1, out
 /// of a root's tree, without offset arrows, for a hidden or drawn tab.
-pub fn ensure_tab_visible(world: &mut World, e: Entity, i: i32) -> Result<(), String> {
-    let bar = bar_checked(world, e)?;
-    let width = width_of(world, bar);
-    let b = Bar::of(world, bar);
+pub fn ensure_tab_visible(registry: &mut Registry, e: Entity, i: i32) -> Result<(), String> {
+    let bar = bar_checked(registry, e)?;
+    let width = width_of(registry, bar);
+    let b = Bar::of(registry, bar);
     let c = b.cache(width);
-    if i == -1 || !in_tree(world, bar) || !c.buttons_visible {
+    if i == -1 || !in_tree(registry, bar) || !c.buttons_visible {
         return Ok(());
     }
     if !(0..b.tabs.len() as i32).contains(&i) {
@@ -1558,18 +1558,18 @@ pub fn ensure_tab_visible(world: &mut World, e: Entity, i: i32) -> Result<(), St
             }
         }
     }
-    let (mut bb, s) = get(world, bar);
+    let (mut bb, s) = get(registry, bar);
     bb.offset = offset;
-    put(world, bar, bb, s);
+    put(registry, bar, bb, s);
     Ok(())
 }
 
 /// Godot's `_ensure_no_over_offset`: scrolls back while earlier tabs fit.
-fn ensure_no_over_offset(world: &mut World, bar: Entity) -> Result<(), String> {
-    let width = width_of(world, bar);
-    let b = Bar::of(world, bar);
+fn ensure_no_over_offset(registry: &mut Registry, bar: Entity) -> Result<(), String> {
+    let width = width_of(registry, bar);
+    let b = Bar::of(registry, bar);
     let c = b.cache(width);
-    if !in_tree(world, bar) || !c.buttons_visible || b.tabs.is_empty() {
+    if !in_tree(registry, bar) || !c.buttons_visible || b.tabs.is_empty() {
         return Ok(());
     }
     let with = width as i32 - b.arrows();
@@ -1593,9 +1593,9 @@ fn ensure_no_over_offset(world: &mut World, bar: Entity) -> Result<(), String> {
     }
     let new = if onb == 0 { 0 } else { ob };
     if new != offset {
-        let (mut bb, s) = get(world, bar);
+        let (mut bb, s) = get(registry, bar);
         bb.offset = new;
-        put(world, bar, bb, s);
+        put(registry, bar, bb, s);
     }
     Ok(())
 }
@@ -1605,30 +1605,30 @@ fn ensure_no_over_offset(world: &mut World, bar: Entity) -> Result<(), String> {
 
 /// Before layout: applies tab containers' and tab bars' changes and gives each tab label its
 /// look.
-pub(crate) fn sync(world: &mut World) {
-    super::tab_container::sync_all(world);
-    for (bar, _) in all::<UiTabBar>(world) {
-        sync_bar(world, bar);
-        style_tabs(world, bar);
+pub(crate) fn sync(registry: &mut Registry) {
+    super::tab_container::sync_all(registry);
+    for (bar, _) in all::<UiTabBar>(registry) {
+        sync_bar(registry, bar);
+        style_tabs(registry, bar);
     }
 }
 
 /// Gives the tab labels of `bar` the bar's font and the colour of their state, and cuts the
 /// titles of truncated tabs with an ellipsis.
-fn style_tabs(world: &mut World, bar: Entity) {
-    if world.get::<UiNode>(bar).is_none() {
+fn style_tabs(registry: &mut Registry, bar: Entity) {
+    if registry.get::<UiNode>(bar).is_none() {
         return;
     }
-    let b = Bar::of(world, bar);
-    let c = b.cache(width_of(world, bar));
-    let own = |w: &World, dt, name| style::resolve(w, bar, dt, name, "");
+    let b = Bar::of(registry, bar);
+    let c = b.cache(width_of(registry, bar));
+    let own = |w: &Registry, dt, name| style::resolve(w, bar, dt, name, "");
     let common = [
-        ("font", own(world, DATA_FONT, "font")),
-        ("font_size", own(world, DATA_FONT_SIZE, "font_size")),
-        ("outline_size", own(world, DATA_CONSTANT, "outline_size")),
+        ("font", own(registry, DATA_FONT, "font")),
+        ("font_size", own(registry, DATA_FONT_SIZE, "font_size")),
+        ("outline_size", own(registry, DATA_CONSTANT, "outline_size")),
         (
             "font_outline_color",
-            own(world, DATA_COLOR, "font_outline_color"),
+            own(registry, DATA_COLOR, "font_outline_color"),
         ),
     ];
     for (i, t) in b.tabs.iter().enumerate() {
@@ -1641,50 +1641,50 @@ fn style_tabs(world: &mut World, bar: Entity) {
         } else {
             "font_unselected_color"
         };
-        let colour = own(world, DATA_COLOR, colour);
+        let colour = own(registry, DATA_COLOR, colour);
         for (name, v) in common.iter().copied().chain([("font_color", colour)]) {
-            style::set_override(world, t.e, name, v).expect("a tab is a node");
+            style::set_override(registry, t.e, name, v).expect("a tab is a node");
         }
         let overrun = if c.truncated.get(i).copied().unwrap_or(false) {
             text::OVERRUN_TRIM_ELLIPSIS
         } else {
             text::OVERRUN_NO_TRIMMING
         };
-        if let Some(l) = world.get::<UiLabel>(t.e).copied()
+        if let Some(l) = registry.get::<UiLabel>(t.e).copied()
             && l.overrun != overrun
         {
-            world.insert(t.e, (UiLabel { overrun, ..l },));
+            registry.insert(t.e, (UiLabel { overrun, ..l },));
         }
     }
 }
 
-fn now(world: &World) -> f64 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+fn now(registry: &Registry) -> f64 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
 /// After layout: keeps each bar's offset in range for its width, forgets the pointer of bars it
 /// left, switches tabs a drag rested on, and shows the drawn tabs. Returns whether a tab label
 /// must be laid out again.
-pub(crate) fn settle(world: &mut World) -> bool {
+pub(crate) fn settle(registry: &mut Registry) -> bool {
     let mut again = false;
-    let dragging = input::dragging(world);
-    for (bar, _) in all::<UiTabBar>(world) {
-        if world.get::<UiNode>(bar).is_none() {
+    let dragging = input::dragging(registry);
+    for (bar, _) in all::<UiTabBar>(registry) {
+        if registry.get::<UiNode>(bar).is_none() {
             continue;
         }
-        let width = width_of(world, bar);
-        let (b, mut s) = get(world, bar);
+        let width = width_of(registry, bar);
+        let (b, mut s) = get(registry, bar);
         if s.width != width {
             s.width = width;
-            put(world, bar, b, s);
+            put(registry, bar, b, s);
             let before = b.offset;
-            settle_offset(world, bar);
-            again |= get(world, bar).0.offset != before;
+            settle_offset(registry, bar);
+            again |= get(registry, bar).0.offset != before;
         }
-        let (b, mut s) = get(world, bar);
-        let hovered = world
+        let (b, mut s) = get(registry, bar);
+        let hovered = registry
             .get::<UiState>(bar)
             .is_some_and(|st| st.flags & STATE_HOVERED != 0);
         if !hovered {
@@ -1700,23 +1700,23 @@ pub(crate) fn settle(world: &mut World) -> bool {
             s.drop_valid = false;
             s.hover_since = -1.0;
         }
-        let wait = value(world, bar, DATA_CONSTANT, "hover_switch_wait_msec").int();
-        let switch = s.hover_since >= 0.0 && now(world) - s.hover_since >= wait as f64 / 1000.0;
+        let wait = value(registry, bar, DATA_CONSTANT, "hover_switch_wait_msec").int();
+        let switch = s.hover_since >= 0.0 && now(registry) - s.hover_since >= wait as f64 / 1000.0;
         if switch {
             s.hover_since = -1.0;
         }
-        put(world, bar, b, s);
+        put(registry, bar, b, s);
         if switch {
-            let _ = set_current(world, bar, s.hover, events::CAUSE_POINTER);
+            let _ = set_current(registry, bar, s.hover, events::CAUSE_POINTER);
         }
-        let bm = Bar::of(world, bar);
+        let bm = Bar::of(registry, bar);
         let c = bm.cache(width);
         for (i, t) in bm.tabs.iter().enumerate() {
             let show = bm.drawn(&c, i) && t.has_text;
-            if let Some(&cv) = world.get::<UiCanvas>(t.e)
+            if let Some(&cv) = registry.get::<UiCanvas>(t.e)
                 && cv.visible != show
             {
-                world.insert(
+                registry.insert(
                     t.e,
                     (UiCanvas {
                         visible: show,
@@ -1741,8 +1741,8 @@ fn cause_of(r: &InputEvent) -> u32 {
     }
 }
 
-fn button_name(world: &World, r: &InputEvent) -> &'static str {
-    match world.symbol_name(Symbol(r.code)) {
+fn button_name(registry: &Registry, r: &InputEvent) -> &'static str {
+    match registry.symbol_name(Symbol(r.code)) {
         Some("Left") => "Left",
         Some("Right") => "Right",
         Some("Middle") => "Middle",
@@ -1752,15 +1752,15 @@ fn button_name(world: &World, r: &InputEvent) -> &'static str {
 
 /// Godot's `_update_hover`: the tab under `p` and the button it is over; `tab_hovered` when the
 /// hovered tab changes to a tab.
-fn update_hover(world: &mut World, bar: Entity, p: [f32; 2], cause: u32) {
-    let b = Bar::of(world, bar);
+fn update_hover(registry: &mut Registry, bar: Entity, p: [f32; 2], cause: u32) {
+    let b = Bar::of(registry, bar);
     if b.tabs.is_empty() {
         return;
     }
-    let size = world.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, bar);
+    let size = registry.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, bar);
     let c = b.cache(size[0]);
-    let (bb, mut s) = get(world, bar);
+    let (bb, mut s) = get(registry, bar);
     let mut hover = -1;
     let mut buttons = -1;
     for i in 0..b.tabs.len() {
@@ -1790,26 +1790,26 @@ fn update_hover(world: &mut World, bar: Entity, p: [f32; 2], cause: u32) {
     }
     let changed = s.hover != hover;
     s.hover = hover;
-    put(world, bar, bb, s);
+    put(registry, bar, bb, s);
     if changed && hover != -1 {
-        emit_tab(world, bar, "tab_hovered", hover, cause);
+        emit_tab(registry, bar, "tab_hovered", hover, cause);
     }
 }
 
 /// Pointer input on node `e`: a tab bar's Godot `gui_input` for the mouse, or the menu button of
 /// a tab container. Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiTabBar>(e).is_none() {
-        return super::tab_container::pointer(world, e, r);
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiTabBar>(e).is_none() {
+        return super::tab_container::pointer(registry, e, r);
     }
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
-    sync_bar(world, e);
+    sync_bar(registry, e);
     let cause = cause_of(r);
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, e);
-    let b = Bar::of(world, e);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, e);
+    let b = Bar::of(registry, e);
     let c = b.cache(size[0]);
     let arrows = (b.inc[0], b.dec[0]);
     // Which arrow `p` is over: 0 decrement, 1 increment.
@@ -1838,43 +1838,43 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     };
     match r.kind {
         INPUT_POINTER_MOVED => {
-            let (bb, mut s) = get(world, e);
+            let (bb, mut s) = get(registry, e);
             s.arrow = arrow_at(p);
-            if let Some(d) = input::drag_state(world).filter(|d| d.dragging) {
+            if let Some(d) = input::drag_state(registry).filter(|d| d.dragging) {
                 let tab_kind = d.kind != 0
                     && [TAB_DRAG, PAGE_DRAG]
                         .iter()
-                        .any(|k| world.symbol(k).is_some_and(|s| s.0 == d.kind));
-                if accepts_drag(world, e, &d) {
+                        .any(|k| registry.symbol(k).is_some_and(|s| s.0 == d.kind));
+                if accepts_drag(registry, e, &d) {
                     s.drop_valid = true;
                     s.drop_x = p[0];
                 }
-                put(world, e, bb, s);
+                put(registry, e, bb, s);
                 if !b.tabs.is_empty() {
-                    update_hover(world, e, p, cause);
+                    update_hover(registry, e, p, cause);
                 }
                 // Godot's switch on drag hover: a drag that is no tab resting on another tab.
-                let (bb, mut s) = get(world, e);
+                let (bb, mut s) = get(registry, e);
                 if bb.switch_on_drag_hover && !tab_kind {
                     if s.hover > -1 && s.hover != bb.current {
                         if s.hover_since < 0.0 {
-                            s.hover_since = now(world);
+                            s.hover_since = now(registry);
                         }
                     } else {
                         s.hover_since = -1.0;
                     }
-                    put(world, e, bb, s);
+                    put(registry, e, bb, s);
                 }
                 return false;
             }
-            put(world, e, bb, s);
+            put(registry, e, bb, s);
             if !b.tabs.is_empty() {
-                update_hover(world, e, p, cause);
+                update_hover(registry, e, p, cause);
             }
             false
         }
         INPUT_WHEEL => {
-            let (mut bb, s) = get(world, e);
+            let (mut bb, s) = get(registry, e);
             if !(bb.scrolling_enabled && c.buttons_visible) {
                 return false;
             }
@@ -1885,36 +1885,36 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
             } else if forward && c.missing_right && bb.offset < b.tabs.len() as i32 {
                 bb.offset += 1;
             }
-            put(world, e, bb, s);
+            put(registry, e, bb, s);
             false
         }
         INPUT_MOUSE_BUTTON => {
             let pressed = r.flags & INPUT_PRESSED != 0;
-            let button = button_name(world, r);
-            let (bb, mut s) = get(world, e);
+            let button = button_name(registry, r);
+            let (bb, mut s) = get(registry, e);
             if !pressed && button == "Left" {
                 if s.rb_pressing {
                     s.rb_pressing = false;
-                    put(world, e, bb, s);
+                    put(registry, e, bb, s);
                     if s.rb_hover != -1 {
-                        emit_tab(world, e, "tab_button_pressed", s.rb_hover, cause);
+                        emit_tab(registry, e, "tab_button_pressed", s.rb_hover, cause);
                     }
                 }
                 if s.cb_pressing {
                     s.cb_pressing = false;
-                    put(world, e, bb, s);
+                    put(registry, e, bb, s);
                     if s.cb_hover != -1 {
-                        emit_tab(world, e, "tab_close_pressed", s.cb_hover, cause);
+                        emit_tab(registry, e, "tab_close_pressed", s.cb_hover, cause);
                     }
                 }
             }
             if bb.close_with_middle_mouse && pressed && button == "Middle" && s.hover != -1 {
-                emit_tab(world, e, "tab_close_pressed", s.hover, cause);
+                emit_tab(registry, e, "tab_close_pressed", s.hover, cause);
             }
             if !pressed {
                 return false;
             }
-            press(world, e, &b, &c, p, button, cause, arrow_at(p))
+            press(registry, e, &b, &c, p, button, cause, arrow_at(p))
         }
         _ => false,
     }
@@ -1924,7 +1924,7 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
 /// tab body selects it (`tab_clicked`, and `tab_rmb_clicked` for the right button).
 #[allow(clippy::too_many_arguments)]
 fn press(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     b: &Bar,
     c: &TabCache,
@@ -1933,7 +1933,7 @@ fn press(
     cause: u32,
     arrow: i32,
 ) -> bool {
-    let (mut bb, mut s) = get(world, e);
+    let (mut bb, mut s) = get(registry, e);
     let selecting = button == "Left" || (bb.select_with_rmb && button == "Right");
     if arrow != -1 && selecting {
         if arrow == 1 && c.missing_right {
@@ -1941,15 +1941,15 @@ fn press(
         } else if arrow == 0 && bb.offset > 0 {
             bb.offset -= 1;
         }
-        put(world, e, bb, s);
+        put(registry, e, bb, s);
         return false;
     }
-    set_drag_source(world, e, None);
+    set_drag_source(registry, e, None);
     if b.tabs.is_empty() {
         return false;
     }
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, e);
+    let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, e);
     let found = b.tab_at_point(c, size, rtl, p);
     if found == -1 {
         return false;
@@ -1958,32 +1958,32 @@ fn press(
     if parts.rb.is_some_and(|r| contains(r, p)) {
         if selecting {
             s.rb_pressing = true;
-            put(world, e, bb, s);
-            update_hover(world, e, p, cause);
+            put(registry, e, bb, s);
+            update_hover(registry, e, p, cause);
         }
         return false;
     }
     if parts.cb.is_some_and(|r| contains(r, p)) {
         if selecting {
             s.cb_pressing = true;
-            put(world, e, bb, s);
-            update_hover(world, e, p, cause);
+            put(registry, e, bb, s);
+            update_hover(registry, e, p, cause);
         }
         return false;
     }
     let tab = b.tabs[found as usize].e;
     if selecting && !b.tabs[found as usize].tab.disabled {
-        set_drag_source(world, e, Some(tab));
+        set_drag_source(registry, e, Some(tab));
         let i = if bb.deselect_enabled && bb.current == found {
             -1
         } else {
             found
         };
-        let _ = set_current(world, e, i, cause);
-        emit_tab(world, e, "tab_clicked", found, cause);
+        let _ = set_current(registry, e, i, cause);
+        emit_tab(registry, e, "tab_clicked", found, cause);
     }
     if button == "Right" {
-        emit_tab(world, e, "tab_rmb_clicked", found, cause);
+        emit_tab(registry, e, "tab_rmb_clicked", found, cause);
     }
     false
 }
@@ -1991,77 +1991,77 @@ fn press(
 /// Key input on focused tab bar `e`: `ui_right` and `ui_left` (repeats too) select the next and
 /// previous available tab (swapped right to left). Returns whether a tab was selected.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    if world.get::<UiTabBar>(e).is_none() || r.flags & INPUT_PRESSED == 0 {
+    if registry.get::<UiTabBar>(e).is_none() || r.flags & INPUT_PRESSED == 0 {
         return false;
     }
-    let rtl = is_rtl(world, e);
+    let rtl = is_rtl(registry, e);
     let cause = input::key_cause(r);
-    let forward = if matches(world, "ui_right") {
+    let forward = if matches(registry, "ui_right") {
         !rtl
-    } else if matches(world, "ui_left") {
+    } else if matches(registry, "ui_left") {
         rtl
     } else {
         return false;
     };
-    step(world, e, forward, cause)
+    step(registry, e, forward, cause)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Drag and drop.
 
 /// The payload kind tab bar `bar` drags and takes: a container's tabs move pages.
-fn drag_kind(world: &mut World, bar: Entity) -> Option<u32> {
-    let kind = match super::tab_container::container_of(world, bar) {
-        Some(c) => world
+fn drag_kind(registry: &mut Registry, bar: Entity) -> Option<u32> {
+    let kind = match super::tab_container::container_of(registry, bar) {
+        Some(c) => registry
             .get::<UiTabContainer>(c)
             .is_some_and(|tc| tc.drag_to_rearrange)
             .then_some(PAGE_DRAG),
-        None => get(world, bar).0.drag_to_rearrange.then_some(TAB_DRAG),
+        None => get(registry, bar).0.drag_to_rearrange.then_some(TAB_DRAG),
     }?;
-    Some(world.intern(kind).0)
+    Some(registry.intern(kind).0)
 }
 
 /// Arms (`tab`) or disarms dragging from tab bar `bar`: with rearranging on, a drag that starts
 /// from this press carries `tab`.
-fn set_drag_source(world: &mut World, bar: Entity, tab: Option<Entity>) {
-    let kind = drag_kind(world, bar);
+fn set_drag_source(registry: &mut Registry, bar: Entity, tab: Option<Entity>) {
+    let kind = drag_kind(registry, bar);
     match (tab, kind) {
         (Some(t), Some(kind)) => {
-            let id = world.register_blob(DRAG_DATA);
-            world.set_blob(bar, id, t.to_bits().to_le_bytes().to_vec());
+            let id = registry.register_blob(DRAG_DATA);
+            registry.set_blob(bar, id, t.to_bits().to_le_bytes().to_vec());
             let src = UiDragSource {
                 preview: None,
                 kind,
             };
-            if world.get::<UiDragSource>(bar) != Some(&src) {
-                world.insert(bar, (src,));
+            if registry.get::<UiDragSource>(bar) != Some(&src) {
+                registry.insert(bar, (src,));
             }
         }
         _ => {
-            if world.get::<UiDragSource>(bar).is_some() {
-                world.remove::<UiDragSource>(bar);
+            if registry.get::<UiDragSource>(bar).is_some() {
+                registry.remove::<UiDragSource>(bar);
             }
         }
     }
 }
 
 /// Keeps a drop target on each tab bar that rearranges tabs.
-fn sync_drop_target(world: &mut World, bar: Entity) {
-    let want = drag_kind(world, bar).map(|k| UiDropTarget {
+fn sync_drop_target(registry: &mut Registry, bar: Entity) {
+    let want = drag_kind(registry, bar).map(|k| UiDropTarget {
         kinds: [k, 0, 0, 0],
         area: [0.0; 4],
     });
     match want {
-        Some(t) if world.get::<UiDropTarget>(bar) != Some(&t) => {
-            world.insert(bar, (t,));
+        Some(t) if registry.get::<UiDropTarget>(bar) != Some(&t) => {
+            registry.insert(bar, (t,));
         }
-        None if world.get::<UiDropTarget>(bar).is_some() => {
-            world.remove::<UiDropTarget>(bar);
+        None if registry.get::<UiDropTarget>(bar).is_some() => {
+            registry.remove::<UiDropTarget>(bar);
         }
         _ => {}
     }
@@ -2074,15 +2074,15 @@ fn dragged_tab(payload: &[u8]) -> Option<Entity> {
 
 /// Whether drop target `target` takes drag `d`: a tab bar takes its own tabs, and tabs of
 /// another bar of its rearrange group (other than -1). Other targets take any payload.
-pub(crate) fn accepts(world: &mut World, target: Entity, d: &UiDrag) -> bool {
-    if world.get::<UiTabBar>(target).is_none() {
+pub(crate) fn accepts(registry: &mut Registry, target: Entity, d: &UiDrag) -> bool {
+    if registry.get::<UiTabBar>(target).is_none() {
         return true;
     }
-    accepts_drag(world, target, d)
+    accepts_drag(registry, target, d)
 }
 
-fn accepts_drag(world: &mut World, bar: Entity, d: &UiDrag) -> bool {
-    let Some(kind) = drag_kind(world, bar) else {
+fn accepts_drag(registry: &mut Registry, bar: Entity, d: &UiDrag) -> bool {
+    let Some(kind) = drag_kind(registry, bar) else {
         return false;
     };
     let Some(src) = d.source.filter(|_| d.kind == kind) else {
@@ -2091,38 +2091,38 @@ fn accepts_drag(world: &mut World, bar: Entity, d: &UiDrag) -> bool {
     if src == bar {
         return true;
     }
-    let group = get(world, bar).0.rearrange_group;
+    let group = get(registry, bar).0.rearrange_group;
     group != -1
-        && world.get::<UiTabBar>(src).is_some()
-        && get(world, src).0.rearrange_group == group
+        && registry.get::<UiTabBar>(src).is_some()
+        && get(registry, src).0.rearrange_group == group
 }
 
 /// A payload dropped on node `target` at `at` (its rect space): a tab bar moves the dragged tab
 /// there (Godot's `_handle_drop_data`).
 pub(crate) fn dropped(
-    world: &mut World,
+    registry: &mut Registry,
     target: Entity,
     d: &UiDrag,
     payload: &[u8],
     at: [f32; 2],
     cause: u32,
 ) {
-    if world.get::<UiTabBar>(target).is_none() || !accepts_drag(world, target, d) {
+    if registry.get::<UiTabBar>(target).is_none() || !accepts_drag(registry, target, d) {
         return;
     }
     let (Some(src), Some(tab)) = (d.source, dragged_tab(payload)) else {
         return;
     };
-    sync_bar(world, src);
-    sync_bar(world, target);
-    let from_list = tab_list(world, src);
+    sync_bar(registry, src);
+    sync_bar(registry, target);
+    let from_list = tab_list(registry, src);
     let Some(from) = from_list.iter().position(|&t| t == tab) else {
         return;
     };
     let from = from as i32;
-    let b = Bar::of(world, target);
-    let size = world.get::<UiRect>(target).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, target);
+    let b = Bar::of(registry, target);
+    let size = registry.get::<UiRect>(target).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, target);
     let c = b.cache(size[0]);
     let mut hover = b.closest_tab(&c, size, rtl, at);
     if src == target {
@@ -2150,17 +2150,17 @@ pub(crate) fn dropped(
                 b.tabs.len() as i32 - 1
             };
         }
-        match super::tab_container::container_of(world, target) {
+        match super::tab_container::container_of(registry, target) {
             Some(cont) => {
-                let _ = super::tab_container::move_page(world, cont, from, hover);
+                let _ = super::tab_container::move_page(registry, cont, from, hover);
             }
             None => {
-                let _ = move_tab(world, target, from, hover);
+                let _ = move_tab(registry, target, from, hover);
             }
         }
-        if !available_disabled(world, target, hover) {
-            emit_tab(world, target, "active_tab_rearranged", hover, cause);
-            let _ = set_current(world, target, hover, cause);
+        if !available_disabled(registry, target, hover) {
+            emit_tab(registry, target, "active_tab_rearranged", hover, cause);
+            let _ = set_current(registry, target, hover, cause);
         }
         return;
     }
@@ -2177,43 +2177,43 @@ pub(crate) fn dropped(
         };
     }
     match (
-        super::tab_container::container_of(world, src),
-        super::tab_container::container_of(world, target),
+        super::tab_container::container_of(registry, src),
+        super::tab_container::container_of(registry, target),
     ) {
         (Some(from_c), Some(to_c)) => {
-            super::tab_container::move_page_from(world, from_c, from, to_c, hover, cause);
+            super::tab_container::move_page_from(registry, from_c, from, to_c, hover, cause);
         }
-        _ => move_tab_from(world, src, from, target, hover, cause),
+        _ => move_tab_from(registry, src, from, target, hover, cause),
     }
 }
 
 /// Whether tab `i` of `bar` is disabled.
-fn available_disabled(world: &World, bar: Entity, i: i32) -> bool {
-    let list = tab_list(world, bar);
+fn available_disabled(registry: &Registry, bar: Entity, i: i32) -> bool {
+    let list = tab_list(registry, bar);
     list.get(i as usize)
-        .is_some_and(|&t| tab_of(world, t).disabled)
+        .is_some_and(|&t| tab_of(registry, t).disabled)
 }
 
 /// Godot's `_move_tab_from`: tab `from` of bar `src` moves to index `to` of bar `dst`, which
 /// selects it when it is enabled.
-fn move_tab_from(world: &mut World, src: Entity, from: i32, dst: Entity, to: i32, cause: u32) {
-    let list = tab_list(world, src);
+fn move_tab_from(registry: &mut Registry, src: Entity, from: i32, dst: Entity, to: i32, cause: u32) {
+    let list = tab_list(registry, src);
     let Some(&tab) = list.get(from as usize) else {
         return;
     };
-    let dst_list = tab_list(world, dst);
+    let dst_list = tab_list(registry, dst);
     let before = dst_list.get(to as usize).copied();
-    if world.attach(tab, dst, before).is_err() {
+    if registry.attach(tab, dst, before).is_err() {
         return;
     }
-    adopt(world, dst, tab);
-    let src_list = tab_list(world, src);
-    record(world, src, &src_list);
-    removed(world, src, &src_list, from, cause);
-    settle_offset(world, src);
-    let dst_list = tab_list(world, dst);
-    record(world, dst, &dst_list);
-    let (mut b, mut s) = get(world, dst);
+    adopt(registry, dst, tab);
+    let src_list = tab_list(registry, src);
+    record(registry, src, &src_list);
+    removed(registry, src, &src_list, from, cause);
+    settle_offset(registry, src);
+    let dst_list = tab_list(registry, dst);
+    record(registry, dst, &dst_list);
+    let (mut b, mut s) = get(registry, dst);
     if dst_list.len() > 1 {
         if b.current >= to {
             b.current += 1;
@@ -2222,9 +2222,9 @@ fn move_tab_from(world: &mut World, src: Entity, from: i32, dst: Entity, to: i32
             s.previous += 1;
         }
     }
-    put(world, dst, b, s);
-    if !tab_of(world, tab).disabled {
-        let _ = set_current(world, dst, to, cause);
+    put(registry, dst, b, s);
+    if !tab_of(registry, tab).disabled {
+        let _ = set_current(registry, dst, to, cause);
     }
 }
 
@@ -2232,19 +2232,19 @@ fn move_tab_from(world: &mut World, src: Entity, from: i32, dst: Entity, to: i32
 // Drawing.
 
 /// After layout: each tab bar's and tab container's `draw` blob.
-pub(crate) fn paint(world: &mut World) {
-    let id = world.register_blob(DRAW_BLOB);
-    for (bar, _) in all::<UiTabBar>(world) {
-        if world.get::<UiNode>(bar).is_none() {
+pub(crate) fn paint(registry: &mut Registry) {
+    let id = registry.register_blob(DRAW_BLOB);
+    for (bar, _) in all::<UiTabBar>(registry) {
+        if registry.get::<UiNode>(bar).is_none() {
             continue;
         }
-        sync_drop_target(world, bar);
-        let bytes = drawing(world, bar).to_bytes();
-        if world.blob(bar, id) != Some(&bytes[..]) {
-            world.set_blob(bar, id, bytes);
+        sync_drop_target(registry, bar);
+        let bytes = drawing(registry, bar).to_bytes();
+        if registry.blob(bar, id) != Some(&bytes[..]) {
+            registry.set_blob(bar, id, bytes);
         }
     }
-    super::tab_container::paint(world);
+    super::tab_container::paint(registry);
 }
 
 fn draw_box(l: &mut DrawList, b: Option<Entity>, rect: [f32; 4], flip: bool) {
@@ -2261,18 +2261,18 @@ fn draw_box(l: &mut DrawList, b: Option<Entity>, rect: [f32; 4], flip: bool) {
 /// What tab bar `bar` draws under its tab labels (Godot's `NOTIFICATION_DRAW`): the tabs other
 /// than the current one, then the current one with the focus box, the offset arrows and the
 /// drop mark.
-fn drawing(world: &World, bar: Entity) -> DrawList {
+fn drawing(registry: &Registry, bar: Entity) -> DrawList {
     let mut l = DrawList::new();
-    let b = Bar::of(world, bar);
-    let (_, s) = get(world, bar);
-    let size = world.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
-    let rtl = is_rtl(world, bar);
-    let flip = super::tab_container::flips_tabs(world, bar);
-    let icon = |name: &str| value(world, bar, DATA_ICON, name).entity();
-    let colour = |name: &str| value(world, bar, DATA_COLOR, name).color();
+    let b = Bar::of(registry, bar);
+    let (_, s) = get(registry, bar);
+    let size = registry.get::<UiRect>(bar).map_or([0.0; 2], |r| r.size);
+    let rtl = is_rtl(registry, bar);
+    let flip = super::tab_container::flips_tabs(registry, bar);
+    let icon = |name: &str| value(registry, bar, DATA_ICON, name).entity();
+    let colour = |name: &str| value(registry, bar, DATA_COLOR, name).color();
     let drop_mark = |l: &mut DrawList, x: f32| {
         if let Some(t) = icon("drop_mark") {
-            let [w, h] = texture_size(world, Some(t)).map(|v| v as f32);
+            let [w, h] = texture_size(registry, Some(t)).map(|v| v as f32);
             let at = [(x - w / 2.0).trunc(), ((size[1] - h) / 2.0).trunc()];
             l.texture(t, at, colour("drop_mark_color"));
         }
@@ -2284,7 +2284,7 @@ fn drawing(world: &World, bar: Entity) -> DrawList {
         return l;
     }
     let c = b.cache(size[0]);
-    let focus = world
+    let focus = registry
         .get::<UiState>(bar)
         .is_some_and(|st| st.flags & STATE_FOCUS_VISIBLE != 0);
     let current = b.bar.current;
@@ -2294,14 +2294,14 @@ fn drawing(world: &World, bar: Entity) -> DrawList {
     if current >= 0 && b.drawn(&c, current as usize) {
         order.push(current as usize);
     }
-    let pressed = value(world, bar, DATA_STYLEBOX, "button_pressed").entity();
+    let pressed = value(registry, bar, DATA_STYLEBOX, "button_pressed").entity();
     let close = icon("close");
     for i in order {
         let t = &b.tabs[i];
         let p = b.parts(&c, i, size, rtl);
         draw_box(&mut l, p.style.e, p.rect, flip);
         if i as i32 == current && focus {
-            let f = value(world, bar, DATA_STYLEBOX, "tab_focus").entity();
+            let f = value(registry, bar, DATA_STYLEBOX, "tab_focus").entity();
             draw_box(&mut l, f, p.rect, false);
         }
         let icon_colour = if i as i32 == current {
@@ -2380,20 +2380,20 @@ fn drawing(world: &World, bar: Entity) -> DrawList {
     }
     if s.drop_valid {
         let closest = b.closest_tab(&c, size, rtl, [s.drop_x, 0.0]);
-        let list = tab_list(world, bar);
+        let list = tab_list(registry, bar);
         let x = if closest != -1 {
             let r = b.tab_rect(&c, closest as usize, size, rtl);
             let not_first = -1
                 != if rtl {
-                    next_available(world, &list, closest)
+                    next_available(registry, &list, closest)
                 } else {
-                    previous_available(world, &list, closest)
+                    previous_available(registry, &list, closest)
                 };
             let not_last = -1
                 != if rtl {
-                    previous_available(world, &list, closest)
+                    previous_available(registry, &list, closest)
                 } else {
-                    next_available(world, &list, closest)
+                    next_available(registry, &list, closest)
                 };
             if s.drop_x > r[0] + r[2] / 2.0 {
                 r[0] + r[2]

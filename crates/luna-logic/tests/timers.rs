@@ -1,5 +1,5 @@
 use luna_app::App;
-use luna_ecs::{Entity, EventCursor, World};
+use luna_ecs::{Entity, EventCursor, Registry};
 use luna_logic::*;
 
 fn app() -> App {
@@ -9,8 +9,8 @@ fn app() -> App {
 }
 
 /// (entity, count, step) of every `TimerFired` after the cursor.
-fn fired(world: &World, cursor: &mut EventCursor) -> Vec<(Entity, u32, u64)> {
-    world
+fn fired(registry: &Registry, cursor: &mut EventCursor) -> Vec<(Entity, u32, u64)> {
+    registry
         .read_events(cursor)
         .unwrap()
         .map(|ev| {
@@ -23,16 +23,16 @@ fn fired(world: &World, cursor: &mut EventCursor) -> Vec<(Entity, u32, u64)> {
 #[test]
 fn a_repeating_half_second_timer_fires_every_thirty_steps_at_60_hz() {
     let mut app = app();
-    let zone = app.world.spawn((Timer::repeating(0.5),));
-    let mut cursor = app.world.channel_cursor(timer_channel(&app.world));
+    let zone = app.registry.spawn((Timer::repeating(0.5),));
+    let mut cursor = app.registry.channel_cursor(timer_channel(&app.registry));
     for _ in 0..61 {
         app.update();
     }
     assert_eq!(
-        fired(&app.world, &mut cursor),
+        fired(&app.registry, &mut cursor),
         [(zone, 1, 30), (zone, 1, 60)]
     );
-    assert_eq!(app.world.get::<Timer>(zone).unwrap().fired, 2);
+    assert_eq!(app.registry.get::<Timer>(zone).unwrap().fired, 2);
 }
 
 #[test]
@@ -53,13 +53,13 @@ fn timers_fire_on_the_same_step_at_1_and_8_threads() {
                         ..Timer::repeating((1 + i % 7) as f32)
                     },
                 };
-                app.world.spawn((t,));
+                app.registry.spawn((t,));
             }
-            let mut cursor = app.world.channel_cursor(timer_channel(&app.world));
+            let mut cursor = app.registry.channel_cursor(timer_channel(&app.registry));
             let mut all = Vec::new();
             for _ in 0..20 {
                 app.update();
-                all.extend(fired(&app.world, &mut cursor));
+                all.extend(fired(&app.registry, &mut cursor));
             }
             all
         })
@@ -72,21 +72,21 @@ fn timers_fire_on_the_same_step_at_1_and_8_threads() {
 #[test]
 fn a_paused_timer_does_not_tick_and_a_one_shot_timer_fires_once() {
     let mut app = app();
-    let paused = app.world.spawn((Timer {
+    let paused = app.registry.spawn((Timer {
         flags: TIMER_PAUSED,
         ..Timer::once(0.0)
     },));
-    let once = app.world.spawn((Timer {
+    let once = app.registry.spawn((Timer {
         flags: TIMER_STEPS,
         ..Timer::once(2.0)
     },));
-    let mut cursor = app.world.channel_cursor(timer_channel(&app.world));
+    let mut cursor = app.registry.channel_cursor(timer_channel(&app.registry));
     for _ in 0..5 {
         app.update();
     }
-    assert_eq!(fired(&app.world, &mut cursor), [(once, 1, 2)]);
-    assert_eq!(app.world.get::<Timer>(paused).unwrap().fired, 0);
-    assert_ne!(app.world.get::<Timer>(once).unwrap().flags & TIMER_DONE, 0);
+    assert_eq!(fired(&app.registry, &mut cursor), [(once, 1, 2)]);
+    assert_eq!(app.registry.get::<Timer>(paused).unwrap().fired, 0);
+    assert_ne!(app.registry.get::<Timer>(once).unwrap().flags & TIMER_DONE, 0);
 }
 
 #[test]

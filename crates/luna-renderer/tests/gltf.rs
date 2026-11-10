@@ -52,32 +52,32 @@ fn entity(v: &Value) -> Entity {
 }
 
 fn name(app: &App, e: Entity) -> String {
-    let name = app.world.get::<Name>(e).expect("a name").name;
-    app.world.symbol_name(Symbol(name)).unwrap().to_string()
+    let name = app.registry.get::<Name>(e).expect("a name").name;
+    app.registry.symbol_name(Symbol(name)).unwrap().to_string()
 }
 
 /// The names of `e`'s children, in order.
 fn children(app: &App, e: Entity) -> Vec<String> {
-    app.world.children(e).map(|c| name(app, c)).collect()
+    app.registry.children(e).map(|c| name(app, c)).collect()
 }
 
 /// The entity below `e` at name path `path`.
 fn part(app: &App, e: Entity, path: &str) -> Entity {
     path.split('/').fold(e, |at, n| {
-        let found = app.world.children(at).find(|&c| name(app, c) == n);
+        let found = app.registry.children(at).find(|&c| name(app, c) == n);
         found.unwrap_or_else(|| panic!("no `{n}` of `{path}`"))
     })
 }
 
 fn texels(app: &App, e: Entity) -> &[u8] {
-    app.world
-        .blob(e, app.world.blob_id(PIXELS_BLOB).unwrap())
+    app.registry
+        .blob(e, app.registry.blob_id(PIXELS_BLOB).unwrap())
         .unwrap()
 }
 
 fn mesh(app: &App, e: Entity) -> VgMesh {
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
-    VgMesh::from_bytes(app.world.blob(e, blob).unwrap()).unwrap()
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
+    VgMesh::from_bytes(app.registry.blob(e, blob).unwrap()).unwrap()
 }
 
 /// The slots of a mesh's clusters.
@@ -96,7 +96,7 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
 fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     let (mut app, _) = app("parts");
     let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
-    assert_eq!(app.world.get::<Asset>(ship).unwrap().state, Asset::READY);
+    assert_eq!(app.registry.get::<Asset>(ship).unwrap().state, Asset::READY);
     assert_eq!(
         children(&app, ship),
         ["textures", "materials", "meshes", "scene"]
@@ -109,22 +109,22 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
         width: 4,
         height: 4,
     };
-    assert_eq!(app.world.get::<Texture>(albedo), Some(&four));
+    assert_eq!(app.registry.get::<Texture>(albedo), Some(&four));
     assert_eq!(&texels(&app, albedo)[..4], [200, 100, 50, 255]);
 
-    let flag_png = luna_scene::find_path(&app.world, "models/flag.png").expect("its own asset");
+    let flag_png = luna_scene::find_path(&app.registry, "models/flag.png").expect("its own asset");
     let paint = part(&app, ship, "materials/hull_paint");
     let flag = part(&app, ship, "materials/flag");
     assert_eq!(
         children(&app, part(&app, ship, "materials")),
         ["hull_paint", "flag"]
     );
-    let m = *app.world.get::<Material>(paint).unwrap();
+    let m = *app.registry.get::<Material>(paint).unwrap();
     assert_eq!(m.base_color, [0.25, 0.5, 0.75, 1.0]);
     assert_eq!((m.metallic, m.roughness), (0.1, 0.35));
     assert_eq!(m.base_color_tex, Some(albedo));
     assert_eq!(m.normal_tex, Some(part(&app, textures, "hull_normal")));
-    let f = *app.world.get::<Material>(flag).unwrap();
+    let f = *app.registry.get::<Material>(flag).unwrap();
     assert_eq!(
         (f.emissive, f.base_color_tex),
         ([0.5, 0.0, 0.0], Some(flag_png))
@@ -139,15 +139,15 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     let mut both = [None; MAX_MATERIAL_SLOTS];
     (both[0], both[1]) = (Some(paint), Some(flag));
     assert_eq!(
-        app.world.get::<MaterialSlots>(hull),
+        app.registry.get::<MaterialSlots>(hull),
         Some(&MaterialSlots { materials: both })
     );
     let mast = part(&app, ship, "meshes/mast");
     assert_eq!(slots(&mesh(&app, mast)), [0]);
-    assert!(app.world.get::<MaterialSlots>(mast).is_none());
+    assert!(app.registry.get::<MaterialSlots>(mast).is_none());
 
     let scene = part(&app, ship, "scene");
-    assert!(app.world.get::<Prefab>(scene).is_some());
+    assert!(app.registry.get::<Prefab>(scene).is_some());
     assert_eq!(
         children(&app, scene),
         ["hull", "rigging_helpers", "camera", "sun", "lamp"]
@@ -155,33 +155,33 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     let node = |path: &str| part(&app, scene, path);
     assert_eq!(children(&app, node("hull")), ["mast", "mast_1"]);
     assert_eq!(children(&app, node("rigging_helpers")), ["node_4"]);
-    assert!(app.world.get::<Prefab>(node("hull/mast_1")).is_some());
-    let t = app.world.get::<Transform>(node("hull/mast_1")).unwrap();
+    assert!(app.registry.get::<Prefab>(node("hull/mast_1")).is_some());
+    let t = app.registry.get::<Transform>(node("hull/mast_1")).unwrap();
     assert_eq!(t.translation, [1.0, 2.0, 0.0]);
     assert_eq!(
-        app.world.get::<MeshInstance>(node("hull")),
+        app.registry.get::<MeshInstance>(node("hull")),
         Some(&MeshInstance {
             mesh: Some(hull),
             material: Some(hull)
         })
     );
     assert_eq!(
-        app.world.get::<MeshInstance>(node("hull/mast")),
+        app.registry.get::<MeshInstance>(node("hull/mast")),
         Some(&MeshInstance {
             mesh: Some(mast),
             material: Some(paint)
         })
     );
-    let camera = app.world.get::<Camera>(node("camera")).unwrap();
+    let camera = app.registry.get::<Camera>(node("camera")).unwrap();
     assert_eq!((camera.fov_y, camera.near, camera.active), (0.8, 0.05, 0));
-    let sun = app.world.get::<DirectionalLight>(node("sun")).unwrap();
+    let sun = app.registry.get::<DirectionalLight>(node("sun")).unwrap();
     assert!(
         close(sun.direction, [0.0, -1.0, 0.0]),
         "{:?}",
         sun.direction
     );
     assert_eq!((sun.color, sun.illuminance), ([1.0, 0.9, 0.8], 3.0));
-    let lamp = app.world.get::<PointLight>(node("lamp")).unwrap();
+    let lamp = app.registry.get::<PointLight>(node("lamp")).unwrap();
     assert_eq!(
         (lamp.color, lamp.intensity, lamp.range),
         ([1.0, 0.5, 0.25], 20.0, 5.0)
@@ -203,7 +203,7 @@ fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
     ] {
         let (a, b) = (part(&app, gltf, path), part(&app, glb, path));
         assert_eq!(children(&app, a), children(&app, b), "{path}");
-        let t = |e| app.world.get::<Transform>(e).copied();
+        let t = |e| app.registry.get::<Transform>(e).copied();
         assert_eq!(t(a), t(b), "{path}");
     }
     let p = "textures/hull_albedo";
@@ -211,11 +211,11 @@ fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
         texels(&app, part(&app, gltf, p)),
         texels(&app, part(&app, glb, p))
     );
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
-    let hull = |e| app.world.blob(part(&app, e, "meshes/hull"), blob);
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
+    let hull = |e| app.registry.blob(part(&app, e, "meshes/hull"), blob);
     assert_eq!(hull(gltf), hull(glb));
     let flag = |e| {
-        *app.world
+        *app.registry
             .get::<Material>(part(&app, e, "materials/flag"))
             .unwrap()
     };
@@ -226,7 +226,7 @@ fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
 fn an_external_image_of_a_gltf_is_a_shared_asset() {
     let (mut app, root) = app("external");
     let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
-    let flag_png = luna_scene::find_path(&app.world, "models/flag.png").unwrap();
+    let flag_png = luna_scene::find_path(&app.registry, "models/flag.png").unwrap();
     let red = [255, 0, 0, 255].repeat(4);
     assert_eq!(texels(&app, flag_png), red);
     assert!(root.join("models/flag.png.luna").exists(), "a description");
@@ -236,11 +236,11 @@ fn an_external_image_of_a_gltf_is_a_shared_asset() {
     let forced = json!({ "path": "models/ship.gltf", "force": true });
     app.invoke("asset.import", forced).unwrap();
     let flag = part(&app, ship, "materials/flag");
-    let material = app.world.get::<Material>(flag).unwrap();
+    let material = app.registry.get::<Material>(flag).unwrap();
     assert_eq!(material.base_color_tex, Some(flag_png), "the same entity");
     let glb = entity(&import(&mut app, "models/ship.glb")["asset"]);
     let flag = part(&app, glb, "materials/flag");
-    let material = app.world.get::<Material>(flag).unwrap();
+    let material = app.registry.get::<Material>(flag).unwrap();
     assert_eq!(material.base_color_tex, Some(flag_png), "shared by both");
 }
 
@@ -258,17 +258,17 @@ fn the_gltf_scene_part_is_a_prefab_that_scenes_instance() {
     );
     let loaded = app.invoke("scene.load", json!({ "scene": text })).unwrap();
     let instance = part(&app, entity(&loaded["root"]), "ship");
-    assert!(app.world.get::<Prefab>(instance).is_none());
+    assert!(app.registry.get::<Prefab>(instance).is_none());
     let hull = part(&app, instance, "hull");
-    assert!(app.world.get::<Prefab>(hull).is_none());
-    let drawn = app.world.get::<MeshInstance>(hull).unwrap().mesh;
+    assert!(app.registry.get::<Prefab>(hull).is_none());
+    let drawn = app.registry.get::<MeshInstance>(hull).unwrap().mesh;
     assert_eq!(
         drawn,
         Some(part(&app, ship, "meshes/hull")),
         "the shared mesh"
     );
 
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 2.0, 10.0]),
         Camera::default(),
     ));
@@ -293,7 +293,7 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
     let section = format!("[entity root/materials/flag use=@models/ship_flag.luna#{id}]");
     assert!(description.contains(&section), "{description}");
     let hull = part(&app, ship, "meshes/hull");
-    let slot = |app: &App| app.world.get::<MaterialSlots>(hull).unwrap().materials[1];
+    let slot = |app: &App| app.registry.get::<MaterialSlots>(hull).unwrap().materials[1];
     assert_eq!(slot(&app), Some(extracted));
 
     // Tuned by hand, then imported again here and in a new session.
@@ -317,10 +317,10 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
     let mut again = open(&root);
     let ship = entity(&import(&mut again, "models/ship.gltf")["asset"]);
     let hull = part(&again, ship, "meshes/hull");
-    let used = again.world.get::<MaterialSlots>(hull).unwrap().materials[1].unwrap();
-    let material = again.world.get::<Material>(used).unwrap();
+    let used = again.registry.get::<MaterialSlots>(hull).unwrap().materials[1].unwrap();
+    let material = again.registry.get::<Material>(used).unwrap();
     assert_eq!(material.roughness, 0.2);
-    let flag_png = luna_scene::find_path(&again.world, "models/flag.png");
+    let flag_png = luna_scene::find_path(&again.registry, "models/flag.png");
     assert_eq!(material.base_color_tex, flag_png);
 }
 
@@ -335,18 +335,18 @@ fn scale_and_max_texture_size_settings_change_the_output() {
     let hull = mesh(&app, part(&app, ship, "meshes/hull"));
     assert_eq!(hull.quantization.position_extent, [4.0, 2.0, 0.0]);
     let node = part(&app, ship, "scene/hull");
-    let t = app.world.get::<Transform>(node).unwrap();
+    let t = app.registry.get::<Transform>(node).unwrap();
     assert_eq!((t.translation, t.scale), ([0.0, 2.0, 0.0], [1.0; 3]));
     let albedo = part(&app, ship, "textures/hull_albedo");
     let two = Texture {
         width: 2,
         height: 2,
     };
-    assert_eq!(app.world.get::<Texture>(albedo), Some(&two));
+    assert_eq!(app.registry.get::<Texture>(albedo), Some(&two));
     let scene = part(&app, ship, "scene");
     let (camera, sun) = (part(&app, scene, "camera"), part(&app, scene, "sun"));
-    assert!(app.world.get::<Camera>(camera).is_none());
-    assert!(app.world.get::<DirectionalLight>(sun).is_none());
+    assert!(app.registry.get::<Camera>(camera).is_none());
+    assert!(app.registry.get::<DirectionalLight>(sun).is_none());
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_broken_gltf_fails_its_import() {
 /// What the GPU draws of a frame; written as `<LUNA_SHOTS>/<name>.png` when that is set.
 fn shot(app: &mut App, name: &str) -> Image {
     app.update();
-    let handle = luna_renderer::renderer_handle(&app.world).unwrap();
+    let handle = luna_renderer::renderer_handle(&app.registry).unwrap();
     let image = handle.with(|r| r.read_frame()).unwrap().unwrap();
     if let Some(dir) = std::env::var_os("LUNA_SHOTS") {
         std::fs::create_dir_all(&dir).unwrap();
@@ -411,12 +411,12 @@ fn the_imported_ship_and_svg_render_on_the_gpu() {
     let text = format!("[scene]\n\n[entity ship from=@models/ship.gltf#{id}:scene]\n");
     app.invoke("scene.load", json!({ "scene": text })).unwrap();
     // Lit from the front, where the model's quads face.
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.3, -0.3, -1.0],
         color: [1.0; 3],
         illuminance: 3.0,
     },));
-    let camera = app.world.spawn((
+    let camera = app.registry.spawn((
         Transform::from_translation([1.0, 2.5, 6.0]),
         Camera::default(),
     ));
@@ -429,20 +429,20 @@ fn the_imported_ship_and_svg_render_on_the_gpu() {
 
     // The SVG on the model's unit quad, filling the view.
     let svg = entity(&import(&mut app, "halves.svg")["asset"]);
-    let material = app.world.spawn((Material {
+    let material = app.registry.spawn((Material {
         base_color: [1.0; 4],
         base_color_tex: Some(svg),
         ..Material::default()
     },));
     let quad = Some(part(&app, ship, "meshes/mast"));
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([20.0, 0.0, 0.0]),
         MeshInstance {
             mesh: quad,
             material: Some(material),
         },
     ));
-    *app.world.get_mut::<Transform>(camera).unwrap() =
+    *app.registry.get_mut::<Transform>(camera).unwrap() =
         Transform::from_translation([20.5, 0.5, 0.9]);
     let image = shot(&mut app, "svg");
     let (left, right) = (image.pixel(100, 120), image.pixel(220, 120));

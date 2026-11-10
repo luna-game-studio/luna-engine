@@ -6,17 +6,17 @@ summary = "Run something on a timer: spawn a `Timer` and read its `TimerFired` e
 keywords = ["timer", "delay", "cooldown", "repeat", "every n seconds", "计时器"]
 goal = "A gameplay system reacts every period, on the same fixed steps in every run."
 steps = [
-    "Spawn an entity with `luna-logic::Timer` (in `script.eval`, `luna.world.spawn`): `remaining`, `period` and `flags` (1 repeat, 2 paused, 4 count in steps instead of seconds).",
+    "Spawn an entity with `luna-logic::Timer` (in `script.eval`, `luna.registry.spawn`): `remaining`, `period` and `flags` (1 repeat, 2 paused, 4 count in steps instead of seconds).",
     "Let fixed steps run; `luna.logic.timers` ticks every timer before `fixed.gameplay`.",
-    "Read the `luna-logic::TimerFired` channel (`luna.world.events(TimerFired, since)`): one record per firing with the entity and how often it fired.",
+    "Read the `luna-logic::TimerFired` channel (`luna.registry.events(TimerFired, since)`): one record per firing with the entity and how often it fired.",
 ]
 refs = [luna-logic::Timer, luna-logic::TimerFired]
 
 [example lang=eval title="A timer firing every two fixed steps; read its firings in a later eval"]
 code = """
     import { Timer, TimerFired } from "luna.logic";
-    const timer = luna.world.spawn([[Timer, { remaining: 2, period: 2, flags: 5 }]]);
-    const fired = luna.world.events(TimerFired, 0);
+    const timer = luna.registry.spawn([[Timer, { remaining: 2, period: 2, flags: 5 }]]);
+    const fired = luna.registry.events(TimerFired, 0);
     return { timer, firings: fired.len, next: fired.next };
     """
 
@@ -27,7 +27,7 @@ goal = "An entity's state changes by rules held in components, and every change 
 steps = [
     "Spawn a `luna-logic::StateMachineDef` entity and its `luna-logic::Transition` children (from, to, condition: a timer fired, an event, a tag present or absent, a field compare).",
     "Give the entity a `luna-logic::StateMachine` naming the definition and its start state.",
-    "Read the `luna-logic::StateChanged` channel (`luna.world.events(StateChanged, since)` in `script.eval`); entities with `luna-logic::StateScoped` are despawned when the app leaves their state.",
+    "Read the `luna-logic::StateChanged` channel (`luna.registry.events(StateChanged, since)` in `script.eval`); entities with `luna-logic::StateScoped` are despawned when the app leaves their state.",
 ]
 refs = [
     luna-logic::StateMachineDef,
@@ -102,4 +102,4 @@ fields = [{name = entity, type = entity}, {name = from, type = u32}, {name = to,
 
 [entry luna.logic kind=singleton]
 summary = "The `luna.logic` singleton: holds `luna-logic::StateMachine`, `luna-logic::Rng` and the state machines' channel positions."
-details = "The `luna.logic` singleton: holds the app state's `luna-logic::StateMachine`, the shared `luna-logic::Rng`, and the blobs `luna-logic::state_cursors` and `luna-logic::app_state_cursors`: where `luna.logic.states` and `luna.logic.app_state` read each channel, as pairs of little-endian u64s (the symbol of the channel's record name, the sequence number of the next event to read). Being World data, a restored snapshot rewinds them with the machines, so a rolled-back step sees its events again."
+details = "The `luna.logic` singleton: holds the app state's `luna-logic::StateMachine`, the shared `luna-logic::Rng`, and the blobs `luna-logic::state_cursors` and `luna-logic::app_state_cursors`: where `luna.logic.states` and `luna.logic.app_state` read each channel, as pairs of little-endian u64s (the symbol of the channel's record name, the sequence number of the next event to read). Being Registry data, a restored snapshot rewinds them with the machines, so a rolled-back step sees its events again."

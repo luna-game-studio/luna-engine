@@ -1,4 +1,4 @@
-use luna_ecs::{Entity, Prefab, Symbol, World, component};
+use luna_ecs::{Entity, Prefab, Symbol, Registry, component};
 use luna_scene::{AssetId, Codecs, Name, PrefabInstance, Transform};
 
 component! {
@@ -9,7 +9,7 @@ component! {
 component! { pub struct Body { pub mass: f32 } }
 
 /// A door prefab: a frame and a hinged panel, joined by a joint entity under the frame.
-fn door(w: &mut World) -> (Entity, Entity, Entity) {
+fn door(w: &mut Registry) -> (Entity, Entity, Entity) {
     let frame = w.spawn((Prefab {}, Body { mass: 0.0 }, Transform::IDENTITY));
     let panel = w.spawn((
         Prefab {},
@@ -28,7 +28,7 @@ fn door(w: &mut World) -> (Entity, Entity, Entity) {
     (frame, panel, hinge)
 }
 
-fn bodies(w: &mut World) -> usize {
+fn bodies(w: &mut Registry) -> usize {
     let mut n = 0;
     w.query::<&Body>().for_each(w, |_| n += 1);
     n
@@ -36,7 +36,7 @@ fn bodies(w: &mut World) -> usize {
 
 #[test]
 fn a_prefab_with_an_internal_joint_instantiates_with_remapped_references() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let (frame, panel, hinge) = door(&mut w);
     let level = w.spawn_empty();
     assert_eq!(bodies(&mut w), 0, "prefab entities are not simulated");
@@ -70,7 +70,7 @@ fn a_prefab_with_an_internal_joint_instantiates_with_remapped_references() {
 
 #[test]
 fn instantiate_keeps_references_outside_the_prefab() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let (frame, panel, hinge) = door(&mut w);
     let wall = w.spawn((Body { mass: 0.0 },));
     w.get_mut::<Joint>(hinge).unwrap().a = Some(wall);
@@ -102,8 +102,8 @@ Joint.a = &root
 Joint.b = &panel
 ";
 
-fn registered() -> World {
-    let mut w = World::new();
+fn registered() -> Registry {
+    let mut w = Registry::new();
     w.register::<Prefab>();
     w.register::<Body>();
     w.register::<Joint>();

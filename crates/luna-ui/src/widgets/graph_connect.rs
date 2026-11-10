@@ -11,7 +11,7 @@
 //! requests (`connection_request`, `disconnection_request`, ...) that the game answers with
 //! [`connect_graph_nodes`] and [`disconnect_graph_nodes`].
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_platform_module::{INPUT_POINTER_MOVED, InputEvent};
 
 use crate::draw::DrawList;
@@ -154,53 +154,53 @@ impl Default for UiGraphGesture {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiGraphGesture>();
-    world.register_blob(CONNECTIONS_BLOB);
-    world.register_blob(TYPES_BLOB);
-    world.register_blob(TYPE_NAMES_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiGraphGesture>();
+    registry.register_blob(CONNECTIONS_BLOB);
+    registry.register_blob(TYPES_BLOB);
+    registry.register_blob(TYPE_NAMES_BLOB);
 }
 
-pub(crate) fn gesture(world: &World, g: Entity) -> UiGraphGesture {
-    world.get::<UiGraphGesture>(g).copied().unwrap_or_default()
+pub(crate) fn gesture(registry: &Registry, g: Entity) -> UiGraphGesture {
+    registry.get::<UiGraphGesture>(g).copied().unwrap_or_default()
 }
 
-pub(crate) fn gesture_put(world: &mut World, g: Entity, f: impl FnOnce(&mut UiGraphGesture)) {
-    let mut s = gesture(world, g);
+pub(crate) fn gesture_put(registry: &mut Registry, g: Entity, f: impl FnOnce(&mut UiGraphGesture)) {
+    let mut s = gesture(registry, g);
     f(&mut s);
-    put(world, g, s);
+    put(registry, g, s);
 }
 
-fn table(world: &World, g: Entity) -> Vec<GraphConnection> {
-    let bytes = world
+fn table(registry: &Registry, g: Entity) -> Vec<GraphConnection> {
+    let bytes = registry
         .blob_id(CONNECTIONS_BLOB)
-        .and_then(|id| world.blob(g, id))
+        .and_then(|id| registry.blob(g, id))
         .unwrap_or_default();
     let (records, _) = bytes.as_chunks::<RECORD>();
     records.iter().filter_map(GraphConnection::decode).collect()
 }
 
-fn write_table(world: &mut World, g: Entity, t: &[GraphConnection]) {
+fn write_table(registry: &mut Registry, g: Entity, t: &[GraphConnection]) {
     let mut bytes = vec![0u8; t.len() * RECORD];
     for (i, c) in t.iter().enumerate() {
         c.encode(&mut bytes[i * RECORD..(i + 1) * RECORD]);
     }
-    let id = world.register_blob(CONNECTIONS_BLOB);
-    if world.blob(g, id).unwrap_or_default() != &bytes[..] {
-        world.set_blob(g, id, bytes);
+    let id = registry.register_blob(CONNECTIONS_BLOB);
+    if registry.blob(g, id).unwrap_or_default() != &bytes[..] {
+        registry.set_blob(g, id, bytes);
     }
 }
 
 /// The connections of graph edit `g`, in the order they were made (Godot's `connections`).
-pub fn graph_connections(world: &World, g: Entity) -> Vec<GraphConnection> {
-    table(world, g)
+pub fn graph_connections(registry: &Registry, g: Entity) -> Vec<GraphConnection> {
+    table(registry, g)
 }
 
 /// Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in
 /// graph edit `g`, unless they are connected already (Godot's `connect_node`); emits nothing
 /// and checks neither the nodes, the ports nor their types. An error when `g` is no graph edit.
 pub fn connect_graph_nodes(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     from: Entity,
     from_port: i32,
@@ -208,8 +208,8 @@ pub fn connect_graph_nodes(
     to_port: i32,
     keep_alive: bool,
 ) -> Result<(), String> {
-    edit_of(world, g)?;
-    let mut t = table(world, g);
+    edit_of(registry, g)?;
+    let mut t = table(registry, g);
     if !t.iter().any(|c| c.same(from, from_port, to, to_port)) {
         t.push(GraphConnection {
             from,
@@ -219,7 +219,7 @@ pub fn connect_graph_nodes(
             activity: 0.0,
             keep_alive,
         });
-        write_table(world, g, &t);
+        write_table(registry, g, &t);
     }
     Ok(())
 }
@@ -227,54 +227,54 @@ pub fn connect_graph_nodes(
 /// Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph
 /// edit `g`, if there is one (Godot's `disconnect_node`); emits nothing.
 pub fn disconnect_graph_nodes(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     from: Entity,
     from_port: i32,
     to: Entity,
     to_port: i32,
 ) {
-    let mut t = table(world, g);
+    let mut t = table(registry, g);
     if let Some(i) = t.iter().position(|c| c.same(from, from_port, to, to_port)) {
         t.remove(i);
-        write_table(world, g, &t);
+        write_table(registry, g, &t);
     }
 }
 
 /// Whether graph edit `g` connects port `from_port` of `from` to port `to_port` of `to`.
 pub fn is_graph_node_connected(
-    world: &World,
+    registry: &Registry,
     g: Entity,
     from: Entity,
     from_port: i32,
     to: Entity,
     to_port: i32,
 ) -> bool {
-    table(world, g)
+    table(registry, g)
         .iter()
         .any(|c| c.same(from, from_port, to, to_port))
 }
 
 /// How many connections of graph edit `g` start or end at port `port` of `node`, input and
 /// output ports alike (Godot's `get_connection_count`).
-pub fn graph_connection_count(world: &World, g: Entity, node: Entity, port: i32) -> usize {
-    let t = table(world, g);
+pub fn graph_connection_count(registry: &Registry, g: Entity, node: Entity, port: i32) -> usize {
+    let t = table(registry, g);
     t.iter()
         .filter(|c| (c.from == node && c.from_port == port) || (c.to == node && c.to_port == port))
         .count()
 }
 
 /// Removes every connection of graph edit `g` (Godot's `clear_connections`); emits nothing.
-pub fn clear_graph_connections(world: &mut World, g: Entity) {
-    if !table(world, g).is_empty() {
-        write_table(world, g, &[]);
+pub fn clear_graph_connections(registry: &mut Registry, g: Entity) {
+    if !table(registry, g).is_empty() {
+        write_table(registry, g, &[]);
     }
 }
 
 /// Sets the activity (0..1, how far its colours go toward the theme's `activity`) of a
 /// connection of graph edit `g` (Godot's `set_connection_activity`).
 pub fn set_graph_connection_activity(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     from: Entity,
     from_port: i32,
@@ -282,19 +282,19 @@ pub fn set_graph_connection_activity(
     to_port: i32,
     amount: f32,
 ) {
-    let mut t = table(world, g);
+    let mut t = table(registry, g);
     for c in &mut t {
         if c.same(from, from_port, to, to_port) {
             c.activity = amount;
         }
     }
-    write_table(world, g, &t);
+    write_table(registry, g, &t);
 }
 
-fn types(world: &World, g: Entity) -> Vec<(u32, i32, i32)> {
-    let bytes = world
+fn types(registry: &Registry, g: Entity) -> Vec<(u32, i32, i32)> {
+    let bytes = registry
         .blob_id(TYPES_BLOB)
-        .and_then(|id| world.blob(g, id))
+        .and_then(|id| registry.blob(g, id))
         .unwrap_or_default();
     let (records, _) = bytes.as_chunks::<TYPE_RECORD>();
     let at = |r: &[u8; TYPE_RECORD], i: usize| r[i..i + 4].try_into().unwrap();
@@ -316,19 +316,19 @@ fn types(world: &World, g: Entity) -> Vec<(u32, i32, i32)> {
 /// or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, ...;
 /// `b` unused). An error when `g` is no graph edit or the rule is unknown.
 pub fn set_graph_type_rule(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     rule: u32,
     a: i32,
     b: i32,
     on: bool,
 ) -> Result<(), String> {
-    edit_of(world, g)?;
+    edit_of(registry, g)?;
     if rule > TYPE_RULE_RIGHT_DISCONNECT {
         return Err(format!("{rule} is no graph type rule"));
     }
     let b = if rule == TYPE_RULE_VALID { b } else { 0 };
-    let mut t = types(world, g);
+    let mut t = types(registry, g);
     t.retain(|&r| r != (rule, a, b));
     if on {
         t.push((rule, a, b));
@@ -337,22 +337,22 @@ pub fn set_graph_type_rule(
         .iter()
         .flat_map(|(r, a, b)| [r.to_le_bytes(), a.to_le_bytes(), b.to_le_bytes()].concat())
         .collect();
-    let id = world.register_blob(TYPES_BLOB);
-    world.set_blob(g, id, bytes);
+    let id = registry.register_blob(TYPES_BLOB);
+    registry.set_blob(g, id, bytes);
     Ok(())
 }
 
 /// Names port type `kind` of graph edit `g` for a screen reader (an empty `name` removes it).
 /// An error when `g` is no graph edit.
 pub fn set_graph_type_name(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     kind: i32,
     name: &str,
 ) -> Result<(), String> {
-    edit_of(world, g)?;
-    let id = world.register_blob(TYPE_NAMES_BLOB);
-    let old = String::from_utf8_lossy(world.blob(g, id).unwrap_or_default()).into_owned();
+    edit_of(registry, g)?;
+    let id = registry.register_blob(TYPE_NAMES_BLOB);
+    let old = String::from_utf8_lossy(registry.blob(g, id).unwrap_or_default()).into_owned();
     let key = kind.to_string();
     let mut lines: Vec<&str> = old
         .lines()
@@ -362,13 +362,13 @@ pub fn set_graph_type_name(
     if !name.is_empty() {
         lines.push(&line);
     }
-    world.set_blob(g, id, lines.join("\n").into_bytes());
+    registry.set_blob(g, id, lines.join("\n").into_bytes());
     Ok(())
 }
 
 /// The name of port type `kind` of graph edit `g`, if it has one.
-pub fn graph_type_name(world: &World, g: Entity, kind: i32) -> Option<String> {
-    let bytes = world.blob(g, world.blob_id(TYPE_NAMES_BLOB)?)?;
+pub fn graph_type_name(registry: &Registry, g: Entity, kind: i32) -> Option<String> {
+    let bytes = registry.blob(g, registry.blob_id(TYPE_NAMES_BLOB)?)?;
     let text = String::from_utf8_lossy(bytes);
     let kind = kind.to_string();
     text.lines()
@@ -377,14 +377,14 @@ pub fn graph_type_name(world: &World, g: Entity, kind: i32) -> Option<String> {
         .map(|(_, n)| n.to_string())
 }
 
-fn has_rule(world: &World, g: Entity, rule: u32, a: i32, b: i32) -> bool {
-    types(world, g).contains(&(rule, a, b))
+fn has_rule(registry: &Registry, g: Entity, rule: u32, a: i32, b: i32) -> bool {
+    types(registry, g).contains(&(rule, a, b))
 }
 
 /// Whether graph edit `g` lets output type `from` connect to input type `to` besides equal
 /// types (Godot's `is_valid_connection_type`).
-pub fn is_valid_graph_connection_type(world: &World, g: Entity, from: i32, to: i32) -> bool {
-    has_rule(world, g, TYPE_RULE_VALID, from, to)
+pub fn is_valid_graph_connection_type(registry: &Registry, g: Entity, from: i32, to: i32) -> bool {
+    has_rule(registry, g, TYPE_RULE_VALID, from, to)
 }
 
 // Geometry.
@@ -512,13 +512,13 @@ pub(crate) fn contains(rect: [f32; 4], p: V2) -> bool {
     p[0] >= rect[0] && p[1] >= rect[1] && p[0] < rect[0] + rect[2] && p[1] < rect[1] + rect[3]
 }
 
-fn shown(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
+fn shown(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_none_or(|c| c.visible)
 }
 
 /// The rect of element `e` in its graph edit's rect space, scaled by the zoom.
-pub(crate) fn screen_rect(world: &World, e: Entity, zoom: f32) -> [f32; 4] {
-    let r = world.get::<UiRect>(e).copied().unwrap_or_default();
+pub(crate) fn screen_rect(registry: &Registry, e: Entity, zoom: f32) -> [f32; 4] {
+    let r = registry.get::<UiRect>(e).copied().unwrap_or_default();
     [
         r.position[0],
         r.position[1],
@@ -529,13 +529,13 @@ pub(crate) fn screen_rect(world: &World, e: Entity, zoom: f32) -> [f32; 4] {
 
 /// A connection's ends in graph space and their port colours, when both nodes are graph
 /// nodes of `g` with those ports.
-fn ends(world: &World, g: Entity, c: &GraphConnection) -> Option<(V2, V2, [f32; 4], [f32; 4])> {
+fn ends(registry: &Registry, g: Entity, c: &GraphConnection) -> Option<(V2, V2, [f32; 4], [f32; 4])> {
     let port = |n: Entity, i: i32, out: bool| -> Option<(V2, [f32; 4])> {
-        if world.get::<UiGraphNode>(n).is_none() || graph_of(world, n) != Some(g) {
+        if registry.get::<UiGraphNode>(n).is_none() || graph_of(registry, n) != Some(g) {
             return None;
         }
-        let p = *graph_ports(world, n, out).get(usize::try_from(i).ok()?)?;
-        let o = world.get::<UiGraphElement>(n)?.position_offset;
+        let p = *graph_ports(registry, n, out).get(usize::try_from(i).ok()?)?;
+        let o = registry.get::<UiGraphElement>(n)?.position_offset;
         Some(([o[0] + p.position[0], o[1] + p.position[1]], p.color))
     };
     let (from, fc) = port(c.from, c.from_port, true)?;
@@ -544,18 +544,18 @@ fn ends(world: &World, g: Entity, c: &GraphConnection) -> Option<(V2, V2, [f32; 
 }
 
 /// The line of connection `c` in the graph edit's rect space.
-fn line_of(world: &World, g: Entity, s: &UiGraphEdit, c: &GraphConnection) -> Option<Vec<V2>> {
-    let (from, to, _, _) = ends(world, g, c)?;
+fn line_of(registry: &Registry, g: Entity, s: &UiGraphEdit, c: &GraphConnection) -> Option<Vec<V2>> {
+    let (from, to, _, _) = ends(registry, g, c)?;
     let z = |p: V2| [p[0] * s.zoom, p[1] * s.zoom];
     let line = graph_connection_line(s.connection_lines_curvature, z(from), z(to));
     Some(line.into_iter().map(|p| sub(p, s.scroll_offset)).collect())
 }
 
-fn closest_index(world: &World, g: Entity, at: V2, max_distance: f32) -> Option<usize> {
-    let s = world.get::<UiGraphEdit>(g)?;
+fn closest_index(registry: &Registry, g: Entity, at: V2, max_distance: f32) -> Option<usize> {
+    let s = registry.get::<UiGraphEdit>(g)?;
     let mut closest = (None, max_distance);
-    for (i, c) in table(world, g).iter().enumerate() {
-        let Some(line) = line_of(world, g, s, c) else {
+    for (i, c) in table(registry, g).iter().enumerate() {
+        let Some(line) = line_of(registry, g, s, c) else {
             continue;
         };
         for w in line.windows(2) {
@@ -571,24 +571,24 @@ fn closest_index(world: &World, g: Entity, at: V2, max_distance: f32) -> Option<
 /// The connection of graph edit `g` closest to `at` (its rect space) within `max_distance`
 /// (Godot's `get_closest_connection_at_point`, default 4).
 pub fn closest_graph_connection(
-    world: &World,
+    registry: &Registry,
     g: Entity,
     at: V2,
     max_distance: f32,
 ) -> Option<GraphConnection> {
-    closest_index(world, g, at, max_distance).map(|i| table(world, g)[i])
+    closest_index(registry, g, at, max_distance).map(|i| table(registry, g)[i])
 }
 
 /// The connections of graph edit `g` whose lines meet `rect` (x, y, width, height in its rect
 /// space; Godot's `get_connections_intersecting_with_rect`).
-pub fn graph_connections_in_rect(world: &World, g: Entity, rect: [f32; 4]) -> Vec<GraphConnection> {
-    let Some(s) = world.get::<UiGraphEdit>(g) else {
+pub fn graph_connections_in_rect(registry: &Registry, g: Entity, rect: [f32; 4]) -> Vec<GraphConnection> {
+    let Some(s) = registry.get::<UiGraphEdit>(g) else {
         return vec![];
     };
-    let t = table(world, g);
+    let t = table(registry, g);
     t.into_iter()
         .filter(|c| {
-            line_of(world, g, s, c)
+            line_of(registry, g, s, c)
                 .is_some_and(|l| l.windows(2).any(|w| segment_meets_rect(w[0], w[1], rect)))
         })
         .collect()
@@ -597,10 +597,10 @@ pub fn graph_connections_in_rect(world: &World, g: Entity, rect: [f32; 4]) -> Ve
 // Ports and hotzones.
 
 /// The graph nodes of `g` that show, topmost first.
-fn nodes_top_down(world: &World, g: Entity) -> Vec<Entity> {
-    let mut out: Vec<Entity> = tree::children(world, g)
+fn nodes_top_down(registry: &Registry, g: Entity) -> Vec<Entity> {
+    let mut out: Vec<Entity> = tree::children(registry, g)
         .into_iter()
-        .filter(|&k| world.get::<UiGraphNode>(k).is_some() && shown(world, k))
+        .filter(|&k| registry.get::<UiGraphNode>(k).is_some() && shown(registry, k))
         .collect();
     out.reverse();
     out
@@ -608,33 +608,33 @@ fn nodes_top_down(world: &World, g: Entity) -> Vec<Entity> {
 
 /// Godot's `_check_clickable_control`: whether `c` or a descendant that receives the mouse
 /// lies under `at` (the graph edit's rect space), `offset` its parent's position there.
-fn clickable(world: &World, c: Entity, at: V2, offset: V2, zoom: f32) -> bool {
-    let top = world
+fn clickable(registry: &Registry, c: Entity, at: V2, offset: V2, zoom: f32) -> bool {
+    let top = registry
         .get::<UiNode>(c)
         .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0);
-    if top || !shown(world, c) {
+    if top || !shown(registry, c) {
         return false;
     }
-    let r = world.get::<UiRect>(c).copied().unwrap_or_default();
+    let r = registry.get::<UiRect>(c).copied().unwrap_or_default();
     let pos = [
         r.position[0] * zoom + offset[0],
         r.position[1] * zoom + offset[1],
     ];
     let rect = [pos[0], pos[1], r.size[0] * zoom, r.size[1] * zoom];
-    let ignores = world
+    let ignores = registry
         .get::<UiMouse>(c)
         .is_none_or(|m| m.filter == MOUSE_IGNORE);
     if contains(rect, at) && !ignores {
         return true;
     }
-    tree::children(world, c)
+    tree::children(registry, c)
         .into_iter()
-        .any(|k| clickable(world, k, at, pos, zoom))
+        .any(|k| clickable(registry, k, at, pos, zoom))
 }
 
 /// A port's position in the graph edit's rect space.
-fn port_pos(world: &World, n: Entity, p: &GraphPort, zoom: f32) -> V2 {
-    let at = world.get::<UiRect>(n).map_or([0.0; 2], |r| r.position);
+fn port_pos(registry: &Registry, n: Entity, p: &GraphPort, zoom: f32) -> V2 {
+    let at = registry.get::<UiRect>(n).map_or([0.0; 2], |r| r.position);
     [p.position[0] * zoom + at[0], p.position[1] * zoom + at[1]]
 }
 
@@ -644,7 +644,7 @@ fn port_pos(world: &World, n: Entity, p: &GraphPort, zoom: f32) -> V2 {
 /// child, unless a control in a graph node that takes the mouse is there or, for an output,
 /// a resizable node's resizer.
 fn in_hotzone(
-    world: &World,
+    registry: &Registry,
     g: Entity,
     s: &UiGraphEdit,
     n: Entity,
@@ -654,14 +654,14 @@ fn in_hotzone(
 ) -> bool {
     let zoom = s.zoom;
     let mouse = [at[0] / zoom, at[1] / zoom];
-    let node = world.get::<UiRect>(n).copied().unwrap_or_default();
+    let node = registry.get::<UiRect>(n).copied().unwrap_or_default();
     if output
-        && world
+        && registry
             .get::<UiGraphElement>(n)
             .is_some_and(|el| el.resizable)
     {
-        let icon = value(world, n, DATA_ICON, "resizer").entity();
-        let rs = texture_size(world, icon).map(|v| v as f32);
+        let icon = value(registry, n, DATA_ICON, "resizer").entity();
+        let rs = texture_size(registry, icon).map(|v| v as f32);
         let rect = [
             node.position[0] / zoom + node.size[0] - rs[0],
             node.position[1] / zoom + node.size[1] - rs[1],
@@ -672,14 +672,14 @@ fn in_hotzone(
             return false;
         }
     }
-    let icon = value(world, n, DATA_ICON, "port").entity();
-    let child_h = port_child(world, n, p.slot)
-        .and_then(|c| world.get::<UiRect>(c))
+    let icon = value(registry, n, DATA_ICON, "port").entity();
+    let child_h = port_child(registry, n, p.slot)
+        .and_then(|c| registry.get::<UiRect>(c))
         .map_or(0.0, |r| r.size[1]);
-    let h = (texture_size(world, icon)[1] as f32).max(child_h);
-    let inner = value(world, g, DATA_CONSTANT, "port_hotzone_inner_extent").int() as f32;
-    let outer = value(world, g, DATA_CONSTANT, "port_hotzone_outer_extent").int() as f32;
-    let pos = port_pos(world, n, p, zoom);
+    let h = (texture_size(registry, icon)[1] as f32).max(child_h);
+    let inner = value(registry, g, DATA_CONSTANT, "port_hotzone_inner_extent").int() as f32;
+    let outer = value(registry, g, DATA_CONSTANT, "port_hotzone_outer_extent").int() as f32;
+    let pos = port_pos(registry, n, p, zoom);
     let pos = [pos[0] / zoom, pos[1] / zoom];
     let back = if output { inner } else { outer };
     let zone = [pos[0] - back, pos[1] - h / 2.0, inner + outer, h];
@@ -687,16 +687,16 @@ fn in_hotzone(
         return false;
     }
     // Controls inside graph nodes take the pointer before ports do.
-    for k in tree::children(world, g) {
-        if world.get::<UiGraphNode>(k).is_none() {
+    for k in tree::children(registry, g) {
+        if registry.get::<UiGraphNode>(k).is_none() {
             continue;
         }
-        let r = screen_rect(world, k, zoom);
+        let r = screen_rect(registry, k, zoom);
         if contains(r, at) {
             let offset = [r[0], r[1]];
-            if tree::children(world, k)
+            if tree::children(registry, k)
                 .into_iter()
-                .any(|c| clickable(world, c, at, offset, zoom))
+                .any(|c| clickable(registry, c, at, offset, zoom))
             {
                 return false;
             }
@@ -708,42 +708,42 @@ fn in_hotzone(
 /// The port whose hotzone holds `at` (the graph edit's rect space): graph nodes topmost first,
 /// outputs before inputs, a node hiding the hotzones of those behind it (Godot's
 /// `_filter_input`). Returns the node, the port index and whether it is an output.
-pub(crate) fn port_at(world: &World, g: Entity, at: V2) -> Option<(Entity, i32, bool)> {
-    let s = world.get::<UiGraphEdit>(g)?;
-    for n in nodes_top_down(world, g) {
+pub(crate) fn port_at(registry: &Registry, g: Entity, at: V2) -> Option<(Entity, i32, bool)> {
+    let s = registry.get::<UiGraphEdit>(g)?;
+    for n in nodes_top_down(registry, g) {
         for output in [true, false] {
-            for (j, p) in graph_ports(world, n, output).iter().enumerate() {
-                if in_hotzone(world, g, s, n, p, output, at) {
+            for (j, p) in graph_ports(registry, n, output).iter().enumerate() {
+                if in_hotzone(registry, g, s, n, p, output, at) {
                     return Some((n, j as i32, output));
                 }
             }
         }
-        if contains(screen_rect(world, n, s.zoom), at) {
+        if contains(screen_rect(registry, n, s.zoom), at) {
             break;
         }
     }
     None
 }
 
-fn port_of(world: &World, n: Entity, i: i32, output: bool) -> Option<GraphPort> {
-    graph_ports(world, n, output)
+fn port_of(registry: &Registry, n: Entity, i: i32, output: bool) -> Option<GraphPort> {
+    graph_ports(registry, n, output)
         .get(usize::try_from(i).ok()?)
         .copied()
 }
 
-fn type_fits(world: &World, g: Entity, target: Entity, out_type: i32, in_type: i32) -> bool {
+fn type_fits(registry: &Registry, g: Entity, target: Entity, out_type: i32, in_type: i32) -> bool {
     out_type == in_type
-        || world
+        || registry
             .get::<UiGraphNode>(target)
             .is_some_and(|n| n.ignore_invalid_connection_type)
-        || is_valid_graph_connection_type(world, g, out_type, in_type)
+        || is_valid_graph_connection_type(registry, g, out_type, in_type)
 }
 
 // Events.
 
 #[allow(clippy::too_many_arguments)]
 fn emit(
-    world: &mut World,
+    registry: &mut Registry,
     kind: &str,
     cause: u32,
     g: Entity,
@@ -752,30 +752,30 @@ fn emit(
     i: [i64; 2],
     f: [f32; 2],
 ) {
-    let mut ev = events::event(world, kind, cause, g);
+    let mut ev = events::event(registry, kind, cause, g);
     ev.item = item;
     ev.other = other;
     ev.i = i;
     ev.f = [f[0] as f64, f[1] as f64, 0.0, 0.0];
-    events::emit(world, ev, &[]);
+    events::emit(registry, ev, &[]);
 }
 
 /// Starts a drag from port `port` of node `n` (`output` or input) as Godot's port press: a
 /// connected port of a detachable type detaches its connection (`disconnection_request`) and
 /// the drag continues from the connection's other end; a negative type starts nothing.
-fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause: u32) {
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let Some(p) = port_of(world, n, port, output) else {
+fn start(registry: &mut Registry, g: Entity, n: Entity, port: i32, output: bool, cause: u32) {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let Some(p) = port_of(registry, n, port, output) else {
         return;
     };
-    let pos = port_pos(world, n, &p, s.zoom);
+    let pos = port_pos(registry, n, &p, s.zoom);
     let detaches = if output {
-        has_rule(world, g, TYPE_RULE_LEFT_DISCONNECT, p.kind, 0)
+        has_rule(registry, g, TYPE_RULE_LEFT_DISCONNECT, p.kind, 0)
     } else {
-        s.right_disconnects || has_rule(world, g, TYPE_RULE_RIGHT_DISCONNECT, p.kind, 0)
+        s.right_disconnects || has_rule(registry, g, TYPE_RULE_RIGHT_DISCONNECT, p.kind, 0)
     };
     if detaches {
-        let found = table(world, g).into_iter().find(|c| {
+        let found = table(registry, g).into_iter().find(|c| {
             let at_port = if output {
                 c.from == n && c.from_port == port
             } else {
@@ -787,8 +787,8 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
                 (c.from, c.from_port)
             };
             at_port
-                && world.get::<UiGraphNode>(other).is_some()
-                && port_of(world, other, other_port, !output).is_some()
+                && registry.get::<UiGraphNode>(other).is_some()
+                && port_of(registry, other, other_port, !output).is_some()
         });
         if let Some(c) = found {
             let (other, other_port) = if output {
@@ -796,8 +796,8 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
             } else {
                 (c.from, c.from_port)
             };
-            let op = port_of(world, other, other_port, !output).unwrap();
-            gesture_put(world, g, |st| {
+            let op = port_of(registry, other, other_port, !output).unwrap();
+            gesture_put(registry, g, |st| {
                 st.connecting_from = Some(other);
                 st.connecting_port = other_port;
                 st.from_output = !output;
@@ -810,7 +810,7 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
             if op.kind >= 0 {
                 let ids = [c.from_port as i64, c.to_port as i64];
                 emit(
-                    world,
+                    registry,
                     "disconnection_request",
                     cause,
                     g,
@@ -819,10 +819,10 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
                     ids,
                     [0.0; 2],
                 );
-                gesture_put(world, g, |st| st.connecting = true);
+                gesture_put(registry, g, |st| st.connecting = true);
                 let ids = [other_port as i64, !output as i64];
                 emit(
-                    world,
+                    registry,
                     "connection_drag_started",
                     cause,
                     g,
@@ -835,7 +835,7 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
             return;
         }
     }
-    gesture_put(world, g, |st| {
+    gesture_put(registry, g, |st| {
         st.connecting_from = Some(n);
         st.connecting_port = port;
         st.from_output = output;
@@ -851,7 +851,7 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
     if p.kind >= 0 {
         let ids = [port as i64, output as i64];
         emit(
-            world,
+            registry,
             "connection_drag_started",
             cause,
             g,
@@ -865,23 +865,23 @@ fn start(world: &mut World, g: Entity, n: Entity, port: i32, output: bool, cause
 
 /// Ends the connection drag of graph edit `g` without connecting and emits
 /// `connection_drag_ended` (Godot's `force_connection_drag_end`); an error when no drag is on.
-pub fn force_graph_connection_drag_end(world: &mut World, g: Entity) -> Result<(), String> {
-    edit_of(world, g)?;
-    if !gesture(world, g).connecting {
+pub fn force_graph_connection_drag_end(registry: &mut Registry, g: Entity) -> Result<(), String> {
+    edit_of(registry, g)?;
+    if !gesture(registry, g).connecting {
         return Err("no connection is being dragged".into());
     }
-    drag_end(world, g, events::CAUSE_API);
+    drag_end(registry, g, events::CAUSE_API);
     Ok(())
 }
 
-pub(crate) fn drag_end(world: &mut World, g: Entity, cause: u32) {
-    gesture_put(world, g, |st| {
+pub(crate) fn drag_end(registry: &mut Registry, g: Entity, cause: u32) {
+    gesture_put(registry, g, |st| {
         st.connecting = false;
         st.connecting_valid = false;
         st.keyboard_connecting = false;
     });
     emit(
-        world,
+        registry,
         "connection_drag_ended",
         cause,
         g,
@@ -895,8 +895,8 @@ pub(crate) fn drag_end(world: &mut World, g: Entity, cause: u32) {
 /// The request a finished drag makes: `connection_request` (output to input) over a valid
 /// target, else `connection_to_empty` or `connection_from_empty` at `at` unless the drag
 /// detached a connection.
-fn finish(world: &mut World, g: Entity, at: V2, cause: u32) {
-    let st = gesture(world, g);
+fn finish(registry: &mut Registry, g: Entity, at: V2, cause: u32) {
+    let st = gesture(registry, g);
     if st.connecting && st.target_valid {
         let (from, to) = (
             (st.connecting_from, st.connecting_port),
@@ -909,7 +909,7 @@ fn finish(world: &mut World, g: Entity, at: V2, cause: u32) {
         };
         let ids = [out.1 as i64, inp.1 as i64];
         emit(
-            world,
+            registry,
             "connection_request",
             cause,
             g,
@@ -925,7 +925,7 @@ fn finish(world: &mut World, g: Entity, at: V2, cause: u32) {
             "connection_from_empty"
         };
         let ids = [st.connecting_port as i64, 0];
-        emit(world, kind, cause, g, st.connecting_from, None, ids, at);
+        emit(registry, kind, cause, g, st.connecting_from, None, ids, at);
     }
 }
 
@@ -934,78 +934,78 @@ fn finish(world: &mut World, g: Entity, at: V2, cause: u32) {
 /// type fits, under the pointer once it left the port by 20 graph units); the release
 /// requests the connection, or with little movement selects the node it started from.
 /// Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, g: Entity, r: &InputEvent, at: V2, cause: u32) -> bool {
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let st = gesture(world, g);
-    match left(world, r) {
+pub(crate) fn pointer(registry: &mut Registry, g: Entity, r: &InputEvent, at: V2, cause: u32) -> bool {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let st = gesture(registry, g);
+    match left(registry, r) {
         Some(true) => {
-            let Some((n, port, output)) = port_at(world, g, at) else {
+            let Some((n, port, output)) = port_at(registry, g, at) else {
                 return false;
             };
             if st.keyboard_connecting {
                 if st.connecting {
-                    drag_end(world, g, cause);
+                    drag_end(registry, g, cause);
                 }
-                gesture_put(world, g, |st| st.keyboard_connecting = false);
+                gesture_put(registry, g, |st| st.keyboard_connecting = false);
             }
-            gesture_put(world, g, |st| {
+            gesture_put(registry, g, |st| {
                 st.connecting_valid = false;
                 st.port_pressed = true;
                 st.click_pos = [at[0] / s.zoom, at[1] / s.zoom];
             });
-            start(world, g, n, port, output, cause);
+            start(registry, g, n, port, output, cause);
             true
         }
         Some(false) if st.port_pressed => {
-            gesture_put(world, g, |st| st.port_pressed = false);
+            gesture_put(registry, g, |st| st.port_pressed = false);
             if st.connecting_valid {
-                finish(world, g, at, cause);
+                finish(registry, g, at, cause);
             } else {
-                let from = st.connecting_from.filter(|&n| world.contains(n));
-                select_only_by(world, g, from, cause);
+                let from = st.connecting_from.filter(|&n| registry.contains(n));
+                select_only_by(registry, g, from, cause);
             }
-            if gesture(world, g).connecting {
-                drag_end(world, g, cause);
+            if gesture(registry, g).connecting {
+                drag_end(registry, g, cause);
             }
             true
         }
         _ if r.kind == INPUT_POINTER_MOVED && st.connecting && !st.keyboard_connecting => {
-            drag_motion(world, g, &s, at);
+            drag_motion(registry, g, &s, at);
             true
         }
         _ => false,
     }
 }
 
-fn drag_motion(world: &mut World, g: Entity, s: &UiGraphEdit, at: V2) {
-    let st = gesture(world, g);
+fn drag_motion(registry: &mut Registry, g: Entity, s: &UiGraphEdit, at: V2) {
+    let st = gesture(registry, g);
     let mouse = [at[0] / s.zoom, at[1] / s.zoom];
     let valid =
         st.just_disconnected || dist(st.click_pos, mouse) > MIN_DRAG_DISTANCE_FOR_VALID_CONNECTION;
     let mut target = None;
     let mut to = at;
     if valid {
-        'nodes: for n in nodes_top_down(world, g) {
-            for (j, p) in graph_ports(world, n, !st.from_output).iter().enumerate() {
+        'nodes: for n in nodes_top_down(registry, g) {
+            for (j, p) in graph_ports(registry, n, !st.from_output).iter().enumerate() {
                 let (out_t, in_t) = if st.from_output {
                     (st.connecting_type, p.kind)
                 } else {
                     (p.kind, st.connecting_type)
                 };
-                if type_fits(world, g, n, out_t, in_t)
-                    && in_hotzone(world, g, s, n, p, !st.from_output, at)
+                if type_fits(registry, g, n, out_t, in_t)
+                    && in_hotzone(registry, g, s, n, p, !st.from_output, at)
                 {
                     target = Some((n, j as i32));
-                    to = port_pos(world, n, p, s.zoom);
+                    to = port_pos(registry, n, p, s.zoom);
                     break 'nodes;
                 }
             }
-            if contains(screen_rect(world, n, s.zoom), at) {
+            if contains(screen_rect(registry, n, s.zoom), at) {
                 break;
             }
         }
     }
-    gesture_put(world, g, |st| {
+    gesture_put(registry, g, |st| {
         st.connecting_to = to;
         st.connecting_valid = valid;
         st.target_valid = target.is_some();
@@ -1019,7 +1019,7 @@ fn drag_motion(world: &mut World, g: Entity, s: &UiGraphEdit, at: V2) {
 /// Graph node `n` starts a keyboard connection from its input port `input` or output port
 /// `output` (the other -1) as Godot's `start_keyboard_connecting`.
 pub(crate) fn start_keyboard(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     n: Entity,
     input: i32,
@@ -1029,32 +1029,32 @@ pub(crate) fn start_keyboard(
     if input == output || (input != -1 && output != -1) {
         return;
     }
-    gesture_put(world, g, |st| {
+    gesture_put(registry, g, |st| {
         st.connecting_valid = false;
         st.keyboard_connecting = true;
     });
     if input != -1 {
-        start(world, g, n, input, false, cause);
+        start(registry, g, n, input, false, cause);
     } else {
-        start(world, g, n, output, true, cause);
+        start(registry, g, n, output, true, cause);
     }
 }
 
 /// Graph node `n` ends the keyboard connection at its input port `input` or output port
 /// `output` (both -1: nowhere) as Godot's `end_keyboard_connecting`.
 pub(crate) fn end_keyboard(
-    world: &mut World,
+    registry: &mut Registry,
     g: Entity,
     n: Entity,
     input: i32,
     output: i32,
     cause: u32,
 ) {
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let st = gesture(world, g);
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let st = gesture(registry, g);
     let mut target = None;
     for (i, out) in [(input, false), (output, true)] {
-        let Some(p) = (i != -1).then(|| port_of(world, n, i, out)).flatten() else {
+        let Some(p) = (i != -1).then(|| port_of(registry, n, i, out)).flatten() else {
             continue;
         };
         let (out_t, in_t) = if out {
@@ -1062,11 +1062,11 @@ pub(crate) fn end_keyboard(
         } else {
             (st.connecting_type, p.kind)
         };
-        if type_fits(world, g, n, out_t, in_t) {
-            target = Some((i, port_pos(world, n, &p, s.zoom)));
+        if type_fits(registry, g, n, out_t, in_t) {
+            target = Some((i, port_pos(registry, n, &p, s.zoom)));
         }
     }
-    gesture_put(world, g, |st| {
+    gesture_put(registry, g, |st| {
         st.connecting_valid = true;
         st.target_valid = target.is_some();
         if let Some((i, pos)) = target {
@@ -1075,52 +1075,52 @@ pub(crate) fn end_keyboard(
             st.target_port = i;
         }
     });
-    finish(world, g, [0.0; 2], cause);
-    gesture_put(world, g, |st| st.keyboard_connecting = false);
-    if gesture(world, g).connecting {
-        drag_end(world, g, cause);
+    finish(registry, g, [0.0; 2], cause);
+    gesture_put(registry, g, |st| st.keyboard_connecting = false);
+    if gesture(registry, g).connecting {
+        drag_end(registry, g, cause);
     }
 }
 
 /// The graph node connected to input port `port` of `n` (`output` false) or fed by its output
 /// port (Godot's `get_input_connection_target` and `get_output_connection_target`).
 pub(crate) fn connection_target(
-    world: &World,
+    registry: &Registry,
     g: Entity,
     n: Entity,
     port: i32,
     output: bool,
 ) -> Option<Entity> {
-    table(world, g).into_iter().find_map(|c| {
+    table(registry, g).into_iter().find_map(|c| {
         let (at, at_port, other) = if output {
             (c.from, c.from_port, c.to)
         } else {
             (c.to, c.to_port, c.from)
         };
-        (at == n && at_port == port && world.get::<UiGraphNode>(other).is_some()).then_some(other)
+        (at == n && at_port == port && registry.get::<UiGraphNode>(other).is_some()).then_some(other)
     })
 }
 
 /// Marks the connection under `at` (the graph edit's rect space) hovered.
-pub(crate) fn hover(world: &mut World, g: Entity, at: V2) {
-    let i = closest_index(world, g, at, 4.0).map_or(-1, |i| i as i32);
-    if gesture(world, g).hovered != i {
-        gesture_put(world, g, |st| st.hovered = i);
+pub(crate) fn hover(registry: &mut Registry, g: Entity, at: V2) {
+    let i = closest_index(registry, g, at, 4.0).map_or(-1, |i| i as i32);
+    if gesture(registry, g).hovered != i {
+        gesture_put(registry, g, |st| st.hovered = i);
     }
 }
 
 /// Removes the connections of `g` whose nodes are gone, unless kept alive (Godot's dead
 /// connections).
-pub(crate) fn sync(world: &mut World, g: Entity) {
-    let t = table(world, g);
-    let alive = |n: Entity| world.get::<UiGraphNode>(n).is_some() && graph_of(world, n) == Some(g);
+pub(crate) fn sync(registry: &mut Registry, g: Entity) {
+    let t = table(registry, g);
+    let alive = |n: Entity| registry.get::<UiGraphNode>(n).is_some() && graph_of(registry, n) == Some(g);
     let kept: Vec<_> = t
         .iter()
         .copied()
         .filter(|c| c.keep_alive || (alive(c.from) && alive(c.to)))
         .collect();
     if kept.len() != t.len() {
-        write_table(world, g, &kept);
+        write_table(registry, g, &kept);
     }
 }
 
@@ -1153,8 +1153,8 @@ fn gradient(points: &[V2], from: [f32; 4], to: [f32; 4]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-fn base_scale(world: &mut World) -> f32 {
-    all::<UiSettings>(world)
+fn base_scale(registry: &mut Registry) -> f32 {
+    all::<UiSettings>(registry)
         .first()
         .map_or(1.0, |(_, s)| s.theme_scale)
 }
@@ -1176,20 +1176,20 @@ fn stroke(
 /// The connections layer's drawing: each connection whose nodes show, its colours moved toward
 /// `activity` by its activity, tinted with `connection_hover_tint_color` and thickened by
 /// `connection_hover_thickness` percent while hovered.
-pub(crate) fn draw_connections(world: &mut World, g: Entity) -> DrawList {
+pub(crate) fn draw_connections(registry: &mut Registry, g: Entity) -> DrawList {
     let mut l = DrawList::new();
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let st = gesture(world, g);
-    let width = s.connection_lines_thickness * base_scale(world) + 4.0;
-    let activity = value(world, g, DATA_COLOR, "activity").color();
-    let tint = value(world, g, DATA_COLOR, "connection_hover_tint_color").color();
-    let thicker = value(world, g, DATA_CONSTANT, "connection_hover_thickness").int() as f32;
-    let rim = value(world, g, DATA_COLOR, "connection_rim_color").color();
-    for (i, c) in table(world, g).iter().enumerate() {
-        let Some((_, _, mut fc, mut tc)) = ends(world, g, c) else {
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let st = gesture(registry, g);
+    let width = s.connection_lines_thickness * base_scale(registry) + 4.0;
+    let activity = value(registry, g, DATA_COLOR, "activity").color();
+    let tint = value(registry, g, DATA_COLOR, "connection_hover_tint_color").color();
+    let thicker = value(registry, g, DATA_CONSTANT, "connection_hover_thickness").int() as f32;
+    let rim = value(registry, g, DATA_COLOR, "connection_rim_color").color();
+    for (i, c) in table(registry, g).iter().enumerate() {
+        let Some((_, _, mut fc, mut tc)) = ends(registry, g, c) else {
             continue;
         };
-        let Some(line) = line_of(world, g, &s, c) else {
+        let Some(line) = line_of(registry, g, &s, c) else {
             continue;
         };
         if c.activity > 0.0 {
@@ -1210,10 +1210,10 @@ pub(crate) fn draw_connections(world: &mut World, g: Entity) -> DrawList {
 /// The top layer's drawing: the box selection (`selection_fill`, `selection_stroke`) and the
 /// connection being dragged, run output to input, tinted with
 /// `connection_valid_target_tint_color` over a valid target.
-pub(crate) fn draw_top(world: &mut World, g: Entity) -> DrawList {
+pub(crate) fn draw_top(registry: &mut Registry, g: Entity) -> DrawList {
     let mut l = DrawList::new();
-    let s = *world.get::<UiGraphEdit>(g).unwrap();
-    let st = gesture(world, g);
+    let s = *registry.get::<UiGraphEdit>(g).unwrap();
+    let st = gesture(registry, g);
     if st.box_selecting {
         let a = st.box_from;
         let b = st.box_to;
@@ -1223,25 +1223,25 @@ pub(crate) fn draw_top(world: &mut World, g: Entity) -> DrawList {
             (a[0] - b[0]).abs(),
             (a[1] - b[1]).abs(),
         ];
-        let fill = value(world, g, DATA_COLOR, "selection_fill").color();
-        let stroke_c = value(world, g, DATA_COLOR, "selection_stroke").color();
+        let fill = value(registry, g, DATA_COLOR, "selection_fill").color();
+        let stroke_c = value(registry, g, DATA_COLOR, "selection_stroke").color();
         l.rect(rect, fill, true, -1.0, false);
         l.rect(rect, stroke_c, false, -1.0, false);
     }
-    let from = st.connecting_from.filter(|&n| world.contains(n));
+    let from = st.connecting_from.filter(|&n| registry.contains(n));
     if let (true, Some(n)) = (st.connecting, from) {
-        let Some(p) = port_of(world, n, st.connecting_port, st.from_output) else {
+        let Some(p) = port_of(registry, n, st.connecting_port, st.from_output) else {
             return l;
         };
-        let mut a = port_pos(world, n, &p, s.zoom);
+        let mut a = port_pos(registry, n, &p, s.zoom);
         let mut b = st.connecting_to;
         let mut ac = p.color;
         let mut bc = st.connecting_color;
         if st.target_valid
-            && let Some(t) = st.connecting_target.filter(|&t| world.contains(t))
-            && let Some(tp) = port_of(world, t, st.target_port, !st.from_output)
+            && let Some(t) = st.connecting_target.filter(|&t| registry.contains(t))
+            && let Some(tp) = port_of(registry, t, st.target_port, !st.from_output)
         {
-            let tint = value(world, g, DATA_COLOR, "connection_valid_target_tint_color").color();
+            let tint = value(registry, g, DATA_COLOR, "connection_valid_target_tint_color").color();
             bc = blend(tp.color, tint);
             ac = blend(ac, tint);
         }
@@ -1250,8 +1250,8 @@ pub(crate) fn draw_top(world: &mut World, g: Entity) -> DrawList {
             std::mem::swap(&mut ac, &mut bc);
         }
         let line = graph_connection_line(s.connection_lines_curvature, a, b);
-        let width = s.connection_lines_thickness * base_scale(world) + 4.0;
-        let rim = value(world, g, DATA_COLOR, "connection_rim_color").color();
+        let width = s.connection_lines_thickness * base_scale(registry) + 4.0;
+        let rim = value(registry, g, DATA_COLOR, "connection_rim_color").color();
         stroke(&mut l, &line, ac, bc, rim, width);
     }
     l

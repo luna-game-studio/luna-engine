@@ -1,7 +1,7 @@
 //! Window decorations: the border box, title bar and close button of windows that are not
 //! borderless (Godot's `Viewport::_sub_window_update`), and their hit areas.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 
 use super::stacking::*;
 use super::window::*;
@@ -24,20 +24,20 @@ impl Decor {
     }
 }
 
-pub(crate) fn title_height(world: &World, w: Entity) -> f32 {
-    value(world, w, DATA_CONSTANT, "title_height").int() as f32
+pub(crate) fn title_height(registry: &Registry, w: Entity) -> f32 {
+    value(registry, w, DATA_CONSTANT, "title_height").int() as f32
 }
 
-fn icon_size(world: &World, icon: Option<Entity>) -> [f32; 2] {
-    icon.and_then(|t| world.get::<UiTexture>(t))
+fn icon_size(registry: &Registry, icon: Option<Entity>) -> [f32; 2] {
+    icon.and_then(|t| registry.get::<UiTexture>(t))
         .map_or([0.0; 2], |t| [t.width as f32, t.height as f32])
 }
 
-pub(crate) fn decor_of(world: &World, w: Entity) -> Decor {
-    let int = |name| value(world, w, DATA_CONSTANT, name).int() as f32;
-    let size = world.get::<UiWindow>(w).map_or([0.0; 2], |x| x.size);
-    let icon = value(world, w, DATA_ICON, "close").entity();
-    let [iw, ih] = icon_size(world, icon);
+pub(crate) fn decor_of(registry: &Registry, w: Entity) -> Decor {
+    let int = |name| value(registry, w, DATA_CONSTANT, name).int() as f32;
+    let size = registry.get::<UiWindow>(w).map_or([0.0; 2], |x| x.size);
+    let icon = value(registry, w, DATA_ICON, "close").entity();
+    let [iw, ih] = icon_size(registry, icon);
     Decor {
         title_height: int("title_height"),
         resize_margin: int("resize_margin"),
@@ -54,24 +54,24 @@ pub(crate) fn decor_of(world: &World, w: Entity) -> Decor {
 /// the window's own units: the `embedded_border` box (`embedded_unfocused_border` while another
 /// window or the screen holds the focus) and the `close` icon (`close_pressed` while a press on
 /// it is held).
-pub(crate) fn paint(world: &mut World) {
-    let id = world.register_blob(DRAW_BLOB);
-    let focused = focused_window(world);
-    for w in stack(world) {
-        let win = *world.get::<UiWindow>(w).unwrap();
+pub(crate) fn paint(registry: &mut Registry) {
+    let id = registry.register_blob(DRAW_BLOB);
+    let focused = focused_window(registry);
+    for w in stack(registry) {
+        let win = *registry.get::<UiWindow>(w).unwrap();
         if win.flags & WINDOW_BORDERLESS != 0 {
             continue;
         }
         // The OS decorates a native window.
-        if super::is_native(world, w) {
-            if world.blob(w, id).is_some_and(|b| !b.is_empty()) {
-                world.set_blob(w, id, Vec::new());
+        if super::is_native(registry, w) {
+            if registry.blob(w, id).is_some_and(|b| !b.is_empty()) {
+                registry.set_blob(w, id, Vec::new());
             }
             continue;
         }
         let mut l = DrawList::new();
         // The root's space is its content's; decorations use the window's units.
-        let (_, x) = root_frame(world, w);
+        let (_, x) = root_frame(registry, w);
         let [a, _, _, d, ox, oy] = x;
         let (ox, oy) = (ox - win.position[0], oy - win.position[1]);
         if [a, d, ox, oy] != [1.0, 1.0, 0.0, 0.0] && a != 0.0 && d != 0.0 {
@@ -82,18 +82,18 @@ pub(crate) fn paint(world: &mut World) {
         } else {
             "embedded_unfocused_border"
         };
-        if let Some(b) = value(world, w, DATA_STYLEBOX, border).entity() {
+        if let Some(b) = value(registry, w, DATA_STYLEBOX, border).entity() {
             l.style_box(b, [0.0, 0.0, win.size[0], win.size[1]]);
         }
-        let pressed = window_state(world, w).close_pressed;
+        let pressed = window_state(registry, w).close_pressed;
         let icon = if pressed { "close_pressed" } else { "close" };
-        if let Some(t) = value(world, w, DATA_ICON, icon).entity() {
-            let c = decor_of(world, w).close;
+        if let Some(t) = value(registry, w, DATA_ICON, icon).entity() {
+            let c = decor_of(registry, w).close;
             l.texture(t, [c[0], c[1]], [1.0; 4]);
         }
         let bytes = l.to_bytes();
-        if world.blob(w, id) != Some(&bytes[..]) {
-            world.set_blob(w, id, bytes);
+        if registry.blob(w, id) != Some(&bytes[..]) {
+            registry.set_blob(w, id, bytes);
         }
     }
 }

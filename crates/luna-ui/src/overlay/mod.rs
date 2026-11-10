@@ -22,7 +22,7 @@ mod popup;
 mod stacking;
 mod window;
 
-use luna_ecs::World;
+use luna_ecs::Registry;
 
 pub(crate) use api::provide;
 pub use api::{PopupCentered, PopupRect, WindowDone, WindowNode, window_api};
@@ -34,21 +34,21 @@ pub use stacking::*;
 pub use window::*;
 
 /// Registers the overlay components.
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiWindow>();
-    world.register::<UiContentScale>();
-    world.register::<UiPopup>();
-    world.register::<UiWindowState>();
-    world.register::<UiOverlays>();
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiWindow>();
+    registry.register::<UiContentScale>();
+    registry.register::<UiPopup>();
+    registry.register::<UiWindowState>();
+    registry.register::<UiOverlays>();
 }
 
 /// `luna.ui.overlay` (`PostUpdate`, after layout): applies the frame's deferred hides, sizes
 /// and places shown windows and paints their decorations. Returns whether a window's rect or
 /// visibility changed, so layout runs again.
-pub(crate) fn after_layout(world: &mut World) -> bool {
-    let changed = popup::place(world);
-    crate::widgets::menu::track(world);
-    native::sync(world);
-    decor::paint(world);
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
+    let changed = popup::place(registry);
+    crate::widgets::menu::track(registry);
+    native::sync(registry);
+    decor::paint(registry);
     changed
 }

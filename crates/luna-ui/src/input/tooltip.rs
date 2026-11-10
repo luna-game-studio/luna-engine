@@ -9,7 +9,7 @@
 //! `TooltipPanel` holding a `label` of variation `TooltipLabel`, taking no focus and letting the
 //! pointer through.
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use web_time::Instant;
 
 use super::Router;
@@ -36,17 +36,17 @@ pub(crate) struct Tooltip {
 
 /// The tooltip text at `e`: its blob's, else its parent's, stopping after a node that stops
 /// the mouse and at a top-level node (Godot's `_gui_get_tooltip`), with the node holding it.
-fn text_at(world: &mut World, e: Entity) -> (String, Entity) {
-    let id = world.register_blob(TOOLTIP_BLOB);
+fn text_at(registry: &mut Registry, e: Entity) -> (String, Entity) {
+    let id = registry.register_blob(TOOLTIP_BLOB);
     let mut x = e;
     loop {
-        let own = String::from_utf8_lossy(world.blob(x, id).unwrap_or_default());
+        let own = String::from_utf8_lossy(registry.blob(x, id).unwrap_or_default());
         // What the pointer is over in a rich text label goes before its own tooltip.
-        let text = crate::widgets::rich_text::tooltip(world, x).unwrap_or(own.trim().to_string());
-        if !text.is_empty() || filter(world, x) == MOUSE_STOP || is_top(world, x) {
+        let text = crate::widgets::rich_text::tooltip(registry, x).unwrap_or(own.trim().to_string());
+        if !text.is_empty() || filter(registry, x) == MOUSE_STOP || is_top(registry, x) {
             return (text, x);
         }
-        match tree::parent(world, x).filter(|&p| world.get::<UiRoot>(p).is_none()) {
+        match tree::parent(registry, x).filter(|&p| registry.get::<UiRoot>(p).is_none()) {
             Some(p) => x = p,
             None => return (text, x),
         }
@@ -54,32 +54,32 @@ fn text_at(world: &mut World, e: Entity) -> (String, Entity) {
 }
 
 /// Spawns the tooltip window for `owner` showing `text`.
-fn spawn_tooltip(world: &mut World, owner: Entity, text: &str) -> Option<Entity> {
-    let w = spawn(world, "popup_panel", None).ok()?;
-    let panel = world.intern("TooltipPanel").0;
-    world.get_mut::<UiStyle>(w)?.variation = panel;
-    let win = world.get_mut::<UiWindow>(w)?;
+fn spawn_tooltip(registry: &mut Registry, owner: Entity, text: &str) -> Option<Entity> {
+    let w = spawn(registry, "popup_panel", None).ok()?;
+    let panel = registry.intern("TooltipPanel").0;
+    registry.get_mut::<UiStyle>(w)?.variation = panel;
+    let win = registry.get_mut::<UiWindow>(w)?;
     win.owner = Some(owner);
     win.flags = (win.flags | WINDOW_NO_FOCUS | WINDOW_MOUSE_PASSTHROUGH) & !WINDOW_POPUP;
-    let label = spawn(world, "label", Some(w)).ok()?;
-    let variation = world.intern("TooltipLabel").0;
-    world.get_mut::<UiStyle>(label)?.variation = variation;
-    world.get_mut::<UiPlace>(label)?.anchors = [0.0, 0.0, 1.0, 1.0];
-    text::set_text(world, label, text);
+    let label = spawn(registry, "label", Some(w)).ok()?;
+    let variation = registry.intern("TooltipLabel").0;
+    registry.get_mut::<UiStyle>(label)?.variation = variation;
+    registry.get_mut::<UiPlace>(label)?.anchors = [0.0, 0.0, 1.0, 1.0];
+    text::set_text(registry, label, text);
     Some(w)
 }
 
 impl Router {
     /// Pointer motion over `over` with no button held: re-checks a shown tooltip's text and
     /// starts the timer for a new node or a move of more than 5 units.
-    pub(super) fn tooltip_motion(&mut self, world: &mut World, over: Option<Entity>, at: [f32; 2]) {
+    pub(super) fn tooltip_motion(&mut self, registry: &mut Registry, over: Option<Entity>, at: [f32; 2]) {
         let Some(over) = over.filter(|_| self.mask == 0) else {
             return;
         };
         let mut shown = false;
         if self.tooltip.window.is_some() {
-            if text_at(world, over).0 != self.tooltip.text {
-                self.cancel_tooltip(world);
+            if text_at(registry, over).0 != self.tooltip.text {
+                self.cancel_tooltip(registry);
             } else {
                 shown = true;
             }
@@ -94,15 +94,15 @@ impl Router {
     }
 
     /// Shows the tooltip once the timer ran out; drops it when its node hid or left the UI.
-    pub(super) fn tooltip_tick(&mut self, world: &mut World) {
+    pub(super) fn tooltip_tick(&mut self, registry: &mut Registry) {
         let Some(control) = self.tooltip.control else {
             return;
         };
-        if shown_in(world, control).is_none() {
-            self.cancel_tooltip(world);
+        if shown_in(registry, control).is_none() {
+            self.cancel_tooltip(registry);
             return;
         }
-        let delay = all::<UiSettings>(world)
+        let delay = all::<UiSettings>(registry)
             .first()
             .map_or(0.5, |(_, s)| s.tooltip_delay);
         let Some(since) = self.tooltip.since else {
@@ -112,29 +112,29 @@ impl Router {
             return;
         }
         self.tooltip.since = None;
-        let (text, owner) = text_at(world, control);
+        let (text, owner) = text_at(registry, control);
         if text.is_empty() {
             return;
         }
         if let Some(old) = self.tooltip.window.take()
-            && world.contains(old)
+            && registry.contains(old)
         {
-            world.despawn(old);
+            registry.despawn(old);
         }
-        let Some(w) = spawn_tooltip(world, owner, &text) else {
+        let Some(w) = spawn_tooltip(registry, owner, &text) else {
             return;
         };
         self.tooltip.text = text;
         self.tooltip.window = Some(w);
-        popup_tooltip(world, w, self.tooltip.pos).expect("the tooltip is a window root");
+        popup_tooltip(registry, w, self.tooltip.pos).expect("the tooltip is a window root");
     }
 
     /// Stops the timer and removes a shown tooltip; returns whether one was shown.
-    pub(super) fn cancel_tooltip(&mut self, world: &mut World) -> bool {
+    pub(super) fn cancel_tooltip(&mut self, registry: &mut Registry) -> bool {
         let t = std::mem::take(&mut self.tooltip);
         match t.window {
-            Some(w) if world.contains(w) => {
-                world.despawn(w);
+            Some(w) if registry.contains(w) => {
+                registry.despawn(w);
                 true
             }
             _ => false,

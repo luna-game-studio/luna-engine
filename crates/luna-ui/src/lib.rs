@@ -1,6 +1,6 @@
 //! The `luna.ui` module: UI nodes are entities with POD components, one per capability.
 //!
-//! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
+//! The tree is the Registry's hierarchy over UI nodes (`tree`); despawning a node despawns its
 //! subtree.
 //!
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, World};
+use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, Registry};
 use luna_platform_module::Window;
 
 pub use components::*;
@@ -211,11 +211,11 @@ pub const LAYOUT: &str = "luna.ui.layout";
 pub const DRAW: &str = "luna.ui.draw";
 
 /// The `luna.ui` module. Its cache (layout, resolved styles, the frame's coalesced events) lives
-/// in its systems and is rebuilt from the World when it loads.
+/// in its systems and is rebuilt from the Registry when it loads.
 #[derive(Default)]
 pub struct UiModule {
     measures: Vec<(String, MeasureFn)>,
-    /// Caches reached from the World, while the module is loaded.
+    /// Caches reached from the Registry, while the module is loaded.
     caches: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
@@ -229,78 +229,78 @@ impl UiModule {
 
 /// Registers the UI components and creates the settings and a screen root
 /// when they are missing. `luna.ui` does this at load; call it to use the tree and layout
-/// functions on a World without the module.
-pub fn init(world: &mut World) {
-    world.register::<UiNode>();
-    world.register::<UiPart>();
-    world.register::<UiRoot>();
-    world.register::<UiPlace>();
-    world.register::<UiTransform>();
-    world.register::<UiOffsetTransform>();
-    world.register::<UiCanvas>();
-    world.register::<UiModulate>();
-    world.register::<UiMouse>();
-    world.register::<UiFocus>();
-    world.register::<UiStyle>();
-    world.register::<UiKind>();
-    world.register::<UiA11y>();
-    world.register::<UiMeasure>();
-    world.register::<UiRect>();
-    world.register::<UiGlobal>();
-    world.register::<UiState>();
-    world.register::<UiSettings>();
-    world.register::<UiBox>();
-    world.register::<UiCenter>();
-    world.register::<UiPanelBox>();
-    widgets::visuals::register(world);
-    widgets::split::register(world);
-    widgets::joystick::register(world);
-    widgets::subviewport::register(world);
-    widgets::video::register(world);
-    widgets::panner::register(world);
-    widgets::range::register(world);
-    widgets::button::register(world);
-    widgets::foldable::register(world);
-    widgets::dialog::register(world);
-    widgets::file_dialog::register(world);
-    widgets::line_edit::register(world);
-    widgets::spin_box::register(world);
-    widgets::tabs::register(world);
-    widgets::menu::register(world);
-    widgets::menu_button::register(world);
-    widgets::scroll::register(world);
-    widgets::item_list::register(world);
-    widgets::rich_text::register(world);
-    widgets::tree::register(world);
-    widgets::tree_edit::register(world);
-    widgets::text_edit::register(world);
-    widgets::graph::register(world);
-    widgets::color_picker::register(world);
-    world.register::<UiMargin>();
-    world.register::<UiAspect>();
-    world.register::<UiGrid>();
-    world.register::<UiFlow>();
-    events::channel(world);
-    input::register(world);
-    overlay::register(world);
-    draw::register(world);
-    a11y::register(world);
-    style::register(world);
-    text::register(world);
+/// functions on a Registry without the module.
+pub fn init(registry: &mut Registry) {
+    registry.register::<UiNode>();
+    registry.register::<UiPart>();
+    registry.register::<UiRoot>();
+    registry.register::<UiPlace>();
+    registry.register::<UiTransform>();
+    registry.register::<UiOffsetTransform>();
+    registry.register::<UiCanvas>();
+    registry.register::<UiModulate>();
+    registry.register::<UiMouse>();
+    registry.register::<UiFocus>();
+    registry.register::<UiStyle>();
+    registry.register::<UiKind>();
+    registry.register::<UiA11y>();
+    registry.register::<UiMeasure>();
+    registry.register::<UiRect>();
+    registry.register::<UiGlobal>();
+    registry.register::<UiState>();
+    registry.register::<UiSettings>();
+    registry.register::<UiBox>();
+    registry.register::<UiCenter>();
+    registry.register::<UiPanelBox>();
+    widgets::visuals::register(registry);
+    widgets::split::register(registry);
+    widgets::joystick::register(registry);
+    widgets::subviewport::register(registry);
+    widgets::video::register(registry);
+    widgets::panner::register(registry);
+    widgets::range::register(registry);
+    widgets::button::register(registry);
+    widgets::foldable::register(registry);
+    widgets::dialog::register(registry);
+    widgets::file_dialog::register(registry);
+    widgets::line_edit::register(registry);
+    widgets::spin_box::register(registry);
+    widgets::tabs::register(registry);
+    widgets::menu::register(registry);
+    widgets::menu_button::register(registry);
+    widgets::scroll::register(registry);
+    widgets::item_list::register(registry);
+    widgets::rich_text::register(registry);
+    widgets::tree::register(registry);
+    widgets::tree_edit::register(registry);
+    widgets::text_edit::register(registry);
+    widgets::graph::register(registry);
+    widgets::color_picker::register(registry);
+    registry.register::<UiMargin>();
+    registry.register::<UiAspect>();
+    registry.register::<UiGrid>();
+    registry.register::<UiFlow>();
+    events::channel(registry);
+    input::register(registry);
+    overlay::register(registry);
+    draw::register(registry);
+    a11y::register(registry);
+    style::register(registry);
+    text::register(registry);
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
-    let root = screen_root(world).is_none().then(|| world.spawn_empty());
-    kinds::init(world);
+    let root = screen_root(registry).is_none().then(|| registry.spawn_empty());
+    kinds::init(registry);
     if let Some(e) = root {
-        kinds::make_root(world, e, ROOT_SCREEN, [0.0; 2]);
+        kinds::make_root(registry, e, ROOT_SCREEN, [0.0; 2]);
     }
-    if settings_entity(world).is_none() {
-        let locale = world.intern("en").0;
-        let e = world.singleton(UI);
-        world.insert(e, (UiSettings::new(locale),));
+    if settings_entity(registry).is_none() {
+        let locale = registry.intern("en").0;
+        let e = registry.singleton(UI);
+        registry.insert(e, (UiSettings::new(locale),));
     }
-    if style::default_theme(world).is_none() {
-        let s = all::<UiSettings>(world)[0].1;
-        style::default_theme::build(world, s.theme_scale, s.default_font);
+    if style::default_theme(registry).is_none() {
+        let s = all::<UiSettings>(registry)[0].1;
+        style::default_theme::build(registry, s.theme_scale, s.default_font);
     }
 }
 
@@ -338,10 +338,10 @@ impl Module for UiModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        self.caches = own_caches(ctx.world());
-        init(ctx.world());
-        self.caches.push(input::own_hits(ctx.world()));
-        let w = ctx.world();
+        self.caches = own_caches(ctx.registry());
+        init(ctx.registry());
+        self.caches.push(input::own_hits(ctx.registry()));
+        let w = ctx.registry();
         luna_scene::register_kind(w, "theme", style::UiTheme::NAME)
             .map_err(|_| ModuleError::Failed("registering the `theme` kind".into()))?;
         let measures = self
@@ -354,9 +354,9 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
         });
-        let mut os_sizes = overlay::OsSizes::new(ctx.world());
+        let mut os_sizes = overlay::OsSizes::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
-        let mut router = input::Router::new(ctx.world());
+        let mut router = input::Router::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
         ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
@@ -373,9 +373,9 @@ impl Module for UiModule {
             widgets::text_edit::flush(w, &mut c.events);
             events::flush(w, &mut c.events)
         });
-        let mut a11y = a11y::A11y::new(ctx.world());
+        let mut a11y = a11y::A11y::new(ctx.registry());
         ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
-        let mut draw = draw::Draw::new(ctx.world());
+        let mut draw = draw::Draw::new(ctx.registry());
         ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
@@ -397,8 +397,8 @@ impl Module for UiModule {
         caps::register(ctx)
     }
 
-    fn unload(&mut self, world: &mut World) {
-        draw::unpublish(world);
+    fn unload(&mut self, registry: &mut Registry) {
+        draw::unpublish(registry);
         self.caches.clear();
     }
 }
@@ -412,38 +412,38 @@ fn labelled(name: &str) -> luna_ecs::SystemDesc {
     }
 }
 
-/// Gives `world` the module's caches that code holding only the World reaches, empty; the
+/// Gives `registry` the module's caches that code holding only the Registry reaches, empty; the
 /// module instance keeps them until it unloads.
-fn own_caches(world: &World) -> Vec<Arc<dyn Any + Send + Sync>> {
+fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
     vec![
-        text::TEXT.own(world, None),
-        layout::LAYOUT_STATS.own(world, None),
-        draw::DRAW_STATS.own(world, None),
-        ALL_QUERIES.own(world, None),
-        widgets::line_edit::FIELDS.own(world, None),
-        kinds::DEFS.own(world, None),
-        widgets::range::FOLLOW.own(world, None),
-        widgets::text_edit::AREAS.own(world, None),
-        widgets::file_dialog::DIALOG_EVENTS.own(world, None),
-        widgets::color_picker::COLOR_EVENTS.own(world, None),
-        widgets::subviewport::HOSTS.own(world, None),
-        widgets::tree_edit::TREE_EDIT_EVENTS.own(world, None),
+        text::TEXT.own(registry, None),
+        layout::LAYOUT_STATS.own(registry, None),
+        draw::DRAW_STATS.own(registry, None),
+        ALL_QUERIES.own(registry, None),
+        widgets::line_edit::FIELDS.own(registry, None),
+        kinds::DEFS.own(registry, None),
+        widgets::range::FOLLOW.own(registry, None),
+        widgets::text_edit::AREAS.own(registry, None),
+        widgets::file_dialog::DIALOG_EVENTS.own(registry, None),
+        widgets::color_picker::COLOR_EVENTS.own(registry, None),
+        widgets::subviewport::HOSTS.own(registry, None),
+        widgets::tree_edit::TREE_EDIT_EVENTS.own(registry, None),
         {
             let docs = Arc::new(widgets::rich_text::UiRichDocs::default());
-            widgets::rich_text::RICH_DOCS.set(world, &docs);
+            widgets::rich_text::RICH_DOCS.set(registry, &docs);
             docs
         },
     ]
 }
 
 /// What the last layout did, while `luna.ui` runs.
-pub fn layout_stats(world: &World) -> Option<UiLayoutStats> {
-    layout::LAYOUT_STATS.read(world).map(|s| *s)
+pub fn layout_stats(registry: &Registry) -> Option<UiLayoutStats> {
+    layout::LAYOUT_STATS.read(registry).map(|s| *s)
 }
 
 /// What the draw system did in the last frame, while `luna.ui` runs.
-pub fn draw_stats(world: &World) -> Option<draw::UiDrawStats> {
-    draw::DRAW_STATS.read(world).map(|s| *s)
+pub fn draw_stats(registry: &Registry) -> Option<draw::UiDrawStats> {
+    draw::DRAW_STATS.read(registry).map(|s| *s)
 }
 
 impl UiSettings {
@@ -475,29 +475,29 @@ pub(crate) static ALL_QUERIES: luna_app::Slot<AllQueries> = luna_app::Slot::new(
 pub(crate) struct AllQueries(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
 
 /// Every entity with a `T` and its value.
-pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
-    let mut kept = ALL_QUERIES.take(world).unwrap_or_default();
+pub(crate) fn all<T: Component>(registry: &mut Registry) -> Vec<(Entity, T)> {
+    let mut kept = ALL_QUERIES.take(registry).unwrap_or_default();
     let q = kept
         .0
         .entry(TypeId::of::<T>())
-        .or_insert_with(|| Box::new(world.query::<(Entity, &'static T)>()))
+        .or_insert_with(|| Box::new(registry.query::<(Entity, &'static T)>()))
         .downcast_mut::<QueryState<(Entity, &'static T)>>()
         .unwrap();
     let mut out = Vec::new();
-    q.for_each(world, |(e, v)| out.push((e, *v)));
-    ALL_QUERIES.put(world, kept);
+    q.for_each(registry, |(e, v)| out.push((e, *v)));
+    ALL_QUERIES.put(registry, kept);
     out
 }
 
 /// The entity holding `UiSettings`: the `luna.ui` singleton.
-pub fn settings_entity(world: &mut World) -> Option<Entity> {
-    let e = world.find_singleton(UI)?;
-    world.get::<UiSettings>(e).is_some().then_some(e)
+pub fn settings_entity(registry: &mut Registry) -> Option<Entity> {
+    let e = registry.find_singleton(UI)?;
+    registry.get::<UiSettings>(e).is_some().then_some(e)
 }
 
 /// The screen root of the lowest layer (the lowest entity index among equals).
-pub fn screen_root(world: &mut World) -> Option<Entity> {
-    let roots = all::<UiRoot>(world);
+pub fn screen_root(registry: &mut Registry) -> Option<Entity> {
+    let roots = all::<UiRoot>(registry);
     roots
         .into_iter()
         .filter(|(_, r)| r.kind == ROOT_SCREEN)
@@ -507,26 +507,26 @@ pub fn screen_root(world: &mut World) -> Option<Entity> {
 
 /// Sizes the screen roots from the `Window` singleton of `luna.platform`; headless (no window)
 /// they keep the size last set.
-fn screen_from_window(world: &mut World) {
+fn screen_from_window(registry: &mut Registry) {
     let platform = luna_platform_module::PLATFORM;
-    let window = world
+    let window = registry
         .find_singleton(platform)
-        .and_then(|e| world.get::<Window>(e));
+        .and_then(|e| registry.get::<Window>(e));
     if let Some(&Window {
         width,
         height,
         scale,
     }) = window
     {
-        set_screen_size(world, [width, height], scale);
+        set_screen_size(registry, [width, height], scale);
     }
 }
 
 /// Sets the logical size and scale of every screen root.
-pub fn set_screen_size(world: &mut World, size: [f32; 2], scale: f32) {
-    for (e, r) in all::<UiRoot>(world) {
+pub fn set_screen_size(registry: &mut Registry, size: [f32; 2], scale: f32) {
+    for (e, r) in all::<UiRoot>(registry) {
         if r.kind == ROOT_SCREEN && (r.size != size || r.scale != scale) {
-            *world.get_mut::<UiRoot>(e).unwrap() = UiRoot { size, scale, ..r };
+            *registry.get_mut::<UiRoot>(e).unwrap() = UiRoot { size, scale, ..r };
         }
     }
 }

@@ -12,7 +12,7 @@
 //! emitted. Shapes, sliders' gradients, the sample and swatches draw through their `draw` blobs,
 //! written after layout.
 
-use luna_ecs::{Entity, EventCursor, World, component};
+use luna_ecs::{Entity, EventCursor, Registry, component};
 use luna_platform_module::{INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, InputEvent};
 
 use super::color::*;
@@ -279,7 +279,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
         let Ok(i) = call.input::<ColorPickerNode>() else {
             return INVALID;
         };
-        let Some(w) = call.world.write() else {
+        let Some(w) = call.registry.write() else {
             return WRONG_PHASE;
         };
         let Some(b) = i.node.filter(|&b| w.contains(b)) else {
@@ -296,7 +296,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     let Ok(i) = call.input::<ColorPickerColor>() else {
         return INVALID;
     };
-    let Some(w) = call.world.write() else {
+    let Some(w) = call.registry.write() else {
         return WRONG_PHASE;
     };
     let Some(p) = i.picker.filter(|&p| w.contains(p)) else {
@@ -314,21 +314,21 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiColorPicker>();
-    world.register::<UiColorPickerState>();
-    world.register::<UiColorPickerParts>();
-    world.register::<UiColorSwatch>();
-    world.register::<UiColorEyedropper>();
-    world.register::<UiColorPickerButton>();
-    world.register_blob(PRESETS_BLOB);
-    world.register_blob(RECENT_PRESETS_BLOB);
-    world.register_blob(CAPTURE_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiColorPicker>();
+    registry.register::<UiColorPickerState>();
+    registry.register::<UiColorPickerParts>();
+    registry.register::<UiColorSwatch>();
+    registry.register::<UiColorEyedropper>();
+    registry.register::<UiColorPickerButton>();
+    registry.register_blob(PRESETS_BLOB);
+    registry.register_blob(RECENT_PRESETS_BLOB);
+    registry.register_blob(CAPTURE_BLOB);
 }
 
 /// Defines the kinds `color_picker` and `color_picker_button` when they are missing.
-pub(crate) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "color_picker", "ColorPicker") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "color_picker", "ColorPicker") {
         let column = UiBox {
             vertical: true,
             ..UiBox::default()
@@ -337,9 +337,9 @@ pub(crate) fn define_kinds(world: &mut World) {
             filter: MOUSE_PASS,
             ..UiMouse::default()
         };
-        world.insert(e, (UiColorPicker::default(), column, mouse));
+        registry.insert(e, (UiColorPicker::default(), column, mouse));
     }
-    if let Some(e) = kinds::define(world, "color_picker_button", "ColorPickerButton") {
+    if let Some(e) = kinds::define(registry, "color_picker_button", "ColorPickerButton") {
         let toggle = button::UiPressable {
             toggle_mode: true,
             ..button::UiPressable::default()
@@ -353,143 +353,143 @@ pub(crate) fn define_kinds(world: &mut World) {
             mode: FOCUS_ALL,
             ..UiFocus::default()
         };
-        world.insert(e, (toggle, button::UiButton::default(), text, focus));
-        world.insert(e, (UiColorPickerButton::default(),));
+        registry.insert(e, (toggle, button::UiButton::default(), text, focus));
+        registry.insert(e, (UiColorPickerButton::default(),));
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Theme and parts.
 
-fn constant(world: &World, e: Entity, name: &str) -> f32 {
-    match resolve(world, e, DATA_CONSTANT, name, "ColorPicker") {
+fn constant(registry: &Registry, e: Entity, name: &str) -> f32 {
+    match resolve(registry, e, DATA_CONSTANT, name, "ColorPicker") {
         ThemeValue::Constant(v) => v as f32,
         _ => 0.0,
     }
 }
 
-fn icon(world: &World, e: Entity, name: &str, ty: &str) -> Option<Entity> {
-    resolve(world, e, DATA_ICON, name, ty).entity()
+fn icon(registry: &Registry, e: Entity, name: &str, ty: &str) -> Option<Entity> {
+    resolve(registry, e, DATA_ICON, name, ty).entity()
 }
 
-fn texture_size(world: &World, t: Option<Entity>) -> [f32; 2] {
-    t.and_then(|t| world.get::<UiTexture>(t))
+fn texture_size(registry: &Registry, t: Option<Entity>) -> [f32; 2] {
+    t.and_then(|t| registry.get::<UiTexture>(t))
         .map_or([0.0; 2], |t| [t.width as f32, t.height as f32])
 }
 
-fn base_scale(world: &World) -> f32 {
-    let s = world.find_singleton(UI);
-    s.and_then(|s| world.get::<UiSettings>(s))
+fn base_scale(registry: &Registry) -> f32 {
+    let s = registry.find_singleton(UI);
+    s.and_then(|s| registry.get::<UiSettings>(s))
         .map_or(1.0, |s| s.theme_scale)
 }
 
 /// Spawns a control of `kind` last under `parent`. The picker's controls are plain children
 /// laid out by their containers; `UiColorPickerParts` names them.
-fn child(world: &mut World, parent: Entity, kind: &str) -> Entity {
-    spawn(world, kind, Some(parent)).expect("a picker control's parent is a node")
+fn child(registry: &mut Registry, parent: Entity, kind: &str) -> Entity {
+    spawn(registry, kind, Some(parent)).expect("a picker control's parent is a node")
 }
 
-fn min_size(world: &mut World, e: Entity, size: [f32; 2]) {
-    let p = world.get_mut::<UiPlace>(e).unwrap();
+fn min_size(registry: &mut Registry, e: Entity, size: [f32; 2]) {
+    let p = registry.get_mut::<UiPlace>(e).unwrap();
     if p.min_size != size {
         p.min_size = size;
     }
 }
 
-fn expand(world: &mut World, e: Entity, axis: usize) {
-    world.get_mut::<UiPlace>(e).unwrap().size_flags[axis] = SIZE_FILL | SIZE_EXPAND;
+fn expand(registry: &mut Registry, e: Entity, axis: usize) {
+    registry.get_mut::<UiPlace>(e).unwrap().size_flags[axis] = SIZE_FILL | SIZE_EXPAND;
 }
 
-fn set_visible(world: &mut World, e: Option<Entity>, on: bool) {
+fn set_visible(registry: &mut Registry, e: Option<Entity>, on: bool) {
     if let Some(e) = e
-        && let Some(c) = world.get::<UiCanvas>(e).copied()
+        && let Some(c) = registry.get::<UiCanvas>(e).copied()
         && c.visible != on
     {
-        world.insert(e, (UiCanvas { visible: on, ..c },));
+        registry.insert(e, (UiCanvas { visible: on, ..c },));
     }
 }
 
-fn set_label(world: &mut World, e: Option<Entity>, s: &str) {
-    let blob = world.register_blob(TEXT_BLOB);
+fn set_label(registry: &mut Registry, e: Option<Entity>, s: &str) {
+    let blob = registry.register_blob(TEXT_BLOB);
     if let Some(e) = e
-        && world.blob(e, blob) != Some(s.as_bytes())
+        && registry.blob(e, blob) != Some(s.as_bytes())
     {
-        world.set_blob(e, blob, s.as_bytes().to_vec());
+        registry.set_blob(e, blob, s.as_bytes().to_vec());
     }
 }
 
-fn icon_button(world: &mut World, p: Entity, row: Entity, icon_name: &str) -> Entity {
-    let b = child(world, row, "button");
-    let i = icon(world, p, icon_name, "ColorPicker");
-    let bt = world.get_mut::<button::UiButton>(b).unwrap();
+fn icon_button(registry: &mut Registry, p: Entity, row: Entity, icon_name: &str) -> Entity {
+    let b = child(registry, row, "button");
+    let i = icon(registry, p, icon_name, "ColorPicker");
+    let bt = registry.get_mut::<button::UiButton>(b).unwrap();
     bt.icon = i;
     bt.icon_align = text::ALIGN_H_CENTER;
-    min_size(world, b, [28.0 * base_scale(world), 0.0]);
+    min_size(registry, b, [28.0 * base_scale(registry), 0.0]);
     b
 }
 
-fn flat_toggle(world: &mut World, parent: Entity, text: &str) -> Entity {
-    let b = child(world, parent, "button");
-    text::set_text(world, b, text);
-    world.get_mut::<button::UiButton>(b).unwrap().flat = true;
-    world.get_mut::<button::UiPressable>(b).unwrap().toggle_mode = true;
-    world.get_mut::<UiLabel>(b).unwrap().h_align = text::ALIGN_LEFT;
+fn flat_toggle(registry: &mut Registry, parent: Entity, text: &str) -> Entity {
+    let b = child(registry, parent, "button");
+    text::set_text(registry, b, text);
+    registry.get_mut::<button::UiButton>(b).unwrap().flat = true;
+    registry.get_mut::<button::UiPressable>(b).unwrap().toggle_mode = true;
+    registry.get_mut::<UiLabel>(b).unwrap().h_align = text::ALIGN_LEFT;
     b
 }
 
 /// A menu button of the picker (Godot's `FlatMenuButton` variation, toggle mode, focus all).
-fn menu_part(world: &mut World, row: Entity) -> (Entity, Entity) {
-    let b = child(world, row, "menu_button");
-    let flat = world.intern("FlatMenuButton").0;
-    world.get_mut::<UiStyle>(b).unwrap().variation = flat;
-    let bt = world.get_mut::<button::UiButton>(b).unwrap();
+fn menu_part(registry: &mut Registry, row: Entity) -> (Entity, Entity) {
+    let b = child(registry, row, "menu_button");
+    let flat = registry.intern("FlatMenuButton").0;
+    registry.get_mut::<UiStyle>(b).unwrap().variation = flat;
+    let bt = registry.get_mut::<button::UiButton>(b).unwrap();
     bt.icon_align = text::ALIGN_H_CENTER;
     bt.flat = false;
-    world.get_mut::<UiFocus>(b).unwrap().mode = FOCUS_ALL;
-    min_size(world, b, [28.0 * base_scale(world), 0.0]);
-    let m = menu_button::button_popup(world, b).expect("a menu button");
+    registry.get_mut::<UiFocus>(b).unwrap().mode = FOCUS_ALL;
+    min_size(registry, b, [28.0 * base_scale(registry), 0.0]);
+    let m = menu_button::button_popup(registry, b).expect("a menu button");
     (b, m)
 }
 
 /// Makes the parts of picker `p` (Godot's constructor) unless it has them.
-fn ensure_parts(world: &mut World, p: Entity) {
-    if world.get::<UiColorPickerParts>(p).is_some() {
+fn ensure_parts(registry: &mut Registry, p: Entity) {
+    if registry.get::<UiColorPickerParts>(p).is_some() {
         return;
     }
     let mut x = UiColorPickerParts::default();
-    let margin = child(world, p, "margin");
-    let m = constant(world, p, "margin") as i32;
+    let margin = child(registry, p, "margin");
+    let m = constant(registry, p, "margin") as i32;
     for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"] {
-        style::set_override(world, margin, side, ThemeValue::Constant(m)).unwrap();
+        style::set_override(registry, margin, side, ThemeValue::Constant(m)).unwrap();
     }
-    let column = child(world, margin, "vbox");
-    let shape_box = child(world, column, "hbox");
-    world.get_mut::<UiBox>(shape_box).unwrap().alignment = ALIGN_CENTER;
+    let column = child(registry, margin, "vbox");
+    let shape_box = child(registry, column, "hbox");
+    registry.get_mut::<UiBox>(shape_box).unwrap().alignment = ALIGN_CENTER;
 
-    let row = child(world, column, "hbox");
-    x.pick = Some(icon_button(world, p, row, "screen_picker"));
-    let sample = child(world, row, "control");
-    expand(world, sample, 0);
-    world.insert(sample, (UiInputLog {},));
-    world.get_mut::<UiFocus>(sample).unwrap().mode = FOCUS_NONE;
-    let (shape_button, shape_menu) = menu_part(world, row);
+    let row = child(registry, column, "hbox");
+    x.pick = Some(icon_button(registry, p, row, "screen_picker"));
+    let sample = child(registry, row, "control");
+    expand(registry, sample, 0);
+    registry.insert(sample, (UiInputLog {},));
+    registry.get_mut::<UiFocus>(sample).unwrap().mode = FOCUS_NONE;
+    let (shape_button, shape_menu) = menu_part(registry, row);
     for (i, name) in SHAPE_NAMES.iter().enumerate() {
         let id = index_to_shape(i) as i64;
-        menu::add_check_item(world, shape_menu, name, id, menu::CHECKABLE_RADIO).unwrap();
+        menu::add_check_item(registry, shape_menu, name, id, menu::CHECKABLE_RADIO).unwrap();
     }
     x.sample_row = Some(row);
     x.sample = Some(sample);
     x.shape_button = Some(shape_button);
-    a11y::set_name(world, x.pick.unwrap(), "Pick a color from the screen");
-    a11y::set_name(world, shape_button, "Picker shape");
+    a11y::set_name(registry, x.pick.unwrap(), "Pick a color from the screen");
+    a11y::set_name(registry, shape_button, "Picker shape");
 
-    let row = child(world, column, "hbox");
-    let group = world.spawn((button::UiButtonGroup::default(),));
+    let row = child(registry, column, "hbox");
+    let group = registry.spawn((button::UiButtonGroup::default(),));
     for (i, name) in MODE_NAMES.iter().enumerate().take(3) {
-        let b = child(world, row, "button");
-        text::set_text(world, b, name);
-        expand(world, b, 0);
-        let pr = world.get_mut::<button::UiPressable>(b).unwrap();
+        let b = child(registry, row, "button");
+        text::set_text(registry, b, name);
+        expand(registry, b, 0);
+        let pr = registry.get_mut::<button::UiPressable>(b).unwrap();
         pr.toggle_mode = true;
         pr.group = Some(group);
         for (name, item) in [
@@ -498,18 +498,18 @@ fn ensure_parts(world: &mut World, p: Entity) {
             ("normal", "tab_unselected"),
             ("hover", "tab_hovered"),
         ] {
-            let sb = resolve(world, p, DATA_STYLEBOX, item, "TabContainer");
-            style::set_override(world, b, name, sb).unwrap();
+            let sb = resolve(registry, p, DATA_STYLEBOX, item, "TabContainer");
+            style::set_override(registry, b, name, sb).unwrap();
         }
         x.modes[i] = Some(b);
     }
-    let (mode_button, mode_menu) = menu_part(world, row);
+    let (mode_button, mode_menu) = menu_part(registry, row);
     for (i, name) in MODE_NAMES.iter().enumerate() {
-        menu::add_check_item(world, mode_menu, name, i as i64, menu::CHECKABLE_RADIO).unwrap();
+        menu::add_check_item(registry, mode_menu, name, i as i64, menu::CHECKABLE_RADIO).unwrap();
     }
-    menu::add_separator(world, mode_menu, "", -1).unwrap();
+    menu::add_separator(registry, mode_menu, "", -1).unwrap();
     let c = menu::add_check_item(
-        world,
+        registry,
         mode_menu,
         "Colorized Sliders",
         COLORIZE_ID,
@@ -518,101 +518,101 @@ fn ensure_parts(world: &mut World, p: Entity) {
     c.unwrap();
     x.mode_row = Some(row);
     x.mode_button = Some(mode_button);
-    a11y::set_name(world, mode_button, "Picker mode");
+    a11y::set_name(registry, mode_button, "Picker mode");
 
-    let grid = child(world, column, "grid");
-    world.get_mut::<UiGrid>(grid).unwrap().columns = 3;
-    expand(world, grid, 0);
-    let label_width = constant(world, p, "label_width");
+    let grid = child(registry, column, "grid");
+    registry.get_mut::<UiGrid>(grid).unwrap().columns = 3;
+    expand(registry, grid, 0);
+    let label_width = constant(registry, p, "label_width");
     for i in 0..5 {
-        let l = child(world, grid, "label");
-        world.get_mut::<UiPlace>(l).unwrap().size_flags[1] = SIZE_SHRINK_CENTER;
-        min_size(world, l, [label_width, 0.0]);
-        let s = child(world, grid, "hslider");
-        world.get_mut::<UiPlace>(s).unwrap().size_flags =
+        let l = child(registry, grid, "label");
+        registry.get_mut::<UiPlace>(l).unwrap().size_flags[1] = SIZE_SHRINK_CENTER;
+        min_size(registry, l, [label_width, 0.0]);
+        let s = child(registry, grid, "hslider");
+        registry.get_mut::<UiPlace>(s).unwrap().size_flags =
             [SIZE_FILL | SIZE_EXPAND, SIZE_SHRINK_CENTER];
-        world.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ACCESSIBILITY;
-        let v = child(world, grid, "spin_box");
-        let sb = world.get_mut::<spin_box::UiSpinBox>(v).unwrap();
+        registry.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ACCESSIBILITY;
+        let v = child(registry, grid, "spin_box");
+        let sb = registry.get_mut::<spin_box::UiSpinBox>(v).unwrap();
         sb.select_all_on_focus = true;
         sb.alignment = text::ALIGN_RIGHT;
-        range::share(world, s, v).expect("both are ranges");
+        range::share(registry, s, v).expect("both are ranges");
         for e in [s, v] {
-            a11y::set_relations(world, e, &[(a11y::REL_LABELLED_BY, l)]);
+            a11y::set_relations(registry, e, &[(a11y::REL_LABELLED_BY, l)]);
         }
         x.labels[i] = Some(l);
         x.slider[i] = Some(s);
         x.spin[i] = Some(v);
     }
-    set_label(world, x.labels[3], "I");
-    set_label(world, x.labels[4], "A");
+    set_label(registry, x.labels[3], "I");
+    set_label(registry, x.labels[4], "A");
     let (si, vi) = (x.slider[3].unwrap(), x.spin[3].unwrap());
-    range::set_min(world, si, -10.0).unwrap();
-    range::set_max(world, si, 10.0).unwrap();
-    range::set_step(world, si, 0.001).unwrap();
+    range::set_min(registry, si, -10.0).unwrap();
+    range::set_max(registry, si, 10.0).unwrap();
+    range::set_step(registry, si, 0.001).unwrap();
     for e in [si, vi] {
-        world.get_mut::<range::UiRange>(e).unwrap().allow_greater = true;
+        registry.get_mut::<range::UiRange>(e).unwrap().allow_greater = true;
     }
-    let sb = world.get_mut::<spin_box::UiSpinBox>(vi).unwrap();
+    let sb = registry.get_mut::<spin_box::UiSpinBox>(vi).unwrap();
     sb.custom_arrow_step = 1.0;
     sb.custom_arrow_round = true;
     x.sliders = Some(grid);
 
-    let row = child(world, column, "hbox");
-    let l = child(world, row, "label");
-    min_size(world, l, [38.0 * base_scale(world), 0.0]);
-    let t = child(world, row, "button");
-    text::set_text(world, t, "#");
-    world.get_mut::<button::UiButton>(t).unwrap().flat = true;
-    min_size(world, t, [28.0 * base_scale(world), 0.0]);
-    let h = child(world, row, "line_edit");
-    expand(world, h, 0);
-    world
+    let row = child(registry, column, "hbox");
+    let l = child(registry, row, "label");
+    min_size(registry, l, [38.0 * base_scale(registry), 0.0]);
+    let t = child(registry, row, "button");
+    text::set_text(registry, t, "#");
+    registry.get_mut::<button::UiButton>(t).unwrap().flat = true;
+    min_size(registry, t, [28.0 * base_scale(registry), 0.0]);
+    let h = child(registry, row, "line_edit");
+    expand(registry, h, 0);
+    registry
         .get_mut::<line_edit::UiTextEdit>(h)
         .unwrap()
         .select_all_on_focus = true;
-    let ph = world.register_blob(line_edit::PLACEHOLDER_BLOB);
-    world.set_blob(h, ph, b"Hex code or named color".to_vec());
-    x.hex_copy = Some(icon_button(world, p, row, "color_copy"));
-    a11y::set_relations(world, h, &[(a11y::REL_LABELLED_BY, l)]);
+    let ph = registry.register_blob(line_edit::PLACEHOLDER_BLOB);
+    registry.set_blob(h, ph, b"Hex code or named color".to_vec());
+    x.hex_copy = Some(icon_button(registry, p, row, "color_copy"));
+    a11y::set_relations(registry, h, &[(a11y::REL_LABELLED_BY, l)]);
     x.hex_row = Some(row);
     x.hex_label = Some(l);
     x.hex_type = Some(t);
     x.hex = Some(h);
 
-    let sw = child(world, column, "vbox");
-    let toggle = flat_toggle(world, sw, "Swatches");
-    expand(world, toggle, 0);
-    let grid = child(world, sw, "grid");
-    world.get_mut::<UiGrid>(grid).unwrap().columns = PRESET_COLUMNS as i32;
-    expand(world, grid, 0);
-    set_visible(world, Some(grid), false);
-    let add = child(world, grid, "button");
-    world.get_mut::<button::UiButton>(add).unwrap().icon = icon(world, p, "add_preset", "");
-    world.get_mut::<button::UiButton>(add).unwrap().icon_align = text::ALIGN_H_CENTER;
-    let recent = flat_toggle(world, sw, "Recent Colors");
-    let recents = child(world, sw, "hbox");
-    world.get_mut::<UiPlace>(recents).unwrap().size_flags[1] = SIZE_SHRINK_BEGIN_FLAG;
-    set_visible(world, Some(recents), false);
+    let sw = child(registry, column, "vbox");
+    let toggle = flat_toggle(registry, sw, "Swatches");
+    expand(registry, toggle, 0);
+    let grid = child(registry, sw, "grid");
+    registry.get_mut::<UiGrid>(grid).unwrap().columns = PRESET_COLUMNS as i32;
+    expand(registry, grid, 0);
+    set_visible(registry, Some(grid), false);
+    let add = child(registry, grid, "button");
+    registry.get_mut::<button::UiButton>(add).unwrap().icon = icon(registry, p, "add_preset", "");
+    registry.get_mut::<button::UiButton>(add).unwrap().icon_align = text::ALIGN_H_CENTER;
+    let recent = flat_toggle(registry, sw, "Recent Colors");
+    let recents = child(registry, sw, "hbox");
+    registry.get_mut::<UiPlace>(recents).unwrap().size_flags[1] = SIZE_SHRINK_BEGIN_FLAG;
+    set_visible(registry, Some(recents), false);
     x.swatches = Some(sw);
     x.presets_toggle = Some(toggle);
     x.presets = Some(grid);
     x.add_preset = Some(add);
-    a11y::set_name(world, add, "Add the color to the swatches");
-    a11y::set_name(world, x.hex_copy.unwrap(), "Copy the color code");
+    a11y::set_name(registry, add, "Add the color to the swatches");
+    a11y::set_name(registry, x.hex_copy.unwrap(), "Copy the color code");
     x.recent_toggle = Some(recent);
     x.recents = Some(recents);
     x.margin = Some(margin);
     x.shape_box = Some(shape_box);
-    world.insert(p, (x,));
-    let cp = *world.get::<UiColorPicker>(p).unwrap();
+    registry.insert(p, (x,));
+    let cp = *registry.get::<UiColorPicker>(p).unwrap();
     let st = UiColorPickerState {
         echo: 1.0,
         built_shape: u8::MAX,
         ..UiColorPickerState::default()
     };
-    world.insert(p, (st,));
-    take_color(world, p, cp.color, true);
+    registry.insert(p, (st,));
+    take_color(registry, p, cp.color, true);
 }
 
 /// Godot's `SIZE_SHRINK_BEGIN`: no flag.
@@ -639,63 +639,63 @@ fn has_bar(shape: u8) -> bool {
 
 /// Rebuilds the shape's controls when the shape changed: `main` (the square, wheel or circle)
 /// and `bar` (the side slider).
-fn build_shape(world: &mut World, p: Entity, shape: u8) {
-    let mut x = parts(world, p);
+fn build_shape(registry: &mut Registry, p: Entity, shape: u8) {
+    let mut x = parts(registry, p);
     for e in [x.main.take(), x.bar.take()].into_iter().flatten() {
-        if world.contains(e) {
-            world.despawn(e);
+        if registry.contains(e) {
+            registry.despawn(e);
         }
     }
     let shape_box = x.shape_box.unwrap();
     if shape != SHAPE_NONE {
         let sv = [
-            constant(world, p, "sv_width"),
-            constant(world, p, "sv_height"),
+            constant(registry, p, "sv_width"),
+            constant(registry, p, "sv_height"),
         ];
-        let main = child(world, shape_box, "control");
-        min_size(world, main, sv);
+        let main = child(registry, shape_box, "control");
+        min_size(registry, main, sv);
         if !matches!(
             shape,
             SHAPE_HSV_WHEEL | SHAPE_VHS_CIRCLE | SHAPE_OKHSL_CIRCLE
         ) {
-            expand(world, main, 0);
+            expand(registry, main, 0);
         }
         x.main = Some(main);
         if has_bar(shape) {
-            let bar = child(world, shape_box, "control");
-            min_size(world, bar, [constant(world, p, "h_width"), 0.0]);
+            let bar = child(registry, shape_box, "control");
+            min_size(registry, bar, [constant(registry, p, "h_width"), 0.0]);
             x.bar = Some(bar);
         }
         for e in [x.main, x.bar].into_iter().flatten() {
-            world.insert(e, (UiInputLog {},));
-            world.get_mut::<UiFocus>(e).unwrap().mode = FOCUS_ALL;
+            registry.insert(e, (UiInputLog {},));
+            registry.get_mut::<UiFocus>(e).unwrap().mode = FOCUS_ALL;
         }
     }
-    world.insert(p, (x,));
+    registry.insert(p, (x,));
 }
 
-fn parts(world: &World, p: Entity) -> UiColorPickerParts {
-    world
+fn parts(registry: &Registry, p: Entity) -> UiColorPickerParts {
+    registry
         .get::<UiColorPickerParts>(p)
         .copied()
         .unwrap_or_default()
 }
 
-fn state(world: &World, p: Entity) -> UiColorPickerState {
-    world
+fn state(registry: &Registry, p: Entity) -> UiColorPickerState {
+    registry
         .get::<UiColorPickerState>(p)
         .copied()
         .unwrap_or_default()
 }
 
-fn set_state(world: &mut World, p: Entity, st: UiColorPickerState) {
-    if world.get::<UiColorPickerState>(p) != Some(&st) {
-        world.insert(p, (st,));
+fn set_state(registry: &mut Registry, p: Entity, st: UiColorPickerState) {
+    if registry.get::<UiColorPickerState>(p) != Some(&st) {
+        registry.insert(p, (st,));
     }
 }
 
-fn picker(world: &World, p: Entity) -> UiColorPicker {
-    world.get::<UiColorPicker>(p).copied().unwrap_or_default()
+fn picker(registry: &Registry, p: Entity) -> UiColorPicker {
+    registry.get::<UiColorPicker>(p).copied().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -730,14 +730,14 @@ pub fn apply_intensity(c: Rgba, intensity: f32) -> Rgba {
 /// Godot's `_set_pick_color`: the picker takes colour `c` (its intensity worked out again with
 /// `calc_intensity`), keeps the HSV and OKHSL the last editor set (`keep_hsv`), and its controls
 /// follow.
-fn set_pick(world: &mut World, p: Entity, c: Rgba, calc_intensity: bool, keep_hsv: bool) {
-    let mut st = state(world, p);
-    let mut cp = picker(world, p);
+fn set_pick(registry: &mut Registry, p: Entity, c: Rgba, calc_intensity: bool, keep_hsv: bool) {
+    let mut st = state(registry, p);
+    let mut cp = picker(registry, p);
     if st.text_changed {
         st.text_changed = false;
-        set_state(world, p, st);
-        add_recent_preset(world, p, cp.color).ok();
-        st = state(world, p);
+        set_state(registry, p, st);
+        add_recent_preset(registry, p, cp.color).ok();
+        st = state(registry, p);
     }
     cp.color = c;
     if calc_intensity {
@@ -748,34 +748,34 @@ fn set_pick(world: &mut World, p: Entity, c: Rgba, calc_intensity: bool, keep_hs
         st.okhsl = ok_hsl(st.normalized);
     }
     st.shown = c;
-    set_state(world, p, st);
-    if world.get::<UiColorPicker>(p) != Some(&cp) {
-        world.insert(p, (cp,));
+    set_state(registry, p, st);
+    if registry.get::<UiColorPicker>(p) != Some(&cp) {
+        registry.insert(p, (cp,));
     }
 }
 
 /// A colour written from outside (or the first one): the controls follow, sliders included.
-fn take_color(world: &mut World, p: Entity, c: Rgba, sliders: bool) {
-    set_pick(world, p, c, true, false);
+fn take_color(registry: &mut Registry, p: Entity, c: Rgba, sliders: bool) {
+    set_pick(registry, p, c, true, false);
     if sliders {
-        update_sliders(world, p);
+        update_sliders(registry, p);
     }
-    update_text(world, p);
+    update_text(registry, p);
 }
 
 /// The picker emits `color_changed`; a colour picker button's picker passes it on to the
 /// button, which takes the colour and emits it too (Godot's `_color_changed`).
-fn color_changed(world: &mut World, p: Entity, cause: u32) {
-    let c = picker(world, p).color;
-    let mut ev = events::event(world, "color_changed", cause, p);
+fn color_changed(registry: &mut Registry, p: Entity, cause: u32) {
+    let c = picker(registry, p).color;
+    let mut ev = events::event(registry, "color_changed", cause, p);
     ev.f = c.map(f64::from);
-    events::emit(world, ev, &[]);
-    if let Some(b) = button_of_picker(world, p) {
-        let bt = world.get_mut::<UiColorPickerButton>(b).unwrap();
+    events::emit(registry, ev, &[]);
+    if let Some(b) = button_of_picker(registry, p) {
+        let bt = registry.get_mut::<UiColorPickerButton>(b).unwrap();
         bt.color = c;
         bt.shown = c;
         ev.source = Some(b);
-        events::emit(world, ev, &[]);
+        events::emit(registry, ev, &[]);
     }
 }
 
@@ -832,44 +832,44 @@ fn mode_color(mode: u8, v: [f32; 4]) -> Rgba {
 }
 
 /// Godot's `_update_color` with sliders: their limits and values from the colour, silently.
-fn update_sliders(world: &mut World, p: Entity) {
-    let x = parts(world, p);
-    let cp = picker(world, p);
-    let st = state(world, p);
+fn update_sliders(registry: &mut Registry, p: Entity) {
+    let x = parts(registry, p);
+    let cp = picker(registry, p);
+    let st = state(registry, p);
     let (max, step, arrow, greater) = mode_limits(cp.mode);
     let values = slider_values(&cp, &st);
     for i in 0..3 {
         let (Some(s), Some(v)) = (x.slider[i], x.spin[i]) else {
             continue;
         };
-        range::set_max(world, s, max[i]).unwrap();
-        range::set_step(world, s, step).unwrap();
+        range::set_max(registry, s, max[i]).unwrap();
+        range::set_step(registry, s, step).unwrap();
         for e in [s, v] {
-            edit::<range::UiRange>(world, e, |r| r.allow_greater = greater);
+            edit::<range::UiRange>(registry, e, |r| r.allow_greater = greater);
         }
-        range::set_value_silent(world, s, values[i]).unwrap();
-        edit::<spin_box::UiSpinBox>(world, v, |sb| sb.custom_arrow_step = arrow);
+        range::set_value_silent(registry, s, values[i]).unwrap();
+        edit::<spin_box::UiSpinBox>(registry, v, |sb| sb.custom_arrow_step = arrow);
     }
     if let Some(a) = x.slider[4] {
         let amax = if cp.mode == MODE_LINEAR { 1.0 } else { 255.0 };
-        range::set_max(world, a, amax).unwrap();
-        range::set_step(world, a, step).unwrap();
-        range::set_value_silent(world, a, values[3]).unwrap();
+        range::set_max(registry, a, amax).unwrap();
+        range::set_step(registry, a, step).unwrap();
+        range::set_value_silent(registry, a, values[3]).unwrap();
     }
     if let Some(i) = x.slider[3] {
-        range::set_value_silent(world, i, st.intensity as f64).unwrap();
+        range::set_value_silent(registry, i, st.intensity as f64).unwrap();
     }
-    intensity_prefix(world, p, st.intensity);
+    intensity_prefix(registry, p, st.intensity);
 }
 
-fn intensity_prefix(world: &mut World, p: Entity, intensity: f32) {
-    let Some(v) = parts(world, p).spin[3] else {
+fn intensity_prefix(registry: &mut Registry, p: Entity, intensity: f32) {
+    let Some(v) = parts(registry, p).spin[3] else {
         return;
     };
-    let id = world.register_blob(spin_box::PREFIX_BLOB);
+    let id = registry.register_blob(spin_box::PREFIX_BLOB);
     let prefix: &[u8] = if intensity < 0.0 { b"" } else { b"+" };
-    if world.blob(v, id).unwrap_or_default() != prefix {
-        world.set_blob(v, id, prefix.to_vec());
+    if registry.blob(v, id).unwrap_or_default() != prefix {
+        registry.set_blob(v, id, prefix.to_vec());
     }
 }
 
@@ -899,16 +899,16 @@ pub fn text_value(cp: &UiColorPicker) -> String {
     }
 }
 
-fn update_text(world: &mut World, p: Entity) {
-    let x = parts(world, p);
-    let cp = picker(world, p);
+fn update_text(registry: &mut Registry, p: Entity) {
+    let x = parts(registry, p);
+    let cp = picker(registry, p);
     let hex = valid_hex(cp.color);
-    set_label(world, x.hex, &text_value(&cp));
-    set_label(world, x.hex_label, if hex { "Hex" } else { "Expr" });
-    set_label(world, x.hex_type, if hex { "#" } else { "" });
+    set_label(registry, x.hex, &text_value(&cp));
+    set_label(registry, x.hex_label, if hex { "Hex" } else { "Expr" });
+    set_label(registry, x.hex_type, if hex { "#" } else { "" });
     if let Some(t) = x.hex_type {
-        let script = (!hex).then(|| icon(world, p, "color_script", "")).flatten();
-        let b = world.get_mut::<button::UiButton>(t).unwrap();
+        let script = (!hex).then(|| icon(registry, p, "color_script", "")).flatten();
+        let b = registry.get_mut::<button::UiButton>(t).unwrap();
         if b.icon != script {
             b.icon = script;
         }
@@ -968,11 +968,11 @@ pub fn submitted_color(cp: &UiColorPicker, s: &str) -> Option<Rgba> {
 // ---------------------------------------------------------------------------------------------
 // Presets.
 
-fn colors(world: &World, e: Entity, blob: &str) -> Vec<Rgba> {
-    let Some(id) = world.blob_id(blob) else {
+fn colors(registry: &Registry, e: Entity, blob: &str) -> Vec<Rgba> {
+    let Some(id) = registry.blob_id(blob) else {
         return vec![];
     };
-    let b = world.blob(e, id).unwrap_or_default();
+    let b = registry.blob(e, id).unwrap_or_default();
     b.as_chunks::<16>()
         .0
         .iter()
@@ -982,82 +982,82 @@ fn colors(world: &World, e: Entity, blob: &str) -> Vec<Rgba> {
         .collect()
 }
 
-fn set_colors(world: &mut World, e: Entity, blob: &str, list: &[Rgba]) {
-    let id = world.register_blob(blob);
+fn set_colors(registry: &mut Registry, e: Entity, blob: &str, list: &[Rgba]) {
+    let id = registry.register_blob(blob);
     let bytes: Vec<u8> = list
         .iter()
         .flatten()
         .flat_map(|x| x.to_le_bytes())
         .collect();
-    world.set_blob(e, id, bytes);
+    registry.set_blob(e, id, bytes);
 }
 
-fn picker_of(world: &World, p: Entity) -> Result<(), String> {
-    world
+fn picker_of(registry: &Registry, p: Entity) -> Result<(), String> {
+    registry
         .get::<UiColorPicker>(p)
         .map(|_| ())
         .ok_or_else(|| format!("entity {} is no colour picker", p.to_bits()))
 }
 
 /// The swatches of picker `p`, oldest first (Godot's `get_presets`).
-pub fn presets(world: &World, p: Entity) -> Vec<Rgba> {
-    colors(world, p, PRESETS_BLOB)
+pub fn presets(registry: &Registry, p: Entity) -> Vec<Rgba> {
+    colors(registry, p, PRESETS_BLOB)
 }
 
 /// The recent colours of picker `p`, oldest first (Godot's `get_recent_presets`).
-pub fn recent_presets(world: &World, p: Entity) -> Vec<Rgba> {
-    colors(world, p, RECENT_PRESETS_BLOB)
+pub fn recent_presets(registry: &Registry, p: Entity) -> Vec<Rgba> {
+    colors(registry, p, RECENT_PRESETS_BLOB)
 }
 
 /// Adds swatch `c` to picker `p`, or moves it to the end (Godot's `add_preset`). Emits nothing.
-pub fn add_preset(world: &mut World, p: Entity, c: Rgba) -> Result<(), String> {
-    picker_of(world, p)?;
-    let mut list = presets(world, p);
+pub fn add_preset(registry: &mut Registry, p: Entity, c: Rgba) -> Result<(), String> {
+    picker_of(registry, p)?;
+    let mut list = presets(registry, p);
     list.retain(|&x| x != c);
     list.push(c);
-    set_colors(world, p, PRESETS_BLOB, &list);
+    set_colors(registry, p, PRESETS_BLOB, &list);
     Ok(())
 }
 
 /// Removes swatch `c` from picker `p` (Godot's `erase_preset`). Emits nothing.
-pub fn erase_preset(world: &mut World, p: Entity, c: Rgba) -> Result<(), String> {
-    picker_of(world, p)?;
-    let mut list = presets(world, p);
+pub fn erase_preset(registry: &mut Registry, p: Entity, c: Rgba) -> Result<(), String> {
+    picker_of(registry, p)?;
+    let mut list = presets(registry, p);
     list.retain(|&x| x != c);
-    set_colors(world, p, PRESETS_BLOB, &list);
+    set_colors(registry, p, PRESETS_BLOB, &list);
     Ok(())
 }
 
 /// Adds `c` to the recent colours of picker `p`, newest last, dropping the oldest past nine; a
 /// colour already there stays where it is (Godot's `add_recent_preset`). Emits nothing.
-pub fn add_recent_preset(world: &mut World, p: Entity, c: Rgba) -> Result<(), String> {
-    picker_of(world, p)?;
-    let mut list = recent_presets(world, p);
+pub fn add_recent_preset(registry: &mut Registry, p: Entity, c: Rgba) -> Result<(), String> {
+    picker_of(registry, p)?;
+    let mut list = recent_presets(registry, p);
     if !list.contains(&c) {
         if list.len() >= PRESET_COLUMNS {
             list.remove(0);
         }
         list.push(c);
-        set_colors(world, p, RECENT_PRESETS_BLOB, &list);
+        set_colors(registry, p, RECENT_PRESETS_BLOB, &list);
     }
     Ok(())
 }
 
 /// Removes `c` from the recent colours of picker `p` (Godot's `erase_recent_preset`).
-pub fn erase_recent_preset(world: &mut World, p: Entity, c: Rgba) -> Result<(), String> {
-    picker_of(world, p)?;
-    let mut list = recent_presets(world, p);
+pub fn erase_recent_preset(registry: &mut Registry, p: Entity, c: Rgba) -> Result<(), String> {
+    picker_of(registry, p)?;
+    let mut list = recent_presets(registry, p);
     list.retain(|&x| x != c);
-    set_colors(world, p, RECENT_PRESETS_BLOB, &list);
+    set_colors(registry, p, RECENT_PRESETS_BLOB, &list);
     Ok(())
 }
 
 /// Keeps the swatch buttons of `container` the colours of `list` (recent ones newest first).
-fn sync_swatches(world: &mut World, p: Entity, container: Entity, list: &[Rgba], recent: bool) {
-    let kids = tree::children(world, container);
+fn sync_swatches(registry: &mut Registry, p: Entity, container: Entity, list: &[Rgba], recent: bool) {
+    let kids = tree::children(registry, container);
     let have: Vec<(Entity, Rgba)> = kids
         .iter()
-        .filter_map(|&k| world.get::<UiColorSwatch>(k).map(|s| (k, s.color)))
+        .filter_map(|&k| registry.get::<UiColorSwatch>(k).map(|s| (k, s.color)))
         .collect();
     let want: Vec<Rgba> = if recent {
         list.iter().rev().copied().collect()
@@ -1068,11 +1068,11 @@ fn sync_swatches(world: &mut World, p: Entity, container: Entity, list: &[Rgba],
         return;
     }
     for (k, _) in have {
-        world.despawn(k);
+        registry.despawn(k);
     }
-    let group = world.spawn((button::UiButtonGroup::default(),));
+    let group = registry.spawn((button::UiButtonGroup::default(),));
     for c in want {
-        let s = child(world, container, "control");
+        let s = child(registry, container, "control");
         let toggle = button::UiPressable {
             toggle_mode: true,
             group: Some(group),
@@ -1083,14 +1083,14 @@ fn sync_swatches(world: &mut World, p: Entity, container: Entity, list: &[Rgba],
             color: c,
             recent,
         };
-        world.insert(s, (toggle, swatch, UiInputLog {}));
-        world.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ALL;
-        let tip = world.register_blob(TOOLTIP_BLOB);
+        registry.insert(s, (toggle, swatch, UiInputLog {}));
+        registry.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ALL;
+        let tip = registry.register_blob(TOOLTIP_BLOB);
         let mut t = format!("Color: #{}\nLMB: Apply color", to_html(c, c[3] < 1.0));
         if !recent {
             t += "\nRMB: Remove preset";
         }
-        world.set_blob(s, tip, t.into_bytes());
+        registry.set_blob(s, tip, t.into_bytes());
     }
 }
 
@@ -1099,27 +1099,27 @@ fn sync_swatches(world: &mut World, p: Entity, container: Entity, list: &[Rgba],
 
 /// Keeps picker `p`'s parts as its settings ask: visibility, the shape's controls, the mode's
 /// labels and buttons, the swatches, and a colour written from outside.
-fn sync_picker(world: &mut World, p: Entity) {
-    ensure_parts(world, p);
-    let cp = picker(world, p);
-    let mut st = state(world, p);
-    let x = parts(world, p);
+fn sync_picker(registry: &mut Registry, p: Entity) {
+    ensure_parts(registry, p);
+    let cp = picker(registry, p);
+    let mut st = state(registry, p);
+    let x = parts(registry, p);
     if !st.built || st.built_shape != cp.shape {
-        build_shape(world, p, cp.shape);
-        st = state(world, p);
+        build_shape(registry, p, cp.shape);
+        st = state(registry, p);
         st.built_shape = cp.shape;
         st.dragging = 0;
         st.spinning = false;
-        set_state(world, p, st);
+        set_state(registry, p, st);
         if let Some(m) = x
             .shape_button
-            .and_then(|b| menu_button::button_popup(world, b).ok())
+            .and_then(|b| menu_button::button_popup(registry, b).ok())
         {
-            for it in menu::menu_items(world, m) {
-                let id = world.get::<menu::UiMenuItem>(it).unwrap().id;
+            for it in menu::menu_items(registry, m) {
+                let id = registry.get::<menu::UiMenuItem>(it).unwrap().id;
                 let on = id == cp.shape as i64;
-                if world.get::<menu::UiMenuItem>(it).unwrap().checked != on {
-                    world.get_mut::<menu::UiMenuItem>(it).unwrap().checked = on;
+                if registry.get::<menu::UiMenuItem>(it).unwrap().checked != on {
+                    registry.get_mut::<menu::UiMenuItem>(it).unwrap().checked = on;
                 }
             }
         }
@@ -1134,145 +1134,145 @@ fn sync_picker(world: &mut World, p: Entity) {
                 SHAPE_HSV_RECTANGLE..=SHAPE_OKHSL_CIRCLE => names[cp.shape as usize],
                 _ => "shape_rect",
             };
-            let i = icon(world, p, name, "");
-            world.get_mut::<button::UiButton>(b).unwrap().icon = i;
+            let i = icon(registry, p, name, "");
+            registry.get_mut::<button::UiButton>(b).unwrap().icon = i;
         }
     }
     if !st.built || st.built_mode != cp.mode {
         st.built_mode = cp.mode;
         st.built = true;
-        set_state(world, p, st);
+        set_state(registry, p, st);
         for (i, label) in LABELS[cp.mode as usize % 4].iter().enumerate() {
-            set_label(world, x.labels[i], label);
+            set_label(registry, x.labels[i], label);
             if let Some(b) = x.modes[i] {
-                button::set_pressed_silent(world, b, i == cp.mode as usize);
+                button::set_pressed_silent(registry, b, i == cp.mode as usize);
             }
         }
-        update_sliders(world, p);
+        update_sliders(registry, p);
     }
     if let Some(m) = x
         .mode_button
-        .and_then(|b| menu_button::button_popup(world, b).ok())
+        .and_then(|b| menu_button::button_popup(registry, b).ok())
     {
-        for it in menu::menu_items(world, m) {
-            let id = world.get::<menu::UiMenuItem>(it).unwrap().id;
+        for it in menu::menu_items(registry, m) {
+            let id = registry.get::<menu::UiMenuItem>(it).unwrap().id;
             let on = match id {
                 0..=3 => id == cp.mode as i64,
                 COLORIZE_ID => cp.colorize_sliders,
                 _ => continue,
             };
-            if world.get::<menu::UiMenuItem>(it).unwrap().checked != on {
-                world.get_mut::<menu::UiMenuItem>(it).unwrap().checked = on;
+            if registry.get::<menu::UiMenuItem>(it).unwrap().checked != on {
+                registry.get_mut::<menu::UiMenuItem>(it).unwrap().checked = on;
             }
         }
     }
-    let st = state(world, p);
+    let st = state(registry, p);
     if st.shown != cp.color {
-        take_color(world, p, cp.color, true);
+        take_color(registry, p, cp.color, true);
     }
     let shape = cp.shape != SHAPE_NONE;
-    set_visible(world, x.shape_box, shape);
-    set_visible(world, x.shape_button, shape);
-    set_visible(world, x.sample_row, cp.sampler_visible);
-    set_visible(world, x.mode_row, cp.color_modes_visible);
-    set_visible(world, x.sliders, cp.sliders_visible);
-    set_visible(world, x.hex_row, cp.hex_visible);
-    set_visible(world, x.swatches, cp.presets_visible);
+    set_visible(registry, x.shape_box, shape);
+    set_visible(registry, x.shape_button, shape);
+    set_visible(registry, x.sample_row, cp.sampler_visible);
+    set_visible(registry, x.mode_row, cp.color_modes_visible);
+    set_visible(registry, x.sliders, cp.sliders_visible);
+    set_visible(registry, x.hex_row, cp.hex_visible);
+    set_visible(registry, x.swatches, cp.presets_visible);
     for i in 3..5 {
         let on = if i == 3 {
             cp.edit_intensity
         } else {
             cp.edit_alpha
         };
-        set_visible(world, x.labels[i], on);
-        set_visible(world, x.slider[i], on);
-        set_visible(world, x.spin[i], on);
+        set_visible(registry, x.labels[i], on);
+        set_visible(registry, x.slider[i], on);
+        set_visible(registry, x.spin[i], on);
     }
     if let Some(a) = x.add_preset {
         let disabled = !cp.can_add_swatches;
-        if world.get::<button::UiPressable>(a).unwrap().disabled != disabled {
-            button::set_disabled(world, a, disabled);
+        if registry.get::<button::UiPressable>(a).unwrap().disabled != disabled {
+            button::set_disabled(registry, a, disabled);
         }
         let mode = if disabled { FOCUS_NONE } else { FOCUS_ALL };
-        edit::<UiFocus>(world, a, |f| f.mode = mode);
+        edit::<UiFocus>(registry, a, |f| f.mode = mode);
     }
-    let open = |w: &World, e: Option<Entity>| e.is_some_and(|e| button::is_pressed(w, e));
-    let (po, ro) = (open(world, x.presets_toggle), open(world, x.recent_toggle));
-    set_visible(world, x.presets, po);
-    set_visible(world, x.recents, ro);
+    let open = |w: &Registry, e: Option<Entity>| e.is_some_and(|e| button::is_pressed(w, e));
+    let (po, ro) = (open(registry, x.presets_toggle), open(registry, x.recent_toggle));
+    set_visible(registry, x.presets, po);
+    set_visible(registry, x.recents, ro);
     for (t, on) in [(x.presets_toggle, po), (x.recent_toggle, ro)] {
         if let Some(t) = t {
             let i = icon(
-                world,
+                registry,
                 p,
                 if on { "expanded_arrow" } else { "folded_arrow" },
                 "",
             );
-            edit::<button::UiButton>(world, t, |b| b.icon = i);
+            edit::<button::UiButton>(registry, t, |b| b.icon = i);
         }
     }
     if let Some(g) = x.presets {
-        let list = presets(world, p);
-        sync_swatches(world, p, g, &list, false);
+        let list = presets(registry, p);
+        sync_swatches(registry, p, g, &list, false);
     }
     if let Some(r) = x.recents {
-        let list = recent_presets(world, p);
-        sync_swatches(world, p, r, &list, true);
+        let list = recent_presets(registry, p);
+        sync_swatches(registry, p, r, &list, true);
     }
-    let mut st = state(world, p);
+    let mut st = state(registry, p);
     if !st.styled || st.colorized != cp.colorize_sliders {
         st.styled = true;
         st.colorized = cp.colorize_sliders;
-        set_state(world, p, st);
-        style_sliders(world, p, &x, cp.colorize_sliders);
+        set_state(registry, p, st);
+        style_sliders(registry, p, &x, cp.colorize_sliders);
     }
 }
 
 /// Godot's `_reset_sliders_theme` and `set_colorize_sliders`: the bar arrow as grabber and,
 /// colorized, an empty track under the gradient.
-fn style_sliders(world: &mut World, p: Entity, x: &UiColorPickerParts, colorize: bool) {
-    let arrow = icon(world, p, "bar_arrow", "");
-    let center = constant(world, p, "center_slider_grabbers") as i32;
-    let offset = (8.0 * base_scale(world)) as i32;
-    let empty = empty_box(world, p);
+fn style_sliders(registry: &mut Registry, p: Entity, x: &UiColorPickerParts, colorize: bool) {
+    let arrow = icon(registry, p, "bar_arrow", "");
+    let center = constant(registry, p, "center_slider_grabbers") as i32;
+    let offset = (8.0 * base_scale(registry)) as i32;
+    let empty = empty_box(registry, p);
     for s in [0, 1, 2, 4].map(|i| x.slider[i]).into_iter().flatten() {
-        style::set_override(world, s, "grabber", ThemeValue::Icon(arrow)).unwrap();
-        style::set_override(world, s, "grabber_highlight", ThemeValue::Icon(arrow)).unwrap();
-        style::set_override(world, s, "grabber_offset", ThemeValue::Constant(offset)).unwrap();
-        style::set_override(world, s, "center_grabber", ThemeValue::Constant(center)).unwrap();
+        style::set_override(registry, s, "grabber", ThemeValue::Icon(arrow)).unwrap();
+        style::set_override(registry, s, "grabber_highlight", ThemeValue::Icon(arrow)).unwrap();
+        style::set_override(registry, s, "grabber_offset", ThemeValue::Constant(offset)).unwrap();
+        style::set_override(registry, s, "center_grabber", ThemeValue::Constant(center)).unwrap();
         if colorize {
-            style::set_override(world, s, "slider", ThemeValue::StyleBox(Some(empty))).unwrap();
+            style::set_override(registry, s, "slider", ThemeValue::StyleBox(Some(empty))).unwrap();
         } else {
-            style::clear_override(world, s, DATA_STYLEBOX, "slider").unwrap();
+            style::clear_override(registry, s, DATA_STYLEBOX, "slider").unwrap();
         }
     }
 }
 
 /// Changes `e`'s `T` with `f`; writes (and logs a change) only when something changed.
 fn edit<T: luna_ecs::Component + PartialEq + Copy>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     f: impl FnOnce(&mut T),
 ) {
-    if let Some(mut v) = world.get::<T>(e).copied() {
+    if let Some(mut v) = registry.get::<T>(e).copied() {
         f(&mut v);
-        if world.get::<T>(e) != Some(&v) {
-            *world.get_mut::<T>(e).unwrap() = v;
+        if registry.get::<T>(e) != Some(&v) {
+            *registry.get_mut::<T>(e).unwrap() = v;
         }
     }
 }
 
 /// The empty style box picker `p`'s colorized sliders draw their track with: an entity under
 /// the picker, so it goes with it.
-fn empty_box(world: &mut World, p: Entity) -> Entity {
-    let mut x = parts(world, p);
-    if let Some(t) = x.track.filter(|&t| world.contains(t)) {
+fn empty_box(registry: &mut Registry, p: Entity) -> Entity {
+    let mut x = parts(registry, p);
+    if let Some(t) = x.track.filter(|&t| registry.contains(t)) {
         return t;
     }
-    let t = world.spawn((style::UiStyleBoxEmpty::default(),));
-    world.attach(t, p, None).expect("a picker is a node");
+    let t = registry.spawn((style::UiStyleBoxEmpty::default(),));
+    registry.attach(t, p, None).expect("a picker is a node");
     x.track = Some(t);
-    world.insert(p, (x,));
+    registry.insert(p, (x,));
     t
 }
 
@@ -1280,9 +1280,9 @@ fn empty_box(world: &mut World, p: Entity) -> Entity {
 // Events.
 
 /// The UI nodes with a `T` (kind definitions hold one too).
-fn nodes<T: luna_ecs::Component>(world: &mut World) -> Vec<(Entity, T)> {
-    let mut v = all::<T>(world);
-    v.retain(|(e, _)| world.get::<UiNode>(*e).is_some());
+fn nodes<T: luna_ecs::Component>(registry: &mut Registry) -> Vec<(Entity, T)> {
+    let mut v = all::<T>(registry);
+    v.retain(|(e, _)| registry.get::<UiNode>(*e).is_some());
     v
 }
 
@@ -1293,196 +1293,196 @@ pub(crate) static COLOR_EVENTS: luna_app::Slot<ColorEvents> = luna_app::Slot::ne
 
 /// After routing and before each layout: handles the events the pickers' parts and the colour
 /// picker buttons emitted, then keeps every picker's parts in step.
-pub(crate) fn step(world: &mut World) {
-    let mut cursor = match COLOR_EVENTS.take(world) {
+pub(crate) fn step(registry: &mut Registry) {
+    let mut cursor = match COLOR_EVENTS.take(registry) {
         Some(ColorEvents(c)) => c,
-        None => events::cursor(world),
+        None => events::cursor(registry),
     };
-    let read = events::read(world, &mut cursor).unwrap_or_else(|missed| {
+    let read = events::read(registry, &mut cursor).unwrap_or_else(|missed| {
         log::warn!("colour pickers missed {} UI events", missed.lost);
         vec![]
     });
-    let busy = !nodes::<UiColorPicker>(world).is_empty()
-        || !nodes::<UiColorPickerButton>(world).is_empty();
+    let busy = !nodes::<UiColorPicker>(registry).is_empty()
+        || !nodes::<UiColorPickerButton>(registry).is_empty();
     if busy {
         for ev in read {
-            handle(world, ev);
+            handle(registry, ev);
         }
-        for (b, _) in nodes::<UiColorPickerButton>(world) {
-            sync_button(world, b);
+        for (b, _) in nodes::<UiColorPickerButton>(registry) {
+            sync_button(registry, b);
         }
-        for (p, _) in nodes::<UiColorPicker>(world) {
-            if world.get::<UiNode>(p).is_some() {
-                sync_picker(world, p);
+        for (p, _) in nodes::<UiColorPicker>(registry) {
+            if registry.get::<UiNode>(p).is_some() {
+                sync_picker(registry, p);
             }
         }
     }
     // What the pickers emitted while handling is theirs: skip it.
-    let end = events::cursor(world);
-    COLOR_EVENTS.put(world, ColorEvents(end));
+    let end = events::cursor(registry);
+    COLOR_EVENTS.put(registry, ColorEvents(end));
 }
 
 /// The picker holding control `e` (its nearest picker ancestor), and the control: a menu
 /// answers for its button.
-fn owner(world: &World, e: Entity) -> Option<(Entity, Entity)> {
-    let e = match world.get::<UiWindow>(e).and_then(|w| w.owner) {
-        Some(o) if world.get::<menu::UiMenu>(e).is_some() => o,
+fn owner(registry: &Registry, e: Entity) -> Option<(Entity, Entity)> {
+    let e = match registry.get::<UiWindow>(e).and_then(|w| w.owner) {
+        Some(o) if registry.get::<menu::UiMenu>(e).is_some() => o,
         _ => e,
     };
-    let mut x = tree::parent(world, e)?;
+    let mut x = tree::parent(registry, e)?;
     loop {
-        if world.get::<UiColorPicker>(x).is_some() {
+        if registry.get::<UiColorPicker>(x).is_some() {
             return Some((x, e));
         }
-        x = tree::parent(world, x)?;
+        x = tree::parent(registry, x)?;
     }
 }
 
-fn handle(world: &mut World, (ev, payload): Received) {
-    let Some(src) = ev.source.filter(|&s| world.contains(s)) else {
+fn handle(registry: &mut Registry, (ev, payload): Received) {
+    let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
         return;
     };
-    let kind = world
+    let kind = registry
         .symbol_name(luna_ecs::Symbol(ev.kind))
         .unwrap_or("")
         .to_string();
-    if world.get::<UiColorPickerButton>(src).is_some() {
+    if registry.get::<UiColorPickerButton>(src).is_some() {
         if kind == "pressed" {
-            button_pressed(world, src, ev.cause);
+            button_pressed(registry, src, ev.cause);
         }
         return;
     }
-    if let Some(b) = popup_button(world, src) {
+    if let Some(b) = popup_button(registry, src) {
         if kind == "popup_hidden" {
-            popup_closed(world, b, ev.cause);
+            popup_closed(registry, b, ev.cause);
         }
         return;
     }
-    if let Some(e) = world.get::<UiColorEyedropper>(src).copied() {
+    if let Some(e) = registry.get::<UiColorEyedropper>(src).copied() {
         if kind == "input"
-            && let Some(p) = e.picker.filter(|&p| world.contains(p))
+            && let Some(p) = e.picker.filter(|&p| registry.contains(p))
         {
-            eyedropper_input(world, p, src, &ev, &payload);
+            eyedropper_input(registry, p, src, &ev, &payload);
         }
         return;
     }
-    if let Some(w) = window_eyedropper(world, src) {
+    if let Some(w) = window_eyedropper(registry, src) {
         if kind == "popup_hidden" {
-            let p = world.get::<UiColorEyedropper>(w).and_then(|e| e.picker);
-            if let Some(p) = p.filter(|&p| world.contains(p)) {
-                end_eyedropper(world, p, None, ev.cause);
+            let p = registry.get::<UiColorEyedropper>(w).and_then(|e| e.picker);
+            if let Some(p) = p.filter(|&p| registry.contains(p)) {
+                end_eyedropper(registry, p, None, ev.cause);
             }
         }
         return;
     }
-    let Some((p, part)) = owner(world, src) else {
+    let Some((p, part)) = owner(registry, src) else {
         return;
     };
-    ensure_parts(world, p);
-    let x = parts(world, p);
+    ensure_parts(registry, p);
+    let x = parts(registry, p);
     let is = |e: Option<Entity>| e == Some(part);
     let cause = ev.cause;
     match kind.as_str() {
-        "value_changed" if x.slider.contains(&Some(part)) => slider_changed(world, p, cause),
+        "value_changed" if x.slider.contains(&Some(part)) => slider_changed(registry, p, cause),
         "drag_started" if x.slider.contains(&Some(part)) => {
-            let mut st = state(world, p);
+            let mut st = state(registry, p);
             st.slider_drag = true;
-            set_state(world, p, st);
+            set_state(registry, p, st);
         }
         "drag_ended" if x.slider.contains(&Some(part)) => {
-            let mut st = state(world, p);
+            let mut st = state(registry, p);
             st.slider_drag = false;
-            set_state(world, p, st);
-            if picker(world, p).deferred_mode {
-                color_changed(world, p, cause);
+            set_state(registry, p, st);
+            if picker(registry, p).deferred_mode {
+                color_changed(registry, p, cause);
             }
-            let c = picker(world, p).color;
-            add_recent_preset(world, p, c).ok();
+            let c = picker(registry, p).color;
+            add_recent_preset(registry, p, c).ok();
         }
         "pressed" if x.modes.contains(&Some(part)) => {
             let i = x.modes.iter().position(|&m| m == Some(part)).unwrap();
-            set_mode(world, p, i as u8);
+            set_mode(registry, p, i as u8);
         }
         "id_pressed" if is(x.mode_button) => match ev.i[0] {
             COLORIZE_ID => {
-                let c = world.get_mut::<UiColorPicker>(p).unwrap();
+                let c = registry.get_mut::<UiColorPicker>(p).unwrap();
                 c.colorize_sliders = !c.colorize_sliders;
             }
-            id @ 0..=3 => set_mode(world, p, id as u8),
+            id @ 0..=3 => set_mode(registry, p, id as u8),
             _ => {}
         },
         "id_pressed" if is(x.shape_button) => {
-            world.get_mut::<UiColorPicker>(p).unwrap().shape = ev.i[0] as u8;
+            registry.get_mut::<UiColorPicker>(p).unwrap().shape = ev.i[0] as u8;
         }
-        "pressed" if is(x.pick) => start_eyedropper(world, p),
+        "pressed" if is(x.pick) => start_eyedropper(registry, p),
         "pressed" if is(x.hex_copy) => {
-            let t = text::text(world, x.hex.unwrap());
-            if let Some(svc) = luna_platform_module::services(world) {
+            let t = text::text(registry, x.hex.unwrap());
+            if let Some(svc) = luna_platform_module::services(registry) {
                 svc.set_clipboard(&t);
             }
         }
         "pressed" if is(x.add_preset) => {
-            let c = picker(world, p).color;
-            add_preset(world, p, c).ok();
-            let mut out = events::event(world, "preset_added", cause, p);
+            let c = picker(registry, p).color;
+            add_preset(registry, p, c).ok();
+            let mut out = events::event(registry, "preset_added", cause, p);
             out.f = c.map(f64::from);
-            events::emit(world, out, &[]);
+            events::emit(registry, out, &[]);
         }
         "text_changed" if is(x.hex) => {
-            let mut st = state(world, p);
+            let mut st = state(registry, p);
             st.text_changed = true;
-            set_state(world, p, st);
+            set_state(registry, p, st);
         }
         "text_submitted" if is(x.hex) => {
-            text_submitted(world, p, &String::from_utf8_lossy(&payload), cause)
+            text_submitted(registry, p, &String::from_utf8_lossy(&payload), cause)
         }
         "editing_toggled" if is(x.hex) && ev.i[0] == 0 => {
-            let t = text::text(world, part);
-            text_submitted(world, p, &t, cause);
+            let t = text::text(registry, part);
+            text_submitted(registry, p, &t, cause);
         }
-        "pressed" if world.get::<UiColorSwatch>(part).is_some() => {
-            let c = world.get::<UiColorSwatch>(part).unwrap().color;
-            set_pick(world, p, c, true, false);
-            update_sliders(world, p);
-            update_text(world, p);
-            add_recent_preset(world, p, c).ok();
-            color_changed(world, p, cause);
+        "pressed" if registry.get::<UiColorSwatch>(part).is_some() => {
+            let c = registry.get::<UiColorSwatch>(part).unwrap().color;
+            set_pick(registry, p, c, true, false);
+            update_sliders(registry, p);
+            update_text(registry, p);
+            add_recent_preset(registry, p, c).ok();
+            color_changed(registry, p, cause);
         }
-        "input" if world.get::<UiColorSwatch>(part).is_some() => {
-            swatch_input(world, p, part, &ev, &payload)
+        "input" if registry.get::<UiColorSwatch>(part).is_some() => {
+            swatch_input(registry, p, part, &ev, &payload)
         }
-        "input" if is(x.sample) => sample_input(world, p, &ev, &payload),
+        "input" if is(x.sample) => sample_input(registry, p, &ev, &payload),
         "input" if is(x.main) || is(x.bar) => {
             let which = if is(x.main) { 1 } else { 2 };
-            shape_input(world, p, part, which, &ev, &payload);
+            shape_input(registry, p, part, which, &ev, &payload);
         }
         "focus_entered" | "focus_exited" if is(x.main) || is(x.bar) => {
-            let mut st = state(world, p);
+            let mut st = state(registry, p);
             st.cursor_editing = kind == "focus_entered";
-            set_state(world, p, st);
+            set_state(registry, p, st);
         }
         _ => {}
     }
 }
 
-fn set_mode(world: &mut World, p: Entity, mode: u8) {
+fn set_mode(registry: &mut Registry, p: Entity, mode: u8) {
     if mode > MODE_OKHSL {
         return;
     }
-    world.get_mut::<UiColorPicker>(p).unwrap().mode = mode;
+    registry.get_mut::<UiColorPicker>(p).unwrap().mode = mode;
 }
 
 /// Godot's `_slider_value_changed`.
-fn slider_changed(world: &mut World, p: Entity, cause: u32) {
-    let x = parts(world, p);
-    let cp = picker(world, p);
-    let mut st = state(world, p);
-    let value = |w: &World, e: Option<Entity>| {
+fn slider_changed(registry: &mut Registry, p: Entity, cause: u32) {
+    let x = parts(registry, p);
+    let cp = picker(registry, p);
+    let mut st = state(registry, p);
+    let value = |w: &Registry, e: Option<Entity>| {
         e.and_then(|e| w.get::<range::UiRange>(e))
             .map_or(0.0, |r| r.value as f32)
     };
-    let mut v = [0, 1, 2, 4].map(|i| value(world, x.slider[i]));
-    st.intensity = value(world, x.slider[3]);
+    let mut v = [0, 1, 2, 4].map(|i| value(registry, x.slider[i]));
+    st.intensity = value(registry, x.slider[3]);
     let mut n = mode_color(cp.mode, v);
     if cp.edit_intensity && overbright(n) && matches!(cp.mode, MODE_RGB | MODE_LINEAR) {
         // Godot's `_greater_value_inputted`: the excess becomes intensity.
@@ -1511,10 +1511,10 @@ fn slider_changed(world: &mut World, p: Entity, cause: u32) {
         };
         for i in 0..3 {
             v[i] = shown[i];
-            range::set_value_silent(world, x.slider[i].unwrap(), shown[i] as f64).unwrap();
+            range::set_value_silent(registry, x.slider[i].unwrap(), shown[i] as f64).unwrap();
         }
         st.intensity = m.log2();
-        range::set_value_silent(world, x.slider[3].unwrap(), st.intensity as f64).unwrap();
+        range::set_value_silent(registry, x.slider[3].unwrap(), st.intensity as f64).unwrap();
         n = mode_color(cp.mode, v);
     }
     st.normalized = n;
@@ -1543,24 +1543,24 @@ fn slider_changed(world: &mut World, p: Entity, cause: u32) {
         }
         _ => false,
     };
-    set_state(world, p, st);
-    intensity_prefix(world, p, st.intensity);
+    set_state(registry, p, st);
+    intensity_prefix(registry, p, st.intensity);
     let c = apply_intensity(n, st.intensity);
-    set_pick(world, p, c, false, keep);
-    update_text(world, p);
-    let st = state(world, p);
+    set_pick(registry, p, c, false, keep);
+    update_text(registry, p);
+    let st = state(registry, p);
     if !cp.deferred_mode || !st.slider_drag {
-        color_changed(world, p, cause);
+        color_changed(registry, p, cause);
     }
 }
 
-fn text_submitted(world: &mut World, p: Entity, s: &str, cause: u32) {
-    let cp = picker(world, p);
+fn text_submitted(registry: &mut Registry, p: Entity, s: &str, cause: u32) {
+    let cp = picker(registry, p);
     if let Some(c) = submitted_color(&cp, s) {
-        take_color(world, p, c, true);
-        color_changed(world, p, cause);
+        take_color(registry, p, c, true);
+        color_changed(registry, p, cause);
     } else {
-        update_text(world, p);
+        update_text(registry, p);
     }
 }
 
@@ -1569,8 +1569,8 @@ fn record(payload: &[u8]) -> Option<InputEvent> {
     (payload.len() == size_of::<InputEvent>()).then(|| InputEvent::from_bytes(payload))
 }
 
-fn button_name(world: &World, r: &InputEvent) -> String {
-    world
+fn button_name(registry: &Registry, r: &InputEvent) -> String {
+    registry
         .symbol_name(luna_ecs::Symbol(r.code))
         .unwrap_or("")
         .to_string()
@@ -1581,59 +1581,59 @@ fn pressed(r: &InputEvent) -> bool {
 }
 
 /// Whether key record `r` is an input of action `name`.
-fn is_action(world: &mut World, r: &InputEvent, name: &str, exact: bool) -> bool {
-    let Some(dev) = input::device_event(world, r) else {
+fn is_action(registry: &mut Registry, r: &InputEvent, name: &str, exact: bool) -> bool {
+    let Some(dev) = input::device_event(registry, r) else {
         return false;
     };
     let apple = luna_platform::command_is_meta();
-    input::action_matches(world, name, &dev, exact, apple)
+    input::action_matches(registry, name, &dev, exact, apple)
 }
 
-fn swatch_input(world: &mut World, p: Entity, s: Entity, ev: &events::UiEvent, payload: &[u8]) {
+fn swatch_input(registry: &mut Registry, p: Entity, s: Entity, ev: &events::UiEvent, payload: &[u8]) {
     let Some(r) = record(payload) else {
         return;
     };
-    let sw = *world.get::<UiColorSwatch>(s).unwrap();
+    let sw = *registry.get::<UiColorSwatch>(s).unwrap();
     let remove = match r.kind {
-        INPUT_MOUSE_BUTTON => pressed(&r) && button_name(world, &r) == "Right",
-        INPUT_KEY => pressed(&r) && is_action(world, &r, "ui_colorpicker_delete_preset", false),
+        INPUT_MOUSE_BUTTON => pressed(&r) && button_name(registry, &r) == "Right",
+        INPUT_KEY => pressed(&r) && is_action(registry, &r, "ui_colorpicker_delete_preset", false),
         _ => false,
     };
-    if remove && !sw.recent && picker(world, p).can_add_swatches {
-        erase_preset(world, p, sw.color).ok();
-        let mut out = events::event(world, "preset_removed", ev.cause, p);
+    if remove && !sw.recent && picker(registry, p).can_add_swatches {
+        erase_preset(registry, p, sw.color).ok();
+        let mut out = events::event(registry, "preset_removed", ev.cause, p);
         out.f = sw.color.map(f64::from);
-        events::emit(world, out, &[]);
+        events::emit(registry, out, &[]);
     }
 }
 
 /// Godot's `_sample_input`: with the old colour shown, a left press on it or `ui_accept`
 /// reverts to it.
-fn sample_input(world: &mut World, p: Entity, ev: &events::UiEvent, payload: &[u8]) {
-    let cp = picker(world, p);
+fn sample_input(registry: &mut Registry, p: Entity, ev: &events::UiEvent, payload: &[u8]) {
+    let cp = picker(registry, p);
     let Some(r) = record(payload) else {
         return;
     };
     if !cp.display_old_color {
         return;
     }
-    let size = world
+    let size = registry
         .get::<UiRect>(ev.source.unwrap())
         .map_or([0.0; 2], |r| r.size);
     let revert = match r.kind {
         INPUT_MOUSE_BUTTON => {
             let [x, y] = [ev.f[0] as f32, ev.f[1] as f32];
             pressed(&r)
-                && button_name(world, &r) == "Left"
+                && button_name(registry, &r) == "Left"
                 && (0.0..size[0] * 0.5).contains(&x)
                 && (0.0..size[1] * 0.95).contains(&y)
         }
-        INPUT_KEY => pressed(&r) && is_action(world, &r, "ui_accept", true),
+        INPUT_KEY => pressed(&r) && is_action(registry, &r, "ui_accept", true),
         _ => false,
     };
     if revert {
-        take_color(world, p, cp.old_color, true);
-        color_changed(world, p, ev.cause);
+        take_color(registry, p, cp.old_color, true);
+        color_changed(registry, p, ev.cause);
     }
 }
 
@@ -1642,28 +1642,28 @@ fn sample_input(world: &mut World, p: Entity, ev: &events::UiEvent, payload: &[u
 
 /// Godot's `apply_color`: the colour from the kept HSV (or OKHSL for OK shapes), with the
 /// intensity; `color_changed` unless deferred.
-fn apply_shape(world: &mut World, p: Entity, cause: u32) {
-    let cp = picker(world, p);
-    let mut st = state(world, p);
+fn apply_shape(registry: &mut Registry, p: Entity, cause: u32) {
+    let cp = picker(registry, p);
+    let mut st = state(registry, p);
     let a = st.normalized[3];
     st.normalized = if is_ok_shape(cp.shape) {
         from_ok_hsl(st.okhsl[0], st.okhsl[1], st.okhsl[2], a)
     } else {
         from_hsv(st.hsv[0], st.hsv[1], st.hsv[2], a)
     };
-    set_state(world, p, st);
+    set_state(registry, p, st);
     let c = apply_intensity(st.normalized, st.intensity);
-    set_pick(world, p, c, false, true);
-    update_sliders(world, p);
-    update_text(world, p);
+    set_pick(registry, p, c, false, true);
+    update_sliders(registry, p);
+    update_text(registry, p);
     if !cp.deferred_mode {
-        color_changed(world, p, cause);
+        color_changed(registry, p, cause);
     }
 }
 
 /// Godot's shape `gui_input` handlers for the main control (`which` 1) or the bar (2).
 fn shape_input(
-    world: &mut World,
+    registry: &mut Registry,
     p: Entity,
     e: Entity,
     which: u8,
@@ -1674,21 +1674,21 @@ fn shape_input(
         return;
     };
     if r.kind == INPUT_KEY {
-        shape_key(world, p, which, &r, ev.cause);
+        shape_key(registry, p, which, &r, ev.cause);
         return;
     }
-    let mut st = state(world, p);
+    let mut st = state(registry, p);
     let at = [ev.f[0] as f32, ev.f[1] as f32];
     let click = match r.kind {
-        INPUT_MOUSE_BUTTON if button_name(world, &r) == "Left" => {
+        INPUT_MOUSE_BUTTON if button_name(registry, &r) == "Left" => {
             if !pressed(&r) {
                 if st.dragging == which {
                     st.dragging = 0;
                     st.spinning = false;
-                    set_state(world, p, st);
-                    color_changed(world, p, ev.cause);
-                    let c = picker(world, p).color;
-                    add_recent_preset(world, p, c).ok();
+                    set_state(registry, p, st);
+                    color_changed(registry, p, ev.cause);
+                    let c = picker(registry, p).color;
+                    add_recent_preset(registry, p, c).ok();
                 }
                 return;
             }
@@ -1698,11 +1698,11 @@ fn shape_input(
         INPUT_POINTER_MOVED if st.dragging == which => false,
         _ => return,
     };
-    set_state(world, p, st);
-    let size = world.get::<UiRect>(e).map_or([1.0; 2], |r| r.size);
+    set_state(registry, p, st);
+    let size = registry.get::<UiRect>(e).map_or([1.0; 2], |r| r.size);
     let size = size.map(|s| s.max(1.0));
-    let cp = picker(world, p);
-    let mut st = state(world, p);
+    let cp = picker(registry, p);
+    let mut st = state(registry, p);
     let unit = [
         (at[0] / size[0]).clamp(0.0, 1.0),
         (at[1] / size[1]).clamp(0.0, 1.0),
@@ -1718,7 +1718,7 @@ fn shape_input(
             std::f32::consts::TAU + a
         }) / std::f32::consts::TAU
     };
-    let cancel = |w: &mut World, mut st: UiColorPickerState| {
+    let cancel = |w: &mut Registry, mut st: UiColorPickerState| {
         st.dragging = 0;
         set_state(w, p, st);
     };
@@ -1730,7 +1730,7 @@ fn shape_input(
                 if dist >= center[0] * WHEEL_RADIUS * 2.0 && dist <= center[0] {
                     st.spinning = true;
                 } else if dist > center[0] {
-                    return cancel(world, st);
+                    return cancel(registry, st);
                 }
             }
             if st.spinning {
@@ -1742,7 +1742,7 @@ fn shape_input(
                     (at[1] - (center[1] - ring[1])) / (ring[1] * 2.0),
                 ];
                 if click && !(0.0..=1.0).contains(&u[0]) || click && !(0.0..=1.0).contains(&u[1]) {
-                    return cancel(world, st);
+                    return cancel(registry, st);
                 }
                 st.hsv[1] = u[0].clamp(0.0, 1.0);
                 st.hsv[2] = 1.0 - u[1].clamp(0.0, 1.0);
@@ -1750,7 +1750,7 @@ fn shape_input(
         }
         (SHAPE_VHS_CIRCLE | SHAPE_OKHSL_CIRCLE, 1) => {
             if click && dist > center[0] {
-                return cancel(world, st);
+                return cancel(registry, st);
             }
             let s = (dist / center[0]).clamp(0.0, 1.0);
             st.hsv[0] = angle;
@@ -1765,33 +1765,33 @@ fn shape_input(
         (SHAPE_OK_HL_RECTANGLE, _) => st.okhsl[1] = 1.0 - unit[1],
         _ => return,
     }
-    set_state(world, p, st);
-    apply_shape(world, p, ev.cause);
+    set_state(registry, p, st);
+    apply_shape(registry, p, ev.cause);
 }
 
 /// Godot's `handle_cursor_editing` and `_update_cursor`: `ui_accept` toggles cursor editing,
 /// `ui_cancel` leaves it, and while editing the arrows move the cursor (faster while held).
-fn shape_key(world: &mut World, p: Entity, which: u8, r: &InputEvent, cause: u32) {
+fn shape_key(registry: &mut Registry, p: Entity, which: u8, r: &InputEvent, cause: u32) {
     if !pressed(r) {
         return;
     }
-    let mut st = state(world, p);
-    let cp = picker(world, p);
-    if is_action(world, r, "ui_accept", true) && r.flags & luna_platform_module::INPUT_REPEAT == 0 {
+    let mut st = state(registry, p);
+    let cp = picker(registry, p);
+    if is_action(registry, r, "ui_accept", true) && r.flags & luna_platform_module::INPUT_REPEAT == 0 {
         st.cursor_editing = !st.cursor_editing;
-        return set_state(world, p, st);
+        return set_state(registry, p, st);
     }
-    if st.cursor_editing && is_action(world, r, "ui_cancel", true) {
+    if st.cursor_editing && is_action(registry, r, "ui_cancel", true) {
         st.cursor_editing = false;
-        return set_state(world, p, st);
+        return set_state(registry, p, st);
     }
     if cp.shape == SHAPE_HSV_WHEEL && !st.cursor_editing {
-        if !st.wheel_square && is_action(world, r, "ui_down", false) {
+        if !st.wheel_square && is_action(registry, r, "ui_down", false) {
             st.wheel_square = true;
-        } else if st.wheel_square && is_action(world, r, "ui_up", false) {
+        } else if st.wheel_square && is_action(registry, r, "ui_up", false) {
             st.wheel_square = false;
         }
-        return set_state(world, p, st);
+        return set_state(registry, p, st);
     }
     if !st.cursor_editing {
         return;
@@ -1803,13 +1803,13 @@ fn shape_key(world: &mut World, p: Entity, which: u8, r: &InputEvent, cause: u32
         ("ui_up", 1, -1.0),
         ("ui_down", 1, 1.0),
     ] {
-        if is_action(world, r, name, false) {
+        if is_action(registry, r, name, false) {
             v[axis] += sign;
         }
     }
     if v == [0.0; 2] {
         st.echo = 1.0;
-        return set_state(world, p, st);
+        return set_state(registry, p, st);
     }
     let echo = r.flags & luna_platform_module::INPUT_REPEAT != 0;
     st.echo = if echo {
@@ -1833,9 +1833,9 @@ fn shape_key(world: &mut World, p: Entity, which: u8, r: &InputEvent, cause: u32
         (SHAPE_HSV_WHEEL, _) => st.hsv[0] = (st.hsv[0] + (v[0] + v[1]) / 360.0).rem_euclid(1.0),
         (SHAPE_VHS_CIRCLE | SHAPE_OKHSL_CIRCLE, 1) => {
             // The cursor moves by whole units inside the circle.
-            let size = parts(world, p)
+            let size = parts(registry, p)
                 .main
-                .and_then(|m| world.get::<UiRect>(m))
+                .and_then(|m| registry.get::<UiRect>(m))
                 .map_or(1.0, |r| r.size[0].max(1.0));
             let r = size * 0.5;
             let (h, s) = if cp.shape == SHAPE_VHS_CIRCLE {
@@ -1874,16 +1874,16 @@ fn shape_key(world: &mut World, p: Entity, which: u8, r: &InputEvent, cause: u32
         (SHAPE_OK_HL_RECTANGLE, _) => st.okhsl[1] = c01(st.okhsl[1] + v[1] * em / 360.0),
         _ => return,
     }
-    set_state(world, p, st);
-    apply_shape(world, p, cause);
+    set_state(registry, p, st);
+    apply_shape(registry, p, cause);
 }
 
 /// The actions a shape control consumes: the arrows, `ui_accept` and `ui_cancel` while cursor
 /// editing, else `ui_accept` (and the wheel's `ui_up` / `ui_down` between ring and square).
-fn shape_consumes(world: &mut World, p: Entity) {
-    let x = parts(world, p);
-    let st = state(world, p);
-    let cp = picker(world, p);
+fn shape_consumes(registry: &mut Registry, p: Entity) {
+    let x = parts(registry, p);
+    let st = state(registry, p);
+    let cp = picker(registry, p);
     let text: &[u8] = if st.cursor_editing {
         b"ui_left\nui_right\nui_up\nui_down\nui_accept\nui_cancel"
     } else if cp.shape == SHAPE_HSV_WHEEL {
@@ -1895,10 +1895,10 @@ fn shape_consumes(world: &mut World, p: Entity) {
     } else {
         b"ui_accept"
     };
-    let id = world.register_blob(CONSUMES);
+    let id = registry.register_blob(CONSUMES);
     for e in [x.main, x.bar].into_iter().flatten() {
-        if world.blob(e, id).unwrap_or_default() != text {
-            world.set_blob(e, id, text.to_vec());
+        if registry.blob(e, id).unwrap_or_default() != text {
+            registry.set_blob(e, id, text.to_vec());
         }
     }
 }
@@ -1909,21 +1909,21 @@ fn shape_consumes(world: &mut World, p: Entity) {
 /// Starts picking a colour from the screen for picker `p` (Godot's legacy screen picker): a
 /// full-screen popup samples the last frame under the pointer, moving the colour live; a left
 /// press keeps it (`color_changed`), a right press or `ui_cancel` puts the old one back.
-pub fn start_eyedropper(world: &mut World, p: Entity) {
-    let mut x = parts(world, p);
-    if x.eyedropper.is_some_and(|e| world.contains(e)) {
+pub fn start_eyedropper(registry: &mut Registry, p: Entity) {
+    let mut x = parts(registry, p);
+    if x.eyedropper.is_some_and(|e| registry.contains(e)) {
         return;
     }
-    let mut st = state(world, p);
-    st.pre_pick = picker(world, p).color;
+    let mut st = state(registry, p);
+    st.pre_pick = picker(registry, p).color;
     st.picking = true;
-    set_state(world, p, st);
-    let w = spawn(world, "popup", None).expect("the popup kind is built in");
-    world.get_mut::<UiWindow>(w).unwrap().owner = Some(p);
-    let e = spawn(world, "control", Some(w)).expect("a popup is a node");
-    world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
-    world.get_mut::<UiMouse>(e).unwrap().cursor = CURSOR_CROSS;
-    let frame = luna_renderer::renderer_handle(world)
+    set_state(registry, p, st);
+    let w = spawn(registry, "popup", None).expect("the popup kind is built in");
+    registry.get_mut::<UiWindow>(w).unwrap().owner = Some(p);
+    let e = spawn(registry, "control", Some(w)).expect("a popup is a node");
+    registry.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    registry.get_mut::<UiMouse>(e).unwrap().cursor = CURSOR_CROSS;
+    let frame = luna_renderer::renderer_handle(registry)
         .and_then(|h| h.with(|r| r.read_frame()))
         .and_then(Result::ok);
     let (size, pixels) = frame.map_or(([0, 0], vec![]), |f| ([f.width, f.height], f.rgba));
@@ -1931,23 +1931,23 @@ pub fn start_eyedropper(world: &mut World, p: Entity) {
         picker: Some(p),
         size,
     };
-    world.insert(e, (dropper, UiInputLog {}));
-    let id = world.register_blob(CAPTURE_BLOB);
-    world.set_blob(e, id, pixels);
+    registry.insert(e, (dropper, UiInputLog {}));
+    let id = registry.register_blob(CAPTURE_BLOB);
+    registry.set_blob(e, id, pixels);
     x.eyedropper = Some(w);
-    world.insert(p, (x,));
-    let screen = screen_root(world)
-        .and_then(|r| world.get::<UiRoot>(r))
+    registry.insert(p, (x,));
+    let screen = screen_root(registry)
+        .and_then(|r| registry.get::<UiRoot>(r))
         .map_or([0.0; 2], |r| r.size);
-    overlay::popup(world, w, [0.0, 0.0, screen[0], screen[1]]).expect("a window root");
+    overlay::popup(registry, w, [0.0, 0.0, screen[0], screen[1]]).expect("a window root");
 }
 
 /// The colour of the captured frame at `at` (logical units of the screen), if any.
-pub fn eyedropper_sample(world: &World, e: Entity, at: [f32; 2]) -> Option<Rgba> {
-    let d = world.get::<UiColorEyedropper>(e)?;
+pub fn eyedropper_sample(registry: &Registry, e: Entity, at: [f32; 2]) -> Option<Rgba> {
+    let d = registry.get::<UiColorEyedropper>(e)?;
     // The popup root has the screen's scale.
-    let scale = tree::parent(world, e)
-        .and_then(|w| world.get::<UiRoot>(w))
+    let scale = tree::parent(registry, e)
+        .and_then(|w| registry.get::<UiRoot>(w))
         .map(|r| r.scale)
         .filter(|&s| s > 0.0)
         .unwrap_or(1.0);
@@ -1957,32 +1957,32 @@ pub fn eyedropper_sample(world: &World, e: Entity, at: [f32; 2]) -> Option<Rgba>
     if x < 0.0 || y < 0.0 || x as u32 >= w || y as u32 >= h {
         return None;
     }
-    let id = world.blob_id(CAPTURE_BLOB)?;
-    let px = world.blob(e, id)?;
+    let id = registry.blob_id(CAPTURE_BLOB)?;
+    let px = registry.blob(e, id)?;
     let i = (y as usize * w as usize + x as usize) * 4;
     let c = px.get(i..i + 4)?;
     Some([c[0], c[1], c[2], c[3]].map(|b| b as f32 / 255.0))
 }
 
-fn eyedropper_input(world: &mut World, p: Entity, e: Entity, ev: &events::UiEvent, payload: &[u8]) {
+fn eyedropper_input(registry: &mut Registry, p: Entity, e: Entity, ev: &events::UiEvent, payload: &[u8]) {
     let Some(r) = record(payload) else {
         return;
     };
     let at = [ev.f[0] as f32, ev.f[1] as f32];
     match r.kind {
         INPUT_POINTER_MOVED => {
-            if let Some(c) = eyedropper_sample(world, e, at) {
-                take_color(world, p, c, true);
+            if let Some(c) = eyedropper_sample(registry, e, at) {
+                take_color(registry, p, c, true);
             }
         }
-        INPUT_MOUSE_BUTTON if pressed(&r) => match button_name(world, &r).as_str() {
+        INPUT_MOUSE_BUTTON if pressed(&r) => match button_name(registry, &r).as_str() {
             "Left" => {
-                if let Some(c) = eyedropper_sample(world, e, at) {
-                    take_color(world, p, c, true);
+                if let Some(c) = eyedropper_sample(registry, e, at) {
+                    take_color(registry, p, c, true);
                 }
-                end_eyedropper(world, p, Some(true), ev.cause);
+                end_eyedropper(registry, p, Some(true), ev.cause);
             }
-            "Right" => end_eyedropper(world, p, Some(false), ev.cause),
+            "Right" => end_eyedropper(registry, p, Some(false), ev.cause),
             _ => {}
         },
         _ => {}
@@ -1991,136 +1991,136 @@ fn eyedropper_input(world: &mut World, p: Entity, e: Entity, ev: &events::UiEven
 
 /// Ends picking: `keep` the colour (`color_changed`), or put the old one back (`Some(false)`,
 /// or `None` when the popup closed: kept unless canceled).
-fn end_eyedropper(world: &mut World, p: Entity, keep: Option<bool>, cause: u32) {
-    let mut x = parts(world, p);
-    let mut st = state(world, p);
+fn end_eyedropper(registry: &mut Registry, p: Entity, keep: Option<bool>, cause: u32) {
+    let mut x = parts(registry, p);
+    let mut st = state(registry, p);
     if !st.picking {
         return;
     }
     let w = x.eyedropper.take();
     let canceled = w.is_some_and(|w| {
-        world
+        registry
             .get::<overlay::UiWindowState>(w)
             .map(|s| s.hide_reason)
             == Some(overlay::HIDE_REASON_CANCELED)
     });
     st.picking = false;
-    set_state(world, p, st);
-    world.insert(p, (x,));
+    set_state(registry, p, st);
+    registry.insert(p, (x,));
     if keep.unwrap_or(!canceled) {
-        color_changed(world, p, cause);
+        color_changed(registry, p, cause);
     } else {
-        take_color(world, p, st.pre_pick, true);
+        take_color(registry, p, st.pre_pick, true);
     }
-    if let Some(w) = w.filter(|&w| world.contains(w)) {
-        world.despawn(w);
+    if let Some(w) = w.filter(|&w| registry.contains(w)) {
+        registry.despawn(w);
     }
 }
 
 /// The eyedropper node of popup `w`, when `w` is an eyedropper's popup.
-fn window_eyedropper(world: &World, w: Entity) -> Option<Entity> {
-    world.get::<UiWindow>(w)?;
-    tree::children(world, w)
+fn window_eyedropper(registry: &Registry, w: Entity) -> Option<Entity> {
+    registry.get::<UiWindow>(w)?;
+    tree::children(registry, w)
         .into_iter()
-        .find(|&k| world.get::<UiColorEyedropper>(k).is_some())
+        .find(|&k| registry.get::<UiColorEyedropper>(k).is_some())
 }
 
 // ---------------------------------------------------------------------------------------------
 // The colour picker button.
 
-fn popup_button(world: &World, w: Entity) -> Option<Entity> {
-    let b = world.get::<UiWindow>(w)?.owner?;
-    (world.get::<UiColorPickerButton>(b)?.popup == Some(w)).then_some(b)
+fn popup_button(registry: &Registry, w: Entity) -> Option<Entity> {
+    let b = registry.get::<UiWindow>(w)?.owner?;
+    (registry.get::<UiColorPickerButton>(b)?.popup == Some(w)).then_some(b)
 }
 
-fn button_of_picker(world: &World, p: Entity) -> Option<Entity> {
-    let w = tree::parent(world, p)?;
-    let b = popup_button(world, w)?;
-    (world.get::<UiColorPickerButton>(b)?.picker == Some(p)).then_some(b)
+fn button_of_picker(registry: &Registry, p: Entity) -> Option<Entity> {
+    let w = tree::parent(registry, p)?;
+    let b = popup_button(registry, w)?;
+    (registry.get::<UiColorPickerButton>(b)?.picker == Some(p)).then_some(b)
 }
 
 /// The picker and popup of colour picker button `b`, made on first use (Godot's `get_picker`,
 /// `get_popup`; emits `picker_created`).
-pub fn button_picker(world: &mut World, b: Entity) -> Result<(Entity, Entity), String> {
-    let bt = world
+pub fn button_picker(registry: &mut Registry, b: Entity) -> Result<(Entity, Entity), String> {
+    let bt = registry
         .get::<UiColorPickerButton>(b)
         .copied()
         .ok_or_else(|| format!("entity {} is no colour picker button", b.to_bits()))?;
     if let (Some(p), Some(w)) = (bt.picker, bt.popup)
-        && world.contains(p)
-        && world.contains(w)
+        && registry.contains(p)
+        && registry.contains(w)
     {
         return Ok((p, w));
     }
-    let w = spawn(world, "popup_panel", None)?;
-    world.get_mut::<UiWindow>(w).unwrap().owner = Some(b);
-    let p = spawn(world, "color_picker", Some(w))?;
-    let cp = world.get_mut::<UiColorPicker>(p).unwrap();
+    let w = spawn(registry, "popup_panel", None)?;
+    registry.get_mut::<UiWindow>(w).unwrap().owner = Some(b);
+    let p = spawn(registry, "color_picker", Some(w))?;
+    let cp = registry.get_mut::<UiColorPicker>(p).unwrap();
     cp.color = bt.color;
     cp.edit_alpha = bt.edit_alpha;
     cp.edit_intensity = bt.edit_intensity;
     cp.display_old_color = true;
-    let x = world.get_mut::<UiColorPickerButton>(b).unwrap();
+    let x = registry.get_mut::<UiColorPickerButton>(b).unwrap();
     x.picker = Some(p);
     x.popup = Some(w);
     x.shown = bt.color;
-    let ev = events::event(world, "picker_created", CAUSE_API, b);
-    events::emit(world, ev, &[]);
+    let ev = events::event(registry, "picker_created", CAUSE_API, b);
+    events::emit(registry, ev, &[]);
     Ok((p, w))
 }
 
 /// Godot's `ColorPickerButton::pressed`: opens the popup below the button, unless it was open.
-fn button_pressed(world: &mut World, b: Entity, _cause: u32) {
-    let bt = *world.get::<UiColorPickerButton>(b).unwrap();
+fn button_pressed(registry: &mut Registry, b: Entity, _cause: u32) {
+    let bt = *registry.get::<UiColorPickerButton>(b).unwrap();
     if bt
         .popup
-        .is_some_and(|w| world.contains(w) && overlay::is_shown(world, w))
+        .is_some_and(|w| registry.contains(w) && overlay::is_shown(registry, w))
     {
         return;
     }
-    let Ok((p, w)) = button_picker(world, b) else {
+    let Ok((p, w)) = button_picker(registry, b) else {
         return;
     };
-    let c = world.get::<UiColorPickerButton>(b).unwrap().color;
-    world.get_mut::<UiColorPicker>(p).unwrap().old_color = c;
-    world.get_mut::<UiColorPickerButton>(b).unwrap().placing = true;
-    let g = world.get::<UiGlobal>(b).map_or([0.0; 6], |g| g.xform);
-    let size = world.get::<UiRect>(b).map_or([0.0; 2], |r| r.size);
-    overlay::popup(world, w, [g[4], g[5] + size[1], 0.0, 0.0]).expect("a window root");
-    button::set_pressed_silent(world, b, true);
+    let c = registry.get::<UiColorPickerButton>(b).unwrap().color;
+    registry.get_mut::<UiColorPicker>(p).unwrap().old_color = c;
+    registry.get_mut::<UiColorPickerButton>(b).unwrap().placing = true;
+    let g = registry.get::<UiGlobal>(b).map_or([0.0; 6], |g| g.xform);
+    let size = registry.get::<UiRect>(b).map_or([0.0; 2], |r| r.size);
+    overlay::popup(registry, w, [g[4], g[5] + size[1], 0.0, 0.0]).expect("a window root");
+    button::set_pressed_silent(registry, b, true);
 }
 
 /// Godot's `_modal_closed`: a canceled popup puts the old colour back (`color_changed`), then the
 /// button emits `popup_closed` and reads released.
-fn popup_closed(world: &mut World, b: Entity, cause: u32) {
-    let bt = *world.get::<UiColorPickerButton>(b).unwrap();
+fn popup_closed(registry: &mut Registry, b: Entity, cause: u32) {
+    let bt = *registry.get::<UiColorPickerButton>(b).unwrap();
     let canceled = bt.popup.is_some_and(|w| {
-        world
+        registry
             .get::<overlay::UiWindowState>(w)
             .map(|s| s.hide_reason)
             == Some(overlay::HIDE_REASON_CANCELED)
     });
-    if canceled && let Some(p) = bt.picker.filter(|&p| world.contains(p)) {
-        let old = picker(world, p).old_color;
-        world.get_mut::<UiColorPicker>(p).unwrap().color = old;
-        let x = world.get_mut::<UiColorPickerButton>(b).unwrap();
+    if canceled && let Some(p) = bt.picker.filter(|&p| registry.contains(p)) {
+        let old = picker(registry, p).old_color;
+        registry.get_mut::<UiColorPicker>(p).unwrap().color = old;
+        let x = registry.get_mut::<UiColorPickerButton>(b).unwrap();
         x.color = old;
         x.shown = old;
-        let mut ev = events::event(world, "color_changed", cause, b);
+        let mut ev = events::event(registry, "color_changed", cause, b);
         ev.f = old.map(f64::from);
-        events::emit(world, ev, &[]);
+        events::emit(registry, ev, &[]);
     }
-    let ev = events::event(world, "popup_closed", cause, b);
-    events::emit(world, ev, &[]);
-    button::set_pressed_silent(world, b, false);
+    let ev = events::event(registry, "popup_closed", cause, b);
+    events::emit(registry, ev, &[]);
+    button::set_pressed_silent(registry, b, false);
 }
 
 /// A button colour written from outside reaches its picker (Godot's `set_pick_color`), and so
 /// do its alpha and intensity toggles.
-fn sync_button(world: &mut World, b: Entity) {
-    let bt = *world.get::<UiColorPickerButton>(b).unwrap();
-    if let Some(p) = bt.picker.filter(|&p| world.contains(p)) {
-        edit::<UiColorPicker>(world, p, |cp| {
+fn sync_button(registry: &mut Registry, b: Entity) {
+    let bt = *registry.get::<UiColorPickerButton>(b).unwrap();
+    if let Some(p) = bt.picker.filter(|&p| registry.contains(p)) {
+        edit::<UiColorPicker>(registry, p, |cp| {
             if bt.color != bt.shown {
                 cp.color = bt.color;
             }
@@ -2129,21 +2129,21 @@ fn sync_button(world: &mut World, b: Entity) {
         });
     }
     if bt.color != bt.shown {
-        world.get_mut::<UiColorPickerButton>(b).unwrap().shown = bt.color;
+        registry.get_mut::<UiColorPickerButton>(b).unwrap().shown = bt.color;
     }
 }
 
 /// Popups of colour picker buttons that are gone are despawned.
-fn drop_orphans(world: &mut World) {
-    for (w, win) in all::<UiWindow>(world) {
+fn drop_orphans(registry: &mut Registry) {
+    for (w, win) in all::<UiWindow>(registry) {
         let Some(o) = win.owner else { continue };
-        let orphan = !world.contains(o)
-            && tree::children(world, w).iter().any(|&k| {
-                world.get::<UiColorPicker>(k).is_some()
-                    || world.get::<UiColorEyedropper>(k).is_some()
+        let orphan = !registry.contains(o)
+            && tree::children(registry, w).iter().any(|&k| {
+                registry.get::<UiColorPicker>(k).is_some()
+                    || registry.get::<UiColorEyedropper>(k).is_some()
             });
         if orphan {
-            world.despawn(w);
+            registry.despawn(w);
         }
     }
 }
@@ -2153,43 +2153,43 @@ fn drop_orphans(world: &mut World) {
 
 /// After layout: places opening popups below their buttons, keeps the shape controls' consumed
 /// keys and writes the drawing of shapes, sliders, sample, swatches and buttons.
-pub(crate) fn after_layout(world: &mut World) {
-    let buttons = nodes::<UiColorPickerButton>(world);
-    let pickers = nodes::<UiColorPicker>(world);
+pub(crate) fn after_layout(registry: &mut Registry) {
+    let buttons = nodes::<UiColorPickerButton>(registry);
+    let pickers = nodes::<UiColorPicker>(registry);
     if buttons.is_empty() && pickers.is_empty() {
         return;
     }
-    drop_orphans(world);
+    drop_orphans(registry);
     for (b, bt) in buttons {
-        if !world.contains(b) {
+        if !registry.contains(b) {
             continue;
         }
         if bt.placing {
-            place_popup(world, b, bt);
+            place_popup(registry, b, bt);
         }
-        draw_button(world, b, bt);
+        draw_button(registry, b, bt);
     }
     for (p, _) in pickers {
-        if world.get::<UiColorPickerParts>(p).is_none() {
+        if registry.get::<UiColorPickerParts>(p).is_none() {
             continue;
         }
-        shape_consumes(world, p);
-        draw_picker(world, p);
+        shape_consumes(registry, p);
+        draw_picker(registry, p);
     }
 }
 
 /// Godot's popup position: centred under the button, above it when it does not fit below and
 /// the button is in the bottom half.
-fn place_popup(world: &mut World, b: Entity, bt: UiColorPickerButton) {
-    world.get_mut::<UiColorPickerButton>(b).unwrap().placing = false;
-    let Some(w) = bt.popup.filter(|&w| world.contains(w)) else {
+fn place_popup(registry: &mut Registry, b: Entity, bt: UiColorPickerButton) {
+    registry.get_mut::<UiColorPickerButton>(b).unwrap().placing = false;
+    let Some(w) = bt.popup.filter(|&w| registry.contains(w)) else {
         return;
     };
-    let min = overlay::window_min_size(world, w);
-    let g = world.get::<UiGlobal>(b).map_or([0.0; 6], |g| g.xform);
-    let size = world.get::<UiRect>(b).map_or([0.0; 2], |r| r.size);
-    let screen = screen_root(world)
-        .and_then(|r| world.get::<UiRoot>(r))
+    let min = overlay::window_min_size(registry, w);
+    let g = registry.get::<UiGlobal>(b).map_or([0.0; 6], |g| g.xform);
+    let size = registry.get::<UiRect>(b).map_or([0.0; 2], |r| r.size);
+    let screen = screen_root(registry)
+        .and_then(|r| registry.get::<UiRoot>(r))
         .map_or([0.0; 2], |r| r.size);
     let x = g[4] + size[0] * 0.5 - min[0] * 0.5;
     let below = g[5] + size[1];
@@ -2198,26 +2198,26 @@ fn place_popup(world: &mut World, b: Entity, bt: UiColorPickerButton) {
     } else {
         below
     };
-    let mut s = overlay::window_state(world, w);
+    let mut s = overlay::window_state(registry, w);
     s.request = [x, y, min[0].max(1.0), min[1].max(1.0)];
-    overlay::set_window_state(world, w, s);
+    overlay::set_window_state(registry, w, s);
 }
 
-fn set_drawing(world: &mut World, e: Option<Entity>, list: &DrawList) {
+fn set_drawing(registry: &mut Registry, e: Option<Entity>, list: &DrawList) {
     let Some(e) = e else { return };
-    let id = world.register_blob(crate::draw::DRAW_BLOB);
-    if world.blob(e, id).unwrap_or_default() != list.to_bytes() {
-        set_draw(world, e, list);
+    let id = registry.register_blob(crate::draw::DRAW_BLOB);
+    if registry.blob(e, id).unwrap_or_default() != list.to_bytes() {
+        set_draw(registry, e, list);
     }
 }
 
-fn size_of_node(world: &World, e: Option<Entity>) -> [f32; 2] {
-    e.and_then(|e| world.get::<UiRect>(e))
+fn size_of_node(registry: &Registry, e: Option<Entity>) -> [f32; 2] {
+    e.and_then(|e| registry.get::<UiRect>(e))
         .map_or([0.0; 2], |r| r.size)
 }
 
-fn focus_visible(world: &World, e: Option<Entity>) -> bool {
-    e.and_then(|e| world.get::<UiState>(e))
+fn focus_visible(registry: &Registry, e: Option<Entity>) -> bool {
+    e.and_then(|e| registry.get::<UiState>(e))
         .is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0)
 }
 
@@ -2253,10 +2253,10 @@ fn grid(list: &mut DrawList, r: [f32; 4], n: [usize; 2], f: impl Fn(f32, f32) ->
 }
 
 /// Godot's `draw_cursor`: the cursor background tinted with the colour, then the cursor.
-fn cursor(world: &World, p: Entity, list: &mut DrawList, at: [f32; 2], c: Rgba) {
+fn cursor(registry: &Registry, p: Entity, list: &mut DrawList, at: [f32; 2], c: Rgba) {
     for (name, tint) in [("picker_cursor_bg", opaque(c)), ("picker_cursor", [1.0; 4])] {
-        if let Some(t) = icon(world, p, name, "") {
-            let s = texture_size(world, Some(t));
+        if let Some(t) = icon(registry, p, name, "") {
+            let s = texture_size(registry, Some(t));
             list.texture(t, [at[0] - s[0] * 0.5, at[1] - s[1] * 0.5], tint);
         }
     }
@@ -2264,19 +2264,19 @@ fn cursor(world: &World, p: Entity, list: &mut DrawList, at: [f32; 2], c: Rgba) 
 
 /// Godot's `draw_focus_rect` and `draw_focus_circle`.
 fn focus(
-    world: &World,
+    registry: &Registry,
     p: Entity,
     e: Option<Entity>,
     list: &mut DrawList,
     r: [f32; 4],
     circle: bool,
 ) {
-    if !focus_visible(world, e) {
+    if !focus_visible(registry, e) {
         return;
     }
-    if !state(world, p).cursor_editing {
+    if !state(registry, p).cursor_editing {
         let c = match resolve(
-            world,
+            registry,
             p,
             style::DATA_COLOR,
             "focused_not_editing_cursor_color",
@@ -2303,21 +2303,21 @@ fn focus(
     } else {
         "picker_focus_rectangle"
     };
-    if let Some(sb) = resolve(world, p, DATA_STYLEBOX, name, "").entity() {
+    if let Some(sb) = resolve(registry, p, DATA_STYLEBOX, name, "").entity() {
         list.style_box(sb, r);
     }
 }
 
 const SEGMENTS: usize = 96;
 
-fn draw_picker(world: &mut World, p: Entity) {
-    let cp = picker(world, p);
-    let st = state(world, p);
-    let x = parts(world, p);
-    let hue_texture = icon(world, p, "color_hue", "");
+fn draw_picker(registry: &mut Registry, p: Entity) {
+    let cp = picker(registry, p);
+    let st = state(registry, p);
+    let x = parts(registry, p);
+    let hue_texture = icon(registry, p, "color_hue", "");
     // The shape's controls.
-    let ms = size_of_node(world, x.main);
-    let bs = size_of_node(world, x.bar);
+    let ms = size_of_node(registry, x.main);
+    let bs = size_of_node(registry, x.bar);
     let mut main = DrawList::new();
     let mut bar = DrawList::new();
     let [h, s, v] = st.hsv;
@@ -2330,9 +2330,9 @@ fn draw_picker(world: &mut World, p: Entity) {
         SHAPE_HSV_RECTANGLE => {
             let r = [0.0, 0.0, ms[0], ms[1]];
             sv_square(&mut main, r, h);
-            focus(world, p, x.main, &mut main, r, false);
+            focus(registry, p, x.main, &mut main, r, false);
             cursor(
-                world,
+                registry,
                 p,
                 &mut main,
                 [s.clamp(0.0, 1.0) * ms[0], (1.0 - v).clamp(0.0, 1.0) * ms[1]],
@@ -2341,7 +2341,7 @@ fn draw_picker(world: &mut World, p: Entity) {
             if let Some(t) = hue_texture {
                 bar.texture_rect(t, [0.0, 0.0, bs[0], bs[1]], false, [1.0; 4], true);
             }
-            focus(world, p, x.bar, &mut bar, [0.0, 0.0, bs[0], bs[1]], false);
+            focus(registry, p, x.bar, &mut bar, [0.0, 0.0, bs[0], bs[1]], false);
             line(
                 &mut bar,
                 h * bs[1],
@@ -2370,7 +2370,7 @@ fn draw_picker(world: &mut World, p: Entity) {
             let r = [c[0] - half, c[1] - half, half * 2.0, half * 2.0];
             sv_square(&mut main, r, h);
             focus(
-                world,
+                registry,
                 p,
                 x.main,
                 &mut main,
@@ -2382,7 +2382,7 @@ fn draw_picker(world: &mut World, p: Entity) {
                 !st.wheel_square,
             );
             cursor(
-                world,
+                registry,
                 p,
                 &mut main,
                 [r[0] + s * r[2], r[1] + (1.0 - v) * r[3]],
@@ -2390,8 +2390,8 @@ fn draw_picker(world: &mut World, p: Entity) {
             );
             let a = h * std::f32::consts::TAU;
             let rr = (0.84 + 0.16 * 0.5) * c[0];
-            if let Some(t) = icon(world, p, "picker_cursor", "") {
-                let ts = texture_size(world, Some(t));
+            if let Some(t) = icon(registry, p, "picker_cursor", "") {
+                let ts = texture_size(registry, Some(t));
                 main.texture(
                     t,
                     [
@@ -2446,11 +2446,11 @@ fn draw_picker(world: &mut World, p: Entity) {
                     }
                 }
             }
-            focus(world, p, x.main, &mut main, [0.0, 0.0, ms[0], ms[1]], true);
+            focus(registry, p, x.main, &mut main, [0.0, 0.0, ms[0], ms[1]], true);
             let (ch, cs) = if ok { (oh, os) } else { (h, s) };
             let a = ch * std::f32::consts::TAU;
             cursor(
-                world,
+                registry,
                 p,
                 &mut main,
                 [c[0] + a.cos() * c[0] * cs, c[1] + a.sin() * c[0] * cs],
@@ -2467,7 +2467,7 @@ fn draw_picker(world: &mut World, p: Entity) {
                         from_ok_hsl(oh, os, 0.0, 1.0),
                     ],
                 );
-                focus(world, p, x.bar, &mut bar, r, false);
+                focus(registry, p, x.bar, &mut bar, r, false);
                 line(
                     &mut bar,
                     (1.0 - ol) * bs[1],
@@ -2478,7 +2478,7 @@ fn draw_picker(world: &mut World, p: Entity) {
                 let top = from_hsv(h, s, 1.0, 1.0);
                 let black = [0.0, 0.0, 0.0, 1.0];
                 quad(&mut bar, r, [top, top, black, black]);
-                focus(world, p, x.bar, &mut bar, r, false);
+                focus(registry, p, x.bar, &mut bar, r, false);
                 line(
                     &mut bar,
                     (1.0 - v) * bs[1],
@@ -2497,9 +2497,9 @@ fn draw_picker(world: &mut World, p: Entity) {
                     from_ok_hsl(u, os, 1.0 - w, 1.0)
                 }
             });
-            focus(world, p, x.main, &mut main, r, false);
+            focus(registry, p, x.main, &mut main, r, false);
             let y = if hs { 1.0 - os } else { 1.0 - ol };
-            cursor(world, p, &mut main, [oh * ms[0], y * ms[1]], color);
+            cursor(registry, p, &mut main, [oh * ms[0], y * ms[1]], color);
             let r = [0.0, 0.0, bs[0], bs[1]];
             let col = |t: f32| {
                 if hs {
@@ -2509,37 +2509,37 @@ fn draw_picker(world: &mut World, p: Entity) {
                 }
             };
             vertical3(&mut bar, r, [col(1.0), col(0.5), col(0.0)]);
-            focus(world, p, x.bar, &mut bar, r, false);
+            focus(registry, p, x.bar, &mut bar, r, false);
             let t = if hs { ol } else { os };
             line(&mut bar, (1.0 - t) * bs[1], bs[0], inverted(col(t)));
         }
         _ => {}
     }
-    set_drawing(world, x.main, &main);
-    set_drawing(world, x.bar, &bar);
+    set_drawing(registry, x.main, &main);
+    set_drawing(registry, x.bar, &bar);
     // Slider gradients, in a band along the top (Godot's `slider_draw`).
-    let band = 16.0 * base_scale(world);
+    let band = 16.0 * base_scale(registry);
     for i in [0, 1, 2, 4] {
         let Some(sl) = x.slider[i] else { continue };
-        let w = size_of_node(world, Some(sl))[0];
+        let w = size_of_node(registry, Some(sl))[0];
         let r = [0.0, 0.0, w, band];
         let mut l = DrawList::new();
         if i == 4 {
-            if let Some(bg) = icon(world, p, "sample_bg", "") {
+            if let Some(bg) = icon(registry, p, "sample_bg", "") {
                 l.texture_rect(bg, r, true, [1.0; 4], false);
             }
             let n = st.normalized;
             hquad(&mut l, r, [n[0], n[1], n[2], 0.0], [n[0], n[1], n[2], 1.0]);
         } else if cp.colorize_sliders {
-            slider_gradient(world, p, &mut l, &cp, &st, i, r, hue_texture);
+            slider_gradient(registry, p, &mut l, &cp, &st, i, r, hue_texture);
         }
-        set_drawing(world, Some(sl), &l);
+        set_drawing(registry, Some(sl), &l);
     }
     // The sample.
-    let ss = size_of_node(world, x.sample);
+    let ss = size_of_node(registry, x.sample);
     let mut l = DrawList::new();
-    let bg = icon(world, p, "sample_bg", "");
-    let over = icon(world, p, "overbright_indicator", "");
+    let bg = icon(registry, p, "sample_bg", "");
+    let over = icon(registry, p, "overbright_indicator", "");
     let h95 = ss[1] * 0.95;
     let new = if cp.display_old_color {
         let old = [0.0, 0.0, ss[0] * 0.5, h95];
@@ -2550,9 +2550,9 @@ fn draw_picker(world: &mut World, p: Entity) {
         }
         l.rect(old, cp.old_color, true, -1.0, false);
         if !near(cp.old_color, color)
-            && let Some(t) = icon(world, p, "sample_revert", "")
+            && let Some(t) = icon(registry, p, "sample_revert", "")
         {
-            let ts = texture_size(world, Some(t));
+            let ts = texture_size(registry, Some(t));
             let lum = 0.75 + (luminance(cp.old_color) - 0.75) * cp.old_color[3];
             let tint = if lum < 0.455 {
                 [1.0; 4]
@@ -2585,21 +2585,21 @@ fn draw_picker(world: &mut World, p: Entity) {
     {
         l.texture(t, [ss[0] * 0.5, 0.0], [1.0; 4]);
     }
-    set_drawing(world, x.sample, &l);
+    set_drawing(registry, x.sample, &l);
     if let Some(sample) = x.sample {
         let mode = if cp.display_old_color && !near(cp.old_color, color) {
             FOCUS_ALL
         } else {
             FOCUS_NONE
         };
-        if world.get::<UiFocus>(sample).unwrap().mode != mode {
-            world.get_mut::<UiFocus>(sample).unwrap().mode = mode;
+        if registry.get::<UiFocus>(sample).unwrap().mode != mode {
+            registry.get_mut::<UiFocus>(sample).unwrap().mode = mode;
         }
     }
     // Swatches: square, sized so nine fill the picker's width.
-    let min_w = world.get::<UiMeasure>(p).map_or(0.0, |m| m.min[0]);
+    let min_w = registry.get::<UiMeasure>(p).map_or(0.0, |m| m.min[0]);
     let sep = x.presets.map_or(4.0, |g| {
-        match resolve(world, g, DATA_CONSTANT, "h_separation", "") {
+        match resolve(registry, g, DATA_CONSTANT, "h_separation", "") {
             ThemeValue::Constant(v) => v as f32,
             _ => 4.0,
         }
@@ -2608,13 +2608,13 @@ fn draw_picker(world: &mut World, p: Entity) {
         .floor()
         .max(0.0);
     if let Some(a) = x.add_preset {
-        min_size(world, a, [side, side]);
+        min_size(registry, a, [side, side]);
     }
     for c in [x.presets, x.recents].into_iter().flatten() {
-        for k in tree::children(world, c) {
-            if world.get::<UiColorSwatch>(k).is_some() {
-                min_size(world, k, [side, side]);
-                draw_swatch(world, p, k);
+        for k in tree::children(registry, c) {
+            if registry.get::<UiColorSwatch>(k).is_some() {
+                min_size(registry, k, [side, side]);
+                draw_swatch(registry, p, k);
             }
         }
     }
@@ -2653,7 +2653,7 @@ fn hquad(list: &mut DrawList, r: [f32; 4], from: Rgba, to: Rgba) {
 /// Godot's mode slider gradients (`ColorMode*::slider_draw`).
 #[allow(clippy::too_many_arguments)]
 fn slider_gradient(
-    world: &World,
+    registry: &Registry,
     _p: Entity,
     l: &mut DrawList,
     cp: &UiColorPicker,
@@ -2736,28 +2736,28 @@ fn slider_gradient(
             }
         }
     }
-    let _ = world;
+    let _ = registry;
 }
 
 /// Godot's `ColorPresetButton` drawing: the `preset_fg` box filled with the colour, its bottom
 /// border white while pressed, over the checkerboard when the colour is translucent.
-fn draw_swatch(world: &mut World, p: Entity, s: Entity) {
-    let sw = *world.get::<UiColorSwatch>(s).unwrap();
-    let size = size_of_node(world, Some(s));
+fn draw_swatch(registry: &mut Registry, p: Entity, s: Entity) {
+    let sw = *registry.get::<UiColorSwatch>(s).unwrap();
+    let size = size_of_node(registry, Some(s));
     let r = [0.0, 0.0, size[0], size[1]];
-    let fg = resolve(world, p, DATA_STYLEBOX, "preset_fg", "ColorPresetButton").entity();
+    let fg = resolve(registry, p, DATA_STYLEBOX, "preset_fg", "ColorPresetButton").entity();
     let flat = fg
-        .and_then(|f| world.get::<style::UiStyleBoxFlat>(f))
+        .and_then(|f| registry.get::<style::UiStyleBoxFlat>(f))
         .copied();
     let radii = flat.map_or([0.0; 4], |f| f.corner_radii.map(|x| x as f32));
-    let on = button::is_pressed(world, s);
+    let on = button::is_pressed(registry, s);
     let border = if on { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
     let mut l = DrawList::new();
     if sw.color[3] < 1.0 {
         l.rounded_box(r, radii, [0.0; 4], [1.0; 4], border, true, false);
-        if let Some(bg) = icon(world, p, "preset_bg", "ColorPresetButton") {
+        if let Some(bg) = icon(registry, p, "preset_bg", "ColorPresetButton") {
             let m = fg
-                .and_then(|f| StyleBox::get(world, f))
+                .and_then(|f| StyleBox::get(registry, f))
                 .map_or([0.0; 4], |b| [0, 1, 2, 3].map(|i| b.margin(i)));
             l.texture_rect(
                 bg,
@@ -2777,38 +2777,38 @@ fn draw_swatch(world: &mut World, p: Entity, s: Entity) {
         true,
         false,
     );
-    if focus_visible(world, Some(s))
+    if focus_visible(registry, Some(s))
         && let Some(f) =
-            resolve(world, p, DATA_STYLEBOX, "preset_focus", "ColorPresetButton").entity()
+            resolve(registry, p, DATA_STYLEBOX, "preset_focus", "ColorPresetButton").entity()
     {
         l.style_box(f, r);
     }
     if overbright(sw.color)
-        && let Some(t) = icon(world, p, "overbright_indicator", "ColorPresetButton")
+        && let Some(t) = icon(registry, p, "overbright_indicator", "ColorPresetButton")
     {
         l.texture(t, [0.0, 0.0], [1.0; 4]);
     }
-    set_drawing(world, Some(s), &l);
+    set_drawing(registry, Some(s), &l);
 }
 
 /// Godot's `ColorPickerButton::_notification(DRAW)`: the colour over the checkerboard inside
 /// the `normal` box's content rect, and the overbright mark.
-fn draw_button(world: &mut World, b: Entity, bt: UiColorPickerButton) {
-    let size = size_of_node(world, Some(b));
-    let normal = resolve(world, b, DATA_STYLEBOX, "normal", "").entity();
+fn draw_button(registry: &mut Registry, b: Entity, bt: UiColorPickerButton) {
+    let size = size_of_node(registry, Some(b));
+    let normal = resolve(registry, b, DATA_STYLEBOX, "normal", "").entity();
     let m = normal
-        .and_then(|n| StyleBox::get(world, n))
+        .and_then(|n| StyleBox::get(registry, n))
         .map_or([0.0; 4], |sb| [0, 1, 2, 3].map(|i| sb.margin(i)));
     let r = [m[0], m[1], size[0] - m[0] - m[2], size[1] - m[1] - m[3]];
     let mut l = DrawList::new();
-    if let Some(bg) = icon(world, b, "bg", "") {
+    if let Some(bg) = icon(registry, b, "bg", "") {
         l.texture_rect(bg, r, true, [1.0; 4], false);
     }
     l.rect(r, bt.color, true, -1.0, false);
     if overbright(bt.color)
-        && let Some(t) = icon(world, b, "overbright_indicator", "ColorPicker")
+        && let Some(t) = icon(registry, b, "overbright_indicator", "ColorPicker")
     {
         l.texture(t, [m[0], m[1]], [1.0; 4]);
     }
-    set_drawing(world, Some(b), &l);
+    set_drawing(registry, Some(b), &l);
 }

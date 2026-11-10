@@ -9,7 +9,7 @@
 //! hints, focus) and the content part's (row and cell boxes, guides, check boxes, icons, cell
 //! buttons, cursor, fold arrows).
 
-use luna_ecs::{Entity, Symbol, World};
+use luna_ecs::{Entity, Symbol, Registry};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
     INPUT_PRESSED, INPUT_WHEEL, InputEvent, MOD_ALT, MOD_CTRL, MOD_META, MOD_SHIFT,
@@ -76,61 +76,61 @@ pub(crate) struct Metrics {
     pub title_offset: [f32; 2],
 }
 
-fn int(world: &World, e: Entity, name: &str) -> f32 {
-    value(world, e, DATA_CONSTANT, name).int() as f32
+fn int(registry: &Registry, e: Entity, name: &str) -> f32 {
+    value(registry, e, DATA_CONSTANT, name).int() as f32
 }
 
-fn style_box(world: &World, e: Entity, name: &str) -> Option<Entity> {
-    value(world, e, DATA_STYLEBOX, name).entity()
+fn style_box(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
+    value(registry, e, DATA_STYLEBOX, name).entity()
 }
 
-fn sb(world: &World, e: Entity, name: &str) -> Option<StyleBox> {
-    style_box(world, e, name).and_then(|b| StyleBox::get(world, b))
+fn sb(registry: &Registry, e: Entity, name: &str) -> Option<StyleBox> {
+    style_box(registry, e, name).and_then(|b| StyleBox::get(registry, b))
 }
 
-fn icon(world: &World, e: Entity, name: &str) -> Option<Entity> {
-    value(world, e, DATA_ICON, name).entity()
+fn icon(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
+    value(registry, e, DATA_ICON, name).entity()
 }
 
-fn icon_size(world: &World, e: Entity, name: &str) -> [f32; 2] {
-    texture_size(world, icon(world, e, name)).map(|v| v as f32)
+fn icon_size(registry: &Registry, e: Entity, name: &str) -> [f32; 2] {
+    texture_size(registry, icon(registry, e, name)).map(|v| v as f32)
 }
 
 impl Metrics {
-    pub fn of(world: &World, t: Entity) -> Metrics {
-        let text_h = text::string_size(world, t, "").map_or(0.0, |s| s[1]);
-        let panel = sb(world, t, "panel");
-        let bp = sb(world, t, "button_pressed");
-        let title = sb(world, t, "title_button_normal");
+    pub fn of(registry: &Registry, t: Entity) -> Metrics {
+        let text_h = text::string_size(registry, t, "").map_or(0.0, |s| s[1]);
+        let panel = sb(registry, t, "panel");
+        let bp = sb(registry, t, "button_pressed");
+        let title = sb(registry, t, "title_button_normal");
         Metrics {
-            hsep: int(world, t, "h_separation"),
-            vsep: int(world, t, "v_separation"),
-            item_margin: int(world, t, "item_margin"),
+            hsep: int(registry, t, "h_separation"),
+            vsep: int(registry, t, "v_separation"),
+            item_margin: int(registry, t, "item_margin"),
             inner: [
-                int(world, t, "inner_item_margin_left"),
-                int(world, t, "inner_item_margin_top"),
-                int(world, t, "inner_item_margin_right"),
-                int(world, t, "inner_item_margin_bottom"),
+                int(registry, t, "inner_item_margin_left"),
+                int(registry, t, "inner_item_margin_top"),
+                int(registry, t, "inner_item_margin_right"),
+                int(registry, t, "inner_item_margin_bottom"),
             ],
-            check_hsep: int(world, t, "check_h_separation"),
-            icon_hsep: int(world, t, "icon_h_separation"),
-            button_margin: int(world, t, "button_margin"),
-            icon_max_width: int(world, t, "icon_max_width") as i32,
-            bar_hsep: int(world, t, "scrollbar_h_separation"),
-            bar_vsep: int(world, t, "scrollbar_v_separation"),
+            check_hsep: int(registry, t, "check_h_separation"),
+            icon_hsep: int(registry, t, "icon_h_separation"),
+            button_margin: int(registry, t, "button_margin"),
+            icon_max_width: int(registry, t, "icon_max_width") as i32,
+            bar_hsep: int(registry, t, "scrollbar_h_separation"),
+            bar_vsep: int(registry, t, "scrollbar_v_separation"),
             bar_margins: [
-                int(world, t, "scrollbar_margin_left"),
-                int(world, t, "scrollbar_margin_top"),
-                int(world, t, "scrollbar_margin_right"),
-                int(world, t, "scrollbar_margin_bottom"),
+                int(registry, t, "scrollbar_margin_left"),
+                int(registry, t, "scrollbar_margin_top"),
+                int(registry, t, "scrollbar_margin_right"),
+                int(registry, t, "scrollbar_margin_bottom"),
             ],
-            guides: int(world, t, "draw_guides") != 0.0,
+            guides: int(registry, t, "draw_guides") != 0.0,
             text_h,
             font_h: text_h.trunc(),
             panel: std::array::from_fn(|s| panel.map_or(0.0, |b| b.margin(s))),
-            checked: icon_size(world, t, "checked"),
-            updown: icon_size(world, t, "updown"),
-            select_arrow: icon_size(world, t, "select_arrow"),
+            checked: icon_size(registry, t, "checked"),
+            updown: icon_size(registry, t, "updown"),
+            select_arrow: icon_size(registry, t, "select_arrow"),
             button_min: bp.map_or([0.0; 2], |b| b.min_size()),
             button_offset: bp.map_or([0.0; 2], |b| b.offset()),
             title_min: title.map_or([0.0; 2], |b| b.min_size()),
@@ -140,8 +140,8 @@ impl Metrics {
 
     /// Godot's `_get_cell_icon_size`: the icon's region or texture size, scaled down to the
     /// smaller positive of the theme's and the cell's maximum width.
-    fn cell_icon(&self, world: &World, c: &UiTreeCell) -> [f32; 2] {
-        let mut s = icon_of(world, c);
+    fn cell_icon(&self, registry: &Registry, c: &UiTreeCell) -> [f32; 2] {
+        let mut s = icon_of(registry, c);
         let mut max = self.icon_max_width.max(0);
         if c.icon_max_width > 0 && (max == 0 || c.icon_max_width < max) {
             max = c.icon_max_width;
@@ -155,20 +155,20 @@ impl Metrics {
 }
 
 /// The size of a cell's icon before scaling: its region, else its texture.
-fn icon_of(world: &World, c: &UiTreeCell) -> [f32; 2] {
+fn icon_of(registry: &Registry, c: &UiTreeCell) -> [f32; 2] {
     let r = c.icon_region;
     if r[2] != 0.0 || r[3] != 0.0 {
         return [r[2].abs(), r[3].abs()];
     }
-    texture_size(world, c.icon).map(|v| v as f32)
+    texture_size(registry, c.icon).map(|v| v as f32)
 }
 
-fn has_icon(world: &World, c: &UiTreeCell) -> bool {
-    c.icon.is_some_and(|t| world.get::<UiTexture>(t).is_some())
+fn has_icon(registry: &Registry, c: &UiTreeCell) -> bool {
+    c.icon.is_some_and(|t| registry.get::<UiTexture>(t).is_some())
 }
 
-fn button_texture(world: &World, b: &UiTreeButton) -> [f32; 2] {
-    texture_size(world, b.texture).map(|v| v as f32)
+fn button_texture(registry: &Registry, b: &UiTreeButton) -> [f32; 2] {
+    texture_size(registry, b.texture).map(|v| v as f32)
 }
 
 // ---- rows ----
@@ -210,13 +210,13 @@ pub(crate) struct Model {
 }
 
 impl Model {
-    pub fn of(world: &World, t: Entity) -> Option<Model> {
-        let cfg = tree_config(world, t).ok()?;
-        let m = Metrics::of(world, t);
-        let n = columns(world, t);
-        let cols = tree_columns(world, t);
-        let titles = column_titles(world, t);
-        let root = tree_root(world, t);
+    pub fn of(registry: &Registry, t: Entity) -> Option<Model> {
+        let cfg = tree_config(registry, t).ok()?;
+        let m = Metrics::of(registry, t);
+        let n = columns(registry, t);
+        let cols = tree_columns(registry, t);
+        let titles = column_titles(registry, t);
+        let root = tree_root(registry, t);
         let mut model = Model {
             cfg,
             m,
@@ -232,9 +232,9 @@ impl Model {
             model.title_h = model.m.text_h + model.m.title_min[1];
         }
         if let Some(r) = root
-            && row(world, r).visible
+            && row(registry, r).visible
         {
-            let h = model.walk(world, t, r, [0.0, 0.0]);
+            let h = model.walk(registry, t, r, [0.0, 0.0]);
             let extra = if cfg.hide_root { model.m.vsep } else { 0.0 };
             model.content[1] = h + extra;
         }
@@ -242,7 +242,7 @@ impl Model {
             let col = model.cols[c];
             let mut w = col.custom_min_width as f32;
             if cfg.column_titles_visible {
-                let tw = text::string_size(world, t, &model.titles[c]).map_or(0.0, |s| s[0]);
+                let tw = text::string_size(registry, t, &model.titles[c]).map_or(0.0, |s| s[0]);
                 w = w.max(tw + model.m.title_min[0]);
             }
             if !col.clip_content {
@@ -262,20 +262,20 @@ impl Model {
     }
 
     /// Adds the shown rows of `e`'s subtree from `pos`; returns its height.
-    fn walk(&mut self, world: &World, t: Entity, e: Entity, pos: [f32; 2]) -> f32 {
-        let r = row(world, e);
+    fn walk(&mut self, registry: &Registry, t: Entity, e: Entity, pos: [f32; 2]) -> f32 {
+        let r = row(registry, e);
         if !r.visible {
             return 0.0;
         }
         let skip = Some(e) == self.root && self.cfg.hide_root;
-        let kids = item_children(world, e);
+        let kids = item_children(registry, e);
         let mut h = 0.0;
         if !skip {
             let n = self.col_min.len();
-            let cells = item_cells(world, e);
-            let texts = item_texts(world, e);
+            let cells = item_cells(registry, e);
+            let texts = item_texts(registry, e);
             let shown: Vec<String> = (0..n).map(|i| shown_text(&cells[i], &texts[i])).collect();
-            let all = all_buttons(world, e);
+            let all = all_buttons(registry, e);
             let buttons: Vec<Vec<UiTreeButton>> = (0..n)
                 .map(|i| {
                     all.iter()
@@ -286,27 +286,27 @@ impl Model {
                 .collect();
             let icons = (0..n)
                 .map(|i| {
-                    if has_icon(world, &cells[i]) {
-                        self.m.cell_icon(world, &cells[i])
+                    if has_icon(registry, &cells[i]) {
+                        self.m.cell_icon(registry, &cells[i])
                     } else {
                         [0.0; 2]
                     }
                 })
                 .collect();
             let button_sizes = (buttons.iter())
-                .map(|bs| bs.iter().map(|b| button_texture(world, b)).collect())
+                .map(|bs| bs.iter().map(|b| button_texture(registry, b)).collect())
                 .collect();
             let mut min_w = vec![0.0; n];
             let mut height = 0.0f32;
             for i in 0..n {
-                let s = self.cell_min(world, t, &cells[i], &texts[i], &shown[i], &buttons[i]);
+                let s = self.cell_min(registry, t, &cells[i], &texts[i], &shown[i], &buttons[i]);
                 min_w[i] = s[0];
                 height = height.max(s[1]);
             }
             height = height.max(self.m.font_h.max(r.custom_min_height as f32)) + self.m.vsep;
             h = height + self.m.vsep;
             let no_folding = r.disable_folding || self.cfg.hide_folding;
-            let folds = !no_folding && kids.iter().any(|&k| row(world, k).visible);
+            let folds = !no_folding && kids.iter().any(|&k| row(registry, k).visible);
             self.rows.push(Row {
                 item: e,
                 x: pos[0],
@@ -333,7 +333,7 @@ impl Model {
         let mut total = h;
         if !r.collapsed {
             for k in kids {
-                let kh = self.walk(world, t, k, at);
+                let kh = self.walk(registry, t, k, at);
                 at[1] += kh;
                 total += kh;
             }
@@ -344,7 +344,7 @@ impl Model {
     /// Godot's `TreeItem::get_minimum_size` of one cell.
     fn cell_min(
         &self,
-        world: &World,
+        registry: &Registry,
         t: Entity,
         c: &UiTreeCell,
         raw: &str,
@@ -357,7 +357,7 @@ impl Model {
         let mut ch = base;
         if !raw.is_empty() {
             if c.overrun == text::OVERRUN_NO_TRIMMING {
-                w += text::string_size(world, t, shown).map_or(0.0, |s| s[0]);
+                w += text::string_size(registry, t, shown).map_or(0.0, |s| s[0]);
             }
             ch = ch.max(m.text_h);
         }
@@ -373,14 +373,14 @@ impl Model {
             w += s[0] + m.hsep;
             ch = ch.max(s[1]);
         }
-        if has_icon(world, c) {
-            let s = m.cell_icon(world, c);
+        if has_icon(registry, c) {
+            let s = m.cell_icon(registry, c);
             w += s[0] + m.icon_hsep;
             ch = ch.max(s[1]);
         }
         for b in buttons {
             if b.texture.is_some() {
-                let s = button_texture(world, b);
+                let s = button_texture(registry, b);
                 w += s[0] + m.button_min[0] + m.button_margin;
                 ch = ch.max(s[1]);
             }
@@ -461,37 +461,37 @@ fn bar_rect(m: &Metrics, size: [f32; 2], panel: [f32; 4]) -> [f32; 4] {
     [left, top, right - left, bottom - top]
 }
 
-fn size_of(world: &World, e: Entity) -> [f32; 2] {
-    world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+fn size_of(registry: &Registry, e: Entity) -> [f32; 2] {
+    registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
 }
 
-fn shown(world: &World, e: Entity) -> bool {
-    world.get::<UiCanvas>(e).is_some_and(|c| c.visible)
+fn shown(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiCanvas>(e).is_some_and(|c| c.visible)
 }
 
-fn bar_value(world: &World, bar: Entity) -> f64 {
-    world.get::<UiRange>(bar).map_or(0.0, |r| r.value)
+fn bar_value(registry: &Registry, bar: Entity) -> f64 {
+    registry.get::<UiRange>(bar).map_or(0.0, |r| r.value)
 }
 
-fn bound_min(world: &World, bar: Entity) -> [f32; 2] {
-    layout::arrangers::kid(world, bar).bound_min()
+fn bound_min(registry: &Registry, bar: Entity) -> [f32; 2] {
+    layout::arrangers::kid(registry, bar).bound_min()
 }
 
-fn is_rtl(world: &World, e: Entity) -> bool {
-    world
+fn is_rtl(registry: &Registry, e: Entity) -> bool {
+    registry
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0)
 }
 
 impl View {
     /// The view of tree `t` as its bars are now.
-    pub fn of(world: &World, t: Entity, model: &Model, bars: [Entity; 2]) -> View {
-        let size = size_of(world, t);
+    pub fn of(registry: &Registry, t: Entity, model: &Model, bars: [Entity; 2]) -> View {
+        let size = size_of(registry, t);
         let [pl, pt, pr, pb] = model.m.panel;
         let panel_rect = [pl, pt, size[0] - pl - pr, size[1] - pt - pb];
         let [v, h] = bars;
-        let vis = [shown(world, v), shown(world, h)];
-        let bar_min = [bound_min(world, v), bound_min(world, h)];
+        let vis = [shown(registry, v), shown(registry, h)];
+        let bar_min = [bound_min(registry, v), bound_min(registry, h)];
         let br = bar_rect(&model.m, size, panel_rect);
         let v_size = if vis[0] {
             bar_min[0][0] + model.m.bar_hsep
@@ -515,8 +515,8 @@ impl View {
             panel_rect[3] - off[1],
         ];
         let offset = [
-            if vis[1] { bar_value(world, h) } else { 0.0 } as f32,
-            if vis[0] { bar_value(world, v) } else { 0.0 } as f32,
+            if vis[1] { bar_value(registry, h) } else { 0.0 } as f32,
+            if vis[0] { bar_value(registry, v) } else { 0.0 } as f32,
         ];
         let mut expand_area = content[2] as i32;
         let mut ratios = 0;
@@ -540,7 +540,7 @@ impl View {
             .collect();
         View {
             size,
-            rtl: is_rtl(world, t),
+            rtl: is_rtl(registry, t),
             content,
             offset: [offset[0].trunc(), offset[1].trunc()],
             widths,
@@ -641,20 +641,20 @@ pub(crate) fn cell_boxes(model: &Model, view: &View, r: &Row, y: f32) -> Vec<Cel
 /// The rect in tree `t`'s space (mirrored under RTL) an editor of cell `col` of item `e`
 /// covers: Godot's focus rect, the cell after its indentation, less its icon unless `whole`.
 pub(crate) fn cell_editor_rect(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     e: Entity,
     col: usize,
     whole: bool,
 ) -> Option<[f32; 4]> {
-    let (model, view, _) = snapshot(world, t)?;
+    let (model, view, _) = snapshot(registry, t)?;
     let r = model.row_of(e)?;
     let y = row_y(&model, &view, r);
     let cb = cell_boxes(&model, &view, r, y)
         .into_iter()
         .find(|b| b.col == col)?;
     let mut rect = cb.cell_rect;
-    if !whole && has_icon(world, &r.cells[col]) {
+    if !whole && has_icon(registry, &r.cells[col]) {
         let ofs = r.icons[col][0] + model.m.icon_hsep;
         rect[0] += ofs;
         rect[2] -= ofs;
@@ -685,8 +685,8 @@ struct Hover {
 impl Hover {
     /// The hover tree `t` shows: none while a drag may drop on it (Godot hides hover
     /// highlights while a drop mode is set).
-    fn shown(world: &World, model: &Model, s: &UiTreeState) -> Hover {
-        if dropping(world, model) {
+    fn shown(registry: &Registry, model: &Model, s: &UiTreeState) -> Hover {
+        if dropping(registry, model) {
             return Hover::of(&UiTreeState::default());
         }
         Hover::of(s)
@@ -723,20 +723,20 @@ pub(crate) struct Content {
 }
 
 /// Whether the pointer's left button is held.
-fn left_held(world: &World) -> bool {
-    world
+fn left_held(registry: &Registry) -> bool {
+    registry
         .find_singleton(luna_platform_module::PLATFORM)
-        .and_then(|p| world.get::<luna_platform_module::PointerState>(p))
+        .and_then(|p| registry.get::<luna_platform_module::PointerState>(p))
         .is_some_and(|p| p.buttons & 1 != 0)
 }
 
-fn color(world: &World, t: Entity, name: &str) -> [f32; 4] {
-    value(world, t, DATA_COLOR, name).color()
+fn color(registry: &Registry, t: Entity, name: &str) -> [f32; 4] {
+    value(registry, t, DATA_COLOR, name).color()
 }
 
 /// The text colour of cell `c` of row `r` (Godot's `cell_color`).
 fn cell_color(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     model: &Model,
     r: &Row,
@@ -745,7 +745,7 @@ fn cell_color(
 ) -> [f32; 4] {
     let cell = &r.cells[c];
     if cell.mode == CELL_MODE_CHECK && !cell.editable {
-        return color(world, t, "font_disabled_color");
+        return color(registry, t, "font_disabled_color");
     }
     if cell.custom_color {
         return cell.color;
@@ -763,12 +763,12 @@ fn cell_color(
         (false, true, false) => "font_hovered_color",
         _ => "font_color",
     };
-    color(world, t, name)
+    color(registry, t, name)
 }
 
 /// What cell `cb` of row `r` shows, in tree space (mirrored under RTL).
 fn content(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     model: &Model,
     view: &View,
@@ -787,7 +787,7 @@ fn content(
         h - m.inner[1] - m.inner[3],
     ];
     let text_y = rect[1] + ((rect[3] - m.text_h) * 0.5).floor();
-    let mut col = cell_color(world, t, model, r, c, hover);
+    let mut col = cell_color(registry, t, model, r, c, hover);
     let mut out = Content::default();
     // Godot's custom cell: the game's drawing over the cell; editable, an arrow at its end and
     // as a button a box before it, the text inside.
@@ -795,7 +795,7 @@ fn content(
         out.custom = Some(view.mirror(rect));
         if cell.editable {
             let s = m.select_arrow;
-            if let Some(i) = icon(world, t, "select_arrow") {
+            if let Some(i) = icon(registry, t, "select_arrow") {
                 let at = [
                     rect[0] + rect[2] - s[0],
                     rect[1] + ((rect[3] - s[1]) / 2.0).floor(),
@@ -805,16 +805,16 @@ fn content(
             }
             rect[2] -= s[0];
             if cell.custom_button {
-                let name = match (hover.cell(r.item, c), left_held(world)) {
+                let name = match (hover.cell(r.item, c), left_held(registry)) {
                     (true, true) => "custom_button_pressed",
                     (true, false) => "custom_button_hover",
                     _ => "custom_button",
                 };
                 if name == "custom_button_hover" {
-                    col = color(world, t, "custom_button_font_highlight");
+                    col = color(registry, t, "custom_button_font_highlight");
                 }
                 out.button = Some((name, view.mirror(rect)));
-                if let Some(b) = sb(world, t, "custom_button") {
+                if let Some(b) = sb(registry, t, "custom_button") {
                     let (min, o) = (b.min_size(), b.offset());
                     rect = [
                         rect[0] + o[0],
@@ -832,7 +832,7 @@ fn content(
     };
     match cell.mode {
         CELL_MODE_ICON => {
-            if has_icon(world, cell) {
+            if has_icon(registry, cell) {
                 let s = r.icons[c];
                 let at = [
                     rect[0] + ((rect[2] - s[0]) / 2.0).trunc(),
@@ -855,7 +855,7 @@ fn content(
                 out.label = label(rect[0], rect[2] - s[0], text::ALIGN_LEFT);
             }
             if cell.editable
-                && let Some(i) = icon(world, t, name)
+                && let Some(i) = icon(registry, t, name)
             {
                 let at = [
                     rect[0] + rect[2] - s[0],
@@ -875,8 +875,8 @@ fn content(
                     (false, false, true) => "checked_disabled",
                     (false, false, false) => "unchecked_disabled",
                 };
-                if let Some(i) = icon(world, t, name) {
-                    let s = texture_size(world, Some(i)).map(|v| v as f32);
+                if let Some(i) = icon(registry, t, name) {
+                    let s = texture_size(registry, Some(i)).map(|v| v as f32);
                     let at = [rect[0], rect[1] + ((rect[3] - m.checked[1]) / 2.0).floor()];
                     let at = view.mirror([at[0], at[1], s[0], s[1]]);
                     out.mark = Some((i, [at[0], at[1]]));
@@ -888,7 +888,7 @@ fn content(
             // Godot's `draw_item_rect`: the icon goes before the text, both placed by the
             // cell's alignment.
             let shown = &r.shown[c];
-            let icon_w = if has_icon(world, cell) {
+            let icon_w = if has_icon(registry, cell) {
                 (r.icons[c][0] + m.icon_hsep).min(rect[2])
             } else {
                 0.0
@@ -896,7 +896,7 @@ fn content(
             let align = cell.text_alignment;
             let mut start = rect[0];
             if icon_w > 0.0 && align != text::ALIGN_LEFT && align != text::ALIGN_FILL {
-                let tw = text::string_size(world, t, shown).map_or(0.0, |s| s[0]);
+                let tw = text::string_size(registry, t, shown).map_or(0.0, |s| s[0]);
                 let tw = tw.min(rect[2] - icon_w);
                 let empty = rect[2] - icon_w - tw;
                 start += if align == text::ALIGN_H_CENTER {
@@ -929,14 +929,14 @@ fn content(
 
 // ---- parts ----
 
-fn part_named(world: &World, e: Entity, owner: Entity, name: &str) -> Vec<Entity> {
-    let Some(sym) = world.symbol(name).map(|s| s.0) else {
+fn part_named(registry: &Registry, e: Entity, owner: Entity, name: &str) -> Vec<Entity> {
+    let Some(sym) = registry.symbol(name).map(|s| s.0) else {
         return vec![];
     };
-    let kids = tree::children(world, e);
+    let kids = tree::children(registry, e);
     kids.into_iter()
         .filter(|&k| {
-            world
+            registry
                 .get::<UiPart>(k)
                 .is_some_and(|p| p.owner == Some(owner) && p.part == sym)
         })
@@ -944,8 +944,8 @@ fn part_named(world: &World, e: Entity, owner: Entity, name: &str) -> Vec<Entity
 }
 
 /// The vertical and horizontal scroll bars and the content part of tree `t`.
-pub(crate) fn find_parts(world: &World, t: Entity) -> Option<[Entity; 3]> {
-    let one = |name| part_named(world, t, t, name).first().copied();
+pub(crate) fn find_parts(registry: &Registry, t: Entity) -> Option<[Entity; 3]> {
+    let one = |name| part_named(registry, t, t, name).first().copied();
     Some([
         one(TREE_V_SCROLL_PART)?,
         one(TREE_H_SCROLL_PART)?,
@@ -953,12 +953,12 @@ pub(crate) fn find_parts(world: &World, t: Entity) -> Option<[Entity; 3]> {
     ])
 }
 
-fn spawn_part(world: &mut World, parent: Entity, owner: Entity, kind: &str, name: &str) -> Entity {
-    let sym = world.intern(name).0;
-    let p = spawn(world, kind, Some(parent)).expect("a tree is a node");
-    world.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
-    world.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
-    world.insert(
+fn spawn_part(registry: &mut Registry, parent: Entity, owner: Entity, kind: &str, name: &str) -> Entity {
+    let sym = registry.intern(name).0;
+    let p = spawn(registry, kind, Some(parent)).expect("a tree is a node");
+    registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
+    registry.get_mut::<UiFocus>(p).unwrap().mode = FOCUS_NONE;
+    registry.insert(
         p,
         (UiPart {
             owner: Some(owner),
@@ -968,17 +968,17 @@ fn spawn_part(world: &mut World, parent: Entity, owner: Entity, kind: &str, name
     p
 }
 
-fn ensure_parts(world: &mut World, t: Entity) -> [Entity; 3] {
-    if let Some(p) = find_parts(world, t) {
+fn ensure_parts(registry: &mut Registry, t: Entity) -> [Entity; 3] {
+    if let Some(p) = find_parts(registry, t) {
         return p;
     }
-    let content = part_named(world, t, t, TREE_CONTENT_PART)
+    let content = part_named(registry, t, t, TREE_CONTENT_PART)
         .first()
         .copied()
         .unwrap_or_else(|| {
-            let p = spawn_part(world, t, t, "control", TREE_CONTENT_PART);
-            world.get_mut::<UiCanvas>(p).unwrap().clip_contents = true;
-            world.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
+            let p = spawn_part(registry, t, t, "control", TREE_CONTENT_PART);
+            registry.get_mut::<UiCanvas>(p).unwrap().clip_contents = true;
+            registry.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
             p
         });
     let mut bars = [t; 2];
@@ -989,12 +989,12 @@ fn ensure_parts(world: &mut World, t: Entity) -> [Entity; 3] {
     .into_iter()
     .enumerate()
     {
-        bars[i] = part_named(world, t, t, name)
+        bars[i] = part_named(registry, t, t, name)
             .first()
             .copied()
             .unwrap_or_else(|| {
-                let p = spawn_part(world, t, t, kind, name);
-                world.get_mut::<UiCanvas>(p).unwrap().visible = false;
+                let p = spawn_part(registry, t, t, kind, name);
+                registry.get_mut::<UiCanvas>(p).unwrap().visible = false;
                 p
             });
     }
@@ -1002,26 +1002,26 @@ fn ensure_parts(world: &mut World, t: Entity) -> [Entity; 3] {
 }
 
 /// The vertical and horizontal scroll bars of tree `t`, spawned when it has none yet.
-pub fn tree_scroll_bars(world: &mut World, t: Entity) -> Result<[Entity; 2], String> {
-    tree_config(world, t)?;
-    let [v, h, _] = ensure_parts(world, t);
+pub fn tree_scroll_bars(registry: &mut Registry, t: Entity) -> Result<[Entity; 2], String> {
+    tree_config(registry, t)?;
+    let [v, h, _] = ensure_parts(registry, t);
     Ok([v, h])
 }
 
 /// The content part of tree `t`: the clipping control holding its cell labels.
-pub fn tree_content_part(world: &mut World, t: Entity) -> Result<Entity, String> {
-    tree_config(world, t)?;
-    Ok(ensure_parts(world, t)[2])
+pub fn tree_content_part(registry: &mut Registry, t: Entity) -> Result<Entity, String> {
+    tree_config(registry, t)?;
+    Ok(ensure_parts(registry, t)[2])
 }
 
 /// The scroll position of tree `t`: the values of its shown bars (Godot's `get_scroll`).
-pub fn tree_scroll(world: &World, t: Entity) -> [f32; 2] {
-    let Some([v, h, _]) = find_parts(world, t) else {
+pub fn tree_scroll(registry: &Registry, t: Entity) -> [f32; 2] {
+    let Some([v, h, _]) = find_parts(registry, t) else {
         return [0.0; 2];
     };
     let val = |b| {
-        if shown(world, b) {
-            bar_value(world, b)
+        if shown(registry, b) {
+            bar_value(registry, b)
         } else {
             0.0
         }
@@ -1031,18 +1031,18 @@ pub fn tree_scroll(world: &World, t: Entity) -> [f32; 2] {
 
 /// The label parts named `name` under `parent`, as many as `n`: missing ones are spawned,
 /// extra ones hidden.
-fn labels(world: &mut World, parent: Entity, owner: Entity, name: &str, n: usize) -> Vec<Entity> {
-    let mut have = part_named(world, parent, owner, name);
+fn labels(registry: &mut Registry, parent: Entity, owner: Entity, name: &str, n: usize) -> Vec<Entity> {
+    let mut have = part_named(registry, parent, owner, name);
     while have.len() < n {
-        let p = spawn_part(world, parent, owner, "label", name);
-        world.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
-        world.insert(p, (UiTreeText::default(),));
+        let p = spawn_part(registry, parent, owner, "label", name);
+        registry.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
+        registry.insert(p, (UiTreeText::default(),));
         have.push(p);
     }
     for &extra in &have[n..] {
-        let c = *world.get::<UiCanvas>(extra).unwrap();
+        let c = *registry.get::<UiCanvas>(extra).unwrap();
         put(
-            world,
+            registry,
             extra,
             UiCanvas {
                 visible: false,
@@ -1066,14 +1066,14 @@ struct Shown {
 }
 
 /// Places label `e` as `s` says; returns whether anything a layout reads changed.
-fn show_label(world: &mut World, e: Entity, s: &Shown) -> bool {
+fn show_label(registry: &mut Registry, e: Entity, s: &Shown) -> bool {
     let mut changed = false;
-    let id = world.register_blob(TEXT_BLOB);
-    if world.blob(e, id) != Some(s.text.as_bytes()) {
-        text::set_text(world, e, &s.text);
+    let id = registry.register_blob(TEXT_BLOB);
+    if registry.blob(e, id) != Some(s.text.as_bytes()) {
+        text::set_text(registry, e, &s.text);
         changed = true;
     }
-    let l = world.get::<UiLabel>(e).copied().unwrap_or_default();
+    let l = registry.get::<UiLabel>(e).copied().unwrap_or_default();
     let label = UiLabel {
         h_align: s.align,
         v_align: text::VALIGN_TOP,
@@ -1083,22 +1083,22 @@ fn show_label(world: &mut World, e: Entity, s: &Shown) -> bool {
         auto_translate: s.translate,
         ..l
     };
-    changed |= put(world, e, label);
-    changed |= place(world, e, s.rect);
-    let c = *world.get::<UiCanvas>(e).unwrap();
-    changed |= put(world, e, UiCanvas { visible: true, ..c });
-    if put(world, e, UiTreeText { color: s.color }) && !changed {
+    changed |= put(registry, e, label);
+    changed |= place(registry, e, s.rect);
+    let c = *registry.get::<UiCanvas>(e).unwrap();
+    changed |= put(registry, e, UiCanvas { visible: true, ..c });
+    if put(registry, e, UiTreeText { color: s.color }) && !changed {
         // The text paints again in its new colour.
-        world.get_mut::<UiLabel>(e);
+        registry.get_mut::<UiLabel>(e);
     }
     changed
 }
 
-fn place(world: &mut World, e: Entity, rect: [f32; 4]) -> bool {
+fn place(registry: &mut Registry, e: Entity, rect: [f32; 4]) -> bool {
     let [x, y, w, h] = rect;
-    let p = *world.get::<UiPlace>(e).unwrap();
+    let p = *registry.get::<UiPlace>(e).unwrap();
     put(
-        world,
+        registry,
         e,
         UiPlace {
             anchors: [0.0; 4],
@@ -1111,8 +1111,8 @@ fn place(world: &mut World, e: Entity, rect: [f32; 4]) -> bool {
 // ---- layout ----
 
 /// The measure function of trees.
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
-    world.get::<UiTree>(e)?;
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<layout::MeasureFn> {
+    registry.get::<UiTree>(e)?;
     Some(layout::MeasureFn {
         min: tree_min,
         height_for_width: false,
@@ -1121,13 +1121,13 @@ pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> 
 
 /// Godot's `get_minimum_size`: the panel, the titles, and per axis the bar when it scrolls,
 /// else the content.
-fn tree_min(world: &World, e: Entity, _width: f32) -> [f32; 2] {
-    let Some(c) = world.get::<UiTree>(e).copied() else {
+fn tree_min(registry: &Registry, e: Entity, _width: f32) -> [f32; 2] {
+    let Some(c) = registry.get::<UiTree>(e).copied() else {
         return [0.0; 2];
     };
-    let panel = sb(world, e, "panel").map_or([0.0; 2], |b| b.min_size());
-    let bars = find_parts(world, e);
-    let bar = |i: usize| bars.map_or([0.0; 2], |b| bound_min(world, b[i]));
+    let panel = sb(registry, e, "panel").map_or([0.0; 2], |b| b.min_size());
+    let bars = find_parts(registry, e);
+    let bar = |i: usize| bars.map_or([0.0; 2], |b| bound_min(registry, b[i]));
     let mut min = [panel[0], panel[1] + c.title_height];
     let mut content = c.content;
     if c.scroll_horizontal_enabled {
@@ -1143,12 +1143,12 @@ fn tree_min(world: &World, e: Entity, _width: f32) -> [f32; 2] {
 
 /// Godot's `update_scrollbars`: shows the bars the content needs, sets their ranges and
 /// places them. Returns whether anything a layout reads changed.
-fn update_bars(world: &mut World, t: Entity, model: &Model, bars: [Entity; 2]) -> bool {
-    let size = size_of(world, t);
+fn update_bars(registry: &mut Registry, t: Entity, model: &Model, bars: [Entity; 2]) -> bool {
+    let size = size_of(registry, t);
     let [pl, pt, pr, pb] = model.m.panel;
     let panel = [pl, pt, size[0] - pl - pr, size[1] - pt - pb];
     let [v, h] = bars;
-    let (vmin, hmin) = (bound_min(world, v), bound_min(world, h));
+    let (vmin, hmin) = (bound_min(registry, v), bound_min(registry, h));
     let content = model.content;
     let mut tcs = [panel[2], panel[3] - model.title_h];
     let mut dv = content[1] > tcs[1];
@@ -1165,10 +1165,10 @@ fn update_bars(world: &mut World, t: Entity, model: &Model, bars: [Entity; 2]) -
     }
     let mut changed = false;
     for (bar, need, max, page) in [(v, dv, content[1], tcs[1]), (h, dh, content[0], tcs[0])] {
-        let r = world.get::<UiRange>(bar).copied().unwrap_or_default();
+        let r = registry.get::<UiRange>(bar).copied().unwrap_or_default();
         if need {
             put(
-                world,
+                registry,
                 bar,
                 UiRange {
                     min: 0.0,
@@ -1179,13 +1179,13 @@ fn update_bars(world: &mut World, t: Entity, model: &Model, bars: [Entity; 2]) -
             );
         }
         let value = if need { r.value } else { 0.0 };
-        let _ = range::set(world, bar, value, Some(events::CAUSE_API));
-        let c = *world.get::<UiCanvas>(bar).unwrap();
-        changed |= put(world, bar, UiCanvas { visible: need, ..c });
+        let _ = range::set(registry, bar, value, Some(events::CAUSE_API));
+        let c = *registry.get::<UiCanvas>(bar).unwrap();
+        changed |= put(registry, bar, UiCanvas { visible: need, ..c });
     }
-    if let Some(&sbar) = world.get::<UiScrollBar>(v) {
+    if let Some(&sbar) = registry.get::<UiScrollBar>(v) {
         put(
-            world,
+            registry,
             v,
             UiScrollBar {
                 custom_step: model.m.font_h as f64,
@@ -1206,29 +1206,29 @@ fn update_bars(world: &mut World, t: Entity, model: &Model, bars: [Entity; 2]) -
         br[2] - if dv { vmin[0] } else { 0.0 },
         hmin[1],
     ];
-    changed |= place(world, v, v_rect);
-    changed |= place(world, h, h_rect);
+    changed |= place(registry, v, v_rect);
+    changed |= place(registry, h, h_rect);
     changed
 }
 
 /// Godot's `ensure_cursor_is_visible` and `scroll_to_item`: the least scroll (or the centring
 /// one) that shows the row (and the cursor's column).
-fn apply_scroll(world: &mut World, t: Entity, model: &Model, view: &View, bars: [Entity; 2]) {
-    let mut s = state(world, t);
+fn apply_scroll(registry: &mut Registry, t: Entity, model: &Model, view: &View, bars: [Entity; 2]) {
+    let mut s = state(registry, t);
     let screen = [view.content[2], view.content[3] - model.title_h];
-    let set = |world: &mut World, bar: Entity, v: f32| {
-        let _ = range::set(world, bar, v as f64, Some(events::CAUSE_API));
+    let set = |registry: &mut Registry, bar: Entity, v: f32| {
+        let _ = range::set(registry, bar, v as f64, Some(events::CAUSE_API));
     };
-    let vertical = |world: &mut World, r: &Row, center: bool| {
-        let v = bar_value(world, bars[0]) as f32;
+    let vertical = |registry: &mut Registry, r: &Row, center: bool| {
+        let v = bar_value(registry, bars[0]) as f32;
         if center {
-            set(world, bars[0], r.y - ((screen[1] - r.h) / 2.0).max(0.0));
+            set(registry, bars[0], r.y - ((screen[1] - r.h) / 2.0).max(0.0));
         } else if r.h > screen[1] {
-            set(world, bars[0], r.y);
+            set(registry, bars[0], r.y);
         } else if r.y + r.h > v + screen[1] {
-            set(world, bars[0], r.y - screen[1] + r.h);
+            set(registry, bars[0], r.y - screen[1] + r.h);
         } else if r.y < v {
-            set(world, bars[0], r.y);
+            set(registry, bars[0], r.y);
         }
     };
     if s.ensure_visible {
@@ -1236,29 +1236,29 @@ fn apply_scroll(world: &mut World, t: Entity, model: &Model, view: &View, bars: 
         if let Some(r) = s.cursor.and_then(|c| model.row_of(c))
             && s.cursor_column >= 0
         {
-            vertical(world, r, false);
+            vertical(registry, r, false);
             if model.cfg.select_mode != TREE_SELECT_ROW {
                 let c = s.cursor_column as usize;
                 let x: f32 = (0..c).map(|i| view.width(i)).sum();
                 let w = view.width(c);
-                let hv = bar_value(world, bars[1]) as f32;
+                let hv = bar_value(registry, bars[1]) as f32;
                 if w > screen[0] || x < hv {
-                    set(world, bars[1], x);
+                    set(registry, bars[1], x);
                 } else if x + w > hv + screen[0] {
-                    set(world, bars[1], x - screen[0] + w);
+                    set(registry, bars[1], x - screen[0] + w);
                 }
             }
         }
     }
     if let Some(e) = s.scroll_to.take() {
         if let Some(r) = model.row_of(e) {
-            vertical(world, r, s.scroll_center);
+            vertical(registry, r, s.scroll_center);
         }
         s.scroll_center = false;
     }
-    let now = state(world, t);
+    let now = state(registry, t);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             ensure_visible: s.ensure_visible,
@@ -1271,21 +1271,21 @@ fn apply_scroll(world: &mut World, t: Entity, model: &Model, view: &View, bars: 
 
 /// Shows and places the tree's labels: the column titles and one per shown cell text.
 fn place_labels(
-    world: &mut World,
+    registry: &mut Registry,
     t: Entity,
     model: &Model,
     view: &View,
     content_part: Entity,
 ) -> bool {
-    let s = state(world, t);
-    let hover = Hover::shown(world, model, &s);
+    let s = state(registry, t);
+    let hover = Hover::shown(registry, model, &s);
     let clip = view.clip(model);
-    let mut changed = place(world, content_part, clip);
+    let mut changed = place(registry, content_part, clip);
     let mut cells = vec![];
     for r in model.rows.iter().filter(|r| on_screen(model, view, r)) {
         let y = row_y(model, view, r);
         for cb in cell_boxes(model, view, r, y) {
-            let c = content(world, t, model, view, r, &cb, &hover);
+            let c = content(registry, t, model, view, r, &cb, &hover);
             if let Some((rect, align, color)) = c.label {
                 let cell = &r.cells[cb.col];
                 cells.push(Shown {
@@ -1300,13 +1300,13 @@ fn place_labels(
             }
         }
     }
-    let ls = labels(world, content_part, t, TREE_CELL_PART, cells.len());
+    let ls = labels(registry, content_part, t, TREE_CELL_PART, cells.len());
     for (e, s) in ls.into_iter().zip(&cells) {
-        changed |= show_label(world, e, s);
+        changed |= show_label(registry, e, s);
     }
     let mut titles = vec![];
     if model.cfg.column_titles_visible {
-        let tc = color(world, t, "title_button_color");
+        let tc = color(registry, t, "title_button_color");
         let mut x = model.m.panel[0];
         for (c, col) in model.cols.iter().enumerate() {
             let w = view.width(c);
@@ -1329,24 +1329,24 @@ fn place_labels(
             });
         }
     }
-    let ls = labels(world, t, t, TREE_TITLE_PART, titles.len());
+    let ls = labels(registry, t, t, TREE_TITLE_PART, titles.len());
     for (e, s) in ls.into_iter().zip(&titles) {
-        changed |= show_label(world, e, s);
+        changed |= show_label(registry, e, s);
     }
     changed
 }
 
 /// Keeps tree `t`'s parts, measures its rows and places its parts for its current size; with
 /// `settle`, applies a pending scroll. Returns whether anything a layout reads changed.
-fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
-    let [v, h, content_part] = ensure_parts(world, t);
-    forget(world, t);
-    let Some(model) = Model::of(world, t) else {
+fn refresh(registry: &mut Registry, t: Entity, settle: bool) -> bool {
+    let [v, h, content_part] = ensure_parts(registry, t);
+    forget(registry, t);
+    let Some(model) = Model::of(registry, t) else {
         return false;
     };
-    let c = tree_config(world, t).unwrap();
+    let c = tree_config(registry, t).unwrap();
     let mut changed = put(
-        world,
+        registry,
         t,
         UiTree {
             content: model.content,
@@ -1354,44 +1354,44 @@ fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
             ..c
         },
     );
-    changed |= update_bars(world, t, &model, [v, h]);
+    changed |= update_bars(registry, t, &model, [v, h]);
     // A scroll since the last pass (not one the tree applies below) closes the editor.
-    let moved = View::of(world, t, &model, [v, h]).offset.map(|o| o as i32) != c.scroll;
-    let hidden = world
+    let moved = View::of(registry, t, &model, [v, h]).offset.map(|o| o as i32) != c.scroll;
+    let hidden = registry
         .get::<UiGlobal>(t)
         .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE == 0);
     if moved || hidden {
-        super::tree_edit::hide(world, t);
+        super::tree_edit::hide(registry, t);
     }
     if settle {
-        let view = View::of(world, t, &model, [v, h]);
-        apply_scroll(world, t, &model, &view, [v, h]);
+        let view = View::of(registry, t, &model, [v, h]);
+        apply_scroll(registry, t, &model, &view, [v, h]);
     }
-    let view = View::of(world, t, &model, [v, h]);
-    let c = tree_config(world, t).unwrap();
+    let view = View::of(registry, t, &model, [v, h]);
+    let c = tree_config(registry, t).unwrap();
     let scroll = view.offset.map(|o| o as i32);
-    changed |= put(world, t, UiTree { scroll, ..c });
-    changed |= place_labels(world, t, &model, &view, content_part);
+    changed |= put(registry, t, UiTree { scroll, ..c });
+    changed |= place_labels(registry, t, &model, &view, content_part);
     changed
 }
 
 /// Before layout: applies what tree editors reported, keeps every tree's parts and rows,
 /// forgets the hover once the pointer left.
-pub(crate) fn sync(world: &mut World) {
-    super::tree_edit::react(world);
+pub(crate) fn sync(registry: &mut Registry) {
+    super::tree_edit::react(registry);
     // shortcut: every item of every tree is walked a few times a frame; follow the item change
     // logs when trees get long.
-    for (t, _) in all::<UiTree>(world) {
-        if world.get::<UiNode>(t).is_none() {
+    for (t, _) in all::<UiTree>(registry) {
+        if registry.get::<UiNode>(t).is_none() {
             continue;
         }
-        let inside = world
+        let inside = registry
             .get::<UiState>(t)
             .is_some_and(|st| st.flags & STATE_HOVERED != 0);
         if !inside {
-            let s = state(world, t);
+            let s = state(registry, t);
             put(
-                world,
+                registry,
                 t,
                 UiTreeState {
                     hovered: None,
@@ -1402,25 +1402,25 @@ pub(crate) fn sync(world: &mut World) {
                 },
             );
         }
-        let focus_seen = world
+        let focus_seen = registry
             .get::<UiState>(t)
             .is_some_and(|st| st.flags & STATE_FOCUSED != 0);
-        let s = state(world, t);
-        put(world, t, UiTreeState { focus_seen, ..s });
-        repeat_spinner(world, t);
-        drop_tick(world, t);
-        refresh(world, t, false);
+        let s = state(registry, t);
+        put(registry, t, UiTreeState { focus_seen, ..s });
+        repeat_spinner(registry, t);
+        drop_tick(registry, t);
+        refresh(registry, t, false);
     }
 }
 
 /// After layout: sets the bars for the new size, applies a pending scroll and places the parts
 /// again. Returns whether anything a layout reads changed.
-pub(crate) fn after_layout(world: &mut World) -> bool {
+pub(crate) fn after_layout(registry: &mut Registry) -> bool {
     let mut changed = false;
-    for (t, _) in all::<UiTree>(world) {
-        if world.get::<UiNode>(t).is_some() {
-            changed |= refresh(world, t, true);
-            super::tree_edit::place(world, t);
+    for (t, _) in all::<UiTree>(registry) {
+        if registry.get::<UiNode>(t).is_some() {
+            changed |= refresh(registry, t, true);
+            super::tree_edit::place(registry, t);
         }
     }
     changed
@@ -1570,10 +1570,10 @@ fn item_under(model: &Model, view: &View, p: [f32; 2]) -> Option<(Entity, i32)> 
     Some((model.rows[ri].item, col))
 }
 
-fn snapshot(world: &World, t: Entity) -> Option<(Model, View, [Entity; 3])> {
-    let parts = find_parts(world, t)?;
-    let model = Model::of(world, t)?;
-    let view = View::of(world, t, &model, [parts[0], parts[1]]);
+fn snapshot(registry: &Registry, t: Entity) -> Option<(Model, View, [Entity; 3])> {
+    let parts = find_parts(registry, t)?;
+    let model = Model::of(registry, t)?;
+    let view = View::of(registry, t, &model, [parts[0], parts[1]]);
     Some((model, view, parts))
 }
 
@@ -1582,8 +1582,8 @@ fn inside(view: &View, p: [f32; 2]) -> bool {
 }
 
 /// The item of tree `t` at point `p` of its rect space (Godot's `get_item_at_position`).
-pub fn tree_item_at_position(world: &World, t: Entity, p: [f32; 2]) -> Option<Entity> {
-    let (model, view, _) = snapshot(world, t)?;
+pub fn tree_item_at_position(registry: &Registry, t: Entity, p: [f32; 2]) -> Option<Entity> {
+    let (model, view, _) = snapshot(registry, t)?;
     if !inside(&view, p) {
         return None;
     }
@@ -1591,8 +1591,8 @@ pub fn tree_item_at_position(world: &World, t: Entity, p: [f32; 2]) -> Option<En
 }
 
 /// The column of tree `t` at point `p`, -1 for none (Godot's `get_column_at_position`).
-pub fn tree_column_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
-    let Some((model, view, _)) = snapshot(world, t) else {
+pub fn tree_column_at_position(registry: &Registry, t: Entity, p: [f32; 2]) -> i32 {
+    let Some((model, view, _)) = snapshot(registry, t) else {
         return -1;
     };
     if !inside(&view, p) {
@@ -1603,8 +1603,8 @@ pub fn tree_column_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
 
 /// The id of the cell button of tree `t` at point `p`, -1 for none (Godot's
 /// `get_button_id_at_position`).
-pub fn tree_button_id_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
-    let Some((model, view, _)) = snapshot(world, t) else {
+pub fn tree_button_id_at_position(registry: &Registry, t: Entity, p: [f32; 2]) -> i32 {
+    let Some((model, view, _)) = snapshot(registry, t) else {
         return -1;
     };
     if !inside(&view, p) {
@@ -1620,9 +1620,9 @@ pub fn tree_button_id_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 
 
 /// The rect of item `e` in its tree's rect space (Godot's `get_item_area_rect`): its whole
 /// row with `col` -1, else the column's cell, or with `button` that button of the cell.
-pub fn tree_item_rect(world: &World, e: Entity, col: i32, button: i32) -> Result<[f32; 4], String> {
-    let t = item_tree(world, e).ok_or("the entity is no item of a tree")?;
-    let (model, view, _) = snapshot(world, t).ok_or("the tree is not laid out")?;
+pub fn tree_item_rect(registry: &Registry, e: Entity, col: i32, button: i32) -> Result<[f32; 4], String> {
+    let t = item_tree(registry, e).ok_or("the entity is no item of a tree")?;
+    let (model, view, _) = snapshot(registry, t).ok_or("the tree is not laid out")?;
     let n = model.cols.len() as i32;
     if col != -1 && !(0..n).contains(&col) {
         return Err(format!("column {col} is out of range"));
@@ -1671,28 +1671,28 @@ pub fn tree_item_rect(world: &World, e: Entity, col: i32, button: i32) -> Result
 // ---- drag and drop ----
 
 /// The drag in progress, if any.
-fn drag(world: &World) -> UiDrag {
-    let s = world.find_singleton(UI);
-    s.and_then(|s| world.get::<UiDrag>(s))
+fn drag(registry: &Registry) -> UiDrag {
+    let s = registry.find_singleton(UI);
+    s.and_then(|s| registry.get::<UiDrag>(s))
         .copied()
         .unwrap_or_default()
 }
 
 /// Whether a drag is in progress and the tree shows where it would drop.
-fn dropping(world: &World, model: &Model) -> bool {
-    model.cfg.drop_mode_flags != 0 && drag(world).dragging
+fn dropping(registry: &Registry, model: &Model) -> bool {
+    model.cfg.drop_mode_flags != 0 && drag(registry).dragging
 }
 
 /// How deep item `e` is: its ancestors, without a hidden root.
-fn depth(world: &World, model: &Model, e: Entity) -> i32 {
+fn depth(registry: &Registry, model: &Model, e: Entity) -> i32 {
     let mut d = 0;
-    let mut at = item_parent(world, e);
+    let mut at = item_parent(registry, e);
     while let Some(p) = at {
         if Some(p) == model.root && model.cfg.hide_root {
             break;
         }
         d += 1;
-        at = item_parent(world, p);
+        at = item_parent(registry, p);
     }
     d
 }
@@ -1701,7 +1701,7 @@ fn depth(world: &World, model: &Model, e: Entity) -> i32 {
 /// on and its section (-1 before it, 0 on it, 1 after it, 2 as its first child). Pointing into
 /// the indentation of an item's ancestors targets the ancestor at that depth, after it.
 fn drop_at(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     model: &Model,
     view: &View,
@@ -1717,7 +1717,7 @@ fn drop_at(
         .rows
         .iter()
         .find(|r| pos[1] >= r.y && pos[1] < r.y + r.h)?;
-    let d = depth(world, model, r.item);
+    let d = depth(registry, model, r.item);
     let target = if flags == TREE_DROP_ON_ITEM {
         d
     } else {
@@ -1725,10 +1725,10 @@ fn drop_at(
     };
     let found = if target < d {
         let mut x = r.item;
-        while depth(world, model, x) > target {
-            x = item_parent(world, x)?;
+        while depth(registry, model, x) > target {
+            x = item_parent(registry, x)?;
         }
-        item_parent(world, x)?;
+        item_parent(registry, x)?;
         (x, 1)
     } else {
         let (y, h) = (pos[1] - r.y, r.h);
@@ -1736,7 +1736,7 @@ fn drop_at(
         if !r.kids {
             start += if r.no_folding { m.hsep } else { m.item_margin };
         }
-        let has_parent = item_parent(world, r.item).is_some();
+        let has_parent = item_parent(registry, r.item).is_some();
         let side = |below: bool| has_parent.then_some(if below { 1 } else { -1 });
         let section = match flags {
             TREE_DROP_ON_ITEM => Some(0),
@@ -1758,17 +1758,17 @@ fn drop_at(
         (r.item, section)
     };
     // A drag of the tree's own selection drops nowhere inside a selected item.
-    let d = drag(world);
+    let d = drag(registry);
     if d.dragging && d.source == Some(t) {
-        let mut at = item_parent(world, found.0);
+        let mut at = item_parent(registry, found.0);
         while let Some(a) = at {
-            if item_cells(world, a)
+            if item_cells(registry, a)
                 .iter()
                 .any(|c| c.selectable && c.selected)
             {
                 return None;
             }
-            at = item_parent(world, a);
+            at = item_parent(registry, a);
         }
     }
     Some(found)
@@ -1777,65 +1777,65 @@ fn drop_at(
 /// The item and section a drag at point `p` of tree `t` (its rect space) would drop on, with
 /// the tree's drop mode; none without one.
 pub fn tree_drop_target_at_position(
-    world: &World,
+    registry: &Registry,
     t: Entity,
     p: [f32; 2],
 ) -> Option<(Entity, i32)> {
-    let (model, view, _) = snapshot(world, t)?;
-    drop_at(world, t, &model, &view, p)
+    let (model, view, _) = snapshot(registry, t)?;
+    drop_at(registry, t, &model, &view, p)
 }
 
 /// The drop section at point `p` of tree `t` (Godot's `get_drop_section_at_position`): -1
 /// before the item there, 0 on it, 1 after it, 2 as its first child, `TREE_DROP_NONE` where a
 /// drag would not drop or without a drop mode.
-pub fn tree_drop_section_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
-    tree_drop_target_at_position(world, t, p).map_or(TREE_DROP_NONE, |x| x.1)
+pub fn tree_drop_section_at_position(registry: &Registry, t: Entity, p: [f32; 2]) -> i32 {
+    tree_drop_target_at_position(registry, t, p).map_or(TREE_DROP_NONE, |x| x.1)
 }
 
 /// Each frame before layout, during a drag: where it would drop on tree `t`, unfolding a folded
 /// row it rests on for `dragging_unfold_wait_msec`, and scrolling while the pointer is within
 /// `scroll_border` of an edge (`scroll_speed` units a second per unit in the border).
-fn drop_tick(world: &mut World, t: Entity) {
-    let d = drag(world);
-    let mut s = state(world, t);
+fn drop_tick(registry: &mut Registry, t: Entity) {
+    let d = drag(registry);
+    let mut s = state(registry, t);
     if !d.dragging && s.drop_item.is_none() && s.drop_section == TREE_DROP_NONE {
         return;
     }
-    let cfg = tree_config(world, t).unwrap();
-    let at = input::drag_pointer(world);
+    let cfg = tree_config(registry, t).unwrap();
+    let at = input::drag_pointer(registry);
     let p = if d.dragging {
-        input::local_point(world, t, at)
+        input::local_point(registry, t, at)
     } else {
         None
     };
     if d.dragging && d.source == Some(t) {
         s.deferred = None;
     }
-    let found = p.and_then(|p| tree_drop_target_at_position(world, t, p));
+    let found = p.and_then(|p| tree_drop_target_at_position(registry, t, p));
     let item = found.map(|x| x.0);
-    let tm = now(world);
+    let tm = now(registry);
     if item != s.drop_item {
         s.drop_item = item;
         s.drop_since = tm;
     }
     s.drop_section = found.map_or(TREE_DROP_NONE, |x| x.1);
-    let wait = int(world, t, "dragging_unfold_wait_msec") as f64 / 1000.0;
+    let wait = int(registry, t, "dragging_unfold_wait_msec") as f64 / 1000.0;
     let unfold = item.filter(|_| {
         cfg.enable_drag_unfolding && matches!(s.drop_section, 0 | 2) && tm - s.drop_since >= wait
     });
     if unfold.is_some() {
         s.drop_since = f64::INFINITY;
     }
-    put(world, t, s);
+    put(registry, t, s);
     if let Some(e) = unfold {
-        let _ = collapse(world, e, false, events::CAUSE_POINTER);
+        let _ = collapse(registry, e, false, events::CAUSE_POINTER);
     }
-    let speed = int(world, t, "scroll_speed");
-    let (Some(p), Some([v, h, _])) = (p.filter(|_| speed > 0.0), find_parts(world, t)) else {
+    let speed = int(registry, t, "scroll_speed");
+    let (Some(p), Some([v, h, _])) = (p.filter(|_| speed > 0.0), find_parts(registry, t)) else {
         return;
     };
-    let size = size_of(world, t);
-    let b = int(world, t, "scroll_border");
+    let size = size_of(registry, t);
+    let b = int(registry, t, "scroll_border");
     if p[0] < -b || p[1] < -b || p[0] >= size[0] + b || p[1] >= size[1] + b {
         return;
     }
@@ -1848,16 +1848,16 @@ fn drop_tick(world: &mut World, t: Entity) {
             0.0
         }
     };
-    let core = world.find_singleton(luna_ecs::CORE);
+    let core = registry.find_singleton(luna_ecs::CORE);
     let delta = core
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta) as f32;
-    let scroll = tree_scroll(world, t);
+    let scroll = tree_scroll(registry, t);
     let by = [edge(p[0], size[0]), edge(p[1], size[1])].map(|o| o * speed * delta);
     for (bar, i) in [(h, 0), (v, 1)] {
         if by[i] != 0.0 {
             let to = (scroll[i] + by[i]) as f64;
-            let _ = range::set(world, bar, to, Some(events::CAUSE_POINTER));
+            let _ = range::set(registry, bar, to, Some(events::CAUSE_POINTER));
         }
     }
 }
@@ -1865,12 +1865,12 @@ fn drop_tick(world: &mut World, t: Entity) {
 /// Where a drag would drop on the content part of tree `t` (its own space): on items only an
 /// outline of the row's first cell, else a line before or after the row (after its shown
 /// children), or below it from its fold arrow for a drop into it.
-fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut DrawList) {
-    let s = state(world, t);
+fn drop_indicator(registry: &Registry, t: Entity, model: &Model, view: &View, d: &mut DrawList) {
+    let s = state(registry, t);
     let Some(r) = s
         .drop_item
         .and_then(|e| model.row_of(e))
-        .filter(|_| dropping(world, model))
+        .filter(|_| dropping(registry, model))
     else {
         return;
     };
@@ -1891,8 +1891,8 @@ fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut 
         d.line([a, y - clip[1]], [b, y - clip[1]], color, w, false);
     };
     if model.cfg.drop_mode_flags == TREE_DROP_ON_ITEM {
-        let c = color(world, t, "drop_on_item_color");
-        let w = int(world, t, "children_hl_line_width");
+        let c = color(registry, t, "drop_on_item_color");
+        let w = int(registry, t, "children_hl_line_width");
         let x0 = r.x + fold(r.no_folding, 0.0) - view.offset[0] + draw_x;
         let x1 = x0 + view.width(0) - (r.x + fold(r.no_folding, 0.0));
         line(d, x0, x1, y, c, w);
@@ -1903,9 +1903,9 @@ fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut 
         }
         return;
     }
-    let c = color(world, t, "drop_position_color");
-    let w = int(world, t, "parent_hl_line_width");
-    let arrow = icon_size(world, t, "arrow")[0];
+    let c = color(registry, t, "drop_position_color");
+    let w = int(registry, t, "parent_hl_line_width");
+    let arrow = icon_size(registry, t, "arrow")[0];
     let at = model.rows.iter().position(|x| x.item == r.item).unwrap();
     let below: f32 = model.rows[at + 1..]
         .iter()
@@ -1920,10 +1920,10 @@ fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut 
             line(d, x, end, y + r.h + extra, c, w);
         }
         section => {
-            let Some(parent) = item_parent(world, r.item) else {
+            let Some(parent) = item_parent(registry, r.item) else {
                 return;
             };
-            let no_folding = model.cfg.hide_folding || row(world, parent).disable_folding;
+            let no_folding = model.cfg.hide_folding || row(registry, parent).disable_folding;
             let x = r.x - m.item_margin + fold(no_folding, arrow) - view.offset[0] + draw_x;
             let ly = if section == 1 { y + r.h + below } else { y };
             line(d, x, end, ly, c, w);
@@ -1950,8 +1950,8 @@ fn key_cause(r: &InputEvent) -> u32 {
 }
 
 /// Godot's `_determine_hovered_item` at tree-space `p`.
-fn hover(world: &mut World, t: Entity, model: &Model, view: &View, p: [f32; 2]) {
-    let mut s = state(world, t);
+fn hover(registry: &mut Registry, t: Entity, model: &Model, view: &View, p: [f32; 2]) {
+    let mut s = state(registry, t);
     s.hovered_title = -1;
     if model.cfg.column_titles_visible {
         let mut pos = p;
@@ -1979,55 +1979,55 @@ fn hover(world: &mut World, t: Entity, model: &Model, view: &View, p: [f32; 2]) 
         s.hovered_column = found.map_or(-1, |x| x.1);
         s.hovered_button = found.map_or(-1, |x| x.2);
     }
-    put(world, t, s);
+    put(registry, t, s);
 }
 
 /// Pointer input on tree `e` (Godot's `gui_input` for the mouse): motion tracks the hovered
 /// cell, presses fold, select and press buttons, releases finish them, the wheel and pan
 /// gestures scroll. Returns whether it took the event.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
-    if world.get::<UiTree>(e).is_none() {
+pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
+    if registry.get::<UiTree>(e).is_none() {
         return false;
     }
-    let Some(p) = input::local_point(world, e, at) else {
+    let Some(p) = input::local_point(registry, e, at) else {
         return false;
     };
-    let Some((model, view, [v, h, _])) = snapshot(world, e) else {
+    let Some((model, view, [v, h, _])) = snapshot(registry, e) else {
         return false;
     };
     let cause = pointer_cause(r);
     match r.kind {
         INPUT_POINTER_MOVED => {
-            hover(world, e, &model, &view, p);
-            range_drag(world, e, p, cause);
+            hover(registry, e, &model, &view, p);
+            range_drag(registry, e, p, cause);
             false
         }
         INPUT_MOUSE_BUTTON => {
-            let button = button_index(world, r.code);
+            let button = button_index(registry, r.code);
             if button != 1 && button != 2 {
                 return false;
             }
             if r.flags & INPUT_PRESSED == 0 {
-                release(world, e, &model, &view, button, p, cause);
+                release(registry, e, &model, &view, button, p, cause);
             } else {
-                press(world, e, &model, &view, button, p, at, cause);
+                press(registry, e, &model, &view, button, p, at, cause);
             }
             false
         }
         INPUT_WHEEL => {
-            let shift = modifiers(world) & MOD_SHIFT != 0;
+            let shift = modifiers(registry) & MOD_SHIFT != 0;
             let mut moved = false;
-            let mut by = |world: &mut World, horizontal: bool, pages: f64| {
+            let mut by = |registry: &mut Registry, horizontal: bool, pages: f64| {
                 let bar = if horizontal { h } else { v };
-                let rg = world.get::<UiRange>(bar).copied().unwrap_or_default();
+                let rg = registry.get::<UiRange>(bar).copied().unwrap_or_default();
                 let to = rg.value + rg.page * pages;
-                moved |= range::set(world, bar, to, Some(cause)).unwrap_or(false);
+                moved |= range::set(registry, bar, to, Some(cause)).unwrap_or(false);
             };
             if r.dy != 0.0 {
-                by(world, shift, -r.dy as f64 / 8.0);
+                by(registry, shift, -r.dy as f64 / 8.0);
             }
             if r.dx != 0.0 {
-                by(world, !shift, r.dx as f64 / 8.0);
+                by(registry, !shift, r.dx as f64 / 8.0);
             }
             moved
         }
@@ -2035,9 +2035,9 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
             let mut moved = false;
             let dx = if view.rtl { -r.dx } else { r.dx };
             for (bar, d) in [(v, r.dy), (h, dx)] {
-                let rg = world.get::<UiRange>(bar).copied().unwrap_or_default();
+                let rg = registry.get::<UiRange>(bar).copied().unwrap_or_default();
                 let to = rg.value + rg.page * d as f64 / 8.0;
-                moved |= range::set(world, bar, to, Some(cause)).unwrap_or(false);
+                moved |= range::set(registry, bar, to, Some(cause)).unwrap_or(false);
             }
             moved
         }
@@ -2045,37 +2045,37 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     }
 }
 
-fn clear_search(world: &mut World, t: Entity) {
-    let id = world.register_blob(SEARCH_BLOB);
-    if world.blob(t, id).is_some_and(|b| !b.is_empty()) {
-        world.set_blob(t, id, vec![]);
+fn clear_search(registry: &mut Registry, t: Entity) {
+    let id = registry.register_blob(SEARCH_BLOB);
+    if registry.blob(t, id).is_some_and(|b| !b.is_empty()) {
+        registry.set_blob(t, id, vec![]);
     }
 }
 
-fn count_selected(world: &World, t: Entity) -> usize {
+fn count_selected(registry: &Registry, t: Entity) -> usize {
     let mut n = 0;
-    let mut at = tree_root(world, t);
+    let mut at = tree_root(registry, t);
     while let Some(e) = at {
-        n += item_cells(world, e)
+        n += item_cells(registry, e)
             .iter()
             .filter(|c| c.selectable && c.selected)
             .count();
-        at = next_in_tree(world, e, false);
+        at = next_in_tree(registry, e, false);
     }
     n
 }
 
-fn cursor_event(world: &mut World, t: Entity, kind: &str, cause: u32) {
-    let c = tree_cursor(world, t);
+fn cursor_event(registry: &mut Registry, t: Entity, kind: &str, cause: u32) {
+    let c = tree_cursor(registry, t);
     let col = c.map_or(-1, |c| c.1 as i64);
-    emit(world, t, kind, cause, c.map(|c| c.0), [col, 0], [0.0; 2]);
+    emit(registry, t, kind, cause, c.map(|c| c.0), [col, 0], [0.0; 2]);
 }
 
 /// A left or right press at tree-space `p` (Godot's press handling and
 /// `propagate_mouse_event`, in their order).
 #[allow(clippy::too_many_arguments)]
 fn press(
-    world: &mut World,
+    registry: &mut Registry,
     t: Entity,
     model: &Model,
     view: &View,
@@ -2085,8 +2085,8 @@ fn press(
     cause: u32,
 ) {
     let cfg = model.cfg;
-    let mut s = state(world, t);
-    let tm = now(world);
+    let mut s = state(registry, t);
+    let tm = now(registry);
     let mut double = false;
     if button == 1 {
         let near = (at[0] - s.click_at[0]).hypot(at[1] - s.click_at[1]) < DOUBLE_CLICK_DISTANCE;
@@ -2099,7 +2099,7 @@ fn press(
     s.pressed_item = None;
     s.pressed_title = -1;
     s.pressed_button = -1;
-    put(world, t, s);
+    put(registry, t, s);
     let mut pos = p;
     if view.rtl {
         pos[0] = view.size[0] - pos[0] - 1.0;
@@ -2114,9 +2114,9 @@ fn press(
             for c in 0..model.cols.len() {
                 len += view.width(c);
                 if pos[0] < len {
-                    let s = state(world, t);
+                    let s = state(registry, t);
                     put(
-                        world,
+                        registry,
                         t,
                         UiTreeState {
                             pressed_title: c as i32,
@@ -2129,15 +2129,15 @@ fn press(
             return;
         }
     }
-    let empty = |world: &mut World| {
-        emit(world, t, "empty_clicked", cause, None, [0, button], p);
+    let empty = |registry: &mut Registry| {
+        emit(registry, t, "empty_clicked", cause, None, [0, button], p);
     };
     let Some(root) = model.root else {
-        empty(world);
+        empty(registry);
         return;
     };
-    if cfg.hide_root && item_children(world, root).is_empty() {
-        empty(world);
+    if cfg.hide_root && item_children(registry, root).is_empty() {
+        empty(registry);
         return;
     }
     let pp = [pos[0] + view.offset[0], pos[1] + view.offset[1]];
@@ -2148,26 +2148,26 @@ fn press(
         match row_at(model, pp[1]) {
             Some(r) => {
                 (handled, activated) =
-                    row_press(world, t, model, view, r, button, pp, p, double, cause);
+                    row_press(registry, t, model, view, r, button, pp, p, double, cause);
             }
-            None if row(world, root).visible => empty(world),
+            None if row(registry, root).visible => empty(registry),
             None => {}
         }
     }
-    let shift = modifiers(world) & MOD_SHIFT != 0;
-    let command = command_held(world);
-    let on_button = state(world, t).pressed_item.is_some();
+    let shift = modifiers(registry) & MOD_SHIFT != 0;
+    let command = command_held(registry);
+    let on_button = state(registry, t).pressed_item.is_some();
     if double && !on_button && item_under(model, view, p).is_some() {
-        cursor_event(world, t, "item_icon_double_clicked", cause);
+        cursor_event(registry, t, "item_icon_double_clicked", cause);
     }
     if button == 2 {
         return;
     }
     if !handled && item_under(model, view, p).is_none() && !shift && !command {
-        emit(world, t, "nothing_selected", cause, None, [0; 2], [0.0; 2]);
+        emit(registry, t, "nothing_selected", cause, None, [0; 2], [0.0; 2]);
     }
     if activated {
-        cursor_event(world, t, "item_activated", cause);
+        cursor_event(registry, t, "item_activated", cause);
     }
 }
 
@@ -2175,7 +2175,7 @@ fn press(
 /// activates the item.
 #[allow(clippy::too_many_arguments)]
 fn row_press(
-    world: &mut World,
+    registry: &mut Registry,
     t: Entity,
     model: &Model,
     view: &View,
@@ -2187,17 +2187,17 @@ fn row_press(
     cause: u32,
 ) -> (bool, bool) {
     let cfg = model.cfg;
-    let shift = modifiers(world) & MOD_SHIFT != 0;
-    let fold = |world: &mut World| {
-        let collapsed = !row(world, r.item).collapsed;
+    let shift = modifiers(registry) & MOD_SHIFT != 0;
+    let fold = |registry: &mut Registry| {
+        let collapsed = !row(registry, r.item).collapsed;
         let _ = if cfg.enable_recursive_folding && shift {
-            collapse_recursive(world, r.item, collapsed, cause)
+            collapse_recursive(registry, r.item, collapsed, cause)
         } else {
-            collapse(world, r.item, collapsed, cause)
+            collapse(registry, r.item, collapsed, cause)
         };
     };
     if r.kids && !r.no_folding && pp[0] < r.x + model.m.item_margin {
-        fold(world);
+        fold(registry);
         return (false, false);
     }
     let x_limit = view.content[2] + view.offset[0];
@@ -2212,9 +2212,9 @@ fn row_press(
         if bt.disabled || item_under(model, view, p).is_none() {
             return (false, false);
         }
-        let s = state(world, t);
+        let s = state(registry, t);
         put(
-            world,
+            registry,
             t,
             UiTreeState {
                 pressed_item: Some(r.item),
@@ -2228,50 +2228,50 @@ fn row_press(
         return (false, false);
     }
     if !r.no_folding && !cell.editable && !cell.selectable && r.kids {
-        fold(world);
+        fold(registry);
         return (false, false);
     }
     let already = cell.selected;
-    let already_cursor = tree_cursor(world, t) == Some((r.item, col));
+    let already_cursor = tree_cursor(registry, t) == Some((r.item, col));
     if button == 1 || button == 2 && cfg.allow_rmb_select {
         if double
             && (!cell.editable || cell.mode == CELL_MODE_CUSTOM || cell.mode == CELL_MODE_ICON)
         {
-            clear_search(world, t);
+            clear_search(registry, t);
             return (false, true);
         }
         if cell.selectable {
             let multi = cfg.select_mode == TREE_SELECT_MULTI;
-            let command = command_held(world);
-            let mouse = |world: &mut World| {
+            let command = command_held(registry);
+            let mouse = |registry: &mut Registry| {
                 let i = [col as i64, button];
-                emit(world, t, "item_mouse_selected", cause, Some(r.item), i, p);
+                emit(registry, t, "item_mouse_selected", cause, Some(r.item), i, p);
             };
-            let multi_ev = |world: &mut World, on: i64| {
+            let multi_ev = |registry: &mut Registry, on: i64| {
                 let i = [col as i64, on];
-                emit(world, t, "multi_selected", cause, Some(r.item), i, [0.0; 2]);
+                emit(registry, t, "multi_selected", cause, Some(r.item), i, [0.0; 2]);
             };
             if multi && command {
                 if cell.selected && button == 1 {
-                    deselect_as(world, t, &cfg, r.item, c);
-                    multi_ev(world, 0);
+                    deselect_as(registry, t, &cfg, r.item, c);
+                    multi_ev(registry, 0);
                 } else {
-                    select_cell_as(world, t, &cfg, r.item, c, true, cause);
-                    multi_ev(world, 1);
-                    mouse(world);
+                    select_cell_as(registry, t, &cfg, r.item, c, true, cause);
+                    multi_ev(registry, 1);
+                    mouse(registry);
                 }
             } else {
-                let cursor = state(world, t).cursor;
+                let cursor = state(registry, t).cursor;
                 if multi && shift && cursor.is_some() && cursor != Some(r.item) {
-                    select_range(world, t, &cfg, r.item, c, cause);
-                    mouse(world);
-                } else if multi && count_selected(world, t) > 1 && button != 2 {
+                    select_range(registry, t, &cfg, r.item, c, cause);
+                    mouse(registry);
+                } else if multi && count_selected(registry, t) > 1 && button != 2 {
                     if !already {
-                        select_alone(world, t, &cfg, r.item, c, cause);
+                        select_alone(registry, t, &cfg, r.item, c, cause);
                     }
-                    let s = state(world, t);
+                    let s = state(registry, t);
                     put(
-                        world,
+                        registry,
                         t,
                         UiTreeState {
                             deferred: Some(r.item),
@@ -2281,9 +2281,9 @@ fn row_press(
                     );
                 } else {
                     if button != 2 || !cell.selected {
-                        select_alone(world, t, &cfg, r.item, c, cause);
+                        select_alone(registry, t, &cfg, r.item, c, cause);
                     }
-                    mouse(world);
+                    mouse(registry);
                 }
             }
         }
@@ -2293,20 +2293,20 @@ fn row_press(
     }
     // Godot's editing by mode: what the press edits now, and whether its release opens the
     // editor.
-    let selected = item_cell(world, r.item, col).map_or(cell.selected, |c| c.selected);
+    let selected = item_cell(registry, r.item, col).map_or(cell.selected, |c| c.selected);
     let mut bring = if cfg.allow_reselect {
         selected && already
     } else {
         selected
     };
     let multi = cfg.select_mode == TREE_SELECT_MULTI;
-    let focusing = !state(world, t).focus_seen;
-    let edited = |world: &mut World| {
+    let focusing = !state(registry, t).focus_seen;
+    let edited = |registry: &mut Registry| {
         let i = [col as i64, 0];
-        emit(world, t, "item_edited", cause, Some(r.item), i, [0.0; 2]);
+        emit(registry, t, "item_edited", cause, Some(r.item), i, [0.0; 2]);
         let i = [col as i64, button];
         emit(
-            world,
+            registry,
             t,
             "custom_item_clicked",
             cause,
@@ -2318,12 +2318,12 @@ fn row_press(
     match cell.mode {
         CELL_MODE_STRING => bring &= !(multi && (focusing || !already_cursor)),
         CELL_MODE_CHECK => {
-            let _ = set_item_checked(world, r.item, col, !cell.checked);
-            edited(world);
+            let _ = set_item_checked(registry, r.item, col, !cell.checked);
+            edited(registry);
             return (true, false);
         }
         CELL_MODE_RANGE if !r.texts[c].is_empty() => {
-            super::tree_edit::open_menu(world, t, r.item, c);
+            super::tree_edit::open_menu(registry, t, r.item, c);
             return (true, false);
         }
         CELL_MODE_RANGE => {
@@ -2331,18 +2331,18 @@ fn row_press(
                 let up = pp[1] - r.y < r.h / 2.0;
                 let value = match button {
                     1 => {
-                        let s = state(world, t);
+                        let s = state(registry, t);
                         if s.range_item.is_some() && s.range_up != up {
                             return (true, false);
                         }
                         put(
-                            world,
+                            registry,
                             t,
                             UiTreeState {
                                 range_item: Some(r.item),
                                 range_column: col,
                                 range_up: up,
-                                range_time: now(world) + RANGE_REPEAT_DELAY,
+                                range_time: now(registry) + RANGE_REPEAT_DELAY,
                                 ..s
                             },
                         );
@@ -2351,22 +2351,22 @@ fn row_press(
                     _ if up => cell.max,
                     _ => cell.min,
                 };
-                let _ = set_item_range(world, r.item, col, value);
-                edited(world);
+                let _ = set_item_range(registry, r.item, col, value);
+                edited(registry);
                 return (true, false);
             }
             bring &= !(multi && focusing);
         }
         CELL_MODE_ICON => bring = false,
         _ => {
-            let arrow_w = icon_size(world, t, "select_arrow")[0];
+            let arrow_w = icon_size(registry, t, "select_arrow")[0];
             let on_arrow = cx > col_width - arrow_w;
             if on_arrow || !cell.custom_button {
                 let arrow = cx >= col_width - r.h / 2.0;
-                super::tree_edit::custom_popup(world, t, r.item, c, arrow, cause);
+                super::tree_edit::custom_popup(registry, t, r.item, c, arrow, cause);
             }
             if !cell.custom_button || !on_arrow {
-                edited(world);
+                edited(registry);
             }
             return (true, false);
         }
@@ -2374,9 +2374,9 @@ fn row_press(
     if !bring || button != 1 {
         return (false, false);
     }
-    let s = state(world, t);
+    let s = state(registry, t);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             edit_press: true,
@@ -2391,27 +2391,27 @@ fn row_press(
 
 /// Steps a held spinner of a numeric range cell again once its repeat time came (Godot's
 /// range click timer: first after 0.6 s, then every 0.05 s).
-fn repeat_spinner(world: &mut World, t: Entity) {
-    let s = state(world, t);
-    let Some(e) = s.range_item.filter(|_| now(world) >= s.range_time) else {
+fn repeat_spinner(registry: &mut Registry, t: Entity) {
+    let s = state(registry, t);
+    let Some(e) = s.range_item.filter(|_| now(registry) >= s.range_time) else {
         return;
     };
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             range_time: s.range_time + RANGE_REPEAT,
             ..s
         },
     );
-    let Ok(cell) = item_cell(world, e, s.range_column) else {
+    let Ok(cell) = item_cell(registry, e, s.range_column) else {
         return;
     };
     let step = if s.range_up { cell.step } else { -cell.step };
-    let _ = set_item_range(world, e, s.range_column, cell.value + step);
+    let _ = set_item_range(registry, e, s.range_column, cell.value + step);
     let i = [s.range_column as i64, 0];
     emit(
-        world,
+        registry,
         t,
         "item_edited",
         events::CAUSE_POINTER,
@@ -2421,7 +2421,7 @@ fn repeat_spinner(world: &mut World, t: Entity) {
     );
     let i = [s.range_column as i64, 1];
     emit(
-        world,
+        registry,
         t,
         "custom_item_clicked",
         events::CAUSE_POINTER,
@@ -2433,12 +2433,12 @@ fn repeat_spinner(world: &mut World, t: Entity) {
 
 /// Pointer motion at tree-space `p` while a press on a numeric range cell waits for its
 /// release: past 2 units it drags the value, `step · |dy|^1.8 · 0.1` per motion (up raises).
-fn range_drag(world: &mut World, t: Entity, p: [f32; 2], cause: u32) {
-    let s = state(world, t);
+fn range_drag(registry: &mut Registry, t: Entity, p: [f32; 2], cause: u32) {
+    let s = state(registry, t);
     let Some(e) = s.edit_item.filter(|_| s.edit_press) else {
         return;
     };
-    let Ok(cell) = item_cell(world, e, s.edit_column) else {
+    let Ok(cell) = item_cell(registry, e, s.edit_column) else {
         return;
     };
     if cell.mode != CELL_MODE_RANGE {
@@ -2455,21 +2455,21 @@ fn range_drag(world: &mut World, t: Entity, p: [f32; 2], cause: u32) {
         let dy = -(p[1] - s.edit_at[1]) as f64;
         let diff = dy.abs().powf(1.8) * dy.signum() * 0.1;
         n.range_value = (n.range_value + cell.step * diff).clamp(cell.min, cell.max);
-        let _ = set_item_range(world, e, s.edit_column, n.range_value);
+        let _ = set_item_range(registry, e, s.edit_column, n.range_value);
         let i = [s.edit_column as i64, 0];
-        emit(world, t, "item_edited", cause, Some(e), i, [0.0; 2]);
+        emit(registry, t, "item_edited", cause, Some(e), i, [0.0; 2]);
     }
     n.edit_at = p;
-    put(world, t, n);
+    put(registry, t, n);
 }
 
 /// A left release ends a press waiting to edit: a range drag ends, else the editor opens when
 /// the release is on the cursor cell past its icon (Godot's `pressing_for_editor`); a release
 /// on the icon, or on a cell that does not edit, reports `item_icon_double_clicked`.
-fn release_editing(world: &mut World, t: Entity, view: &View, p: [f32; 2], cause: u32) {
-    let s = state(world, t);
+fn release_editing(registry: &mut Registry, t: Entity, view: &View, p: [f32; 2], cause: u32) {
+    let s = state(registry, t);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             range_item: None,
@@ -2481,15 +2481,15 @@ fn release_editing(world: &mut World, t: Entity, view: &View, p: [f32; 2], cause
     if !s.edit_press || s.range_drag {
         return;
     }
-    let Some((e, col)) = tree_cursor(world, t) else {
+    let Some((e, col)) = tree_cursor(registry, t) else {
         return;
     };
     let c = col.max(0) as usize;
     let mut on_cell = false;
-    if let Some(mut rect) = cell_editor_rect(world, t, e, c, true) {
-        let cell = item_cell(world, e, col).unwrap_or_default();
-        let icon_w = if has_icon(world, &cell) {
-            Metrics::of(world, t).cell_icon(world, &cell)[0]
+    if let Some(mut rect) = cell_editor_rect(registry, t, e, c, true) {
+        let cell = item_cell(registry, e, col).unwrap_or_default();
+        let icon_w = if has_icon(registry, &cell) {
+            Metrics::of(registry, t).cell_icon(registry, &cell)[0]
         } else {
             0.0
         };
@@ -2503,15 +2503,15 @@ fn release_editing(world: &mut World, t: Entity, view: &View, p: [f32; 2], cause
         on_cell =
             x >= rect[0] && x < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3];
     }
-    if !on_cell || !edit(world, t, cause).unwrap_or(false) {
-        cursor_event(world, t, "item_icon_double_clicked", cause);
+    if !on_cell || !edit(registry, t, cause).unwrap_or(false) {
+        cursor_event(registry, t, "item_icon_double_clicked", cause);
     }
 }
 
 /// A left or right release at tree-space `p`: a title click, the deferred single selection, a
 /// cell button click.
 fn release(
-    world: &mut World,
+    registry: &mut Registry,
     t: Entity,
     model: &Model,
     view: &View,
@@ -2533,24 +2533,24 @@ fn release(
                 len += view.width(c);
                 if pos[0] < len {
                     let i = [c as i64, button];
-                    emit(world, t, "column_title_clicked", cause, None, i, [0.0; 2]);
+                    emit(registry, t, "column_title_clicked", cause, None, i, [0.0; 2]);
                     break;
                 }
             }
         }
     }
-    let mut s = state(world, t);
+    let mut s = state(registry, t);
     if button == 1
         && let Some(d) = s.deferred.take()
     {
-        put(world, t, s);
+        put(registry, t, s);
         let col = s.deferred_column.max(0) as usize;
-        select_alone(world, t, &model.cfg, d, col, cause);
-        s = state(world, t);
+        select_alone(registry, t, &model.cfg, d, col, cause);
+        s = state(registry, t);
     }
     if button == 1 {
-        release_editing(world, t, view, p, cause);
-        s = state(world, t);
+        release_editing(registry, t, view, p, cause);
+        s = state(registry, t);
     }
     if let Some(item) = s.pressed_item {
         let then = item_under(model, view, s.pressed_at).map(|x| x.0);
@@ -2562,7 +2562,7 @@ fn release(
         {
             let i = [c as i64, s.pressed_id as i64];
             emit(
-                world,
+                registry,
                 t,
                 "button_clicked",
                 cause,
@@ -2572,9 +2572,9 @@ fn release(
             );
         }
     }
-    let s = state(world, t);
+    let s = state(registry, t);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             pressed_item: None,
@@ -2588,11 +2588,11 @@ fn release(
 }
 
 /// The character a key record types, for the type-ahead search.
-fn typed(world: &World, r: &InputEvent) -> Option<char> {
+fn typed(registry: &Registry, r: &InputEvent) -> Option<char> {
     if r.kind != INPUT_KEY || r.flags & (MOD_CTRL | MOD_META | MOD_ALT) != 0 {
         return None;
     }
-    let name = world.symbol_name(Symbol(r.key))?;
+    let name = registry.symbol_name(Symbol(r.key))?;
     let mut chars = name.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) if !c.is_control() => Some(c),
@@ -2606,19 +2606,19 @@ fn typed(world: &World, r: &InputEvent) -> Option<char> {
 /// characters nothing took search. `matches(name)` tells whether the record is that action.
 /// Returns whether it took the record.
 pub(crate) fn key(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     r: &InputEvent,
-    matches: &mut dyn FnMut(&mut World, &str) -> bool,
+    matches: &mut dyn FnMut(&mut Registry, &str) -> bool,
 ) -> bool {
-    let Ok(cfg) = tree_config(world, e) else {
+    let Ok(cfg) = tree_config(registry, e) else {
         return false;
     };
     let pressed = r.flags & INPUT_PRESSED != 0;
-    if r.kind == INPUT_KEY && !pressed && world.symbol_name(Symbol(r.key)) == Some("Shift") {
-        let s = state(world, e);
+    if r.kind == INPUT_KEY && !pressed && registry.symbol_name(Symbol(r.key)) == Some("Shift") {
+        let s = state(registry, e);
         put(
-            world,
+            registry,
             e,
             UiTreeState {
                 shift_anchor: None,
@@ -2637,78 +2637,78 @@ pub(crate) fn key(
         MOD_CTRL
     };
     let command = r.flags & command_bit != 0;
-    let (right, left) = if is_rtl(world, e) {
+    let (right, left) = if is_rtl(registry, e) {
         ("ui_left", "ui_right")
     } else {
         ("ui_right", "ui_left")
     };
-    let n = columns(world, e) as i32;
+    let n = columns(registry, e) as i32;
     let row_mode = cfg.select_mode == TREE_SELECT_ROW;
     let multi = cfg.select_mode == TREE_SELECT_MULTI;
-    let cursor = tree_cursor(world, e);
-    let accepted = if matches(world, right) {
+    let cursor = tree_cursor(registry, e);
+    let accepted = if matches(registry, right) {
         match cursor {
             Some((it, col)) if col < n => {
-                let kids = !item_children(world, it).is_empty();
+                let kids = !item_children(registry, it).is_empty();
                 if shift {
-                    let _ = collapse_recursive(world, it, false, cause);
+                    let _ = collapse_recursive(registry, it, false, cause);
                     false
                 } else if !row_mode {
-                    go_right(world, e, &cfg, it, col, cause);
+                    go_right(registry, e, &cfg, it, col, cause);
                     true
-                } else if kids && row(world, it).collapsed {
-                    let _ = collapse(world, it, false, cause);
+                } else if kids && row(registry, it).collapsed {
+                    let _ = collapse(registry, it, false, cause);
                     false
                 } else {
-                    go_down(world, e, &cfg, cause)
+                    go_down(registry, e, &cfg, cause)
                 }
             }
             _ => false,
         }
-    } else if matches(world, left) {
+    } else if matches(registry, left) {
         match cursor {
             Some((it, col)) if col >= 0 => {
-                let kids = !item_children(world, it).is_empty();
+                let kids = !item_children(registry, it).is_empty();
                 if shift {
-                    let _ = collapse_recursive(world, it, true, cause);
+                    let _ = collapse_recursive(registry, it, true, cause);
                     false
                 } else if !row_mode {
-                    go_left(world, e, &cfg, it, col, cause);
+                    go_left(registry, e, &cfg, it, col, cause);
                     true
-                } else if kids && !row(world, it).collapsed {
-                    let _ = collapse(world, it, true, cause);
+                } else if kids && !row(registry, it).collapsed {
+                    let _ = collapse(registry, it, true, cause);
                     false
                 } else {
-                    go_up(world, e, &cfg, cause)
+                    go_up(registry, e, &cfg, cause)
                 }
             }
             _ => false,
         }
-    } else if !command && matches(world, "ui_up") {
+    } else if !command && matches(registry, "ui_up") {
         match cursor {
             Some((it, _)) if shift && multi => {
-                let to = prev_visible_item(world, it, false);
-                shift_range(world, e, to, cause);
+                let to = prev_visible_item(registry, it, false);
+                shift_range(registry, e, to, cause);
                 true
             }
-            _ => go_up(world, e, &cfg, cause),
+            _ => go_up(registry, e, &cfg, cause),
         }
-    } else if !command && matches(world, "ui_down") {
+    } else if !command && matches(registry, "ui_down") {
         match cursor {
             Some((it, _)) if shift && multi => {
-                let to = next_visible_item(world, it, false);
-                shift_range(world, e, to, cause);
+                let to = next_visible_item(registry, it, false);
+                shift_range(registry, e, to, cause);
                 true
             }
-            _ => go_down(world, e, &cfg, cause),
+            _ => go_down(registry, e, &cfg, cause),
         }
-    } else if matches(world, "ui_menu") {
+    } else if matches(registry, "ui_menu") {
         if cfg.allow_rmb_select
             && let Some((it, col)) = cursor
         {
-            let at = tree_item_rect(world, it, -1, -1).map_or([0.0; 2], |r| [r[0], r[1]]);
+            let at = tree_item_rect(registry, it, -1, -1).map_or([0.0; 2], |r| [r[0], r[1]]);
             emit(
-                world,
+                registry,
                 e,
                 "item_mouse_selected",
                 cause,
@@ -2718,22 +2718,22 @@ pub(crate) fn key(
             );
         }
         true
-    } else if matches(world, "ui_page_down") {
-        page(world, e, &cfg, true, cause);
+    } else if matches(registry, "ui_page_down") {
+        page(registry, e, &cfg, true, cause);
         false
-    } else if matches(world, "ui_page_up") {
-        page(world, e, &cfg, false, cause);
+    } else if matches(registry, "ui_page_up") {
+        page(registry, e, &cfg, false, cause);
         false
-    } else if matches(world, "ui_select") {
+    } else if matches(registry, "ui_select") {
         if multi {
             let Some((it, col)) = cursor else {
                 return false;
             };
             let c = col.max(0) as usize;
-            if is_cell_selected(world, it, col) {
-                deselect_as(world, e, &cfg, it, c);
+            if is_cell_selected(registry, it, col) {
+                deselect_as(registry, e, &cfg, it, c);
                 emit(
-                    world,
+                    registry,
                     e,
                     "multi_selected",
                     cause,
@@ -2741,10 +2741,10 @@ pub(crate) fn key(
                     [col as i64, 0],
                     [0.0; 2],
                 );
-            } else if cell_selectable(world, it, col) {
-                select_cell_as(world, e, &cfg, it, c, true, cause);
+            } else if cell_selectable(registry, it, col) {
+                select_cell_as(registry, e, &cfg, it, c, true, cause);
                 emit(
-                    world,
+                    registry,
                     e,
                     "multi_selected",
                     cause,
@@ -2755,12 +2755,12 @@ pub(crate) fn key(
             }
         }
         true
-    } else if matches(world, "ui_accept") {
+    } else if matches(registry, "ui_accept") {
         if let Some((it, col)) = cursor
-            && !edit(world, e, cause).unwrap_or(false)
+            && !edit(registry, e, cause).unwrap_or(false)
         {
             emit(
-                world,
+                registry,
                 e,
                 "item_activated",
                 cause,
@@ -2768,7 +2768,7 @@ pub(crate) fn key(
                 [col as i64, 0],
                 [0.0; 2],
             );
-            clear_search(world, e);
+            clear_search(registry, e);
         }
         true
     } else {
@@ -2777,19 +2777,19 @@ pub(crate) fn key(
     if accepted || !cfg.allow_search || r.kind != INPUT_KEY || command {
         return accepted;
     }
-    let Some(root) = tree_root(world, e) else {
+    let Some(root) = tree_root(registry, e) else {
         return false;
     };
-    if cfg.hide_root && next_visible_item(world, root, false).is_none() {
+    if cfg.hide_root && next_visible_item(registry, root, false).is_none() {
         return false;
     }
-    match typed(world, r) {
-        Some(c) => search(world, e, &cfg, c, cause),
+    match typed(registry, r) {
+        Some(c) => search(registry, e, &cfg, c, cause),
         None => {
-            if world.symbol_name(Symbol(r.key)) != Some("Shift") {
-                let s = state(world, e);
+            if registry.symbol_name(Symbol(r.key)) != Some("Shift") {
+                let s = state(registry, e);
                 put(
-                    world,
+                    registry,
                     e,
                     UiTreeState {
                         search_time: 0.0,
@@ -2802,10 +2802,10 @@ pub(crate) fn key(
     false
 }
 
-fn set_cursor(world: &mut World, t: Entity, item: Option<Entity>, col: i32) {
-    let s = state(world, t);
+fn set_cursor(registry: &mut Registry, t: Entity, item: Option<Entity>, col: i32) {
+    let s = state(registry, t);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             cursor: item,
@@ -2815,64 +2815,64 @@ fn set_cursor(world: &mut World, t: Entity, item: Option<Entity>, col: i32) {
     );
 }
 
-fn cell_selectable(world: &World, e: Entity, col: i32) -> bool {
-    item_cell(world, e, col).is_ok_and(|c| c.selectable)
+fn cell_selectable(registry: &Registry, e: Entity, col: i32) -> bool {
+    item_cell(registry, e, col).is_ok_and(|c| c.selectable)
 }
 
 /// Godot's `_go_up`: the cursor moves to the previous shown row (the last one without a
 /// cursor); outside multi mode past rows whose cell cannot be selected, selecting it.
-fn go_up(world: &mut World, t: Entity, cfg: &UiTree, cause: u32) -> bool {
-    let prev = match tree_cursor(world, t) {
-        Some((it, _)) => prev_visible_item(world, it, false),
+fn go_up(registry: &mut Registry, t: Entity, cfg: &UiTree, cause: u32) -> bool {
+    let prev = match tree_cursor(registry, t) {
+        Some((it, _)) => prev_visible_item(registry, it, false),
         None => {
-            let s = state(world, t);
+            let s = state(registry, t);
             put(
-                world,
+                registry,
                 t,
                 UiTreeState {
                     cursor_column: 0,
                     ..s
                 },
             );
-            last_tree_item(world, t)
+            last_tree_item(registry, t)
         }
     };
-    step_to(world, t, cfg, prev, false, cause)
+    step_to(registry, t, cfg, prev, false, cause)
 }
 
 /// Godot's `_go_down`: the cursor moves to the next shown row (the first one without a
 /// cursor).
-fn go_down(world: &mut World, t: Entity, cfg: &UiTree, cause: u32) -> bool {
-    let next = match tree_cursor(world, t) {
-        Some((it, _)) => next_visible_item(world, it, false),
-        None => tree_root(world, t).and_then(|r| {
+fn go_down(registry: &mut Registry, t: Entity, cfg: &UiTree, cause: u32) -> bool {
+    let next = match tree_cursor(registry, t) {
+        Some((it, _)) => next_visible_item(registry, it, false),
+        None => tree_root(registry, t).and_then(|r| {
             if cfg.hide_root {
-                next_visible_item(world, r, false)
+                next_visible_item(registry, r, false)
             } else {
                 Some(r)
             }
         }),
     };
-    step_to(world, t, cfg, next, true, cause)
+    step_to(registry, t, cfg, next, true, cause)
 }
 
 fn step_to(
-    world: &mut World,
+    registry: &mut Registry,
     t: Entity,
     cfg: &UiTree,
     to: Option<Entity>,
     down: bool,
     cause: u32,
 ) -> bool {
-    let col = state(world, t).cursor_column.max(0);
+    let col = state(registry, t).cursor_column.max(0);
     let mut to = to;
     if cfg.select_mode == TREE_SELECT_MULTI {
         let Some(it) = to else {
             return false;
         };
-        set_cursor(world, t, Some(it), col);
+        set_cursor(registry, t, Some(it), col);
         emit(
-            world,
+            registry,
             t,
             "cell_selected",
             cause,
@@ -2882,77 +2882,77 @@ fn step_to(
         );
     } else {
         while let Some(it) = to
-            && !cell_selectable(world, it, col)
+            && !cell_selectable(registry, it, col)
         {
             to = if down {
-                next_visible_item(world, it, false)
+                next_visible_item(registry, it, false)
             } else {
-                prev_visible_item(world, it, false)
+                prev_visible_item(registry, it, false)
             };
         }
         let Some(it) = to else {
             return false;
         };
-        select_cell_as(world, t, cfg, it, col as usize, true, cause);
+        select_cell_as(registry, t, cfg, it, col as usize, true, cause);
     }
-    request_cursor_visible(world, t);
+    request_cursor_visible(registry, t);
     true
 }
 
 /// Godot's `_go_right`.
-fn go_right(world: &mut World, t: Entity, cfg: &UiTree, it: Entity, col: i32, cause: u32) {
-    let n = columns(world, t) as i32;
+fn go_right(registry: &mut Registry, t: Entity, cfg: &UiTree, it: Entity, col: i32, cause: u32) {
+    let n = columns(registry, t) as i32;
     if col == n - 1 {
-        let kids = !item_children(world, it).is_empty();
-        if kids && row(world, it).collapsed {
-            let _ = collapse(world, it, false, cause);
-        } else if next_visible_item(world, it, false).is_some() {
-            set_cursor(world, t, Some(it), 0);
-            go_down(world, t, cfg, cause);
+        let kids = !item_children(registry, it).is_empty();
+        if kids && row(registry, it).collapsed {
+            let _ = collapse(registry, it, false, cause);
+        } else if next_visible_item(registry, it, false).is_some() {
+            set_cursor(registry, t, Some(it), 0);
+            go_down(registry, t, cfg, cause);
         }
     } else if cfg.select_mode == TREE_SELECT_MULTI {
-        set_cursor(world, t, Some(it), col + 1);
+        set_cursor(registry, t, Some(it), col + 1);
         let i = [col as i64 + 1, 0];
-        emit(world, t, "cell_selected", cause, Some(it), i, [0.0; 2]);
+        emit(registry, t, "cell_selected", cause, Some(it), i, [0.0; 2]);
     } else {
-        select_cell_as(world, t, cfg, it, col as usize + 1, true, cause);
+        select_cell_as(registry, t, cfg, it, col as usize + 1, true, cause);
     }
-    request_cursor_visible(world, t);
+    request_cursor_visible(registry, t);
 }
 
 /// Godot's `_go_left`.
-fn go_left(world: &mut World, t: Entity, cfg: &UiTree, it: Entity, col: i32, cause: u32) {
-    let n = columns(world, t) as i32;
+fn go_left(registry: &mut Registry, t: Entity, cfg: &UiTree, it: Entity, col: i32, cause: u32) {
+    let n = columns(registry, t) as i32;
     if col == 0 {
-        let kids = !item_children(world, it).is_empty();
-        if kids && !row(world, it).collapsed {
-            let _ = collapse(world, it, true, cause);
+        let kids = !item_children(registry, it).is_empty();
+        if kids && !row(registry, it).collapsed {
+            let _ = collapse(registry, it, true, cause);
         } else if n == 1 {
-            let root = tree_root(world, t);
-            if let Some(p) = item_parent(world, it)
-                && cell_selectable(world, p, col)
+            let root = tree_root(registry, t);
+            if let Some(p) = item_parent(registry, it)
+                && cell_selectable(registry, p, col)
                 && !(cfg.hide_root && Some(p) == root)
             {
-                select_alone(world, t, cfg, p, col as usize, cause);
+                select_alone(registry, t, cfg, p, col as usize, cause);
             }
-        } else if prev_visible_item(world, it, false).is_some() {
-            set_cursor(world, t, Some(it), n - 1);
-            go_up(world, t, cfg, cause);
+        } else if prev_visible_item(registry, it, false).is_some() {
+            set_cursor(registry, t, Some(it), n - 1);
+            go_up(registry, t, cfg, cause);
         }
     } else if cfg.select_mode == TREE_SELECT_MULTI {
-        set_cursor(world, t, Some(it), col - 1);
+        set_cursor(registry, t, Some(it), col - 1);
         let i = [col as i64 - 1, 0];
-        emit(world, t, "cell_selected", cause, Some(it), i, [0.0; 2]);
+        emit(registry, t, "cell_selected", cause, Some(it), i, [0.0; 2]);
     } else {
-        select_cell_as(world, t, cfg, it, col as usize - 1, true, cause);
+        select_cell_as(registry, t, cfg, it, col as usize - 1, true, cause);
     }
-    request_cursor_visible(world, t);
+    request_cursor_visible(registry, t);
 }
 
 /// Godot's `_shift_select_range`: selects the shown cells between the anchor and `to` in the
 /// cursor's column, deselects the others, in tree order; `to` takes the cursor.
-fn shift_range(world: &mut World, t: Entity, to: Option<Entity>, cause: u32) {
-    let s = state(world, t);
+fn shift_range(registry: &mut Registry, t: Entity, to: Option<Entity>, cause: u32) {
+    let s = state(registry, t);
     let Some(cursor) = s.cursor else {
         return;
     };
@@ -2960,17 +2960,17 @@ fn shift_range(world: &mut World, t: Entity, to: Option<Entity>, cause: u32) {
     let col = s.cursor_column;
     let anchor = s.shift_anchor.unwrap_or(cursor);
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             shift_anchor: Some(anchor),
             ..s
         },
     );
-    let cfg = tree_config(world, t).unwrap();
+    let cfg = tree_config(registry, t).unwrap();
     let c = col.max(0) as usize;
     let mut in_range = false;
-    let mut at = tree_root(world, t);
+    let mut at = tree_root(registry, t);
     while let Some(e) = at {
         let edge = e == anchor || e == to;
         if edge {
@@ -2979,12 +2979,12 @@ fn shift_range(world: &mut World, t: Entity, to: Option<Entity>, cause: u32) {
         if to == anchor {
             in_range = false;
         }
-        if item_visible_in_tree(world, e) {
+        if item_visible_in_tree(registry, e) {
             if in_range || edge {
-                if !is_cell_selected(world, e, col) && cell_selectable(world, e, col) {
-                    select_cell_as(world, t, &cfg, e, c, true, cause);
+                if !is_cell_selected(registry, e, col) && cell_selectable(registry, e, col) {
+                    select_cell_as(registry, t, &cfg, e, c, true, cause);
                     emit(
-                        world,
+                        registry,
                         t,
                         "multi_selected",
                         cause,
@@ -2993,10 +2993,10 @@ fn shift_range(world: &mut World, t: Entity, to: Option<Entity>, cause: u32) {
                         [0.0; 2],
                     );
                 }
-            } else if is_cell_selected(world, e, col) {
-                deselect_as(world, t, &cfg, e, c);
+            } else if is_cell_selected(registry, e, col) {
+                deselect_as(registry, t, &cfg, e, c);
                 emit(
-                    world,
+                    registry,
                     t,
                     "multi_selected",
                     cause,
@@ -3006,27 +3006,27 @@ fn shift_range(world: &mut World, t: Entity, to: Option<Entity>, cause: u32) {
                 );
             }
         }
-        at = next_in_tree(world, e, false);
+        at = next_in_tree(registry, e, false);
     }
-    set_cursor(world, t, Some(to), col);
-    request_cursor_visible(world, t);
+    set_cursor(registry, t, Some(to), col);
+    request_cursor_visible(registry, t);
 }
 
 /// `ui_page_down` / `ui_page_up`: the cursor moves up to ten shown rows.
-fn page(world: &mut World, t: Entity, cfg: &UiTree, down: bool, cause: u32) {
-    let Some((it, col)) = tree_cursor(world, t) else {
+fn page(registry: &mut Registry, t: Entity, cfg: &UiTree, down: bool, cause: u32) {
+    let Some((it, col)) = tree_cursor(registry, t) else {
         return;
     };
-    let step = |world: &World, x: Entity| {
+    let step = |registry: &Registry, x: Entity| {
         if down {
-            next_visible_item(world, x, false)
+            next_visible_item(registry, x, false)
         } else {
-            prev_visible_item(world, x, false)
+            prev_visible_item(registry, x, false)
         }
     };
     let mut to = it;
     for _ in 0..PAGE_ROWS {
-        match step(world, to) {
+        match step(registry, to) {
             Some(n) => to = n,
             None => break,
         }
@@ -3035,9 +3035,9 @@ fn page(world: &mut World, t: Entity, cfg: &UiTree, down: bool, cause: u32) {
         return;
     }
     if cfg.select_mode == TREE_SELECT_MULTI {
-        set_cursor(world, t, Some(to), col);
+        set_cursor(registry, t, Some(to), col);
         emit(
-            world,
+            registry,
             t,
             "cell_selected",
             cause,
@@ -3048,63 +3048,63 @@ fn page(world: &mut World, t: Entity, cfg: &UiTree, down: bool, cause: u32) {
     } else {
         let mut at = Some(to);
         while let Some(x) = at
-            && !cell_selectable(world, x, col)
+            && !cell_selectable(registry, x, col)
         {
-            at = step(world, x);
+            at = step(registry, x);
         }
         let Some(x) = at else {
             return;
         };
-        select_cell_as(world, t, cfg, x, col.max(0) as usize, true, cause);
+        select_cell_as(registry, t, cfg, x, col.max(0) as usize, true, cause);
     }
-    request_cursor_visible(world, t);
+    request_cursor_visible(registry, t);
 }
 
 /// Godot's `_do_incr_search`: the typed character extends the search text (a repeated single
 /// character cycles), and the cursor moves to the next shown item with a selectable cell
 /// whose text starts with it, ignoring case.
-fn search(world: &mut World, t: Entity, cfg: &UiTree, ch: char, cause: u32) {
-    let tm = now(world);
-    let s = state(world, t);
-    let id = world.register_blob(SEARCH_BLOB);
-    let mut text = String::from_utf8_lossy(world.blob(t, id).unwrap_or_default()).into_owned();
+fn search(registry: &mut Registry, t: Entity, cfg: &UiTree, ch: char, cause: u32) {
+    let tm = now(registry);
+    let s = state(registry, t);
+    let id = registry.register_blob(SEARCH_BLOB);
+    let mut text = String::from_utf8_lossy(registry.blob(t, id).unwrap_or_default()).into_owned();
     let add = ch.to_string();
     if tm - s.search_time > SEARCH_INTERVAL {
         text = add;
     } else if text != add {
         text.push(ch);
     }
-    world.set_blob(t, id, text.clone().into_bytes());
+    registry.set_blob(t, id, text.clone().into_bytes());
     put(
-        world,
+        registry,
         t,
         UiTreeState {
             search_time: tm,
             ..s
         },
     );
-    let Some(from) = tree_cursor(world, t).map(|c| c.0).or(tree_root(world, t)) else {
+    let Some(from) = tree_cursor(registry, t).map(|c| c.0).or(tree_root(registry, t)) else {
         return;
     };
     let find = text.to_lowercase();
-    let n = columns(world, t);
-    let mut at = next_visible_item(world, from, true);
+    let n = columns(registry, t);
+    let mut at = next_visible_item(registry, from, true);
     let mut guard = None;
     while let Some(x) = at {
-        let texts = item_texts(world, x);
-        let cells = item_cells(world, x);
+        let texts = item_texts(registry, x);
+        let cells = item_cells(registry, x);
         let hit =
             (0..n).find(|&c| texts[c].to_lowercase().starts_with(&find) && cells[c].selectable);
         if let Some(c) = hit {
             if cfg.select_mode == TREE_SELECT_MULTI {
-                set_cursor(world, t, Some(x), c as i32);
+                set_cursor(registry, t, Some(x), c as i32);
             } else {
-                select_cell_as(world, t, cfg, x, c, true, cause);
+                select_cell_as(registry, t, cfg, x, c, true, cause);
             }
-            request_cursor_visible(world, t);
+            request_cursor_visible(registry, t);
             return;
         }
-        at = next_visible_item(world, x, true);
+        at = next_visible_item(registry, x, true);
         if at == Some(from) {
             break;
         }
@@ -3119,31 +3119,31 @@ fn search(world: &mut World, t: Entity, cfg: &UiTree, ch: char, cause: u32) {
 // ---- drawing ----
 
 /// The node a tree label's text style comes from: its tree.
-pub(crate) fn style_source(world: &World, e: Entity) -> Option<Entity> {
-    world.get::<UiTreeText>(e)?;
-    world.get::<UiPart>(e)?.owner
+pub(crate) fn style_source(registry: &Registry, e: Entity) -> Option<Entity> {
+    registry.get::<UiTreeText>(e)?;
+    registry.get::<UiPart>(e)?.owner
 }
 
 /// The colour of a tree label's text.
-pub(crate) fn text_color(world: &World, e: Entity) -> Option<[f32; 4]> {
-    world.get::<UiTreeText>(e).map(|t| t.color)
+pub(crate) fn text_color(registry: &Registry, e: Entity) -> Option<[f32; 4]> {
+    registry.get::<UiTreeText>(e).map(|t| t.color)
 }
 
-fn focused(world: &World, t: Entity) -> bool {
-    world
+fn focused(registry: &Registry, t: Entity) -> bool {
+    registry
         .get::<UiState>(t)
         .is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0)
 }
 
 /// What tree `t` draws under its parts: its panel, the column title boxes, the scroll hints
 /// and, while it shows the focus, its focus box.
-fn tree_drawing(world: &World, t: Entity, model: &Model, view: &View, v: Entity) -> DrawList {
+fn tree_drawing(registry: &Registry, t: Entity, model: &Model, view: &View, v: Entity) -> DrawList {
     let mut d = DrawList::new();
     let size = view.size;
-    if let Some(b) = style_box(world, t, "panel") {
+    if let Some(b) = style_box(registry, t, "panel") {
         d.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
-    let s = state(world, t);
+    let s = state(registry, t);
     if model.cfg.column_titles_visible {
         let mut x = model.m.panel[0];
         for c in 0..model.cols.len() {
@@ -3156,19 +3156,19 @@ fn tree_drawing(world: &World, t: Entity, model: &Model, view: &View, v: Entity)
             };
             let w = view.width(c);
             let r = view.mirror([x - view.offset[0], model.m.panel[1], w, model.title_h]);
-            if let Some(b) = style_box(world, t, name) {
+            if let Some(b) = style_box(registry, t, name) {
                 d.style_box(b, r);
             }
             x += w;
         }
     }
     if model.cfg.scroll_hint_mode != TREE_HINT_DISABLED
-        && let Some(hint) = icon(world, t, "scroll_hint")
+        && let Some(hint) = icon(registry, t, "scroll_hint")
     {
-        let value = bar_value(world, v) as f32;
+        let value = bar_value(registry, v) as f32;
         let below = value < model.content[1] - (view.content[3] - model.title_h) - 1.0;
-        let hh = texture_size(world, Some(hint))[1] as f32;
-        let c = color(world, t, "scroll_hint_color");
+        let hh = texture_size(registry, Some(hint))[1] as f32;
+        let c = color(registry, t, "scroll_hint_color");
         let mode = model.cfg.scroll_hint_mode;
         let tile = model.cfg.tile_scroll_hint;
         if matches!(mode, TREE_HINT_BOTH | TREE_HINT_TOP) && value > 1.0 {
@@ -3178,8 +3178,8 @@ fn tree_drawing(world: &World, t: Entity, model: &Model, view: &View, v: Entity)
             d.texture_rect(hint, [0.0, size[1] - hh, size[0], -hh], tile, c, false);
         }
     }
-    if focused(world, t)
-        && let Some(b) = style_box(world, t, "focus")
+    if focused(registry, t)
+        && let Some(b) = style_box(registry, t, "focus")
     {
         d.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
@@ -3189,22 +3189,22 @@ fn tree_drawing(world: &World, t: Entity, model: &Model, view: &View, v: Entity)
 /// What the content part of tree `t` draws, in its own space: per shown row Godot's
 /// `draw_item` boxes, guides, backgrounds, check boxes, range arrows, icons, buttons, the
 /// cursor and the fold arrow.
-fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> DrawList {
+fn content_drawing(registry: &Registry, t: Entity, model: &Model, view: &View) -> DrawList {
     let mut d = DrawList::new();
     let m = &model.m;
-    let s = state(world, t);
-    let hover = Hover::shown(world, model, &s);
-    let focus = focused(world, t);
+    let s = state(registry, t);
+    let hover = Hover::shown(registry, model, &s);
+    let focus = focused(registry, t);
     let clip = view.clip(model);
     let to_part = |r: [f32; 4]| [r[0] - clip[0], r[1] - clip[1], r[2], r[3]];
-    let boxes = |name: &str| style_box(world, t, name);
+    let boxes = |name: &str| style_box(registry, t, name);
     let pick = |hovered: bool| match (hovered, focus) {
         (true, true) => boxes("hovered_selected_focus"),
         (true, false) => boxes("hovered_selected"),
         (false, true) => boxes("selected_focus"),
         (false, false) => boxes("selected"),
     };
-    let guide = color(world, t, "guide_color");
+    let guide = color(registry, t, "guide_color");
     let row_mode = model.cfg.select_mode == TREE_SELECT_ROW;
     let draw_x = view.draw_ofs(model)[0];
     for r in model.rows.iter().filter(|r| on_screen(model, view, r)) {
@@ -3283,9 +3283,9 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
                     d.rect(br, col, true, -1.0, false);
                 }
             }
-            let ct = content(world, t, model, view, r, &cb, &hover);
+            let ct = content(registry, t, model, view, r, &cb, &hover);
             if let (Some(art), Some(cr)) = (cell.custom_draw, ct.custom) {
-                let blob = world.blob_id(DRAW_BLOB).and_then(|id| world.blob(art, id));
+                let blob = registry.blob_id(DRAW_BLOB).and_then(|id| registry.blob(art, id));
                 if let Some(bytes) = blob {
                     let at = to_part(cr);
                     d.append_moved(bytes, [at[0], at[1]]);
@@ -3297,12 +3297,12 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
                 d.style_box(b, to_part(br));
             }
             if let Some((tex, at)) = ct.mark {
-                let s = texture_size(world, Some(tex)).map(|v| v as f32);
+                let s = texture_size(registry, Some(tex)).map(|v| v as f32);
                 let mr = to_part([at[0], at[1], s[0], s[1]]);
                 d.texture_rect(tex, mr, false, [1.0; 4], false);
             }
             if let (Some(tex), Some(ir)) = (cell.icon, ct.icon) {
-                let full = icon_of(world, cell);
+                let full = icon_of(registry, cell);
                 let mut region = match cell.icon_region {
                     [_, _, w, h] if w != 0.0 || h != 0.0 => cell.icon_region,
                     _ => [0.0, 0.0, full[0], full[1]],
@@ -3369,8 +3369,8 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
                 (true, false) => "arrow_collapsed",
                 (true, true) => "arrow_collapsed_mirrored",
             };
-            if let Some(a) = icon(world, t, name) {
-                let full = texture_size(world, Some(a)).map(|v| v as f32);
+            if let Some(a) = icon(registry, t, name) {
+                let full = texture_size(registry, Some(a)).map(|v| v as f32);
                 let ax = r.x - view.offset[0] + draw_x + m.item_margin - full[0];
                 let ay = y + ((r.h - full[1]) / 2.0).trunc();
                 let mut w = full[0];
@@ -3387,27 +3387,27 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
             }
         }
     }
-    drop_indicator(world, t, model, view, &mut d);
+    drop_indicator(registry, t, model, view, &mut d);
     d
 }
 
 /// After the last layout of a frame: writes every tree's drawing and its content part's.
-pub(crate) fn paint(world: &mut World) {
-    let id = world.register_blob(DRAW_BLOB);
-    for (t, _) in all::<UiTree>(world) {
-        if world.get::<UiNode>(t).is_none() {
+pub(crate) fn paint(registry: &mut Registry) {
+    let id = registry.register_blob(DRAW_BLOB);
+    for (t, _) in all::<UiTree>(registry) {
+        if registry.get::<UiNode>(t).is_none() {
             continue;
         }
-        let Some((model, view, [v, _, content_part])) = snapshot(world, t) else {
+        let Some((model, view, [v, _, content_part])) = snapshot(registry, t) else {
             continue;
         };
         for (e, list) in [
-            (t, tree_drawing(world, t, &model, &view, v)),
-            (content_part, content_drawing(world, t, &model, &view)),
+            (t, tree_drawing(registry, t, &model, &view, v)),
+            (content_part, content_drawing(registry, t, &model, &view)),
         ] {
             let bytes = list.to_bytes();
-            if world.blob(e, id) != Some(&bytes[..]) {
-                world.set_blob(e, id, bytes);
+            if registry.blob(e, id) != Some(&bytes[..]) {
+                registry.set_blob(e, id, bytes);
             }
         }
     }

@@ -25,10 +25,10 @@ fn temp(name: &str, files: &[&str]) -> String {
 fn shown(mode: u8, dir: &str) -> (UiTestApp, Entity) {
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = spawn(ui.world(), "file_dialog", None).unwrap();
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
     ui.get_mut::<UiFileDialog>(d).file_mode = mode;
-    set_current_dir(ui.world(), d, dir).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    set_current_dir(ui.registry(), d, dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     ui.events();
     (ui, d)
@@ -39,13 +39,13 @@ fn parts(ui: &UiTestApp, d: Entity) -> UiFileDialogParts {
 }
 
 fn text_of(ui: &mut UiTestApp, e: Entity) -> String {
-    text::text(ui.world(), e)
+    text::text(ui.registry(), e)
 }
 
 /// The names the file list shows, in order.
 fn listed(ui: &mut UiTestApp, d: Entity) -> Vec<String> {
     let files = parts(ui, d).files.unwrap();
-    let items = list_items(ui.world(), files);
+    let items = list_items(ui.registry(), files);
     items.into_iter().map(|i| text_of(ui, i)).collect()
 }
 
@@ -99,7 +99,7 @@ fn centre(ui: &UiTestApp, e: Entity) -> [f32; 2] {
 /// The file list item showing `name`.
 fn item(ui: &mut UiTestApp, d: Entity, name: &str) -> Entity {
     let files = parts(ui, d).files.unwrap();
-    let items = list_items(ui.world(), files);
+    let items = list_items(ui.registry(), files);
     items
         .into_iter()
         .find(|&i| text_of(ui, i) == name)
@@ -124,12 +124,12 @@ fn activate(ui: &mut UiTestApp, d: Entity, name: &str) {
 }
 
 fn press(ui: &mut UiTestApp, b: Option<Entity>) {
-    widgets::button::press(ui.world(), b.unwrap()).unwrap();
+    widgets::button::press(ui.registry(), b.unwrap()).unwrap();
     ui.step();
 }
 
 fn ok(ui: &mut UiTestApp, d: Entity) -> Entity {
-    dialog_ok_button(ui.world(), d).unwrap()
+    dialog_ok_button(ui.registry(), d).unwrap()
 }
 
 fn confirm(ui: &mut UiTestApp, d: Entity) {
@@ -174,15 +174,15 @@ fn filters_fill_the_filter_button_and_narrow_the_list() {
     let dir = temp("filters", &["a.png", "b.jpg", "c.txt", "d.md", "sub/"]);
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = spawn(ui.world(), "file_dialog", None).unwrap();
-    assert!(add_filter(ui.world(), d, ".png", "").is_err());
-    add_filter(ui.world(), d, "*.png, *.jpg", "Images").unwrap();
-    add_filter(ui.world(), d, "*.txt", "").unwrap();
-    set_current_dir(ui.world(), d, &dir).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    assert!(add_filter(ui.registry(), d, ".png", "").is_err());
+    add_filter(ui.registry(), d, "*.png, *.jpg", "Images").unwrap();
+    add_filter(ui.registry(), d, "*.txt", "").unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     let filter = parts(&ui, d).filter.unwrap();
-    let items = widgets::menu_button::option_items(ui.world(), filter);
+    let items = widgets::menu_button::option_items(ui.registry(), filter);
     assert_eq!(
         texts(&mut ui, items),
         [
@@ -193,10 +193,10 @@ fn filters_fill_the_filter_button_and_narrow_the_list() {
         ]
     );
     assert_eq!(listed(&mut ui, d), ["sub", "a.png", "b.jpg", "c.txt"]);
-    widgets::menu_button::option_select(ui.world(), filter, 2).unwrap();
+    widgets::menu_button::option_select(ui.registry(), filter, 2).unwrap();
     ui.step();
     assert_eq!(listed(&mut ui, d), ["sub", "c.txt"]);
-    widgets::menu_button::option_select(ui.world(), filter, 3).unwrap();
+    widgets::menu_button::option_select(ui.registry(), filter, 3).unwrap();
     ui.step();
     assert_eq!(
         listed(&mut ui, d),
@@ -204,7 +204,7 @@ fn filters_fill_the_filter_button_and_narrow_the_list() {
     );
     ui.events();
     ui.get_mut::<UiFileDialog>(d).show_filename_filter = true;
-    set_filename_filter(ui.world(), d, "J").unwrap();
+    set_filename_filter(ui.registry(), d, "J").unwrap();
     ui.step();
     assert_eq!(listed(&mut ui, d), ["b.jpg"], "names holding the filter");
     assert_eq!(results(&mut ui, d), result("filename_filter_changed", "J"));
@@ -216,19 +216,19 @@ fn picking_a_filter_rewrites_the_extension_of_the_file_name() {
     let dir = temp("rename", &[]);
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = spawn(ui.world(), "file_dialog", None).unwrap();
-    add_filter(ui.world(), d, "*.png", "Images").unwrap();
-    add_filter(ui.world(), d, "*.JPG", "Photos").unwrap();
-    set_current_dir(ui.world(), d, &dir).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    add_filter(ui.registry(), d, "*.png", "Images").unwrap();
+    add_filter(ui.registry(), d, "*.JPG", "Photos").unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
-    set_current_file(ui.world(), d, "shot.png").unwrap();
+    set_current_file(ui.registry(), d, "shot.png").unwrap();
     ui.step();
     let filter = parts(&ui, d).filter.unwrap();
-    let menu = widgets::menu_button::button_popup(ui.world(), filter).unwrap();
-    widgets::menu::activate_item(ui.world(), menu, 2, events::CAUSE_API).unwrap();
+    let menu = widgets::menu_button::button_popup(ui.registry(), filter).unwrap();
+    widgets::menu::activate_item(ui.registry(), menu, 2, events::CAUSE_API).unwrap();
     ui.step();
-    assert_eq!(current_file(ui.world(), d), "shot.jpg");
+    assert_eq!(current_file(ui.registry(), d), "shot.jpg");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -245,9 +245,9 @@ fn the_sort_menu_orders_by_name_type_and_time_either_way() {
     }
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
     let sort = parts(&ui, d).sort.unwrap();
-    let menu = widgets::menu_button::button_popup(ui.world(), sort).unwrap();
+    let menu = widgets::menu_button::button_popup(ui.registry(), sort).unwrap();
     let pick = |ui: &mut UiTestApp, x: usize| {
-        widgets::menu::activate_item(ui.world(), menu, x, events::CAUSE_API).unwrap();
+        widgets::menu::activate_item(ui.registry(), menu, x, events::CAUSE_API).unwrap();
         ui.step();
         listed(ui, d)
     };
@@ -261,7 +261,7 @@ fn the_sort_menu_orders_by_name_type_and_time_either_way() {
         "newest first"
     );
     assert_eq!(pick(&mut ui, 5)[2..], ["c.md", "a.zip", "b.txt"]);
-    let items = widgets::menu::menu_items(ui.world(), menu);
+    let items = widgets::menu::menu_items(ui.registry(), menu);
     let checked: Vec<bool> = items
         .into_iter()
         .map(|i| ui.get::<widgets::menu::UiMenuItem>(i).checked)
@@ -279,13 +279,13 @@ fn open_file_picks_an_existing_file_and_hides_first() {
         ui.get::<UiListItem>(first).selected,
         "the first item is picked"
     );
-    assert_eq!(current_file(ui.world(), d), "");
+    assert_eq!(current_file(ui.registry(), d), "");
     assert_eq!(ok_state(&mut ui, d), ("Open".to_string(), true), "a folder");
     click_item(&mut ui, d, "a.txt");
-    assert_eq!(current_file(ui.world(), d), "a.txt");
+    assert_eq!(current_file(ui.registry(), d), "a.txt");
     assert_eq!(ok_state(&mut ui, d), ("Open".to_string(), false));
     click_item(&mut ui, d, "b.txt");
-    assert_eq!(current_file(ui.world(), d), "b.txt");
+    assert_eq!(current_file(ui.registry(), d), "b.txt");
     ui.events();
     confirm(&mut ui, d);
     assert!(!visible(&ui, Some(d)));
@@ -293,7 +293,7 @@ fn open_file_picks_an_existing_file_and_hides_first() {
         results(&mut ui, d),
         result("file_selected", &path(&dir, "b.txt"))
     );
-    assert_eq!(recent_dirs(ui.world()), [format!("{dir}/")]);
+    assert_eq!(recent_dirs(ui.registry()), [format!("{dir}/")]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -302,7 +302,7 @@ fn activating_a_folder_opens_it_and_activating_a_file_picks_it() {
     let dir = temp("activate", &["sub/", "sub/inner.txt", "top.txt"]);
     let (mut ui, d) = shown(FILE_MODE_OPEN_FILE, &dir);
     activate(&mut ui, d, "sub");
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "sub"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "sub"));
     assert_eq!(listed(&mut ui, d), ["inner.txt"]);
     let field = parts(&ui, d).path.unwrap();
     assert_eq!(text_of(&mut ui, field), path(&dir, "sub"));
@@ -322,7 +322,7 @@ fn open_files_picks_every_selected_file() {
     let files = parts(&ui, d).files.unwrap();
     assert_eq!(ui.get::<UiItemList>(files).select_mode, LIST_SELECT_MULTI);
     let c = item(&mut ui, d, "c.txt");
-    select_item(ui.world(), files, c, false).unwrap();
+    select_item(ui.registry(), files, c, false).unwrap();
     ui.step();
     ui.events();
     confirm(&mut ui, d);
@@ -382,18 +382,18 @@ fn saving_appends_the_filters_extension_and_refuses_an_empty_name() {
     let dir = temp("save", &[]);
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = spawn(ui.world(), "file_dialog", None).unwrap();
-    add_filter(ui.world(), d, "*.png", "Images").unwrap();
-    set_current_dir(ui.world(), d, &dir).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    add_filter(ui.registry(), d, "*.png", "Images").unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     assert_eq!(ok_state(&mut ui, d), ("Save".to_string(), false));
     let invalid = parts(&ui, d).invalid;
     confirm(&mut ui, d);
     assert!(visible(&ui, invalid), "an empty name is refused");
     assert!(visible(&ui, Some(d)));
-    hide_window(ui.world(), invalid.unwrap()).unwrap();
-    set_current_file(ui.world(), d, "shot").unwrap();
+    hide_window(ui.registry(), invalid.unwrap()).unwrap();
+    set_current_file(ui.registry(), d, "shot").unwrap();
     ui.step();
     ui.events();
     confirm(&mut ui, d);
@@ -401,7 +401,7 @@ fn saving_appends_the_filters_extension_and_refuses_an_empty_name() {
         results(&mut ui, d),
         result("file_selected", &path(&dir, "shot.png"))
     );
-    assert_eq!(current_file(ui.world(), d), "shot.png");
+    assert_eq!(current_file(ui.registry(), d), "shot.png");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -409,7 +409,7 @@ fn saving_appends_the_filters_extension_and_refuses_an_empty_name() {
 fn saving_over_a_file_asks_first_unless_the_warning_is_off() {
     let dir = temp("overwrite", &["old.txt"]);
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
-    set_current_file(ui.world(), d, "old.txt").unwrap();
+    set_current_file(ui.registry(), d, "old.txt").unwrap();
     ui.step();
     ui.events();
     confirm(&mut ui, d);
@@ -426,7 +426,7 @@ fn saving_over_a_file_asks_first_unless_the_warning_is_off() {
     assert_eq!(results(&mut ui, d), result("file_selected", &target));
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
     ui.get_mut::<UiFileDialog>(d).customization &= !CUSTOMIZE_OVERWRITE_WARNING;
-    set_current_file(ui.world(), d, "old.txt").unwrap();
+    set_current_file(ui.registry(), d, "old.txt").unwrap();
     ui.step();
     confirm(&mut ui, d);
     assert_eq!(results(&mut ui, d), result("file_selected", &target));
@@ -437,13 +437,13 @@ fn saving_over_a_file_asks_first_unless_the_warning_is_off() {
 fn cancel_clears_the_file_name() {
     let dir = temp("cancel", &[]);
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
-    set_current_file(ui.world(), d, "draft.txt").unwrap();
+    set_current_file(ui.registry(), d, "draft.txt").unwrap();
     ui.step();
-    let cancel = dialog_cancel_button(ui.world(), d);
+    let cancel = dialog_cancel_button(ui.registry(), d);
     press(&mut ui, cancel);
     ui.step();
     assert!(!visible(&ui, Some(d)));
-    assert_eq!(current_file(ui.world(), d), "");
+    assert_eq!(current_file(ui.registry(), d), "");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -455,17 +455,17 @@ fn back_forward_and_up_walk_the_history() {
     assert!(disabled(&ui, p.back) && disabled(&ui, p.forward));
     activate(&mut ui, d, "a");
     activate(&mut ui, d, "b");
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "a/b"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "a/b"));
     assert!(!disabled(&ui, p.back) && disabled(&ui, p.forward));
     press(&mut ui, p.back);
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "a"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "a"));
     press(&mut ui, p.back);
-    assert_eq!(current_dir(ui.world(), d), dir);
+    assert_eq!(current_dir(ui.registry(), d), dir);
     assert!(disabled(&ui, p.back) && !disabled(&ui, p.forward));
     press(&mut ui, p.forward);
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "a"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "a"));
     press(&mut ui, p.up);
-    assert_eq!(current_dir(ui.world(), d), dir);
+    assert_eq!(current_dir(ui.registry(), d), dir);
     assert!(disabled(&ui, p.forward), "a new step drops the steps ahead");
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -478,13 +478,13 @@ fn the_path_field_opens_what_is_typed_and_a_missing_folder_is_refused() {
     let at = centre(&ui, field);
     ui.click(at);
     ui.step();
-    widgets::line_edit::select_all(ui.world(), field);
+    widgets::line_edit::select_all(ui.registry(), field);
     ui.text("sub");
     ui.key("Enter", true);
     ui.step();
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "sub"));
-    assert!(set_current_dir(ui.world(), d, "missing").is_err());
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "sub"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "sub"));
+    assert!(set_current_dir(ui.registry(), d, "missing").is_err());
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "sub"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -492,9 +492,9 @@ fn the_path_field_opens_what_is_typed_and_a_missing_folder_is_refused() {
 fn a_root_keeps_the_dialog_inside_it() {
     let dir = temp("root", &["inside/", "inside/deep/"]);
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
-    set_root(ui.world(), d, "inside").unwrap();
+    set_root(ui.registry(), d, "inside").unwrap();
     ui.step();
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "inside"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "inside"));
     let p = parts(&ui, d);
     assert_eq!(
         text_of(&mut ui, p.path.unwrap()),
@@ -505,8 +505,8 @@ fn a_root_keeps_the_dialog_inside_it() {
     assert_eq!(text_of(&mut ui, p.path.unwrap()), "deep");
     press(&mut ui, p.up);
     press(&mut ui, p.up);
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "inside"), "up stops");
-    assert!(set_current_dir(ui.world(), d, &dir).is_err());
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "inside"), "up stops");
+    assert!(set_current_dir(ui.registry(), d, &dir).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -518,9 +518,9 @@ fn favourites_toggle_list_and_open_folders() {
     activate(&mut ui, d, "fav");
     press(&mut ui, p.favorite);
     let fav = format!("{}/", path(&dir, "fav"));
-    assert_eq!(favorite_dirs(ui.world()), [fav]);
+    assert_eq!(favorite_dirs(ui.registry()), [fav]);
     assert!(pressed(&ui, p.favorite));
-    let favs = list_items(ui.world(), p.favorites.unwrap());
+    let favs = list_items(ui.registry(), p.favorites.unwrap());
     assert_eq!(texts(&mut ui, favs.clone()), ["fav"]);
     assert!(
         ui.get::<UiListItem>(favs[0]).selected,
@@ -528,13 +528,13 @@ fn favourites_toggle_list_and_open_folders() {
     );
     press(&mut ui, p.up);
     assert!(!pressed(&ui, p.favorite));
-    let favs = list_items(ui.world(), p.favorites.unwrap());
+    let favs = list_items(ui.registry(), p.favorites.unwrap());
     let at = centre(&ui, favs[0]);
     ui.click(at);
     ui.step();
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "fav"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "fav"));
     press(&mut ui, p.favorite);
-    assert_eq!(favorite_dirs(ui.world()), Vec::<String>::new());
+    assert_eq!(favorite_dirs(ui.registry()), Vec::<String>::new());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -544,20 +544,20 @@ fn recent_folders_come_first_once_and_missing_ones_are_dropped() {
     let (mut ui, d) = shown(FILE_MODE_OPEN_DIR, &dir);
     let a = format!("{}/", path(&dir, "a"));
     let gone = format!("{}/", path(&dir, "gone"));
-    set_recent_dirs(ui.world(), &[a.clone(), gone]);
-    set_current_dir(ui.world(), d, "a").unwrap();
+    set_recent_dirs(ui.registry(), &[a.clone(), gone]);
+    set_current_dir(ui.registry(), d, "a").unwrap();
     ui.step();
     confirm(&mut ui, d);
-    assert_eq!(recent_dirs(ui.world()), std::slice::from_ref(&a));
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    assert_eq!(recent_dirs(ui.registry()), std::slice::from_ref(&a));
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
-    set_current_dir(ui.world(), d, "../b").unwrap();
+    set_current_dir(ui.registry(), d, "../b").unwrap();
     ui.step();
     confirm(&mut ui, d);
     let b = format!("{}/", path(&dir, "b"));
-    assert_eq!(recent_dirs(ui.world()), [b, a]);
+    assert_eq!(recent_dirs(ui.registry()), [b, a]);
     let list = parts(&ui, d).recents.unwrap();
-    let recents = list_items(ui.world(), list);
+    let recents = list_items(ui.registry(), list);
     assert_eq!(texts(&mut ui, recents), ["b", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -566,19 +566,19 @@ fn recent_folders_come_first_once_and_missing_ones_are_dropped() {
 fn options_are_check_boxes_and_option_buttons_read_back_by_name() {
     let dir = temp("options", &[]);
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
-    let check = add_file_option(ui.world(), d, "Compress", &[], 5).unwrap();
-    let pick = add_file_option(ui.world(), d, "Format", &["png", "jpg"], 7).unwrap();
+    let check = add_file_option(ui.registry(), d, "Compress", &[], 5).unwrap();
+    let pick = add_file_option(ui.registry(), d, "Format", &["png", "jpg"], 7).unwrap();
     ui.step();
     let named = |n: &str, v| (n.to_string(), v);
     assert_eq!(
-        selected_file_options(ui.world(), d),
+        selected_file_options(ui.registry(), d),
         [named("Compress", 1), named("Format", 1)],
         "defaults are clamped"
     );
-    widgets::button::set_pressed(ui.world(), check, false);
-    widgets::menu_button::option_select(ui.world(), pick, 0).unwrap();
+    widgets::button::set_pressed(ui.registry(), check, false);
+    widgets::menu_button::option_select(ui.registry(), pick, 0).unwrap();
     assert_eq!(
-        selected_file_options(ui.world(), d),
+        selected_file_options(ui.registry(), d),
         [named("Compress", 0), named("Format", 0)]
     );
     std::fs::remove_dir_all(dir).unwrap();
@@ -592,14 +592,14 @@ fn a_new_folder_is_made_and_opened_and_a_failure_is_reported() {
     assert!(visible(&ui, p.new_folder));
     press(&mut ui, p.new_folder);
     assert!(visible(&ui, p.make_dir));
-    text::set_text(ui.world(), p.make_dir_name.unwrap(), "made");
+    text::set_text(ui.registry(), p.make_dir_name.unwrap(), "made");
     ui.step();
     confirm(&mut ui, p.make_dir.unwrap());
-    assert_eq!(current_dir(ui.world(), d), path(&dir, "made"));
+    assert_eq!(current_dir(ui.registry(), d), path(&dir, "made"));
     assert!(std::path::Path::new(&path(&dir, "made")).is_dir());
     press(&mut ui, p.up);
     press(&mut ui, p.new_folder);
-    text::set_text(ui.world(), p.make_dir_name.unwrap(), "taken");
+    text::set_text(ui.registry(), p.make_dir_name.unwrap(), "taken");
     ui.step();
     confirm(&mut ui, p.make_dir.unwrap());
     assert!(visible(&ui, p.make_dir_error));
@@ -654,7 +654,7 @@ fn shortcuts_go_up_refresh_find_and_focus_the_path() {
     activate(&mut ui, d, "sub");
     ui.key("Backspace", true);
     ui.step();
-    assert_eq!(current_dir(ui.world(), d), dir);
+    assert_eq!(current_dir(ui.registry(), d), dir);
     std::fs::write(path(&dir, "new.txt"), "n").unwrap();
     ui.step();
     assert_eq!(listed(&mut ui, d), ["sub"], "kept until refreshed");
@@ -668,7 +668,7 @@ fn shortcuts_go_up_refresh_find_and_focus_the_path() {
     ui.key("cmd+l", true);
     ui.step();
     let field = parts(&ui, d).path.unwrap();
-    assert_eq!(focus_owner(ui.world(), d), Some(field));
+    assert_eq!(focus_owner(ui.registry(), d), Some(field));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -677,15 +677,15 @@ fn the_native_dialog_replaces_the_window_and_its_answer_is_the_result() {
     let dir = temp("native", &["a.txt"]);
     let mut ui = UiTestApp::new();
     ui.step();
-    let d = spawn(ui.world(), "file_dialog", None).unwrap();
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
     ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_FILE;
     ui.get_mut::<UiFileDialog>(d).use_native = true;
-    add_filter(ui.world(), d, "*.txt", "Text").unwrap();
-    set_current_dir(ui.world(), d, &dir).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    add_filter(ui.registry(), d, "*.txt", "Text").unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
-    assert!(!visible(&ui, Some(d)) && !is_shown(ui.world(), d));
-    let services = luna_platform_module::services(ui.world()).unwrap();
+    assert!(!visible(&ui, Some(d)) && !is_shown(ui.registry(), d));
+    let services = luna_platform_module::services(ui.registry()).unwrap();
     let request = services.file_dialog().unwrap();
     assert_eq!((request.title.as_str(), request.mode), ("Open a File", 0));
     assert_eq!(request.dir, dir);
@@ -698,13 +698,13 @@ fn the_native_dialog_replaces_the_window_and_its_answer_is_the_result() {
         results(&mut ui, d),
         result("file_selected", &path(&dir, "a.txt"))
     );
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     services.answer_file_dialog(None);
     ui.step();
     assert_eq!(results(&mut ui, d), result("canceled", ""));
-    add_file_option(ui.world(), d, "Keep", &[], 0).unwrap();
-    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    add_file_option(ui.registry(), d, "Keep", &[], 0).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
     assert!(visible(&ui, Some(d)), "options need the embedded dialog");
     std::fs::remove_dir_all(dir).unwrap();
@@ -718,16 +718,16 @@ fn the_api_table_invalidates_and_deselects() {
     std::fs::write(path(&dir, "b.txt"), "b").unwrap();
     let api = ui.app.api(file_dialog_api::NAME).unwrap();
     let node = FileDialogNode { dialog: Some(d) };
-    file_dialog_api::invalidate(&api, &mut ui.app.world, &node).unwrap();
+    file_dialog_api::invalidate(&api, &mut ui.app.registry, &node).unwrap();
     ui.step();
     assert_eq!(listed(&mut ui, d), ["a.txt", "b.txt"]);
-    file_dialog_api::deselect_all(&api, &mut ui.app.world, &node).unwrap();
+    file_dialog_api::deselect_all(&api, &mut ui.app.registry, &node).unwrap();
     ui.step();
     assert_eq!(ok_state(&mut ui, d), ("Open".to_string(), true));
     let missing = FileDialogNode {
         dialog: Some(ui.root),
     };
-    let got = file_dialog_api::invalidate(&api, &mut ui.app.world, &missing);
+    let got = file_dialog_api::invalidate(&api, &mut ui.app.registry, &missing);
     assert_eq!(got.err(), Some(NOT_FOUND));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -737,8 +737,8 @@ fn despawning_the_dialog_despawns_its_own_dialogs() {
     let dir = temp("despawn", &[]);
     let (mut ui, d) = shown(FILE_MODE_SAVE_FILE, &dir);
     let ask = parts(&ui, d).confirm_save.unwrap();
-    ui.world().despawn(d);
+    ui.registry().despawn(d);
     ui.step();
-    assert!(!ui.app.world.contains(ask));
+    assert!(!ui.app.registry.contains(ask));
     std::fs::remove_dir_all(dir).unwrap();
 }

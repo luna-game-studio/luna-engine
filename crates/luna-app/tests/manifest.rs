@@ -36,7 +36,7 @@ fn a_manifest_round_trips_through_its_text() {
         .uses_api("luna.physics.query.v1", 0)
         .contract_blobs(&["game.full::path"]);
     let mut full = full;
-    full.grants.world_write = vec!["luna.physics".into()];
+    full.grants.registry_write = vec!["luna.physics".into()];
     full.grants.gpu = true;
     full.limits.memory_mb = 16;
     let text = full.to_text();

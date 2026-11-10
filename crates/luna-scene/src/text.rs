@@ -1,12 +1,12 @@
 //! Scene files: an entity tree as `.luna` text. The header section is the root (local name
 //! `root`), `[entity name parent=…]` sections are the rest, and lines set component fields and
-//! blobs, checked against the component descriptors of a World.
+//! blobs, checked against the component descriptors of a Registry.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use luna_ecs::{
     Component, ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint,
-    ScalarKind, Symbol, World,
+    ScalarKind, Symbol, Registry,
 };
 use luna_format::{Document, Error, Line, Op, Section, Span, Value};
 
@@ -43,9 +43,9 @@ pub(crate) fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
 /// Blob on the `luna.assets` singleton listing the data kinds: one `kind component` per line.
 pub const KINDS_BLOB: &str = "luna-scene::kinds";
 
-/// The data kinds registered in `world`: kind name and the full name of its root component.
-pub(crate) fn kinds(world: &World) -> Vec<(String, String)> {
-    let text = luna_app::state_blob(world, crate::ASSETS, KINDS_BLOB).unwrap_or_default();
+/// The data kinds registered in `registry`: kind name and the full name of its root component.
+pub(crate) fn kinds(registry: &Registry) -> Vec<(String, String)> {
+    let text = luna_app::state_blob(registry, crate::ASSETS, KINDS_BLOB).unwrap_or_default();
     String::from_utf8_lossy(text)
         .lines()
         .filter_map(|l| l.split_once(' '))
@@ -152,12 +152,12 @@ fn error(span: Span, col: u32, message: impl Into<String>) -> Error {
     }
 }
 
-/// Builds the binary scene ([`World::snapshot_tree`]) of an entity file: components and fields
+/// Builds the binary scene ([`Registry::snapshot_tree`]) of an entity file: components and fields
 /// by full or short name with descriptor defaults for the rest, blobs from strings, `base64`
 /// bytes or their codec in `codecs`, `&name` references to the file's entities and `@path#id`
 /// references kept by id ([`ASSET_REFS_BLOB`]). Every entity gets [`Name`], the root `root`, and
 /// the header's `id=` becomes the root's [`AssetId`]. A data kind's root must hold the component
-/// its kind names. Components, blobs and kinds the World does not know resolve against the
+/// its kind names. Components, blobs and kinds the Registry does not know resolve against the
 /// contract files `luna.assets` lists; a blob whose codec belongs to a module that is not loaded
 /// is checked for syntax only and left out.
 ///
@@ -169,22 +169,22 @@ fn error(span: Span, col: u32, message: impl Into<String>) -> Error {
 /// `use=@…` on a part section drops the part and points every reference to it at that asset.
 /// Returns every error found, each at its line and column.
 pub fn read_scene(
-    world: &World,
+    registry: &Registry,
     doc: &Document,
     codecs: &Codecs,
     find: &dyn Fn(u64) -> Option<Entity>,
 ) -> Result<Vec<u8>, Vec<Error>> {
-    let mut r = Reader::new(world, codecs, find);
+    let mut r = Reader::new(registry, codecs, find);
     let root = r.read(doc);
     r.finish(root)
 }
 
 /// Applies the part sections of an import description (`sections`, after its header) to the
-/// output an importer made for asset `id`, the tree of `output` in `world`, as a variant of it
+/// output an importer made for asset `id`, the tree of `output` in `registry`, as a variant of it
 /// whose root is `root`. Returns the binary scene of the result, which is the asset's tree:
 /// its root is no instance.
 pub(crate) fn read_parts(
-    world: &World,
+    registry: &Registry,
     sections: &[Section],
     id: u64,
     output: Entity,
@@ -206,7 +206,7 @@ pub(crate) fn read_parts(
             .collect(),
     };
     let find = |i| (i == id).then_some(output);
-    let mut r = Reader::new(world, codecs, &find);
+    let mut r = Reader::new(registry, codecs, &find);
     let root = r.read(&doc);
     if let Some(root) = root {
         r.w.remove::<PrefabInstance>(root);
@@ -218,13 +218,13 @@ pub(crate) fn read_parts(
 }
 
 struct Reader<'a> {
-    world: &'a World,
-    /// What the contract files of modules list, for names the World does not know.
+    registry: &'a Registry,
+    /// What the contract files of modules list, for names the Registry does not know.
     contracts: Contracts<'a>,
     codecs: &'a Codecs,
     find: &'a dyn Fn(u64) -> Option<Entity>,
-    /// The scratch World the tree is built in.
-    w: World,
+    /// The scratch Registry the tree is built in.
+    w: Registry,
     /// The components lines name: their ids in `w` and descriptors.
     comps: Vec<(ComponentId, ComponentDesc)>,
     /// Component names as written, to their place in `comps`.
@@ -248,16 +248,16 @@ enum Target {
 
 impl<'a> Reader<'a> {
     fn new(
-        world: &'a World,
+        registry: &'a Registry,
         codecs: &'a Codecs,
         find: &'a dyn Fn(u64) -> Option<Entity>,
     ) -> Reader<'a> {
         Reader {
-            world,
-            contracts: Contracts::of(world),
+            registry,
+            contracts: Contracts::of(registry),
             codecs,
             find,
-            w: World::new(),
+            w: Registry::new(),
             comps: Vec::new(),
             resolved: BTreeMap::new(),
             copied: BTreeSet::new(),
@@ -384,9 +384,9 @@ impl<'a> Reader<'a> {
     fn instance(&mut self, from: &Value) -> Result<Entity, String> {
         let r = asset_ref(from, "from")?;
         let prefab = (self.find)(r.id)
-            .and_then(|a| part_of(self.world, a, &r.part))
+            .and_then(|a| part_of(self.registry, a, &r.part))
             .ok_or_else(|| format!("no asset or part is `{}`", from.to_text()))?;
-        let bytes = save(self.world, prefab).map_err(|e| e.to_string())?;
+        let bytes = save(self.registry, prefab).map_err(|e| e.to_string())?;
         let pairs = self.w.load_remapped(&bytes).map_err(|e| e.to_string())?;
         let copies: Vec<Entity> = pairs.into_iter().map(|p| p.1).collect();
         let root = root_of(&self.w, &copies).map_err(|e| e.to_string())?;
@@ -480,7 +480,7 @@ impl<'a> Reader<'a> {
         if header.kind == "scene" {
             return None;
         }
-        let mut kinds = kinds(self.world);
+        let mut kinds = kinds(self.registry);
         let offline = self.contracts.kinds().map(|(k, c)| (k.into(), c.into()));
         kinds.extend(offline);
         match kinds.iter().find(|k| k.0 == header.kind) {
@@ -547,17 +547,17 @@ impl<'a> Reader<'a> {
         if let Some(&i) = self.resolved.get(name) {
             return Ok(i);
         }
-        let (world, contracts) = (self.world, &self.contracts);
+        let (registry, contracts) = (self.registry, &self.contracts);
         let all = || {
-            let loaded = world.components().map(|(_, d)| d.name.as_str());
+            let loaded = registry.components().map(|(_, d)| d.name.as_str());
             loaded.chain(contracts.components())
         };
         let full = resolve(name, "component", all)?;
         let i = match self.comps.iter().position(|(_, d)| d.name == full) {
             Some(i) => i,
             None => {
-                let desc = match self.world.component_id_by_name(full) {
-                    Some(id) => self.world.component_desc(id).unwrap().clone(),
+                let desc = match self.registry.component_id_by_name(full) {
+                    Some(id) => self.registry.component_desc(id).unwrap().clone(),
                     None => self.contracts.descriptor(full, &mut self.w)?,
                 };
                 if desc.flags.contains(ComponentFlags::MANAGED) {
@@ -679,9 +679,9 @@ impl<'a> Reader<'a> {
         rows: &mut BTreeMap<usize, Vec<u8>>,
         dropped: &mut Vec<String>,
     ) -> Result<(), String> {
-        let world = self.world;
+        let registry = self.registry;
         let component = resolve(name, "component", || {
-            world.components().map(|(_, d)| d.name.as_str())
+            registry.components().map(|(_, d)| d.name.as_str())
         });
         let found = match component {
             Ok(full) => {
@@ -691,7 +691,7 @@ impl<'a> Reader<'a> {
                 id.is_some_and(|id| self.w.remove_raw(e, id))
             }
             Err(m) => {
-                let all = || world.blob_names().map(|(_, n)| n);
+                let all = || registry.blob_names().map(|(_, n)| n);
                 let full = resolve(name, "blob", all).map_err(|_| m)?;
                 let id = self.w.blob_id(full);
                 id.is_some_and(|id| self.w.remove_blob(e, id))
@@ -704,17 +704,17 @@ impl<'a> Reader<'a> {
     }
 
     fn blob(&mut self, name: &str, v: &Value, e: Entity) -> Result<(), String> {
-        let (world, codecs, contracts) = (self.world, self.codecs, &self.contracts);
+        let (registry, codecs, contracts) = (self.registry, self.codecs, &self.contracts);
         let all = || {
             let codecs = codecs.keys().map(String::as_str);
-            let loaded = world.blob_names().map(|(_, n)| n).chain(codecs);
+            let loaded = registry.blob_names().map(|(_, n)| n).chain(codecs);
             loaded.chain(contracts.blobs())
         };
         let full = resolve(name, "blob", all)?.to_string();
         let bytes = match (self.codecs.get(&full), v) {
             (_, Value::Bytes(b)) => b.clone(),
             // The codec's module is not loaded: the value was only checked for syntax.
-            (None, _) if world.blob_id(&full).is_none() && contracts.has_codec(&full) => {
+            (None, _) if registry.blob_id(&full).is_none() && contracts.has_codec(&full) => {
                 return Ok(());
             }
             (Some(codec), v) => {
@@ -748,7 +748,7 @@ impl<'a> Reader<'a> {
 
 /// Writes field `f` of a component row from `v`; symbols are interned in `w`.
 pub(crate) fn read_field(
-    w: &mut World,
+    w: &mut Registry,
     desc: &ComponentDesc,
     f: &FieldDesc,
     v: &Value,
@@ -831,7 +831,7 @@ pub(crate) fn read_field(
 /// Writes the fields `lines` set (`Component.field = value`, components by full or short name)
 /// over the rows `e` holds, or the defaults of components it lacks. Nothing is written when a
 /// line is wrong; every wrong line is returned.
-pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Result<(), Vec<Error>> {
+pub(crate) fn write_lines(registry: &mut Registry, e: Entity, lines: &[Line]) -> Result<(), Vec<Error>> {
     let mut rows: BTreeMap<ComponentId, Vec<u8>> = BTreeMap::new();
     let mut errors = Vec::new();
     for line in lines {
@@ -841,14 +841,14 @@ pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Resul
             continue;
         };
         let (name, field) = (&line.key[..after + dot], &line.key[after + dot + 1..]);
-        let all = || world.components().map(|(_, d)| d.name.as_str());
+        let all = || registry.components().map(|(_, d)| d.name.as_str());
         let full = resolve(name, "component", all).map(str::to_string);
         let result = full.and_then(|full| {
-            let id = world.component_id_by_name(&full).unwrap();
-            let desc = world.component_desc(id).unwrap().clone();
+            let id = registry.component_id_by_name(&full).unwrap();
+            let desc = registry.component_desc(id).unwrap().clone();
             let row = rows
                 .entry(id)
-                .or_insert_with(|| match world.get_raw(e, id) {
+                .or_insert_with(|| match registry.get_raw(e, id) {
                     // SAFETY: the row holds `desc.size` bytes of this component.
                     Some(p) => {
                         unsafe { std::slice::from_raw_parts(p, desc.size as usize) }.to_vec()
@@ -862,7 +862,7 @@ pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Resul
                     nearest(field, fields())
                 ));
             };
-            read_field(world, &desc, f, v, row, &BTreeMap::new(), &mut Vec::new())
+            read_field(registry, &desc, f, v, row, &BTreeMap::new(), &mut Vec::new())
         });
         if let Err(m) = result {
             errors.push(error(line.span, 0, m));
@@ -872,7 +872,7 @@ pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Resul
         return Err(errors);
     }
     for (id, row) in rows {
-        world
+        registry
             .insert_raw(e, &[(id, &row)])
             .map_err(|err| vec![error(Span::default(), 0, err.to_string())])?;
     }
@@ -880,7 +880,7 @@ pub(crate) fn write_lines(world: &mut World, e: Entity, lines: &[Line]) -> Resul
 }
 
 /// One scalar of field `f` from `v`; `Err(None)` for a value of the wrong form.
-fn scalar(w: &mut World, f: &FieldDesc, v: &Value) -> Result<Scalar, Option<String>> {
+fn scalar(w: &mut Registry, f: &FieldDesc, v: &Value) -> Result<Scalar, Option<String>> {
     use ScalarKind::*;
     let unit = match &f.hint {
         FieldHint::Unit(u) => Some(u.name()),
@@ -1055,12 +1055,12 @@ pub(crate) fn is_word(s: &str) -> bool {
 /// one `[remove inst/path]` after the instance, a component or blob the prefab's entity holds
 /// and the part does not `-name`, and an entity without a counterpart is written as an entity
 /// of the file with `parent=`. The root as an instance makes the file a variant.
-pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Document, String> {
-    let scene = save(world, root).map_err(|e| e.to_string())?;
+pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result<Document, String> {
+    let scene = save(registry, root).map_err(|e| e.to_string())?;
     let originals: Vec<Entity> = std::iter::once(root)
-        .chain(world.descendants(root))
+        .chain(registry.descendants(root))
         .collect();
-    let mut w = World::new();
+    let mut w = Registry::new();
     let loaded: Vec<Entity> = w
         .load_remapped(&scene)
         .map_err(|e| e.to_string())?
@@ -1070,7 +1070,7 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
     let root = root_of(&w, &loaded).map_err(|e| e.to_string())?;
     let tree: Vec<Entity> = std::iter::once(root).chain(w.descendants(root)).collect();
     let asset_refs = w.blob_id(ASSET_REFS_BLOB);
-    let refs_of = |w: &World, e: Entity| -> Result<Vec<AssetRef>, String> {
+    let refs_of = |w: &Registry, e: Entity| -> Result<Vec<AssetRef>, String> {
         match asset_refs.and_then(|b| w.blob(e, b)) {
             Some(bytes) => read_refs(bytes).ok_or_else(|| "bad asset references".into()),
             None => Ok(Vec::new()),
@@ -1088,16 +1088,16 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         if base.contains_key(&e) {
             continue;
         }
-        let prefab = world
+        let prefab = registry
             .get::<PrefabInstance>(originals[i])
             .and_then(|p| p.prefab);
         let from = refs_of(&w, e)?
             .into_iter()
             .find(|r| r.component == PrefabInstance::NAME && r.field == "prefab");
-        let (Some(prefab), Some(from)) = (prefab.filter(|&p| world.contains(p)), from) else {
+        let (Some(prefab), Some(from)) = (prefab.filter(|&p| registry.contains(p)), from) else {
             continue;
         };
-        let bytes = save(world, prefab).map_err(|e| e.to_string())?;
+        let bytes = save(registry, prefab).map_err(|e| e.to_string())?;
         let copies: Vec<Entity> = w
             .load_remapped(&bytes)
             .map_err(|e| e.to_string())?
@@ -1137,10 +1137,10 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
     }
 
     // Short names must be unique among the contract files' names too.
-    let contracts = Contracts::of(world);
-    let components = world.components().map(|(_, d)| d.name.as_str());
+    let contracts = Contracts::of(registry);
+    let components = registry.components().map(|(_, d)| d.name.as_str());
     let components = Names::new(components.chain(contracts.components()).map(String::from));
-    let blob_names = world.blob_names().map(|(_, n)| n).chain(contracts.blobs());
+    let blob_names = registry.blob_names().map(|(_, n)| n).chain(contracts.blobs());
     let blob_names = Names::new(blob_names.map(String::from));
     let left_out = [
         w.component_id::<Name>(),
@@ -1209,7 +1209,7 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         local.insert(c, local[e].clone());
     }
 
-    let kinds = kinds(world);
+    let kinds = kinds(registry);
     let kind = kinds
         .iter()
         .find(|(_, c)| {
@@ -1229,8 +1229,8 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         });
         closing.entry(last).or_default().splice(0..0, removals);
     }
-    // Codecs run in a World of their own.
-    let mut cw = World::new();
+    // Codecs run in a Registry of their own.
+    let mut cw = Registry::new();
     let scratch = cw.spawn_empty();
     let mut blob_value = |full: &str, bytes: Vec<u8>| -> Result<Value, String> {
         let Some(codec) = codecs.get(full) else {
@@ -1379,7 +1379,7 @@ fn asset_value(r: &AssetRef) -> Value {
 
 /// The text value of a field's bytes.
 pub(crate) fn field_value(
-    w: &World,
+    w: &Registry,
     f: &FieldDesc,
     bytes: &[u8],
     local: &BTreeMap<Entity, String>,

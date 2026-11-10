@@ -3,7 +3,7 @@
 //! (`texture_progress_bar`; Godot's TextureProgressBar: three textures, the middle one filled
 //! in one of nine ways).
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use super::*;
 use crate::draw::{AxisMode, DrawList};
@@ -101,13 +101,13 @@ impl Default for UiTextureProgress {
     }
 }
 
-pub(super) fn register(world: &mut World) {
-    world.register::<UiProgress>();
-    world.register::<UiTextureProgress>();
+pub(super) fn register(registry: &mut Registry) {
+    registry.register::<UiProgress>();
+    registry.register::<UiTextureProgress>();
 }
 
-pub(super) fn define_kinds(world: &mut World) {
-    if let Some(e) = kinds::define(world, "progress_bar", "ProgressBar") {
+pub(super) fn define_kinds(registry: &mut Registry) {
+    if let Some(e) = kinds::define(registry, "progress_bar", "ProgressBar") {
         let place = UiPlace {
             size_flags: [SIZE_FILL, 0],
             ..UiPlace::default()
@@ -116,19 +116,19 @@ pub(super) fn define_kinds(world: &mut World) {
             step: 0.01,
             ..UiRange::default()
         };
-        world.insert(e, (range, UiProgress::default(), place));
+        registry.insert(e, (range, UiProgress::default(), place));
     }
-    if let Some(e) = kinds::define(world, "texture_progress_bar", "TextureProgressBar") {
+    if let Some(e) = kinds::define(registry, "texture_progress_bar", "TextureProgressBar") {
         let mouse = UiMouse {
             filter: MOUSE_PASS,
             ..UiMouse::default()
         };
-        world.insert(e, (UiRange::default(), UiTextureProgress::default(), mouse));
+        registry.insert(e, (UiRange::default(), UiTextureProgress::default(), mouse));
     }
 }
 
-fn texture_progress(world: &mut World, e: Entity) -> Result<UiTextureProgress, String> {
-    world
+fn texture_progress(registry: &mut Registry, e: Entity) -> Result<UiTextureProgress, String> {
+    registry
         .get::<UiTextureProgress>(e)
         .copied()
         .ok_or_else(|| format!("entity {} is no texture progress bar", e.to_bits()))
@@ -136,8 +136,8 @@ fn texture_progress(world: &mut World, e: Entity) -> Result<UiTextureProgress, S
 
 /// Sets where a texture progress bar's radial fill starts, in degrees clockwise from the top;
 /// angles outside 0–360 wrap into it. A non-finite angle is an error and changes nothing.
-pub fn set_radial_initial_angle(world: &mut World, e: Entity, angle: f32) -> Result<(), String> {
-    let t = texture_progress(world, e)?;
+pub fn set_radial_initial_angle(registry: &mut Registry, e: Entity, angle: f32) -> Result<(), String> {
+    let t = texture_progress(registry, e)?;
     if !angle.is_finite() {
         return Err(format!("radial initial angle {angle} is not finite"));
     }
@@ -148,7 +148,7 @@ pub fn set_radial_initial_angle(world: &mut World, e: Entity, angle: f32) -> Res
         if m < 0.0 { m + 360.0 } else { m }
     };
     put(
-        world,
+        registry,
         e,
         UiTextureProgress {
             radial_initial_angle: angle,
@@ -159,10 +159,10 @@ pub fn set_radial_initial_angle(world: &mut World, e: Entity, angle: f32) -> Res
 }
 
 /// Sets how many degrees a texture progress bar's full radial fill sweeps, within 0–360.
-pub fn set_fill_degrees(world: &mut World, e: Entity, degrees: f32) -> Result<(), String> {
-    let t = texture_progress(world, e)?;
+pub fn set_fill_degrees(registry: &mut Registry, e: Entity, degrees: f32) -> Result<(), String> {
+    let t = texture_progress(registry, e)?;
     put(
-        world,
+        registry,
         e,
         UiTextureProgress {
             radial_fill_degrees: degrees.clamp(0.0, 360.0),
@@ -172,8 +172,8 @@ pub fn set_fill_degrees(world: &mut World, e: Entity, degrees: f32) -> Result<()
     Ok(())
 }
 
-pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    world
+pub(super) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
+    registry
         .get::<UiProgress>(e)
         .map(|_| -> &'static [(u8, &'static str)] {
             &[
@@ -189,26 +189,26 @@ pub(super) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
 }
 
 /// The percentage label of progress bar `e`.
-fn percentage(world: &mut World, e: Entity) -> Option<Entity> {
-    let part = world.intern(PERCENTAGE_PART).0;
-    tree::children(world, e)
+fn percentage(registry: &mut Registry, e: Entity) -> Option<Entity> {
+    let part = registry.intern(PERCENTAGE_PART).0;
+    tree::children(registry, e)
         .into_iter()
-        .find(|&c| world.get::<UiPart>(c).is_some_and(|p| p.part == part))
+        .find(|&c| registry.get::<UiPart>(c).is_some_and(|p| p.part == part))
 }
 
 /// Godot's progress bar minimum: the larger box minimum, as tall as the background's minimum
 /// plus a line of text while it shows the percentage, else at least 1 × 1.
-pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let p = world.get::<UiProgress>(e).unwrap();
-    let (bg, fill) = (box_min(world, e, "background"), box_min(world, e, "fill"));
+pub(super) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let p = registry.get::<UiProgress>(e).unwrap();
+    let (bg, fill) = (box_min(registry, e, "background"), box_min(registry, e, "fill"));
     let mut m = [bg[0].max(fill[0]), bg[1].max(fill[1])];
     if p.show_percentage {
         // The label's minimum height is a line of the theme's font, as Godot's "100%" line.
-        let part = world.symbol(PERCENTAGE_PART).map_or(0, |s| s.0);
-        let line = tree::children(world, e)
+        let part = registry.symbol(PERCENTAGE_PART).map_or(0, |s| s.0);
+        let line = tree::children(registry, e)
             .into_iter()
-            .find(|&c| world.get::<UiPart>(c).is_some_and(|p| p.part == part))
-            .and_then(|c| world.get::<UiMeasure>(c))
+            .find(|&c| registry.get::<UiPart>(c).is_some_and(|p| p.part == part))
+            .and_then(|c| registry.get::<UiMeasure>(c))
             .map_or(0.0, |m| m.min[1]);
         m[1] = m[1].max(bg[1] + line);
     } else {
@@ -219,8 +219,8 @@ pub(super) fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
 
 /// Godot's texture progress bar minimum: the stretch margins with `nine_patch_stretch`, else
 /// the largest texture, at least 1 × 1.
-pub(super) fn texture_minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
-    let t = world.get::<UiTextureProgress>(e).unwrap();
+pub(super) fn texture_minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
+    let t = registry.get::<UiTextureProgress>(e).unwrap();
     if t.nine_patch_stretch {
         let m = t.stretch_margins;
         return [(m[0] + m[2]) as f32, (m[1] + m[3]) as f32];
@@ -228,7 +228,7 @@ pub(super) fn texture_minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
     [t.under, t.progress, t.over]
         .into_iter()
         .flatten()
-        .map(|x| texture_size(world, Some(x)))
+        .map(|x| texture_size(registry, Some(x)))
         .fold([1.0; 2], |a, s| [a[0].max(s[0]), a[1].max(s[1])])
 }
 
@@ -257,24 +257,24 @@ fn percent_text(r: &UiRange) -> String {
 }
 
 /// Advances indeterminate sweeps and keeps each progress bar's percentage label.
-pub(super) fn sync(world: &mut World) {
-    let core = world.find_singleton(luna_ecs::CORE);
+pub(super) fn sync(registry: &mut Registry) {
+    let core = registry.find_singleton(luna_ecs::CORE);
     let dt = core
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta) as f32;
-    for (e, p) in all::<UiProgress>(world) {
-        if world.get::<UiNode>(e).is_none() {
+    for (e, p) in all::<UiProgress>(registry) {
+        if registry.get::<UiNode>(e).is_none() {
             continue;
         }
-        let size = size_of(world, e);
+        let size = size_of(registry, e);
         let mut offset = 0.0;
         if p.indeterminate {
             offset = p.offset;
-            if visible(world, e) {
+            if visible(registry, e) {
                 offset += dt * SWEEP_MIN_SPEED.max(size[0].max(size[1]) / 2.0);
             }
             let fill = size[0].min(size[1]) * 2.0;
-            let back = p.fill_mode == if is_rtl(world, e) { 0 } else { 1 };
+            let back = p.fill_mode == if is_rtl(registry, e) { 0 } else { 1 };
             let (len, wrapped) = match p.fill_mode {
                 FILL_BEGIN_TO_END | FILL_END_TO_BEGIN => (size[0], if back { -fill } else { 0.0 }),
                 FILL_TOP_TO_BOTTOM => (size[1], 0.0),
@@ -284,25 +284,25 @@ pub(super) fn sync(world: &mut World) {
                 offset = wrapped;
             }
         }
-        put(world, e, UiProgress { offset, ..p });
-        label(world, e, &p);
+        put(registry, e, UiProgress { offset, ..p });
+        label(registry, e, &p);
     }
 }
 
 /// Spawns or updates progress bar `e`'s percentage label: centred over the bar, in the bar's
 /// theme font and colours, empty while indeterminate, hidden without `show_percentage`.
-fn label(world: &mut World, e: Entity, p: &UiProgress) {
-    let l = match percentage(world, e) {
+fn label(registry: &mut Registry, e: Entity, p: &UiProgress) {
+    let l = match percentage(registry, e) {
         Some(l) => l,
         None => {
-            let Ok(l) = spawn(world, "label", Some(e)) else {
+            let Ok(l) = spawn(registry, "label", Some(e)) else {
                 return;
             };
-            world.get_mut::<UiNode>(l).unwrap().flags |= NODE_PART;
-            let part = world.intern(PERCENTAGE_PART).0;
+            registry.get_mut::<UiNode>(l).unwrap().flags |= NODE_PART;
+            let part = registry.intern(PERCENTAGE_PART).0;
             let place = UiPlace {
                 anchors: [0.0, 0.0, 1.0, 1.0],
-                ..*world.get::<UiPlace>(l).unwrap()
+                ..*registry.get::<UiPlace>(l).unwrap()
             };
             let label = UiLabel {
                 h_align: ALIGN_H_CENTER,
@@ -310,7 +310,7 @@ fn label(world: &mut World, e: Entity, p: &UiProgress) {
                 auto_translate: false,
                 ..UiLabel::default()
             };
-            world.insert(
+            registry.insert(
                 l,
                 (
                     UiPart {
@@ -324,22 +324,22 @@ fn label(world: &mut World, e: Entity, p: &UiProgress) {
             l
         }
     };
-    let canvas = *world.get::<UiCanvas>(l).unwrap();
+    let canvas = *registry.get::<UiCanvas>(l).unwrap();
     put(
-        world,
+        registry,
         l,
         UiCanvas {
             visible: p.show_percentage,
             ..canvas
         },
     );
-    let text = match model(world, e) {
+    let text = match model(registry, e) {
         Ok(r) if !p.indeterminate => percent_text(&r),
         _ => String::new(),
     };
-    let blob = world.register_blob(text::TEXT_BLOB);
-    if world.blob(l, blob).unwrap_or(&[]) != text.as_bytes() {
-        world.set_blob(l, blob, text.into_bytes());
+    let blob = registry.register_blob(text::TEXT_BLOB);
+    if registry.blob(l, blob).unwrap_or(&[]) != text.as_bytes() {
+        registry.set_blob(l, blob, text.into_bytes());
     }
     for (dt, name) in [
         (DATA_COLOR, "font_color"),
@@ -348,30 +348,30 @@ fn label(world: &mut World, e: Entity, p: &UiProgress) {
         (DATA_FONT, "font"),
         (DATA_FONT_SIZE, "font_size"),
     ] {
-        let v: ThemeValue = value(world, e, dt, name);
-        let _ = style::set_override(world, l, name, v);
+        let v: ThemeValue = value(registry, e, dt, name);
+        let _ = style::set_override(registry, l, name, v);
     }
 }
 
-pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
-    if let Some(&p) = world.get::<UiProgress>(e) {
-        draw_bar(world, e, &p, l);
+pub(super) fn draw(registry: &Registry, e: Entity, l: &mut DrawList) {
+    if let Some(&p) = registry.get::<UiProgress>(e) {
+        draw_bar(registry, e, &p, l);
     }
-    if let Some(&t) = world.get::<UiTextureProgress>(e) {
-        draw_textures(world, e, &t, l);
+    if let Some(&t) = registry.get::<UiTextureProgress>(e) {
+        draw_textures(registry, e, &t, l);
     }
 }
 
 /// Godot's progress bar drawing (the percentage is the part label's).
-fn draw_bar(world: &World, e: Entity, p: &UiProgress, l: &mut DrawList) {
-    let size = size_of(world, e);
-    if let Some((b, _)) = style_box(world, e, "background") {
+fn draw_bar(registry: &Registry, e: Entity, p: &UiProgress, l: &mut DrawList) {
+    let size = size_of(registry, e);
+    if let Some((b, _)) = style_box(registry, e, "background") {
         l.style_box(b, [0.0, 0.0, size[0], size[1]]);
     }
-    let Some((fill, fill_box)) = style_box(world, e, "fill") else {
+    let Some((fill, fill_box)) = style_box(registry, e, "fill") else {
         return;
     };
-    let back = p.fill_mode == if is_rtl(world, e) { 0 } else { 1 };
+    let back = p.fill_mode == if is_rtl(registry, e) { 0 } else { 1 };
     if p.indeterminate {
         let len = size[0].min(size[1]) * 2.0;
         let r = match p.fill_mode {
@@ -395,7 +395,7 @@ fn draw_bar(world: &World, e: Entity, p: &UiProgress, l: &mut DrawList) {
         return;
     }
     // Godot takes the ratio in single precision.
-    let r = model(world, e).map_or(0.0, |m| m.ratio()) as f32;
+    let r = model(registry, e).map_or(0.0, |m| m.ratio()) as f32;
     let fm = fill_box.min_size();
     let vertical = matches!(p.fill_mode, FILL_TOP_TO_BOTTOM | FILL_BOTTOM_TO_TOP);
     let a = vertical as usize;
@@ -517,13 +517,13 @@ pub fn radial(
 }
 
 /// Godot's TextureProgressBar drawing: under, progress, over.
-fn draw_textures(world: &World, e: Entity, t: &UiTextureProgress, l: &mut DrawList) {
-    let size = size_of(world, e);
-    let ratio = model(world, e).map_or(0.0, |m| m.ratio());
+fn draw_textures(registry: &Registry, e: Entity, t: &UiTextureProgress, l: &mut DrawList) {
+    let size = size_of(registry, e);
+    let ratio = model(registry, e).map_or(0.0, |m| m.ratio());
     let plain = |l: &mut DrawList, tex: Option<Entity>, tint| {
         let Some(x) = tex else { return };
         if t.nine_patch_stretch {
-            nine_patch(world, t, x, false, t.fill_mode, 1.0, tint, size, l);
+            nine_patch(registry, t, x, false, t.fill_mode, 1.0, tint, size, l);
         } else {
             l.texture(x, [0.0; 2], tint);
         }
@@ -534,10 +534,10 @@ fn draw_textures(world: &World, e: Entity, t: &UiTextureProgress, l: &mut DrawLi
             t.fill_mode,
             FILL_CLOCKWISE | FILL_COUNTER_CLOCKWISE | FILL_CLOCKWISE_AND_COUNTER_CLOCKWISE
         );
-        let tex = texture_size(world, Some(p));
+        let tex = texture_size(registry, Some(p));
         if t.nine_patch_stretch && !radial_mode {
             nine_patch(
-                world,
+                registry,
                 t,
                 p,
                 true,
@@ -584,7 +584,7 @@ fn draw_textures(world: &World, e: Entity, t: &UiTextureProgress, l: &mut DrawLi
 /// margins, filled to `ratio` along the fill mode's axis (the middle section shrinks first).
 #[allow(clippy::too_many_arguments)]
 fn nine_patch(
-    world: &World,
+    registry: &Registry,
     t: &UiTextureProgress,
     x: Entity,
     is_progress: bool,
@@ -594,7 +594,7 @@ fn nine_patch(
     size: [f32; 2],
     l: &mut DrawList,
 ) {
-    let tex = texture_size(world, Some(x)).map(f64::from);
+    let tex = texture_size(registry, Some(x)).map(f64::from);
     let m = t.stretch_margins.map(f64::from);
     let (mut tl, mut br) = ([m[0], m[1]], [m[2], m[3]]);
     let mut src = [0.0, 0.0, tex[0], tex[1]];

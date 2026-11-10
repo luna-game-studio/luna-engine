@@ -11,7 +11,7 @@
 //! [`FRAMES_BLOB`]; `luna.ui` writes its `length` and the frame each player shows. Decoders
 //! (other modules) write `length` and fill the player's `texture` themselves.
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 
 use crate::draw::{DrawList, UiTexture};
 use crate::events::{CAUSE_API, emit, event};
@@ -56,16 +56,16 @@ component! {
     }
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.register::<UiVideo>();
-    world.register::<UiVideoStream>();
-    world.register_blob(FRAMES_BLOB);
+pub(crate) fn register(registry: &mut Registry) {
+    registry.register::<UiVideo>();
+    registry.register::<UiVideoStream>();
+    registry.register_blob(FRAMES_BLOB);
 }
 
 /// Defines the kind `video_player` when it is missing, with Godot's defaults.
-pub(crate) fn define_kinds(world: &mut World) {
-    let bus = world.intern("Master").0;
-    if let Some(e) = kinds::define(world, "video_player", "VideoStreamPlayer") {
+pub(crate) fn define_kinds(registry: &mut Registry) {
+    let bus = registry.intern("Master").0;
+    if let Some(e) = kinds::define(registry, "video_player", "VideoStreamPlayer") {
         let v = UiVideo {
             stream: None,
             texture: None,
@@ -84,49 +84,49 @@ pub(crate) fn define_kinds(world: &mut World) {
             in_tree: false,
             ran: false,
         };
-        world.insert(e, (v,));
+        registry.insert(e, (v,));
     }
 }
 
 /// The frames of image-sequence stream `s`.
-fn frames(world: &World, s: Entity) -> Option<Vec<Entity>> {
-    let blob = world.blob(s, world.blob_id(FRAMES_BLOB)?)?;
+fn frames(registry: &Registry, s: Entity) -> Option<Vec<Entity>> {
+    let blob = registry.blob(s, registry.blob_id(FRAMES_BLOB)?)?;
     let (bits, _) = blob.as_chunks::<8>();
     let bits = bits.iter().map(|&b| u64::from_le_bytes(b));
     Some(bits.filter_map(Entity::from_bits).collect())
 }
 
-fn delta(world: &World) -> f64 {
-    let core = world.find_singleton(luna_ecs::CORE);
-    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+fn delta(registry: &Registry) -> f64 {
+    let core = registry.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| registry.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta)
 }
 
-fn in_tree(world: &World, mut e: Entity) -> bool {
-    while let Some(p) = tree::parent(world, e) {
+fn in_tree(registry: &Registry, mut e: Entity) -> bool {
+    while let Some(p) = tree::parent(registry, e) {
         e = p;
     }
-    world.get::<UiRoot>(e).is_some()
+    registry.get::<UiRoot>(e).is_some()
 }
 
 /// Before layout: image sequences get their length, players advance and show their frame.
-pub(crate) fn sync(world: &mut World) {
-    for (s, st) in all::<UiVideoStream>(world) {
-        if let Some(f) = frames(world, s) {
+pub(crate) fn sync(registry: &mut Registry) {
+    for (s, st) in all::<UiVideoStream>(registry) {
+        if let Some(f) = frames(registry, s) {
             let length = if st.fps > 0.0 {
                 f.len() as f64 / st.fps as f64
             } else {
                 0.0
             };
             if st.length != length {
-                world.get_mut::<UiVideoStream>(s).unwrap().length = length;
+                registry.get_mut::<UiVideoStream>(s).unwrap().length = length;
             }
         }
     }
-    let dt = delta(world);
-    for (e, v) in all::<UiVideo>(world) {
+    let dt = delta(registry);
+    for (e, v) in all::<UiVideo>(registry) {
         let mut n = v;
-        n.in_tree = in_tree(world, e);
+        n.in_tree = in_tree(registry, e);
         if n.in_tree && !v.in_tree && v.autoplay && v.stream.is_some() {
             n.playing = true;
         }
@@ -135,7 +135,7 @@ pub(crate) fn sync(world: &mut World) {
         }
         let stream = v
             .stream
-            .and_then(|s| world.get::<UiVideoStream>(s).copied());
+            .and_then(|s| registry.get::<UiVideoStream>(s).copied());
         let mut finished = false;
         match stream {
             Some(st) if n.playing && n.in_tree && !n.paused => {
@@ -158,54 +158,54 @@ pub(crate) fn sync(world: &mut World) {
         }
         n.at = n.position;
         if let (Some(s), Some(st)) = (v.stream, stream)
-            && let Some(f) = frames(world, s).filter(|f| !f.is_empty())
+            && let Some(f) = frames(registry, s).filter(|f| !f.is_empty())
         {
             let i = (n.position * st.fps as f64).floor().max(0.0) as usize;
             n.texture = Some(f[i.min(f.len() - 1)]);
         }
         if n != v {
-            world.insert(e, (n,));
+            registry.insert(e, (n,));
         }
         if finished {
-            let ev = event(world, "finished", CAUSE_API, e);
-            emit(world, ev, &[]);
+            let ev = event(registry, "finished", CAUSE_API, e);
+            emit(registry, ev, &[]);
         }
     }
 }
 
-fn texture_size(world: &World, e: Entity) -> Option<(Entity, [f32; 2])> {
-    let t = world.get::<UiVideo>(e)?.texture?;
-    let tex = world.get::<UiTexture>(t)?;
+fn texture_size(registry: &Registry, e: Entity) -> Option<(Entity, [f32; 2])> {
+    let t = registry.get::<UiVideo>(e)?.texture?;
+    let tex = registry.get::<UiTexture>(t)?;
     (tex.width > 0).then_some((t, [tex.width as f32, tex.height as f32]))
 }
 
-pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
-    world.get::<UiVideo>(e).map(|_| MeasureFn {
+pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
+    registry.get::<UiVideo>(e).map(|_| MeasureFn {
         min: measure,
         height_for_width: false,
     })
 }
 
 /// Godot's minimum: the frame's size unless `expand`.
-fn measure(world: &World, e: Entity, _width: f32) -> [f32; 2] {
-    let expand = world.get::<UiVideo>(e).is_some_and(|v| v.expand);
-    match texture_size(world, e) {
+fn measure(registry: &Registry, e: Entity, _width: f32) -> [f32; 2] {
+    let expand = registry.get::<UiVideo>(e).is_some_and(|v| v.expand);
+    match texture_size(registry, e) {
         Some((_, size)) if !expand => size,
         _ => [0.0; 2],
     }
 }
 
-pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiVideo>(e).is_some()
+pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
+    registry.get::<UiVideo>(e).is_some()
 }
 
 /// The frame at the top-left corner, at its size or over the node with `expand`.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let (Some(v), Some((t, size))) = (world.get::<UiVideo>(e), texture_size(world, e)) else {
+pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
+    let (Some(v), Some((t, size))) = (registry.get::<UiVideo>(e), texture_size(registry, e)) else {
         return vec![];
     };
     let size = if v.expand {
-        world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
+        registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
     } else {
         size
     };

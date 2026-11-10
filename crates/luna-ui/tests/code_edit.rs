@@ -23,18 +23,18 @@ impl Ce {
         let e = ui.spawn("code_edit", ui.root);
         ui.place(e).offsets = [0.0, 0.0, 300.0, 300.0];
         ui.step();
-        input::grab_focus(ui.world(), e).unwrap();
+        input::grab_focus(ui.registry(), e).unwrap();
         ui.step();
         ui.events();
         Ce { ui, e }
     }
 
     fn ed<R>(&mut self, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
-        text_edit(self.ui.world(), self.e, f).unwrap()
+        text_edit(self.ui.registry(), self.e, f).unwrap()
     }
 
     fn b(&mut self) -> MultilineBuffer {
-        text_edit_buffer(self.ui.world(), self.e).unwrap()
+        text_edit_buffer(self.ui.registry(), self.e).unwrap()
     }
 
     fn set_text(&mut self, text: &str) {
@@ -53,11 +53,11 @@ impl Ce {
     }
 
     fn mark(&mut self, line: usize, marker: i64, on: bool) -> bool {
-        code_edit_set_line_marker(self.ui.world(), self.e, line, marker, on)
+        code_edit_set_line_marker(self.ui.registry(), self.e, line, marker, on)
     }
 
     fn has(&mut self, line: usize, marker: i64) -> bool {
-        code_edit_line_markers(self.ui.world(), self.e, line) & marker != 0
+        code_edit_line_markers(self.ui.registry(), self.e, line) & marker != 0
     }
 
     /// The lines of the `breakpoint_toggled` events since the last check, after a frame
@@ -73,7 +73,7 @@ impl Ce {
     }
 
     fn gutter(&mut self, name: &str) -> (usize, Gutter) {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let all = gutters(w, self.e);
         let i = (all.iter())
             .position(|g| w.symbol_name(luna_ecs::Symbol(g.name)) == Some(name))
@@ -82,7 +82,7 @@ impl Ce {
     }
 
     fn blob(&mut self, name: &str, bytes: &[u8]) {
-        let w = self.ui.world();
+        let w = self.ui.registry();
         let id = w.register_blob(name);
         w.set_blob(self.e, id, bytes.to_vec());
     }
@@ -100,17 +100,17 @@ fn breakpoints_are_set_cleared_and_kept_or_dropped_with_set_text_and_clear() {
 
     assert!(c.mark(0, BP, true));
     assert!(c.has(0, BP));
-    assert_eq!(code_edit_marked_lines(c.ui.world(), c.e, BP), [0]);
+    assert_eq!(code_edit_marked_lines(c.ui.registry(), c.e, BP), [0]);
     assert_eq!(c.toggled(), [0]);
     c.mark(0, BP, false);
     assert!(!c.has(0, BP));
     assert_eq!(c.toggled(), [0]);
 
-    code_edit_clear_markers(c.ui.world(), c.e, BP);
+    code_edit_clear_markers(c.ui.registry(), c.e, BP);
     assert_eq!(c.toggled(), Vec::<i64>::new());
     c.mark(0, BP, true);
     c.toggled();
-    code_edit_clear_markers(c.ui.world(), c.e, BP);
+    code_edit_clear_markers(c.ui.registry(), c.e, BP);
     assert!(!c.has(0, BP));
     assert_eq!(c.toggled(), [0]);
 
@@ -122,7 +122,7 @@ fn breakpoints_are_set_cleared_and_kept_or_dropped_with_set_text_and_clear() {
     assert!(c.has(0, BP));
     assert_eq!(c.toggled(), Vec::<i64>::new());
     // Those on lines that go, go.
-    code_edit_clear_markers(c.ui.world(), c.e, BP);
+    code_edit_clear_markers(c.ui.registry(), c.e, BP);
     c.set_text("test\nline");
     c.mark(1, BP, true);
     c.toggled();
@@ -271,11 +271,11 @@ fn bookmarks_and_executing_lines_move_with_lines_without_events() {
         let mut c = Ce::new();
         assert!(!c.mark(1, marker, true));
         c.mark(0, marker, true);
-        assert_eq!(code_edit_marked_lines(c.ui.world(), c.e, marker), [0]);
+        assert_eq!(code_edit_marked_lines(c.ui.registry(), c.e, marker), [0]);
         c.mark(0, marker, false);
         assert!(!c.has(0, marker));
         c.mark(0, marker, true);
-        code_edit_clear_markers(c.ui.world(), c.e, marker);
+        code_edit_clear_markers(c.ui.registry(), c.e, marker);
         assert!(!c.has(0, marker));
 
         c.set_text("test\nline");
@@ -298,7 +298,7 @@ fn bookmarks_and_executing_lines_move_with_lines_without_events() {
 #[test]
 fn the_gutters_draw_and_size_as_the_options_say() {
     let mut c = Ce::new();
-    let lh = text_edit_line_height(c.ui.world(), c.e);
+    let lh = text_edit_line_height(c.ui.registry(), c.e);
     let names: Vec<usize> = [MAIN_GUTTER, LINE_NUMBERS_GUTTER, FOLD_GUTTER]
         .iter()
         .map(|n| c.gutter(n).0)
@@ -309,7 +309,7 @@ fn the_gutters_draw_and_size_as_the_options_say() {
     assert_eq!(main.flags, GUTTER_OVERWRITABLE);
     assert_eq!(main.width, lh as i32);
     assert_eq!(c.gutter(FOLD_GUTTER).1.width, (lh / 1.2) as i32);
-    assert_eq!(text_edit_total_gutter_width(c.ui.world(), c.e), 2.0);
+    assert_eq!(text_edit_total_gutter_width(c.ui.registry(), c.e), 2.0);
 
     c.code().draw_breakpoints = true;
     c.ui.step();
@@ -375,10 +375,10 @@ fn indent_and_dedent_keys_indent_lines_and_new_lines_auto_indent() {
     let mut ui = UiTestApp::new();
     let e = ui.spawn("text_edit", ui.root);
     ui.step();
-    input::grab_focus(ui.world(), e).unwrap();
-    text_edit(ui.world(), e, |t| t.set_text("test")).unwrap();
+    input::grab_focus(ui.registry(), e).unwrap();
+    text_edit(ui.registry(), e, |t| t.set_text("test")).unwrap();
     ui.action("ui_text_indent");
-    assert_eq!(text::text(ui.world(), e), "\ttest");
+    assert_eq!(text::text(ui.registry(), e), "\ttest");
 }
 
 #[test]
@@ -425,8 +425,8 @@ fn option_blobs_set_delimiters_braces_prefixes_and_region_tags() {
     assert_eq!(b.code_region_tags(), ("begin", "end"));
 
     // Without a blob the default is back.
-    let id = c.ui.world().register_blob(STRING_DELIMITERS_BLOB);
-    c.ui.world().remove_blob(c.e, id);
+    let id = c.ui.registry().register_blob(STRING_DELIMITERS_BLOB);
+    c.ui.registry().remove_blob(c.e, id);
     assert_eq!(keys(&c.b(), DelimiterKind::String), ["\" \"", "' '"]);
 }
 
@@ -442,20 +442,20 @@ fn folded_lines_are_hidden_from_the_view_and_kept_in_a_blob() {
         line: 0,
         op: FOLD_LINE,
     };
-    code_edit_api::fold(&api, c.ui.world(), &fold).unwrap();
+    code_edit_api::fold(&api, c.ui.registry(), &fold).unwrap();
     c.ui.step();
     assert_eq!(c.b().hidden_lines(), [1, 2]);
-    let id = c.ui.world().register_blob(HIDDEN_LINES_BLOB);
-    let bytes = c.ui.world().blob(c.e, id).unwrap().to_vec();
+    let id = c.ui.registry().register_blob(HIDDEN_LINES_BLOB);
+    let bytes = c.ui.registry().blob(c.e, id).unwrap().to_vec();
     assert_eq!(bytes, [1u32, 2].map(u32::to_le_bytes).concat());
-    assert_eq!(text_edit_total_rows(c.ui.world(), c.e), 3);
+    assert_eq!(text_edit_total_rows(c.ui.registry(), c.e), 3);
     // Below line 0 comes line 3.
-    let lh = text_edit_line_height(c.ui.world(), c.e);
-    let x = text_edit_total_gutter_width(c.ui.world(), c.e) + 10.0;
-    let at = text_edit_line_column_at(c.ui.world(), c.e, [x, lh * 1.5], false, true);
+    let lh = text_edit_line_height(c.ui.registry(), c.e);
+    let x = text_edit_total_gutter_width(c.ui.registry(), c.e) + 10.0;
+    let at = text_edit_line_column_at(c.ui.registry(), c.e, [x, lh * 1.5], false, true);
     assert_eq!(at.map(|a| a.0), Some(3));
     assert_eq!(
-        text_edit_next_visible_line_offset_from(c.ui.world(), c.e, 0, 2),
+        text_edit_next_visible_line_offset_from(c.ui.registry(), c.e, 0, 2),
         4
     );
 
@@ -499,8 +499,8 @@ fn clicking_the_gutters_toggles_markers_selects_lines_and_folds() {
     c.set_text("a\n\tb\nc");
     c.ui.step();
     c.ui.events();
-    let lh = text_edit_line_height(c.ui.world(), c.e);
-    let w = c.ui.world();
+    let lh = text_edit_line_height(c.ui.registry(), c.e);
+    let w = c.ui.registry();
     let left = text_edit_rect_at(w, c.e, 0, 0)[0] - text_edit_total_gutter_width(w, c.e);
     let main = c.gutter(MAIN_GUTTER).1.width as f32;
     let numbers = c.gutter(LINE_NUMBERS_GUTTER).1.width as f32;
@@ -537,7 +537,7 @@ fn the_api_table_marks_folds_edits_and_reads_code() {
     c.ui.step();
     c.ui.events();
     let api = c.ui.app.api(code_edit_api::NAME).unwrap();
-    let w = c.ui.world();
+    let w = c.ui.registry();
     let e = c.e;
     let marker = |line, marker, on| CodeEditMarker {
         node: Some(e),

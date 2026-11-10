@@ -36,7 +36,7 @@ fn app(test: &str) -> (UiTestApp, PathBuf) {
         .add_module(AssetsModule::new(root.to_str().unwrap()))
         .unwrap();
     ui.app.add_module(RenderImportModule).unwrap();
-    set_screen_size(ui.world(), [300.0; 2], 1.0);
+    set_screen_size(ui.registry(), [300.0; 2], 1.0);
     (ui, root)
 }
 
@@ -70,8 +70,8 @@ fn rich(ui: &mut UiTestApp, text: &str) -> Entity {
     let root = ui.root;
     let e = ui.spawn("rich_text_label", root);
     ui.get_mut::<UiRichText>(e).bbcode = true;
-    set_size(ui.world(), e, [280.0, 200.0], false).unwrap();
-    text::set_text(ui.world(), e, text);
+    set_size(ui.registry(), e, [280.0, 200.0], false).unwrap();
+    text::set_text(ui.registry(), e, text);
     ui.step();
     ui.step();
     e
@@ -79,8 +79,8 @@ fn rich(ui: &mut UiTestApp, text: &str) -> Entity {
 
 /// The drawn images, back to front.
 fn images(ui: &mut UiTestApp) -> Vec<UiPrim> {
-    let root = screen_root(ui.world()).unwrap();
-    let d = UiDrawData::read(&ui.app.world, root);
+    let root = screen_root(ui.registry()).unwrap();
+    let d = UiDrawData::read(&ui.app.registry, root);
     (d.order.iter().map(|&i| d.prims[i as usize]))
         .filter(|p| p.kind_flags & 0xff == PrimKind::Image as u32)
         .collect()
@@ -98,7 +98,7 @@ fn an_image_path_draws_the_imported_texture_at_its_size() {
     let drawn = images(&mut ui);
     assert_eq!(drawn.len(), 1);
     assert_eq!(size(&drawn[0]), [4.0, 2.0]);
-    let tex = ui.app.world.get::<draw::UiTexture>(asset).copied();
+    let tex = ui.app.registry.get::<draw::UiTexture>(asset).copied();
     assert_eq!(
         tex,
         Some(draw::UiTexture {
@@ -127,14 +127,14 @@ fn an_image_imported_after_the_text_appears() {
     let (mut ui, root) = app("later");
     let e = rich(&mut ui, "a[img]late.png[/img]b");
     assert!(images(&mut ui).is_empty(), "nothing to draw yet");
-    assert_eq!(rich_text_parsed_text(ui.world(), e).unwrap(), "ab");
+    assert_eq!(rich_text_parsed_text(ui.registry(), e).unwrap(), "ab");
 
     import(&mut ui, &root, "late.png", &png(6, 3, [0, 0, 255]));
     ui.step();
     let drawn = images(&mut ui);
     assert_eq!(drawn.len(), 1);
     assert_eq!(size(&drawn[0]), [6.0, 3.0]);
-    assert_eq!(rich_text_parsed_text(ui.world(), e).unwrap(), "a b");
+    assert_eq!(rich_text_parsed_text(ui.registry(), e).unwrap(), "a b");
 }
 
 #[test]
@@ -151,8 +151,8 @@ fn an_image_imported_again_draws_at_its_new_size() {
     assert_eq!(size(&drawn[0]), [10.0, 40.0]);
     let after = ui.get::<UiRichTextState>(e).content;
     assert!(after[1] > before[1], "laid out again: {before:?} {after:?}");
-    let blob = ui.app.world.blob_id(draw::PIXELS_BLOB).unwrap();
-    let pixels = ui.app.world.blob(asset, blob).unwrap();
+    let blob = ui.app.registry.blob_id(draw::PIXELS_BLOB).unwrap();
+    let pixels = ui.app.registry.blob(asset, blob).unwrap();
     assert_eq!(&pixels[..4], [0, 255, 0, 255], "the new pixels");
 }
 
@@ -161,7 +161,7 @@ fn appended_bbcode_finds_images_by_path_too() {
     let (mut ui, root) = app("append");
     import(&mut ui, &root, "dot.png", &png(4, 2, [255, 0, 0]));
     let e = rich(&mut ui, "a");
-    rich_text_append(ui.world(), e, "[img]dot.png[/img]").unwrap();
+    rich_text_append(ui.registry(), e, "[img]dot.png[/img]").unwrap();
     ui.step();
     let drawn = images(&mut ui);
     assert_eq!(drawn.len(), 1);

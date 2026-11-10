@@ -3,7 +3,7 @@ name = "luna-platform-module"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The luna.platform module: frame input, time and window as World data, platform services as capabilities"
+description = "The luna.platform module: frame input, time and window as Registry data, platform services as capabilities"
 
 [features]
 default = ["module"]

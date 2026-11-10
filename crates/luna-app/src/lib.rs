@@ -1,4 +1,4 @@
-//! App: World + Schedule + modules, plugins and the capability catalog.
+//! App: Registry + Schedule + modules, plugins and the capability catalog.
 
 mod api;
 mod app;
@@ -13,7 +13,7 @@ mod module;
 pub mod reflect;
 pub mod testing;
 
-pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiWorld, Thread, provided_api};
+pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiRegistry, Thread, provided_api};
 pub use app::App;
 pub use boundary::{Boundary, READ, SystemAccess, WRITE};
 pub use cache::{ModuleCache, Slot, SlotMut, SlotOwner, SlotRef};

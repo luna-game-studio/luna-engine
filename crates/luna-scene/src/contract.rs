@@ -2,12 +2,12 @@
 //! `.luna-cache/contracts/<module>.luna` when the module loads, so files can be checked against
 //! it while the module is not loaded. `luna.assets` lists what the files hold in blob
 //! [`CONTRACTS_BLOB`] of its singleton, which the scene reader resolves names against after the
-//! World's own descriptors.
+//! Registry's own descriptors.
 
 use std::collections::BTreeMap;
 
 use luna_app::ModuleExports;
-use luna_ecs::{ComponentDesc, ComponentFlags, FieldHint, World};
+use luna_ecs::{ComponentDesc, ComponentFlags, FieldHint, Registry};
 use luna_format::{Document, Line, Op, Section, Value};
 use serde_json::{Value as Json, json};
 
@@ -21,9 +21,9 @@ pub const CONTRACTS_BLOB: &str = "luna-scene::contracts";
 /// Blob on the `luna.scene` singleton listing the blob codecs: one `blob codec` per line.
 pub const CODECS_BLOB: &str = "luna-scene::codecs";
 
-/// The registered codecs of `world`: blob name and the codec's API table name.
-pub(crate) fn codecs(world: &World) -> Vec<(String, String)> {
-    let text = luna_app::state_blob(world, crate::SCENE, CODECS_BLOB).unwrap_or_default();
+/// The registered codecs of `registry`: blob name and the codec's API table name.
+pub(crate) fn codecs(registry: &Registry) -> Vec<(String, String)> {
+    let text = luna_app::state_blob(registry, crate::SCENE, CODECS_BLOB).unwrap_or_default();
     String::from_utf8_lossy(text)
         .lines()
         .filter_map(|l| l.split_once(' '))
@@ -66,16 +66,16 @@ fn hint_value(h: &FieldHint) -> Option<Value> {
 
 /// The `[component]` section of `desc`: size, alignment and flags as attributes, the fields as
 /// `{name, kind, count, offset, default, hint}` maps.
-fn component_section(world: &World, desc: &ComponentDesc) -> Section {
+fn component_section(registry: &Registry, desc: &ComponentDesc) -> Section {
     let default = desc.default_bytes();
     let fields = desc.fields.iter().map(|f| {
         let span = f.offset as usize..(f.offset + f.kind.size() * f.count) as usize;
-        // A symbol's default is its number: names belong to the World that interned them.
+        // A symbol's default is its number: names belong to the Registry that interned them.
         let mut plain = f.clone();
         if f.hint == FieldHint::Symbol {
             plain.hint = FieldHint::None;
         }
-        let default = field_value(world, &plain, &default[span], &BTreeMap::new(), &[]);
+        let default = field_value(registry, &plain, &default[span], &BTreeMap::new(), &[]);
         let mut m = vec![
             ("name".to_string(), name_value(&f.name)),
             (
@@ -114,7 +114,7 @@ fn component_section(world: &World, desc: &ComponentDesc) -> Section {
 /// of them have a codec, the data kinds whose component it owns, and the importers among the
 /// API tables it provides, with their versions, extensions and settings components.
 pub(crate) fn contract(
-    world: &World,
+    registry: &Registry,
     exports: &ModuleExports,
     importers: &[crate::database::Importer],
 ) -> Document {
@@ -124,7 +124,7 @@ pub(crate) fn contract(
         name: Some(exports.manifest.name.clone()),
         ..Section::default()
     };
-    let codecs: Vec<String> = codecs(world)
+    let codecs: Vec<String> = codecs(registry)
         .into_iter()
         .map(|(b, _)| b)
         .filter(|b| owned.blobs.contains(b))
@@ -137,12 +137,12 @@ pub(crate) fn contract(
     let mut descs: Vec<&ComponentDesc> = owned
         .components
         .iter()
-        .filter_map(|n| world.component_desc(world.component_id_by_name(n)?))
+        .filter_map(|n| registry.component_desc(registry.component_id_by_name(n)?))
         .collect();
     descs.sort_by(|a, b| a.name.cmp(&b.name));
     let mut sections = vec![header];
-    sections.extend(descs.into_iter().map(|d| component_section(world, d)));
-    for (kind, component) in kinds(world) {
+    sections.extend(descs.into_iter().map(|d| component_section(registry, d)));
+    for (kind, component) in kinds(registry) {
         if owned.components.contains(&component) {
             sections.push(Section {
                 kind: "kind".into(),
@@ -196,7 +196,7 @@ fn to_json(v: &Value) -> Json {
 pub(crate) fn descriptor(
     name: &str,
     map: &[(String, Value)],
-    w: &mut World,
+    w: &mut Registry,
 ) -> Result<ComponentDesc, String> {
     let get = |k: &str| map.iter().find(|(key, _)| key == k).map(|(_, v)| v);
     let fields: &[Value] = match get("fields") {
@@ -269,7 +269,7 @@ pub(crate) fn index(doc: &Document) -> Result<(String, Vec<String>), String> {
             lines.push(format!("{module} {what} {}", word(x)?));
         }
     }
-    let mut scratch = World::new();
+    let mut scratch = Registry::new();
     for s in &doc.sections[1..] {
         let name = s
             .name
@@ -298,8 +298,8 @@ pub(crate) fn index(doc: &Document) -> Result<(String, Vec<String>), String> {
     Ok((module, lines))
 }
 
-/// What the contract files list beyond the components and blobs of `world`, from
-/// [`CONTRACTS_BLOB`] of `world`.
+/// What the contract files list beyond the components and blobs of `registry`, from
+/// [`CONTRACTS_BLOB`] of `registry`.
 #[derive(Default)]
 pub(crate) struct Contracts<'w> {
     /// Full name and descriptor map text.
@@ -310,21 +310,21 @@ pub(crate) struct Contracts<'w> {
 }
 
 impl<'w> Contracts<'w> {
-    pub(crate) fn of(world: &'w World) -> Contracts<'w> {
+    pub(crate) fn of(registry: &'w Registry) -> Contracts<'w> {
         let mut c = Contracts::default();
-        let Some(text) = luna_app::state_blob(world, crate::ASSETS, CONTRACTS_BLOB) else {
+        let Some(text) = luna_app::state_blob(registry, crate::ASSETS, CONTRACTS_BLOB) else {
             return c;
         };
         for line in std::str::from_utf8(text).unwrap_or_default().lines() {
             let mut it = line.splitn(4, ' ').skip(1);
             match (it.next(), it.next(), it.next()) {
-                // What the World knows it describes itself.
+                // What the Registry knows it describes itself.
                 (Some("component"), Some(name), Some(map))
-                    if world.component_id_by_name(name).is_none() =>
+                    if registry.component_id_by_name(name).is_none() =>
                 {
                     c.components.push((name, map))
                 }
-                (Some("blob"), Some(name), None) if world.blob_id(name).is_none() => {
+                (Some("blob"), Some(name), None) if registry.blob_id(name).is_none() => {
                     c.blobs.push(name)
                 }
                 (Some("codec"), Some(name), None) => c.codecs.push(name),
@@ -352,7 +352,7 @@ impl<'w> Contracts<'w> {
     }
 
     /// The descriptor of component `name` as its contract file gives it.
-    pub(crate) fn descriptor(&self, name: &str, w: &mut World) -> Result<ComponentDesc, String> {
+    pub(crate) fn descriptor(&self, name: &str, w: &mut Registry) -> Result<ComponentDesc, String> {
         let (_, map) = self
             .components
             .iter()

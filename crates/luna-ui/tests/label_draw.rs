@@ -19,29 +19,29 @@ fn app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// A label at (0, 0) of `size` with its own settings.
 fn label(app: &mut App, text: &str, size: [f32; 2]) -> (Entity, Entity) {
-    let root = screen_root(&mut app.world);
-    let e = spawn(&mut app.world, "label", root).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, size[0], size[1]];
-    let settings = app.world.spawn((UiLabelSettings::default(),));
-    app.world.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
-    set_text(&mut app.world, e, text);
+    let root = screen_root(&mut app.registry);
+    let e = spawn(&mut app.registry, "label", root).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, size[0], size[1]];
+    let settings = app.registry.spawn((UiLabelSettings::default(),));
+    app.registry.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
+    set_text(&mut app.registry, e, text);
     (e, settings)
 }
 
 fn edit(app: &mut App, e: Entity, f: impl FnOnce(&mut UiLabel)) {
-    f(app.world.get_mut::<UiLabel>(e).unwrap());
+    f(app.registry.get_mut::<UiLabel>(e).unwrap());
 }
 
 /// The screen root's published draw list.
 fn ui(app: &mut App) -> UiDrawData {
-    let root = screen_root(&mut app.world).unwrap();
-    UiDrawData::read(&app.world, root)
+    let root = screen_root(&mut app.registry).unwrap();
+    UiDrawData::read(&app.registry, root)
 }
 
 /// The drawn primitives, back to front.
@@ -81,7 +81,7 @@ fn vertical_alignment_puts_the_lines_at_the_top_centre_or_bottom_or_spreads_them
     let (t, b) = extent_y(&mut app);
     assert!((t + b - 100.0).abs() < 8.0, "{t} {b}");
 
-    set_text(&mut app.world, e, "A\nA");
+    set_text(&mut app.registry, e, "A\nA");
     edit(&mut app, e, |l| l.v_align = VALIGN_FILL);
     app.update();
     let (t, b) = extent_y(&mut app);
@@ -161,7 +161,7 @@ fn shadows_then_stacked_shadows_then_stacked_outlines_then_the_outline_then_the_
     let mut app = app();
     let (_, s) = label(&mut app, "o", [100.0, 40.0]);
     {
-        let s = app.world.get_mut::<UiLabelSettings>(s).unwrap();
+        let s = app.registry.get_mut::<UiLabelSettings>(s).unwrap();
         s.font_color = [1.0; 4];
         s.outline_size = 2.0;
         s.outline_color = RED;
@@ -170,7 +170,7 @@ fn shadows_then_stacked_shadows_then_stacked_outlines_then_the_outline_then_the_
         s.shadow_offset = [4.0, 4.0];
     }
     set_stacked_shadows(
-        &mut app.world,
+        &mut app.registry,
         s,
         &[
             StackedShadow {
@@ -186,7 +186,7 @@ fn shadows_then_stacked_shadows_then_stacked_outlines_then_the_outline_then_the_
         ],
     );
     set_stacked_outlines(
-        &mut app.world,
+        &mut app.registry,
         s,
         &[
             StackedOutline {
@@ -231,12 +231,12 @@ fn changing_stacked_effects_or_tab_stops_repaints_the_label() {
         size: 2.0,
         color: RED,
     };
-    set_stacked_outlines(&mut app.world, s, &[outline]);
+    set_stacked_outlines(&mut app.registry, s, &[outline]);
     app.update();
     assert_eq!(prims(&mut app).len(), 4);
 
     let b = prims(&mut app)[3].rect[0];
-    set_tab_stops(&mut app.world, e, &[150.0]);
+    set_tab_stops(&mut app.registry, e, &[150.0]);
     app.update();
     assert!(prims(&mut app)[3].rect[0] > b, "b moved to the stop");
 }
@@ -244,15 +244,15 @@ fn changing_stacked_effects_or_tab_stops_repaints_the_label() {
 #[test]
 fn bitmap_font_glyphs_draw_from_their_page_textures() {
     let mut app = app();
-    let page = draw::spawn_texture(&mut app.world, 64, 64, vec![255; 64 * 64 * 4]);
+    let page = draw::spawn_texture(&mut app.registry, 64, 64, vec![255; 64 * 64 * 4]);
     let font = spawn_font(
-        &mut app.world,
+        &mut app.registry,
         include_bytes!("../../luna-text/tests/fonts/bitmap.fnt").to_vec(),
     );
-    set_font_pages(&mut app.world, font, &[page]);
+    set_font_pages(&mut app.registry, font, &[page]);
     let (_, s) = label(&mut app, "A B", [200.0, 40.0]);
     {
-        let s = app.world.get_mut::<UiLabelSettings>(s).unwrap();
+        let s = app.registry.get_mut::<UiLabelSettings>(s).unwrap();
         s.font = Some(font);
         s.font_size = 32.0;
         s.font_color = RED;
@@ -294,11 +294,11 @@ fn right_alignment_keeps_clear_of_the_style_box_margin() {
     edit(&mut app, e, |l| l.h_align = ALIGN_RIGHT);
     app.update();
     let flush = prims(&mut app)[0].rect[0];
-    let b = app.world.spawn((style::UiStyleBoxEmpty {
+    let b = app.registry.spawn((style::UiStyleBoxEmpty {
         content_margins: [0.0, 0.0, 10.0, 0.0],
     },));
     style::set_override(
-        &mut app.world,
+        &mut app.registry,
         e,
         "normal",
         style::ThemeValue::StyleBox(Some(b)),

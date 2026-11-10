@@ -15,34 +15,34 @@ use luna_ui::*;
 
 fn tree(ui: &mut UiTestApp, size: [f32; 2]) -> Entity {
     let t = ui.spawn("tree", ui.root);
-    set_size(ui.world(), t, size, false).unwrap();
+    set_size(ui.registry(), t, size, false).unwrap();
     t
 }
 
 /// A new item of `t` under `parent` (the root, or a child of it, without one) showing `text`.
 fn add(ui: &mut UiTestApp, t: Entity, parent: Option<Entity>, text: &str) -> Entity {
-    let e = create_tree_item(ui.world(), t, parent, -1).unwrap();
-    set_item_text(ui.world(), e, 0, text).unwrap();
+    let e = create_tree_item(ui.registry(), t, parent, -1).unwrap();
+    set_item_text(ui.registry(), e, 0, text).unwrap();
     e
 }
 
 fn item(ui: &mut UiTestApp, t: Entity) -> Entity {
-    create_tree_item(ui.world(), t, None, -1).unwrap()
+    create_tree_item(ui.registry(), t, None, -1).unwrap()
 }
 
 fn kids(ui: &mut UiTestApp, e: Entity) -> Vec<Entity> {
-    item_children(ui.world(), e)
+    item_children(ui.registry(), e)
 }
 
 /// The height of one line of text in the default font, measured by an item list's item.
 fn font_height(ui: &mut UiTestApp) -> f32 {
     let l = ui.spawn("item_list", ui.root);
-    set_size(ui.world(), l, [100.0, 100.0], false).unwrap();
+    set_size(ui.registry(), l, [100.0, 100.0], false).unwrap();
     let it = ui.spawn("list_item", l);
-    text::set_text(ui.world(), it, "Ag");
+    text::set_text(ui.registry(), it, "Ag");
     ui.step();
     let h = ui.get::<UiMeasure>(it).min[1] - 4.0;
-    ui.world().despawn(l);
+    ui.registry().despawn(l);
     ui.step();
     h
 }
@@ -102,7 +102,7 @@ const SHIFT: Modifiers = Modifiers {
 
 /// The middle of item `e`'s row in its tree (the tree at the screen's origin).
 fn at(ui: &mut UiTestApp, e: Entity) -> [f32; 2] {
-    let r = tree_item_rect(ui.world(), e, 0, -1).unwrap();
+    let r = tree_item_rect(ui.registry(), e, 0, -1).unwrap();
     [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]
 }
 
@@ -115,19 +115,19 @@ fn create_and_remove_items() {
     let root = item(&mut ui, t);
     let child1 = item(&mut ui, t);
     assert_eq!(kids(&mut ui, root).len(), 1);
-    let child2 = create_tree_item(ui.world(), t, Some(root), -1).unwrap();
+    let child2 = create_tree_item(ui.registry(), t, Some(root), -1).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 2);
-    let child3 = create_tree_item(ui.world(), t, Some(root), 0).unwrap();
+    let child3 = create_tree_item(ui.registry(), t, Some(root), 0).unwrap();
     assert_eq!(kids(&mut ui, root), vec![child3, child1, child2]);
-    remove_item_child(ui.world(), root, child3).unwrap();
+    remove_item_child(ui.registry(), root, child3).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 2);
-    add_item_child(ui.world(), root, child3).unwrap();
+    add_item_child(ui.registry(), root, child3).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 3);
-    let child4 = create_item_child(ui.world(), root, -1).unwrap();
+    let child4 = create_item_child(ui.registry(), root, -1).unwrap();
     assert_eq!(kids(&mut ui, root), vec![child1, child2, child3, child4]);
-    assert_eq!(item_child(ui.world(), root, -1), Some(child4));
-    assert_eq!(item_tree(ui.world(), child4), Some(t));
-    assert_eq!(tree_root(ui.world(), t), Some(root));
+    assert_eq!(item_child(ui.registry(), root, -1), Some(child4));
+    assert_eq!(item_tree(ui.registry(), child4), Some(t));
+    assert_eq!(tree_root(ui.registry(), t), Some(root));
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn clear_items() {
         item(&mut ui, t);
     }
     assert_eq!(kids(&mut ui, root).len(), 10);
-    clear_item_children(ui.world(), root);
+    clear_item_children(ui.registry(), root);
     assert_eq!(kids(&mut ui, root).len(), 0);
 }
 
@@ -153,13 +153,13 @@ fn get_last_item() {
         last = item(&mut ui, t);
     }
     assert_eq!(kids(&mut ui, root).len(), 10);
-    assert_eq!(last_tree_item(ui.world(), t), Some(last));
+    assert_eq!(last_tree_item(ui.registry(), t), Some(last));
     // Nested.
     let old_last = last;
     for _ in 0..10 {
-        last = create_tree_item(ui.world(), t, Some(old_last), -1).unwrap();
+        last = create_tree_item(ui.registry(), t, Some(old_last), -1).unwrap();
     }
-    assert_eq!(last_tree_item(ui.world(), t), Some(last));
+    assert_eq!(last_tree_item(ui.registry(), t), Some(last));
 }
 
 #[test]
@@ -167,21 +167,21 @@ fn get_last_item_after_removal() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 200.0]);
     let root = item(&mut ui, t);
-    let child1 = create_tree_item(ui.world(), t, Some(root), -1).unwrap();
-    let child2 = create_tree_item(ui.world(), t, Some(root), -1).unwrap();
+    let child1 = create_tree_item(ui.registry(), t, Some(root), -1).unwrap();
+    let child2 = create_tree_item(ui.registry(), t, Some(root), -1).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 2);
-    assert_eq!(last_tree_item(ui.world(), t), Some(child2));
-    remove_item_child(ui.world(), root, child2).unwrap();
+    assert_eq!(last_tree_item(ui.registry(), t), Some(child2));
+    remove_item_child(ui.registry(), root, child2).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 1);
-    assert_eq!(last_tree_item(ui.world(), t), Some(child1));
-    add_item_child(ui.world(), root, child2).unwrap();
+    assert_eq!(last_tree_item(ui.registry(), t), Some(child1));
+    add_item_child(ui.registry(), root, child2).unwrap();
     assert_eq!(kids(&mut ui, root).len(), 2);
-    assert_eq!(last_tree_item(ui.world(), t), Some(child2));
+    assert_eq!(last_tree_item(ui.registry(), t), Some(child2));
 }
 
 /// The neighbours of `e`: next sibling, next shown, next in tree, then the previous ones.
 fn around(ui: &mut UiTestApp, e: Entity, wrap: bool) -> [Option<Entity>; 6] {
-    let w = ui.world();
+    let w = ui.registry();
     [
         next_item(w, e),
         next_visible_item(w, e, wrap),
@@ -212,11 +212,11 @@ fn previous_and_next_items() {
         [None, None, None, c2, c2, c2]
     );
 
-    let nested1 = create_tree_item(ui.world(), t, Some(child2), -1).unwrap();
-    let nested2 = create_tree_item(ui.world(), t, Some(child2), -1).unwrap();
-    let nested3 = create_tree_item(ui.world(), t, Some(child2), -1).unwrap();
+    let nested1 = create_tree_item(ui.registry(), t, Some(child2), -1).unwrap();
+    let nested2 = create_tree_item(ui.registry(), t, Some(child2), -1).unwrap();
+    let nested3 = create_tree_item(ui.registry(), t, Some(child2), -1).unwrap();
     let (n1, n2, n3) = (Some(nested1), Some(nested2), Some(nested3));
-    let w = ui.world();
+    let w = ui.registry();
     assert_eq!(next_item(w, child1), c2);
     assert_eq!(next_visible_item(w, child1, false), c2);
     assert_eq!(next_in_tree(w, child1, false), c2);
@@ -265,7 +265,7 @@ fn previous_and_next_items_wrapping() {
     let child2 = item(&mut ui, t);
     let child3 = item(&mut ui, t);
     let (r, c1, c2, c3) = (Some(root), Some(child1), Some(child2), Some(child3));
-    let w = ui.world();
+    let w = ui.registry();
     assert_eq!(next_visible_item(w, root, true), c1);
     assert_eq!(next_in_tree(w, root, true), c1);
     assert_eq!(next_visible_item(w, child1, true), c2);
@@ -310,7 +310,7 @@ fn previous_and_next_items_wrapping_with_hide_root() {
     let child2 = item(&mut ui, t);
     let child3 = item(&mut ui, t);
     let (r, c1, c2, c3) = (Some(root), Some(child1), Some(child2), Some(child3));
-    let w = ui.world();
+    let w = ui.registry();
     assert_eq!(next_visible_item(w, root, true), c1);
     assert_eq!(next_in_tree(w, root, true), c1);
     assert_eq!(next_visible_item(w, child1, true), c2);
@@ -351,7 +351,7 @@ fn a_tree_starts_with_godots_defaults() {
     assert_eq!(ui.get::<UiMouse>(t).filter, MOUSE_STOP);
     let r = ui.get::<UiTreeItem>(root);
     assert!(r.visible && !r.collapsed && !r.disable_folding);
-    let cell = item_cell(ui.world(), root, 0).unwrap();
+    let cell = item_cell(ui.registry(), root, 0).unwrap();
     assert_eq!(cell, UiTreeCell::default());
     assert_eq!(
         (cell.min, cell.max, cell.step, cell.value),
@@ -359,15 +359,15 @@ fn a_tree_starts_with_godots_defaults() {
     );
     assert!(cell.selectable && !cell.editable && !cell.selected);
     assert_eq!(cell.overrun, text::OVERRUN_TRIM_ELLIPSIS);
-    let col = tree_columns(ui.world(), t)[0];
+    let col = tree_columns(ui.registry(), t)[0];
     assert!(col.expand && !col.clip_content);
     assert_eq!(
         (col.expand_ratio, col.title_alignment),
         (1, text::ALIGN_H_CENTER)
     );
-    assert!(item_cell(ui.world(), root, 1).is_err(), "one column");
+    assert!(item_cell(ui.registry(), root, 1).is_err(), "one column");
     // The bars are parts and hidden while everything fits.
-    let [v, h] = tree_scroll_bars(ui.world(), t).unwrap();
+    let [v, h] = tree_scroll_bars(ui.registry(), t).unwrap();
     assert!(!ui.get::<UiCanvas>(v).visible && !ui.get::<UiCanvas>(h).visible);
 }
 
@@ -378,20 +378,20 @@ fn moving_items_keeps_godots_rules() {
     let root = item(&mut ui, t);
     let a = item(&mut ui, t);
     let b = item(&mut ui, t);
-    let a1 = create_tree_item(ui.world(), t, Some(a), -1).unwrap();
-    move_item_before(ui.world(), b, a).unwrap();
+    let a1 = create_tree_item(ui.registry(), t, Some(a), -1).unwrap();
+    move_item_before(ui.registry(), b, a).unwrap();
     assert_eq!(kids(&mut ui, root), vec![b, a]);
-    move_item_after(ui.world(), b, a).unwrap();
+    move_item_after(ui.registry(), b, a).unwrap();
     assert_eq!(kids(&mut ui, root), vec![a, b]);
     // Into another parent, with its subtree.
-    move_item_before(ui.world(), b, a1).unwrap();
+    move_item_before(ui.registry(), b, a1).unwrap();
     assert_eq!(kids(&mut ui, a), vec![b, a1]);
     assert!(
-        move_item_before(ui.world(), a, a1).is_err(),
+        move_item_before(ui.registry(), a, a1).is_err(),
         "into its own subtree"
     );
-    assert!(move_item_before(ui.world(), root, a).is_err(), "the root");
-    assert!(create_tree_item(ui.world(), t, Some(t), -1).is_err());
+    assert!(move_item_before(ui.registry(), root, a).is_err(), "the root");
+    assert!(create_tree_item(ui.registry(), t, Some(t), -1).is_err());
 }
 
 #[test]
@@ -401,33 +401,33 @@ fn propagate_check_settles_children_then_ancestors_with_events_in_godots_order()
     let root = item(&mut ui, t);
     let a = item(&mut ui, t);
     let b = item(&mut ui, t);
-    let a1 = create_tree_item(ui.world(), t, Some(a), -1).unwrap();
-    let a2 = create_tree_item(ui.world(), t, Some(a), -1).unwrap();
+    let a1 = create_tree_item(ui.registry(), t, Some(a), -1).unwrap();
+    let a2 = create_tree_item(ui.registry(), t, Some(a), -1).unwrap();
     ui.step();
     ui.events();
     let checked = |ui: &mut UiTestApp, e| {
-        let c = item_cell(ui.world(), e, 0).unwrap();
+        let c = item_cell(ui.registry(), e, 0).unwrap();
         (c.checked, c.indeterminate)
     };
-    set_item_checked(ui.world(), a1, 0, true).unwrap();
-    propagate_check(ui.world(), a1, 0, true).unwrap();
+    set_item_checked(ui.registry(), a1, 0, true).unwrap();
+    propagate_check(ui.registry(), a1, 0, true).unwrap();
     let p = |e| ev("check_propagated_to_item", Some(e), 0, 0);
     assert_eq!(sent(&mut ui), vec![p(a1), p(a), p(root)]);
     assert_eq!(checked(&mut ui, a), (false, true));
     assert_eq!(checked(&mut ui, root), (false, true));
     // Checking the parent checks its children; the root stays mixed.
-    set_item_checked(ui.world(), a, 0, true).unwrap();
-    propagate_check(ui.world(), a, 0, true).unwrap();
+    set_item_checked(ui.registry(), a, 0, true).unwrap();
+    propagate_check(ui.registry(), a, 0, true).unwrap();
     assert_eq!(sent(&mut ui), vec![p(a), p(a1), p(a2), p(root)]);
     assert_eq!(checked(&mut ui, a2), (true, false));
     assert_eq!(checked(&mut ui, root), (false, true));
-    set_item_checked(ui.world(), b, 0, true).unwrap();
-    propagate_check(ui.world(), b, 0, false).unwrap();
+    set_item_checked(ui.registry(), b, 0, true).unwrap();
+    propagate_check(ui.registry(), b, 0, false).unwrap();
     assert!(sent(&mut ui).is_empty(), "no report asked");
     assert_eq!(checked(&mut ui, root), (true, false));
     // Unchecking everything leaves the root plain.
-    set_item_checked(ui.world(), root, 0, false).unwrap();
-    propagate_check(ui.world(), root, 0, false).unwrap();
+    set_item_checked(ui.registry(), root, 0, false).unwrap();
+    propagate_check(ui.registry(), root, 0, false).unwrap();
     for e in [a, a1, a2, b, root] {
         assert_eq!(checked(&mut ui, e), (false, false));
     }
@@ -438,7 +438,7 @@ fn cells_follow_godots_setters() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 200.0]);
     let e = add(&mut ui, t, None, "text");
-    let w = ui.world();
+    let w = ui.registry();
     set_item_checked(w, e, 0, true).unwrap();
     set_item_indeterminate(w, e, 0, true).unwrap();
     let c = item_cell(w, e, 0).unwrap();
@@ -467,7 +467,7 @@ fn buttons_take_ids_and_are_found_by_them() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 200.0]);
     let e = add(&mut ui, t, None, "a");
-    let w = ui.world();
+    let w = ui.registry();
     let tex = draw::spawn_texture(w, 8, 8, vec![255; 8 * 8 * 4]);
     assert_eq!(add_item_button(w, e, 0, tex, -1, false).unwrap(), 0);
     assert_eq!(add_item_button(w, e, 0, tex, 7, true).unwrap(), 1);
@@ -494,30 +494,30 @@ fn rows_stack_inside_the_panel_indented_by_depth() {
     for (i, e) in [root, a, g, b].into_iter().enumerate() {
         let y = 4.0 + h * i as f32;
         assert_eq!(
-            tree_item_rect(ui.world(), e, -1, -1).unwrap(),
+            tree_item_rect(ui.registry(), e, -1, -1).unwrap(),
             [0.0, y, 200.0, h]
         );
         assert_eq!(
-            tree_item_rect(ui.world(), e, 0, -1).unwrap(),
+            tree_item_rect(ui.registry(), e, 0, -1).unwrap(),
             [4.0, y, 192.0, h]
         );
     }
     // The deepest row is the widest content: its indentation of three item margins.
     assert_eq!(ui.get::<UiTree>(t).content, [48.0, 4.0 * h]);
     assert_eq!(
-        tree_item_at_position(ui.world(), t, [50.0, 5.0 + h]),
+        tree_item_at_position(ui.registry(), t, [50.0, 5.0 + h]),
         Some(a)
     );
     assert_eq!(
-        tree_item_at_position(ui.world(), t, [50.0, 5.0 + 4.0 * h]),
+        tree_item_at_position(ui.registry(), t, [50.0, 5.0 + 4.0 * h]),
         None
     );
-    assert_eq!(tree_column_at_position(ui.world(), t, [50.0, 5.0 + h]), 0);
+    assert_eq!(tree_column_at_position(ui.registry(), t, [50.0, 5.0 + h]), 0);
     // A hidden root takes no row; its children start a level up.
     ui.get_mut::<UiTree>(t).hide_root = true;
     ui.step();
-    assert_eq!(tree_item_rect(ui.world(), a, -1, -1).unwrap()[1], 4.0);
-    assert!(tree_item_rect(ui.world(), root, -1, -1).is_err());
+    assert_eq!(tree_item_rect(ui.registry(), a, -1, -1).unwrap()[1], 4.0);
+    assert!(tree_item_rect(ui.registry(), root, -1, -1).is_err());
     assert_eq!(ui.get::<UiTree>(t).content, [32.0, 3.0 * h + 4.0]);
 }
 
@@ -525,32 +525,32 @@ fn rows_stack_inside_the_panel_indented_by_depth() {
 fn columns_share_the_room_left_by_their_expand_ratios() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [300.0, 200.0]);
-    set_tree_columns(ui.world(), t, 3).unwrap();
+    set_tree_columns(ui.registry(), t, 3).unwrap();
     let wide = UiTreeColumn {
         expand_ratio: 2,
         ..UiTreeColumn::default()
     };
-    set_tree_column(ui.world(), t, 1, wide).unwrap();
+    set_tree_column(ui.registry(), t, 1, wide).unwrap();
     let fixed = UiTreeColumn {
         expand: false,
         custom_min_width: 30,
         ..UiTreeColumn::default()
     };
-    set_tree_column(ui.world(), t, 2, fixed).unwrap();
+    set_tree_column(ui.registry(), t, 2, fixed).unwrap();
     let root = item(&mut ui, t);
     ui.step();
     // Minimums 16 (the fold margin), 4 and 30 leave 242 of 292: a third and two thirds.
-    let rect = |ui: &mut UiTestApp, c| tree_item_rect(ui.world(), root, c, -1).unwrap();
+    let rect = |ui: &mut UiTestApp, c| tree_item_rect(ui.registry(), root, c, -1).unwrap();
     let (r0, r1, r2) = (rect(&mut ui, 0), rect(&mut ui, 1), rect(&mut ui, 2));
     assert_eq!([r0[0], r0[2]], [4.0, 96.0]);
     assert_eq!([r1[0], r1[2]], [100.0, 165.0]);
     assert_eq!([r2[0], r2[2]], [265.0, 30.0]);
-    assert_eq!(tree_column_at_position(ui.world(), t, [270.0, 10.0]), 2);
+    assert_eq!(tree_column_at_position(ui.registry(), t, [270.0, 10.0]), 2);
     let fill = UiTreeColumn {
         title_alignment: text::ALIGN_FILL,
         ..UiTreeColumn::default()
     };
-    assert!(set_tree_column(ui.world(), t, 0, fill).is_err());
+    assert!(set_tree_column(ui.registry(), t, 0, fill).is_err());
 }
 
 #[test]
@@ -561,7 +561,7 @@ fn the_minimum_holds_the_bars_or_the_content_of_an_axis_that_does_not_scroll() {
     add(&mut ui, t, None, "root");
     add(&mut ui, t, None, "a");
     ui.step();
-    let [v, hb] = tree_scroll_bars(ui.world(), t).unwrap();
+    let [v, hb] = tree_scroll_bars(ui.registry(), t).unwrap();
     let vw = ui.get::<UiMeasure>(v).min[0];
     let hh = ui.get::<UiMeasure>(hb).min[1];
     assert_eq!(ui.get::<UiMeasure>(t).min, [8.0 + vw, 9.0 + hh]);
@@ -581,19 +581,19 @@ fn a_long_tree_shows_its_vertical_bar_and_scrolls_rows_into_view() {
         .map(|i| add(&mut ui, t, None, &format!("{i}")))
         .collect();
     ui.step();
-    let [v, hb] = tree_scroll_bars(ui.world(), t).unwrap();
+    let [v, hb] = tree_scroll_bars(ui.registry(), t).unwrap();
     assert!(ui.get::<UiCanvas>(v).visible && !ui.get::<UiCanvas>(hb).visible);
     let r = ui.get::<UiRange>(v);
     assert_eq!((r.max, r.page), ((10.0 * h + 4.0) as f64, 91.0));
     let vw = ui.get::<UiMeasure>(v).min[0];
     assert_eq!(ui.position(v), [196.0 - vw, 4.0]);
     // The least scroll that shows the last row, then the one that centres a row.
-    scroll_to_item(ui.world(), items[9], false).unwrap();
+    scroll_to_item(ui.registry(), items[9], false).unwrap();
     ui.step();
-    assert_eq!(tree_scroll(ui.world(), t)[1], 10.0 * h - 91.0);
-    scroll_to_item(ui.world(), items[5], true).unwrap();
+    assert_eq!(tree_scroll(ui.registry(), t)[1], 10.0 * h - 91.0);
+    scroll_to_item(ui.registry(), items[5], true).unwrap();
     ui.step();
-    assert_eq!(tree_scroll(ui.world(), t)[1], 5.0 * h - (91.0 - h) / 2.0);
+    assert_eq!(tree_scroll(ui.registry(), t)[1], 5.0 * h - (91.0 - h) / 2.0);
     // The wheel scrolls an eighth of a page.
     set_scroll_value(&mut ui, v, 0.0);
     ui.wheel([100.0, 50.0], [0.0, -1.0]);
@@ -602,7 +602,7 @@ fn a_long_tree_shows_its_vertical_bar_and_scrolls_rows_into_view() {
 }
 
 fn set_scroll_value(ui: &mut UiTestApp, bar: Entity, v: f64) {
-    widgets::range::set_value(ui.world(), bar, v).unwrap();
+    widgets::range::set_value(ui.registry(), bar, v).unwrap();
     ui.step();
 }
 
@@ -617,10 +617,10 @@ fn collapsing_hides_children_and_moves_a_cursor_inside_to_the_item() {
     let a = add(&mut ui, t, None, "a");
     let b = add(&mut ui, t, None, "b");
     let g = add(&mut ui, t, Some(a), "g");
-    select_cell(ui.world(), g, 0).unwrap();
+    select_cell(ui.registry(), g, 0).unwrap();
     ui.step();
     ui.events();
-    set_item_collapsed(ui.world(), a, true).unwrap();
+    set_item_collapsed(ui.registry(), a, true).unwrap();
     assert_eq!(
         sent(&mut ui),
         vec![
@@ -629,20 +629,20 @@ fn collapsing_hides_children_and_moves_a_cursor_inside_to_the_item() {
             ev("item_collapsed", Some(a), 1, 0),
         ]
     );
-    assert_eq!(tree_cursor(ui.world(), t), Some((a, 0)));
-    assert!(!is_cell_selected(ui.world(), g, 0));
+    assert_eq!(tree_cursor(ui.registry(), t), Some((a, 0)));
+    assert!(!is_cell_selected(ui.registry(), g, 0));
     ui.step();
     assert_eq!(
-        tree_item_rect(ui.world(), b, -1, -1).unwrap()[1],
+        tree_item_rect(ui.registry(), b, -1, -1).unwrap()[1],
         4.0 + 2.0 * h
     );
-    assert!(is_any_collapsed(ui.world(), root, false));
+    assert!(is_any_collapsed(ui.registry(), root, false));
     // Unchanged: nothing happens.
-    set_item_collapsed(ui.world(), a, true).unwrap();
+    set_item_collapsed(ui.registry(), a, true).unwrap();
     assert!(sent(&mut ui).is_empty());
-    uncollapse_item_tree(ui.world(), g).unwrap();
+    uncollapse_item_tree(ui.registry(), g).unwrap();
     assert_eq!(sent(&mut ui), vec![ev("item_collapsed", Some(a), 0, 0)]);
-    set_item_collapsed_recursive(ui.world(), root, true).unwrap();
+    set_item_collapsed_recursive(ui.registry(), root, true).unwrap();
     let folded: Vec<Sent> = sent(&mut ui)
         .into_iter()
         .filter(|e| e.0 == "item_collapsed")
@@ -660,19 +660,19 @@ fn hiding_an_item_hides_its_subtree_and_deselects_it() {
     let a = add(&mut ui, t, None, "a");
     let b = add(&mut ui, t, None, "b");
     let g = add(&mut ui, t, Some(a), "g");
-    select_cell(ui.world(), a, 0).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
     ui.step();
     ui.events();
-    set_item_visible(ui.world(), a, false).unwrap();
+    set_item_visible(ui.registry(), a, false).unwrap();
     assert!(sent(&mut ui).is_empty());
-    assert!(!is_cell_selected(ui.world(), a, 0));
-    assert_eq!(tree_cursor(ui.world(), t), None);
-    assert!(!item_visible_in_tree(ui.world(), g));
+    assert!(!is_cell_selected(ui.registry(), a, 0));
+    assert_eq!(tree_cursor(ui.registry(), t), None);
+    assert!(!item_visible_in_tree(ui.registry(), g));
     ui.step();
-    assert_eq!(tree_item_rect(ui.world(), b, -1, -1).unwrap()[1], 4.0 + h);
+    assert_eq!(tree_item_rect(ui.registry(), b, -1, -1).unwrap()[1], 4.0 + h);
     assert_eq!(
-        next_visible_item(ui.world(), b, true),
-        tree_root(ui.world(), t)
+        next_visible_item(ui.registry(), b, true),
+        tree_root(ui.registry(), t)
     );
 }
 
@@ -686,7 +686,7 @@ fn single_mode_selects_one_cell_with_cell_selected_then_item_selected() {
     let a = add(&mut ui, t, None, "a");
     ui.step();
     ui.events();
-    select_cell(ui.world(), a, 0).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
     assert_eq!(
         sent(&mut ui),
         vec![
@@ -694,45 +694,45 @@ fn single_mode_selects_one_cell_with_cell_selected_then_item_selected() {
             ev("item_selected", Some(a), 0, 0)
         ]
     );
-    select_cell(ui.world(), root, 0).unwrap();
-    assert!(!is_cell_selected(ui.world(), a, 0) && is_cell_selected(ui.world(), root, 0));
-    assert_eq!(tree_cursor(ui.world(), t), Some((root, 0)));
+    select_cell(ui.registry(), root, 0).unwrap();
+    assert!(!is_cell_selected(ui.registry(), a, 0) && is_cell_selected(ui.registry(), root, 0));
+    assert_eq!(tree_cursor(ui.registry(), t), Some((root, 0)));
     ui.events();
     // Selecting it again says nothing, unless reselecting is allowed.
-    select_cell(ui.world(), root, 0).unwrap();
+    select_cell(ui.registry(), root, 0).unwrap();
     assert!(sent(&mut ui).is_empty());
     ui.get_mut::<UiTree>(t).allow_reselect = true;
-    select_cell(ui.world(), root, 0).unwrap();
+    select_cell(ui.registry(), root, 0).unwrap();
     assert_eq!(sent(&mut ui).len(), 2);
     // A cell that cannot be selected is not.
-    let mut c = item_cell(ui.world(), a, 0).unwrap();
+    let mut c = item_cell(ui.registry(), a, 0).unwrap();
     c.selectable = false;
-    set_item_cell(ui.world(), a, 0, c).unwrap();
-    select_cell(ui.world(), a, 0).unwrap();
-    assert!(!is_cell_selected(ui.world(), a, 0));
-    deselect_cell(ui.world(), root, 0).unwrap();
-    assert_eq!(tree_cursor(ui.world(), t), None);
+    set_item_cell(ui.registry(), a, 0, c).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
+    assert!(!is_cell_selected(ui.registry(), a, 0));
+    deselect_cell(ui.registry(), root, 0).unwrap();
+    assert_eq!(tree_cursor(ui.registry(), t), None);
 }
 
 #[test]
 fn row_mode_selects_every_cell_of_the_row_with_one_item_selected() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 300.0]);
-    set_tree_columns(ui.world(), t, 2).unwrap();
+    set_tree_columns(ui.registry(), t, 2).unwrap();
     ui.get_mut::<UiTree>(t).select_mode = TREE_SELECT_ROW;
     let root = add(&mut ui, t, None, "root");
     let a = add(&mut ui, t, None, "a");
     ui.step();
     ui.events();
-    select_cell(ui.world(), a, 1).unwrap();
+    select_cell(ui.registry(), a, 1).unwrap();
     assert_eq!(sent(&mut ui), vec![ev("item_selected", Some(a), 1, 0)]);
-    assert!(is_cell_selected(ui.world(), a, 0) && is_cell_selected(ui.world(), a, 1));
-    assert_eq!(tree_cursor(ui.world(), t), Some((a, 1)));
-    select_cell(ui.world(), root, 0).unwrap();
-    assert!(!is_cell_selected(ui.world(), a, 0) && !is_cell_selected(ui.world(), a, 1));
-    deselect_cell(ui.world(), root, 0).unwrap();
-    assert!(!is_cell_selected(ui.world(), root, 1));
-    assert_eq!(tree_cursor(ui.world(), t), None);
+    assert!(is_cell_selected(ui.registry(), a, 0) && is_cell_selected(ui.registry(), a, 1));
+    assert_eq!(tree_cursor(ui.registry(), t), Some((a, 1)));
+    select_cell(ui.registry(), root, 0).unwrap();
+    assert!(!is_cell_selected(ui.registry(), a, 0) && !is_cell_selected(ui.registry(), a, 1));
+    deselect_cell(ui.registry(), root, 0).unwrap();
+    assert!(!is_cell_selected(ui.registry(), root, 1));
+    assert_eq!(tree_cursor(ui.registry(), t), None);
 }
 
 #[test]
@@ -745,13 +745,13 @@ fn multi_mode_adds_silently_and_set_selected_reports_what_it_deselects() {
     let b = add(&mut ui, t, None, "b");
     ui.step();
     ui.events();
-    select_cell(ui.world(), a, 0).unwrap();
-    select_cell(ui.world(), b, 0).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
+    select_cell(ui.registry(), b, 0).unwrap();
     assert!(sent(&mut ui).is_empty());
-    assert_eq!(tree_cursor(ui.world(), t), Some((b, 0)));
-    assert_eq!(next_selected(ui.world(), t, None), Some(a));
-    assert_eq!(next_selected(ui.world(), t, Some(a)), Some(b));
-    set_selected_cell(ui.world(), a, 0).unwrap();
+    assert_eq!(tree_cursor(ui.registry(), t), Some((b, 0)));
+    assert_eq!(next_selected(ui.registry(), t, None), Some(a));
+    assert_eq!(next_selected(ui.registry(), t, Some(a)), Some(b));
+    set_selected_cell(ui.registry(), a, 0).unwrap();
     assert_eq!(
         sent(&mut ui),
         vec![
@@ -760,11 +760,11 @@ fn multi_mode_adds_silently_and_set_selected_reports_what_it_deselects() {
         ]
     );
     // Deselecting moves the cursor there.
-    deselect_cell(ui.world(), b, 0).unwrap();
-    assert_eq!(tree_cursor(ui.world(), t), Some((b, 0)));
-    deselect_all_cells(ui.world(), t).unwrap();
-    assert_eq!(next_selected(ui.world(), t, None), None);
-    assert_eq!(tree_cursor(ui.world(), t), None);
+    deselect_cell(ui.registry(), b, 0).unwrap();
+    assert_eq!(tree_cursor(ui.registry(), t), Some((b, 0)));
+    deselect_all_cells(ui.registry(), t).unwrap();
+    assert_eq!(next_selected(ui.registry(), t, None), None);
+    assert_eq!(tree_cursor(ui.registry(), t), None);
 }
 
 // ---- the mouse ----
@@ -787,9 +787,9 @@ fn a_click_selects_the_cell_and_reports_the_mouse_selection() {
             ev("item_mouse_selected", Some(a), 0, 1)
         ]
     );
-    assert_eq!(tree_cursor(ui.world(), t), Some((a, 0)));
+    assert_eq!(tree_cursor(ui.registry(), t), Some((a, 0)));
     // A right click reports without selecting unless allowed.
-    let root = tree_root(ui.world(), t).unwrap();
+    let root = tree_root(ui.registry(), t).unwrap();
     let pr = at(&mut ui, root);
     ui.mouse_button(pr, MouseButton::Right, true);
     ui.mouse_button(pr, MouseButton::Right, false);
@@ -916,11 +916,11 @@ fn ctrl_and_shift_clicks_build_a_multiple_selection() {
     hold(&mut ui, Modifiers::default());
     // With several selected, a press waits for its release to select one alone.
     ui.mouse_button(p[1], MouseButton::Left, true);
-    assert!(is_cell_selected(ui.world(), items[3], 0));
+    assert!(is_cell_selected(ui.registry(), items[3], 0));
     ui.mouse_button(p[1], MouseButton::Left, false);
     let left: Vec<bool> = items
         .iter()
-        .map(|&e| is_cell_selected(ui.world(), e, 0))
+        .map(|&e| is_cell_selected(ui.registry(), e, 0))
         .collect();
     assert_eq!(left, [false, true, false, false]);
 }
@@ -930,14 +930,14 @@ fn a_cell_button_reports_its_id_when_released_over_it() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 300.0]);
     let root = add(&mut ui, t, None, "root");
-    let tex = draw::spawn_texture(ui.world(), 8, 8, vec![255; 8 * 8 * 4]);
-    add_item_button(ui.world(), root, 0, tex, 5, false).unwrap();
-    add_item_button(ui.world(), root, 0, tex, 6, true).unwrap();
+    let tex = draw::spawn_texture(ui.registry(), 8, 8, vec![255; 8 * 8 * 4]);
+    add_item_button(ui.registry(), root, 0, tex, 5, false).unwrap();
+    add_item_button(ui.registry(), root, 0, tex, 6, true).unwrap();
     ui.step();
     ui.events();
-    let r = tree_item_rect(ui.world(), root, 0, 0).unwrap();
+    let r = tree_item_rect(ui.registry(), root, 0, 0).unwrap();
     let p = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-    assert_eq!(tree_button_id_at_position(ui.world(), t, p), 5);
+    assert_eq!(tree_button_id_at_position(ui.registry(), t, p), 5);
     ui.mouse_motion(p);
     assert_eq!(ui.get::<UiTreeState>(t).hovered_button, 0);
     ui.click(p);
@@ -946,7 +946,7 @@ fn a_cell_button_reports_its_id_when_released_over_it() {
     ui.mouse_button(p, MouseButton::Left, true);
     ui.mouse_button([10.0, 250.0], MouseButton::Left, false);
     assert!(sent(&mut ui).iter().all(|e| e.0 != "button_clicked"));
-    let r = tree_item_rect(ui.world(), root, 0, 1).unwrap();
+    let r = tree_item_rect(ui.registry(), root, 0, 1).unwrap();
     ui.click([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
     assert!(sent(&mut ui).iter().all(|e| e.0 != "button_clicked"));
 }
@@ -955,21 +955,21 @@ fn a_cell_button_reports_its_id_when_released_over_it() {
 fn a_release_over_a_column_title_reports_the_column() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 300.0]);
-    set_tree_columns(ui.world(), t, 2).unwrap();
+    set_tree_columns(ui.registry(), t, 2).unwrap();
     ui.get_mut::<UiTree>(t).column_titles_visible = true;
-    set_column_title(ui.world(), t, 0, "Name").unwrap();
-    set_column_title(ui.world(), t, 1, "Size").unwrap();
+    set_column_title(ui.registry(), t, 0, "Name").unwrap();
+    set_column_title(ui.registry(), t, 1, "Size").unwrap();
     let root = add(&mut ui, t, None, "root");
     ui.step();
     ui.events();
     let th = ui.get::<UiTree>(t).title_height;
     assert!(th > 0.0);
-    let x1 = tree_item_rect(ui.world(), root, 1, -1).unwrap()[0];
+    let x1 = tree_item_rect(ui.registry(), root, 1, -1).unwrap()[0];
     ui.click([x1 + 5.0, 4.0 + th / 2.0]);
     assert_eq!(sent(&mut ui), vec![ev("column_title_clicked", None, 1, 1)]);
     // The rows start below the titles.
     assert_eq!(
-        tree_item_rect(ui.world(), root, -1, -1).unwrap()[1],
+        tree_item_rect(ui.registry(), root, -1, -1).unwrap()[1],
         4.0 + th
     );
 }
@@ -979,15 +979,15 @@ fn a_click_on_an_editable_check_cell_toggles_it() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 300.0]);
     let root = add(&mut ui, t, None, "root");
-    set_cell_mode(ui.world(), root, 0, CELL_MODE_CHECK).unwrap();
-    let mut c = item_cell(ui.world(), root, 0).unwrap();
+    set_cell_mode(ui.registry(), root, 0, CELL_MODE_CHECK).unwrap();
+    let mut c = item_cell(ui.registry(), root, 0).unwrap();
     c.editable = true;
-    set_item_cell(ui.world(), root, 0, c).unwrap();
+    set_item_cell(ui.registry(), root, 0, c).unwrap();
     ui.step();
     ui.events();
     let p = at(&mut ui, root);
     ui.click(p);
-    assert!(item_cell(ui.world(), root, 0).unwrap().checked);
+    assert!(item_cell(ui.registry(), root, 0).unwrap().checked);
     let kinds: Vec<String> = sent(&mut ui).into_iter().map(|e| e.0).collect();
     assert_eq!(
         kinds,
@@ -1011,9 +1011,9 @@ fn arrows_move_the_cursor_and_fold_and_ui_accept_activates() {
     let a = add(&mut ui, t, None, "a");
     let b = add(&mut ui, t, None, "b");
     let a1 = add(&mut ui, t, Some(a), "a1");
-    set_item_collapsed(ui.world(), a, true).unwrap();
+    set_item_collapsed(ui.registry(), a, true).unwrap();
     ui.step();
-    grab_focus(ui.world(), t).unwrap();
+    grab_focus(ui.registry(), t).unwrap();
     ui.step();
     ui.events();
     let sel = |e: Entity| {
@@ -1049,17 +1049,17 @@ fn ui_accept_toggles_an_editable_check_cell() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui, [200.0, 300.0]);
     let root = add(&mut ui, t, None, "root");
-    let mut c = item_cell(ui.world(), root, 0).unwrap();
+    let mut c = item_cell(ui.registry(), root, 0).unwrap();
     c.mode = CELL_MODE_CHECK;
     c.editable = true;
-    set_item_cell(ui.world(), root, 0, c).unwrap();
-    select_cell(ui.world(), root, 0).unwrap();
-    grab_focus(ui.world(), t).unwrap();
+    set_item_cell(ui.registry(), root, 0, c).unwrap();
+    select_cell(ui.registry(), root, 0).unwrap();
+    grab_focus(ui.registry(), t).unwrap();
     ui.step();
     ui.events();
     ui.key("Enter", true);
     assert_eq!(sent(&mut ui), vec![ev("item_edited", Some(root), 0, 0)]);
-    assert!(item_cell(ui.world(), root, 0).unwrap().checked);
+    assert!(item_cell(ui.registry(), root, 0).unwrap().checked);
 }
 
 #[test]
@@ -1074,7 +1074,7 @@ fn shift_arrows_select_a_range_from_the_anchor_and_ui_select_toggles() {
         .map(|s| add(&mut ui, t, None, s))
         .collect();
     ui.step();
-    grab_focus(ui.world(), t).unwrap();
+    grab_focus(ui.registry(), t).unwrap();
     let p = at(&mut ui, items[1]);
     ui.click(p);
     ui.events();
@@ -1113,7 +1113,7 @@ fn typing_moves_to_the_next_item_starting_with_the_text() {
         .map(|s| add(&mut ui, t, None, s))
         .collect();
     ui.step();
-    grab_focus(ui.world(), t).unwrap();
+    grab_focus(ui.registry(), t).unwrap();
     ui.step();
     ui.events();
     let sel = |e: Entity| {
@@ -1138,15 +1138,15 @@ fn typing_moves_to_the_next_item_starting_with_the_text() {
 
 /// The shown cell labels of tree `t`: text and position in the content part.
 fn cell_labels(ui: &mut UiTestApp, t: Entity) -> Vec<(String, [f32; 2])> {
-    let c = tree_content_part(ui.world(), t).unwrap();
-    let kids = ui.app.world.children(c).collect::<Vec<_>>();
+    let c = tree_content_part(ui.registry(), t).unwrap();
+    let kids = ui.app.registry.children(c).collect::<Vec<_>>();
     let shown: Vec<Entity> = kids
         .into_iter()
         .filter(|&k| ui.get::<UiCanvas>(k).visible)
         .collect();
     shown
         .into_iter()
-        .map(|k| (text::text(ui.world(), k), ui.position(k)))
+        .map(|k| (text::text(ui.registry(), k), ui.position(k)))
         .collect()
 }
 
@@ -1159,9 +1159,9 @@ fn each_shown_cell_text_is_a_label_part_placed_after_the_indentation() {
     add(&mut ui, t, None, "root");
     let a = add(&mut ui, t, None, "a");
     let r = add(&mut ui, t, None, "");
-    set_cell_mode(ui.world(), r, 0, CELL_MODE_RANGE).unwrap();
-    set_item_text(ui.world(), r, 0, "A,B:5,C").unwrap();
-    set_item_range(ui.world(), r, 0, 5.0).unwrap();
+    set_cell_mode(ui.registry(), r, 0, CELL_MODE_RANGE).unwrap();
+    set_item_text(ui.registry(), r, 0, "A,B:5,C").unwrap();
+    set_item_range(ui.registry(), r, 0, 5.0).unwrap();
     ui.step();
     let ty = ((h - fh) * 0.5).floor();
     let labels = cell_labels(&mut ui, t);
@@ -1172,27 +1172,27 @@ fn each_shown_cell_text_is_a_label_part_placed_after_the_indentation() {
         2,
         "a range cell shows its options only while editable"
     );
-    let mut c = item_cell(ui.world(), r, 0).unwrap();
+    let mut c = item_cell(ui.registry(), r, 0).unwrap();
     c.editable = true;
-    set_item_cell(ui.world(), r, 0, c).unwrap();
+    set_item_cell(ui.registry(), r, 0, c).unwrap();
     ui.step();
     assert_eq!(cell_labels(&mut ui, t)[2].0, "B");
     // A numeric range shows its value with the step's decimals.
-    set_item_text(ui.world(), r, 0, "").unwrap();
+    set_item_text(ui.registry(), r, 0, "").unwrap();
     let c = UiTreeCell {
         mode: CELL_MODE_RANGE,
         step: 0.1,
         value: 2.5,
         ..UiTreeCell::default()
     };
-    set_item_cell(ui.world(), r, 0, c).unwrap();
+    set_item_cell(ui.registry(), r, 0, c).unwrap();
     ui.step();
     assert_eq!(cell_labels(&mut ui, t)[2].0, "2.5");
     // Selecting `a` gives its label the selected colour.
-    select_cell(ui.world(), a, 0).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
     ui.step();
-    let part = tree_content_part(ui.world(), t).unwrap();
-    let kids: Vec<Entity> = ui.app.world.children(part).collect();
+    let part = tree_content_part(ui.registry(), t).unwrap();
+    let kids: Vec<Entity> = ui.app.registry.children(part).collect();
     assert_eq!(ui.get::<UiTreeText>(kids[1]).color, [1.0; 4]);
     assert_eq!(ui.get::<UiTreeText>(kids[0]).color, [0.7, 0.7, 0.7, 1.0]);
 }
@@ -1209,14 +1209,14 @@ fn drawing_app() -> App {
     };
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule::default()).unwrap();
-    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    set_screen_size(&mut app.registry, [200.0; 2], 1.0);
     app
 }
 
 /// The rects of the drawn style boxes, back to front.
 fn boxes(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let boxes = prims.filter(|p| p.kind_flags & 0xff == PrimKind::StyleBox as u32);
     boxes.map(|p| p.rect).collect()
@@ -1224,8 +1224,8 @@ fn boxes(app: &mut App) -> Vec<[f32; 4]> {
 
 /// The colours of the drawn glyphs, rounded to hundredths, runs of one colour once.
 fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
     let glyphs = prims.filter(|p| p.kind_flags & 0xff == PrimKind::GlyphGray as u32);
     let mut out: Vec<[f32; 4]> = glyphs
@@ -1238,8 +1238,8 @@ fn glyph_colors(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn the_panel_then_the_selected_cell_box_draw_under_the_text_in_the_cells_colour() {
     let mut app = drawing_app();
-    let root = screen_root(&mut app.world).unwrap();
-    let w = &mut app.world;
+    let root = screen_root(&mut app.registry).unwrap();
+    let w = &mut app.registry;
     let t = spawn(w, "tree", Some(root)).unwrap();
     set_size(w, t, [200.0, 200.0], false).unwrap();
     let r = create_tree_item(w, t, None, -1).unwrap();
@@ -1249,9 +1249,9 @@ fn the_panel_then_the_selected_cell_box_draw_under_the_text_in_the_cells_colour(
     app.update();
     assert_eq!(boxes(&mut app), vec![[0.0, 0.0, 200.0, 200.0]]);
     assert_eq!(glyph_colors(&mut app), vec![[0.7, 0.7, 0.7, 1.0]]);
-    select_cell(&mut app.world, a, 0).unwrap();
+    select_cell(&mut app.registry, a, 0).unwrap();
     app.update();
-    let h = tree_item_rect(&app.world, a, -1, -1).unwrap();
+    let h = tree_item_rect(&app.registry, a, -1, -1).unwrap();
     // The cell's box starts after the fold margin of its depth: two item margins.
     assert_eq!(
         boxes(&mut app),
@@ -1272,7 +1272,7 @@ fn the_api_table_creates_selects_folds_and_checks_items() {
     let t = tree(&mut ui, [200.0, 300.0]);
     ui.step();
     let api = ui.app.api(tree_api::NAME).unwrap();
-    let w = &mut ui.app.world;
+    let w = &mut ui.app.registry;
     let create = |parent| TreeCreateItem {
         node: Some(t),
         parent,

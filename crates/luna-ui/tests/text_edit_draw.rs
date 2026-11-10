@@ -29,19 +29,19 @@ fn app(text: &str) -> (App, Entity) {
     app.add_module(UiModule::default()).unwrap();
     app.add_module(luna_platform_module::PlatformModule)
         .unwrap();
-    set_screen_size(&mut app.world, [400.0, 300.0], 1.0);
-    let root = screen_root(&mut app.world);
-    let e = spawn(&mut app.world, "text_edit", root).unwrap();
-    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
-    text_edit(&mut app.world, e, |t| t.set_text(text)).unwrap();
+    set_screen_size(&mut app.registry, [400.0, 300.0], 1.0);
+    let root = screen_root(&mut app.registry);
+    let e = spawn(&mut app.registry, "text_edit", root).unwrap();
+    app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
+    text_edit(&mut app.registry, e, |t| t.set_text(text)).unwrap();
     app.update();
     app.update();
     (app, e)
 }
 
 fn prims(app: &mut App) -> Vec<UiPrim> {
-    let root = screen_root(&mut app.world).unwrap();
-    let ui = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let ui = UiDrawData::read(&app.registry, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -77,7 +77,7 @@ fn glyphs(app: &mut App) -> Vec<UiPrim> {
 }
 
 fn area(app: &mut App, e: Entity) -> &mut UiTextArea {
-    app.world.get_mut::<UiTextArea>(e).unwrap()
+    app.registry.get_mut::<UiTextArea>(e).unwrap()
 }
 
 #[test]
@@ -85,14 +85,14 @@ fn the_selection_and_the_caret_draw_while_focused_and_the_caret_blinks() {
     let (mut app, e) = app("hello\nworld");
     area(&mut app, e).caret_blink = true;
     let before = of(&mut app, PrimKind::Box).len();
-    grab_focus(&mut app.world, e).unwrap();
-    text_edit(&mut app.world, e, |t| t.select((0, 1), (0, 3), 0));
+    grab_focus(&mut app.registry, e).unwrap();
+    text_edit(&mut app.registry, e, |t| t.select((0, 1), (0, 3), 0));
     app.update();
     // The selection and the caret, in two halves inside the word (as Godot draws it).
     let shown = of(&mut app, PrimKind::Box).len();
     assert_eq!(shown, before + 3);
     // Half a blink later the caret is hidden, then back.
-    let interval = app.world.get::<UiTextArea>(e).unwrap().caret_blink_interval as f64;
+    let interval = app.registry.get::<UiTextArea>(e).unwrap().caret_blink_interval as f64;
     let mut time = luna_platform::Time::new(luna_platform::Instant::now());
     let mut wait = |app: &mut App, secs: f64| {
         time.elapsed += std::time::Duration::from_secs_f64(secs);
@@ -101,7 +101,7 @@ fn the_selection_and_the_caret_draw_while_focused_and_the_caret_blinks() {
             events: vec![],
             time,
         };
-        luna_platform_module::hand(&app.world, frame);
+        luna_platform_module::hand(&app.registry, frame);
         app.update();
     };
     // The clock runs from the platform frames from now on; the caret shows at first.
@@ -115,21 +115,21 @@ fn the_selection_and_the_caret_draw_while_focused_and_the_caret_blinks() {
 #[test]
 fn line_backgrounds_and_the_current_line_fill_their_rows() {
     let (mut app, e) = app("one\ntwo\nthree");
-    let lh = text_edit_line_height(&app.world, e);
-    assert!(set_text_edit_line_background(&mut app.world, e, 1, RED));
+    let lh = text_edit_line_height(&app.registry, e);
+    assert!(set_text_edit_line_background(&mut app.registry, e, 1, RED));
     app.update();
     let red = boxes_of(&mut app, RED);
     assert_eq!(red.len(), 1);
     let [x, y, w, h] = red[0];
     assert!(x > 0.0 && w > 200.0, "{:?}", red[0]);
     assert_eq!(h, lh);
-    let first = text_edit_rect_at(&app.world, e, 0, 0)[1];
+    let first = text_edit_rect_at(&app.registry, e, 0, 0)[1];
     assert_eq!(y, first + lh);
 
     // The current line spans the row from the left edge.
     let before = of(&mut app, PrimKind::Box).len();
     area(&mut app, e).highlight_current_line = true;
-    text_edit(&mut app.world, e, |t| t.set_caret_line(2, -1, 0));
+    text_edit(&mut app.registry, e, |t| t.set_caret_line(2, -1, 0));
     app.update();
     let boxes = of(&mut app, PrimKind::Box);
     assert_eq!(boxes.len(), before + 1);
@@ -143,8 +143,8 @@ fn line_backgrounds_and_the_current_line_fill_their_rows() {
 fn string_gutters_draw_each_lines_text() {
     let (mut app, e) = app("one\ntwo");
     let before = glyphs(&mut app).len();
-    let g = text_edit_add_gutter(&mut app.world, e, -1).unwrap();
-    assert!(set_text_edit_line_gutter(&mut app.world, e, 1, g, |c| {
+    let g = text_edit_add_gutter(&mut app.registry, e, -1).unwrap();
+    assert!(set_text_edit_line_gutter(&mut app.registry, e, 1, g, |c| {
         c.text = "42".into();
         c.color = GREEN;
     }));
@@ -155,7 +155,7 @@ fn string_gutters_draw_each_lines_text() {
     let green: Vec<_> = gs.iter().filter(|p| color(p) == GREEN).collect();
     assert_eq!(green.len(), 2);
     // Left of the text, which moved right by the gutter.
-    let text_x = text_edit_rect_at(&app.world, e, 0, 0)[0];
+    let text_x = text_edit_rect_at(&app.registry, e, 0, 0)[0];
     assert!(green.iter().all(|p| p.rect[0] < text_x));
 }
 
@@ -163,19 +163,19 @@ fn string_gutters_draw_each_lines_text() {
 fn search_results_and_occurrences_are_highlighted() {
     let (mut app, e) = app("cat dog cat\ncatalog");
     let before = of(&mut app, PrimKind::Box).len();
-    let blob = app.world.register_blob(SEARCH_TEXT_BLOB);
-    app.world.set_blob(e, blob, b"cat".to_vec());
+    let blob = app.registry.register_blob(SEARCH_TEXT_BLOB);
+    app.registry.set_blob(e, blob, b"cat".to_vec());
     app.update();
     // Three matches, each filled and outlined.
     assert_eq!(of(&mut app, PrimKind::Box).len(), before + 6);
     area(&mut app, e).search_flags = luna_text::SEARCH_WHOLE_WORDS;
     app.update();
     assert_eq!(of(&mut app, PrimKind::Box).len(), before + 4);
-    app.world.set_blob(e, blob, vec![]);
+    app.registry.set_blob(e, blob, vec![]);
 
     // Occurrences of the selected word: whole words, case matched.
     area(&mut app, e).highlight_all_occurrences = true;
-    text_edit(&mut app.world, e, |t| t.select((0, 0), (0, 3), 0));
+    text_edit(&mut app.registry, e, |t| t.select((0, 0), (0, 3), 0));
     app.update();
     // The selection and two occurrences (not "catalog").
     assert_eq!(of(&mut app, PrimKind::Box).len(), before + 3);
@@ -189,8 +189,8 @@ fn the_highlighter_colours_the_text_from_each_column() {
         runs.extend([0u32, col].map(u32::to_le_bytes).concat());
         runs.extend(c.map(|v| v.to_bits().to_le_bytes()).concat());
     }
-    let blob = app.world.register_blob(HIGHLIGHTS_BLOB);
-    app.world.set_blob(e, blob, runs);
+    let blob = app.registry.register_blob(HIGHLIGHTS_BLOB);
+    app.registry.set_blob(e, blob, runs);
     app.update();
     let colors: Vec<[f32; 4]> = glyphs(&mut app).iter().map(color).collect();
     // "let" in red, "x = 1;" in green (spaces draw no glyph).
@@ -201,8 +201,8 @@ fn the_highlighter_colours_the_text_from_each_column() {
 #[test]
 fn the_composition_draws_at_the_caret_underlined() {
     let (mut app, e) = app("ab");
-    grab_focus(&mut app.world, e).unwrap();
-    text_edit(&mut app.world, e, |t| t.set_caret_column(1, 0));
+    grab_focus(&mut app.registry, e).unwrap();
+    text_edit(&mut app.registry, e, |t| t.set_caret_column(1, 0));
     app.update();
     let before = glyphs(&mut app);
     let b_x = before.iter().map(|p| p.rect[0]).fold(0.0, f32::max);
@@ -215,7 +215,7 @@ fn the_composition_draws_at_the_caret_underlined() {
         events: vec![InputEvent::Ime(Ime::Start), InputEvent::Ime(preedit)],
         time: Time::new(Instant::now()),
     };
-    luna_platform_module::hand(&app.world, frame);
+    luna_platform_module::hand(&app.registry, frame);
     app.update();
     app.update();
     let after = glyphs(&mut app);
@@ -223,5 +223,5 @@ fn the_composition_draws_at_the_caret_underlined() {
     // "b" moved right past the composition.
     let moved = after.iter().map(|p| p.rect[0]).fold(0.0, f32::max);
     assert!(moved > b_x, "{moved} > {b_x}");
-    assert!(app.world.get::<UiTextEdit>(e).unwrap().editable);
+    assert!(app.registry.get::<UiTextEdit>(e).unwrap().editable);
 }

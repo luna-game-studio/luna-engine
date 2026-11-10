@@ -11,13 +11,13 @@ use luna_ui::*;
 
 fn tree(ui: &mut UiTestApp) -> Entity {
     let t = ui.spawn("tree", ui.root);
-    set_size(ui.world(), t, [200.0, 300.0], false).unwrap();
+    set_size(ui.registry(), t, [200.0, 300.0], false).unwrap();
     t
 }
 
 fn add(ui: &mut UiTestApp, t: Entity, parent: Option<Entity>, text: &str) -> Entity {
-    let e = create_tree_item(ui.world(), t, parent, -1).unwrap();
-    set_item_text(ui.world(), e, 0, text).unwrap();
+    let e = create_tree_item(ui.registry(), t, parent, -1).unwrap();
+    set_item_text(ui.registry(), e, 0, text).unwrap();
     e
 }
 
@@ -33,17 +33,17 @@ fn act(ui: &mut UiTestApp, e: Entity, action: &str) {
 fn a_tree_shows_its_rows_as_nested_tree_items() {
     let mut ui = UiTestApp::new();
     let t = tree(&mut ui);
-    set_tree_columns(ui.world(), t, 2).unwrap();
+    set_tree_columns(ui.registry(), t, 2).unwrap();
     let root = add(&mut ui, t, None, "root");
     let a = add(&mut ui, t, None, "a");
-    set_item_text(ui.world(), a, 1, "12 KB").unwrap();
+    set_item_text(ui.registry(), a, 1, "12 KB").unwrap();
     let a1 = add(&mut ui, t, Some(a), "a1");
     let b = add(&mut ui, t, None, "b");
-    set_cell_mode(ui.world(), b, 0, CELL_MODE_CHECK).unwrap();
-    set_item_text(ui.world(), b, 0, "b").unwrap();
-    set_item_checked(ui.world(), b, 0, true).unwrap();
-    set_item_collapsed(ui.world(), a, true).unwrap();
-    select_cell(ui.world(), b, 0).unwrap();
+    set_cell_mode(ui.registry(), b, 0, CELL_MODE_CHECK).unwrap();
+    set_item_text(ui.registry(), b, 0, "b").unwrap();
+    set_item_checked(ui.registry(), b, 0, true).unwrap();
+    set_item_collapsed(ui.registry(), a, true).unwrap();
+    select_cell(ui.registry(), b, 0).unwrap();
     ui.step();
     let tr = ui.a11y_tree();
     let n = tr.node(t);
@@ -74,7 +74,7 @@ fn a_tree_shows_its_rows_as_nested_tree_items() {
     assert!(r.supports_action(Action::Collapse));
     // A hidden root leaves its children at the top; a hidden row is left out.
     ui.get_mut::<UiTree>(t).hide_root = true;
-    set_item_visible(ui.world(), b, false).unwrap();
+    set_item_visible(ui.registry(), b, false).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().node(t).children(), [node_id(a)]);
 }
@@ -86,10 +86,10 @@ fn the_cursor_row_of_a_focused_tree_is_the_readers_focus() {
     add(&mut ui, t, None, "root");
     let a = add(&mut ui, t, None, "a");
     ui.step();
-    grab_focus(ui.world(), t).unwrap();
+    grab_focus(ui.registry(), t).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().focus, node_id(t));
-    select_cell(ui.world(), a, 0).unwrap();
+    select_cell(ui.registry(), a, 0).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().focus, node_id(a));
 }
@@ -107,9 +107,9 @@ fn a_reader_folds_selects_and_activates_rows() {
     act(&mut ui, root, "expand");
     assert!(!ui.get::<UiTreeItem>(root).collapsed);
     act(&mut ui, a, "focus");
-    assert_eq!(tree_cursor(ui.world(), t), Some((a, 0)));
+    assert_eq!(tree_cursor(ui.registry(), t), Some((a, 0)));
     act(&mut ui, a, "blur");
-    assert!(!is_cell_selected(ui.world(), a, 0));
+    assert!(!is_cell_selected(ui.registry(), a, 0));
     ui.events();
     act(&mut ui, root, "click");
     let kinds: Vec<(String, Option<Entity>)> = ui
