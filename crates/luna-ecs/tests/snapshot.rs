@@ -340,6 +340,45 @@ fn a_saved_tree_loads_as_a_copy_with_references_inside_it_remapped() {
     );
 }
 
+component! {
+    pub struct Tags { #[symbol] pub name: u32, #[symbol] pub more: [u32; 2] }
+}
+
+#[test]
+fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
+    let mut w = World::new();
+    w.intern("unused");
+    let name = w.intern("crate.lid").0;
+    let hinge = w.intern("hinge").0;
+    let root = w.spawn((Tags {
+        name,
+        more: [hinge, 9999],
+    },));
+    let bytes = w.snapshot_tree(root).unwrap();
+
+    let mut other = World::new();
+    other.intern("first");
+    other.intern("hinge");
+    let pairs = other.load_remapped(&bytes).unwrap();
+    let tags = *other.get::<Tags>(pairs[0].1).unwrap();
+    let names = [tags.name, tags.more[0]].map(|s| other.symbol_name(luna_ecs::Symbol(s)));
+    assert_eq!(names, [Some("crate.lid"), Some("hinge")]);
+    assert_eq!(tags.more[1], u32::MAX, "an id without a name loads as no symbol");
+    assert_eq!(
+        other.snapshot_tree(pairs[0].1).unwrap(),
+        w.snapshot_tree(root).unwrap(),
+        "a tree saves the same bytes in any World"
+    );
+
+    let full = w.snapshot(false);
+    let mut third = World::new();
+    third.intern("first");
+    let pairs = third.load_remapped(&full).unwrap();
+    let (_, copy) = pairs.iter().find(|p| p.0 == root).unwrap();
+    let name = third.get::<Tags>(*copy).unwrap().name;
+    assert_eq!(third.symbol_name(luna_ecs::Symbol(name)), Some("crate.lid"));
+}
+
 #[test]
 fn saving_the_tree_of_a_dead_entity_fails() {
     let mut w = World::new();
