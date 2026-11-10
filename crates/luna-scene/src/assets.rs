@@ -21,7 +21,7 @@ use crate::api::{Empty, codecs};
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
-use crate::scene::{AssetId, repoint, tree};
+use crate::scene::{AssetId, Name, repoint, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
 
 /// Name of the assets module.
@@ -1028,6 +1028,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           points every entity field of the tree `entity` belongs to that named \
                           `entity` or an entity below it at the asset or its part, and despawns \
                           the extracted entities. A save of that tree then writes `@path#id`. \
+                          For a part of an import, it also adds `[entity root/<part> \
+                          use=@path#id]` to the import's description and imports it again, so \
+                          the file replaces the part at every import. \
                           Returns `{path, id, asset}`. CONFLICT when `path` exists; NOT_FOUND \
                           for a missing entity; FAILED in the browser."
                 .into(),
@@ -1073,10 +1076,44 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .filter(|e| !from.contains(e))
                 .collect();
             repoint(&mut app.world, &rest, &map);
+            let part = import_part(&app.world, entity);
             app.world.despawn(entity);
+            // An import's part stays replaced by the file at every import after this one.
+            if let Some((source, part)) = part {
+                let file = format!("{source}.luna");
+                let text = String::from_utf8_lossy(&database::read(&root_dir, &file)?).into_owned();
+                let to = luna_format::Value::Asset { path: path.clone(), id: Some(id_text(id)), part: None };
+                let text = format!("{}\n\n[entity root/{part} use={}]\n", text.trim_end(), to.to_text());
+                database::write(&root_dir, &file, text.as_bytes())?;
+                crate::import::import(&mut app.world, &d, &source, None, None, false)?;
+            }
             Ok(json!({ "path": path, "id": id_text(id), "asset": asset.to_bits() }))
         },
     )
+}
+
+/// The source path of the import `e` is a part of, and the part's path below the import.
+fn import_part(world: &World, e: Entity) -> Option<(String, String)> {
+    let name = |e| {
+        Some(
+            world
+                .symbol_name(Symbol(world.get::<Name>(e)?.name))?
+                .to_string(),
+        )
+    };
+    let mut path = vec![name(e)?];
+    for a in world.ancestors(e) {
+        let kind = world
+            .get::<Asset>(a)
+            .and_then(|x| world.symbol_name(Symbol(x.kind)));
+        if kind == Some("import") {
+            path.reverse();
+            let source = database::asset_path(world, world.get::<AssetId>(a)?.id)?;
+            return Some((source, path.join("/")));
+        }
+        path.push(name(a)?);
+    }
+    None
 }
 
 /// The entity the `asset.create` example extracts: the second of the scene the module's tests
