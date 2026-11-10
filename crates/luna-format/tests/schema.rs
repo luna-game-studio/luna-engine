@@ -18,8 +18,9 @@ struct Manifest {
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Contract {
+    #[serde(serialize_with = "luna_format::word")]
     components: Vec<String>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "luna_format::word")]
     channels: Vec<String>,
 }
 
@@ -28,6 +29,7 @@ struct Contract {
 #[serde(rename = "requires", deny_unknown_fields)]
 struct Requires {
     name: String,
+    #[serde(serialize_with = "luna_format::attr")]
     version: String,
 }
 
@@ -42,11 +44,12 @@ struct Docs {
 #[serde(rename = "entry", deny_unknown_fields)]
 struct Entry {
     id: String,
+    #[serde(serialize_with = "luna_format::attr")]
     kind: Kind,
     summary: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fields: Vec<Field>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     examples: Vec<Example>,
 }
 
@@ -69,6 +72,7 @@ struct Field {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "example", deny_unknown_fields)]
 struct Example {
+    #[serde(serialize_with = "luna_format::attr_word")]
     lang: String,
     scale: f32,
     code: String,
@@ -116,9 +120,18 @@ fn a_schema_type_round_trips_through_sections() {
     assert_eq!(
         text,
         "[module game.combat]\nversion = \"0.1.0\"\ncontract.components = \
-         [\"luna-example-gameplay::Health\", \"luna-example-gameplay::Inside\"]\n\
-         contract.channels = [\"luna-example-gameplay::HitEvent\"]\n\n\
-         [requires luna.physics]\nversion = \"^0.1\"\n\n[requires luna.logic]\nversion = \"^0.2\"\n"
+         [luna-example-gameplay::Health, luna-example-gameplay::Inside]\n\
+         contract.channels = [luna-example-gameplay::HitEvent]\n\n\
+         [requires luna.physics version=\"^0.1\"]\n\n[requires luna.logic version=\"^0.2\"]\n"
+    );
+    // The marks shape the text only: JSON sees plain strings.
+    assert_eq!(
+        serde_json::to_value(&m.requires[0]).unwrap(),
+        serde_json::json!({"name": "luna.physics", "version": "^0.1"})
+    );
+    assert_eq!(
+        serde_json::to_value(&m.contract).unwrap()["channels"],
+        serde_json::json!(["luna-example-gameplay::HitEvent"])
     );
     assert_eq!(
         from_document::<Manifest>(&parse(&text).unwrap()).unwrap(),
@@ -143,7 +156,10 @@ fn a_schema_type_round_trips_through_sections() {
     assert_eq!(d.entry[1].fields[1].count, Some(8));
     let again = write(&to_document(&d, "docs").unwrap());
     assert!(
-        again.contains("\n[example]\nlang = \"eval\"\nscale = 0.1\ncode = \"\"\"\n"),
+        again.contains(
+            "\n[entry op.combat.zone kind=operation]\nsummary = \"Place a zone.\"\n\n\
+             [example lang=eval]\nscale = 0.1\ncode = \"\"\"\n"
+        ),
         "{again}"
     );
     assert_eq!(from_document::<Docs>(&parse(&again).unwrap()).unwrap(), d);
