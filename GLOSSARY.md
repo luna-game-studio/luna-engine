@@ -356,6 +356,32 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 **Dynamic Mesh**:
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
+## Resources
+
+**Runtime Resource**:
+A runtime form the engine derives from authored data or code — a mip chain in RAM, a GPU texture, parsed geometry — as opposed to the Asset it came from.
+_Avoid_: Asset (for a runtime form), loaded asset
+
+**Resource Cache**:
+A bounded map from a key to a Runtime Resource, with references, least-recently-used order, a byte budget and idle eviction; its entries are not Registry data.
+_Avoid_: Asset cache, pool, allocator
+
+**Resource Reference**:
+`luna_resource::ResourceRef`, a slot index and generation naming a Resource Cache entry; a stale reference fails instead of reaching reused data.
+_Avoid_: Handle, pointer, id (for a resource)
+
+**Pin**:
+A reference a consumer holds while it uses a Runtime Resource; a pinned entry is never evicted.
+_Avoid_: Lock, retain, lease
+
+**Idle Eviction**:
+Removing an unpinned Resource Cache entry that nothing used for the cache's idle time, on top of the least-recently-used eviction a byte budget causes.
+_Avoid_: Timeout, expiry, garbage collection
+
+**Cache Budget**:
+The bytes a Resource Cache may hold before it evicts least recently used unpinned entries; 0 means no limit.
+_Avoid_: Limit, quota, capacity
+
 ## Physics
 
 **Body**:

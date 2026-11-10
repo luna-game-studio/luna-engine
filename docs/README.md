@@ -32,6 +32,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
 | Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
 | Assets: the `.luna` text format, asset ids, import pipeline, packaging | [design/assets.md](design/assets.md) | `luna-format`, `luna-scene` |
+| Resources: references, RAM and VRAM caches, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer` |
 
 ## Decisions (ADRs)
 
@@ -60,6 +61,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path.
 - [0024](adr/0024-wasm-hot-modules-are-removed.md) wasm hot modules are removed; hot modules are native shared libraries.
 - [0025](adr/0025-one-sectioned-text-format-short-random-ids-and-imports-as-regenerable-caches.md) One sectioned text format for every pre-packaging file, 10-character random asset ids, and imports as regenerable caches.
+- [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.
 
 ## Research notes
 
