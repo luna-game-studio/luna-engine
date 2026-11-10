@@ -134,7 +134,10 @@ component! {
 
 component! {
     /// `color` multiplies the node and its children, `self_color` only the node.
-    pub struct UiModulate { pub color: [f32; 4], pub self_color: [f32; 4] }
+    pub struct UiModulate {
+        #[color(srgb)] pub color: [f32; 4],
+        #[color(srgb)] pub self_color: [f32; 4],
+    }
 }
 
 component! {
@@ -206,7 +209,7 @@ component! {
     /// modulate, z and `GLOBAL_*` flags.
     pub struct UiGlobal {
         pub xform: [f32; 6],
-        pub modulate: [f32; 4],
+        #[color(srgb)] pub modulate: [f32; 4],
         pub z: i32,
         pub clip: u32,
         pub flags: u32,

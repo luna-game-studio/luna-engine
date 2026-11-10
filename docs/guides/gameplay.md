@@ -338,7 +338,7 @@ An agent sees four MCP tools and calls capabilities through `luna_invoke`. It in
 ```text
 luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
 luna_invoke {"id": "script.eval", "args": {"code": "return luna.world.symbol('combat.damageable');"}}
-luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.json>}}   -> {"root": zone}
+luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.luna>}}   -> {"root": zone}
 luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
 luna_invoke {"id": "physics.step", "args": {"steps": 61}}
 luna_invoke {"id": "script.eval", "args": {"code": <read Health and the HitEvent records>}}
@@ -348,22 +348,28 @@ The eval code imports the module's handles from its contract module (`import { H
 
 ## 8. The zone as data
 
-The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per load (mark the root `luna-ecs::Prefab` to keep it as a template for `luna.scene.v1` `instantiate`):
+The zone is a scene file, `damage_zone.luna`; `scene.load` spawns one zone per load (a `Prefab` line on the root keeps it as a template for `luna.scene.v1` `instantiate`):
 
-```json
-{ "entities": [
-    { "id": 1, "components": {
-        "luna-scene::Transform": { "translation": [0, 0, 0] },
-        "luna-physics-module::RigidBody": { "shape": 2, "motion_type": 0, "layer": 0, "sensor": true,
-            "allowed_dofs": 63, "group_filter": 4294967295 },
-        "luna-example-gameplay::DamageZone": { "damage": 5 },
-        "luna-example-gameplay::Inside": {},
-        "luna-logic::Timer": { "remaining": 0.5, "period": 0.5, "flags": 1 } } },
-    { "id": 2, "parent": 1,
-      "blobs": { "luna-physics-module::shape": { "kind": "box", "half_extents": [2, 1, 2] } } } ] }
+```luna
+// A damage zone: a static sensor that hurts what stands in it each time its repeating timer
+// fires, every half second, with a 4 x 2 x 4 box as its shape.
+[scene id=56b0vwtj4b]
+DamageZone.damage = 5
+Inside
+Timer.remaining = 0.5
+Timer.period = 0.5
+Timer.flags = [repeat]
+RigidBody.shape = &zone_shape
+RigidBody.motion_type = static
+RigidBody.layer = 0
+RigidBody.sensor = true
+Transform
+
+[entity zone_shape]
+shape = {kind = box, half_extents = (2, 1, 2)}
 ```
 
-Entity references (`"shape": 2`) are scene-local ids, remapped when loaded. Missing fields are zero unless the component has defaults, so the body names its layer, degrees of freedom and group filter.
+The header section is the zone's root and `[entity zone_shape]` its child holding the shape blob, which the physics codec reads as `{kind = box, …}`. `&zone_shape` names that child; loading points the field at the new entity. Components and fields go by their short names, enums and flags by their value names (`static`, `[repeat]`), and fields left out take the component's default, so a bare `Transform` or `Inside` adds the component as it comes.
 
 ## 9. State, time and randomness
 
@@ -410,11 +416,11 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     );
     let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
-    let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
-    let zone = load(serde_json::from_str(ZONE).unwrap());
-    let victim = load(creature(0.0, &[damageable]));
-    let untagged = load(creature(1.0, &[]));
-    let outside = load(creature(10.0, &[damageable]));
+    let mut load = |scene: &str| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
+    let zone = load(ZONE);
+    let victim = load(&creature(0.0, &[damageable]));
+    let untagged = load(&creature(1.0, &[]));
+    let outside = load(&creature(10.0, &[damageable]));
 
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));

@@ -104,14 +104,18 @@ def run_eval(bridge, code, grants=None):
     return out["value"]
 
 
-# Spawns a rigid body from a shape's JSON form, made into a shape entity by the codec scene files
-# use; `%s` is the JSON of `{shape, at, motion, angular}`.
+# Spawns a rigid body from a shape's value text (`{kind = box, half_extents = (1, 1, 1)}`), made
+# into a shape entity by the codec scene files use; `%s` is the JSON of `{shape, at, motion,
+# angular}`.
 BODY = """import { blob, utf8 } from "luna";
 import { codec, RigidBody, Velocity } from "luna.physics";
 import { Transform } from "luna.scene";
 const { shape, at, motion, angular } = %s;
+const text = (v) => Array.isArray(v) ? `(${v.join(", ")})`
+  : typeof v === "object" ? `{${Object.entries(v).map(([k, x]) => `${k} = ${text(x)}`).join(", ")}}`
+  : String(v);
 const s = luna.world.spawn([]);
-luna.world.setBlob(s, blob("luna-scene::json"), utf8(JSON.stringify(shape)));
+luna.world.setBlob(s, blob("luna-scene::value"), utf8(text(shape)));
 luna.api(codec).decode({ entity: s, blob: blob("luna-physics-module::shape").id });
 const e = luna.world.spawn([
   [Transform, { translation: at }],

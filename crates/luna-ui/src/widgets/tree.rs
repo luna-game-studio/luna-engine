@@ -256,9 +256,9 @@ component! {
         pub max: f64,
         pub step: f64,
         pub icon_region: [f32; 4],
-        pub icon_modulate: [f32; 4],
-        pub color: [f32; 4],
-        pub bg_color: [f32; 4],
+        #[color(srgb)] pub icon_modulate: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
+        #[color(srgb)] pub bg_color: [f32; 4],
         pub icon_max_width: i32,
         pub mode: u8,
         pub text_alignment: u8,
@@ -319,7 +319,7 @@ component! {
     /// `button_clicked`.
     pub struct UiTreeButton {
         pub texture: Option<Entity>,
-        pub color: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
         pub column: i32,
         pub id: i32,
         pub disabled: bool,
@@ -371,7 +371,7 @@ component! {
     /// A label part of a tree showing a cell's or a column title's text, written by `luna.ui`:
     /// the text colour for the cell's state.
     #[derive(Default)]
-    pub struct UiTreeText { pub color: [f32; 4] }
+    pub struct UiTreeText { #[color(srgb)] pub color: [f32; 4] }
 }
 
 pub(crate) fn register(world: &mut World) {

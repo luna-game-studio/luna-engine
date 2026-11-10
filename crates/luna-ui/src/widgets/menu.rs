@@ -152,7 +152,7 @@ component! {
         pub shortcut: Option<Entity>,
         pub submenu: Option<Entity>,
         pub id: i64,
-        pub icon_modulate: [f32; 4],
+        #[color(srgb)] pub icon_modulate: [f32; 4],
         pub accel: u32,
         pub icon_max_width: i32,
         pub indent: i32,

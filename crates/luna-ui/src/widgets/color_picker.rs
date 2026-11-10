@@ -73,8 +73,8 @@ component! {
     /// `display_old_color`, the slider mode (`MODE_*`) and shape (`SHAPE_*`), and Godot's
     /// toggles.
     pub struct UiColorPicker {
-        pub color: [f32; 4],
-        pub old_color: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
+        #[color(srgb)] pub old_color: [f32; 4],
         pub mode: u8,
         pub shape: u8,
         pub edit_alpha: bool,
@@ -186,7 +186,11 @@ component! {
     /// A swatch button of a picker's swatches (or, `recent`, its recent colours): pressing it
     /// picks `color`.
     #[derive(Default)]
-    pub struct UiColorSwatch { pub picker: Option<Entity>, pub color: [f32; 4], pub recent: bool }
+    pub struct UiColorSwatch {
+        pub picker: Option<Entity>,
+        #[color(srgb)] pub color: [f32; 4],
+        pub recent: bool,
+    }
 }
 
 component! {
@@ -203,7 +207,7 @@ component! {
     pub struct UiColorPickerButton {
         pub popup: Option<Entity>,
         pub picker: Option<Entity>,
-        pub color: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
         pub shown: [f32; 4],
         pub edit_alpha: bool,
         pub edit_intensity: bool,
@@ -228,7 +232,7 @@ impl Default for UiColorPickerButton {
 component! {
     /// Input of the `luna.ui.color_picker.v1` preset entries.
     #[derive(Default)]
-    pub struct ColorPickerColor { pub picker: Option<Entity>, pub color: [f32; 4] }
+    pub struct ColorPickerColor { pub picker: Option<Entity>, #[color(srgb)] pub color: [f32; 4] }
 }
 
 component! {

@@ -1,7 +1,7 @@
 //! `game.combat`, an example gameplay module: damage zones.
 //!
 //! A zone is a physics sensor with a [`DamageZone`], an [`Inside`] and a repeating
-//! `luna-logic::Timer` (`damage_zone.json` is one as a scene file). Every entity tagged
+//! `luna-logic::Timer` (`damage_zone.luna` is one as a scene file). Every entity tagged
 //! `combat.damageable` with a [`Health`] that stands inside a zone loses `damage` health each
 //! time the zone's timer fires, and a [`HitEvent`] records the hit.
 //!

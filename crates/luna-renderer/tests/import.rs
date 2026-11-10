@@ -129,12 +129,8 @@ fn a_scene_references_an_imported_mesh_by_id() {
     std::fs::write(root.join("quad.obj"), QUAD).unwrap();
     let imported = import(&mut app, "quad.obj");
     let mesh = entity(&imported["asset"]);
-    let scene = json!({ "entities": [
-        { "id": 1, "components": {
-            "luna-scene::Transform": {},
-            "luna-renderer::MeshInstance": { "mesh": imported["id"], "material": null }
-        } }
-    ] });
+    let id = imported["id"].as_str().unwrap();
+    let scene = format!("[scene]\nMeshInstance.mesh = @quad.obj#{id}\nTransform\n");
 
     let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let instance = entity(&root["root"]);
@@ -156,8 +152,7 @@ fn a_scene_references_an_imported_mesh_by_id() {
     let saved = app
         .invoke("scene.save", json!({ "root": instance.to_bits() }))
         .unwrap();
-    let field = &saved["entities"][0]["components"]["luna-renderer::MeshInstance"]["mesh"];
-    assert_eq!(field, &imported["id"]);
+    assert_eq!(saved, json!(scene), "the reference keeps the mesh's path and id");
 }
 
 #[test]

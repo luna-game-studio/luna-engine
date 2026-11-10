@@ -231,15 +231,15 @@ component! {
     pub struct UiLabelSettings {
         // A font entity; none uses the theme's.
         pub font: Option<Entity>,
-        pub font_color: [f32; 4],
+        #[color(srgb)] pub font_color: [f32; 4],
         pub font_size: f32,
         pub line_spacing: f32,
         pub paragraph_spacing: f32,
         pub outline_size: f32,
-        pub outline_color: [f32; 4],
+        #[color(srgb)] pub outline_color: [f32; 4],
         // Outline size of the shadow.
         pub shadow_size: f32,
-        pub shadow_color: [f32; 4],
+        #[color(srgb)] pub shadow_color: [f32; 4],
         pub shadow_offset: [f32; 2],
     }
 }

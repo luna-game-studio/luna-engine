@@ -32,9 +32,9 @@ component! {
     /// the width of the anti-aliased edge in physical pixels. Sharp unskewed boxes are never
     /// anti-aliased.
     pub struct UiStyleBoxFlat {
-        pub bg_color: [f32; 4],
-        pub border_color: [f32; 4],
-        pub shadow_color: [f32; 4],
+        #[color(srgb)] pub bg_color: [f32; 4],
+        #[color(srgb)] pub border_color: [f32; 4],
+        #[color(srgb)] pub shadow_color: [f32; 4],
         pub content_margins: [f32; 4],
         pub expand_margins: [f32; 4],
         pub border_widths: [i32; 4],
@@ -56,7 +56,7 @@ component! {
     /// (`AXIS_*`, horizontal then vertical).
     pub struct UiStyleBoxTexture {
         pub texture: Option<Entity>,
-        pub modulate: [f32; 4],
+        #[color(srgb)] pub modulate: [f32; 4],
         pub content_margins: [f32; 4],
         pub texture_margins: [f32; 4],
         pub expand_margins: [f32; 4],
@@ -70,7 +70,7 @@ component! {
     /// A solid bar `thickness` thick along the top (or, `vertical`, the left) edge of the
     /// rect, extended by `grow_begin` and `grow_end` past its ends.
     pub struct UiStyleBoxLine {
-        pub color: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
         pub content_margins: [f32; 4],
         pub grow_begin: f32,
         pub grow_end: f32,

@@ -27,7 +27,7 @@ component! {
     /// title bar, its resizer or a `drag_margin` band along its edges. With
     /// `tint_color_enabled` its body is `tint_color`.
     pub struct UiGraphFrame {
-        pub tint_color: [f32; 4],
+        #[color(srgb)] pub tint_color: [f32; 4],
         pub autoshrink_margin: i32,
         pub drag_margin: i32,
         pub autoshrink_enabled: bool,

@@ -157,9 +157,9 @@ component! {
     pub struct UiListItem {
         pub icon: Option<Entity>,
         pub icon_region: [f32; 4],
-        pub icon_modulate: [f32; 4],
-        pub custom_fg: [f32; 4],
-        pub custom_bg: [f32; 4],
+        #[color(srgb)] pub icon_modulate: [f32; 4],
+        #[color(srgb)] pub custom_fg: [f32; 4],
+        #[color(srgb)] pub custom_bg: [f32; 4],
         pub selectable: bool,
         pub selected: bool,
         pub disabled: bool,

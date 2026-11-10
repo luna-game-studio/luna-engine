@@ -7,16 +7,21 @@ import { Health, HitEvent } from "game.combat";
 
 /** Loads a 4 x 2 x 4 zone at the origin dealing `damage` every half second; returns its root. */
 function zone(t: Test, damage: number): Entity {
-  const scene = { entities: [
-    { id: 1, components: {
-      "luna-scene::Transform": { translation: [0, 0, 0] },
-      "luna-physics-module::RigidBody": { shape: 2, motion_type: 0, layer: 0, sensor: true,
-        allowed_dofs: 63, group_filter: 4294967295 },
-      "luna-example-gameplay::DamageZone": { damage },
-      "luna-example-gameplay::Inside": {},
-      "luna-logic::Timer": { remaining: 0.5, period: 0.5, flags: 1 } } },
-    { id: 2, parent: 1,
-      blobs: { "luna-physics-module::shape": { kind: "box", half_extents: [2, 1, 2] } } } ] };
+  const scene = `[scene]
+DamageZone.damage = ${damage}
+Inside
+Timer.remaining = 0.5
+Timer.period = 0.5
+Timer.flags = [repeat]
+RigidBody.shape = &zone_shape
+RigidBody.motion_type = static
+RigidBody.layer = 0
+RigidBody.sensor = true
+Transform
+
+[entity zone_shape]
+shape = {kind = box, half_extents = (2, 1, 2)}
+`;
   return t.invoke("scene.load", { scene }).root;
 }
 
@@ -24,14 +29,19 @@ function zone(t: Test, damage: number): Entity {
 function creature(t: Test, x: number, tagged: boolean): Entity {
   const ids = new Array(15).fill(0);
   if (tagged) ids[0] = t.world.symbol("combat.damageable");
-  const scene = { entities: [
-    { id: 1, components: {
-      "luna-scene::Transform": { translation: [x, 0, 0] },
-      "luna-physics-module::RigidBody": { shape: 2, motion_type: 2, layer: 1,
-        allow_sleeping: false, allowed_dofs: 63, group_filter: 4294967295, gravity_factor: 0 },
-      "luna-example-gameplay::Health": { current: 100, max: 100 },
-      "luna-logic::Tags": { count: tagged ? 1 : 0, ids } } },
-    { id: 2, parent: 1, blobs: { "luna-physics-module::shape": { kind: "sphere", radius: 0.5 } } } ] };
+  const scene = `[scene]
+Health.current = 100
+Health.max = 100
+Tags.count = ${tagged ? 1 : 0}
+Tags.ids = (${ids.join(", ")})
+RigidBody.shape = &body_shape
+RigidBody.gravity_factor = 0
+RigidBody.allow_sleeping = false
+Transform.translation = (${x}, 0, 0)
+
+[entity body_shape]
+shape = {kind = sphere, radius = 0.5}
+`;
   return t.invoke("scene.load", { scene }).root;
 }
 

@@ -24,14 +24,7 @@ refs = [
 [example lang=invoke title="A 4 x 2 x 4 zone dealing 5 damage every half second"]
 code = """
     [
-      {"id": "scene.load", "args": {"scene": {"entities": [
-        {"id": 1, "components": {
-          "luna-scene::Transform": {"translation": [0, 0, 0]},
-          "luna-physics-module::RigidBody": {"shape": 2, "motion_type": 0, "layer": 0, "sensor": true, "allowed_dofs": 63, "group_filter": 4294967295},
-          "luna-example-gameplay::DamageZone": {"damage": 5},
-          "luna-example-gameplay::Inside": {},
-          "luna-logic::Timer": {"remaining": 0.5, "period": 0.5, "flags": 1}}},
-        {"id": 2, "parent": 1, "blobs": {"luna-physics-module::shape": {"kind": "box", "half_extents": [2, 1, 2]}}}]}}},
+      {"id": "scene.load", "args": {"scene": "[scene]\nDamageZone.damage = 5\nInside\nTimer.remaining = 0.5\nTimer.period = 0.5\nTimer.flags = [repeat]\nRigidBody.shape = &zone_shape\nRigidBody.motion_type = static\nRigidBody.layer = 0\nRigidBody.sensor = true\nTransform\n\n[entity zone_shape]\nshape = {kind = box, half_extents = (2, 1, 2)}\n"}},
       {"id": "physics.step", "args": {"steps": 60}}
     ]
     """

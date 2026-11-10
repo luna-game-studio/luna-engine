@@ -33,14 +33,14 @@ component! {
 
 component! {
     /// Fills the node with `color`.
-    pub struct UiColorRect { pub color: [f32; 4] }
+    pub struct UiColorRect { #[color(srgb)] pub color: [f32; 4] }
 }
 
 component! {
     /// Outlines the node with `border_color`, `border_width` wide (below 0 draws as 0), unless
     /// `editor_only`.
     pub struct UiReferenceRect {
-        pub border_color: [f32; 4],
+        #[color(srgb)] pub border_color: [f32; 4],
         pub border_width: f32,
         pub editor_only: bool,
     }

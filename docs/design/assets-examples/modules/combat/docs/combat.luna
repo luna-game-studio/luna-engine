@@ -21,25 +21,12 @@ refs = [
     physics.step,
 ]
 
-[example lang=eval title="A 4 x 2 x 4 zone dealing 5 damage every half second"]
+[example lang=invoke title="A 4 x 2 x 4 zone dealing 5 damage every half second"]
 code = """
-    luna.invoke("scene.load", { scene: `
-    [scene]
-    DamageZone.damage = 5
-    Inside
-    Timer.remaining = 0.5
-    Timer.period = 0.5
-    Timer.flags = [repeat]
-    RigidBody.shape = &zone_shape
-    RigidBody.motion_type = static
-    RigidBody.layer = 0
-    RigidBody.sensor = true
-    Transform
-
-    [entity zone_shape]
-    shape = {kind = box, half_extents = (2, 1, 2)}
-    ` });
-    luna.invoke("physics.step", { steps: 60 });
+    [
+      {"id": "scene.load", "args": {"scene": "[scene]\nDamageZone.damage = 5\nInside\nTimer.remaining = 0.5\nTimer.period = 0.5\nTimer.flags = [repeat]\nRigidBody.shape = &zone_shape\nRigidBody.motion_type = static\nRigidBody.layer = 0\nRigidBody.sensor = true\nTransform\n\n[entity zone_shape]\nshape = {kind = box, half_extents = (2, 1, 2)}\n"}},
+      {"id": "physics.step", "args": {"steps": 60}}
+    ]
     """
 
 [entry luna-example-gameplay::Health kind=component]

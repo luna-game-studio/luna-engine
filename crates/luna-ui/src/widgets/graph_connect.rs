@@ -100,7 +100,7 @@ component! {
     pub struct UiGraphGesture {
         pub connecting_from: Option<Entity>,
         pub connecting_target: Option<Entity>,
-        pub connecting_color: [f32; 4],
+        #[color(srgb)] pub connecting_color: [f32; 4],
         pub connecting_to: [f32; 2],
         pub click_pos: [f32; 2],
         pub box_from: [f32; 2],

@@ -32,10 +32,10 @@ component! {
     /// (words after `.`), numbers taking a `u` suffix while `uint_suffix`, and the rules of
     /// the `luna-ui::highlight_rules` blob; the rest in the text edit's `font_color`.
     pub struct UiCodeHighlighter {
-        pub number_color: [f32; 4],
-        pub symbol_color: [f32; 4],
-        pub function_color: [f32; 4],
-        pub member_variable_color: [f32; 4],
+        #[color(srgb)] pub number_color: [f32; 4],
+        #[color(srgb)] pub symbol_color: [f32; 4],
+        #[color(srgb)] pub function_color: [f32; 4],
+        #[color(srgb)] pub member_variable_color: [f32; 4],
         pub uint_suffix: bool,
     }
 }

@@ -153,7 +153,7 @@ component! {
     /// and `color`.
     #[derive(Default)]
     pub struct GraphPort {
-        pub color: [f32; 4],
+        #[color(srgb)] pub color: [f32; 4],
         pub position: [f32; 2],
         pub slot: i32,
         pub kind: i32,
@@ -167,8 +167,8 @@ component! {
         pub node: Option<Entity>,
         pub icon_left: Option<Entity>,
         pub icon_right: Option<Entity>,
-        pub color_left: [f32; 4],
-        pub color_right: [f32; 4],
+        #[color(srgb)] pub color_left: [f32; 4],
+        #[color(srgb)] pub color_right: [f32; 4],
         pub index: i32,
         pub type_left: i32,
         pub type_right: i32,

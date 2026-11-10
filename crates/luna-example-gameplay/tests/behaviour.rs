@@ -15,23 +15,32 @@ use luna_mcp::server::Bridge;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-const ZONE: &str = include_str!("../damage_zone.json");
+const ZONE: &str = include_str!("../damage_zone.luna");
 const HEALTH: &str = "luna-example-gameplay::Health";
 
 /// A body floating at `x` on the ground plane with 100 health, tagged with `tags`.
-fn creature(x: f32, tags: &[u32]) -> Value {
+fn creature(x: f32, tags: &[u32]) -> String {
     let mut ids = [0u32; 15];
     ids[..tags.len()].copy_from_slice(tags);
-    json!({ "entities": [
-        { "id": 1, "components": {
-            "luna-scene::Transform": { "translation": [x, 0.0, 0.0] },
-            "luna-physics-module::RigidBody": { "shape": 2, "motion_type": 2, "layer": 1,
-                "allow_sleeping": false, "allowed_dofs": 63, "group_filter": 4294967295u64,
-                "gravity_factor": 0.0 },
-            HEALTH: { "current": 100.0, "max": 100.0 },
-            "luna-logic::Tags": { "count": tags.len(), "ids": ids } } },
-        { "id": 2, "parent": 1,
-          "blobs": { "luna-physics-module::shape": { "kind": "sphere", "radius": 0.5 } } } ] })
+    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+    format!(
+        "\
+[scene]
+Health.current = 100
+Health.max = 100
+Tags.count = {}
+Tags.ids = ({})
+RigidBody.shape = &body_shape
+RigidBody.gravity_factor = 0
+RigidBody.allow_sleeping = false
+Transform.translation = ({x}, 0, 0)
+
+[entity body_shape]
+shape = {{kind = sphere, radius = 0.5}}
+",
+        tags.len(),
+        ids.join(", ")
+    )
 }
 
 /// Runs TypeScript through `script.eval` and returns its value.
@@ -54,11 +63,11 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     );
     let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
-    let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
-    let zone = load(serde_json::from_str(ZONE).unwrap());
-    let victim = load(creature(0.0, &[damageable]));
-    let untagged = load(creature(1.0, &[]));
-    let outside = load(creature(10.0, &[damageable]));
+    let mut load = |scene: &str| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
+    let zone = load(ZONE);
+    let victim = load(&creature(0.0, &[damageable]));
+    let untagged = load(&creature(1.0, &[]));
+    let outside = load(&creature(10.0, &[damageable]));
 
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));
@@ -112,6 +121,24 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
     app.add_module(luna_example_gameplay::CombatModule).unwrap();
     through_app(app);
+}
+
+#[test]
+fn text_to_binary_to_text_gives_the_same_text() {
+    let example = "docs/design/assets-examples/modules/combat/damage_zone.luna";
+    let example = std::fs::read_to_string(workspace().join(example)).unwrap();
+    assert_eq!(ZONE, example, "the zone is the design's example");
+    let mut app = engine();
+    app.add_module(luna_example_gameplay::CombatModule).unwrap();
+    let root = app.invoke("scene.load", json!({ "scene": ZONE })).unwrap();
+    let saved = app.invoke("scene.save", json!({ "root": root["root"] })).unwrap();
+    // A save from the World has no comments to keep.
+    let uncommented: String = ZONE
+        .lines()
+        .filter(|l| !l.starts_with("//"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(saved.as_str().unwrap(), uncommented);
 }
 
 /// The TypeScript script module's manifest.
@@ -348,7 +375,7 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
     let sources = [
         "crates/luna-example-gameplay/src/lib.rs",
         "crates/luna-example-gameplay/tests/behaviour.rs",
-        "crates/luna-example-gameplay/damage_zone.json",
+        "crates/luna-example-gameplay/damage_zone.luna",
         "crates/luna-example-hot-gameplay/src/lib.rs",
         "crates/luna-example-hot-gameplay/combat.luna",
         "crates/luna-example-gameplay/scripts/combat/combat.luna",
