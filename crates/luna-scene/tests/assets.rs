@@ -638,6 +638,7 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
 /// `taskset -c 0-11 cargo test --release -p luna-scene --test assets -- --ignored --nocapture`.
 #[test]
 #[ignore = "timing gate; run in release"]
+#[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn the_watch_system_costs_nothing_when_off() {
     const FRAMES: u32 = 100_000;
     let frame_ns = |app: &mut App| {

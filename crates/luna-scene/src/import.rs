@@ -137,6 +137,17 @@ fn read_settings(
     Ok((e, row.to_vec()))
 }
 
+/// A scratch entity holding resolved settings, and the settings component's bytes.
+type Settings = Option<(Entity, Vec<u8>)>;
+
+/// What running an import found: the asset already holds it, or the importer's output (or the
+/// cache's) for the asset entity (if any yet), with its `Asset` and whether it came from the
+/// cache.
+enum Outcome {
+    Current(Entity),
+    Made(Option<Entity>, Asset, Result<Vec<u8>, CapError>, bool),
+}
+
 /// The resolved settings of an import: the settings component's default, then the preset's
 /// lines, then the description's (`[when]` sections applied to each), on a scratch entity, with
 /// their bytes; none for an importer without settings. Also the preset's path.
@@ -146,7 +157,7 @@ fn settings(
     importer: &Importer,
     desc: Option<&Description>,
     file: &str,
-) -> Result<(Option<(Entity, Vec<u8>)>, Option<String>), CapError> {
+) -> Result<(Settings, Option<String>), CapError> {
     let mut lines = Vec::new();
     let mut preset = None;
     if let Some((id, hint)) = desc.and_then(|d| d.preset.clone()) {
@@ -448,7 +459,7 @@ pub(crate) fn import(
     files.extend(preset);
     let sections = desc.map_or(Vec::new(), |d| d.doc.sections[1..].to_vec());
     let result =
-        dependencies(world, db, &api, path, &mut scratch, &mut key, &mut files).and_then(|()| {
+        dependencies(world, db, &api, path, &mut scratch, &mut key, &mut files).map(|()| {
             key.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
             let key = fnv1a_128(&key);
             // The asset is up to date when its parts are too.
@@ -480,7 +491,7 @@ pub(crate) fn import(
                 && !force
                 && world.get::<Asset>(e) == Some(&asset)
             {
-                return Ok(Err(e));
+                return Outcome::Current(e);
             }
             let cached = (!force).then(|| cache::read(&root, id, key)).flatten();
             let from_cache = cached.is_some();
@@ -510,12 +521,12 @@ pub(crate) fn import(
                     output
                 }
             };
-            Ok(Ok((existing, asset, output, from_cache)))
+            Outcome::Made(existing, asset, output, from_cache)
         });
     scratch.drop(world);
     let (existing, mut asset, output, from_cache) = match result? {
-        Err(e) => return Ok((e, true)),
-        Ok(found) => found,
+        Outcome::Current(e) => return Ok((e, true)),
+        Outcome::Made(e, a, o, c) => (e, a, o, c),
     };
     let target = existing.unwrap_or_else(|| world.spawn((AssetId { id },)));
     lock(db).loaded.insert(id, target);
@@ -547,6 +558,8 @@ pub(crate) fn watch(world: &mut World, db: &Shared) {
     if ms == 0 || cfg!(target_arch = "wasm32") {
         return;
     }
+    // Files change on the wall clock; nothing here runs in the simulation.
+    #[allow(clippy::disallowed_methods)]
     let now = Instant::now();
     let (root, changed) = {
         let mut d = lock(db);

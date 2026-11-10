@@ -117,9 +117,9 @@ impl Module for RenderImportModule {
 }
 
 /// The World, the asset entity, the source bytes and the settings entity of an importer call.
-fn source<'a>(
-    call: &'a mut ApiCall,
-) -> Result<(&'a mut World, Entity, Vec<u8>, Option<Entity>), i32> {
+type Call<'a> = (&'a mut World, Entity, Vec<u8>, Option<Entity>);
+
+fn source<'a>(call: &'a mut ApiCall) -> Result<Call<'a>, i32> {
     let Ok(Import {
         asset: Some(asset),
         source: Some(source),
