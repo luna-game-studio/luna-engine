@@ -133,7 +133,10 @@ fn error(span: Span, col: u32, message: impl Into<String>) -> Error {
 /// bytes or their codec in `codecs`, `&name` references to the file's entities and `@path#id`
 /// references kept by id ([`ASSET_REFS_BLOB`]). Every entity gets [`Name`], the root `root`, and
 /// the header's `id=` becomes the root's [`AssetId`]. A data kind's root must hold the component
-/// its kind names. Returns every error found, each at its line and column.
+/// its kind names. Components, blobs and kinds the World does not know resolve against the
+/// contract files `luna.assets` lists; a blob whose codec belongs to a module that is not loaded
+/// is checked for syntax only and left out. Returns every error found, each at its line and
+/// column.
 pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<u8>, Vec<Error>> {
     let mut r = Reader {
         world,

@@ -7,8 +7,8 @@ use crate::args::{desc, entity, invalid};
 use crate::caps::vec3_schema;
 use crate::ragdoll::{activate_ragdoll, create_ragdoll, ragdoll_info, set_ragdoll_pose};
 
-/// Entity 14 (generation 1) of the capability check fixture is a human ragdoll.
-const FIXTURE_RAGDOLL: u64 = (1 << 32) | 14;
+/// Entity 15 (generation 1) of the capability check fixture is a human ragdoll.
+const FIXTURE_RAGDOLL: u64 = (1 << 32) | 15;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let ragdoll =
@@ -66,8 +66,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             }),
             examples: vec![
-                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "motors", "turns": [{"joint": "UpperArmL", "axis": [0.0, 0.0, 1.0], "angle": -1.2}, {"joint": "UpperArmR", "axis": [0.0, 0.0, 1.0], "angle": 1.2}]}), "drive ragdoll 14 to lower its arms"),
-                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "kinematic"}), "hold ragdoll 14 in its rest pose"),
+                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "motors", "turns": [{"joint": "UpperArmL", "axis": [0.0, 0.0, 1.0], "angle": -1.2}, {"joint": "UpperArmR", "axis": [0.0, 0.0, 1.0], "angle": 1.2}]}), "drive ragdoll 15 to lower its arms"),
+                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "kinematic"}), "hold ragdoll 15 in its rest pose"),
             ],
             ..desc(
                 "physics.ragdoll_pose.set",
@@ -90,7 +90,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "wake ragdoll 14")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "wake ragdoll 15")],
             ..desc(
                 "physics.ragdoll.enable",
                 Effects::Mutating,
