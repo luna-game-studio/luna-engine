@@ -17,7 +17,7 @@ fn check(app: &App, file: &str) -> Result<(), String> {
         .join(file);
     let text = std::fs::read_to_string(path).unwrap();
     let doc = luna_format::parse(&text).unwrap();
-    read_scene(&app.world, &doc, &Codecs::new())
+    read_scene(&app.world, &doc, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();

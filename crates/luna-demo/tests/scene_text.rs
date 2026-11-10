@@ -73,7 +73,7 @@ fn the_demo_scene_text_reads_into_a_binary_scene_in_400_us() {
     )]);
     let read = || {
         let doc = luna_format::parse(std::hint::black_box(SCENE)).unwrap();
-        std::hint::black_box(read_scene(&app.world, &doc, &codecs).unwrap());
+        std::hint::black_box(read_scene(&app.world, &doc, &codecs, &|_| None).unwrap());
     };
     let iters = 200;
     let best = (0..20)

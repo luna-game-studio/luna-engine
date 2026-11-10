@@ -136,7 +136,7 @@ fn contract_path(root: &Path, module: &str) -> PathBuf {
 /// The errors of reading `text` as an entity file against `app`'s World, one per line.
 fn check(app: &App, text: &str) -> Result<(), String> {
     let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    read_scene(&app.world, &doc, &Codecs::new())
+    read_scene(&app.world, &doc, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
