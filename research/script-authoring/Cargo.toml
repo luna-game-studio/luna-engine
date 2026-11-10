@@ -1,0 +1,30 @@
+# The script-authoring prototype: a desugaring of the sketched authoring API (a module registry,
+# system builders with per-entity `each`) into today's `luna` calls, and a benchmark of the
+# compiled `each` against hand-written column loops on luna's script host. Standalone: not part
+# of the engine workspace. Build output goes to the repo's `target/` (`.cargo/config.toml`).
+[workspace]
+
+[package]
+name = "script-authoring"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# Measure V8 too (the engine's `luna-script/v8`).
+v8 = ["luna-script/v8"]
+
+[dependencies]
+luna-app = { path = "../../crates/luna-app" }
+luna-ecs = { path = "../../crates/luna-ecs" }
+luna-script = { path = "../../crates/luna-script" }
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_ast_visit = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
+
+[dev-dependencies]
+luna-scene = { path = "../../crates/luna-scene" }
