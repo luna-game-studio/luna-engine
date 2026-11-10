@@ -1,4 +1,4 @@
-//! Structured docs: the entries each module ships in `docs/*.toml`, loaded with the module,
+//! Structured docs: the entries each module ships in `docs/*.luna`, loaded with the module,
 //! dropped on unload, searched with BM25 and served by `docs.search` and `docs.get`.
 
 use std::borrow::Cow;
@@ -11,15 +11,16 @@ use serde_json::{Value, json};
 use crate::{CapError, CapabilityDesc, CapabilityRegistry};
 
 /// One doc file a module embeds: its path relative to the docs root (`crates/<crate>/docs/
-/// <file>.toml`) and its text. With a docs root set, the file at that path is read instead.
+/// <file>.luna`) and its text. With a docs root set, the file at that path is read instead.
 pub type DocFile = (&'static str, &'static str);
 
 /// One documented thing. `kind` is one of `luna_abi::docs::KINDS`; only `id`, `kind` and
-/// `summary` are required.
+/// `summary` are required. In a doc file it is an `[entry <id> kind=…]` section.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(rename = "entry", default, deny_unknown_fields)]
 pub struct DocEntry {
     pub id: String,
+    #[serde(serialize_with = "luna_format::attr_word")]
     pub kind: String,
     /// One line, at most 160 characters.
     pub summary: String,
@@ -47,7 +48,10 @@ pub struct DocEntry {
     /// Why it is deprecated and what replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "luna_format::word"
+    )]
     pub see_also: Vec<String>,
     /// An operation's goal.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -56,15 +60,23 @@ pub struct DocEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
     /// The entries an operation uses; `docs.get` returns them with it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "luna_format::word"
+    )]
     pub refs: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocField {
+    #[serde(serialize_with = "luna_format::word")]
     pub name: String,
-    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+    #[serde(
+        rename = "type",
+        skip_serializing_if = "String::is_empty",
+        serialize_with = "luna_format::word"
+    )]
     pub ty: String,
     /// The unit of a number: `m`, `s`, `rad`, `px`, ...
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -77,32 +89,43 @@ pub struct DocField {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocError {
+    #[serde(serialize_with = "luna_format::word")]
     pub status: String,
     pub when: String,
 }
 
 /// `lang = "invoke"` examples are a JSON list of `{id, args}` capability calls, run in order by
 /// `testing::check_docs`; `lang = "eval"` examples are `script.eval` code, which it runs when the
-/// App has the script host; other languages are shown as they are.
+/// App has the script host; other languages are shown as they are. In a doc file it is an
+/// `[example lang=… title=…]` section after its entry's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(rename = "example", default, deny_unknown_fields)]
 pub struct DocExample {
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub title: String,
+    #[serde(serialize_with = "luna_format::attr_word")]
     pub lang: String,
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        serialize_with = "luna_format::attr"
+    )]
+    pub title: String,
     pub code: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileToml {
+struct File {
     #[serde(default)]
     entry: Vec<DocEntry>,
 }
 
-/// Parses one doc file; checks each entry's kind and that `id` and `summary` are set.
+/// Parses one doc file (`[docs]`, then an `[entry]` section per entry); checks each entry's
+/// kind and that `id` and `summary` are set.
 pub fn parse_doc_file(text: &str) -> Result<Vec<DocEntry>, String> {
-    let file: FileToml = toml::from_str(text).map_err(|e| e.to_string())?;
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    if doc.sections.first().is_none_or(|s| s.kind != "docs") {
+        return Err("a doc file starts with `[docs]`".into());
+    }
+    let file: File = luna_format::from_document(&doc).map_err(|e| e.to_string())?;
     for e in &file.entry {
         if !luna_abi::docs::KINDS.contains(&e.kind.as_str()) {
             return Err(format!("entry `{}`: unknown kind `{}`", e.id, e.kind));
@@ -256,7 +279,7 @@ fn read(_: &Path) -> Option<String> {
     None
 }
 
-/// The `*.toml` files of a hot module's doc directory, sorted by name.
+/// The `*.luna` files of a hot module's doc directory, sorted by name.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -264,7 +287,7 @@ pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
     };
     let mut paths: Vec<PathBuf> = read
         .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .filter(|p| p.extension().is_some_and(|e| e == "luna"))
         .collect();
     paths.sort();
     paths.into_iter().map(Text::File).collect()

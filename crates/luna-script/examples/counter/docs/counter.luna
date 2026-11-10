@@ -1,0 +1,30 @@
+// Structured docs of the example counter script module.
+[docs]
+
+[entry example.counter_js kind=singleton]
+summary = "The example counter's singleton: holds the `example.counter_js::Gain` the scale system multiplies by."
+
+[entry example.counter_js::Counter kind=component]
+summary = "A counter the `example.counter_js.increment` system adds 1 to every update."
+fields = [{name = value, type = u32}]
+
+[entry example.counter_js::Scaled kind=component]
+summary = "The counter times the gain, kept by the fixed-step `example.counter_js.scale` system, marked only when it changes; past u32 the module faults."
+fields = [{name = value, type = u32}]
+
+[entry example.counter_js::Gain kind=component]
+summary = "The factor the scale system multiplies by, on the `example.counter_js` singleton; 1 by default."
+fields = [{name = value, type = u32}]
+
+[entry example.counter_js::Stepped kind=channel]
+summary = "Sent for every counter the increment system steps, with its new value."
+fields = [{name = counter, type = entity}, {name = value, type = u32}]
+
+[entry counter_js.spawn kind=capability]
+summary = "Spawns `count` counters starting at 0; returns their entities."
+
+[entry counter_js.gain.set kind=capability]
+summary = "Sets the gain on the `example.counter_js` singleton that the scale system multiplies by."
+
+[entry counter_js.gain.get kind=capability]
+summary = "Reads the gain on the `example.counter_js` singleton (1 until it is set)."

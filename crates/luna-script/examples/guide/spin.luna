@@ -1,0 +1,12 @@
+// The example spin script module's manifest, read before any of its code runs. Its entry file is
+// `spin.ts` beside it.
+[module game.spin]
+version = "0.1.0"
+provides.labels = [game.spin.rotate]
+contract.components = [game.spin::Spin]
+grants.world_write = [luna.scene]
+limits.fuel_per_frame = 10000000
+limits.memory_mb = 16
+docs = "docs"
+
+[requires luna.scene version="^0.1"]

@@ -1,0 +1,109 @@
+// luna.scene: transforms, visibility, propagation, interpolation, scene files and prefabs.
+[docs]
+
+[entry op.scene.save_load kind=operation]
+summary = "Save a subtree of entities as a scene file and load or instantiate it again."
+keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制体"]
+goal = "A tree of entities becomes reusable data and comes back with its references remapped."
+steps = [
+    "Build the tree in `script.eval` with `luna.world.spawn` and `luna.world.attach`; give entities `luna-scene::Transform`.",
+    "Save it with `scene.save` (the root entity); the result is the scene as JSON, or as bytes with `binary`.",
+    "Load it under a parent with `scene.load`, or copy a prefab already in the World with `luna.scene.v1` `instantiate`.",
+]
+refs = [scene.save, scene.load, luna.scene.v1.instantiate]
+
+[example lang=eval title="Build a two-entity tree and save it as a JSON scene"]
+code = """
+    import { Transform } from "luna.scene";
+    const root = luna.world.spawn([[Transform, { translation: [0, 1, 0] }]]);
+    luna.world.attach(luna.world.spawn([[Transform, {}]]), root);
+    const saved = luna.invoke("scene.save", { root });
+    return saved.entities.length;
+    """
+
+[entry scene.load kind=capability]
+summary = "Spawns a scene from its JSON or binary form and returns its root."
+
+[entry scene.save kind=capability]
+summary = "Writes an entity and its descendants as a scene."
+
+[entry luna-scene::Transform kind=component]
+summary = "Position, orientation (quaternion xyzw) and scale of an entity relative to its parent, or to the world for a root."
+fields = [
+    {name = translation, type = "f32[3]"},
+    {name = rotation, type = "f32[4]"},
+    {name = scale, type = "f32[3]"},
+]
+
+[entry luna-scene::Visibility kind=component]
+summary = "Whether an entity is shown."
+details = "Whether an entity is shown. A hidden entity hides its whole subtree; an entity without `Visibility` counts as visible."
+fields = [{name = visible, type = bool}]
+
+[entry luna-scene::GlobalTransform kind=component]
+summary = "Where an entity is in the world: its parent's `GlobalTransform` times its `Transform`, written by propagation."
+fields = [
+    {name = x_axis, type = "f32[3]"},
+    {name = y_axis, type = "f32[3]"},
+    {name = z_axis, type = "f32[3]"},
+    {name = translation, type = "f32[3]"},
+]
+
+[entry luna-scene::InheritedVisibility kind=component]
+summary = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible."
+details = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible. Written by `luna.scene` only."
+fields = [{name = visible, type = bool}]
+
+[entry luna-scene::RenderTransform kind=component]
+summary = "Where an `Interpolated` entity is drawn: its pose blended between its last two fixed steps."
+fields = [
+    {name = x_axis, type = "f32[3]"},
+    {name = y_axis, type = "f32[3]"},
+    {name = z_axis, type = "f32[3]"},
+    {name = translation, type = "f32[3]"},
+]
+
+[entry luna-scene::Interpolated kind=component]
+summary = "Marks an entity moved in the `Fixed` stage whose drawn pose, `RenderTransform`, blends its last two fixed steps."
+
+[entry luna-scene::Guid kind=component]
+summary = "Identity of an entity that stays the same across files and sessions."
+details = "Identity of an entity that stays the same across files and sessions. Scene files name it as 32 hex digits, `value[0]` first."
+fields = [{name = value, type = "u32[4]"}]
+
+[entry luna-scene::PrefabInstance kind=component]
+summary = "On the root of a prefab's copy: the prefab it was copied from."
+fields = [{name = prefab, type = entity}]
+
+[entry luna.scene.v1.instantiate kind=api]
+summary = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies."
+details = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
+params = [{name = prefab, type = entity}, {name = parent, type = entity}]
+returns = "luna-scene::Root"
+
+[example lang=eval title="Copy a prefab's tree; the copy's root comes back"]
+code = """
+    import { scene, Transform } from "luna.scene";
+    import { Prefab } from "luna.core";
+    const prefab = luna.world.spawn([[Transform, { translation: [0, 1, 0] }], [Prefab, {}]]);
+    const copy = luna.api(scene).instantiate({ prefab }).root;
+    return { prefab, copy, at: luna.world.get(copy, Transform).translation };
+    """
+
+[entry luna.scene.v1.load kind=api]
+summary = "Spawns the binary scene held in blob `luna-scene::scene` of `source` and attaches its root under `parent` unless it is 0."
+details = "Spawns the binary scene held in blob `luna-scene::scene` of `source` and attaches its root under `parent` unless it is 0; a prefab scene's entities are all tagged `luna-ecs::Prefab`. `NOT_FOUND` if `source` holds no scene, `INVALID` if the bytes are not one."
+params = [{name = source, type = entity}, {name = parent, type = entity}]
+returns = "luna-scene::Root"
+
+[entry luna.scene.v1.save kind=api]
+summary = "Writes the tree of `root` as a binary scene into blob `luna-scene::scene` of `target`."
+details = "Writes the tree of `root` as a binary scene into blob `luna-scene::scene` of `target`. `NOT_FOUND` if either is dead."
+params = [{name = root, type = entity}, {name = target, type = entity}]
+returns = "luna-scene::Empty"
+
+[entry luna.scene.codec.v1.register kind=api]
+summary = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files."
+details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads the JSON text in blob `luna-scene::json` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) does the reverse; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
+params = [{name = blob, type = u32}, {name = codec, type = u32}]
+returns = "luna-scene::Empty"

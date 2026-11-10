@@ -1,0 +1,62 @@
+[api luna.ui.tabs.v1 minor=0]
+
+[function select since=0 thread=exclusive]
+doc = "Makes tab `tab` of tab bar or tab container `node` current (-1: none, when deselection is enabled or no tab can be selected), as Godot's `set_current_tab`: `tab_selected`, then `tab_changed` when the tab changed (a tab container sends them again with `item` the page). A tab container out of a root's tree keeps the tab until it enters one. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range or deselection is not allowed."
+status = [OK, NOT_FOUND, INVALID]
+input.name = luna-ui::TabSelect
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = tab, offset = 8, kind = i32, count = 1},
+]
+output.name = luna-ui::TabsDone
+output.size = 0
+output.align = 1
+output.fields = []
+
+[function select_available since=0 thread=exclusive]
+doc = "Selects the next (`forward` 1) or previous (0) tab of tab bar or tab container `node` that is neither disabled nor hidden, without wrapping, with `tab_selected` and `tab_changed`. Cause api. `NOT_FOUND` if `node` is no tab bar or tab container, `FAILED` if there is no such tab."
+status = [OK, NOT_FOUND, FAILED]
+input.name = luna-ui::TabStep
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = forward, offset = 8, kind = u32, count = 1},
+]
+output.name = luna-ui::TabsDone
+output.size = 0
+output.align = 1
+output.fields = []
+
+[function move_tab since=0 thread=exclusive]
+doc = "Moves tab `from` of tab bar `node` to index `to`; the current tab follows its tab and nothing is emitted. On a tab container this moves the page and its tab. `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `from` or `to` is out of range."
+status = [OK, NOT_FOUND, INVALID]
+input.name = luna-ui::TabMove
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = from, offset = 8, kind = i32, count = 1},
+    {name = to, offset = 12, kind = i32, count = 1},
+]
+output.name = luna-ui::TabsDone
+output.size = 0
+output.align = 1
+output.fields = []
+
+[function ensure_visible since=0 thread=exclusive]
+doc = "Scrolls the clipped tabs of tab bar or tab container `node` so that tab `tab` is drawn (Godot's `ensure_tab_visible`). `NOT_FOUND` if `node` is no tab bar or tab container, `INVALID` if `tab` is out of range."
+status = [OK, NOT_FOUND, INVALID]
+input.name = luna-ui::TabSelect
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = node, offset = 0, kind = entity, count = 1},
+    {name = tab, offset = 8, kind = i32, count = 1},
+]
+output.name = luna-ui::TabsDone
+output.size = 0
+output.align = 1
+output.fields = []

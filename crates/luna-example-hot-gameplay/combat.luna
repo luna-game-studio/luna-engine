@@ -1,0 +1,16 @@
+// The combat module's manifest, read by the host before the module's code loads. It sits beside
+// the built file as `combat.toml` (next to `libcombat.so`).
+[module game.combat]
+version = "0.1.0"
+abi = "2.5"
+contract.components = [
+    luna-example-gameplay::Health,
+    luna-example-gameplay::DamageZone,
+    luna-example-gameplay::Inside,
+]
+contract.channels = [luna-example-gameplay::HitEvent]
+docs = "docs"
+
+[requires luna.physics version="^0.1"]
+
+[requires luna.logic version="^0.1"]

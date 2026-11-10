@@ -1,0 +1,32 @@
+[api game.turret.v1 minor=0]
+
+[function state since=0 thread=chunk]
+doc = "The turret's last target (0 for none), the shots it fired and the seconds until it fires again; `NOT_FOUND` if the entity is not a turret."
+status = [OK, NOT_FOUND]
+input.name = game.turret.v1::TurretRef
+input.size = 8
+input.align = 8
+input.fields = [{name = turret, offset = 0, kind = entity, count = 1}]
+output.name = game.turret.v1::TurretState
+output.size = 16
+output.align = 8
+output.fields = [
+    {name = target, offset = 0, kind = entity, count = 1},
+    {name = shots, offset = 8, kind = u32, count = 1},
+    {name = cooldown, offset = 12, kind = f32, count = 1},
+]
+
+[function reload since=0 thread=exclusive]
+doc = "Sets the seconds until the turret fires again, when the call returns, and returns the shots it fired; `NOT_FOUND` if the entity is not a turret."
+status = [OK, NOT_FOUND]
+input.name = game.turret.v1::Reload
+input.size = 16
+input.align = 8
+input.fields = [
+    {name = turret, offset = 0, kind = entity, count = 1},
+    {name = cooldown, offset = 8, kind = f32, count = 1},
+]
+output.name = game.turret.v1::Shots
+output.size = 4
+output.align = 4
+output.fields = [{name = shots, offset = 0, kind = u32, count = 1}]

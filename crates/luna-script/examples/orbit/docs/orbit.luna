@@ -1,0 +1,19 @@
+// Structured docs of the example orbit script module.
+[docs]
+
+[entry example.orbit kind=singleton]
+summary = "The example orbit's singleton: the parent its bodies orbit."
+
+[entry example.orbit::Body kind=component]
+summary = "A body orbiting the `example.orbit` singleton, stepped by the fixed-step `example.orbit.step` system with luna.math, the same on every backend."
+fields = [
+    {name = angle, type = f64},
+    {name = radius, type = f64},
+    {name = speed, type = f64},
+    {name = x, type = f64},
+    {name = y, type = f64},
+    {name = energy, type = f64},
+]
+
+[entry orbit.spawn kind=capability]
+summary = "Spawns `count` bodies orbiting the `example.orbit` singleton; returns their entities."

@@ -11,6 +11,7 @@ parking_lot = { version = "0.12", features = ["arc_lock"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+luna-format = { path = "../luna-format" }
 toml = "0.9"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

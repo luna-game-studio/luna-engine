@@ -71,7 +71,7 @@ pub fn check_script_module(
         ));
     };
     let text = std::fs::read_to_string(dir.join(manifest)).map_err(|e| vec![e.to_string()])?;
-    let module = ModuleManifest::from_toml(&text).map_err(|e| vec![e])?.name;
+    let module = ModuleManifest::from_text(&text).map_err(|e| vec![e])?.name;
     let mut problems = Vec::new();
     for backend in backends() {
         let on = |r: Result<(), Vec<String>>| {

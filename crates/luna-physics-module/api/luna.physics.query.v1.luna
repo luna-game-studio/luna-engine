@@ -1,0 +1,221 @@
+[api luna.physics.query.v1 minor=0]
+
+[function raycast since=0 thread=chunk]
+doc = "The first body hit by the ray from `origin` along `direction` (its length does not matter) within `max_distance`: its entity (none when nothing was hit), `distance`, `fraction` of `max_distance`, the hit `point`, the surface `normal` and the `sub_shape` id. Solid convex shapes: a ray starting inside one hits it at distance 0. `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. `INVALID` for a zero or non-finite direction or a negative `max_distance`; `FAILED` while `luna.physics` holds no simulation."
+status = [OK, INVALID, FAILED]
+input.name = luna-physics-module::RayQuery
+input.size = 36
+input.align = 4
+input.fields = [
+    {name = origin, offset = 0, kind = f32, count = 3},
+    {name = max_distance, offset = 12, kind = f32, count = 1},
+    {name = direction, offset = 16, kind = f32, count = 3},
+    {name = layers, offset = 28, kind = u32, count = 1},
+    {name = flags, offset = 32, kind = u32, count = 1},
+]
+output.name = luna-physics-module::QueryHit
+output.size = 48
+output.align = 8
+output.fields = [
+    {name = entity, offset = 0, kind = entity, count = 1},
+    {name = fraction, offset = 8, kind = f32, count = 1},
+    {name = distance, offset = 12, kind = f32, count = 1},
+    {name = point, offset = 16, kind = f32, count = 3},
+    {name = normal, offset = 28, kind = f32, count = 3},
+    {name = penetration_depth, offset = 40, kind = f32, count = 1},
+    {name = sub_shape, offset = 44, kind = u32, count = 1},
+]
+
+[function shape_cast since=0 thread=chunk]
+doc = "Sweeps a shape from `position` with `rotation` (x, y, z, w; all zeros is no rotation) by `direction` (meters) and reports the first body it touches: `fraction` of the sweep done at the hit, `distance`, `point` and `normal` on the body hit, `penetration_depth` when it starts inside (fraction 0). The shape is that of shape entity `shape`, or with none the primitive `kind` (0 box of half extents `size`, 1 sphere of radius `size[0]`, 2 capsule and 3 cylinder of half height `size[0]` and radius `size[1]`). `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. `NOT_FOUND` for an entity without a valid shape blob, `INVALID` for a bad primitive or a zero sweep."
+status = [OK, INVALID, NOT_FOUND, FAILED]
+input.name = luna-physics-module::ShapeQuery
+input.size = 72
+input.align = 8
+input.fields = [
+    {name = shape, offset = 0, kind = entity, count = 1},
+    {name = position, offset = 8, kind = f32, count = 3},
+    {name = flags, offset = 20, kind = u32, count = 1},
+    {name = rotation, offset = 24, kind = f32, count = 4},
+    {name = direction, offset = 40, kind = f32, count = 3},
+    {name = layers, offset = 52, kind = u32, count = 1},
+    {name = kind, offset = 56, kind = u32, count = 1},
+    {name = size, offset = 60, kind = f32, count = 3},
+]
+output.name = luna-physics-module::QueryHit
+output.size = 48
+output.align = 8
+output.fields = [
+    {name = entity, offset = 0, kind = entity, count = 1},
+    {name = fraction, offset = 8, kind = f32, count = 1},
+    {name = distance, offset = 12, kind = f32, count = 1},
+    {name = point, offset = 16, kind = f32, count = 3},
+    {name = normal, offset = 28, kind = f32, count = 3},
+    {name = penetration_depth, offset = 40, kind = f32, count = 1},
+    {name = sub_shape, offset = 44, kind = u32, count = 1},
+]
+
+[function overlap_point since=0 thread=chunk]
+doc = "Entities whose bodies contain `point`, in id order: the first `count` (at most 16) of `total`. `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out."
+status = [OK, INVALID, FAILED]
+input.name = luna-physics-module::PointQuery
+input.size = 20
+input.align = 4
+input.fields = [
+    {name = point, offset = 0, kind = f32, count = 3},
+    {name = layers, offset = 12, kind = u32, count = 1},
+    {name = flags, offset = 16, kind = u32, count = 1},
+]
+output.name = luna-physics-module::Overlaps
+output.size = 136
+output.align = 8
+output.fields = [
+    {name = total, offset = 0, kind = u32, count = 1},
+    {name = count, offset = 4, kind = u32, count = 1},
+    {name = entities, offset = 8, kind = entity, count = 16},
+]
+
+[function overlap_shape since=0 thread=chunk]
+doc = "Entities whose bodies touch a shape placed at `position` with `rotation`, in id order: the first `count` (at most 16) of `total`. The shape and the filter as in `shape_cast`; `direction` is ignored."
+status = [OK, INVALID, NOT_FOUND, FAILED]
+input.name = luna-physics-module::ShapeQuery
+input.size = 72
+input.align = 8
+input.fields = [
+    {name = shape, offset = 0, kind = entity, count = 1},
+    {name = position, offset = 8, kind = f32, count = 3},
+    {name = flags, offset = 20, kind = u32, count = 1},
+    {name = rotation, offset = 24, kind = f32, count = 4},
+    {name = direction, offset = 40, kind = f32, count = 3},
+    {name = layers, offset = 52, kind = u32, count = 1},
+    {name = kind, offset = 56, kind = u32, count = 1},
+    {name = size, offset = 60, kind = f32, count = 3},
+]
+output.name = luna-physics-module::Overlaps
+output.size = 136
+output.align = 8
+output.fields = [
+    {name = total, offset = 0, kind = u32, count = 1},
+    {name = count, offset = 4, kind = u32, count = 1},
+    {name = entities, offset = 8, kind = entity, count = 16},
+]
+
+[function contacts_of since=0 thread=chunk]
+doc = "The contacts the body of `entity` was solved with in the last step, in the order of the other entities' ids: the first `count` (at most 8) of `total`, each with the `other` entity, the mean contact `point`, the `normal` of the other body's surface (pointing at this body) and the `impulse` (N·s) applied along it. A sleeping body has none. `NOT_FOUND` when the entity has no body."
+status = [OK, NOT_FOUND, FAILED]
+input.name = luna-physics-module::BodyRef
+input.size = 8
+input.align = 8
+input.fields = [{name = entity, offset = 0, kind = entity, count = 1}]
+output.name = luna-physics-module::Contacts
+output.size = 296
+output.align = 8
+output.fields = [
+    {name = total, offset = 0, kind = u32, count = 1},
+    {name = count, offset = 4, kind = u32, count = 1},
+    {name = other, offset = 8, kind = entity, count = 8},
+    {name = point, offset = 72, kind = f32, count = 24},
+    {name = normal, offset = 168, kind = f32, count = 24},
+    {name = impulse, offset = 264, kind = f32, count = 8},
+]
+
+[function get_body since=0 thread=chunk]
+doc = "The live state of the body of `entity` and the settings it was made with: `body` id, `shape` entity, motion type (0 static, 1 kinematic, 2 dynamic) and quality, layer, `active` (awake), sensor, pose, velocities, mass (0 for static and kinematic bodies), material, damping, degrees of freedom, collision group, step overrides and world bounds. `NOT_FOUND` when the entity has no body."
+status = [OK, NOT_FOUND]
+input.name = luna-physics-module::BodyRef
+input.size = 8
+input.align = 8
+input.fields = [{name = entity, offset = 0, kind = entity, count = 1}]
+output.name = luna-physics-module::BodyInfo
+output.size = 160
+output.align = 8
+output.fields = [
+    {name = body, offset = 0, kind = u64, count = 1},
+    {name = shape, offset = 8, kind = entity, count = 1},
+    {name = motion_type, offset = 16, kind = u32, count = 1},
+    {name = motion_quality, offset = 20, kind = u32, count = 1},
+    {name = layer, offset = 24, kind = u32, count = 1},
+    {name = active, offset = 28, kind = u32, count = 1},
+    {name = sensor, offset = 32, kind = u32, count = 1},
+    {name = allow_sleeping, offset = 36, kind = u32, count = 1},
+    {name = position, offset = 40, kind = f32, count = 3},
+    {name = rotation, offset = 52, kind = f32, count = 4},
+    {name = linear_velocity, offset = 68, kind = f32, count = 3},
+    {name = angular_velocity, offset = 80, kind = f32, count = 3},
+    {name = mass, offset = 92, kind = f32, count = 1},
+    {name = friction, offset = 96, kind = f32, count = 1},
+    {name = restitution, offset = 100, kind = f32, count = 1},
+    {name = gravity_factor, offset = 104, kind = f32, count = 1},
+    {name = linear_damping, offset = 108, kind = f32, count = 1},
+    {name = angular_damping, offset = 112, kind = f32, count = 1},
+    {name = allowed_dofs, offset = 116, kind = u32, count = 1},
+    {name = group_id, offset = 120, kind = u32, count = 1},
+    {name = sub_group_id, offset = 124, kind = u32, count = 1},
+    {name = num_velocity_steps_override, offset = 128, kind = u32, count = 1},
+    {name = num_position_steps_override, offset = 132, kind = u32, count = 1},
+    {name = bounds_min, offset = 136, kind = f32, count = 3},
+    {name = bounds_max, offset = 148, kind = f32, count = 3},
+]
+
+[function add_force since=0 thread=exclusive]
+doc = "Adds a force (N) to the dynamic body of `entity` for its next step, at the world `point` when `at_point` is 1, else at the center of mass; it wakes a sleeping body unless `keep_asleep` is 1. Returns the body's velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+status = [OK, INVALID, NOT_FOUND, FAILED]
+input.name = luna-physics-module::BodyPush
+input.size = 40
+input.align = 8
+input.fields = [
+    {name = entity, offset = 0, kind = entity, count = 1},
+    {name = vector, offset = 8, kind = f32, count = 3},
+    {name = point, offset = 20, kind = f32, count = 3},
+    {name = at_point, offset = 32, kind = u32, count = 1},
+    {name = keep_asleep, offset = 36, kind = u32, count = 1},
+]
+output.name = luna-physics-module::Velocity
+output.size = 24
+output.align = 4
+output.fields = [
+    {name = linear, offset = 0, kind = f32, count = 3},
+    {name = angular, offset = 12, kind = f32, count = 3},
+]
+
+[function add_torque since=0 thread=exclusive]
+doc = "Adds a torque (N·m) to the dynamic body of `entity` for its next step; `point` and `at_point` are ignored, `keep_asleep` as in `add_force`. Returns the body's velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+status = [OK, INVALID, NOT_FOUND, FAILED]
+input.name = luna-physics-module::BodyPush
+input.size = 40
+input.align = 8
+input.fields = [
+    {name = entity, offset = 0, kind = entity, count = 1},
+    {name = vector, offset = 8, kind = f32, count = 3},
+    {name = point, offset = 20, kind = f32, count = 3},
+    {name = at_point, offset = 32, kind = u32, count = 1},
+    {name = keep_asleep, offset = 36, kind = u32, count = 1},
+]
+output.name = luna-physics-module::Velocity
+output.size = 24
+output.align = 4
+output.fields = [
+    {name = linear, offset = 0, kind = f32, count = 3},
+    {name = angular, offset = 12, kind = f32, count = 3},
+]
+
+[function apply_impulse since=0 thread=exclusive]
+doc = "Applies an impulse (N·s) to the dynamic body of `entity` at once, at the world `point` when `at_point` is 1, else at the center of mass, waking it, and writes its new velocity to `Velocity`. Returns that velocity. `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body."
+status = [OK, INVALID, NOT_FOUND, FAILED]
+input.name = luna-physics-module::BodyPush
+input.size = 40
+input.align = 8
+input.fields = [
+    {name = entity, offset = 0, kind = entity, count = 1},
+    {name = vector, offset = 8, kind = f32, count = 3},
+    {name = point, offset = 20, kind = f32, count = 3},
+    {name = at_point, offset = 32, kind = u32, count = 1},
+    {name = keep_asleep, offset = 36, kind = u32, count = 1},
+]
+output.name = luna-physics-module::Velocity
+output.size = 24
+output.align = 4
+output.fields = [
+    {name = linear, offset = 0, kind = f32, count = 3},
+    {name = angular, offset = 12, kind = f32, count = 3},
+]

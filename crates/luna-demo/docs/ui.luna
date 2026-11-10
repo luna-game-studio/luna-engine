@@ -1,0 +1,45 @@
+// demo.ui: the demo's UI panel, a widget of each kind in tabs, driven over MCP like any UI.
+[docs]
+
+[entry luna-demo::DemoUi kind=component]
+summary = "The widgets of the demo's UI panel, on the `demo.ui` singleton; agents find what to click and type into here."
+details = "`demo.ui` spawns the panel once at the right of the screen: a panel container with a tab container (`tabs`, its bar `tab_bar`; switch pages by clicking a `tab` child of the bar, found by walking its `Hierarchy`) whose pages scroll over a flow of titled sections, side by side when the panel is wide. Controls: `buttons` (button, check box, check button, link button, a button group, a texture button), `ranges` (sliders, progress bars, scroll bars, a texture progress bar), `inputs` (spin box, line edit), `menus` (a menu bar, option button, menu button with check, radio and submenu items, colour picker button). Static: `visuals` (colour rect, reference rect, panel, separators, texture rect, nine-patch rect), `labels` (wrapping with outline and shadow, ellipsis), `containers` (margin, panel container, grid, flow, aspect). Layout: `scroll`, `split`, `foldables` (a foldable group), `tab_strip` (a tab bar). Lists: item list, two-column tree with check cells. Text: BBCode rich text showing the imported `checker.png` and `fonts/Inter_Regular.woff2`, `rich_table` (a table and effects), text edit with a selection and three carets, and `code_edit`, a code edit with highlighted Rust-like code. Graph: three connected graph nodes, one in a frame, one selected. Views: `sub_viewport` (a second camera's picture of the scene), `video` (an Ogg Theora clip, looping), `joystick`. Colour: a colour picker. `dialog` (a confirmation dialog) and `file_dialog` are hidden windows; show one by setting its `luna-ui::UiCanvas` `visible` with `script.eval` (centre it first: `luna-ui::UiWindow` `initial_position` 1). Read it with `luna.world.get(luna.world.singleton(\"demo.ui\"), DemoUi)` in `script.eval`, click a widget with `ui.input.click`, type with `platform.input.simulate`, read what happened from the `luna-ui::UiEvent` records (`luna.world.events(UiEvent, since)`). Reloading the module keeps the panel."
+fields = [
+    {name = panel, type = entity},
+    {name = tabs, type = entity},
+    {name = tab_bar, type = entity},
+    {name = button, type = entity},
+    {name = check_box, type = entity},
+    {name = option_button, type = entity},
+    {name = menu_button, type = entity},
+    {name = menu_bar_menu, type = entity},
+    {name = slider, type = entity},
+    {name = progress, type = entity},
+    {name = spin_box, type = entity},
+    {name = line_edit, type = entity},
+    {name = color_button, type = entity},
+    {name = item_list, type = entity},
+    {name = tree, type = entity},
+    {name = rich_text, type = entity},
+    {name = rich_table, type = entity},
+    {name = text_edit, type = entity},
+    {name = code_edit, type = entity},
+    {name = graph, type = entity},
+    {name = color_picker, type = entity},
+    {name = sub_viewport, type = entity},
+    {name = video, type = entity},
+    {name = joystick, type = entity},
+    {name = buttons, type = entity},
+    {name = ranges, type = entity},
+    {name = inputs, type = entity},
+    {name = menus, type = entity},
+    {name = visuals, type = entity},
+    {name = labels, type = entity},
+    {name = containers, type = entity},
+    {name = scroll, type = entity},
+    {name = split, type = entity},
+    {name = foldables, type = entity},
+    {name = tab_strip, type = entity},
+    {name = dialog, type = entity},
+    {name = file_dialog, type = entity},
+]

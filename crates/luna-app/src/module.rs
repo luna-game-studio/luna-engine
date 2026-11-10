@@ -35,11 +35,13 @@ pub enum Determinism {
     Platform,
 }
 
-/// A module that must be enabled first, with a semver range its version must match.
+/// A module that must be enabled first, with a semver range its version must match. In a
+/// manifest file it is a `[requires <name> version=…]` section.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename = "requires", deny_unknown_fields)]
 pub struct Requirement {
     pub name: String,
+    #[serde(serialize_with = "luna_format::attr")]
     pub version: String,
 }
 
@@ -47,6 +49,7 @@ pub struct Requirement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiRef {
+    #[serde(serialize_with = "luna_format::word")]
     pub name: String,
     pub minor: u32,
 }
@@ -55,6 +58,7 @@ pub struct ApiRef {
 #[serde(default, deny_unknown_fields)]
 pub struct Provides {
     /// Labels other modules may order their systems against.
+    #[serde(serialize_with = "luna_format::word")]
     pub labels: Vec<String>,
     pub apis: Vec<ApiRef>,
 }
@@ -70,11 +74,15 @@ pub struct Uses {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Contract {
+    #[serde(serialize_with = "luna_format::word")]
     pub components: Vec<String>,
+    #[serde(serialize_with = "luna_format::word")]
     pub channels: Vec<String>,
+    #[serde(serialize_with = "luna_format::word")]
     pub blobs: Vec<String>,
     /// Components of the contract that the grant `gpu` opens to other modules (GPU data and
     /// passes).
+    #[serde(serialize_with = "luna_format::word")]
     pub gpu: Vec<String>,
 }
 
@@ -120,10 +128,13 @@ pub(crate) fn names_match(listed: &str, name: &str) -> bool {
 #[serde(default, deny_unknown_fields)]
 pub struct Grants {
     /// Owners whose input components it may write.
+    #[serde(serialize_with = "luna_format::word")]
     pub world_write: Vec<String>,
     /// Channels of other modules it may send to.
+    #[serde(serialize_with = "luna_format::word")]
     pub send: Vec<String>,
     /// Capability areas it may invoke.
+    #[serde(serialize_with = "luna_format::word")]
     pub invoke: Vec<String>,
     pub gpu: bool,
     pub modules: bool,
@@ -151,8 +162,8 @@ impl Default for Limits {
     }
 }
 
-/// What the host reads before running any of a module's code. Hot modules ship it as
-/// `<file stem>.toml` beside the file, in the same shape.
+/// What the host reads before running any of a module's code. Hot and script modules ship it as
+/// `<file stem>.luna` beside the library or entry file, in its text form (kind `module`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleManifest {
@@ -183,7 +194,8 @@ pub struct ModuleManifest {
     #[serde(default)]
     pub limits: Limits,
     /// The module's doc directory: `crates/<crate>/docs` for static modules (relative to the
-    /// docs root), relative to the sidecar for hot modules, which load every `*.toml` in it.
+    /// docs root), relative to the manifest file for hot and script modules, which load every
+    /// `*.luna` in it.
     #[serde(default)]
     pub docs: Option<String>,
 }
@@ -206,9 +218,38 @@ impl ModuleManifest {
         }
     }
 
-    /// Parses a manifest in its TOML form (a hot module's sidecar).
-    pub fn from_toml(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+    /// Parses a manifest file: `[module <name>]` with the fields as lines, and a
+    /// `[requires <module> version=…]` section per requirement. `[when]` sections apply for the
+    /// platform's built-in tags. Errors start with their `line:col`.
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+        if doc.sections.first().is_none_or(|s| s.kind != "module") {
+            return Err("a module manifest starts with `[module <name>]`".into());
+        }
+        luna_format::from_document(&doc.resolve(&builtin_tags())).map_err(|e| e.to_string())
+    }
+
+    /// The manifest file's canonical text; fields at their default are left out.
+    pub fn to_text(&self) -> String {
+        let doc = |m: &ModuleManifest| {
+            luna_format::to_document(m, "module").expect("manifests have a text form")
+        };
+        let (mut out, default) = (doc(self), doc(&ModuleManifest::new("", "")));
+        let lines = &mut out.sections[0].lines;
+        let empty = |l: &luna_format::Line| matches!(&l.op, luna_format::Op::Set(luna_format::Value::List(v)) if v.is_empty());
+        let defaults = &default.sections[0].lines;
+        lines.retain(|l| !empty(l) && !defaults.iter().any(|d| d.key == l.key && d.op == l.op));
+        // A contract that lists nothing still limits what the module may register.
+        if self.contract.is_some() && !lines.iter().any(|l| l.key.starts_with("contract.")) {
+            let later = ["grants.", "limits.", "docs"];
+            let at = lines
+                .iter()
+                .position(|l| later.iter().any(|k| l.key.starts_with(k)));
+            let none = luna_format::Value::List(Vec::new());
+            let line = luna_format::Line::set("contract.components", none);
+            lines.insert(at.unwrap_or(lines.len()), line);
+        }
+        luna_format::write(&out)
     }
 
     /// Requires module `name` at a version matching the semver range `version` (`^1.2`, `*`).
@@ -268,6 +309,22 @@ impl ModuleManifest {
         self.docs = Some(dir.into());
         self
     }
+}
+
+/// The feature tags every build has: `native` or `web`, the operating system, `debug` or
+/// `release`.
+fn builtin_tags() -> [&'static str; 3] {
+    let platform = if cfg!(target_arch = "wasm32") {
+        "web"
+    } else {
+        "native"
+    };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    [platform, std::env::consts::OS, profile]
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.

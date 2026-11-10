@@ -1,0 +1,21 @@
+// luna.docs_http: the engine's own HTTP server for browsing the docs.
+[docs]
+
+[entry op.docs_http.browse kind=operation]
+summary = "Browse the docs of the modules loaded right now in a web browser, served by the engine itself."
+keywords = ["docs", "http", "browser", "web", "html", "static site", "export", "文档", "浏览"]
+goal = "A person reads every loaded module's entries as web pages, which follow modules as they load and unload."
+steps = [
+    "Add the `luna.docs_http` module (`DocsHttp { port }`, or `DocsHttp::from_env()`: debug builds serve on a port the OS picks, release builds only with `LUNA_DOCS_PORT=<port>`).",
+    "Read the URL from the log line `luna.docs_http: the docs are at http://127.0.0.1:<port>/` or from `docs_http.get`, and open it.",
+    "Pages: `index.html` (every entry by module), `kind/<kind>.html`, `entry/<id>.html`, `search.html?q=`, `status.html`; JSON: `api/search?query=` and `api/get?id=` answer like `docs.search` and `docs.get`.",
+    "For a browser build, which cannot listen, write the same pages as a static site with `cargo run -p luna-demo --example docs_export -- <dir>` and host the directory.",
+]
+refs = [docs_http.get, docs.search, docs.get]
+
+[example lang=invoke]
+code = "[{\"id\": \"docs_http.get\", \"args\": {}}]"
+
+[entry docs_http.get kind=capability]
+summary = "Returns the URL where people browse the loaded modules' docs."
+details = "The server listens on 127.0.0.1 only and serves GET requests; a request whose `Host` or `Origin` is not a loopback name is refused with 403."

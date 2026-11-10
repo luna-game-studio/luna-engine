@@ -1,0 +1,63 @@
+// Structured docs of the counter example module.
+[docs]
+
+[entry counter.attach kind=capability]
+summary = "Makes `entity` a child of `parent`, in front of `before` or last."
+
+[entry counter.detach kind=capability]
+summary = "Takes `entity`, with its children, out of its parent."
+
+[entry counter.event.read kind=capability]
+summary = "Lists the `counter::Stepped` events from sequence number `since` on."
+
+[entry counter.gain.set kind=capability]
+summary = "Sets the `counter::Gain` of the `counter.input` singleton, which the mirror system multiplies by."
+
+[entry counter.label.set kind=capability]
+summary = "Reads a counter's `counter::label` blob, or sets it when `label` is given."
+
+[entry counter.singleton.get kind=capability]
+summary = "Reads the counter of the singleton entity named `name`, creating the singleton if there is none."
+
+[entry counter.spawn kind=capability]
+summary = "Spawns an entity with a counter starting at 0."
+
+[entry counter.symbol.get kind=capability]
+summary = "Interns `name` as a symbol and returns its id and the name read back by id."
+
+[entry counter.total.get kind=capability]
+summary = "Returns the sum of all counter values."
+
+[entry counter::Counter kind=component]
+summary = "A counter the module's system increments every update."
+fields = [{name = value, type = u32}]
+
+[entry counter::Gain kind=component]
+summary = "The factor the mirror system multiplies by, on the `counter.input` singleton."
+fields = [{name = value, type = u32}]
+
+[entry counter::Mirror kind=component]
+summary = "Follows a source entity's counter times the gain, and its `counter::Stepped` events."
+fields = [
+    {name = source, type = entity},
+    {name = cursor, type = u64},
+    {name = step, type = u64},
+    {name = value, type = u32},
+    {name = changes, type = u32},
+]
+
+[entry counter::Stepped kind=channel]
+summary = "Sent once per counter each time the module's system increments it."
+fields = [{name = counter, type = entity}, {name = value, type = u32}]
+
+[entry counter.v1.value kind=api]
+summary = "The entity's `counter::Counter` value (its low 32 bits); `NOT_FOUND` if it has no counter."
+details = "The entity's `counter::Counter` value (its low 32 bits); `NOT_FOUND` if it has no counter."
+params = [{name = entity, type = entity}]
+returns = "counter.v1::Value"
+
+[entry counter.v1.add kind=api]
+summary = "Adds `amount` to the entity's counter when the call returns and returns the new value; `NOT_FOUND` if it has no counter."
+details = "Adds `amount` to the entity's counter when the call returns and returns the new value; `NOT_FOUND` if it has no counter."
+params = [{name = entity, type = entity}, {name = amount, type = u32}]
+returns = "counter.v1::Value"
