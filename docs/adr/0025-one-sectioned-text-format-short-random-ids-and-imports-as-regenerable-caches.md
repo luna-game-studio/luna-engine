@@ -1,6 +1,6 @@
 # One sectioned text format, short random asset ids, and imports as regenerable caches
 
-Before packaging, every file of a luna game is written in one text format, `.luna`. That covers scenes and prefabs, data assets, import descriptions, presets, the project, packages, module manifests, module docs and API descriptions. A file is sections: a `[kind name key=value]` header line followed by `key = value` lines, with `//` comments. The first header names the file's kind. Values carry no type constructors. Component descriptors gain field hints (units, enum and flag names, colour, symbol) and type them; schema kinds are typed by the engine's Rust types through serde. A scene file is a tree of entities: the header section is the root, entity sections are the rest, and fields at their default are left out. `from=` instances, part overrides, removals and variants are expanded at load, so the World holds plain rows.
+Before packaging, every file of a luna game is written in one text format, `.luna`. That covers scenes and prefabs, data assets, import descriptions, presets, the project, packages, module manifests, module docs and API descriptions. A file is sections: a `[kind name key=value]` header line followed by `key = value` lines, with `//` comments. The first header names the file's kind. Values carry no type constructors. Component descriptors gain field hints (units, enum and flag names, colour, symbol) and type them; schema kinds are typed by the engine's Rust types through serde. A scene file is a tree of entities: the header section is the root, entity sections are the rest, and fields at their default are left out. `from=` instances, part overrides, removals and variants are expanded at load, so the Registry holds plain rows.
 
 Asset ids are 50 random bits written as 10 characters of lower-case Crockford base 32. A reference carries the id and a path hint (`@textures/crate.png#2jcsb9g1a3`), and the id wins.
 
@@ -22,7 +22,7 @@ We chose this because:
 - **Typed value constructors** (`Vector3(…)`, `Color(…)`): rejected. The field's descriptor gives the type, and a unit suffix gives the scale.
 - **Hashes and outputs in the committed import description** (Godot's `[deps]`, Bevy's `processed_info`): rejected. They belong to the cache, so the committed file changes only when a person changes it.
 - **Keep JSON for codecs and TOML for manifests and docs**: rejected. The human asked for one format for every pre-packaging file. Only the host ABI (`abi.json`) stays JSON, because it is the core's code-generation input and not part of any game.
-- **Templates and constants**: rejected. A save from the World cannot tell which values came from them, and prefabs and variants cover reuse.
+- **Templates and constants**: rejected. A save from the Registry cannot tell which values came from them, and prefabs and variants cover reuse.
 
 ## Consequences
 

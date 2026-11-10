@@ -39,7 +39,7 @@ version = "0.1.0"
 provides.labels = [game.spin.rotate]
 contract.components = [game.spin::Spin]
 // Transform is an input of luna.scene.
-grants.world_write = [luna.scene]
+grants.registry_write = [luna.scene]
 // Applied when luna.script sandboxes its script modules.
 limits.fuel_per_frame = 10000000
 limits.memory_mb = 16
@@ -87,7 +87,7 @@ export function load(): void {
 }
 ```
 
-It writes `luna-scene::Transform`, another module's input, so its manifest asks for `world_write = ["luna.scene"]`; without it the system's declaration is `DENIED` when it registers.
+It writes `luna-scene::Transform`, another module's input, so its manifest asks for `registry_write = ["luna.scene"]`; without it the system's declaration is `DENIED` when it registers.
 
 ## 4. Data: components, channels, singletons, symbols
 
@@ -147,7 +147,7 @@ A system that runs once per fixed step, on the one row of the `luna-ecs::FixedTi
 
 ## 6. State and reload
 
-Everything that must persist is in the World: components, blobs, singletons. Module-level variables, and variables `load` closes over, are a **cache** rebuilt by `load`: `module.reload` drops the module's contexts, transforms and evaluates the files again, runs `load` and migrates changed layouts by field name; `module.disable` and `module.enable` work as for any module. `luna.script` does not watch files; an editor or agent calls `module.reload`.
+Everything that must persist is in the Registry: components, blobs, singletons. Module-level variables, and variables `load` closes over, are a **cache** rebuilt by `load`: `module.reload` drops the module's contexts, transforms and evaluates the files again, runs `load` and migrates changed layouts by field name; `module.disable` and `module.enable` work as for any module. `luna.script` does not watch files; an editor or agent calls `module.reload`.
 
 `game.combat`'s channel cursors are such a cache: they only skip records already read, and a record counts only in the fixed step it was sent in, so a cursor lost to a reload reads nothing twice. A long-running behaviour stores its step in a component (a `luna-logic::Timer` or `StateMachine`), never in a suspended function: a generator or `async` function may be used within one call, but nothing suspended survives it.
 
@@ -169,7 +169,7 @@ uses.apis = [{name = luna.physics.query.v1, minor = 0}]
         });
 ```
 
-**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.world.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
+**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
 
 ```ts
   api.provide("game.turret.v1", {
@@ -189,7 +189,7 @@ Rust modules call a script's table through `api_facade!` exactly as any other pr
 
 ## 8. Capabilities
 
-Plain data edits and API entries need no capability: agents reach every component through `luna.world` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.world.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
+Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
 
 ```ts
   capability({
@@ -262,14 +262,14 @@ Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by
 
 A script module's shape must be readable from its source without running it, so that a tool could one day translate a typed subset of it into a Rust module:
 
-1. **Declarations are literals.** Component and channel layouts, blob names, system descriptors (name, stage, labels, order, the query and every access list, `parallel`), the tables provided and used and capability descriptors are literal values at module top level or directly in `load`, with string-literal names, the runtime's field types, and literal arrays of imported or top-level handles. No layouts built in loops, no spread or conditional fields, no descriptors returned from functions, no registration that depends on World data or on another call's result.
-2. **Callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability reads and writes components through `chunk.read`, `write`, `get` and `cx.world`, events and blobs through `chunk.events` and `blob`, structural changes through `commands` and `send`, other modules through `api.use` wrappers; it does not reach the column buffers or a view's internals and does not pass a view out of the call.
+1. **Declarations are literals.** Component and channel layouts, blob names, system descriptors (name, stage, labels, order, the query and every access list, `parallel`), the tables provided and used and capability descriptors are literal values at module top level or directly in `load`, with string-literal names, the runtime's field types, and literal arrays of imported or top-level handles. No layouts built in loops, no spread or conditional fields, no descriptors returned from functions, no registration that depends on Registry data or on another call's result.
+2. **Callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability reads and writes components through `chunk.read`, `write`, `get` and `cx.registry`, events and blobs through `chunk.events` and `blob`, structural changes through `commands` and `send`, other modules through `api.use` wrappers; it does not reach the column buffers or a view's internals and does not pass a view out of the call.
 
 The runtime enforces what is cheap (registration outside `load` is `WRONG_PHASE`, views are detached after their call, the raw host functions are unreachable); review keeps the rest. Every example module and `game.combat` follow it.
 
 ## 13. Tests
 
-A module's tests are `*.test.ts` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.world` (reads, and writes applied at once, as `luna.world` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
+A module's tests are `*.test.ts` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.registry` (reads, and writes applied at once, as `luna.registry` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
 
 ```ts
 import type { Test } from "luna";
@@ -277,9 +277,9 @@ import { Transform } from "luna.scene";
 import { Spin } from "game.spin";
 
 export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test): void {
-  const e = t.world.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
+  const e = t.registry.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
   t.fixed(60);
-  const [x, y, z, w] = t.world.get(e, Transform)!.rotation;
+  const [x, y, z, w] = t.registry.get(e, Transform)!.rotation;
   t.assert(Math.abs(x) + Math.abs(z) + Math.abs(w) < 1e-4 && Math.abs(Math.abs(y) - 1) < 1e-4,
     `rotation ${[x, y, z, w]}`);
 }

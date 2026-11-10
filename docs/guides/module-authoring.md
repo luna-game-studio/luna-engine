@@ -11,9 +11,9 @@ Every module, whatever language or build, has:
 | Part | What it is | Paradigm |
 |---|---|---|
 | Manifest | name, semver version, host ABI, `requires`, `provides` (labels, APIs), `uses` (APIs), `contract`, `grants`, `determinism`; read before any code runs | §10.1 |
-| Data contract | the components, channels, blob names, symbols and singleton entity it owns; they stay in the World when the code goes | §3.2 |
+| Data contract | the components, channels, blob names, symbols and singleton entity it owns; they stay in the Registry when the code goes | §3.2 |
 | Systems | registered with a `SystemDesc`: stage, labels, `before`/`after`, declared reads and writes | §9 |
-| Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the World on load; code that holds only the World reaches it through a `luna_app::Slot` or `ModuleCache` static keyed by the World | §3.3 |
+| Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the Registry on load; code that holds only the Registry reaches it through a `luna_app::Slot` or `ModuleCache` static keyed by the Registry | §3.3 |
 | State blobs | optional bytes the module writes to its singleton on unload to continue exactly on load | §3.3 |
 | API tables | versioned function tables it provides or uses for per-frame calls | §10.3 |
 | Capabilities | JSON operations for agents and tools; at least one, plus one per mutating API entry | §15 |
@@ -33,14 +33,14 @@ A **Plugin** is only a named bundle of modules enabled together (a game, a game 
 | # | Rule | Enforced by |
 |---|---|---|
 | 1 | Components are POD with a descriptor: `component!` in Rust, a JSON layout descriptor from C and hot modules. No pointers, `String`, `Vec`, `Box`. Variable-size data are blobs; shared data live on their own entity. | `component!` layout asserts; descriptor validation on registration |
-| 2 | All observable state is reflected World data: components, singleton entities, blobs, channels, symbols, the hierarchy. No Rust resources, no statics except caches. | `crates/luna/tests/paradigm.rs` (no undescribed World items); `check_module` |
-| 3 | Cross-boundary references are `Entity` values; your private ids (GPU handles, body ids, indices) never leave the module. `0` is none. | review; `luna.world.get` shows only entities |
+| 2 | All observable state is reflected Registry data: components, singleton entities, blobs, channels, symbols, the hierarchy. No Rust resources, no statics except caches. | `crates/luna/tests/paradigm.rs` (no undescribed Registry items); `check_module` |
+| 3 | Cross-boundary references are `Entity` values; your private ids (GPU handles, body ids, indices) never leave the module. `0` is none. | review; `luna.registry.get` shows only entities |
 | 4 | Every system declares stage, labels and access. Order against other modules uses their exported labels only. | debug access guard; `check_module`; `reload_keeps_system_order` |
 | 5 | Caches sync in from change logs and out through their own active lists; nothing scans every entity per frame when nothing changed. | perf gates (`sync_cost.rs`, `luna-ecs/tests/cost.rs`, renderer steady frame) |
 | 6 | Events are records in channels; no observers or callbacks across modules. Side effects are intents to a presentation channel. | review; ADR 0005 |
 | 7 | Modules meet only through data contracts, API tables and capabilities. A module crate depends on another module crate only through its `contract` feature. | `crates/luna/tests/paradigm.rs` (`cargo metadata` check) |
 | 8 | Structural changes go through `Commands`; parallelism is row ranges inside a system. | API shape; determinism tests |
-| 9 | Simulation runs in the `Fixed` stage, uses `FixedTime` and the World's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
+| 9 | Simulation runs in the `Fixed` stage, uses `FixedTime` and the Registry's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
 | 10 | Every feature ships capabilities named `<area>.<verb>` or `<area>.<group>.<verb>` with runnable examples. | `check_capabilities` (`check_capability_ids`) |
 | 11 | Host and API surfaces are versioned by addition only. | `abi_append_only.rs`, `header.rs` |
 
@@ -82,12 +82,12 @@ mod module {
                 .requires("luna.scene", "^0.1")
                 .provides_label(LABEL_SPIN)
                 .contract_components(&[Spin::NAME]);       // load may register nothing else
-            let grants = Grants { world_write: vec!["luna.scene".into()], ..Grants::default() };
+            let grants = Grants { registry_write: vec!["luna.scene".into()], ..Grants::default() };
             ModuleManifest { grants, ..m }                 // Transform is an input of luna.scene
         }
 
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-            let w = ctx.world();
+            let w = ctx.registry();
             w.register::<Spin>();
             let fixed_time = w.register::<FixedTime>();
             let rotate = SystemDesc {
@@ -113,7 +113,7 @@ mod module {
                     examples: vec![Example::new(json!({"entity": 1, "speed": 2.0}), "spin faster")],
                     ..CapabilityDesc::new("spin.set", Effects::Mutating)
                 },
-                |app: &mut App, args: Value| { /* write Spin on args["entity"] in app.world */ Ok(json!({})) },
+                |app: &mut App, args: Value| { /* write Spin on args["entity"] in app.registry */ Ok(json!({})) },
             )?;
             Ok(())
         }
@@ -123,8 +123,8 @@ mod module {
 
 - A `&mut Transform` term hands out `Mut<Transform>`, which marks a row only when it is written, so a spin of 0 does not wake the renderer's change log.
 - `FixedTime` is a component on the `luna.core` singleton (`luna_ecs::CORE`); singletons are entities, so C, hot modules and agents see the same value. The system declares it in `reads` because it reads it beyond its query.
-- `ctx.add_system(stage, name, |world| ..)` adds an exclusive system instead: the whole World, no declared access, no labels; `check_module` allows at most two.
-- A cache that code holding only the World must reach (capability handlers, API entries, helper functions) is a `static CACHE: luna_app::Slot<T>`: `load` calls `CACHE.own(world, value)` and keeps the returned `SlotOwner` in the module instance; `CACHE.read(world)`, `write`, `take` and `put` reach it while the owner lives, and dropping the owner on unload drops the cache. `luna_app::ModuleCache<T>` does the same for an `Arc<T>` the module already holds. The World has no typed resource map.
+- `ctx.add_system(stage, name, |registry| ..)` adds an exclusive system instead: the whole Registry, no declared access, no labels; `check_module` allows at most two.
+- A cache that code holding only the Registry must reach (capability handlers, API entries, helper functions) is a `static CACHE: luna_app::Slot<T>`: `load` calls `CACHE.own(registry, value)` and keeps the returned `SlotOwner` in the module instance; `CACHE.read(registry)`, `write`, `take` and `put` reach it while the owner lives, and dropping the owner on unload drops the cache. `luna_app::ModuleCache<T>` does the same for an `Arc<T>` the module already holds. The Registry has no typed resource map.
 - The system is in `Fixed` because it changes simulated state; a camera follow would go in `Update`.
 
 ## 4. The same module as a hot module
@@ -147,7 +147,7 @@ version = "0.1.0"
 abi = "2.0"
 provides.labels = [game.spin.rotate]
 contract.components = [spin::Spin]
-grants.world_write = [luna.scene]
+grants.registry_write = [luna.scene]
 
 [requires luna.scene version="^0.1"]
 
@@ -165,7 +165,7 @@ struct TransformRow { translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]
 #[repr(C)] #[derive(Clone, Copy, Default)]                          // layout of luna-ecs::FixedTime
 struct FixedTimeRow { dt: f64, step: u64, accumulator: f64, alpha: f64, max_steps_per_frame: u32,
                       dropped: u64, resimulating: bool, paused: bool }
-struct Spin;                                                        // no fields: no state outside the World
+struct Spin;                                                        // no fields: no state outside the Registry
 static FIXED_TIME: AtomicU32 = AtomicU32::new(0);                  // a component id, not state
 
 impl HotModule for Spin {
@@ -212,7 +212,7 @@ impl HotModule for Spin {
 luna_abi::luna_module!(Spin, manifest = "spin.luna", docs = ["docs/spin.luna"]);
 ```
 
-- Load with `app.load_hot_module("libspin.so")` or `module.load`, or put `spin.luna` and the library below one of the project's `module_dirs` and the runner loads it (`luna::run_project`); reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
+- Load with `app.load_hot_module("libspin.so")` or `module.load`, or put `spin.luna` and the library below one of the project's `module_dirs` and the runner loads it (`luna::run_project`); reload with `module.reload`. The `Spin` rows stay in the Registry across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
 - Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data. Writes beyond the query go through deferred commands.
 - A panic or a negative status faults the module; the engine keeps running and its dependents are suspended.
 - On the web nothing loads a library: the App links the crate in and lists it in its wasm entry, `project.run(&game, &[spin::linked()])` (`luna::Project::run`), dependencies first (the demo's list is `crates/luna-demo/src/web.rs`). `linked()`, generated by `luna_module!`, carries the manifest, the docs and the entry points; the module then runs through the same host and checks, with `build = "linked"`. Natively, `app.add_linked_module(spin::linked())` does the same, with the crate's `linked` feature on when two linked modules share a binary.
@@ -223,7 +223,7 @@ luna_abi::luna_module!(Spin, manifest = "spin.luna", docs = ["docs/spin.luna"]);
 
 ```c
 luna_module_begin_manifest(app, "{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\","
-                       "\"contract\":{\"components\":[\"Spin\"]},\"grants\":{\"world_write\":[\"luna.scene\"]}}", len);
+                       "\"contract\":{\"components\":[\"Spin\"]},\"grants\":{\"registry_write\":[\"luna.scene\"]}}", len);
 luna_component_register(app, spin_desc_json, len, &spin_id);
 luna_system_register(app, system_desc_json, len, spin_chunk, NULL, &spin_sys);   /* same system JSON as hot modules */
 luna_capability_register(app, cap_json, len, spin_set, NULL);
@@ -262,7 +262,7 @@ Use capabilities for agents and tools (JSON, between frames). Use API tables for
 ctx.provide_api(include_str!("../api/game.nav.v1.luna"), |call: &mut ApiCall| match call.entry {
     0 => match call.input::<PathQuery>() {
         Ok(q) => {
-            let found = find_path(call.world.read(), &q);
+            let found = find_path(call.registry.read(), &q);
             call.output(&found)
         }
         Err(s) => s,
@@ -280,16 +280,16 @@ luna_app::api_facade! {
     }
 }
 let api = ctx.api("game.nav.v1")?;                      // in load
-let found = nav::path(&api, &*world, &query)?;           // in a system: &World, or &mut World
+let found = nav::path(&api, &*registry, &query)?;           // in a system: &Registry, or &mut Registry
 ```
 
-A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one only with the whole World (exclusive systems, capability handlers, C, a hot module's `invoke`), else `WRONG_PHASE`.
+A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one only with the whole Registry (exclusive systems, capability handlers, C, a hot module's `invoke`), else `WRONG_PHASE`.
 
 ## 7. Capabilities
 
 - Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
 - Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
-- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.world` and every entry through `luna.api(name)` in `script.eval`. Give your components, channels and API entries doc entries with `lang = "eval"` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
+- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Give your components, channels and API entries doc entries with `lang = "eval"` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
 - Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
 
 ## 8. Extension points
@@ -297,7 +297,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 | Subsystem | How a module extends it | Grant |
 |---|---|---|
 | Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` | `gpu` |
-| Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `world_write = ["luna.physics"]` to configure |
+| Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `registry_write = ["luna.physics"]` to configure |
 | UI | spawn a `UiKindDef` entity for a new widget kind; draw through the `draw` blob; `UiMaterial` WGSL; react to `luna-ui::UiEvent` | `send = ["luna-ui::UiEvent"]` to emit UI events |
 | Assets | register an importer table with `luna.assets.importer.v2` for file extensions, with a version, a settings component and an optional dependency `scan` | `io_read` |
 | Input | spawn `ActionSet` and `Action` entities | — |
@@ -306,9 +306,9 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 | Event | What happens | What you write |
 |---|---|---|
-| load | host links the code | register the contract, systems, capabilities, APIs; rebuild the cache from the World; read your state blob if present (`luna_app::state_blob(world, name, blob)`; `ctx.singleton()` is your singleton entity) |
-| unload | dependents suspended first; systems, capabilities and APIs removed | optionally write a state blob to your singleton (`luna_app::set_state_blob(world, name, blob, bytes)`); drop the cache |
-| reload | dependents unloaded, you reload, owned layouts migrate by field name, dependents reloaded | nothing extra if `load` rebuilds from the World |
+| load | host links the code | register the contract, systems, capabilities, APIs; rebuild the cache from the Registry; read your state blob if present (`luna_app::state_blob(registry, name, blob)`; `ctx.singleton()` is your singleton entity) |
+| unload | dependents suspended first; systems, capabilities and APIs removed | optionally write a state blob to your singleton (`luna_app::set_state_blob(registry, name, blob, bytes)`); drop the cache |
+| reload | dependents unloaded, you reload, owned layouts migrate by field name, dependents reloaded | nothing extra if `load` rebuilds from the Registry |
 | fault | panic, trap, error status, limit or access violation: your remaining systems that frame are skipped, you are unloaded after it, dependents suspended | — |
 
 Requests to enable, disable or reload modules are applied after the frame, at the invoke boundary.
@@ -317,18 +317,18 @@ Requests to enable, disable or reload modules are applied after the frame, at th
 
 - Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
 - `luna_app::testing::check_module(|| make_app(), "game.spin")`: name and semver version, contract against what `load` registered, system labels listed in `provides.labels`, at most two exclusive systems.
-- A script module's tests are `*.test.ts` files beside its manifest whose `test_*` exports get `t` (`t.world`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the TypeScript line of a failure. `crates/luna-script/examples/orbit` is the model: its `orbit.test.ts` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
+- A script module's tests are `*.test.ts` files beside its manifest whose `test_*` exports get `t` (`t.registry`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the TypeScript line of a failure. `crates/luna-script/examples/orbit` is the model: its `orbit.test.ts` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.
-- Determinism, if your module declares `threads`: run N fixed steps with a 1-thread and an 8-thread pool and compare World snapshots (`World::snapshot`, the bytes `ecs.snapshot.save` saves):
+- Determinism, if your module declares `threads`: run N fixed steps with a 1-thread and an 8-thread pool and compare Registry snapshots (`Registry::snapshot`, the bytes `ecs.snapshot.save` saves):
 
 ```rust
 #[test]
 fn spin_is_identical_for_any_thread_count() {
     let snapshot = |threads| {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-        pool.install(|| { let mut app = make_app(); app.run_fixed(600); app.world.snapshot(false) })
+        pool.install(|| { let mut app = make_app(); app.run_fixed(600); app.registry.snapshot(false) })
     };
     assert!(snapshot(1) == snapshot(8));
 }

@@ -1,5 +1,5 @@
 // A variant of the crate: four times the mass and an iron lid. Loading it loads crate.luna,
-// copies it and applies these lines, so the World holds a plain tree.
+// copies it and applies these lines, so the Registry holds a plain tree.
 [scene id=8fmkxebgn4 from=@prefabs/crate.luna#q5p7tre7gk]
 RigidBody.mass = 80kg
 

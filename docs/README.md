@@ -39,21 +39,21 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0002](adr/0002-rhi-handles-and-recorded-command-lists.md) The RHI uses handles and recorded command lists.
 - [0003](adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md) Agents reach the engine through four static MCP tools.
 - [0004](adr/0004-widgets-are-component-bundles-without-a-class-hierarchy.md) Widgets are bundles of POD components, not a class hierarchy.
-- [0005](adr/0005-events-are-records-in-world-event-channels.md) Events are records in World event channels, not callbacks.
+- [0005](adr/0005-events-are-records-in-registry-event-channels.md) Events are records in Registry event channels, not callbacks.
 - [0006](adr/0006-variable-size-data-are-blobs-owned-by-entities.md) Variable-size data are blobs owned by entities.
 - [0007](adr/0007-text-stack-is-parley-behind-luna-text.md) Text is parley and the fontations crates behind luna's own glyph model.
 - [0008](adr/0008-ui-blends-in-srgb-encoded-space.md) UI blends in sRGB-encoded space on an encoded frame output.
 - [0009](adr/0009-ui-layout-is-luna-arrangers-not-taffy.md) UI layout is luna's own placement and arrangers.
 - [0010](adr/0010-a-minimal-core-and-everything-else-is-a-module.md) A minimal core, and everything else is a module.
-- [0011](adr/0011-the-world-holds-only-reflected-data-and-modules-keep-caches.md) The World holds only reflected data; modules keep rebuildable caches.
+- [0011](adr/0011-the-registry-holds-only-reflected-data-and-modules-keep-caches.md) The Registry holds only reflected data; modules keep rebuildable caches.
 - [0012](adr/0012-entity-is-the-one-handle-across-module-boundaries.md) `Entity` is the one handle across module boundaries.
 - [0013](adr/0013-writes-are-marked-and-caches-sync-from-change-logs.md) Writes are marked; caches sync from change logs and active lists.
 - [0014](adr/0014-systems-declare-access-and-order-by-labels-in-a-sequential-schedule.md) Systems declare access and order by labels in a sequential schedule.
 - [0015](adr/0015-modules-call-each-other-through-versioned-api-tables.md) Modules call each other through versioned API tables brokered by the host.
-- [0016](adr/0016-the-hierarchy-is-core-world-data.md) The hierarchy is core World data with linked despawn.
+- [0016](adr/0016-the-hierarchy-is-core-registry-data.md) The hierarchy is core Registry data with linked despawn.
 - [0017](adr/0017-gpu-work-from-other-modules-is-data-in-render-slots.md) GPU work from other modules is data in named render slots.
-- [0018](adr/0018-the-world-describes-physics-and-the-module-simulates-in-a-side-world.md) The World describes physics; the module simulates in a side world.
-- [0019](adr/0019-simulation-runs-in-a-fixed-step-and-snapshots-are-the-one-save-primitive.md) Simulation runs in a fixed step; the World snapshot is the one save primitive.
+- [0018](adr/0018-the-registry-describes-physics-and-the-module-simulates-in-a-side-world.md) The Registry describes physics; the module simulates in a side world.
+- [0019](adr/0019-simulation-runs-in-a-fixed-step-and-snapshots-are-the-one-save-primitive.md) Simulation runs in a fixed step; the Registry snapshot is the one save primitive.
 - [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
 - [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
 - [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.

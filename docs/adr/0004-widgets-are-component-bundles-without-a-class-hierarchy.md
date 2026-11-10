@@ -1,6 +1,6 @@
 # Widgets are bundles of POD components, not a class hierarchy
 
-A UI widget is an entity. Each capability it has (tree links, placement, being pressable, holding a range value, editing text, being focusable) is one POD component, and a widget kind such as "button" is only a named bundle of components plus the systems keyed by those components. Godot's classes (`CheckBox : Button : BaseButton : Control`) become spawn helpers. We chose this because R10.1a asks for luna's own architecture, and because only plain World data survives hot-plugging (a disabled `luna.ui` or an unloaded widget module leaves every widget intact), is visible to C, scripts, hot modules and MCP through the existing ECS reflection, and can be processed in row-range parallel queries.
+A UI widget is an entity. Each capability it has (tree links, placement, being pressable, holding a range value, editing text, being focusable) is one POD component, and a widget kind such as "button" is only a named bundle of components plus the systems keyed by those components. Godot's classes (`CheckBox : Button : BaseButton : Control`) become spawn helpers. We chose this because R10.1a asks for luna's own architecture, and because only plain Registry data survives hot-plugging (a disabled `luna.ui` or an unloaded widget module leaves every widget intact), is visible to C, scripts, hot modules and MCP through the existing ECS reflection, and can be processed in row-range parallel queries.
 
 ## Considered options
 

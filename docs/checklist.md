@@ -34,7 +34,7 @@
 - [x] 以上完成后，研究并实现适合嵌入的脚本语言（作为模块实现），原生与浏览器都高性能，适配架构与范式，脚本本身就能编写模块（R12）— 地图 #166
 - [x] 为引擎设计资产文本格式（分节式自定义格式，所有打包前资产含项目与模块描述都用它表达，ID 比 GUID 短），并实现外部格式到内部格式的转换管线（R13）— 地图 #190
 - [ ] ECS 容器 World 全引擎改名为 Registry（R16）— #211
-- [ ] 资源管理模块：不独属于一个 World，RAM 与 VRAM 各有 LRU 加时间淘汰（R15）— 地图 #209
+- [ ] 资源管理模块：不独属于一个 Registry，RAM 与 VRAM 各有 LRU 加时间淘汰（R15）— 地图 #209
 - [ ] 多 App：等资产管理模块完成后再考虑，重点是资产共享（R14）
 
 ## B. 需求编号
@@ -180,7 +180,7 @@
 - [x] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示（窗口根、堆叠与窗口焦点、移动/缩放/关闭、装饰、弹出族放置、`wrap_controls`、`luna.ui.window.v1`） — #79
 - [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
 - [x] U14 Label：段落、换行与裁剪、对齐与两端对齐、溢出省略、可见字符与比例、最大行数与跳过行、制表位、大写、样式框最小尺寸、裁剪绘制、叠加描边与阴影、BMFont 字形、期望尺寸 — #83
-- [x] U16 数值控件（Range 值模型：十进制吸附、取整、越界许可、指数比例、World 数据共享；Slider、ScrollBar、ProgressBar（不定进度）、TextureProgressBar（9 种填充）；`luna.ui.api.v1` `range_set`） — #85
+- [x] U16 数值控件（Range 值模型：十进制吸附、取整、越界许可、指数比例、Registry 数据共享；Slider、ScrollBar、ProgressBar（不定进度）、TextureProgressBar（9 种填充）；`luna.ui.api.v1` `range_set`） — #85
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [x] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
@@ -240,7 +240,7 @@
 - [x] R11-16 `luna-scene`：Transform、GlobalTransform、传播与可见性 — #137
 - [x] R11-17 UI 改用核心层级 — #138
 - [x] R11-18 `luna.logic`：计时器、状态机、标签、随机数 — #139
-- [x] R11-19 World 快照与按字段名的布局迁移 — #140
+- [x] R11-19 Registry 快照与按字段名的布局迁移 — #140
 - [x] R11-20 模块 API 表 — #141
 - [x] R11-21 调用边界；Agent 链接成为普通模块 — #142
 - [x] R11-22 C 接口对等 — #143
@@ -248,14 +248,14 @@
 - [x] R11-24 渲染器状态成为模块缓存，渲染资源成为实体 — #145
 - [x] R11-25 物理进入固定步长阶段 — #146
 - [x] R11-26 热模块对等 II：清单、授权与 wasm 限额 — #147
-- [x] R11-27 输入与输入动作成为 World 数据 — #148
+- [x] R11-27 输入与输入动作成为 Registry 数据 — #148
 - [x] R11-28 渲染槽位与 GPU 数据实体 — #149
-- [x] R11-29 UI 名称、控件种类与设置成为 World 数据 — #150
-- [x] R11-30 UI 绘制数据经由 World 交给渲染器 — #151
+- [x] R11-29 UI 名称、控件种类与设置成为 Registry 数据 — #150
+- [x] R11-30 UI 绘制数据经由 Registry 交给渲染器 — #151
 - [x] R11-31 物理：形状实体 — #152
 - [x] R11-32 场景与预制体 — #153
 - [x] R11-33 渲染器按变更提取、RenderGraph 低开销构建 — #154
-- [x] R11-34 调试线、动态网格与发丝成为 World 数据 — #155
+- [x] R11-34 调试线、动态网格与发丝成为 Registry 数据 — #155
 - [x] R11-35 资源与导入器注册表 — #156
 - [x] R11-36 物理：声明式约束 — #157
 - [x] R11-37 物理：角色与载具声明式 — #158
@@ -285,7 +285,7 @@
 - [x] S7 并行脚本系统（每个工作线程一个副本） — #183
 - [x] S8 确定性：`luna.math`，脚本模块测试覆盖所有后端 — #184
 - [x] S9 MCP 能力目录迁移 I：API 表项、eval 示例、标记弃用 — #185
-- [x] S10 MCP 能力目录迁移 II：删除已弃用能力；物理设置、暂停、调试绘制、碰撞组过滤表改为 World 数据 — #186
+- [x] S10 MCP 能力目录迁移 II：删除已弃用能力；物理设置、暂停、调试绘制、碰撞组过滤表改为 Registry 数据 — #186
 - [x] S11 TypeScript 写的 gameplay 示例、指南与范式文档 — #187
 - [x] S12 网页：把源码模块静态链接进 wasm 构建 — #188
 - [x] S13 运行时快速路径：send 无分配并分批、小原型块、访问器内联（变换步骤，各后端通用） — #189

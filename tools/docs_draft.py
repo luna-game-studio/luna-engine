@@ -276,7 +276,7 @@ PARAMS = {
     "area": "The caret rectangle in physical pixels.",
     "dt": "Seconds the frame advances.",
     "channels": "Also save the events channels keep.",
-    "remap": "Add the snapshot's entities as new ones instead of replacing the World.",
+    "remap": "Add the snapshot's entities as new ones instead of replacing the Registry.",
     "uri": "The URI to open.",
     "kind": "The kind name.",
     "kind_len": "Length of `kind` in bytes.",

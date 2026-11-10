@@ -82,7 +82,7 @@ impl Module for CombatModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let w = ctx.world();
+        let w = ctx.registry();
         let health = w.register::<Health>();
         let zone = w.register::<DamageZone>();
         let inside = w.register::<Inside>();
@@ -337,18 +337,18 @@ As in the hot module, both systems run once per fixed step on the one row of the
 
 ## 7. By an agent
 
-An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the World with a few lines of TypeScript through `script.eval`; no combat-specific capability is needed:
+An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the Registry with a few lines of TypeScript through `script.eval`; no combat-specific capability is needed:
 
 ```text
 luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
-luna_invoke {"id": "script.eval", "args": {"code": "return luna.world.symbol('combat.damageable');"}}
+luna_invoke {"id": "script.eval", "args": {"code": "return luna.registry.symbol('combat.damageable');"}}
 luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.luna>}}   -> {"root": zone}
 luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
 luna_invoke {"id": "physics.step", "args": {"steps": 61}}
 luna_invoke {"id": "script.eval", "args": {"code": <read Health and the HitEvent records>}}
 ```
 
-The eval code imports the module's handles from its contract module (`import { Health, HitEvent } from "game.combat"`) and reads every reflected item through `luna.world` (`get`, `query`, `events`). To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`luna.world.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
+The eval code imports the module's handles from its contract module (`import { Health, HitEvent } from "game.combat"`) and reads every reflected item through `luna.registry` (`get`, `query`, `events`). To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`luna.registry.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
 
 ## 8. The zone as data
 
@@ -376,7 +376,7 @@ The header section is the zone's root and `[entity zone_shape]` its child holdin
 
 ## 9. State, time and randomness
 
-- **State is World data.** `Health`, `Inside`, timers and tags are components; nothing lives in statics, closures or a module struct except caches the module rebuilds from the World. That is why a reload, a save game and a rollback all just work.
+- **State is Registry data.** `Health`, `Inside`, timers and tags are components; nothing lives in statics, closures or a module struct except caches the module rebuilds from the Registry. That is why a reload, a save game and a rollback all just work.
 - **Outputs are read-only to you.** Do not write `GlobalTransform`, `PhysicsBody`, `UiRect` or another module's outputs; write its inputs (`Transform`, `Velocity`, `UiPlace`).
 - **Time**: simulation reads `FixedTime` (`dt`, `step`); presentation may read `Time` and `FixedTime.alpha`. Never `Instant::now` or `SystemTime`.
 - **Randomness**: `Rng` from the `luna.logic` singleton or a per-entity `Rng`; never `thread_rng` or a randomly seeded hash map.
@@ -413,8 +413,8 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
         invoke,
         r#"
         import { FixedTime } from "luna.core";
-        luna.world.set(luna.world.singleton("luna.core"), FixedTime, { paused: true });
-        return luna.world.symbol("combat.damageable");
+        luna.registry.set(luna.registry.singleton("luna.core"), FixedTime, { paused: true });
+        return luna.registry.symbol("combat.damageable");
         "#,
     );
     let damageable = damageable.as_u64().expect("a symbol id") as u32;
@@ -431,8 +431,8 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     let read = format!(
         r#"
         import {{ Health, HitEvent }} from "game.combat";
-        const health = [{victim}, {untagged}, {outside}].map((e) => luna.world.get(e, Health).current);
-        const events = luna.world.events(HitEvent, 0);
+        const health = [{victim}, {untagged}, {outside}].map((e) => luna.registry.get(e, Health).current);
+        const events = luna.registry.events(HitEvent, 0);
         const hits = [];
         for (let i = 0; i < events.len; i++) {{
           hits.push([events.target(i), events.source(i), events.amount(i), events.health(i)]);
@@ -489,7 +489,7 @@ fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
 
 | Mistake | Why it hurts | Instead |
 |---|---|---|
-| Querying every entity every frame to find "new" ones (`without::<MeshInstance>()` polling) | cost grows with the world even when nothing happens | read the change log's `inserted` entries, or the producer's channel |
+| Querying every entity every frame to find "new" ones (`without::<MeshInstance>()` polling) | cost grows with the Registry even when nothing happens | read the change log's `inserted` entries, or the producer's channel |
 | Writing another module's outputs | overwritten next frame, or rejected with `DENIED` | write its inputs, or call its API or capability |
 | Calling another module's Rust functions or holding its types beyond the contract | breaks on reload and swap; invisible to C and agents | data contract, API tables, capabilities |
 | Keeping gameplay state in statics or a module struct | lost on reload; missing from saves and rollback | components, blobs, singletons |

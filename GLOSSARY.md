@@ -4,12 +4,12 @@ A Rust game engine for native (Vulkan) and the browser (WebGPU), built on an arc
 
 ## ECS
 
-**World**:
+**Registry**:
 The container of all observable state of one running game: entities, components, blobs, event channels, symbols and the hierarchy, all described by descriptors.
-_Avoid_: Scene, registry
+_Avoid_: World, Scene
 
 **Entity**:
-A 64-bit id (index + generation) naming a row of components in the World; the one handle that crosses module boundaries, also for shared resources such as meshes, shapes and fonts.
+A 64-bit id (index + generation) naming a row of components in the Registry; the one handle that crosses module boundaries, also for shared resources such as meshes, shapes and fonts.
 _Avoid_: Object, actor, handle, asset id
 
 **Component**:
@@ -48,11 +48,11 @@ An Entity registered under a name that holds a Module's settings and global stat
 _Avoid_: Resource, global, autoload
 
 **Symbol**:
-A small integer naming an interned string in the World's symbol table, used for tags, kinds, actions and state names. Symbol 0 is the empty name.
+A small integer naming an interned string in the Registry's symbol table, used for tags, kinds, actions and state names. Symbol 0 is the empty name.
 _Avoid_: Interned id, name id
 
 **Hierarchy**:
-The ordered parent and child links between Entities that the World maintains; despawning a parent despawns its subtree.
+The ordered parent and child links between Entities that the Registry maintains; despawning a parent despawns its subtree.
 _Avoid_: Scene graph, parenting (as a noun)
 
 **Change Log**:
@@ -68,7 +68,7 @@ Variable-size bytes an Entity holds under a registered name beside its Component
 _Avoid_: Blob handle, buffer, attachment
 
 **Event Channel**:
-A named, bounded, ordered log of POD event records in the World, read with cursors.
+A named, bounded, ordered log of POD event records in the Registry, read with cursors.
 _Avoid_: Signal, message queue, observer
 
 **Event Cursor**:
@@ -79,7 +79,7 @@ An Event Channel record by which simulation code asks for a side effect (a sound
 _Avoid_: Command (for this), request event
 
 **Snapshot**:
-The World's reflected data written as bytes, restored either exactly (same Entity ids) or remapped (new ids); the one primitive for save games, rollback, replay and scenes.
+The Registry's reflected data written as bytes, restored either exactly (same Entity ids) or remapped (new ids); the one primitive for save games, rollback, replay and scenes.
 _Avoid_: Savegame (for the format), serialization
 
 ## Modules
@@ -93,7 +93,7 @@ The unit of everything outside the Core, engine features, gameplay and extension
 _Avoid_: Subsystem, feature, extension (as a separate unit), plugin (for a single unit)
 
 **Library**:
-A crate that does not touch the World (`luna-physics`, `luna-rhi`, `luna-text`); a Module wraps it, and its types stay inside that Module.
+A crate that does not touch the Registry (`luna-physics`, `luna-rhi`, `luna-text`); a Module wraps it, and its types stay inside that Module.
 _Avoid_: Engine module (for a library)
 
 **Plugin**:
@@ -105,7 +105,7 @@ What the host reads about a Module before running its code: name, version, ABI, 
 _Avoid_: Module descriptor
 
 **Data Contract**:
-The Components, Event Channels, Blob names, Labels and Singleton a Module registers and owns; it stays in the World when the Module's code goes.
+The Components, Event Channels, Blob names, Labels and Singleton a Module registers and owns; it stays in the Registry when the Module's code goes.
 _Avoid_: Schema (for a module's data), public types
 
 **Static Module**:
@@ -124,7 +124,7 @@ A versioned set of functions a Module provides for other Modules' per-frame call
 _Avoid_: Service, interface, singleton (for this)
 
 **Module Cache**:
-Private state a Module keeps for speed (a physics side world, GPU objects, layout arrays) that the World can always rebuild.
+Private state a Module keeps for speed (a physics side world, GPU objects, layout arrays) that the Registry can always rebuild.
 _Avoid_: Module state, side store (except when quoting research)
 
 **State Blob**:
@@ -181,7 +181,7 @@ A second JavaScript context of a Script Module on another worker thread, for the
 _Avoid_: Worker module, clone
 
 **Script Test**:
-A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the World and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
+A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
 _Avoid_: Unit test (for these)
 
 ## Scenes and gameplay
@@ -191,7 +191,7 @@ A set of Entities with Components, Blobs and Hierarchy stored as data (a Luna Fi
 _Avoid_: Level, map (for the data format)
 
 **Prefab**:
-A Scene kept in the World with the `Prefab` tag, copied with its internal references remapped each time it is instantiated; what a scene file becomes when another file references or instances it.
+A Scene kept in the Registry with the `Prefab` tag, copied with its internal references remapped each time it is instantiated; what a scene file becomes when another file references or instances it.
 _Avoid_: Template, blueprint, archetype
 
 **Asset**:

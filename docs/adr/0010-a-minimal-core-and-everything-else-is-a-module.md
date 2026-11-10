@@ -6,11 +6,11 @@ The core is the ECS, the schedule, the module host and the ABI; it is not a modu
 
 - **Three tiers (core, engine modules, gameplay and extensions) with different rules**: rejected. Each tier boundary becomes a list of privileges (Rust calls, render passes, resources) that hot modules, C and scripts cannot reach, which is the inconsistency the audit measured.
 - **A separate plugin or extension unit with its own manifest** (Unreal plugins, GDExtension beside modules): rejected. luna's Plugin already is the distribution bundle; a second unit would duplicate manifests and lifecycles.
-- **The core as a module too**: rejected. Something must own the World and load modules; it cannot be disabled by a capability.
+- **The core as a module too**: rejected. Something must own the Registry and load modules; it cannot be disabled by a capability.
 
 ## Consequences
 
-- Libraries that do not touch the World (`luna-rhi`, `luna-physics`, `luna-text`, …) are wrapped by modules and invisible outside them.
+- Libraries that do not touch the Registry (`luna-rhi`, `luna-physics`, `luna-text`, …) are wrapped by modules and invisible outside them.
 - Every difference between static and hot modules is listed in `docs/design/paradigm.md` §2.4 and removed by a refactor ticket.
 - Static modules still need a restart for new code; that is a property of their build, not a weaker contract.
 
