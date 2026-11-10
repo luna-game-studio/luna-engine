@@ -99,6 +99,7 @@ impl Module for Owner {
                 offset: 0,
                 kind: ScalarKind::U32,
                 count: 1,
+                hint: Default::default(),
             }],
             flags: self.flags,
             default: Vec::new(),

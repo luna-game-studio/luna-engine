@@ -41,15 +41,20 @@ component! {
     /// the `Transform` teleports it. Editing this component makes the character again where it
     /// stands; removing it or despawning the entity removes the character.
     pub struct Character {
+        #[values(virtual = CHARACTER_VIRTUAL, rigid = CHARACTER_RIGID)]
         pub kind: u32,
         pub shape: Option<Entity>,
         pub layer: u32,
+        #[unit(rad)]
         pub max_slope_angle: f32,
+        #[unit(kg)]
         pub mass: f32,
         pub max_strength: f32,
         pub friction: f32,
         pub inner_body: bool,
+        #[unit(m)]
         pub step_up: f32,
+        #[unit(m)]
         pub stick_to_floor: f32,
     }
 }
@@ -76,7 +81,9 @@ component! {
     /// component along up is ignored), `jump` a jump speed (m/s). Each write of this component
     /// with a `jump` makes the character jump once, at the first step it stands on the ground.
     pub struct CharacterInput {
+        #[unit(m/s)]
         pub velocity: [f32; 3],
+        #[unit(m/s)]
         pub jump: f32,
     }
 }

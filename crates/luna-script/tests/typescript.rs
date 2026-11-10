@@ -249,3 +249,39 @@ fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
         "{files:?}"
     );
 }
+
+#[test]
+fn json_descriptors_carry_hints_both_ways() {
+    let mut app = app();
+    ts(
+        &mut app,
+        "t.hinted",
+        "",
+        r#"
+import { array, component, f32, hint, u32 } from "luna";
+export const Mover = component("t.hinted::Mover", {
+  speed: hint(f32, { unit: "m/s" }),
+  mode: hint(u32, { values: { walk: 0, run: 1 } }),
+  tint: hint(array(f32, 3), { color: "linear" }),
+  tag: hint(u32, { symbol: true }),
+  plain: u32,
+});
+"#,
+    )
+    .unwrap();
+    let list = app.invoke("ecs.component.list", json!({})).unwrap();
+    let components = list["components"].as_array().unwrap();
+    let mover = components.iter().find(|c| c["name"] == "t.hinted::Mover");
+    let fields = mover.unwrap()["fields"].as_array().unwrap();
+    let hints: Vec<_> = fields.iter().map(|f| f["hint"].clone()).collect();
+    assert_eq!(
+        hints,
+        [
+            json!({ "unit": "m/s" }),
+            json!({ "values": { "walk": 0, "run": 1 } }),
+            json!({ "color": "linear" }),
+            json!({ "symbol": true }),
+            serde_json::Value::Null,
+        ]
+    );
+}

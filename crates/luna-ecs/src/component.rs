@@ -41,6 +41,118 @@ pub struct FieldDesc {
     pub kind: ScalarKind,
     /// Number of scalars (arrays flatten to `kind` x `count`).
     pub count: u32,
+    pub hint: FieldHint,
+}
+
+/// A unit a number field is measured in, named as the text format writes it.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Unit {
+    Mm,
+    Cm,
+    M,
+    Km,
+    G,
+    Kg,
+    Ms,
+    S,
+    Min,
+    Rad,
+    Deg,
+    Turn,
+    Px,
+    MPerS,
+    RadPerS,
+    DegPerS,
+    Percent,
+}
+
+impl Unit {
+    /// Every unit with its name, in discriminant order.
+    pub const ALL: [(Unit, &'static str); 17] = {
+        use Unit::*;
+        [
+            (Mm, "mm"),
+            (Cm, "cm"),
+            (M, "m"),
+            (Km, "km"),
+            (G, "g"),
+            (Kg, "kg"),
+            (Ms, "ms"),
+            (S, "s"),
+            (Min, "min"),
+            (Rad, "rad"),
+            (Deg, "deg"),
+            (Turn, "turn"),
+            (Px, "px"),
+            (MPerS, "m/s"),
+            (RadPerS, "rad/s"),
+            (DegPerS, "deg/s"),
+            (Percent, "%"),
+        ]
+    };
+
+    pub fn name(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+
+    pub fn from_name(name: &str) -> Option<Unit> {
+        Self::ALL.iter().find(|(_, n)| *n == name).map(|(u, _)| *u)
+    }
+}
+
+/// What a field means beyond its kind and count; text files and agents read and write by it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FieldHint {
+    #[default]
+    None,
+    /// A float or integer measured in this unit.
+    Unit(Unit),
+    /// An integer holding one of these named values, ascending.
+    Values(Vec<(String, u64)>),
+    /// An integer holding a set of these named one-bit masks, ascending.
+    Flags(Vec<(String, u64)>),
+    /// 3 or 4 floats: a colour, linear or sRGB-encoded; alpha is never encoded.
+    Color { linear: bool },
+    /// `u32`s holding symbols of the World.
+    Symbol,
+}
+
+impl FieldDesc {
+    /// Whether the hint can describe this field's kind and count.
+    pub(crate) fn hint_fits(&self) -> bool {
+        use ScalarKind::*;
+        let float = matches!(self.kind, F32 | F64);
+        let signed = matches!(self.kind, I8 | I16 | I32 | I64);
+        let int = signed || matches!(self.kind, U8 | U16 | U32 | U64);
+        // Names are words of the text format; values ascend, fit the kind and, for flags, are bits.
+        let named = |pairs: &[(String, u64)], bits: bool| {
+            let width = self.kind.size() * 8 - signed as u32;
+            let word = |n: &str| {
+                let mut c = n.chars();
+                c.next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && c.all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !["true", "false", "none", "inf", "nan"].contains(&n)
+            };
+            let mut names = std::collections::HashSet::new();
+            int && pairs.windows(2).all(|w| w[0].1 < w[1].1)
+                && pairs.iter().all(|(n, v)| {
+                    word(n)
+                        && names.insert(n)
+                        && v.checked_shr(width).unwrap_or(0) == 0
+                        && (!bits || v.is_power_of_two())
+                })
+        };
+        match &self.hint {
+            FieldHint::None => true,
+            FieldHint::Unit(_) => int || float,
+            FieldHint::Values(v) => named(v, false),
+            FieldHint::Flags(v) => named(v, true),
+            FieldHint::Color { .. } => float && matches!(self.count, 3 | 4),
+            FieldHint::Symbol => self.kind == U32,
+        }
+    }
 }
 
 /// What the World and the generic access paths allow on a component, as a bit set.
@@ -200,10 +312,14 @@ pub mod __private {
 
 /// Declares a POD component: `#[repr(C)]`, `Copy`, and a descriptor named `<crate>::<Type>`.
 /// The descriptor's default is the type's `Default` value if it has one. Flags follow the
-/// struct: `component! { pub struct Pose { .. } flags: OUTPUT | TRANSIENT }`.
+/// struct: `component! { pub struct Pose { .. } flags: OUTPUT | TRANSIENT }`. A field may carry
+/// one hint: `#[unit(kg)]`, `#[values(static = 0, dynamic = 2)]`, `#[flags(contacts = 1)]`,
+/// `#[color(linear)]`, `#[color(srgb)]` or `#[symbol]`.
 #[macro_export]
 macro_rules! component {
-    ($(#[$m:meta])* $vis:vis struct $name:ident { $($fvis:vis $field:ident : $ty:ty),* $(,)? }
+    ($(#[$m:meta])* $vis:vis struct $name:ident {
+        $($(#[$hint:ident $(($($arg:tt)*))?])? $fvis:vis $field:ident : $ty:ty),* $(,)?
+     }
      $(flags: $($flag:ident)|+)?) => {
         $(#[$m])*
         #[repr(C)]
@@ -220,6 +336,7 @@ macro_rules! component {
                     offset: ::core::mem::offset_of!($name, $field) as u32,
                     kind: <$ty as $crate::FieldType>::KIND,
                     count: <$ty as $crate::FieldType>::COUNT,
+                    hint: $crate::__field_hint!($($hint $(($($arg)*))?)?),
                 }),*];
                 let probe = $crate::__private::Probe::<$name>(::core::marker::PhantomData);
                 let default = (&probe)
@@ -236,4 +353,26 @@ macro_rules! component {
             }
         }
     };
+}
+
+/// The [`FieldHint`] of a `component!` field attribute; not part of the public API.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __field_hint {
+    () => { $crate::FieldHint::None };
+    (unit($($u:tt)+)) => {
+        $crate::FieldHint::Unit(
+            $crate::Unit::from_name(&stringify!($($u)+).replace(' ', ""))
+                .expect(concat!("unknown unit ", stringify!($($u)+))),
+        )
+    };
+    (values($($n:ident = $v:expr),* $(,)?)) => {
+        $crate::FieldHint::Values(vec![$((stringify!($n).to_string(), $v as u64)),*])
+    };
+    (flags($($n:ident = $v:expr),* $(,)?)) => {
+        $crate::FieldHint::Flags(vec![$((stringify!($n).to_string(), $v as u64)),*])
+    };
+    (color(linear)) => { $crate::FieldHint::Color { linear: true } };
+    (color(srgb)) => { $crate::FieldHint::Color { linear: false } };
+    (symbol) => { $crate::FieldHint::Symbol };
 }

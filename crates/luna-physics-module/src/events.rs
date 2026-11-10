@@ -26,9 +26,12 @@ component! {
         pub entity2: Entity,
         pub sub_shape1: u32,
         pub sub_shape2: u32,
+        #[values(began = ContactEvent::BEGAN, ended = ContactEvent::ENDED)]
         pub kind: u32,
+        #[unit(m)]
         pub point: [f32; 3],
         pub normal: [f32; 3],
+        #[unit(m/s)]
         pub relative_speed: f32,
     }
 }
@@ -45,6 +48,7 @@ component! {
         pub sensor: Entity,
         pub other: Entity,
         pub sub_shape_other: u32,
+        #[values(entered = TriggerEvent::ENTERED, exited = TriggerEvent::EXITED)]
         pub kind: u32,
     }
 }

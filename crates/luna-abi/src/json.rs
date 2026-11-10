@@ -29,15 +29,17 @@ fn list<T>(items: &[T], f: impl Fn(&T) -> String) -> String {
 }
 
 /// One field of a component layout. `kind` is one of `u8 u16 u32 u64 i8 i16 i32 i64 f32 f64
-/// bool entity`; arrays use `count > 1`.
+/// bool entity`; arrays use `count > 1`. `hint` is empty or a JSON hint object: `{"unit":"m"}`,
+/// `{"values":{"walk":0}}`, `{"flags":{"on":1}}`, `{"color":"linear"}` or `{"symbol":true}`.
 pub struct Field<'a> {
     pub name: &'a str,
     pub offset: usize,
     pub kind: &'a str,
     pub count: u32,
+    pub hint: &'a str,
 }
 
-/// A component layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`.
+/// A component layout descriptor `{name, size, align, fields: [{name, offset, kind, count, hint?}]}`.
 pub fn component_json(name: &str, size: usize, align: usize, fields: &[Field]) -> String {
     component_json_flags(name, size, align, fields, &[])
 }
@@ -51,8 +53,12 @@ pub fn component_json_flags(
     flags: &[&str],
 ) -> String {
     let fields = list(fields, |f| {
+        let hint = match f.hint {
+            "" => String::new(),
+            h => format!(r#","hint":{h}"#),
+        };
         format!(
-            r#"{{"name":{},"offset":{},"kind":{},"count":{}}}"#,
+            r#"{{"name":{},"offset":{},"kind":{},"count":{}{hint}}}"#,
             s(f.name),
             f.offset,
             s(f.kind),

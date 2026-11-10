@@ -15,7 +15,7 @@ since = "2.0"
 [[entry]]
 id = "register_component"
 kind = "host_function"
-summary = "Registers a component from its layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}` during load."
+summary = "Registers a component from its layout descriptor `{name, size, align, fields: [{name, offset, kind, count, hint}]}` during load."
 params = [
   { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
   { name = "json", type = "const uint8_t*", summary = "JSON text." },

@@ -6,7 +6,7 @@ use luna_app::testing::check_docs;
 use luna_app::{
     App, CapabilityDesc, DocFile, Effects, Module, ModuleContext, ModuleError, ModuleManifest,
 };
-use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, ScalarKind};
+use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, FieldHint, ScalarKind, Unit};
 use serde_json::json;
 
 const TURN: &str = r#"{
@@ -100,6 +100,7 @@ impl Module for Wheel {
             offset: 0,
             kind: ScalarKind::F32,
             count: 1,
+            hint: FieldHint::Unit(Unit::Rad),
         };
         let desc = |name: &str| ComponentDesc {
             name: name.into(),
@@ -141,6 +142,18 @@ fn wheel(docs: &'static str) -> impl Fn() -> App {
 #[test]
 fn a_module_whose_docs_cover_what_it_registers_passes_the_docs_check() {
     check_docs(wheel(COMPLETE), "game.wheel").unwrap();
+}
+
+#[test]
+fn check_docs_reports_a_unit_that_disagrees_with_the_hint() {
+    let docs = COMPLETE.replace(r#"unit = "rad""#, r#"unit = "deg""#);
+    let problems = check_docs(wheel(docs.leak()), "game.wheel").unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "`game.wheel`: entry `game-wheel::Wheel`: field `angle` has unit `deg`, its descriptor `rad`"
+        ]
+    );
 }
 
 #[test]

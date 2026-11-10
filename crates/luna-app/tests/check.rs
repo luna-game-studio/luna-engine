@@ -26,6 +26,7 @@ fn core_fixture() -> App {
         offset,
         kind: ScalarKind::F32,
         count: 1,
+        hint: Default::default(),
     };
     let pos = app
         .world

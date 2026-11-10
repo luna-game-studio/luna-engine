@@ -100,7 +100,7 @@ pub fn set_json(app: &mut App, e: Entity, components: serde_json::Value) {
             None if d.default.is_empty() => vec![0; d.size as usize],
             None => d.default.clone(),
         };
-        luna_app::reflect::write(&d, value, &mut bytes).unwrap();
+        luna_app::reflect::write(w, &d, value, &mut bytes).unwrap();
         w.insert_raw(e, &[(id, &bytes)]).unwrap();
     }
 }
@@ -121,7 +121,7 @@ pub fn get_json(app: &App, e: Entity, name: &str) -> serde_json::Value {
         // SAFETY: the column holds `size` bytes for this row.
         Some(p) => {
             let bytes = unsafe { std::slice::from_raw_parts(p, d.size as usize) };
-            luna_app::reflect::read(d, bytes).unwrap()
+            luna_app::reflect::read(w, d, bytes).unwrap()
         }
         None => serde_json::Value::Null,
     }

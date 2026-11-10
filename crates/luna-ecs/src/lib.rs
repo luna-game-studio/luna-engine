@@ -17,7 +17,8 @@ pub use commands::Commands;
 #[doc(hidden)]
 pub use component::__private;
 pub use component::{
-    Component, ComponentDesc, ComponentFlags, ComponentId, FieldDesc, FieldType, ScalarKind,
+    Component, ComponentDesc, ComponentFlags, ComponentId, FieldDesc, FieldHint, FieldType,
+    ScalarKind, Unit,
 };
 pub use entity::{Entity, EntityHasher, EntityMap, EntitySet, EntityState};
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};

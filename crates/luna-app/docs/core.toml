@@ -183,6 +183,7 @@ summary = "Finds doc entries of the loaded modules by keywords: capabilities, co
 id = "ecs.component.list"
 kind = "capability"
 summary = "Lists registered component types with their size, alignment and fields."
+details = "Each field is `{name, offset, kind, count}` plus, when the field has one, a `hint` saying what its values mean: `{unit: \"kg\"}`, `{values: {static: 0, dynamic: 2}}` (an enum), `{flags: {contacts: 1}}` (one-bit masks), `{color: \"linear\"}` or `{color: \"srgb\"}`, or `{symbol: true}` (a `u32` holding a symbol)."
 
 [[entry]]
 id = "ecs.snapshot.restore"

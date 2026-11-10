@@ -7,8 +7,8 @@ summary = "A ray probe: every update it casts down from `origin` and holds the e
 details = """The module's parallel system `raycast.probe` calls `luna.physics.query.v1` `raycast` from its \
 chunks for each probe, straight down up to 1000 m, and writes `hit` and `distance`."""
 fields = [
-  { name = "origin", type = "f32[3]" },
-  { name = "distance", type = "f32" },
+  { name = "origin", type = "f32[3]", unit = "m" },
+  { name = "distance", type = "f32", unit = "m" },
   { name = "hit", type = "entity" },
 ]
 since = "0.1.0"

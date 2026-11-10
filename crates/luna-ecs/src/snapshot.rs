@@ -11,11 +11,11 @@ use crate::table::{Column, Table};
 use crate::world::validate;
 use crate::{
     BlobId, ChangeKind, ChannelDesc, ChannelId, ComponentDesc, ComponentFlags, ComponentId,
-    EcsError, Entity, EventCursor, FieldDesc, ScalarKind, Symbol, World,
+    EcsError, Entity, EventCursor, FieldDesc, FieldHint, ScalarKind, Symbol, Unit, World,
 };
 
 const MAGIC: &[u8; 8] = b"LUNASNAP";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// `ScalarKind` by its discriminant.
 const KINDS: [ScalarKind; 12] = {
@@ -55,6 +55,32 @@ impl Out {
             self.u32(f.offset);
             self.u32(f.kind as u32);
             self.u32(f.count);
+            self.hint(&f.hint);
+        }
+    }
+    /// A tag (0 none, 1 unit, 2 values, 3 flags, 4 colour, 5 symbol) and its data.
+    fn hint(&mut self, h: &FieldHint) {
+        let mut named = |tag, pairs: &[(String, u64)]| {
+            self.u32(tag);
+            self.len(pairs.len());
+            for (n, v) in pairs {
+                self.bytes(n.as_bytes());
+                self.u64(*v);
+            }
+        };
+        match h {
+            FieldHint::None => self.u32(0),
+            FieldHint::Unit(u) => {
+                self.u32(1);
+                self.u32(*u as u32);
+            }
+            FieldHint::Values(v) => named(2, v),
+            FieldHint::Flags(v) => named(3, v),
+            FieldHint::Color { linear } => {
+                self.u32(4);
+                self.u32(*linear as u32);
+            }
+            FieldHint::Symbol => self.u32(5),
         }
     }
 }
@@ -113,6 +139,7 @@ impl<'a> In<'a> {
                     .get(r.u32()? as usize)
                     .ok_or_else(|| bad("unknown field kind"))?,
                 count: r.u32()?,
+                hint: r.hint()?,
             })
         })?;
         let d = ComponentDesc {
@@ -125,6 +152,25 @@ impl<'a> In<'a> {
         };
         validate(&d).map_err(|_| bad(format!("descriptor `{}` is invalid", d.name)))?;
         Ok(d)
+    }
+    fn hint(&mut self) -> Result<FieldHint, EcsError> {
+        let named = |r: &mut Self| r.list(|r| Ok((r.str()?.to_string(), r.u64()?)));
+        Ok(match self.u32()? {
+            0 => FieldHint::None,
+            1 => FieldHint::Unit(
+                Unit::ALL
+                    .get(self.u32()? as usize)
+                    .ok_or_else(|| bad("unknown unit"))?
+                    .0,
+            ),
+            2 => FieldHint::Values(named(self)?),
+            3 => FieldHint::Flags(named(self)?),
+            4 => FieldHint::Color {
+                linear: self.u32()? != 0,
+            },
+            5 => FieldHint::Symbol,
+            _ => return Err(bad("unknown field hint")),
+        })
     }
     /// `rows` values of `d`, each checked by [`valid_values`].
     fn values(&mut self, d: &ComponentDesc, rows: usize) -> Result<&'a [u8], EcsError> {

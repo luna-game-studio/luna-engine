@@ -1065,10 +1065,10 @@ pub(crate) fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
         || desc.align > 16
         || !desc.size.is_multiple_of(desc.align)
         || !(desc.default.is_empty() || desc.default.len() == desc.size as usize)
-        || desc
-            .fields
-            .iter()
-            .any(|f| f.offset as u64 + f.kind.size() as u64 * f.count as u64 > desc.size as u64);
+        || desc.fields.iter().any(|f| {
+            f.offset as u64 + f.kind.size() as u64 * f.count as u64 > desc.size as u64
+                || !f.hint_fits()
+        });
     if bad {
         return Err(EcsError::InvalidDescriptor(desc.name.clone()));
     }

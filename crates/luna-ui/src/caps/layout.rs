@@ -2,34 +2,34 @@
 
 use luna_app::reflect;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::{Component, Entity};
+use luna_ecs::{Component, Entity, World};
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_schema, node_at};
 use crate::layout::arrangers::Arranger;
 use crate::*;
 
-fn reflected<T: Component>(v: &T) -> Value {
+fn reflected<T: Component>(w: &World, v: &T) -> Value {
     // SAFETY: a component is plain data of exactly its descriptor's size.
     let bytes = unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) };
-    reflect::read(&T::descriptor(), bytes).unwrap()
+    reflect::read(w, &T::descriptor(), bytes).unwrap()
 }
 
 fn rect_json(r: &UiRect) -> Value {
     json!({"position": r.position, "size": r.size})
 }
 
-fn arranger_json(a: &Arranger) -> Value {
+fn arranger_json(w: &World, a: &Arranger) -> Value {
     match a {
-        Arranger::Box(b) => json!({"box": reflected(b)}),
-        Arranger::Center(c) => json!({"center": reflected(c)}),
+        Arranger::Box(b) => json!({"box": reflected(w, b)}),
+        Arranger::Center(c) => json!({"center": reflected(w, c)}),
         Arranger::Panel(p) => json!({"panel": {"min": p.min, "offset": p.offset}}),
         Arranger::Margin(m) => json!({"margin": m.0}),
-        Arranger::Aspect(a) => json!({"aspect": reflected(a)}),
-        Arranger::Flow(f) => json!({"flow": reflected(&f.flow), "separation": f.sep}),
+        Arranger::Aspect(a) => json!({"aspect": reflected(w, a)}),
+        Arranger::Flow(f) => json!({"flow": reflected(w, &f.flow), "separation": f.sep}),
         Arranger::Grid(g) => json!({"grid": {"columns": g.columns, "separation": g.sep}}),
         Arranger::Split(s) => {
-            json!({"split": reflected(&s.split), "separation": s.sep, "offsets": s.offsets})
+            json!({"split": reflected(w, &s.split), "separation": s.sep, "offsets": s.offsets})
         }
         Arranger::Foldable(f) => {
             json!({"foldable": {"folded": f.folded, "title": f.title, "panel": f.panel}})
@@ -82,14 +82,14 @@ fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
         "parent": parent.map(Entity::to_bits),
         "placed_by": placed_by,
         "top_level": top,
-        "place": reflected(&place),
+        "place": reflected(w, &place),
         "measure": {
             "content_min": layout::content_min(w, e),
             "min": m.min,
             "desired": m.desired,
             "max": m.max,
         },
-        "arranger": Arranger::of(w, e).as_ref().map(arranger_json),
+        "arranger": Arranger::of(w, e).as_ref().map(|a| arranger_json(w, a)),
         "slot": slot,
         "rect": rect_json(&rect),
         "rounding": rounding,

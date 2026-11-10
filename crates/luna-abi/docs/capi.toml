@@ -98,8 +98,8 @@ since = "2.0"
 [[entry]]
 id = "luna_component_register"
 kind = "c_function"
-summary = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`."
-details = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count` defaults to 1). Registering the same name and layout again returns the existing id."
+summary = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count, hint}]}`."
+details = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count, hint}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count` defaults to 1). The optional `hint` says what the field's values mean: `{unit: \"kg\"}`, `{values: {static: 0, dynamic: 2}}`, `{flags: {contacts: 1}}`, `{color: \"linear\"}` or `{color: \"srgb\"}`, or `{symbol: true}`; one that does not fit the field is `INVALID`. Registering the same name and layout (hints included) again returns the existing id."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "json", type = "const char*", summary = "JSON text." },

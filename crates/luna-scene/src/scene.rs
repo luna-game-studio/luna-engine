@@ -147,7 +147,8 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
             };
             // SAFETY: the row holds `desc.size` bytes of this component.
             let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-            let value = reflect::read(desc, bytes).map_err(|e| EcsError::InvalidSnapshot(e.0))?;
+            let value =
+                reflect::read(world, desc, bytes).map_err(|e| EcsError::InvalidSnapshot(e.0))?;
             let mut guids = Map::new();
             for f in fields {
                 let g = match &value[&f.name] {
@@ -242,7 +243,7 @@ fn resolve_guids(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
             })?;
             // SAFETY: the row holds `desc.size` bytes of this component.
             let bytes = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-            let current = reflect::read(&desc, bytes).map_err(|e| bad(e.0))?;
+            let current = reflect::read(world, &desc, bytes).map_err(|e| bad(e.0))?;
             let mut patch = Map::new();
             for (field, g) in guids.as_object().into_iter().flatten() {
                 let value = match g {
@@ -259,7 +260,7 @@ fn resolve_guids(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
                 };
                 patch.insert(field.clone(), value);
             }
-            reflect::write(&desc, &Value::Object(patch), bytes).map_err(|e| bad(e.0))?;
+            reflect::write(world, &desc, &Value::Object(patch), bytes).map_err(|e| bad(e.0))?;
         }
     }
     Ok(())
@@ -420,7 +421,7 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
                 Ok(json!(local(v)?.map_or(0, Entity::to_bits)))
             })?;
             let mut bytes = desc.default_bytes();
-            reflect::write(desc, &value, &mut bytes).map_err(|e| e.0)?;
+            reflect::write(&mut w, desc, &value, &mut bytes).map_err(|e| e.0)?;
             w.insert_raw(e, &[(id, &bytes)])
                 .map_err(|e| e.to_string())?;
         }
@@ -510,7 +511,7 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
             let Some(p) = w.get_raw(e, id) else { continue };
             // SAFETY: the row holds `desc.size` bytes of this component.
             let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-            let mut value = reflect::read(desc, bytes).map_err(|e| e.0)?;
+            let mut value = reflect::read(&w, desc, bytes).map_err(|e| e.0)?;
             map_entities(desc, &mut value, &mut |v| {
                 let target = v.as_u64().and_then(Entity::from_bits);
                 Ok(target

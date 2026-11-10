@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::World;
+use luna_ecs::{FieldHint, World};
 use serde_json::{Value, json};
 
 use crate::{App, CORE, DocEntry, reflect};
@@ -119,6 +119,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         }
     }
     let evals = app.capabilities.get("script.eval").is_some();
+    let w = &app.world;
     let mut seen = BTreeSet::new();
     for e in &entries {
         let mut bad = |p: String| problem(format!("entry `{}`: {p}", e.id));
@@ -139,11 +140,17 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
             }
         }
         let checked = ["capability", "component", "channel", "singleton", "api"];
-        let elsewhere = match e.kind.as_str() {
-            "component" => app.world.component_id_by_name(&e.id).is_some(),
-            "channel" => app.world.channel_id(&e.id).is_some(),
-            _ => false,
+        let desc = match e.kind.as_str() {
+            "component" => w
+                .component_id_by_name(&e.id)
+                .and_then(|c| w.component_desc(c)),
+            "channel" => w
+                .channel_id(&e.id)
+                .and_then(|c| w.channel_desc(c))
+                .map(|d| &d.record),
+            _ => None,
         };
+        let elsewhere = desc.is_some();
         if checked.contains(&e.kind.as_str())
             && !elsewhere
             && !needed.iter().any(|(k, id)| *k == e.kind && *id == e.id)
@@ -152,6 +159,25 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
                 "no {} `{}` is registered by the module",
                 e.kind, e.id
             ));
+        }
+        let fields = desc.into_iter().flat_map(|d| &d.fields);
+        for (doc, f) in e
+            .fields
+            .iter()
+            .filter(|f| !f.unit.is_empty())
+            .filter_map(|doc| Some((doc, fields.clone().find(|f| f.name == doc.name)?)))
+        {
+            let declared = match f.hint {
+                FieldHint::Unit(u) => Some(u.name()),
+                _ => None,
+            };
+            if declared != Some(doc.unit.as_str()) {
+                let declared = declared.map_or("no unit".into(), |u| format!("`{u}`"));
+                bad(format!(
+                    "field `{}` has unit `{}`, its descriptor {declared}",
+                    doc.name, doc.unit
+                ));
+            }
         }
         if e.kind == "operation" && (e.goal.is_empty() || e.steps.is_empty()) {
             bad("an operation needs a goal and steps".into());

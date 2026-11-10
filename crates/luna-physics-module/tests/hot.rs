@@ -116,3 +116,18 @@ fn the_raycast_module_documents_everything_it_registers() {
     };
     luna_app::testing::check_docs(make_app, "raycast").unwrap();
 }
+
+#[test]
+fn json_descriptors_carry_hints_both_ways() {
+    let mut app = app();
+    app.load_hot_module(install()).unwrap();
+    let list = app
+        .invoke("ecs.component.list", serde_json::json!({}))
+        .unwrap();
+    let components = list["components"].as_array().unwrap();
+    let probe = components.iter().find(|c| c["name"] == "raycast::Probe");
+    let fields = probe.unwrap()["fields"].as_array().unwrap();
+    let hints: Vec<_> = fields.iter().map(|f| f["hint"].clone()).collect();
+    let m = serde_json::json!({ "unit": "m" });
+    assert_eq!(hints, [m.clone(), m, serde_json::Value::Null]);
+}

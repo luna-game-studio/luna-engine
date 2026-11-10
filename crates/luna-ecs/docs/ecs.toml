@@ -56,9 +56,9 @@ kind = "component"
 summary = "The fixed-step clock on the `luna.core` singleton."
 details = "The fixed-step clock on the `luna.core` singleton. Each run adds `Time.delta` to `accumulator` and runs the `Fixed` stage `floor(accumulator / dt)` times, at most `max_steps_per_frame`; the steps beyond that are dropped and counted in `dropped`. Without a `Time` component the `Fixed` stage runs exactly once per run. `step` counts the steps run (during the `Fixed` stage: the one running), `alpha` is `accumulator / dt` after the `Fixed` stage ran, `resimulating` is set while a rollback re-runs steps (events sent meanwhile carry it) and `paused` stops steps and accumulation."
 fields = [
-  { name = "dt", type = "f64" },
+  { name = "dt", type = "f64", unit = "s" },
   { name = "step", type = "u64" },
-  { name = "accumulator", type = "f64" },
+  { name = "accumulator", type = "f64", unit = "s" },
   { name = "alpha", type = "f64" },
   { name = "max_steps_per_frame", type = "u32" },
   { name = "dropped", type = "u64" },
