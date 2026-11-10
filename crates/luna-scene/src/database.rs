@@ -34,6 +34,8 @@ pub(crate) struct Database {
     pub watched: HashMap<u64, Watched>,
     /// When the watch system looks at the files next.
     pub next_watch: Option<std::time::Instant>,
+    /// The sources being imported, each an `asset` dependency of the one before it.
+    pub importing: Vec<String>,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.

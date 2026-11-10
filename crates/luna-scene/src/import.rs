@@ -362,6 +362,31 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
+    {
+        let mut d = lock(db);
+        if let Some(at) = d.importing.iter().position(|p| p == path) {
+            let mut cycle = d.importing[at..].to_vec();
+            cycle.push(path.to_string());
+            return Err(CapError::InvalidArgs(format!(
+                "the asset dependencies of `{path}` form a cycle: {}",
+                cycle.join(" -> ")
+            )));
+        }
+        d.importing.push(path.to_string());
+    }
+    let result = import_one(world, db, path, bytes, id, force);
+    lock(db).importing.pop();
+    result
+}
+
+fn import_one(
+    world: &mut World,
+    db: &Shared,
+    path: &str,
+    bytes: Option<Vec<u8>>,
+    id: Option<u64>,
+    force: bool,
+) -> Result<(Entity, bool), CapError> {
     let file = format!("{path}.luna");
     let (root, has_files) = {
         let d = lock(db);
