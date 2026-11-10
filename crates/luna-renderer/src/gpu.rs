@@ -274,6 +274,9 @@ struct ViewState {
     prev_clip_from_world: Mat4,
     /// What `view` holds; it is written only when it changes.
     written: Option<ViewGpu>,
+    /// Two words the luminance measure of this view accumulates into: a fixed-point sum and a
+    /// count of blocks.
+    exposure: GpuBuffer,
     /// This view's post-process block, written only when it changes.
     fx: GpuBuffer,
     fx_written: Option<PostFxGpu>,
@@ -295,6 +298,11 @@ impl ViewState {
             camera: None,
             prev_clip_from_world: Mat4::IDENTITY,
             written: None,
+            exposure: GpuBuffer::new(
+                device,
+                8,
+                BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
+            )?,
             fx: GpuBuffer::new(device, size_of::<PostFxGpu>() as u64, BufferUsage::STORAGE)?,
             fx_written: None,
             bloom: None,
@@ -411,7 +419,7 @@ impl ViewState {
     fn destroy(mut self, device: &mut Device) -> Result<()> {
         self.drop_hzb(device)?;
         self.drop_bloom(device)?;
-        for b in [self.view, self.counters, self.args, self.fx] {
+        for b in [self.view, self.counters, self.args, self.exposure, self.fx] {
             b.destroy(device)?;
         }
         Ok(())
@@ -427,7 +435,8 @@ impl ViewState {
         (pose, cam): (GlobalTransform, Camera),
         (width, height): (u32, u32),
         common: &ViewCommon,
-        fx: &PostFxSettings,
+        // The resolved block and the eye adaptation's shift, in EV.
+        (fx, adapted_ev): (&PostFxSettings, f32),
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         let settings = &common.settings;
         let (_, rotation, eye) = pose.to_scale_rotation_translation();
@@ -488,7 +497,7 @@ impl ViewState {
             true => self.ensure_bloom(device, width, height)?.desc.mip_count,
             false => 0,
         };
-        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1), common.time);
+        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1), common.time, adapted_ev);
         let fx = match mips {
             0 => PostFxGpu {
                 bloom: [0.0; 4],
@@ -512,6 +521,63 @@ impl ViewState {
         });
         self.camera = camera;
         self.prev_clip_from_world = clip;
+    }
+}
+
+/// Eye adaptation: the exposure shift in EV the renderer applies, stepped toward what the main
+/// view's luminance asks for as measurements arrive some frames later.
+#[derive(Default)]
+struct Exposure {
+    /// The adapted shift, in EV.
+    ev: f32,
+    /// The newest average luminance that arrived.
+    measured: Option<f32>,
+    /// Reads on their way back.
+    reads: std::collections::VecDeque<PendingRead>,
+    /// When the last step ran, for the elapsed time.
+    last: Option<luna_platform::Instant>,
+    /// The block the main view rendered with last frame: its limits and speeds drive the step.
+    settings: PostFxSettings,
+}
+
+impl Exposure {
+    /// Takes the measurement that arrived, if any, and steps the adaptation over the time since
+    /// the last frame.
+    fn step(&mut self, now: luna_platform::Instant) {
+        let dt = self
+            .last
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+        self.last = Some(now);
+        let Some(average) = self.measured.take() else {
+            return;
+        };
+        let s = &self.settings;
+        let target = crate::post_fx::target_exposure(average, s.exposure_min, s.exposure_max);
+        self.ev = crate::post_fx::adapt_exposure(self.ev, target, s.adapt_up, s.adapt_down, dt);
+    }
+
+    /// Takes the reads that arrived.
+    fn poll(&mut self, device: &mut Device) {
+        device.poll();
+        while let Some(result) = self.reads.front().and_then(PendingRead::take) {
+            self.reads.pop_front();
+            if let Ok(bytes) = result
+                && let [sum, count] = bytemuck::pod_read_unaligned::<[u32; 2]>(&bytes)
+                && count > 0
+            {
+                self.measured = Some(sum as f32 / 1024.0 / count as f32);
+            }
+        }
+    }
+
+    /// Starts a read of a view's measurement, with at most two in flight.
+    fn read(&mut self, device: &mut Device, buffer: BufferHandle) {
+        if device.capabilities().backend == BackendKind::Null || self.reads.len() >= 2 {
+            return;
+        }
+        if let Ok(read) = device.read_buffer_async(buffer, 0, 8) {
+            self.reads.push_back(read);
+        }
     }
 }
 
@@ -559,6 +625,8 @@ struct ViewPlan {
     mips: u32,
     /// The settings `fx` was folded from, for `render.stats`.
     fx_settings: PostFxSettings,
+    /// The exposure the view drew with, in EV: the block's own plus what eye adaptation added.
+    exposure_ev: f32,
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -585,6 +653,7 @@ struct Pipelines {
     bloom_bright: Compute,
     bloom_down: Compute,
     bloom_up: Compute,
+    exposure_measure: Compute,
     /// Back faces culled.
     raster: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -832,6 +901,13 @@ impl Pipelines {
                     bloom_mip,
                 ],
             )?,
+            exposure_measure: compute(
+                device,
+                v,
+                shaders::exposure_measure,
+                "main",
+                &[sampled(SampleType::Float), WRITE],
+            )?,
             raster: raster(device, CullMode::Back)?,
             raster_all: raster(device, CullMode::None)?,
             resolve: compute(
@@ -980,7 +1056,13 @@ pub(crate) struct PostFxGpu {
 
 impl PostFxGpu {
     /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
-    fn new(s: &PostFxSettings, bloom_width: u32, mips: u32, time: f32) -> PostFxGpu {
+    fn new(
+        s: &PostFxSettings,
+        bloom_width: u32,
+        mips: u32,
+        time: f32,
+        adapted_ev: f32,
+    ) -> PostFxGpu {
         PostFxGpu {
             bloom: [
                 s.bloom_intensity.max(0.0),
@@ -994,7 +1076,17 @@ impl PostFxGpu {
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
-            tone: [s.exposure, s.tonemap as f32, s.saturation, s.contrast],
+            // The artist's exposure shift plus what the eye adaptation added, in EV.
+            tone: [
+                s.exposure
+                    + match s.auto_exposure != 0 {
+                        true => adapted_ev,
+                        false => 0.0,
+                    },
+                s.tonemap as f32,
+                s.saturation,
+                s.contrast,
+            ],
             grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
             artifacts: [
                 s.vignette_shape,
@@ -1226,6 +1318,8 @@ pub(crate) struct FrameStats {
     pub post_fx_volumes: u32,
     /// The post-process block the main view rendered with.
     pub post_fx: PostFxSettings,
+    /// The exposure the main view drew with, in EV (the block's own plus eye adaptation).
+    pub exposure_ev: f32,
     /// Bloom passes the frame recorded: 0 when no view collects bloom.
     pub bloom_passes: u32,
 }
@@ -1329,6 +1423,8 @@ pub(crate) struct Gpu {
     extract: SceneLights,
     /// The post-process volumes, followed from change logs, folded per view.
     post_fx: PostFxVolumes,
+    /// The eye adaptation the post-process block asks for.
+    exposure: Exposure,
     pub stats: FrameStats,
     /// Cull counters on their way back from earlier frames, oldest first.
     counter_reads: std::collections::VecDeque<PendingRead>,
@@ -1454,6 +1550,7 @@ impl Gpu {
             instances: Instances::default(),
             extract: SceneLights::default(),
             post_fx: PostFxVolumes::default(),
+            exposure: Exposure::default(),
             stats: FrameStats::default(),
             counter_reads: Default::default(),
             recent_counters: None,
@@ -2498,6 +2595,9 @@ impl Gpu {
         // The post-process volumes, and the block every view starts from, folded per view below.
         let defaults = crate::post_fx::post_fx_defaults(registry);
         self.post_fx.sync(registry);
+        // Eye adaptation: what arrived from the frames before, stepped to now.
+        self.exposure.poll(&mut self.device);
+        self.exposure.step(luna_platform::Instant::now());
 
         // Cameras and lights: only those that changed are looked at.
         self.extract.sync(registry);
@@ -2647,7 +2747,7 @@ impl Gpu {
                 (t, c),
                 size,
                 &common,
-                &fx_settings,
+                (&fx_settings, self.exposure.ev),
             )?;
             views.push(ViewPlan {
                 f: Frame {
@@ -2662,6 +2762,7 @@ impl Gpu {
                     true => bloom_mips(desc.width, desc.height),
                     false => 0,
                 },
+                exposure_ev: fx.tone[0],
                 fx_settings,
             });
             clips.push(clip);
@@ -2678,7 +2779,7 @@ impl Gpu {
             main,
             size,
             &common,
-            &fx_settings,
+            (&fx_settings, self.exposure.ev),
         )?;
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
@@ -2690,6 +2791,7 @@ impl Gpu {
                 true => bloom_mips(width, height),
                 false => 0,
             },
+            exposure_ev: fx.tone[0],
             fx_settings,
         });
         clips.push(clip);
@@ -2806,6 +2908,15 @@ impl Gpu {
         let commands = list.commands.len() as u32;
         self.last_commands = list.commands;
         self.read_counters_async();
+        // Eye adaptation: this frame's measurement goes back to the CPU, and the block it was
+        // measured for drives the next step's limits and speeds.
+        if let Some(view) = views.last() {
+            self.exposure.settings = view.fx_settings;
+            if view.fx_settings.auto_exposure != 0 {
+                let buffer = self.main.exposure.handle;
+                self.exposure.read(&mut self.device, buffer);
+            }
+        }
         self.slots.finish(&mut self.device, registry, &slots);
         if let Some(o) = &mut self.output {
             o.written = true;
@@ -2872,6 +2983,7 @@ impl Gpu {
             graph_build_us,
             views: self.last_views.len() as u32,
             post_fx_volumes: blended,
+            exposure_ev: self.last_views.last().map_or(0.0, |v| v.exposure_ev),
             post_fx: self
                 .last_views
                 .last()
@@ -3245,14 +3357,22 @@ impl Gpu {
         };
         slot(g, Slot::Simulate, &mut targets, imports);
 
+        let measured = state.exposure.import(g, "exposure_measured");
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
+            .buffer(measured, Access::CopyDst)
             .record(move |ctx| {
                 let buffer = ctx.buffer(counters);
                 ctx.push(Command::ClearBuffer {
                     buffer,
                     offset: 0,
                     size: 128,
+                });
+                let measured = ctx.buffer(measured);
+                ctx.push(Command::ClearBuffer {
+                    buffer: measured,
+                    offset: 0,
+                    size: 8,
                 });
                 Ok(())
             });
@@ -3719,6 +3839,27 @@ impl Gpu {
             }
             _ => None,
         };
+
+        // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
+        // frames later and the block's exposure follows.
+        if plan.fx_settings.auto_exposure != 0 {
+            let binder = binder.clone();
+            let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
+            g.add_pass("exposure_measure", PassKind::Compute)
+                .texture(hdr, Access::Sampled(CS))
+                .buffer(measured, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    ctx.push(Command::SetComputePipeline(p.exposure_measure.1));
+                    let res = [tex(ctx, hdr)?, BindingResource::whole(ctx.buffer(measured))];
+                    binder.bind(ctx, p.exposure_measure.0, &res)?;
+                    ctx.push(Command::Dispatch {
+                        x: blocks.0,
+                        y: blocks.1,
+                        z: 1,
+                    });
+                    Ok(())
+                });
+        }
 
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))

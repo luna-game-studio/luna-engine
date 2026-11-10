@@ -1016,3 +1016,22 @@ fn a_volume_blends_into_the_frame_only_while_the_camera_stands_in_it() {
     assert_eq!(stats["post_fx"]["bloom_intensity"], 0.0);
     assert_eq!(stats["bloom_passes"], 0);
 }
+
+#[test]
+fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p == "exposure_measure"));
+    post_fx(&mut app).auto_exposure = 1;
+    app.update();
+    let with = live_passes(&mut app);
+    // The measurement sits between the post-process passes and the tonemap.
+    let measure = with
+        .iter()
+        .position(|p| p == "exposure_measure")
+        .expect("a measure pass with adaptation on");
+    assert_eq!(with[measure + 1], "tonemap");
+    post_fx(&mut app).auto_exposure = 0;
+    app.update();
+    assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
+}

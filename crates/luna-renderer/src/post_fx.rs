@@ -73,6 +73,11 @@ component! {
         pub fog_height_falloff: f32,
         pub fog_color: [f32; 3],
         pub sky_sun: f32,
+        pub auto_exposure: u32,
+        pub exposure_min: f32,
+        pub exposure_max: f32,
+        pub adapt_up: f32,
+        pub adapt_down: f32,
     }
 }
 
@@ -120,8 +125,13 @@ impl PostFxSettings {
     pub const FOG_HEIGHT_FALLOFF: u64 = 1 << 39;
     pub const FOG_COLOR: u64 = 1 << 40;
     pub const SKY_SUN: u64 = 1 << 41;
+    pub const AUTO_EXPOSURE: u64 = 1 << 42;
+    pub const EXPOSURE_MIN: u64 = 1 << 43;
+    pub const EXPOSURE_MAX: u64 = 1 << 44;
+    pub const ADAPT_UP: u64 = 1 << 45;
+    pub const ADAPT_DOWN: u64 = 1 << 46;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 42;
+    pub const FIELD_COUNT: u32 = 47;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -171,6 +181,11 @@ impl PostFxSettings {
         fog_height_falloff: 0.0,
         fog_color: [0.6, 0.7, 0.8],
         sky_sun: 0.0,
+        auto_exposure: 0,
+        exposure_min: -6.0,
+        exposure_max: 8.0,
+        adapt_up: 3.0,
+        adapt_down: 10.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -180,6 +195,62 @@ impl PostFxSettings {
             settings.overrides |= f;
         }
         settings
+    }
+}
+
+impl PostFxSettings {
+    /// The block as JSON, for `render.stats`: every field but the mask, which only a volume
+    /// needs. A test keeps this in step with the component's fields.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "bloom_intensity": self.bloom_intensity,
+            "bloom_threshold": self.bloom_threshold,
+            "bloom_threshold_knee": self.bloom_threshold_knee,
+            "bloom_clamp": self.bloom_clamp,
+            "bloom_base_mix": self.bloom_base_mix,
+            "bloom_high_mix": self.bloom_high_mix,
+            "exposure": self.exposure,
+            "tonemap": self.tonemap,
+            "saturation": self.saturation,
+            "contrast": self.contrast,
+            "gamma": self.gamma,
+            "gain": self.gain,
+            "offset": self.offset,
+            "vignette": self.vignette,
+            "vignette_shape": self.vignette_shape,
+            "saturation_shadows": self.saturation_shadows,
+            "contrast_shadows": self.contrast_shadows,
+            "gamma_shadows": self.gamma_shadows,
+            "gain_shadows": self.gain_shadows,
+            "offset_shadows": self.offset_shadows,
+            "saturation_midtones": self.saturation_midtones,
+            "contrast_midtones": self.contrast_midtones,
+            "gamma_midtones": self.gamma_midtones,
+            "gain_midtones": self.gain_midtones,
+            "offset_midtones": self.offset_midtones,
+            "saturation_highlights": self.saturation_highlights,
+            "contrast_highlights": self.contrast_highlights,
+            "gamma_highlights": self.gamma_highlights,
+            "gain_highlights": self.gain_highlights,
+            "offset_highlights": self.offset_highlights,
+            "shadows_max": self.shadows_max,
+            "highlights_min": self.highlights_min,
+            "grain": self.grain,
+            "grain_size": self.grain_size,
+            "grain_speed": self.grain_speed,
+            "chromatic_aberration": self.chromatic_aberration,
+            "fade": self.fade,
+            "fog_density": self.fog_density,
+            "fog_start": self.fog_start,
+            "fog_height_falloff": self.fog_height_falloff,
+            "fog_color": self.fog_color,
+            "sky_sun": self.sky_sun,
+            "auto_exposure": self.auto_exposure,
+            "exposure_min": self.exposure_min,
+            "exposure_max": self.exposure_max,
+            "adapt_up": self.adapt_up,
+            "adapt_down": self.adapt_down,
+        })
     }
 }
 
@@ -425,6 +496,10 @@ impl PostFxSettings {
             fog_start => FOG_START,
             fog_height_falloff => FOG_HEIGHT_FALLOFF,
             sky_sun => SKY_SUN,
+            exposure_min => EXPOSURE_MIN,
+            exposure_max => EXPOSURE_MAX,
+            adapt_up => ADAPT_UP,
+            adapt_down => ADAPT_DOWN,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {
@@ -434,9 +509,14 @@ impl PostFxSettings {
                 };
             }
         }
-        // The tone mapping mode cannot lerp: the volume's mode wins from a weight of one half.
-        if other.overrides & Self::TONEMAP != 0 && weight >= 0.5 {
-            self.tonemap = other.tonemap;
+        // Modes cannot lerp: the volume's wins from a weight of one half.
+        if weight >= 0.5 {
+            if other.overrides & Self::TONEMAP != 0 {
+                self.tonemap = other.tonemap;
+            }
+            if other.overrides & Self::AUTO_EXPOSURE != 0 {
+                self.auto_exposure = other.auto_exposure;
+            }
         }
         self.overrides |= other.overrides;
     }
@@ -450,6 +530,23 @@ pub fn post_fx_defaults(registry: &Registry) -> PostFxSettings {
         .and_then(|e| registry.get::<PostFxSettings>(e))
         .copied()
         .unwrap_or(PostFxSettings::NEUTRAL)
+}
+
+/// The exposure shift in EV that puts middle grey (0.18) on a scene whose average luminance is
+/// `average`, between `min_ev` and `max_ev` (the eye adaptation's limits; the order does not
+/// matter).
+pub fn target_exposure(average: f32, min_ev: f32, max_ev: f32) -> f32 {
+    let target = (0.18 / average.max(1e-4)).log2();
+    target.clamp(min_ev.min(max_ev), min_ev.max(max_ev))
+}
+
+/// One step of eye adaptation from `current` toward `target`: an exponential approach that uses
+/// `up` as its speed when the image got brighter and `down` when it got darker, `dt` seconds
+/// after the last step.
+pub fn adapt_exposure(current: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
+    let speed = if target > current { up } else { down };
+    let step = 1.0 - (-dt.max(0.0) * speed.max(0.0)).exp();
+    current + (target - current) * step
 }
 
 /// The settings a view at `eye` renders with, and how many volumes blended into them: the same

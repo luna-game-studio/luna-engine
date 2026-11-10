@@ -2435,3 +2435,86 @@ fn the_sky_brightens_around_the_sun() {
         );
     }
 }
+
+#[test]
+fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A very dim sun: the frame is dark until the eye adapts to it.
+        let dim = |app: &mut App| {
+            let mut lamps = vec![];
+            let mut query = app
+                .registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>();
+            query.for_each(&mut app.registry, |(e, _)| lamps.push(e));
+            for e in lamps {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.05;
+            }
+        };
+        let Some(mut steady) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        dim(&mut steady);
+        steady.update();
+        let fixed = frame(&mut steady);
+
+        let Some(mut adapting) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        dim(&mut adapting);
+        set_fx(&mut adapting, |fx| {
+            fx.auto_exposure = 1;
+            // Fast, so a handful of frames is enough in a test.
+            fx.adapt_up = 200.0;
+            fx.adapt_down = 200.0;
+            fx.exposure_min = -8.0;
+            fx.exposure_max = 8.0;
+        });
+        let mut ev = 0.0;
+        for _ in 0..40 {
+            adapting.update();
+            ev = stats(&mut adapting)["exposure_ev"].as_f64().unwrap();
+        }
+        let adapted = frame(&mut adapting);
+        let (a, b) = (center(&fixed), center(&adapted));
+        println!("{backend:?}: fixed exposure {a:?}, adapted ({ev:.2} EV) {b:?}");
+        assert!(
+            ev > 1.0,
+            "{backend:?}: a dim scene asks for a positive shift, got {ev}"
+        );
+        assert!(
+            luminance(b) > luminance(a) + 40,
+            "{backend:?}: adaptation brightens the dark scene: {a:?} -> {b:?}"
+        );
+    }
+}
+
+#[test]
+fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut lamps = vec![];
+        let mut query = app
+            .registry
+            .query::<(luna_ecs::Entity, &DirectionalLight)>();
+        query.for_each(&mut app.registry, |(e, _)| lamps.push(e));
+        for e in lamps {
+            app.registry
+                .get_mut::<DirectionalLight>(e)
+                .unwrap()
+                .illuminance = 0.05;
+        }
+        for _ in 0..20 {
+            app.update();
+        }
+        let s = stats(&mut app);
+        assert_eq!(s["exposure_ev"], json!(0.0), "{backend:?}: no adaptation");
+        assert_eq!(s["post_fx"]["auto_exposure"], json!(0), "{backend:?}");
+    }
+}

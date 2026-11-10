@@ -55,7 +55,9 @@ pub use import::{
     MESH_IMPORTER, MESH_IMPORTER_VERSION, MeshImport, RENDER_IMPORT, RenderImportModule,
 };
 pub use lod::{LodProjection, camera_ray};
-pub use post_fx::{PostFxSettings, PostFxVolume, post_fx_at, post_fx_defaults};
+pub use post_fx::{
+    PostFxSettings, PostFxVolume, adapt_exposure, post_fx_at, post_fx_defaults, target_exposure,
+};
 pub use procedural::{
     CheckerTexture, MadeMesh, MadeTexture, PROCEDURAL, SphereMesh, procedural_api,
 };
@@ -680,24 +682,9 @@ impl Renderer {
             "graph_build_us": s.graph_build_us,
             "views": s.views,
             "post_fx_volumes": s.post_fx_volumes,
-            "post_fx": {
-                "bloom_intensity": s.post_fx.bloom_intensity,
-                "bloom_threshold": s.post_fx.bloom_threshold,
-                "bloom_threshold_knee": s.post_fx.bloom_threshold_knee,
-                "bloom_clamp": s.post_fx.bloom_clamp,
-                "bloom_base_mix": s.post_fx.bloom_base_mix,
-                "bloom_high_mix": s.post_fx.bloom_high_mix,
-                "exposure": s.post_fx.exposure,
-                "tonemap": s.post_fx.tonemap,
-                "saturation": s.post_fx.saturation,
-                "contrast": s.post_fx.contrast,
-                "gamma": s.post_fx.gamma,
-                "gain": s.post_fx.gain,
-                "offset": s.post_fx.offset,
-                "vignette": s.post_fx.vignette,
-                "vignette_shape": s.post_fx.vignette_shape,
-            },
+            "post_fx": s.post_fx.to_json(),
             "bloom_passes": s.bloom_passes,
+            "exposure_ev": s.exposure_ev,
             "error": error,
         })
     }

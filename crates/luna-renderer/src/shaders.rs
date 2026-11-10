@@ -1107,6 +1107,37 @@ fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 }
 "#;
 
+const EXPOSURE_MEASURE: &str = r#"
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> measured: array<atomic<u32>>;
+
+// One invocation per 8 x 8 block: it averages the block's luminance into a fixed-point sum and
+// counts one sample, so a frame's mean arrives in two words the CPU can read back.
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(workgroup_id) block: vec3u) {
+    let size = vec2i(textureDimensions(hdr));
+    let base = vec2i(block.xy) * 8;
+    var sum = 0.0;
+    var count = 0u;
+    for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+            let p = base + vec2i(x, y);
+            if p.x >= size.x || p.y >= size.y {
+                continue;
+            }
+            // Clamped so a single firefly cannot swamp the fixed-point sum.
+            sum += min(luminance(textureLoad(hdr, p, 0).rgb), 64.0);
+            count += 1u;
+        }
+    }
+    if count > 0u {
+        let average = sum / f32(count);
+        atomicAdd(&measured[0], u32(average * 1024.0));
+        atomicAdd(&measured[1], count);
+    }
+}
+"#;
+
 const TONEMAP: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var hdr: texture_2d<f32>;
@@ -2280,6 +2311,7 @@ const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
 const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
+const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2295,7 +2327,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 20] = [
+const ALL_PARTS: [&[&str]; 21] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2316,6 +2348,7 @@ const ALL_PARTS: [&[&str]; 20] = [
     BLOOM_BRIGHT_PARTS,
     BLOOM_DOWN_PARTS,
     BLOOM_UP_PARTS,
+    EXPOSURE_MEASURE_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2380,6 +2413,9 @@ pub(crate) fn bloom_down(v: Variant) -> Shader {
 }
 pub(crate) fn bloom_up(v: Variant) -> Shader {
     variant(v, BLOOM_UP_PARTS)
+}
+pub(crate) fn exposure_measure(v: Variant) -> Shader {
+    variant(v, EXPOSURE_MEASURE_PARTS)
 }
 pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)

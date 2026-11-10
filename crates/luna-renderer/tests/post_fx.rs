@@ -2,7 +2,7 @@
 
 use glam::{Affine3A, Vec3};
 use luna_ecs::{Entity, Registry};
-use luna_renderer::{PostFxSettings, PostFxVolume, post_fx_at};
+use luna_renderer::{PostFxSettings, PostFxVolume, adapt_exposure, post_fx_at, target_exposure};
 use luna_scene::GlobalTransform;
 
 /// A volume entity at `at` (an unrotated, unscaled pose unless `scale` says otherwise).
@@ -434,5 +434,67 @@ fn every_component_field_has_an_overrides_bit() {
         fields,
         PostFxSettings::FIELD_COUNT + 1,
         "every field but `overrides` has a bit"
+    );
+}
+
+#[test]
+fn the_target_exposure_puts_middle_grey_on_the_scene_luminance() {
+    // A scene whose average luminance is middle grey needs no shift at all.
+    assert!(target_exposure(0.18, -6.0, 8.0).abs() < 1e-4);
+    // Twice as bright asks for one stop less, half as bright for one stop more.
+    assert!((target_exposure(0.36, -10.0, 10.0) + 1.0).abs() < 1e-4);
+    assert!((target_exposure(0.09, -10.0, 10.0) - 1.0).abs() < 1e-4);
+    // And a black frame is not an infinite shift.
+    assert_eq!(target_exposure(0.0, -6.0, 8.0), 8.0);
+}
+
+#[test]
+fn the_target_exposure_stays_between_its_limits() {
+    assert_eq!(target_exposure(1e-6, -2.0, 3.0), 3.0, "a dark scene clamps");
+    assert_eq!(target_exposure(1e6, -2.0, 3.0), -2.0, "a bright one too");
+    // Limits given the other way round still bound the answer.
+    assert_eq!(target_exposure(1e-6, 3.0, -2.0), 3.0);
+}
+
+#[test]
+fn adaptation_uses_the_speed_of_the_direction_it_travels() {
+    // Ten stops of dark-to-bright in a tenth of a second at speed 10 covers 1 - e^-1 of the way.
+    let up = adapt_exposure(0.0, 2.0, 10.0, 1.0, 0.1);
+    assert!((up - 2.0 * (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{up}");
+    // The other way uses the other speed: the same step at speed 1 covers far less.
+    let down = adapt_exposure(2.0, 0.0, 10.0, 1.0, 0.1);
+    assert!(
+        (down - (2.0 - 2.0 * (1.0 - (-0.1f32).exp()))).abs() < 1e-4,
+        "{down}"
+    );
+    // A settled scene does not move, and a zero step is a no-op.
+    assert_eq!(adapt_exposure(1.5, 1.5, 3.0, 10.0, 0.1), 1.5);
+    assert_eq!(adapt_exposure(1.5, 4.0, 3.0, 10.0, 0.0), 1.5);
+}
+
+#[test]
+fn the_stats_json_names_every_setting_the_block_holds() {
+    // `render.stats` shows the block an agent cannot otherwise see; a field missing from it is a
+    // setting nobody can read back.
+    use luna_ecs::Component;
+    let json = PostFxSettings::NEUTRAL.to_json();
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
+    keys.sort_unstable();
+    let mut fields: Vec<String> = PostFxSettings::descriptor()
+        .fields
+        .iter()
+        .map(|f| f.name.clone())
+        .filter(|name| name != "overrides")
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        keys,
+        fields.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        "the JSON matches the component"
     );
 }
