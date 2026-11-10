@@ -163,6 +163,56 @@ impl SystemDesc {
 const READ: u8 = 1;
 const WRITE: u8 = 2;
 
+/// How a declaration names a component, blob or channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touched {
+    /// Read.
+    Read,
+    /// Written through a query: other rows of it may be written meanwhile, so a chunk may not
+    /// read it.
+    QueryWrite,
+    /// Written through the Registry, a command buffer or a system's own access.
+    Write,
+}
+
+/// What a system declared it touches, listed once from its [`SystemDesc`]. It carries the
+/// declaration, not a verdict: each checker reads a query write its own way.
+#[derive(Default)]
+pub struct DeclaredAccess {
+    pub components: Vec<(ComponentId, Touched)>,
+    pub blobs: Vec<(BlobId, Touched)>,
+    pub channels: Vec<(ChannelId, Touched)>,
+}
+
+impl DeclaredAccess {
+    /// The components, blobs and channels `desc` names, in the order the lists appear in it.
+    pub fn of(desc: &SystemDesc) -> DeclaredAccess {
+        let mut a = DeclaredAccess::default();
+        for term in &desc.query.terms {
+            match *term {
+                crate::Access::Entity => {}
+                crate::Access::Read(id) => a.components.push((id, Touched::Read)),
+                crate::Access::Write(id) | crate::Access::WriteMarked(id) => {
+                    a.components.push((id, Touched::QueryWrite))
+                }
+            }
+        }
+        a.components
+            .extend(desc.reads.iter().map(|&id| (id, Touched::Read)));
+        a.components
+            .extend(desc.writes.iter().map(|&id| (id, Touched::Write)));
+        a.blobs
+            .extend(desc.blob_reads.iter().map(|&id| (id, Touched::Read)));
+        a.blobs
+            .extend(desc.blob_writes.iter().map(|&id| (id, Touched::Write)));
+        a.channels
+            .extend(desc.reads_events.iter().map(|&id| (id, Touched::Read)));
+        a.channels
+            .extend(desc.sends.iter().map(|&id| (id, Touched::Write)));
+        a
+    }
+}
+
 /// A running system's declared access, checked by the Registry in debug builds.
 pub(crate) struct Guard {
     system: String,
@@ -170,6 +220,15 @@ pub(crate) struct Guard {
     blobs: Vec<u8>,
     channels: Vec<u8>,
     violation: OnceLock<String>,
+}
+
+/// What the guard grants for a declaration: a query write is a read too, because the guard
+/// checks what a system reaches for, not which rows it may look at.
+fn bits(touched: Touched) -> u8 {
+    match touched {
+        Touched::Read => READ,
+        Touched::QueryWrite | Touched::Write => READ | WRITE,
+    }
 }
 
 fn grant(v: &mut Vec<u8>, id: u32, bits: u8) {
@@ -200,32 +259,15 @@ impl Guard {
             channels: Vec::new(),
             violation: OnceLock::new(),
         };
-        for t in &desc.query.terms {
-            match *t {
-                crate::Access::Entity => {}
-                crate::Access::Read(id) => grant(&mut g.components, id.0, READ),
-                crate::Access::Write(id) | crate::Access::WriteMarked(id) => {
-                    grant(&mut g.components, id.0, READ | WRITE)
-                }
-            }
+        let declared = DeclaredAccess::of(desc);
+        for (id, touched) in declared.components {
+            grant(&mut g.components, id.0, bits(touched));
         }
-        for id in &desc.reads {
-            grant(&mut g.components, id.0, READ);
+        for (id, touched) in declared.blobs {
+            grant(&mut g.blobs, id.0, bits(touched));
         }
-        for id in &desc.writes {
-            grant(&mut g.components, id.0, READ | WRITE);
-        }
-        for id in &desc.blob_reads {
-            grant(&mut g.blobs, id.0, READ);
-        }
-        for id in &desc.blob_writes {
-            grant(&mut g.blobs, id.0, READ | WRITE);
-        }
-        for id in &desc.reads_events {
-            grant(&mut g.channels, id.0, READ);
-        }
-        for id in &desc.sends {
-            grant(&mut g.channels, id.0, WRITE);
+        for (id, touched) in declared.channels {
+            grant(&mut g.channels, id.0, bits(touched));
         }
         g
     }

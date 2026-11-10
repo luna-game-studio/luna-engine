@@ -3,7 +3,9 @@
 //! and what a chunk may touch. Hot and script modules use them; static modules are not checked.
 
 use luna_abi::status;
-use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, Registry, SystemDesc};
+use luna_ecs::{
+    ChannelId, ComponentFlags, ComponentId, DeclaredAccess, Registry, SystemDesc, Touched,
+};
 
 use crate::module::Foreign;
 use crate::{App, Grants, ModuleContext, ModuleError};
@@ -83,17 +85,20 @@ impl ModuleContext<'_> {
         owned: &[ComponentId],
     ) -> Result<(), ModuleError> {
         let b = self.boundary(owned);
-        let query_writes = desc.query.terms.iter().filter_map(|t| match *t {
-            Access::Write(id) | Access::WriteMarked(id) => Some(id),
-            _ => None,
-        });
+        let declared = DeclaredAccess::of(desc);
         let registry = &*self.registry;
-        let mut writes = query_writes.chain(desc.writes.iter().copied());
+        let mut writes = declared
+            .components
+            .into_iter()
+            .filter(|(_, touched)| *touched != Touched::Read)
+            .map(|(id, _)| id);
         let write = writes.find_map(|id| b.write_denied(registry, id));
         let send = || {
-            desc.sends
+            declared
+                .channels
                 .iter()
-                .find_map(|&ch| b.send_denied(registry, ch))
+                .filter(|(_, touched)| *touched == Touched::Write)
+                .find_map(|(ch, _)| b.send_denied(registry, *ch))
         };
         let why = write
             .map(|why| format!("writes {why}"))
@@ -148,30 +153,39 @@ impl SystemAccess {
                 .collect(),
             blobs: vec![base; registry.blob_names().count()],
         };
-        let terms = &desc.query.terms;
-        let query_reads = terms.iter().filter_map(|t| match *t {
-            Access::Read(id) => Some(id.0),
-            _ => None,
-        });
-        let query_writes = terms.iter().filter_map(|t| match *t {
-            Access::Write(id) | Access::WriteMarked(id) => Some(id.0),
-            _ => None,
-        });
-        let c = &mut l.components;
-        let reads = desc.reads.iter().map(|id| id.0);
-        grant(c, query_reads.chain(reads), |c| c.1 |= READ);
-        grant(c, desc.writes.iter().map(|id| id.0), |c| {
-            c.1 |= READ | WRITE
-        });
-        grant(c, query_writes, |c| c.1 = (c.1 & !READ) | WRITE);
-        let b = &mut l.blobs;
-        grant(b, desc.blob_reads.iter().map(|id| id.0), |b| *b |= READ);
-        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| {
-            *b |= READ | WRITE
-        });
-        let ch = &mut l.channels;
-        grant(ch, desc.reads_events.iter().map(|id| id.0), |c| c.2 |= READ);
-        grant(ch, desc.sends.iter().map(|id| id.0), |c| c.2 |= WRITE);
+        let declared = DeclaredAccess::of(desc);
+        // The order of the passes is the rule: a component the query writes is never readable
+        // from a chunk, so that pass comes last and clears what the reads granted.
+        for pass in [Touched::Read, Touched::Write, Touched::QueryWrite] {
+            for &(id, touched) in &declared.components {
+                if touched != pass {
+                    continue;
+                }
+                if let Some(c) = l.components.get_mut(id.0 as usize) {
+                    c.1 = match touched {
+                        Touched::Read => c.1 | READ,
+                        Touched::Write => c.1 | READ | WRITE,
+                        Touched::QueryWrite => (c.1 & !READ) | WRITE,
+                    };
+                }
+            }
+        }
+        for (id, touched) in declared.blobs {
+            if let Some(b) = l.blobs.get_mut(id.0 as usize) {
+                *b |= match touched {
+                    Touched::Read => READ,
+                    Touched::QueryWrite | Touched::Write => READ | WRITE,
+                };
+            }
+        }
+        for (id, touched) in declared.channels {
+            if let Some(c) = l.channels.get_mut(id.0 as usize) {
+                c.2 |= match touched {
+                    Touched::Read => READ,
+                    Touched::QueryWrite | Touched::Write => WRITE,
+                };
+            }
+        }
         l
     }
 
