@@ -24,6 +24,7 @@ mod gpu;
 mod import;
 mod instances;
 mod lod;
+mod post_fx;
 mod procedural;
 mod shaders;
 mod slots;
@@ -54,6 +55,7 @@ pub use import::{
     MESH_IMPORTER, MESH_IMPORTER_VERSION, MeshImport, RENDER_IMPORT, RenderImportModule,
 };
 pub use lod::{LodProjection, camera_ray};
+pub use post_fx::{PostFxSettings, PostFxVolume, post_fx_at, post_fx_defaults};
 pub use procedural::{
     CheckerTexture, MadeMesh, MadeTexture, PROCEDURAL, SphereMesh, procedural_api,
 };
@@ -758,6 +760,8 @@ impl Module for RendererModule {
                 "MaterialSlots",
                 "Texture",
                 "RenderSettings",
+                "PostFxSettings",
+                "PostFxVolume",
                 "GpuBuffer",
                 "GpuTexture",
                 "GpuReadback",
@@ -800,6 +804,8 @@ impl Module for RendererModule {
         registry.register::<MaterialSlots>();
         registry.register::<Texture>();
         registry.register::<RenderSettings>();
+        registry.register::<PostFxSettings>();
+        registry.register::<PostFxVolume>();
         registry.register::<GpuBuffer>();
         registry.register::<GpuTexture>();
         registry.register::<GpuReadback>();
@@ -820,6 +826,9 @@ impl Module for RendererModule {
         }
         if registry.get::<RenderSettings>(singleton).is_none() {
             registry.insert(singleton, (RenderSettings::default(),));
+        }
+        if registry.get::<PostFxSettings>(singleton).is_none() {
+            registry.insert(singleton, (PostFxSettings::default(),));
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         self.handle.set(Some(renderer));

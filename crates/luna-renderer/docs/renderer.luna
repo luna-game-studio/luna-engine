@@ -149,6 +149,58 @@ code = """
     return luna.registry.get(renderer, RenderSettings);
     """
 
+[entry luna-renderer::PostFxSettings kind=component]
+summary = "What the renderer's post-process effects do to the image: the project's default block on the `luna.renderer` singleton, or what one `PostFxVolume` blends in."
+details = "On the `luna.renderer` singleton every field is in effect and is where a view starts; on an entity with a `luna-renderer::PostFxVolume` only the fields whose bit `overrides` sets are blended in, so a volume changes one effect without restating the rest of the look. `overrides` holds the `PostFxSettings::BLOOM_INTENSITY` ... `PostFxSettings::VIGNETTE_SHAPE` bits (`FIELD_COUNT` of them, `ALL` for every field); it is ignored on the singleton. Bloom is off at `bloom_intensity` 0 and otherwise runs a threshold with `bloom_threshold`, a soft knee `bloom_threshold_knee`, a highlight cap `bloom_clamp` and `bloom_base_mix` / `bloom_high_mix` for its wide and tight mips. `exposure` shifts exposure in EV steps (`2^exposure`); `tonemap` is 0 ACES, 1 Neutral, 2 None; `saturation`, `contrast`, `gamma` and `gain` are neutral at 1 and `offset` at 0; `vignette` is off at 0 and `vignette_shape` narrows it. Read the answer a view gets with `render.stats` (`post_fx`), or ask for one eye with `luna_renderer::post_fx_at`."
+fields = [
+    {name = overrides, type = u32},
+    {name = bloom_intensity, type = f32},
+    {name = bloom_threshold, type = f32},
+    {name = bloom_threshold_knee, type = f32},
+    {name = bloom_clamp, type = f32},
+    {name = bloom_base_mix, type = f32},
+    {name = bloom_high_mix, type = f32},
+    {name = exposure, type = f32},
+    {name = tonemap, type = u32},
+    {name = saturation, type = f32},
+    {name = contrast, type = f32},
+    {name = gamma, type = f32},
+    {name = gain, type = f32},
+    {name = offset, type = f32},
+    {name = vignette, type = f32},
+    {name = vignette_shape, type = f32},
+]
+
+[example lang=eval title="Raise the project's bloom, then read the block a view renders with"]
+code = """
+    import { PostFxSettings } from "luna.renderer";
+    const renderer = luna.registry.singleton("luna.renderer");
+    luna.registry.set(renderer, PostFxSettings, { bloom_intensity: 2, bloom_threshold: 1.2 });
+    return luna.invoke("render.stats", {}).post_fx;
+    """
+
+[entry luna-renderer::PostFxVolume kind=component]
+summary = "A box that blends its entity's `luna-renderer::PostFxSettings` into every view whose eye stands inside it, or within `blend_radius` of it."
+details = "The box is `half_extents` around the entity's own pose (`luna-scene::GlobalTransform`), so a rotated or scaled entity is a rotated or scaled box. Overlapping volumes apply in `priority` order (the higher later), and at equal priority the larger box first, so the tighter volume wins. `blend_weight` (0 to 1) scales what the volume does and `blend_radius` is how far outside the box it starts to fade in; `bounded` false makes it reach every view whatever the box. `render.stats` reports how many volumes reached the main view in `post_fx_volumes`."
+fields = [
+    {name = half_extents, type = "f32[3]"},
+    {name = priority, type = i32},
+    {name = blend_radius, type = f32},
+    {name = blend_weight, type = f32},
+    {name = bounded, type = bool},
+]
+
+[example lang=eval title="A cold, blooming room the camera walks into"]
+code = """
+    import { PostFxSettings, PostFxVolume } from "luna.renderer";
+    const cold = luna.registry.spawn([
+        ["luna.scene::Transform", { translation: [0, 0, 0] }],
+        [PostFxVolume, { half_extents: [8, 4, 8], priority: 1, blend_radius: 3, blend_weight: 1, bounded: true }],
+        [PostFxSettings, { overrides: (1 << 8) | (1 << 13), saturation: 0.6, vignette: 0.3 }],
+    ]);
+    return cold;
+    """
+
 [entry luna-renderer::GpuBuffer kind=component]
 summary = "A buffer the renderer keeps across frames."
 fields = [{name = size, type = u32}, {name = usage, type = u32}]
@@ -183,7 +235,7 @@ fields = [
 ]
 
 [entry luna.renderer kind=singleton]
-summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`."
+summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings` and the project's default `luna-renderer::PostFxSettings`."
 
 [entry luna-renderer::Camera kind=component]
 summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."
