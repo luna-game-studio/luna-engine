@@ -580,7 +580,6 @@ fn sync_node(
     r: &UiRichText,
     nodes: &mut HashMap<Entity, Node>,
     effects: &[String],
-    assets: &assets::Assets,
 ) -> (bool, Vec<Entity>) {
     let text = (world.blob_id(TEXT_BLOB))
         .and_then(|id| world.blob(e, id))
@@ -662,7 +661,7 @@ pub(crate) fn sync(world: &mut World) {
             let bar = ensure_bar(world, e);
             // shortcut: every rich text's blob is compared with its parsed text each frame;
             // follow the text blob's change log when texts get long.
-            let (reparsed, found) = sync_node(world, e, &r, &mut nodes, &effects, &assets);
+            let (reparsed, found) = sync_node(world, e, &r, &mut nodes, &effects);
             for t in found {
                 assets::mirror(world, t);
             }
@@ -920,7 +919,7 @@ fn edit<R>(
         let mut assets = docs.assets.lock().unwrap();
         assets.refresh(world);
         let mut nodes = docs.nodes.lock().unwrap();
-        let (_, mut found) = sync_node(world, e, &r, &mut nodes, &effects, &assets);
+        let (_, mut found) = sync_node(world, e, &r, &mut nodes, &effects);
         let lookup = assets::Lookup::new(world);
         let out = f(&lookup, &mut nodes.get_mut(&e).unwrap().doc);
         found.extend(lookup.found.take());

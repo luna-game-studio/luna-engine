@@ -342,7 +342,7 @@ impl Module for UiModule {
         init(ctx.world());
         self.caches.push(input::own_hits(ctx.world()));
         let w = ctx.world();
-        luna_scene::register_kind(w, "theme", UiTheme::NAME)
+        luna_scene::register_kind(w, "theme", style::UiTheme::NAME)
             .map_err(|_| ModuleError::Failed("registering the `theme` kind".into()))?;
         let measures = self
             .measures
