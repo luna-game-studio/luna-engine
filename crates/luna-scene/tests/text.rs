@@ -53,10 +53,22 @@ component! {
 
 const ROCK: &str = "7n6g68cgg2";
 
+/// A project holding `rock.luna`, the asset `ROCK` with its part `lid`.
+fn project() -> String {
+    static WRITTEN: std::sync::Once = std::sync::Once::new();
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("text-project");
+    WRITTEN.call_once(|| {
+        std::fs::create_dir_all(&root).unwrap();
+        let rock = format!("[scene id={ROCK}]\n\n[entity lid]\n");
+        std::fs::write(root.join("rock.luna"), rock).unwrap();
+    });
+    root.to_str().unwrap().to_string()
+}
+
 fn app() -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    app.add_module(AssetsModule::default()).unwrap();
+    app.add_module(AssetsModule::new(project())).unwrap();
     app.world.register::<Body>();
     app.world.register::<Paint>();
     app.world.register::<Timer>();
@@ -215,23 +227,12 @@ fn an_unknown_field_is_an_error_with_its_line_and_the_nearest_name() {
     assert!(err.contains(r#"did you mean "static"?"#), "{err}");
 }
 
-/// The asset `ROCK`, imported from `rock.lvgm`, with its part `lid`.
+/// The asset `ROCK`, loaded from `rock.luna`, with its part `lid`.
 fn rock(app: &mut App) -> (Entity, Entity) {
-    let w = &mut app.world;
-    let id = AssetId {
-        id: luna_format::AssetId::parse(ROCK).unwrap().bits(),
-    };
-    let path = w.intern("rock.lvgm").0;
-    let rock = w.spawn((
-        id,
-        Asset {
-            path,
-            ..Asset::default()
-        },
-    ));
-    let lid = w.intern("lid").0;
-    let lid = w.spawn((Name { name: lid },));
-    w.attach(lid, rock, None).unwrap();
+    let id = luna_format::AssetId::parse(ROCK).unwrap().bits();
+    let rock = luna_scene::load_asset(&mut app.world, id, "").unwrap();
+    assert!(app.world.get::<Asset>(rock).is_some());
+    let lid = app.world.children(rock).next().unwrap();
     (rock, lid)
 }
 
@@ -242,8 +243,8 @@ fn local_references_and_asset_references_resolve() {
     let text = format!(
         "\
 [scene]
-Draw.mesh = @rock.lvgm#{ROCK}
-Draw.parts = [&part, @rock.lvgm#{ROCK}:lid]
+Draw.mesh = @rock.luna#{ROCK}
+Draw.parts = [&part, @rock.luna#{ROCK}:lid]
 
 [entity part]
 Body.shape = &root

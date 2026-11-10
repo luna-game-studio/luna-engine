@@ -4,3 +4,4 @@
 /crates/luna-demo/web/pkg
 __pycache__/
 /crates/luna-demo/web/docs
+.luna-cache/

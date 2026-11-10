@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use luna_abi::status;
 use luna_app::{
-    ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
-    api_facade,
+    ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleCache, ModuleContext,
+    ModuleError, api_facade,
 };
-use luna_ecs::{Entity, Symbol, component};
+use luna_ecs::{Entity, Symbol, World, component};
 use serde_json::{Value, json};
 
 use crate::scene::{self, AssetId, Codecs, Name, PrefabInstance, VALUE_BLOB};
@@ -72,6 +72,9 @@ api_facade! {
 /// Blob name to the name of its codec's API table.
 type Registry = Arc<Mutex<HashMap<String, String>>>;
 
+/// The codec registry of each World's `luna.scene`, for [`codecs`].
+static CODECS: ModuleCache<Mutex<HashMap<String, String>>> = ModuleCache::new();
+
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let world = ctx.world();
     world.register::<AssetId>();
@@ -81,12 +84,13 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register_blob(VALUE_BLOB);
     ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
     let registry = Registry::default();
+    CODECS.set(ctx.world(), &registry);
     let r = registry.clone();
     ctx.provide_api(
         include_str!("../api/luna.scene.codec.v2.luna"),
         move |call| register_codec(&r, call),
     )?;
-    capabilities(ctx, registry)
+    capabilities(ctx)
 }
 
 fn scene_entry(call: &mut ApiCall) -> i32 {
@@ -136,11 +140,14 @@ fn register_codec(registry: &Registry, call: &mut ApiCall) -> i32 {
     status::OK
 }
 
-/// The registered codecs whose tables are provided now.
-fn codecs(app: &App, registry: &Registry) -> Codecs {
+/// The codecs registered with `world`'s `luna.scene` whose tables are provided now.
+pub fn codecs(world: &World) -> Codecs {
+    let Some(registry) = CODECS.get(world) else {
+        return Codecs::new();
+    };
     let r = registry.lock().unwrap_or_else(PoisonError::into_inner);
     r.iter()
-        .filter_map(|(blob, api)| Some((blob.clone(), app.api(api)?)))
+        .filter_map(|(blob, api)| Some((blob.clone(), luna_app::provided_api(world, api)?)))
         .collect()
 }
 
@@ -163,13 +170,19 @@ fn required(args: &Value, key: &str) -> Result<Entity, CapError> {
 const EXAMPLE_SCENE: &str =
     "[scene]\nTransform.translation = (0, 1, 0)\n\n[entity lid]\nVisibility\n";
 
-fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), ModuleError> {
+/// The project of `luna.assets`, which the path forms need.
+fn project(app: &App) -> Result<crate::database::Shared, CapError> {
+    crate::database::get(&app.world).ok_or_else(|| {
+        CapError::Failed("`path` needs `luna.assets`, which knows the project's files".into())
+    })
+}
+
+fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let entity_prop = json!({ "type": "integer", "minimum": 1 });
-    let r = registry.clone();
     ctx.capability(
         CapabilityDesc {
             title: "Load scene".into(),
-            summary: "Spawns a scene from its text or binary form and returns its root.".into(),
+            summary: "Spawns a scene from its text, its binary form or a project file and returns its root.".into(),
             description: "`scene` is an entity file as text: the header section `[scene]` (or \
                           `[scene id=7n6g68cgg2]`, or a data kind's header) is the root, and \
                           `[entity name parent=…]` sections are the other entities, children of \
@@ -179,24 +192,27 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                           a blob (`shape = {kind = box, half_extents = (1, 1, 1)}` through its \
                           codec, a string, or `base64\"…\"`). Entity fields take `&name` (an \
                           entity of the file, `&root` for the root), `@path#id` or \
-                          `@path#id:part/path` (an asset already in the World by its \
-                          `luna-scene::AssetId`), or `none`. Every entity gets `luna-scene::Name`. \
-                          Or `scene` is a binary scene as a byte array. The root is attached under \
+                          `@path#id:part/path` (an asset by its `luna-scene::AssetId`, loaded \
+                          from the project by `luna.assets` when it is not in the World yet; an \
+                          id the project does not know falls back to the path), or `none`. Every \
+                          entity gets `luna-scene::Name`. Or `scene` is a binary scene as a byte \
+                          array, or `path` names an entity file of the project (`luna.assets`), \
+                          which loads as a new tree each time. The root is attached under \
                           `parent` when given. When the root carries `luna-ecs::Prefab`, every \
                           loaded entity does, so queries skip them until `luna.scene.v1` \
                           `instantiate` copies them. INVALID lists every error of the text with \
                           its line and column."
                 .into(),
-            keywords: ["scene", "prefab", "level", "load", "spawn", "text", "luna"]
+            keywords: ["scene", "prefab", "level", "load", "spawn", "text", "luna", "file"]
                 .map(String::from)
                 .to_vec(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "scene": { "type": ["string", "array"] },
+                    "path": { "type": "string" },
                     "parent": entity_prop,
                 },
-                "required": ["scene"],
             }),
             output_schema: Some(
                 json!({ "type": "object", "properties": { "root": { "type": "integer" } } }),
@@ -209,27 +225,42 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
         },
         move |app, args| {
             let parent = entity(&args, "parent")?;
-            let bytes = match &args["scene"] {
-                Value::Array(a) => a
+            let text = match (&args["scene"], &args["path"]) {
+                (Value::Null, Value::String(path)) => {
+                    let root = crate::database::lock(&project(app)?).root.clone();
+                    let path = crate::database::normalize(path)?;
+                    let bytes = crate::database::read(&root, &path)?;
+                    Some((String::from_utf8_lossy(&bytes).into_owned(), path))
+                }
+                (Value::String(text), Value::Null) => Some((text.clone(), String::new())),
+                (Value::Array(_), Value::Null) => None,
+                _ => {
+                    return Err(CapError::InvalidArgs(
+                        "give `scene` (text or a byte array) or `path`".into(),
+                    ));
+                }
+            };
+            let bytes = match text {
+                Some((text, path)) => {
+                    let at = |e: &luna_format::Error| match path.as_str() {
+                        "" => e.to_string(),
+                        p => format!("{p}:{e}"),
+                    };
+                    let doc = luna_format::parse(&text).map_err(|e| CapError::InvalidArgs(at(&e)))?;
+                    read_scene(&app.world, &doc, &codecs(&app.world)).map_err(|errors| {
+                        let lines: Vec<String> = errors.iter().map(at).collect();
+                        CapError::InvalidArgs(lines.join("\n"))
+                    })?
+                }
+                None => args["scene"]
+                    .as_array()
+                    .unwrap()
                     .iter()
                     .map(|b| b.as_u64().filter(|&b| b < 256).map(|b| b as u8))
                     .collect::<Option<Vec<u8>>>()
                     .ok_or_else(|| {
                         CapError::InvalidArgs("a binary scene is a byte array".into())
                     })?,
-                Value::String(text) => {
-                    let doc = luna_format::parse(text)
-                        .map_err(|e| CapError::InvalidArgs(e.to_string()))?;
-                    read_scene(&app.world, &doc, &codecs(app, &r)).map_err(|errors| {
-                        let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-                        CapError::InvalidArgs(lines.join("\n"))
-                    })?
-                }
-                _ => {
-                    return Err(CapError::InvalidArgs(
-                        "`scene` must be scene text or a byte array".into(),
-                    ));
-                }
             };
             let root = scene::load(&mut app.world, &bytes, parent)?;
             Ok(json!({ "root": root.to_bits() }))
@@ -238,21 +269,32 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
     ctx.capability(
         CapabilityDesc {
             title: "Save scene".into(),
-            summary: "Writes an entity and its descendants as a scene.".into(),
+            summary: "Writes an entity and its descendants as a scene, or into a project file."
+                .into(),
             description: "Returns the tree of `root` as entity-file text in canonical form (the \
                           form `scene.load` reads): entities in pre-order under their \
                           `luna-scene::Name`s or generated unique names, fields at their default, \
                           outputs, `Hierarchy` and `Name` left out, references outside the tree \
-                          as `@path#id` when they point at an asset or a named part of one, else \
-                          left out. With `binary`, the binary form as a byte array, which also \
-                          keeps outputs. NOT_FOUND for a missing entity."
+                          as `@path#id` when they point at an asset or a named part of one (the \
+                          path where the project has the asset now), else left out. With \
+                          `binary`, the binary form as a byte array, which also keeps outputs. \
+                          With `path`, writes the text to that `.luna` file of the project \
+                          (`luna.assets`) instead and returns `{path, id}`: a file that exists \
+                          keeps its id and the comments of its sections and lines that are still \
+                          there; a new file gets the root's `luna-scene::AssetId` unless another \
+                          file has it, else a new id. NOT_FOUND for a missing entity; FAILED in \
+                          the browser, which has no project files."
                 .into(),
-            keywords: ["scene", "prefab", "save", "export", "text", "luna"]
+            keywords: ["scene", "prefab", "save", "export", "text", "luna", "file"]
                 .map(String::from)
                 .to_vec(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "root": entity_prop, "binary": { "type": "boolean" } },
+                "properties": {
+                    "root": entity_prop,
+                    "path": { "type": "string" },
+                    "binary": { "type": "boolean" },
+                },
                 "required": ["root"],
             }),
             idempotent: true,
@@ -271,8 +313,15 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                 return Err(luna_ecs::EcsError::DeadEntity(root).into());
             }
             let doc =
-                write_scene(&app.world, root, &codecs(app, &registry)).map_err(CapError::Failed)?;
-            Ok(json!(luna_format::write(&doc)))
+                write_scene(&app.world, root, &codecs(&app.world)).map_err(CapError::Failed)?;
+            match &args["path"] {
+                Value::String(path) => {
+                    let db = project(app)?;
+                    let (path, id) = crate::database::save(&app.world, &db, path, doc, true)?;
+                    Ok(json!({ "path": path, "id": id.map(|id| AssetId { id }.to_string()) }))
+                }
+                _ => Ok(json!(luna_format::write(&doc))),
+            }
         },
     )
 }

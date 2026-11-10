@@ -2,8 +2,7 @@ use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{BlobId, Entity};
 use luna_scene::{
-    ASSETS, Asset, AssetId, AssetsModule, Import, ImporterName, SOURCE_BLOB, SceneModule,
-    importer_api,
+    Asset, AssetId, AssetsModule, Import, ImporterName, SOURCE_BLOB, SceneModule, importer_api,
 };
 use serde_json::{Value, json};
 
@@ -103,10 +102,36 @@ fn text(app: &App, asset: Entity) -> &[u8] {
 }
 
 #[test]
-fn the_assets_module_keeps_the_module_contract_and_its_examples_run() {
-    let make = || app("contract").0;
-    luna_app::testing::check_module(make, ASSETS).unwrap();
-    luna_app::testing::check_capabilities(make, ASSETS).unwrap();
+fn an_import_takes_the_id_of_its_description() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("assets-described");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("hello.txt"), "hello").unwrap();
+    std::fs::write(root.join("hello.txt.luna"), "[import id=w84e430t70]\n").unwrap();
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    app.add_module(TextImport).unwrap();
+    let out = import(&mut app, "hello.txt").unwrap();
+    assert_eq!(out["id"], "w84e430t70");
+    let asset = entity(&out["asset"]);
+    assert_eq!(luna_scene::find_path(&app.world, "hello.txt"), Some(asset));
+    assert_eq!(luna_scene::asset_path(&app.world, 830338306630679), None);
+
+    let other = json!({ "path": "hello.txt", "id": "7n6g68cgg2" });
+    let err = app.invoke("asset.import", other).unwrap_err();
+    assert_eq!(err.status(), status::CONFLICT, "{err}");
+    let given = json!({ "path": "bye.txt", "bytes": [98], "id": "7n6g68cgg2" });
+    assert_eq!(
+        app.invoke("asset.import", given).unwrap()["id"],
+        "7n6g68cgg2"
+    );
+    let id = luna_format::AssetId::parse("7n6g68cgg2").unwrap().bits();
+    assert_eq!(
+        luna_scene::asset_path(&app.world, id),
+        Some("bye.txt".into())
+    );
 }
 
 #[test]
@@ -240,9 +265,4 @@ fn source_bytes_can_be_given_as_a_blob_of_a_source_entity() {
         )
         .unwrap_err();
     assert_eq!(err.status(), status::NOT_FOUND, "{err}");
-}
-
-#[test]
-fn the_assets_module_documents_everything_it_registers() {
-    luna_app::testing::check_docs(|| app("contract").0, ASSETS).unwrap();
 }

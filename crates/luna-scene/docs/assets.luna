@@ -1,25 +1,96 @@
-// luna.assets: importing source files into the World through importer API tables.
+// luna.assets: the project's asset files by id and path, loading them, importers and the
+// capabilities over the files.
 [docs]
+
+[entry op.assets.edit_files kind=operation]
+summary = "Read, change and write the project's asset files, and keep their references working."
+keywords = ["asset", "file", "project", "save", "move", "check", "资源", "文件"]
+goal = "The project's `.luna` files change through the engine, which keeps ids, path hints and canonical form."
+steps = [
+    "List the project's assets with `asset.list` and read one with `asset.get` (by `id` or `path`): its text, references and referrers.",
+    "Check new text with `asset.check { path, text }`, then write it with `asset.save`; a new file gets an id.",
+    "Move or rename a file with `asset.move`; references keep working by id and their path hints are rewritten.",
+    "After files moved outside the engine, `asset.check { fix: true }` scans again and rewrites stale path hints.",
+    "Load an asset by id with `luna.assets.v1` `load`, or extract an entity into a file of its own with `asset.create`.",
+]
+refs = [asset.list, asset.get, asset.save, asset.check, asset.move, asset.create, luna.assets.v1.load]
+
+[example lang=eval title="Write a material file and load it by its id"]
+code = """
+    const saved = luna.invoke("asset.save", {
+        path: "materials/blue.luna",
+        text: "[material]\\nMaterial.base_color = #2050d0\\n",
+    });
+    return saved.id;
+    """
+
+[entry luna.assets kind=singleton]
+summary = "The assets module's singleton: blob `luna-scene::kinds` lists the data kinds, one `kind component` per line."
 
 [entry asset.import kind=capability]
 summary = "Imports a source file into an asset entity, unless it is up to date."
 
+[entry asset.list kind=capability]
+summary = "Lists the project's assets: ids, paths, kinds and whether they are loaded."
+
+[entry asset.get kind=capability]
+summary = "Reads an asset's file: its canonical text, kind, references and referrers."
+
+[entry asset.save kind=capability]
+summary = "Checks `.luna` text and writes it to a project file in canonical form."
+
+[entry asset.check kind=capability]
+summary = "Reports the errors of project files or `.luna` text without writing; fixes path hints on request."
+
+[entry asset.move kind=capability]
+summary = "Moves or renames a project file with its description and rewrites path hints."
+
+[entry asset.remove kind=capability]
+summary = "Deletes a project file with its description and reports references left dangling."
+
+[entry asset.create kind=capability]
+summary = "Extracts an entity and its subtree into a new data-asset file and points references at it."
+
 [entry luna-scene::Asset kind=component]
-summary = "An imported asset."
-details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `luna-scene::AssetId` comes from its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`, `path` the source's path below the asset root, which scene files write beside the id when they reference the asset (`@sphere.lvgm#1ctbmfes5h`)."
+summary = "An asset: an entity loaded from a file of the project, or imported from a source."
+details = "An asset: an entity loaded from a file of the project, or imported from a source. `kind` is the symbol of the file's kind (`scene`, `material`, `import`, …); `importer` the symbol of the importer's API table name and `version` the importer version that wrote the imported form (`u32::MAX` and 0 for an entity file); `key` the FNV-1a 128 hash of the file's bytes (most significant word first); `state` `Asset::READY` (1) or `Asset::FAILED` (2). Its id is its `luna-scene::AssetId`; where its file is, the project's index knows (`luna.assets.v1`)."
 fields = [
+    {name = kind, type = u32},
     {name = importer, type = u32},
     {name = version, type = u32},
-    {name = hash, type = "u32[4]"},
+    {name = key, type = "u32[4]"},
     {name = state, type = u32},
-    {name = path, type = u32},
 ]
 
 [entry luna.assets.v1.register_kind kind=api]
 summary = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component`."
-details = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component` (its full name): a file whose header is `[<kind> …]` loads only when its root has that component, and `scene.save` writes a root holding it with that header. The kinds are listed in blob `luna-scene::kinds` of the `luna.assets` singleton, one `kind component` per line. A later registration of the same kind replaces it. `INVALID` for `scene` or a name with a space, `NOT_FOUND` if a symbol is not interned."
+details = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component` (its full name): a file whose header is `[<kind> …]` loads only when its root has that component, and `scene.save` writes a root holding it with that header. The kinds are listed in blob `luna-scene::kinds` of the `luna.assets` singleton, one `kind component` per line. A later registration of the same kind replaces it. `INVALID` for `scene` or a name with a space, `NOT_FOUND` if a symbol is not interned. `luna.renderer` registers `material`, `luna.platform` `input` and `luna.ui` `theme` when `luna.assets` is loaded before them."
 params = [{name = kind, type = u32}, {name = component, type = u32}]
 returns = "luna-scene::Empty"
+
+[entry luna.assets.v1.find kind=api]
+summary = "The asset entity with an id, when it is loaded or imported; never loads."
+details = "The asset entity with id `id` (below 2^50) when it is loaded or imported; when the project has no file with that id and `path` (a symbol, `u32::MAX` for none) is given, the asset of that path instead. `NOT_FOUND` when neither is in the World: `load` loads it. Callable from chunks."
+params = [{name = id, type = u64}, {name = path, type = u32}]
+returns = "luna-scene::AssetEntity"
+
+[entry luna.assets.v1.find_path kind=api]
+summary = "The asset entity of a project path, when it is loaded or imported; never loads."
+details = "The asset entity of the file at the path named by symbol `path` (relative to the project root; a source's path for an imported source) when it is loaded or imported. `NOT_FOUND` otherwise. Rich text finds its fonts and images this way."
+params = [{name = path, type = u32}]
+returns = "luna-scene::AssetEntity"
+
+[entry luna.assets.v1.load kind=api]
+summary = "The asset entity with an id, loaded from the project's files when it is not in the World."
+details = "The asset entity with id `id`, loaded from the project when it is not in the World: an entity file is read once and shared, a `scene` tagged `luna-ecs::Prefab`, a data kind live, and the assets it references are loaded the same way (the asset counts as loaded before them, so files that reference each other load); a source is imported. An id the project does not know falls back to the file at the path named by symbol `path` (`u32::MAX` for none), with a warning. `NOT_FOUND` when no file has the id or the path; `FAILED` when the file does not load, with the reason in the log."
+params = [{name = id, type = u64}, {name = path, type = u32}]
+returns = "luna-scene::AssetEntity"
+
+[entry luna.assets.v1.load_path kind=api]
+summary = "The asset of a project path, loaded or imported when it is not in the World."
+details = "The asset of the file at the path named by symbol `path` (relative to the project root), loaded or imported as `load` does when it is not in the World. `NOT_FOUND` when no file is there; `FAILED` when it does not load, with the reason in the log."
+params = [{name = path, type = u32}]
+returns = "luna-scene::AssetEntity"
 
 [entry luna.assets.importer.v1.register kind=api]
 summary = "Makes the API table named by symbol `importer` the importer of source files whose extension (lowercase, without the dot) is symbol `extension`."

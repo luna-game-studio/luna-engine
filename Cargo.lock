@@ -2831,6 +2831,7 @@ name = "luna-scene"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
+ "log",
  "luna-abi",
  "luna-app",
  "luna-ecs",

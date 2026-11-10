@@ -321,26 +321,50 @@ impl Api {
     }
 }
 
-/// The enabled providers, one per API name.
+/// The enabled providers, one per API name. The list is shared with [`provided_api`], which
+/// finds it from the App's World.
 #[derive(Default)]
 pub(crate) struct ApiBroker {
-    providers: Vec<Api>,
+    providers: Arc<std::sync::RwLock<Vec<Api>>>,
+}
+
+static PROVIDED: crate::ModuleCache<std::sync::RwLock<Vec<Api>>> = crate::ModuleCache::new();
+
+/// The enabled provider of API table `name` in the App whose World is `world`, for code that
+/// holds only the World (an API entry, a system) and needs a table it cannot name in advance:
+/// the blob codecs of `luna.scene`, the importers of `luna.assets`. Like [`crate::App::api`] it
+/// does not make the caller depend on the provider, so the handle must not be kept past the
+/// call that looked it up.
+pub fn provided_api(world: &World, name: &str) -> Option<Api> {
+    let providers = PROVIDED.get(world)?;
+    let p = providers.read().unwrap_or_else(|e| e.into_inner());
+    p.iter().find(|p| p.name() == name).cloned()
 }
 
 impl ApiBroker {
+    /// Makes [`provided_api`] find these providers from `world`.
+    pub(crate) fn publish(&self, world: &World) {
+        PROVIDED.set(world, &self.providers);
+    }
+
+    fn list(&self) -> std::sync::RwLockReadGuard<'_, Vec<Api>> {
+        self.providers.read().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn insert(
         &mut self,
         module: &str,
         desc: ApiDesc,
         imp: Box<ApiFn>,
     ) -> Result<(), ModuleError> {
-        if let Some(p) = self.providers.iter().find(|p| p.name() == desc.name) {
+        let mut providers = self.providers.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = providers.iter().find(|p| p.name() == desc.name) {
             return Err(ModuleError::DuplicateApi {
                 api: desc.name,
                 owner: p.0.module.clone(),
             });
         }
-        self.providers.push(Api(Arc::new(Provider {
+        providers.push(Api(Arc::new(Provider {
             module: module.to_string(),
             desc,
             imp,
@@ -351,30 +375,34 @@ impl ApiBroker {
 
     /// The enabled provider of `name` at `minor` or later.
     pub(crate) fn get(&self, name: &str, minor: u32) -> Option<Api> {
-        let p = self.providers.iter().find(|p| p.name() == name)?;
-        (p.0.desc.minor >= minor).then(|| p.clone())
+        let p = self.list().iter().find(|p| p.name() == name)?.clone();
+        (p.0.desc.minor >= minor).then_some(p)
     }
 
     /// The modules whose provided entries panicked.
     pub(crate) fn panicked(&self) -> Vec<String> {
-        let panicked = self.providers.iter().map(|p| &p.0);
+        let list = self.list();
+        let panicked = list.iter().map(|p| &p.0);
         let panicked = panicked.filter(|p| p.panicked.load(Ordering::Acquire));
         panicked.map(|p| p.module.clone()).collect()
     }
 
     /// The descriptions of the tables `module` provides.
     pub(crate) fn descriptions(&self, module: &str) -> Vec<Value> {
-        let tables = self.providers.iter().filter(|p| p.0.module == module);
+        let list = self.list();
+        let tables = list.iter().filter(|p| p.0.module == module);
         tables.map(|p| p.description().clone()).collect()
     }
 
     pub(crate) fn remove_module(&mut self, module: &str) {
-        self.providers.retain(|p| p.0.module != module);
+        let mut providers = self.providers.write().unwrap_or_else(|e| e.into_inner());
+        providers.retain(|p| p.0.module != module);
     }
 
     /// `<table>.<entry>` for every entry of the tables `module` provides.
     pub(crate) fn entry_ids(&self, module: &str) -> Vec<String> {
-        let tables = self.providers.iter().map(|p| &p.0);
+        let list = self.list();
+        let tables = list.iter().map(|p| &p.0);
         let tables = tables.filter(|p| p.module == module);
         let ids = tables.flat_map(|p| {
             let table = &p.desc.name;

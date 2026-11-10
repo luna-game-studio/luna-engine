@@ -15,14 +15,19 @@
 
 mod api;
 mod assets;
+mod database;
+mod index;
 mod scene;
 mod text;
 
-pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
-pub use assets::{
-    ASSETS, Asset, AssetsModule, Import, ImporterName, KindName, SOURCE_BLOB, assets_api,
-    importer_api, path_asset_id,
+pub use api::{
+    CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, codecs, scene_api,
 };
+pub use assets::{
+    ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetsModule, Import, ImporterName, KindName,
+    SOURCE_BLOB, assets_api, importer_api, register_kind,
+};
+pub use database::{asset_path, find, find_path, load_asset, load_path, path_asset_id};
 pub use scene::{
     ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
     instantiate, load, save,

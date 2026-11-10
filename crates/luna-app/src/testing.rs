@@ -207,6 +207,8 @@ pub const VERBS: &[&str] = &[
     // Running an agent's code against the engine is none of the verbs above.
     "eval",
     "stats",
+    // Validating without an effect is neither a get nor a describe.
+    "check",
 ];
 
 /// Areas named other than their module's short name, and the module that owns each.

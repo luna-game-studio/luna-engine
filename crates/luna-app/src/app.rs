@@ -137,6 +137,7 @@ impl App {
                 next: 0,
             },
         };
+        app.apis.publish(&app.world);
         app.add_module(CoreModule)
             .expect("the core module always loads");
         let requests = app.world.channel_id(crate::InvokeRequest::NAME).unwrap();

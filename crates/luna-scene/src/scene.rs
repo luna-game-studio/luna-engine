@@ -11,8 +11,6 @@ use luna_ecs::{
     World, component,
 };
 
-use crate::assets::Asset;
-
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
 /// text in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way,
 /// both taking a [`BlobRef`].
@@ -214,15 +212,13 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
                 else {
                     continue;
                 };
-                let path = world
-                    .get::<Asset>(asset)
-                    .and_then(|a| world.symbol_name(Symbol(a.path)));
+                let id = world.get::<AssetId>(asset).unwrap().id;
                 refs.push(AssetRef {
                     component: desc.name.clone(),
                     field: field.to_string(),
                     element,
-                    id: world.get::<AssetId>(asset).unwrap().id,
-                    path: path.unwrap_or_default().to_string(),
+                    id,
+                    path: crate::database::asset_path(world, id).unwrap_or_default(),
                     part,
                 });
             }
@@ -313,14 +309,14 @@ fn keep_outside_references(world: &mut World, from: Entity, copy: Entity) {
 }
 
 /// Spawns a binary scene as new entities and points the fields it names by asset id at those
-/// assets. Spawns nothing when an id or part matches no entity.
+/// assets ([`crate::load_asset`]: the asset entity, loaded from the project when it is not
+/// yet). Spawns nothing when an id or part matches no entity.
 fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
-    let loaded: Vec<Entity> = world
-        .load_remapped(scene)?
-        .into_iter()
-        .map(|p| p.1)
-        .collect();
-    if let Err(e) = resolve_refs(world, &loaded) {
+    let loaded = spawn_tree(world, scene)?;
+    let resolved = resolve_refs(world, &loaded, &mut |w, id, hint| {
+        crate::database::load_asset(w, id, hint)
+    });
+    if let Err(e) = resolved {
         for &e in &loaded {
             world.despawn(e);
         }
@@ -329,38 +325,47 @@ fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
     Ok(loaded)
 }
 
-fn resolve_refs(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
+/// Spawns a binary scene as new entities, leaving its asset references unresolved.
+pub(crate) fn spawn_tree(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
+    Ok(world
+        .load_remapped(scene)?
+        .into_iter()
+        .map(|p| p.1)
+        .collect())
+}
+
+/// Finds the asset of an id and a path hint, loading it if needed; the message says why not.
+pub(crate) type Resolve<'a> = dyn FnMut(&mut World, u64, &str) -> Result<Entity, String> + 'a;
+
+/// Points the entity fields that blob [`ASSET_REFS_BLOB`] of `loaded` names at the assets
+/// `resolve` finds, then down their children by [`Name`], and drops the blobs.
+pub(crate) fn resolve_refs(
+    world: &mut World,
+    loaded: &[Entity],
+    resolve: &mut Resolve,
+) -> Result<(), EcsError> {
     let Some(blob) = world.blob_id(ASSET_REFS_BLOB) else {
         return Ok(());
     };
     let bad = EcsError::InvalidSnapshot;
-    let mut by_id: Option<BTreeMap<u64, Entity>> = None;
     for &e in loaded {
         let Some(bytes) = world.blob(e, blob) else {
             continue;
         };
         let refs = read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
         world.remove_blob(e, blob);
-        let by_id = by_id.get_or_insert_with(|| {
-            let mut all = BTreeMap::new();
-            world
-                .query::<(Entity, &AssetId)>()
-                .for_each(world, |(e, a)| {
-                    all.insert(a.id, e);
-                });
-            all
-        });
         for r in refs {
-            let target = by_id.get(&r.id).and_then(|&a| {
-                r.part
-                    .split('/')
-                    .filter(|s| !s.is_empty())
-                    .try_fold(a, |at, name| {
-                        world
-                            .children(at)
-                            .find(|&c| name_of(world, c) == Some(name))
-                    })
-            });
+            let asset = resolve(world, r.id, &r.path)
+                .map_err(|m| bad(format!("no asset is {}: {m}", r.text())))?;
+            let target = r
+                .part
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .try_fold(asset, |at, name| {
+                    world
+                        .children(at)
+                        .find(|&c| name_of(world, c) == Some(name))
+                });
             let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
             let at = world
                 .component_id_by_name(&r.component)
