@@ -1,0 +1,19 @@
+# The multi-World models prototype: child Worlds, each a whole App owned by an entity of the host
+# App, built on today's engine with no engine change. Standalone: not part of the engine workspace. Build output goes to the
+# repo's `target/` (`.cargo/config.toml`).
+[workspace]
+
+[package]
+name = "multi-world-models"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+luna-app = { path = "../../crates/luna-app" }
+luna-ecs = { path = "../../crates/luna-ecs" }
+serde_json = "1"
+
+[dev-dependencies]
+luna-script = { path = "../../crates/luna-script" }
