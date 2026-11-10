@@ -155,7 +155,12 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(entity: Entity, pose: GlobalTransform, volume: PostFxVolume, settings: PostFxSettings) -> Entry {
+    fn new(
+        entity: Entity,
+        pose: GlobalTransform,
+        volume: PostFxVolume,
+        settings: PostFxSettings,
+    ) -> Entry {
         let (scale, _, _) = pose.to_scale_rotation_translation();
         let scale = scale.abs();
         let min_scale = scale.min_element().max(1e-6);
@@ -252,7 +257,8 @@ impl PostFxVolumes {
                 .copied()
                 .zip(render_pose(registry, entity)),
         );
-        let entry = found.map(|(volume, (settings, pose))| Entry::new(entity, pose, volume, settings));
+        let entry =
+            found.map(|(volume, (settings, pose))| Entry::new(entity, pose, volume, settings));
         match (self.entries.iter().position(|e| e.entity == entity), entry) {
             (Some(i), Some(e)) => self.entries[i] = e,
             (Some(i), None) => {
@@ -266,8 +272,11 @@ impl PostFxVolumes {
     /// The settings a view at `eye` renders with, and how many volumes blended into them.
     pub(crate) fn resolve(&mut self, defaults: PostFxSettings, eye: Vec3) -> (PostFxSettings, u32) {
         self.candidates.clear();
-        self.candidates
-            .extend(self.entries.iter().filter_map(|e| Some((e.weight(eye)?, *e))));
+        self.candidates.extend(
+            self.entries
+                .iter()
+                .filter_map(|e| Some((e.weight(eye)?, *e))),
+        );
         self.candidates.sort_unstable_by(|a, b| a.1.order(&b.1));
         let mut settings = defaults;
         for (weight, entry) in &self.candidates {
@@ -282,17 +291,37 @@ impl PostFxSettings {
     /// mode once the weight reaches one half.
     fn blend(&mut self, other: &PostFxSettings, weight: f32) {
         let bit = |f: u32| other.overrides & f != 0;
-        let mut lerp = |dst: &mut f32, src: f32, f: u32| {
+        let lerp = |dst: &mut f32, src: f32, f: u32| {
             if bit(f) {
                 *dst += (src - *dst) * weight;
             }
         };
-        lerp(&mut self.bloom_intensity, other.bloom_intensity, Self::BLOOM_INTENSITY);
-        lerp(&mut self.bloom_threshold, other.bloom_threshold, Self::BLOOM_THRESHOLD);
-        lerp(&mut self.bloom_threshold_knee, other.bloom_threshold_knee, Self::BLOOM_THRESHOLD_KNEE);
+        lerp(
+            &mut self.bloom_intensity,
+            other.bloom_intensity,
+            Self::BLOOM_INTENSITY,
+        );
+        lerp(
+            &mut self.bloom_threshold,
+            other.bloom_threshold,
+            Self::BLOOM_THRESHOLD,
+        );
+        lerp(
+            &mut self.bloom_threshold_knee,
+            other.bloom_threshold_knee,
+            Self::BLOOM_THRESHOLD_KNEE,
+        );
         lerp(&mut self.bloom_clamp, other.bloom_clamp, Self::BLOOM_CLAMP);
-        lerp(&mut self.bloom_base_mix, other.bloom_base_mix, Self::BLOOM_BASE_MIX);
-        lerp(&mut self.bloom_high_mix, other.bloom_high_mix, Self::BLOOM_HIGH_MIX);
+        lerp(
+            &mut self.bloom_base_mix,
+            other.bloom_base_mix,
+            Self::BLOOM_BASE_MIX,
+        );
+        lerp(
+            &mut self.bloom_high_mix,
+            other.bloom_high_mix,
+            Self::BLOOM_HIGH_MIX,
+        );
         lerp(&mut self.exposure, other.exposure, Self::EXPOSURE);
         lerp(&mut self.saturation, other.saturation, Self::SATURATION);
         lerp(&mut self.contrast, other.contrast, Self::CONTRAST);
@@ -300,7 +329,11 @@ impl PostFxSettings {
         lerp(&mut self.gain, other.gain, Self::GAIN);
         lerp(&mut self.offset, other.offset, Self::OFFSET);
         lerp(&mut self.vignette, other.vignette, Self::VIGNETTE);
-        lerp(&mut self.vignette_shape, other.vignette_shape, Self::VIGNETTE_SHAPE);
+        lerp(
+            &mut self.vignette_shape,
+            other.vignette_shape,
+            Self::VIGNETTE_SHAPE,
+        );
         if bit(Self::TONEMAP) && weight >= 0.5 {
             self.tonemap = other.tonemap;
         }

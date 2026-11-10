@@ -43,6 +43,25 @@ struct View {
     shadow: vec4f,
 }
 
+// What the post-process effects of one view do, folded from the project defaults and the volumes
+// that reach its eye.
+struct PostFx {
+    // bloom intensity (0 turns it off), luminance threshold, threshold knee, highlight clamp
+    bloom: vec4f,
+    // base mip mix, high mip mix, mip 0 width, mip count
+    bloom_mips: vec4f,
+    // exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), saturation, contrast
+    tone: vec4f,
+    // gamma, gain, offset, vignette intensity
+    grade: vec4f,
+    // vignette shape, unused, unused, unused
+    extra: vec4f,
+}
+
+fn luminance(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
 struct Cluster {
     vertex_offset: u32,
     triangle_offset: u32,
@@ -1049,10 +1068,53 @@ const TONEMAP: &str = r#"
 @group(0) @binding(5) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(6) var<storage, read> clusters: array<Cluster>;
 @group(0) @binding(7) var<storage, read> groups: array<Group>;
+@group(0) @binding(8) var<storage, read> post: PostFx;
+@group(0) @binding(9) var bloom: texture_2d<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+}
+
+// Hable's curve with the constants the neutral tone mapping mode uses.
+fn neutral_curve(x: vec3f) -> vec3f {
+    let a = 0.2;
+    let b = 0.29;
+    let c = 0.24;
+    let d = 0.272;
+    let e = 0.02;
+    let f = 0.3;
+    return ((x * (a * x + c * b) + d * e) / (x * (a * x + b) + d * f)) - e / f;
+}
+
+fn neutral(x: vec3f) -> vec3f {
+    let white_scale = vec3f(1.0) / neutral_curve(vec3f(5.3));
+    return saturate(neutral_curve(x * white_scale) * white_scale);
+}
+
+fn tone_map(x: vec3f, mode: u32) -> vec3f {
+    switch mode {
+        case 1u: { return neutral(x); }
+        case 2u: { return saturate(x); }
+        default: { return aces(x); }
+    }
+}
+
+// Colour grading in linear light before tone mapping: saturation about the luma, contrast about
+// middle grey, then gamma, gain and offset.
+fn grade(c: vec3f) -> vec3f {
+    let l = luminance(c);
+    var x = max(mix(vec3f(l), c, post.tone.z), vec3f(0.0));
+    x = pow(x * (1.0 / 0.18), vec3f(post.tone.w)) * 0.18;
+    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(post.grade.x, 1e-4)));
+    return x * post.grade.y + post.grade.z;
+}
+
+// Darkens towards the corners: 1 in the middle, `1 - intensity` in the corners.
+fn vignette(uv: vec2f) -> f32 {
+    let c = uv * (vec2f(1.0) - uv);
+    let shape = pow(max(c.x * c.y * 16.0, 0.0), max(post.extra.x, 1e-3));
+    return mix(1.0, shape, clamp(post.grade.w, 0.0, 1.0));
 }
 
 fn hash_color(x: u32) -> vec3f {
@@ -1062,29 +1124,177 @@ fn hash_color(x: u32) -> vec3f {
     return vec3f(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0;
 }
 
-// The output holds sRGB-encoded values.
+// The output holds sRGB-encoded values. Bloom, exposure, grading and the vignette apply to the
+// lit view only: a debug view shows data, not a look.
 @fragment
 fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
-    var color = aces(textureLoad(hdr, p, 0).rgb);
-    if id != NO_TRIANGLE {
-        switch view.counts.z {
-            case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
-            case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
-            case 3u, 4u: {
-                if id == DYNAMIC_MESH {
-                    color = textureLoad(albedo_metal, p, 0).rgb;
-                } else if view.counts.z == 3u {
-                    color = hash_color(visible[id >> 7u].y);
-                } else {
-                    color = hash_color(groups[clusters[visible[id >> 7u].y].group].depth + 7u);
+    var color = textureLoad(hdr, p, 0).rgb;
+    if view.counts.z == 0u {
+        if post.bloom.x > 0.0 {
+            let half_size = textureDimensions(bloom);
+            color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
+        }
+        color *= exp2(post.tone.x);
+        color = grade(color);
+        color = tone_map(color, u32(post.tone.y));
+        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
+        color *= vignette(uv);
+    } else {
+        color = aces(color);
+        if id != NO_TRIANGLE {
+            switch view.counts.z {
+                case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
+                case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
+                case 3u, 4u: {
+                    if id == DYNAMIC_MESH {
+                        color = textureLoad(albedo_metal, p, 0).rgb;
+                    } else if view.counts.z == 3u {
+                        color = hash_color(visible[id >> 7u].y);
+                    } else {
+                        color = hash_color(groups[clusters[visible[id >> 7u].y].group].depth + 7u);
+                    }
                 }
+                default: {}
             }
-            default: {}
         }
     }
-    return vec4f(linear_to_srgb(color), 1.0);
+    return vec4f(linear_to_srgb(saturate(color)), 1.0);
+}
+"#;
+
+const BLOOM: &str = r#"
+@group(0) @binding(0) var<storage, read> post: PostFx;
+"#;
+
+// The bloom passes read their textures as module-scope globals, never as function parameters: a
+// texture parameter makes the bindless variant's SPIR-V call types disagree (spirv-val rejects
+// `OpFunctionCall` there), so the filters below are per-pass helpers over the globals.
+
+const BLOOM_BRIGHT: &str = r#"
+@group(0) @binding(1) var hdr: texture_2d<f32>;
+@group(0) @binding(2) var bloom: texture_storage_2d<rgba16float, write>;
+
+fn tap_hdr(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(hdr));
+    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+// Bright pass into mip 0 at half the view's resolution: a 13-tap average weighted by the inverse
+// luminance, so one very bright pixel cannot dominate the mip chain, then Flax's soft-knee
+// threshold.
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(bloom);
+    if (gid.x >= size.x || gid.y >= size.y) { return; }
+    let offsets = array<vec2i, 13>(
+        vec2i(0, 0),
+        vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1),
+        vec2i(-2, 0), vec2i(2, 0), vec2i(0, -2), vec2i(0, 2),
+        vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1),
+    );
+    let weights = array<f32, 13>(
+        4.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    );
+    let center = vec2i(gid.xy) * 2;
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var i = 0; i < 13; i++) {
+        let c = tap_hdr(center + offsets[i]);
+        let w = weights[i] / (1.0 + luminance(c));
+        sum += c * w;
+        weight += w;
+    }
+    let color = sum / max(weight, 1e-6);
+    let threshold = max(post.bloom.y, 0.0);
+    let knee = threshold * max(post.bloom.z, 0.0);
+    let l = luminance(color);
+    var contribution = 0.0;
+    if (l > threshold) {
+        if (knee > 0.0 && l < threshold + knee) {
+            let x = (l - threshold) / knee;
+            contribution = x * x * 0.5;
+        } else {
+            contribution = l - threshold;
+        }
+    }
+    let clamped = min(color * contribution, vec3f(max(post.bloom.w, 0.0)));
+    textureStore(bloom, gid.xy, vec4f(clamped, 1.0));
+}
+"#;
+
+const BLOOM_DOWN: &str = r#"
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+
+fn tap_src(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(src));
+    return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+// A 3 x 3 tent filter (weights 1, 2, 1 per axis).
+fn tent_src(p: vec2i) -> vec3f {
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let w = f32((2 - abs(x)) * (2 - abs(y)));
+            sum += tap_src(p + vec2i(x, y)) * w;
+            weight += w;
+        }
+    }
+    return sum / weight;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(dst);
+    if (gid.x >= size.x || gid.y >= size.y) { return; }
+    textureStore(dst, gid.xy, vec4f(tent_src(vec2i(gid.xy)), 1.0));
+}
+"#;
+
+const BLOOM_UP: &str = r#"
+@group(0) @binding(1) var fine: texture_2d<f32>;
+@group(0) @binding(2) var coarse: texture_2d<f32>;
+@group(0) @binding(3) var dst: texture_storage_2d<rgba16float, write>;
+
+fn tap_fine(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(fine));
+    return textureLoad(fine, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+fn tent_fine(p: vec2i) -> vec3f {
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let w = f32((2 - abs(x)) * (2 - abs(y)));
+            sum += tap_fine(p + vec2i(x, y)) * w;
+            weight += w;
+        }
+    }
+    return sum / weight;
+}
+
+fn tap_coarse(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(coarse));
+    return textureLoad(coarse, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+// Upsamples the coarser bloom into `dst`, mixed by how high in the chain the mip sits: the base
+// mix reaches wide, the high mix keeps the tight core.
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(dst);
+    if (gid.x >= size.x || gid.y >= size.y) { return; }
+    let mip = round(log2(max(post.bloom_mips.z, 1.0) / f32(size.x)));
+    let mips = max(post.bloom_mips.w, 1.0);
+    let fade = select(0.0, mip / (mips - 1.0), mips > 1.0);
+    let mip_weight = mix(post.bloom_mips.x, post.bloom_mips.y, fade);
+    let color = tent_fine(vec2i(gid.xy)) * mip_weight + tap_coarse(vec2i(gid.xy));
+    textureStore(dst, gid.xy, vec4f(color, 1.0));
 }
 "#;
 
@@ -1980,6 +2190,9 @@ const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
 const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
+const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
+const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
+const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
@@ -1992,7 +2205,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 17] = [
+const ALL_PARTS: [&[&str]; 20] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2010,6 +2223,9 @@ const ALL_PARTS: [&[&str]; 17] = [
     LIGHTING_SHADOWED_PARTS,
     DYNAMIC_MESHES_PARTS,
     UI_PARTS,
+    BLOOM_BRIGHT_PARTS,
+    BLOOM_DOWN_PARTS,
+    BLOOM_UP_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2065,6 +2281,15 @@ pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn tonemap(v: Variant) -> Shader {
     variant(v, TONEMAP_PARTS)
+}
+pub(crate) fn bloom_bright(v: Variant) -> Shader {
+    variant(v, BLOOM_BRIGHT_PARTS)
+}
+pub(crate) fn bloom_down(v: Variant) -> Shader {
+    variant(v, BLOOM_DOWN_PARTS)
+}
+pub(crate) fn bloom_up(v: Variant) -> Shader {
+    variant(v, BLOOM_UP_PARTS)
 }
 pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)

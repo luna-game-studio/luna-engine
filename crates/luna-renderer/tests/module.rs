@@ -7,11 +7,12 @@ use luna_scene::{SceneModule, Transform, Visibility};
 use serde_json::json;
 
 fn config() -> RendererConfig {
+    sized_config(32, 24)
+}
+
+fn sized_config(width: u32, height: u32) -> RendererConfig {
     RendererConfig {
-        target: Target::Offscreen {
-            width: 32,
-            height: 24,
-        },
+        target: Target::Offscreen { width, height },
         backend: Backend::Null,
         max_visible_clusters: 1024,
         max_visible_triangles: 1 << 16,
@@ -21,9 +22,15 @@ fn config() -> RendererConfig {
 
 /// A scene with a camera, a light and one sphere instance, rendered once.
 fn scene() -> App {
+    scene_sized(32, 24)
+}
+
+/// `scene` drawing into a `width` x `height` frame.
+fn scene_sized(width: u32, height: u32) -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    app.add_module(RendererModule::new(config())).unwrap();
+    app.add_module(RendererModule::new(sized_config(width, height)))
+        .unwrap();
     let mesh = sphere(&mut app);
     app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
@@ -920,4 +927,92 @@ fn the_procedural_table_describes_the_entries_rust_calls() {
     assert_eq!(f[0]["output"], layout::<MadeMesh>());
     assert_eq!(f[1]["input"], layout::<CheckerTexture>());
     assert_eq!(f[1]["output"], layout::<MadeTexture>());
+}
+
+/// The renderer's default post-process block on its singleton.
+fn post_fx(app: &mut App) -> &mut PostFxSettings {
+    let singleton = app.registry.singleton(RENDERER);
+    app.registry.get_mut::<PostFxSettings>(singleton).unwrap()
+}
+
+#[test]
+fn a_frame_without_post_fx_records_no_bloom_pass() {
+    let mut app = scene();
+    let before = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(before["bloom_passes"], 0);
+    assert!(
+        !live_passes(&mut app)
+            .iter()
+            .any(|p| p.starts_with("bloom_")),
+        "no bloom pass without bloom"
+    );
+}
+
+#[test]
+fn bloom_adds_its_chain_between_the_post_process_slot_and_the_tonemap() {
+    // A 256 x 256 frame has a 128 x 128 bloom chain halved down to 16: 4 mips.
+    let mut app = scene_sized(256, 256);
+    post_fx(&mut app).bloom_intensity = 1.0;
+    app.update();
+    let passes = live_passes(&mut app);
+    let bloom: Vec<&String> = passes.iter().filter(|p| p.starts_with("bloom_")).collect();
+    assert_eq!(
+        bloom
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        "bloom_bright bloom_down_1 bloom_down_2 bloom_down_3 bloom_up_2 bloom_up_1 bloom_up_0"
+    );
+    // The chain sits right before the tonemap and after everything the slot passes drew.
+    let tonemap = passes.iter().position(|p| p == "tonemap").unwrap();
+    assert_eq!(
+        &passes[tonemap - bloom.len()..tonemap],
+        &bloom.iter().map(|p| (*p).clone()).collect::<Vec<_>>()[..]
+    );
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["bloom_passes"], 7, "bright, 3 down, 3 up");
+}
+
+#[test]
+fn render_stats_reports_the_block_the_main_view_rendered_with() {
+    let mut app = scene();
+    post_fx(&mut app).saturation = 0.5;
+    post_fx(&mut app).exposure = 1.5;
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["post_fx"]["saturation"], 0.5);
+    assert_eq!(stats["post_fx"]["exposure"], 1.5);
+    assert_eq!(stats["post_fx_volumes"], 0);
+}
+
+#[test]
+fn a_volume_blends_into_the_frame_only_while_the_camera_stands_in_it() {
+    let mut app = scene();
+    // The scene's camera sits at z = 3.
+    let settings = PostFxSettings {
+        bloom_intensity: 2.0,
+        ..PostFxSettings::overriding(&[PostFxSettings::BLOOM_INTENSITY])
+    };
+    let volume = app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        PostFxVolume {
+            half_extents: [1.0; 3],
+            ..PostFxVolume::default()
+        },
+        settings,
+    ));
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["post_fx_volumes"], 1);
+    assert_eq!(stats["post_fx"]["bloom_intensity"], 2.0);
+    assert!(stats["bloom_passes"].as_u64().unwrap() > 0);
+    // Moving the volume away takes the bloom chain out of the frame again.
+    app.registry
+        .insert(volume, (Transform::from_translation([100.0, 0.0, 0.0]),));
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["post_fx_volumes"], 0);
+    assert_eq!(stats["post_fx"]["bloom_intensity"], 0.0);
+    assert_eq!(stats["bloom_passes"], 0);
 }

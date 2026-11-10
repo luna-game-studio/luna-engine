@@ -22,7 +22,13 @@ fn volume(
 }
 
 /// A box volume whose box is `half` big, unbounded unless `bounded`.
-fn box_volume(half: f32, priority: i32, blend_radius: f32, blend_weight: f32, bounded: bool) -> PostFxVolume {
+fn box_volume(
+    half: f32,
+    priority: i32,
+    blend_radius: f32,
+    blend_weight: f32,
+    bounded: bool,
+) -> PostFxVolume {
     PostFxVolume {
         half_extents: [half; 3],
         priority,
@@ -79,17 +85,32 @@ fn a_volume_changes_only_the_settings_it_marks() {
         },
     );
     // Marks saturation only: the bloom default survives.
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(0.25));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(0.25),
+    );
     let (resolved, blended) = post_fx_at(&mut registry, [0.0; 3]);
     assert_eq!(resolved.saturation, 0.25);
-    assert_eq!(resolved.bloom_intensity, 2.0, "an unmarked field keeps the default");
+    assert_eq!(
+        resolved.bloom_intensity, 2.0,
+        "an unmarked field keeps the default"
+    );
     assert_eq!(blended, 1);
 }
 
 #[test]
 fn a_bounded_volume_reaches_only_a_camera_inside_it() {
     let mut registry = Registry::new();
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 1.0, true), saturation(0.0));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 1.0, true),
+        saturation(0.0),
+    );
     let outside = post_fx_at(&mut registry, [5.0, 0.0, 0.0]);
     assert_eq!(outside.0.saturation, 1.0, "outside: the defaults");
     assert_eq!(outside.1, 0);
@@ -102,7 +123,13 @@ fn a_bounded_volume_reaches_only_a_camera_inside_it() {
 fn the_blend_radius_fades_a_volume_in_from_outside_its_box() {
     let mut registry = Registry::new();
     // Box to x = 1, blending to x = 1 + 4.
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 4.0, 1.0, true), saturation(0.0));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 4.0, 1.0, true),
+        saturation(0.0),
+    );
     // Deep inside: full weight.
     assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.saturation, 0.0);
     // Halfway through the radius: distance 2, weight 0.5, saturation halfway from 1 to 0.
@@ -120,7 +147,10 @@ fn a_bounded_volume_measures_the_distance_along_its_own_axes() {
     box_volume.half_extents = [4.0, 1.0, 1.0];
     volume(&mut registry, [0.0; 3], 1.0, box_volume, saturation(0.0));
     // 5 units along x is 1 outside the box's long axis: weight 1 - 1/4.
-    assert_eq!(post_fx_at(&mut registry, [5.0, 0.0, 0.0]).0.saturation, 0.25);
+    assert_eq!(
+        post_fx_at(&mut registry, [5.0, 0.0, 0.0]).0.saturation,
+        0.25
+    );
     // 5 units along y is 4 outside the box's short axis: not collected.
     assert_eq!(post_fx_at(&mut registry, [0.0, 5.0, 0.0]).0.saturation, 1.0);
 }
@@ -129,20 +159,48 @@ fn a_bounded_volume_measures_the_distance_along_its_own_axes() {
 fn a_scaled_volume_scales_its_box_and_its_blend_radius() {
     let mut registry = Registry::new();
     // Half extent 1 scaled by 3 is a box to x = 3, blending 4 further out in world units.
-    volume(&mut registry, [0.0; 3], 3.0, box_volume(1.0, 0, 4.0, 1.0, true), saturation(0.0));
-    assert_eq!(post_fx_at(&mut registry, [2.0, 0.0, 0.0]).0.saturation, 0.0, "inside");
+    volume(
+        &mut registry,
+        [0.0; 3],
+        3.0,
+        box_volume(1.0, 0, 4.0, 1.0, true),
+        saturation(0.0),
+    );
+    assert_eq!(
+        post_fx_at(&mut registry, [2.0, 0.0, 0.0]).0.saturation,
+        0.0,
+        "inside"
+    );
     let half_way = post_fx_at(&mut registry, [5.0, 0.0, 0.0]).0.saturation;
-    assert!((half_way - 0.5).abs() < 1e-5, "2 into the radius: {half_way}");
+    assert!(
+        (half_way - 0.5).abs() < 1e-5,
+        "2 into the radius: {half_way}"
+    );
 }
 
 #[test]
 fn the_blend_weight_scales_what_a_volume_does() {
     let mut registry = Registry::new();
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 0.5, true), saturation(0.0));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 0.5, true),
+        saturation(0.0),
+    );
     assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.saturation, 0.5);
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 0.0, true), saturation(0.0));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 0.0, true),
+        saturation(0.0),
+    );
     let (resolved, blended) = post_fx_at(&mut registry, [0.0; 3]);
-    assert_eq!(resolved.saturation, 0.5, "a volume at weight 0 adds nothing");
+    assert_eq!(
+        resolved.saturation, 0.5,
+        "a volume at weight 0 adds nothing"
+    );
     assert_eq!(blended, 1, "and is not counted");
 }
 
@@ -163,8 +221,20 @@ fn a_higher_priority_volume_applies_later() {
 #[test]
 fn the_smaller_volume_wins_at_equal_priority() {
     let mut registry = Registry::new();
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 1.0, false), saturation(1.0));
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(20.0, 0, 0.0, 1.0, false), saturation(0.0));
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 1.0, false),
+        saturation(1.0),
+    );
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(20.0, 0, 0.0, 1.0, false),
+        saturation(0.0),
+    );
     assert_eq!(
         post_fx_at(&mut registry, [0.0; 3]).0.saturation,
         1.0,
@@ -175,14 +245,38 @@ fn the_smaller_volume_wins_at_equal_priority() {
 #[test]
 fn the_order_of_equal_volumes_is_their_entity_order() {
     let mut registry = Registry::new();
-    let a = volume(&mut registry, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(0.0));
-    let b = volume(&mut registry, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(1.0));
+    let a = volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(0.0),
+    );
+    let b = volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(1.0),
+    );
     assert!(a < b);
     let first = post_fx_at(&mut registry, [0.0; 3]).0.saturation;
     // Same two volumes, added the other way round: the later entity still applies last.
     let mut other = Registry::new();
-    volume(&mut other, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(1.0));
-    volume(&mut other, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(0.0));
+    volume(
+        &mut other,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(1.0),
+    );
+    volume(
+        &mut other,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(0.0),
+    );
     assert_eq!(first, 1.0);
     assert_eq!(post_fx_at(&mut other, [0.0; 3]).0.saturation, 0.0);
 }
@@ -190,19 +284,49 @@ fn the_order_of_equal_volumes_is_their_entity_order() {
 #[test]
 fn a_tone_mapping_mode_switches_at_half_weight() {
     let mut registry = Registry::new();
-    assert_eq!(PostFxSettings::NEUTRAL.tonemap, 0, "ACES is the default mode");
+    assert_eq!(
+        PostFxSettings::NEUTRAL.tonemap,
+        0,
+        "ACES is the default mode"
+    );
     let mut settings = PostFxSettings::overriding(&[PostFxSettings::TONEMAP]);
     settings.tonemap = 1;
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 0.4, true), settings);
-    assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.tonemap, 0, "below half: the default mode");
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(1.0, 0, 0.0, 0.6, true), settings);
-    assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.tonemap, 1, "at half: the volume's mode");
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 0.4, true),
+        settings,
+    );
+    assert_eq!(
+        post_fx_at(&mut registry, [0.0; 3]).0.tonemap,
+        0,
+        "below half: the default mode"
+    );
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(1.0, 0, 0.0, 0.6, true),
+        settings,
+    );
+    assert_eq!(
+        post_fx_at(&mut registry, [0.0; 3]).0.tonemap,
+        1,
+        "at half: the volume's mode"
+    );
 }
 
 #[test]
 fn a_volume_that_is_gone_stops_mattering() {
     let mut registry = Registry::new();
-    let e = volume(&mut registry, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), saturation(0.0));
+    let e = volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        saturation(0.0),
+    );
     assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.saturation, 0.0);
     registry.despawn(e);
     let (resolved, blended) = post_fx_at(&mut registry, [0.0; 3]);
@@ -213,10 +337,7 @@ fn a_volume_that_is_gone_stops_mattering() {
 #[test]
 fn a_volume_without_a_pose_is_skipped() {
     let mut registry = Registry::new();
-    let e = registry.spawn((
-        box_volume(10.0, 0, 0.0, 1.0, false),
-        saturation(0.0),
-    ));
+    let e = registry.spawn((box_volume(10.0, 0, 0.0, 1.0, false), saturation(0.0)));
     assert!(registry.get::<GlobalTransform>(e).is_none());
     let (resolved, blended) = post_fx_at(&mut registry, [0.0; 3]);
     assert_eq!(resolved.saturation, 1.0);
@@ -246,7 +367,13 @@ fn every_field_reaches_the_gpu_block() {
         vignette: 0.3,
         vignette_shape: 0.2,
     };
-    volume(&mut registry, [0.0; 3], 1.0, box_volume(10.0, 0, 0.0, 1.0, false), all);
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        box_volume(10.0, 0, 0.0, 1.0, false),
+        all,
+    );
     let (resolved, _) = post_fx_at(&mut registry, [0.0; 3]);
     assert_eq!(resolved, all);
     // And every bit is distinct and inside ALL.

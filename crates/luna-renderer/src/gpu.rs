@@ -22,6 +22,7 @@ use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
 use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, DynamicMesh, Packed};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
+use crate::post_fx::PostFxVolumes;
 use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{StrandBuffer, StrandDraw, StrandFrame, StrandGpu, StrandSet};
@@ -32,8 +33,8 @@ use crate::textures::{
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{LightGpu, SceneLights};
 use crate::{
-    Camera, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance, PIXELS_BLOB,
-    RENDERER, RenderSettings, RendererConfig, Texture,
+    Camera, DebugView, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
+    PIXELS_BLOB, PostFxSettings, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -273,6 +274,13 @@ struct ViewState {
     prev_clip_from_world: Mat4,
     /// What `view` holds; it is written only when it changes.
     written: Option<ViewGpu>,
+    /// This view's post-process block, written only when it changes.
+    fx: GpuBuffer,
+    fx_written: Option<PostFxGpu>,
+    /// The bloom chain, and views of it: the downsample chain, the upsample chain, then each
+    /// mip of each chain.
+    bloom: Option<Bloom>,
+    bloom_views: Vec<TextureViewHandle>,
 }
 
 impl ViewState {
@@ -287,7 +295,68 @@ impl ViewState {
             camera: None,
             prev_clip_from_world: Mat4::IDENTITY,
             written: None,
+            fx: GpuBuffer::new(device, size_of::<PostFxGpu>() as u64, BufferUsage::STORAGE)?,
+            fx_written: None,
+            bloom: None,
+            bloom_views: vec![],
         })
+    }
+
+    /// The bloom chain for a `width` x `height` view; a new one, holding no bloom yet, when the
+    /// size changed.
+    fn ensure_bloom(&mut self, device: &mut Device, width: u32, height: u32) -> Result<Bloom> {
+        let (w, h) = (width.div_ceil(2).max(1), height.div_ceil(2).max(1));
+        if let Some(bloom) = self.bloom
+            && (bloom.desc.width, bloom.desc.height) == (w, h)
+        {
+            return Ok(bloom);
+        }
+        self.drop_bloom(device)?;
+        let desc = TextureDesc {
+            mip_count: bloom_mips(width, height),
+            ..TextureDesc::d2(
+                TextureFormat::Rgba16Float,
+                w,
+                h,
+                TextureUsage::SAMPLED | TextureUsage::STORAGE,
+            )
+        };
+        let bloom = Bloom {
+            downsample: device.create_texture(&desc)?,
+            upsample: device.create_texture(&desc)?,
+            desc,
+        };
+        // Views in the order the passes index them: both whole textures, then every mip of the
+        // downsample chain, then every mip of the upsample chain.
+        let mut ranges: Vec<(TextureHandle, TextureRange)> = vec![
+            (bloom.downsample, TextureRange::ALL),
+            (bloom.upsample, TextureRange::ALL),
+        ];
+        for texture in [bloom.downsample, bloom.upsample] {
+            ranges.extend((0..desc.mip_count).map(|mip| (texture, TextureRange::mip(mip))));
+        }
+        for (texture, range) in ranges {
+            self.bloom_views
+                .push(device.create_texture_view(&TextureViewDesc {
+                    texture,
+                    dimension: ViewDimension::D2,
+                    range,
+                })?);
+        }
+        self.bloom = Some(bloom);
+        Ok(bloom)
+    }
+
+    fn drop_bloom(&mut self, device: &mut Device) -> Result<()> {
+        if let Some(bloom) = self.bloom.take() {
+            for view in self.bloom_views.drain(..) {
+                device.destroy(view)?;
+            }
+            for texture in [bloom.downsample, bloom.upsample] {
+                device.destroy(texture)?;
+            }
+        }
+        Ok(())
     }
 
     /// The depth pyramid for a `width` x `height` depth buffer; a new one, holding no depth
@@ -341,7 +410,8 @@ impl ViewState {
 
     fn destroy(mut self, device: &mut Device) -> Result<()> {
         self.drop_hzb(device)?;
-        for b in [self.view, self.counters, self.args] {
+        self.drop_bloom(device)?;
+        for b in [self.view, self.counters, self.args, self.fx] {
             b.destroy(device)?;
         }
         Ok(())
@@ -357,7 +427,8 @@ impl ViewState {
         (pose, cam): (GlobalTransform, Camera),
         (width, height): (u32, u32),
         common: &ViewCommon,
-    ) -> Result<(Hzb, Mat4)> {
+        fx: &PostFxSettings,
+    ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         let settings = &common.settings;
         let (_, rotation, eye) = pose.to_scale_rotation_translation();
         let world_from_view = Mat4::from_rotation_translation(rotation, eye);
@@ -410,7 +481,26 @@ impl ViewState {
             self.view.write(device, bytemuck::bytes_of(&view))?;
             self.written = Some(view);
         }
-        Ok((hzb, clip_from_world))
+        // A debug view shows data, not a look: no bloom chain and no grading reach it.
+        let lit = settings.debug_view == DebugView::Lit as u32;
+        let bloom_width = width.div_ceil(2).max(1);
+        let mips = match lit && fx.bloom_intensity > 0.0 {
+            true => self.ensure_bloom(device, width, height)?.desc.mip_count,
+            false => 0,
+        };
+        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1));
+        let fx = match mips {
+            0 => PostFxGpu {
+                bloom: [0.0; 4],
+                ..fx
+            },
+            _ => fx,
+        };
+        if self.fx_written != Some(fx) {
+            self.fx.write(device, bytemuck::bytes_of(&fx))?;
+            self.fx_written = Some(fx);
+        }
+        Ok((hzb, clip_from_world, fx))
     }
 
     /// After a frame rendered with `hzb`: it holds this frame's depth for the next one.
@@ -463,6 +553,10 @@ struct ViewPlan {
     of: ViewOf,
     hzb: Hzb,
     target: ViewTarget,
+    /// Bloom mips this view's chain has; 0 when it draws none.
+    mips: u32,
+    /// The settings `fx` was folded from, for `render.stats`.
+    fx_settings: PostFxSettings,
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -486,6 +580,9 @@ struct Pipelines {
     expand_second: Compute,
     hzb_from_depth: Compute,
     hzb_from_mip: Compute,
+    bloom_bright: Compute,
+    bloom_down: Compute,
+    bloom_up: Compute,
     /// Back faces culled.
     raster: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -638,6 +735,7 @@ impl Pipelines {
         let hzb = sampled(SampleType::UnfilterableFloat);
         let traverse = [UNIFORM, READ, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
         let cull = [UNIFORM, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
+        let bloom_mip = storage_texture(TextureFormat::Rgba16Float);
         let hzb_mip = storage_texture(TextureFormat::R32Float);
         let finalize = [UNIFORM, WRITE, WRITE];
         let instance_cull = [UNIFORM, READ, READ, WRITE, WRITE, WRITE, hzb];
@@ -705,6 +803,32 @@ impl Pipelines {
                 &[sampled(SampleType::Depth), hzb_mip],
             )?,
             hzb_from_mip: compute(device, v, shaders::hzb_from_mip, "hzb", &[hzb, hzb_mip])?,
+            bloom_bright: compute(
+                device,
+                v,
+                shaders::bloom_bright,
+                "main",
+                &[READ, sampled(SampleType::Float), bloom_mip],
+            )?,
+            bloom_down: compute(
+                device,
+                v,
+                shaders::bloom_down,
+                "main",
+                &[READ, sampled(SampleType::Float), bloom_mip],
+            )?,
+            bloom_up: compute(
+                device,
+                v,
+                shaders::bloom_up,
+                "main",
+                &[
+                    READ,
+                    sampled(SampleType::Float),
+                    sampled(SampleType::Float),
+                    bloom_mip,
+                ],
+            )?,
             raster: raster(device, CullMode::Back)?,
             raster_all: raster(device, CullMode::None)?,
             resolve: compute(
@@ -750,6 +874,8 @@ impl Pipelines {
                         READ,
                         READ,
                         READ,
+                        READ,
+                        sampled(SampleType::Float),
                     ],
                     target: OUTPUT_FORMAT,
                     depth: None,
@@ -810,6 +936,96 @@ impl Hzb {
         (
             (self.desc.width >> mip).max(1),
             (self.desc.height >> mip).max(1),
+        )
+    }
+}
+
+/// The post-process block one view renders with, as the effects' shaders read it: the resolved
+/// settings of the view, so every effect reads the same numbers.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
+pub(crate) struct PostFxGpu {
+    /// Bloom intensity (0 turns it off), luminance threshold, threshold knee, highlight clamp.
+    pub bloom: [f32; 4],
+    /// Base mip mix, high mip mix, mip 0 width, mip count.
+    pub bloom_mips: [f32; 4],
+    /// Exposure in EV, tone mapping mode, saturation, contrast.
+    pub tone: [f32; 4],
+    /// Gamma, gain, offset, vignette intensity.
+    pub grade: [f32; 4],
+    /// Vignette shape.
+    pub extra: [f32; 4],
+}
+
+impl PostFxGpu {
+    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
+    fn new(s: &PostFxSettings, bloom_width: u32, mips: u32) -> PostFxGpu {
+        PostFxGpu {
+            bloom: [
+                s.bloom_intensity.max(0.0),
+                s.bloom_threshold,
+                s.bloom_threshold_knee.max(0.0),
+                s.bloom_clamp.max(0.0),
+            ],
+            bloom_mips: [
+                s.bloom_base_mix,
+                s.bloom_high_mix,
+                bloom_width.max(1) as f32,
+                mips.max(1) as f32,
+            ],
+            tone: [s.exposure, s.tonemap as f32, s.saturation, s.contrast],
+            grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
+            extra: [s.vignette_shape, 0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Whether this view collects a bloom chain at all.
+    fn blooms(&self) -> bool {
+        self.bloom[0] > 0.0
+    }
+}
+
+/// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
+/// most 16 pixels, and never more than 6.
+fn bloom_mips(width: u32, height: u32) -> u32 {
+    // The chain starts at half the view, so its mip 0 is half the smaller dimension.
+    let mut smallest = width.div_ceil(2).max(1).min(height.div_ceil(2).max(1));
+    let mut mips = 1;
+    while smallest > 16 && mips < 6 {
+        smallest /= 2;
+        mips += 1;
+    }
+    mips
+}
+
+/// A view's bloom chain: two half-resolution textures of `mip_count` mips each, one holding the
+/// downsample chain, the other the upsample chain.
+#[derive(Clone, Copy)]
+struct Bloom {
+    /// The downsample chain the bright pass starts.
+    downsample: TextureHandle,
+    /// The upsample chain the tonemap reads at mip 0.
+    upsample: TextureHandle,
+    desc: TextureDesc,
+}
+
+impl Bloom {
+    const REST: ResourceState = ResourceState::ShaderRead(CS);
+
+    /// Every mip a pass reads this frame was written this frame, so the contents never carry
+    /// over: the graph starts from `Undefined` and puts the textures back in their resting state.
+    fn import(
+        &self,
+        graph: &mut RenderGraph,
+        name: &'static str,
+        texture: TextureHandle,
+    ) -> TextureId {
+        graph.import_texture(
+            name,
+            texture,
+            self.desc,
+            ResourceState::Undefined,
+            Self::REST,
         )
     }
 }
@@ -940,6 +1156,12 @@ pub(crate) struct FrameStats {
     pub graph_build_us: f32,
     /// Views rendered: the main one and one per camera with a target texture.
     pub views: u32,
+    /// Volumes that blended into the main view's post-process block.
+    pub post_fx_volumes: u32,
+    /// The post-process block the main view rendered with.
+    pub post_fx: PostFxSettings,
+    /// Bloom passes the frame recorded: 0 when no view collects bloom.
+    pub bloom_passes: u32,
 }
 
 /// The queries `render` reads per-frame drawables with, kept from frame to frame.
@@ -1039,6 +1261,8 @@ pub(crate) struct Gpu {
     instances: Instances,
     /// Cameras and lights, followed from change logs.
     extract: SceneLights,
+    /// The post-process volumes, followed from change logs, folded per view.
+    post_fx: PostFxVolumes,
     pub stats: FrameStats,
     /// Cull counters on their way back from earlier frames, oldest first.
     counter_reads: std::collections::VecDeque<PendingRead>,
@@ -1163,6 +1387,7 @@ impl Gpu {
             last_views: vec![],
             instances: Instances::default(),
             extract: SceneLights::default(),
+            post_fx: PostFxVolumes::default(),
             stats: FrameStats::default(),
             counter_reads: Default::default(),
             recent_counters: None,
@@ -2204,6 +2429,10 @@ impl Gpu {
             .copied()
             .unwrap_or_default();
 
+        // The post-process volumes, and the block every view starts from, folded per view below.
+        let defaults = crate::post_fx::post_fx_defaults(registry);
+        self.post_fx.sync(registry);
+
         // Cameras and lights: only those that changed are looked at.
         self.extract.sync(registry);
         let (cam_entity, cam_t, cam) = match self.extract.cameras.main() {
@@ -2343,7 +2572,16 @@ impl Gpu {
             };
             let size = (desc.width, desc.height);
             let view = &mut self.targets[i].1;
-            let (hzb, clip) = view.update(&mut self.device, Some(e), (t, c), size, &common)?;
+            let (_, _, eye) = t.to_scale_rotation_translation();
+            let (fx_settings, _) = self.post_fx.resolve(defaults, eye);
+            let (hzb, clip, fx) = view.update(
+                &mut self.device,
+                Some(e),
+                (t, c),
+                size,
+                &common,
+                &fx_settings,
+            )?;
             views.push(ViewPlan {
                 f: Frame {
                     width: desc.width,
@@ -2353,6 +2591,11 @@ impl Gpu {
                 of: ViewOf::Camera(e),
                 hzb,
                 target: ViewTarget::Texture(target),
+                mips: match fx.blooms() {
+                    true => bloom_mips(desc.width, desc.height),
+                    false => 0,
+                },
+                fx_settings,
             });
             clips.push(clip);
             slots.use_texture(target.0);
@@ -2360,15 +2603,27 @@ impl Gpu {
         common.shadow = shadow;
         let size = (width, height);
         let main = (cam_t, cam);
-        let (hzb, clip) = self
-            .main
-            .update(&mut self.device, cam_entity, main, size, &common)?;
+        let (_, _, eye) = cam_t.to_scale_rotation_translation();
+        let (fx_settings, blended) = self.post_fx.resolve(defaults, eye);
+        let (hzb, clip, fx) = self.main.update(
+            &mut self.device,
+            cam_entity,
+            main,
+            size,
+            &common,
+            &fx_settings,
+        )?;
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
             f: base,
             of: ViewOf::Main,
             hzb,
             target: ViewTarget::Output(output),
+            mips: match fx.blooms() {
+                true => bloom_mips(width, height),
+                false => 0,
+            },
+            fx_settings,
         });
         clips.push(clip);
 
@@ -2549,6 +2804,19 @@ impl Gpu {
             uploaded_bytes: self.device.uploaded_bytes() - uploaded_before,
             graph_build_us,
             views: self.last_views.len() as u32,
+            post_fx_volumes: blended,
+            post_fx: self
+                .last_views
+                .last()
+                .map_or(PostFxSettings::NEUTRAL, |v| v.fx_settings),
+            bloom_passes: self
+                .last_views
+                .iter()
+                .map(|v| match v.mips {
+                    0 => 0,
+                    mips => 2 * mips - 1,
+                })
+                .sum(),
         };
         Ok(())
     }
@@ -3290,8 +3558,101 @@ impl Gpu {
         }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
 
+        // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an
+        // upsample chain the tonemap adds back. A view whose bloom intensity is 0 records none
+        // of these passes.
+        let fx_buffer = state.fx.import(g, "post_fx");
+        let bloom = match (state.bloom, plan.mips) {
+            (Some(bloom), mips) if mips > 0 => {
+                let down = bloom.import(g, "bloom_downsample", bloom.downsample);
+                let up = bloom.import(g, "bloom_upsample", bloom.upsample);
+                let mip = &state.bloom_views[2..];
+                let mips = mips as usize;
+                let (w, h) = (bloom.desc.width, bloom.desc.height);
+                let bright = g
+                    .add_pass("bloom_bright", PassKind::Compute)
+                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .texture(hdr, Access::Sampled(CS))
+                    .subresource(down, TextureRange::mip(0), Access::StorageWrite(CS));
+                let dst = mip[0];
+                let pass_binder = binder.clone();
+                bright.record(move |ctx| {
+                    let res = [
+                        BindingResource::whole(ctx.buffer(fx_buffer)),
+                        tex(ctx, hdr)?,
+                        BindingResource::TextureView(dst),
+                    ];
+                    ctx.push(Command::SetComputePipeline(p.bloom_bright.1));
+                    pass_binder.bind(ctx, p.bloom_bright.0, &res)?;
+                    ctx.push(Command::Dispatch {
+                        x: w.div_ceil(8),
+                        y: h.div_ceil(8),
+                        z: 1,
+                    });
+                    Ok(())
+                });
+                for m in 1..mips {
+                    let (mw, mh) = ((w >> m).max(1), (h >> m).max(1));
+                    let binder = binder.clone();
+                    let (src, dst) = (mip[m - 1], mip[m]);
+                    let pass = g
+                        .add_pass(Name::indexed("bloom_down_", m as u64), PassKind::Compute)
+                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .subresource(down, TextureRange::mip(m as u32), Access::StorageWrite(CS));
+                    pass.record(move |ctx| {
+                        let res = [
+                            BindingResource::whole(ctx.buffer(fx_buffer)),
+                            BindingResource::TextureView(src),
+                            BindingResource::TextureView(dst),
+                        ];
+                        ctx.push(Command::SetComputePipeline(p.bloom_down.1));
+                        binder.bind(ctx, p.bloom_down.0, &res)?;
+                        ctx.push(Command::Dispatch {
+                            x: mw.div_ceil(8),
+                            y: mh.div_ceil(8),
+                            z: 1,
+                        });
+                        Ok(())
+                    });
+                }
+                for m in (0..mips.saturating_sub(1)).rev() {
+                    let (mw, mh) = ((w >> m).max(1), (h >> m).max(1));
+                    let binder = binder.clone();
+                    let (fine, dst) = (mip[m], mip[mips + m]);
+                    let coarse = match m + 1 == mips - 1 {
+                        // The coarsest mip has no upsampled chain above it yet.
+                        true => mip[m + 1],
+                        false => mip[mips + m + 1],
+                    };
+                    let pass = g
+                        .add_pass(Name::indexed("bloom_up_", m as u64), PassKind::Compute)
+                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .subresource(up, TextureRange::mip(m as u32), Access::StorageWrite(CS));
+                    pass.record(move |ctx| {
+                        let res = [
+                            BindingResource::whole(ctx.buffer(fx_buffer)),
+                            BindingResource::TextureView(fine),
+                            BindingResource::TextureView(coarse),
+                            BindingResource::TextureView(dst),
+                        ];
+                        ctx.push(Command::SetComputePipeline(p.bloom_up.1));
+                        binder.bind(ctx, p.bloom_up.0, &res)?;
+                        ctx.push(Command::Dispatch {
+                            x: mw.div_ceil(8),
+                            y: mh.div_ceil(8),
+                            z: 1,
+                        });
+                        Ok(())
+                    });
+                }
+                Some(state.bloom_views[1])
+            }
+            _ => None,
+        };
+
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
+            .buffer(fx_buffer, Access::StorageRead(FS))
             .texture(hdr, Access::Sampled(FS))
             .texture(albedo, Access::Sampled(FS))
             .texture(normal, Access::Sampled(FS))
@@ -3308,6 +3669,13 @@ impl Gpu {
                         res.push(tex(ctx, t)?);
                     }
                     res.extend(buffers(ctx, &[visible, clusters, groups]));
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    // A view without bloom binds the HDR image in bloom's place: its intensity is
+                    // 0 there, so the shader never reads it.
+                    res.push(match bloom {
+                        Some(view) => BindingResource::TextureView(view),
+                        None => tex(ctx, hdr)?,
+                    });
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;
                     ctx.push(fullscreen());

@@ -1961,3 +1961,254 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
         assert_eq!(differing, 0, "{backend:?}: the target view shows the scene");
     }
 }
+
+/// The renderer's default post-process block on its singleton.
+fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFxSettings)) {
+    let singleton = app.registry.singleton(RENDERER);
+    f(app.registry.get_mut::<PostFxSettings>(singleton).unwrap());
+}
+
+/// A sphere lit from the front, three meters off, with `f` applied to its post-process block.
+fn post_fx_scene(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option<App> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    set_fx(&mut app, f);
+    // The image read back is the last frame drawn: draw one with these settings.
+    app.update();
+    Some(app)
+}
+
+/// How many pixels of two same-sized images differ.
+fn differing(a: &Image, b: &Image) -> u32 {
+    (0..SIZE)
+        .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y))
+        .count() as u32
+}
+
+#[test]
+fn bloom_bleeds_light_out_of_the_lit_sphere() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut on) = post_fx_scene(backend, |fx| {
+            // Threshold 0 blooms everything, so the test measures the chain and not the lit
+            // level of this particular scene.
+            fx.bloom_intensity = 2.0;
+            fx.bloom_threshold = 0.0;
+            fx.bloom_base_mix = 1.0;
+            fx.bloom_high_mix = 1.0;
+        }) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let (a, b) = (center(&without), center(&with));
+        // A pixel beside the sphere (the sky, which the bloom chain now feeds) and the center.
+        let beside = (SIZE / 2 + 34, SIZE / 2);
+        let (sa, sb) = (
+            without.pixel(beside.0, beside.1),
+            with.pixel(beside.0, beside.1),
+        );
+        println!("{backend:?}: center {a:?} -> {b:?}, beside {sa:?} -> {sb:?}");
+        assert!(
+            luminance(b) > luminance(a) + 20,
+            "{backend:?}: bloom brightens the lit sphere: {a:?} -> {b:?}"
+        );
+        assert!(
+            luminance(sb) > luminance(sa) + 5,
+            "{backend:?}: bloom bleeds beside the sphere: {sa:?} -> {sb:?}"
+        );
+        // 96 px: a 48 x 48 chain halved to 12 has 3 mips, so bright + 2 down + 2 up.
+        assert_eq!(
+            stats(&mut on)["bloom_passes"],
+            5,
+            "{backend:?}: 48 px, 3 mips"
+        );
+    }
+}
+
+#[test]
+fn bloom_below_its_threshold_changes_no_pixel() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut high) = post_fx_scene(backend, |fx| {
+            fx.bloom_intensity = 2.0;
+            fx.bloom_threshold = 1000.0;
+            fx.bloom_threshold_knee = 0.0;
+        }) else {
+            continue;
+        };
+        let (without, thresholded) = (frame(&mut off), frame(&mut high));
+        assert_eq!(
+            differing(&without, &thresholded),
+            0,
+            "{backend:?}: nothing reaches the bloom threshold"
+        );
+        // The chain still runs: the threshold, not a shortcut, keeps the image unchanged.
+        assert_eq!(
+            stats(&mut high)["bloom_passes"],
+            5,
+            "{backend:?}: the chain still runs"
+        );
+    }
+}
+
+#[test]
+fn exposure_scales_the_whole_image() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut neutral) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut brighter) = post_fx_scene(backend, |fx| fx.exposure = 1.0) else {
+            continue;
+        };
+        let Some(mut darker) = post_fx_scene(backend, |fx| fx.exposure = -1.0) else {
+            continue;
+        };
+        let (n, b, d) = (
+            frame(&mut neutral),
+            frame(&mut brighter),
+            frame(&mut darker),
+        );
+        let corner = (2, 2);
+        let (sky, sky_up, sky_down) = (
+            n.pixel(corner.0, corner.1),
+            b.pixel(corner.0, corner.1),
+            d.pixel(corner.0, corner.1),
+        );
+        println!("{backend:?}: sky {sky:?}, +1 EV {sky_up:?}, -1 EV {sky_down:?}");
+        assert!(
+            luminance(sky_up) > luminance(sky) + 20,
+            "{backend:?}: one stop up brightens the sky: {sky:?} -> {sky_up:?}"
+        );
+        assert!(
+            luminance(sky_down) + 20 < luminance(sky),
+            "{backend:?}: one stop down darkens the sky: {sky:?} -> {sky_down:?}"
+        );
+    }
+}
+
+#[test]
+fn zero_saturation_makes_the_scene_gray() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut gray) = post_fx_scene(backend, |fx| fx.saturation = 0.0) else {
+            continue;
+        };
+        let image = frame(&mut gray);
+        let (c, s) = (center(&image), image.pixel(2, 2));
+        println!("{backend:?}: center {c:?}, sky {s:?}");
+        for (name, p) in [("center", c), ("sky", s)] {
+            let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            assert!(
+                (r - g).abs() <= 2 && (g - b).abs() <= 2,
+                "{backend:?}: {name} of a gray image is {p:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_vignette_darkens_the_corners_and_leaves_the_middle_alone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut on) = post_fx_scene(backend, |fx| {
+            fx.vignette = 1.0;
+            fx.vignette_shape = 0.125;
+        }) else {
+            continue;
+        };
+        let (off, on) = (frame(&mut off), frame(&mut on));
+        let corner = (1, 1);
+        let middle = (SIZE / 2, SIZE / 3);
+        let (c0, c1) = (off.pixel(corner.0, corner.1), on.pixel(corner.0, corner.1));
+        let (m0, m1) = (off.pixel(middle.0, middle.1), on.pixel(middle.0, middle.1));
+        println!("{backend:?}: corner {c0:?} -> {c1:?}, top middle {m0:?} -> {m1:?}");
+        assert!(
+            luminance(c1) + 60 < luminance(c0),
+            "{backend:?}: the corner darkens: {c0:?} -> {c1:?}"
+        );
+        let (drop_corner, drop_middle) =
+            (luminance(c0) - luminance(c1), luminance(m0) - luminance(m1));
+        println!("{backend:?}: drop corner {drop_corner}, middle {drop_middle}");
+        assert!(
+            drop_middle * 2 < drop_corner,
+            "{backend:?}: the middle keeps most of its light: {drop_middle} vs {drop_corner}"
+        );
+    }
+}
+
+#[test]
+fn grading_gain_scales_the_scene_before_tone_mapping() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let Some(mut half) = post_fx_scene(backend, |fx| fx.gain = 0.5) else {
+            continue;
+        };
+        let (off, half) = (frame(&mut off), frame(&mut half));
+        let (a, b) = (center(&off), center(&half));
+        println!("{backend:?}: center {a:?} -> gain 0.5 {b:?}");
+        assert!(
+            luminance(b) + 60 < luminance(a),
+            "{backend:?}: half the gain darkens the sphere: {a:?} -> {b:?}"
+        );
+    }
+}
+
+#[test]
+fn a_bounded_volume_changes_the_view_that_stands_in_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let neutral = frame(&mut app);
+        // The camera sits at z = 3: a box around it turns bloom on for this view only.
+        let volume = app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            PostFxVolume {
+                half_extents: [1.0; 3],
+                ..PostFxVolume::default()
+            },
+            PostFxSettings {
+                bloom_intensity: 2.0,
+                bloom_threshold: 0.0,
+                ..PostFxSettings::overriding(&[
+                    PostFxSettings::BLOOM_INTENSITY,
+                    PostFxSettings::BLOOM_THRESHOLD,
+                ])
+            },
+        ));
+        app.update();
+        let inside = frame(&mut app);
+        assert_eq!(stats(&mut app)["post_fx_volumes"], 1, "{backend:?}");
+        let (a, b) = (center(&neutral), center(&inside));
+        println!("{backend:?}: volume in the camera {a:?} -> {b:?}");
+        assert!(
+            luminance(b) > luminance(a) + 20,
+            "{backend:?}: the volume blooms the view it stands in: {a:?} -> {b:?}"
+        );
+        // The same volume far away leaves the frame as it was.
+        app.registry
+            .insert(volume, (Transform::from_translation([500.0, 0.0, 0.0]),));
+        app.update();
+        assert_eq!(stats(&mut app)["post_fx_volumes"], 0, "{backend:?}");
+        let outside = frame(&mut app);
+        assert_eq!(
+            differing(&neutral, &outside),
+            0,
+            "{backend:?}: a volume out of reach changes nothing"
+        );
+    }
+}
