@@ -539,15 +539,6 @@ Networking is not built. These rules are written now so simulation code is ready
 8. Authoritative effects (damage, inventory) are not predicted.
 9. Replays and regression tests feed a recorded `StepInput` log and compare snapshot hashes after N steps (`crates/luna-demo/tests/determinism.rs`).
 
-### 13.5 Room for replay
-
-Replay is not built. A game will add it as one module: watching a recording, rewinding, and a kill cam from another player's view during live play (ADR 0026). What keeps that possible:
-- the rules of §13.1–§13.4;
-- every player's view held as World data;
-- change logs that any module can follow with its own cursor.
-
-The engine work it will need, all of it generic, is listed in the ADR: renderer draw lists and offscreen views, per-camera visibility layers, and possibly a command journal and separate presentation id allocation.
-
 ## 14. Script modules
 
 TypeScript script modules run by the static module `luna.script` (`docs/design/scripting.md`, ADR 0023; how to write one: `docs/guides/scripting.md`). There is no wasm script host, since wasm hot modules are removed (ADR 0024).
