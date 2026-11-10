@@ -114,6 +114,8 @@ pub struct ResourceCache<K, V> {
     idle_ms: u64,
     bytes: u64,
     pinned: u64,
+    /// When `sweep_when_due` last ran; `None` until it has.
+    swept: Option<u64>,
     stats: CacheStats,
 }
 
@@ -128,6 +130,7 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
             idle_ms,
             bytes: 0,
             pinned: 0,
+            swept: None,
             stats: CacheStats::default(),
         }
     }
@@ -347,6 +350,20 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
     /// and returns them with their reason. Pinned entries are never evicted; when pinning keeps
     /// the cache over budget, the sweep stops with the excess in place.
     pub fn sweep(&mut self, now: u64) -> Vec<Evicted<K, V>> {
+        self.swept = Some(now);
+        self.sweep_where(now, |_, _| false)
+    }
+
+    /// Like [`ResourceCache::sweep`], leaving the entries `keep` names alone: a consumer that
+    /// owns some entries outside the cache's policy says so here instead of pinning them by
+    /// hand around the sweep. Both count as the sweep [`ResourceCache::sweep_due`] measures
+    /// from.
+    pub fn sweep_where(
+        &mut self,
+        now: u64,
+        keep: impl Fn(ResourceRef, &K) -> bool,
+    ) -> Vec<Evicted<K, V>> {
+        self.swept = Some(now);
         let mut out = Vec::new();
         if self.idle_ms > 0 {
             let mut victims = Vec::new();
@@ -354,6 +371,7 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
                 if let Some(e) = slot
                     && e.refs == 0
                     && now.saturating_sub(e.last_used) >= self.idle_ms
+                    && !keep(self.reference(index as u32), &e.key)
                 {
                     victims.push(index);
                 }
@@ -365,7 +383,7 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
             }
         }
         while self.budget_bytes > 0 && self.bytes > self.budget_bytes {
-            let Some(index) = self.least_recently_used() else {
+            let Some(index) = self.least_recently_used_where(&keep) else {
                 break;
             };
             if let Some(entry) = self.slots[index as usize].take() {
@@ -375,14 +393,43 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
         out
     }
 
+    /// Whether the cache's interval since the last sweep has passed, so an owner can do its own
+    /// bookkeeping before sweeping, or not at all.
+    pub fn sweep_due(&self, now: u64) -> bool {
+        self.swept
+            .is_none_or(|last| now.saturating_sub(last) >= self.sweep_interval())
+    }
+
+    /// Sweeps when [`ResourceCache::sweep_due`] says so. `None` says the cache was swept too
+    /// recently, so an owner keeps no clock of its own.
+    pub fn sweep_when_due(&mut self, now: u64) -> Option<Vec<Evicted<K, V>>> {
+        self.sweep_due(now).then(|| self.sweep(now))
+    }
+
+    /// How long [`ResourceCache::sweep_when_due`] waits between sweeps.
+    pub fn sweep_interval(&self) -> u64 {
+        match self.idle_ms {
+            0 => 1_000,
+            ms => (ms / 2).max(100),
+        }
+    }
+
+    /// The reference slot `index` names now.
+    fn reference(&self, index: u32) -> ResourceRef {
+        ResourceRef {
+            index,
+            generation: self.generations[index as usize],
+        }
+    }
+
     /// The oldest unpinned entry's slot.
-    fn least_recently_used(&self) -> Option<u32> {
+    fn least_recently_used_where(&self, keep: &impl Fn(ResourceRef, &K) -> bool) -> Option<u32> {
         self.slots
             .iter()
             .enumerate()
             .filter_map(|(index, slot)| {
                 slot.as_ref()
-                    .filter(|e| e.refs == 0)
+                    .filter(|e| e.refs == 0 && !keep(self.reference(index as u32), &e.key))
                     .map(|e| (index as u32, e.last_used))
             })
             .min_by_key(|&(_, last_used)| last_used)

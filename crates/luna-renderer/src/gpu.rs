@@ -1015,7 +1015,6 @@ pub(crate) struct Gpu {
     texture_refs: HashMap<Entity, ResourceRef>,
     /// Textures a material has named at least once: only these the policy evicts.
     known_material_textures: HashSet<Entity>,
-    texture_swept: u64,
     started: luna_platform::Instant,
     texture_uploads: u64,
     texture_evicted: u64,
@@ -1149,7 +1148,6 @@ impl Gpu {
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
             known_material_textures: HashSet::new(),
-            texture_swept: 0,
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
             texture_evicted: 0,
@@ -1656,15 +1654,9 @@ impl Gpu {
     fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let now = self.now_ms();
         let policy = luna_resource::settings(registry);
-        let interval = if policy.idle_ms > 0 {
-            (u64::from(policy.idle_ms) / 2).max(100)
-        } else {
-            1_000
-        };
-        if now.saturating_sub(self.texture_swept) < interval {
+        if !self.textures.sweep_due(now) {
             return Ok(false);
         }
-        self.texture_swept = now;
         let used = material_textures(registry);
         let unused: Vec<(Entity, luna_resource::ResourceRef)> = self
             .texture_refs
@@ -1689,21 +1681,11 @@ impl Gpu {
         }
         // Textures that are not a material's are outside the policy while they live: their
         // consumers (the UI's images, render targets) decide when they go.
-        let protected: Vec<luna_resource::ResourceRef> = self
-            .textures
-            .iter()
-            .filter(|(_, e, _, _)| !self.known_material_textures.contains(*e))
-            .map(|(r, _, _, _)| r)
-            .collect();
-        for &r in &protected {
-            self.textures.acquire(r, now);
-        }
+        let named = self.known_material_textures.clone();
+        let keep = |_: luna_resource::ResourceRef, e: &Entity| !named.contains(e);
         self.textures
             .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
-        let evicted = self.textures.sweep(now);
-        for r in &protected {
-            self.textures.release(*r);
-        }
+        let evicted = self.textures.sweep_where(now, keep);
         if evicted.is_empty() {
             return Ok(false);
         }

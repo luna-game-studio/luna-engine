@@ -85,8 +85,10 @@ pub fn ram_stats(registry: &Registry) -> CacheStats {
         .unwrap_or_default()
 }
 
-/// Evicts from the module's RAM cache by its policy. Owners of evicted bytes free them; the
-/// module's entries are plain bytes, so it only reports them. Never evicts a pinned entry.
+/// Evicts from the module's RAM cache by its policy, now: the caller decides when. The module's
+/// own sweep system asks the cache whether its interval has passed; a consumer that wants the
+/// bytes back sooner sweeps here. Owners of evicted bytes free them; the module's entries are
+/// plain bytes, so it only reports them. Never evicts a pinned entry.
 pub fn sweep(registry: &Registry, now_ms: u64) -> u64 {
     let Some(cache) = ram(registry) else {
         return 0;

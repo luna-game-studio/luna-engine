@@ -294,3 +294,68 @@ fn evicting_one_of_two_entries_leaves_the_pins_of_the_other() {
     assert!(c.release(b));
     assert_eq!(c.stats().pinned, 0);
 }
+
+#[test]
+fn a_sweep_that_is_told_to_keep_an_entry_passes_over_it_for_the_next_one() {
+    let mut c = cache(25, 0);
+    let kept = c.insert(1, "a".into(), 10, 0);
+    let _b = c.insert(2, "b".into(), 10, 10);
+    let _c3 = c.insert(3, "c".into(), 10, 20);
+    // 30 bytes over a 25-byte budget: key 1 was used least recently, but it is kept.
+    let evicted = c.sweep_where(30, |r, _| r == kept);
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].key, 2);
+    assert_eq!(evicted[0].reason, EvictReason::Budget);
+    assert_eq!(
+        c.get(kept),
+        Some(&"a".to_string()),
+        "kept through the sweep"
+    );
+}
+
+#[test]
+fn a_sweep_that_keeps_everything_evicts_nothing_and_leaves_the_stats_alone() {
+    let mut c = cache(0, 500);
+    let a = c.insert(1, "a".into(), 10, 0);
+    let evicted = c.sweep_where(10_000, |_, _| true);
+    assert!(evicted.is_empty());
+    assert_eq!(c.len(), 1);
+    assert_eq!(c.stats().evicted, 0, "nothing counted as evicted");
+    assert_eq!(c.get(a), Some(&"a".to_string()));
+}
+
+#[test]
+fn a_sweep_when_due_runs_once_half_the_idle_time_has_passed() {
+    let mut c = cache(0, 1_000);
+    let _ = c.insert(1, "a".into(), 10, 0);
+    assert!(c.sweep_when_due(0).is_some(), "the first call sweeps");
+    assert!(c.sweep_when_due(499).is_none(), "not yet");
+    assert!(c.sweep_when_due(500).is_some(), "half the idle time");
+    assert!(c.sweep_when_due(999).is_none(), "not yet");
+    assert!(c.sweep_when_due(1_000).is_some());
+}
+
+#[test]
+fn a_sweep_when_due_is_a_second_apart_when_idle_eviction_is_off() {
+    let mut c = cache(10, 0);
+    let _ = c.insert(1, "a".into(), 4, 0);
+    let _ = c.insert(2, "b".into(), 4, 0);
+    assert!(c.sweep_when_due(0).is_some(), "the budget still applies");
+    assert!(c.sweep_when_due(999).is_none());
+    assert!(c.sweep_when_due(1_000).is_some());
+}
+
+#[test]
+fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
+    let mut c = cache(0, 1_000);
+    let _ = c.insert(1, "a".into(), 10, 0);
+    assert!(c.sweep_due(0));
+    c.sweep(0);
+    assert!(!c.sweep_due(499), "the sweep just happened");
+    assert!(c.sweep_due(500));
+
+    let keep_all = |_: ResourceRef, _: &u32| true;
+    c.sweep_where(500, keep_all);
+    assert!(!c.sweep_due(999), "a filtered sweep counts too");
+    assert!(c.sweep_due(1_000));
+}

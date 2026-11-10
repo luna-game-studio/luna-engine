@@ -1,7 +1,6 @@
 //! The running `luna.resource` module: its settings registration, the shared RAM cache, its
 //! sweep system and the `resource.stats` capability.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
@@ -36,12 +35,11 @@ fn stats(app: &App) -> Result<serde_json::Value, CapError> {
     }))
 }
 
-/// What the module remembers across a Registry: its RAM cache, the clock its sweep measures
-/// from, and when it last swept.
+/// What the module remembers across a Registry: its RAM cache and the clock its sweep measures
+/// from.
 pub struct ResourceModule {
     cache: Arc<Mutex<RamCache>>,
     started: Instant,
-    swept: Arc<AtomicU64>,
 }
 
 impl Default for ResourceModule {
@@ -53,7 +51,6 @@ impl Default for ResourceModule {
                 u64::from(settings.idle_ms),
             ))),
             started: Instant::now(),
-            swept: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -102,23 +99,14 @@ impl Module for ResourceModule {
         CACHES.set(registry, &self.cache);
         let cache = self.cache.clone();
         let started = self.started;
-        let swept = self.swept.clone();
         ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
             let settings = settings(registry);
-            let interval = if settings.idle_ms > 0 {
-                (u64::from(settings.idle_ms) / 2).max(100)
-            } else {
-                1_000
-            };
             let now = started.elapsed().as_millis() as u64;
-            let last = swept.load(Ordering::Relaxed);
-            if now.saturating_sub(last) < interval {
-                return;
-            }
-            swept.store(now, Ordering::Relaxed);
             let mut cache = cache.lock().unwrap();
             cache.set_policy(settings.ram_budget_bytes(), u64::from(settings.idle_ms));
-            let evicted = cache.sweep(now);
+            let Some(evicted) = cache.sweep_when_due(now) else {
+                return;
+            };
             if !evicted.is_empty() {
                 let bytes: u64 = evicted.iter().map(|e| e.bytes).sum();
                 log::debug!("luna.resource: swept {bytes} bytes from the RAM cache");
