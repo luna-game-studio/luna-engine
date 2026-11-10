@@ -331,8 +331,8 @@ impl Module for CoreModule {
 
 /// The core's doc files: modules, capabilities, the invoke boundary and docs themselves.
 pub(crate) const DOCS: &[crate::DocFile] = &[(
-    "crates/luna-app/docs/core.toml",
-    include_str!("../docs/core.toml"),
+    "crates/luna-app/docs/core.luna",
+    include_str!("../docs/core.luna"),
 )];
 
 fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {

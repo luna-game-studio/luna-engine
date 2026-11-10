@@ -20,7 +20,7 @@ summary = "Load a hot module from a native shared library, then reload it after 
 keywords = ["hot reload", "hot module", "plugin", "dll", "shared library", "热重载", "热插拔"]
 goal = "New module code runs in the engine without restarting it, and the World keeps its data."
 steps = [
-    "Put the module's manifest `<stem>.toml` (and its `docs/` directory) beside the built file.",
+    "Put the module's manifest `<stem>.luna` (and its `docs/` directory) beside the built file.",
     "Call `module.load` with the file's path; the result names the module.",
     "Rebuild the file, then call `module.reload` with the module's name. Its components keep their rows; a changed layout of its own components migrates by field name.",
     "Check the module's state with `module.list`: `faulted` means its code failed and was unloaded.",
@@ -102,9 +102,9 @@ summary = "Write a module: a manifest, registrations in load, and the docs, capa
 keywords = ["module authoring", "plugin", "extension", "new module", "模块"]
 goal = "A new feature that loads, unloads, reloads and is described to agents like every engine module."
 steps = [
-    "Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses`, `contract` and `grants` (hot modules: `<stem>.toml` beside the file).",
+    "Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses`, `contract` and `grants` (hot modules: `<stem>.luna` beside the file, `[module <name>]` with a `[requires <module> version=…]` section per requirement).",
     "In `load`, register the contract's components, channels and blobs, the systems with their declared access, the capabilities and the API tables. Keep state in the World; caches rebuild in `load`.",
-    "Write the structured docs in the module's `docs/*.toml` and name the directory in the manifest's `docs`.",
+    "Write the structured docs in the module's `docs/*.luna` (`[docs]`, then `[entry <id> kind=…]` sections) and name the directory in the manifest's `docs`.",
     "Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless App.",
 ]
 refs = [module.list, schedule.list, docs.get]

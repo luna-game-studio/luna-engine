@@ -1,5 +1,5 @@
 // The raycast module's manifest, read by the host before the module's code loads. It sits beside
-// the built file as `raycast.toml`. Using `luna.physics.query.v1` makes `luna.physics` a
+// the built file as `raycast.luna`. Using `luna.physics.query.v1` makes `luna.physics` a
 // dependency.
 [module raycast]
 version = "0.1.0"

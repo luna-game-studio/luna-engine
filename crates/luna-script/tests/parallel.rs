@@ -204,7 +204,7 @@ fn fuel_is_shared_across_replicas() {
         script(
             &mut app,
             "t.fuel",
-            "[limits]\nfuel_per_frame = 2_000_000\n",
+            "limits.fuel_per_frame = 2_000_000\n",
             r#"
             import { component, singleton, system, u32 } from "luna";
             const C = component("t.fuel::C", { v: u32 });

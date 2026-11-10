@@ -2169,7 +2169,7 @@ luna_app::api_facade! {
 
 /// Provides `luna.ui.tree.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.tree.v1.json"), entry)
+    ctx.provide_api(include_str!("../../api/luna.ui.tree.v1.luna"), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

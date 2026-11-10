@@ -315,12 +315,12 @@ export interface ApiContext {
 export declare const api: {
   /** A wrapper over `table` (a contract module's constant, or the table's name) whose entries
    *  take the input record and return the output record, which the next call of the same
-   *  entry overwrites; a negative status throws `Status`. The table must be in `[uses]`.
+   *  entry overwrites; a negative status throws `Status`. The table must be in `uses.apis`.
    *  Valid only while the module loads. */
   use<E>(table: ApiTable<E>): E;
   use(table: string): any;
-  /** Provides table `name`, described by `api/<name>.json` beside the manifest and listed in
-   *  `[provides]`: `impl[entry](cx, input)` returns the output record or fills `cx.out`; a
+  /** Provides table `name`, described by `api/<name>.luna` beside the manifest and listed in
+   *  `provides.apis`: `impl[entry](cx, input)` returns the output record or fills `cx.out`; a
    *  thrown `Status` is the caller's status. Valid only while the module loads. */
   provide(name: string, impl: Record<string, (cx: ApiContext, input: any) => object | void | Promise<object | void>>): void;
 };

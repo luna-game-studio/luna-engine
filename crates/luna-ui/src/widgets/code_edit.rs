@@ -283,7 +283,7 @@ pub(crate) fn define_kinds(world: &mut World) {
 
 /// Provides `luna.ui.code_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.code_edit.v1.json"), entry)
+    ctx.provide_api(include_str!("../../api/luna.ui.code_edit.v1.luna"), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

@@ -9,9 +9,9 @@
 //! label, and marks a row only when its value changes; `counter.changes` counts those changes
 //! through a `changed` filter.
 //!
-//! It provides the API table `counter.v1` (`api/counter.v1.json`): `value` reads an entity's
+//! It provides the API table `counter.v1` (`api/counter.v1.luna`): `value` reads an entity's
 //! counter from any chunk, `add` adds to it in exclusive code. `counter.gain.set` sets the
-//! `counter::Gain` of the `counter.input` singleton. Its manifest is `counter.toml`.
+//! `counter::Gain` of the `counter.input` singleton. Its manifest is `counter.luna`.
 //!
 //! Its statics are caches: ids looked up again at every load, and the sum one `counter.total.get`
 //! gathers from its chunks. Counters, events and labels live in the World.
@@ -463,7 +463,7 @@ impl HotModule for CounterModule {
             examples: &[(r#"{"gain":3}"#, "mirrors follow their source times 3")],
         };
         host.register_capability(&gain.to_json(), GAIN_CAP)?;
-        host.provide_api(include_str!("../api/counter.v1.json"), COUNTER_API)?;
+        host.provide_api(include_str!("../api/counter.v1.luna"), COUNTER_API)?;
         #[cfg(feature = "step_api")]
         STEP_API.store(host.use_api("counter.step.v1", 0)?, Ordering::Relaxed);
         Ok(())
@@ -648,8 +648,8 @@ impl HotModule for CounterModule {
 #[cfg(not(feature = "old_abi"))]
 luna_abi::luna_module!(
     CounterModule,
-    manifest = "counter.toml",
-    docs = ["docs/counter.toml"]
+    manifest = "counter.luna",
+    docs = ["docs/counter.luna"]
 );
 
 #[cfg(feature = "old_abi")]

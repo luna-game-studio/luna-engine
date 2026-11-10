@@ -6,6 +6,7 @@ provides.apis = [{name = game.turret.v1, minor = 0}]
 uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 contract.components = [game.turret::Turret]
 contract.channels = [game.turret::Fired]
+// Applied when luna.script sandboxes its script modules.
 limits.fuel_per_frame = 10000000
 limits.memory_mb = 16
 docs = "docs"

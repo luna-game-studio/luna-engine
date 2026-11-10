@@ -460,8 +460,8 @@ function wrap(name) {
   return Object.freeze(wrapper);
 }
 
-/** API tables: `use` the tables the manifest's `[uses]` lists, `provide` those its
- *  `[provides]` lists. */
+/** API tables: `use` the tables the manifest's `uses.apis` lists, `provide` those its
+ *  `provides.apis` lists. */
 export const api = Object.freeze({
   /** A wrapper over `table` (a contract module's constant, or the table's name): one function
    *  per entry taking the input record and returning the output record, which the next call of
@@ -473,7 +473,7 @@ export const api = Object.freeze({
     if (!used.has(name)) used.set(name, wrap(name));
     return used.get(name);
   },
-  /** Provides table `name`, described by `api/<name>.json` beside the manifest, with one
+  /** Provides table `name`, described by `api/<name>.luna` beside the manifest, with one
    *  function per entry in `impl`: `entry(cx, input)` returns the output record or fills
    *  `cx.out`. A thrown `Status` is the caller's status. Valid only while the module loads. */
   provide(name, impl) {

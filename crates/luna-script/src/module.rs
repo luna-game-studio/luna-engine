@@ -57,7 +57,8 @@ impl ScriptModule {
                 format!(
                     "a script module imports only `luna`, its own files by relative paths and \
                      the contract modules of the modules it requires; `{name}` does not require \
-                     `{import}` (add it to [[requires]], or use one of its API tables in [uses])"
+                     `{import}` (add a `[requires {import}]` section, or use one of its API tables in \
+                     `uses.apis`)"
                 )
             })?;
             Ok(ContractModule::new(ctx.world(), &exports).js())

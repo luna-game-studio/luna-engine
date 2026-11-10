@@ -332,8 +332,8 @@ impl Module for UiModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-ui/docs/ui.toml",
-            include_str!("../docs/ui.toml"),
+            "crates/luna-ui/docs/ui.luna",
+            include_str!("../docs/ui.luna"),
         )]
     }
 

@@ -40,8 +40,9 @@ pub fn replicas(module: &str) -> usize {
     crate::replica::live(module)
 }
 
-/// Checks the script module in directory `dir` (its manifest is the one `.toml` file there) on
-/// every backend of [`backends`], in the Apps `make_app` builds, which add it: `check_module`,
+/// Checks the script module in directory `dir` (its manifest is the one `<stem>.luna` beside a
+/// `<stem>.ts` or `<stem>.js`) on every backend of [`backends`], in the Apps `make_app` builds,
+/// which add it: `check_module`,
 /// `check_docs`, `check_capabilities` if it registers capabilities, and its tests, the
 /// `test_*` exports of its `*.test.ts` and `*.test.js` files (see [`run_script_tests`]). Each
 /// problem names its backend.
@@ -59,7 +60,9 @@ pub fn check_script_module(
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".toml") {
+        let stem = name.strip_suffix(".luna").unwrap_or_default();
+        let entry = |e: &str| dir.join(format!("{stem}{e}")).is_file();
+        if !stem.is_empty() && (entry(".ts") || entry(".js")) {
             manifests.push(name);
         } else if name.ends_with(".test.ts") || name.ends_with(".test.js") {
             tests.push(name);

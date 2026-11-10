@@ -900,7 +900,7 @@ fn the_procedural_table_describes_the_entries_rust_calls() {
         o.remove("flags");
         v
     }
-    let text = include_str!("../api/luna.renderer.procedural.v1.json");
+    let text = include_str!("../api/luna.renderer.procedural.v1.luna");
     let table: serde_json::Value = serde_json::from_str(text).unwrap();
     let f = &table["functions"];
     assert_eq!(f[0]["input"], layout::<SphereMesh>());

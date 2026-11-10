@@ -46,8 +46,8 @@ impl Module for CameraModule {
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![(
-            "crates/luna-demo/docs/camera.toml",
-            include_str!("../docs/camera.toml"),
+            "crates/luna-demo/docs/camera.luna",
+            include_str!("../docs/camera.luna"),
         )]
     }
 

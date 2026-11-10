@@ -1,10 +1,10 @@
 //! `abi.json` may only grow from `abi.lock.json`, the last released description: existing
 //! entries may gain `deprecated` and nothing else, new entries carry a new `since`, host
 //! functions are appended at the end of the table, and the status table only gains codes. Each
-//! API table description (`crates/<crate>/api/<name>.json`, and a script module's
-//! `api/<name>.json` under `crates/<crate>/examples/` or `scripts/`) grows from its
-//! `<name>.lock.json` by the same rules; all its entries are appended, since an entry's index is
-//! its id.
+//! API table description (`crates/<crate>/api/<name>.luna`, and a script module's
+//! `api/<name>.luna` under `crates/<crate>/examples/` or `scripts/`) grows from its
+//! `<name>.lock.luna` by the same rules, compared in their JSON form; all its entries are
+//! appended, since an entry's index is its id.
 
 use std::path::Path;
 
@@ -198,9 +198,10 @@ fn api_dirs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Every `<name>.json` next to its `<name>.lock.json` in `crates/*/api/` and, for script
-/// modules, in the `api/` directories under `crates/*/examples/` and `crates/*/scripts/`.
-fn api_descriptions() -> Vec<(Value, Value)> {
+/// Every `<name>.luna` next to its `<name>.lock.luna` in `crates/*/api/` and, for script
+/// modules, in the `api/` directories under `crates/*/examples/` and `crates/*/scripts/`, as
+/// `(lock, current)` texts.
+fn api_files() -> Vec<(String, String)> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut dirs = Vec::new();
     for dir in std::fs::read_dir(&crates).unwrap() {
@@ -217,19 +218,48 @@ fn api_descriptions() -> Vec<(Value, Value)> {
         for f in files {
             let path = f.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
-            let Some(stem) = name.strip_suffix(".json") else {
+            let Some(stem) = name.strip_suffix(".luna") else {
                 continue;
             };
             if stem.ends_with(".lock") {
                 continue;
             }
-            let lock = api.join(format!("{stem}.lock.json"));
+            let lock = api.join(format!("{stem}.lock.luna"));
             assert!(lock.exists(), "{} has no lock file", path.display());
-            let read = |p: &Path| serde_json::from_str(&std::fs::read_to_string(p).unwrap());
-            found.push((read(&lock).unwrap(), read(&path).unwrap()));
+            let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+            found.push((read(&lock), read(&path)));
         }
     }
     found
+}
+
+/// The description in its JSON form.
+fn described(text: &str) -> Value {
+    let desc = luna_app::ApiDesc::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    desc.description().clone()
+}
+
+/// [`api_files`] in their JSON form.
+fn api_descriptions() -> Vec<(Value, Value)> {
+    let files = api_files().into_iter();
+    files.map(|(l, c)| (described(&l), described(&c))).collect()
+}
+
+#[test]
+fn api_descriptions_round_trip_and_the_append_only_check_reads_them() {
+    let files = api_files();
+    assert_eq!(
+        files.len(),
+        29,
+        "every table's description and lock are found"
+    );
+    for text in files.iter().flat_map(|(l, c)| [l, c]) {
+        let written = luna_app::ApiDesc::parse(text).unwrap().to_text().unwrap();
+        assert_eq!(&written, text, "the file is in the writer's canonical form");
+    }
+    for (lock, current) in &files {
+        check(&described(lock), &described(current)).unwrap();
+    }
 }
 
 #[test]

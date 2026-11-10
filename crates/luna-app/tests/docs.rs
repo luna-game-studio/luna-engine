@@ -5,25 +5,22 @@ use luna_app::{
 use serde_json::{Value, json};
 
 const SPIN_DOCS: &str = r#"
-[[entry]]
-id = "spin.get"
-kind = "capability"
+[docs]
+
+[entry spin.get kind=capability]
 summary = "Reads how fast the wheel spins."
 since = "0.1.0"
-see_also = ["game.spin.speed_up"]
+see_also = [game.spin.speed_up]
 
-[[entry]]
-id = "game.spin.speed_up"
-kind = "operation"
+[entry game.spin.speed_up kind=operation]
 summary = "Make the wheel spin faster."
 goal = "The wheel turns twice as fast."
 steps = ["Read the speed with `spin.get`.", "Double it."]
-refs = ["spin.get"]
+refs = [spin.get]
 since = "0.2.0"
 
-[[entry.examples]]
-lang = "invoke"
-code = '[{"id": "spin.get", "args": {}}]'
+[example lang=invoke]
+code = "[{\"id\": \"spin.get\", \"args\": {}}]"
 "#;
 
 struct Spin;
@@ -36,7 +33,7 @@ impl Module for Spin {
         }
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-spin/docs/spin.toml", SPIN_DOCS)]
+        vec![("crates/game-spin/docs/spin.luna", SPIN_DOCS)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(
@@ -175,18 +172,15 @@ fn a_capability_without_an_entry_is_still_found_by_its_descriptor() {
 }
 
 const DIAL_DOCS: &str = r#"
-[[entry]]
-id = "dial.turn.set"
-kind = "capability"
+[docs]
+
+[entry dial.turn.set kind=capability]
 summary = "Turns the dial: sets the dial's turn."
 
-[[entry]]
-id = "game-dial::Dial"
-kind = "component"
+[entry game-dial::Dial kind=component]
 summary = "Where a dial points; set it to turn the dial."
 
-[[entry.examples]]
-lang = "eval"
+[example lang=eval]
 code = "return 1;"
 "#;
 
@@ -197,7 +191,7 @@ impl Module for Dial {
         ModuleManifest::new("game.dial", "0.1.0")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-dial/docs/dial.toml", DIAL_DOCS)]
+        vec![("crates/game-dial/docs/dial.luna", DIAL_DOCS)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(
@@ -254,7 +248,7 @@ fn docs_are_read_from_the_docs_root_when_one_is_set() {
     let dir = root.join("crates/game-spin/docs");
     std::fs::create_dir_all(&dir).unwrap();
     let edited = SPIN_DOCS.replace("Reads how fast", "Tells how fast");
-    std::fs::write(dir.join("spin.toml"), edited).unwrap();
+    std::fs::write(dir.join("spin.luna"), edited).unwrap();
 
     let mut app = spinning();
     app.set_docs_root(Some(root));

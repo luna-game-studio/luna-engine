@@ -113,6 +113,6 @@ impl std::error::Error for EcsError {}
 
 /// The doc files of what the World registers itself, by path under the docs root.
 pub const DOCS: &[(&str, &str)] = &[(
-    "crates/luna-ecs/docs/ecs.toml",
-    include_str!("../docs/ecs.toml"),
+    "crates/luna-ecs/docs/ecs.luna",
+    include_str!("../docs/ecs.luna"),
 )];

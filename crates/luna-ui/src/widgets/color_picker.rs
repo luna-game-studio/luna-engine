@@ -264,7 +264,7 @@ luna_app::api_facade! {
 /// Provides `luna.ui.color_picker.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide_api(
-        include_str!("../../api/luna.ui.color_picker.v1.json"),
+        include_str!("../../api/luna.ui.color_picker.v1.luna"),
         entry,
     )
 }

@@ -184,7 +184,7 @@ pub enum Push {
 
 /// Provides the query table.
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../api/luna.physics.query.v1.json"), entry)
+    ctx.provide_api(include_str!("../api/luna.physics.query.v1.luna"), entry)
 }
 
 fn entry(call: &mut ApiCall) -> i32 {

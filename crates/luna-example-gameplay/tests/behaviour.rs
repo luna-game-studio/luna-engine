@@ -115,7 +115,7 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
 }
 
 /// The TypeScript script module's manifest.
-const SCRIPT: &str = "scripts/combat/combat.toml";
+const SCRIPT: &str = "scripts/combat/combat.luna";
 
 fn script_app() -> App {
     let mut app = engine();
@@ -164,8 +164,8 @@ fn install_hot(dir: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &module).unwrap();
-    let manifest = workspace().join("crates/luna-example-hot-gameplay/combat.toml");
-    std::fs::copy(manifest, module.with_extension("toml")).unwrap();
+    let manifest = workspace().join("crates/luna-example-hot-gameplay/combat.luna");
+    std::fs::copy(manifest, module.with_extension("luna")).unwrap();
     let docs = dir.join("docs");
     std::fs::create_dir_all(&docs).unwrap();
     for f in std::fs::read_dir(workspace().join("crates/luna-example-hot-gameplay/docs")).unwrap() {
@@ -350,8 +350,8 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
         "crates/luna-example-gameplay/tests/behaviour.rs",
         "crates/luna-example-gameplay/damage_zone.json",
         "crates/luna-example-hot-gameplay/src/lib.rs",
-        "crates/luna-example-hot-gameplay/combat.toml",
-        "crates/luna-example-gameplay/scripts/combat/combat.toml",
+        "crates/luna-example-hot-gameplay/combat.luna",
+        "crates/luna-example-gameplay/scripts/combat/combat.luna",
         "crates/luna-example-gameplay/scripts/combat/combat.ts",
         "crates/luna-capi/tests/c/gameplay.c",
     ]

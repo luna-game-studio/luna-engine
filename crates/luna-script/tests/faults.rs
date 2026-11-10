@@ -110,7 +110,7 @@ fn runaway(limits: &str, body: &str) -> App {
         }}
         "#
     );
-    script(&mut app, "t.run", &format!("[limits]\n{limits}\n"), &js).unwrap();
+    script(&mut app, "t.run", &format!("{limits}\n"), &js).unwrap();
     spawn(&mut app, &[("t.run::A", &[0; 4])]);
     app
 }
@@ -127,13 +127,13 @@ fn faults_with_limit(limits: &str, body: &str) {
 
 #[test]
 fn a_looping_sandboxed_module_faults_with_limit_and_the_frame_finishes() {
-    faults_with_limit("fuel_per_frame = 1_000_000", "for (;;) {}");
+    faults_with_limit("limits.fuel_per_frame = 1_000_000", "for (;;) {}");
 }
 
 #[test]
 fn a_sandboxed_module_out_of_memory_faults_with_limit() {
     faults_with_limit(
-        "memory_mb = 8",
+        "limits.memory_mb = 8",
         "const keep = []; for (;;) keep.push(new Array(100000).fill(1.5));",
     );
 }
@@ -146,7 +146,7 @@ fn a_sandboxed_module_out_of_stack_faults_with_limit() {
 #[test]
 fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
     faults_with_limit(
-        "fuel_per_frame = 1_000_000",
+        "limits.fuel_per_frame = 1_000_000",
         "(() => {}).constructor('for (;;) {}')();",
     );
 }
@@ -193,13 +193,7 @@ fn a_trusted_module_has_no_fuel_limit() {
           }});
         }
         "#;
-    script(
-        &mut app,
-        "t.long",
-        "[limits]\nfuel_per_frame = 10_000\n",
-        js,
-    )
-    .unwrap();
+    script(&mut app, "t.long", "limits.fuel_per_frame = 10_000\n", js).unwrap();
     let e = spawn(&mut app, &[("t.long::A", &[0; 4])]);
 
     app.update();
@@ -375,7 +369,7 @@ export function load() {
 
 #[test]
 fn an_ungranted_write_to_another_modules_component_is_denied() {
-    let contract = "[contract]\ncomponents = [\"t.own::X\"]\n";
+    let contract = "contract.components = [\"t.own::X\"]\n";
     let mut app = app();
     script(&mut app, "t.own", contract, OWNER).unwrap();
 
@@ -388,7 +382,7 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
     assert_eq!(state(&app, "t.inserter"), Some(ModuleState::Enabled));
 
-    let granted = "[grants]\nworld_write = [\"t.own\"]\n";
+    let granted = "grants.world_write = [\"t.own\"]\n";
     script(
         &mut app,
         "t.granted",

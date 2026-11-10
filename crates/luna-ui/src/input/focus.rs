@@ -251,7 +251,7 @@ luna_app::api_facade! {
 
 /// Provides `luna.ui.focus.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.json"), |call| {
+    ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.luna"), |call| {
         use luna_abi::status;
         let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.world.write())
         else {

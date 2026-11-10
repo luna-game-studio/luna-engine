@@ -132,7 +132,7 @@ fn the_core_capabilities_pass_the_capability_check() {
     let root = built.parent().unwrap();
     std::fs::create_dir_all(root.join("modules")).unwrap();
     std::fs::copy(&built, root.join("modules/libcounter.so")).unwrap();
-    std::fs::write(root.join("modules/counter.toml"), common::manifest_text("")).unwrap();
+    std::fs::write(root.join("modules/counter.luna"), common::manifest_text("")).unwrap();
     std::env::set_current_dir(root).unwrap();
     check_capabilities(core_fixture, "luna.core").unwrap();
 }

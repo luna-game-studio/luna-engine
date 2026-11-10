@@ -70,9 +70,10 @@ pub mod status {
     }
 }
 
-/// Structured docs: entries kept inside each module (`docs/*.toml` beside its crate or its
-/// sidecar manifest) that the engine loads with the module and serves to agents and C. Every
-/// file is a list of `[[entry]]` tables; `docs.schema.json` beside `abi.json` gives every field.
+/// Structured docs: entries kept inside each module (`docs/*.luna` beside its crate or its
+/// manifest file) that the engine loads with the module and serves to agents and C. Every file
+/// is `[docs]`, then an `[entry <id> kind=…]` section per entry; `docs.schema.json` beside
+/// `abi.json` gives every field.
 pub mod docs {
     /// What an entry documents. `id` is the code id of the thing: a capability id, a component,
     /// channel, blob or singleton name, `<API table>.<entry>`, a host or C function name, a
@@ -137,9 +138,9 @@ pub struct ModuleEntries {
 /// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkedModule {
-    /// The text of the module's sidecar manifest.
+    /// The text of the module's manifest file.
     pub manifest: &'static str,
-    /// Its doc files: path under the docs root (`crates/<crate>/docs/<file>.toml`) and text.
+    /// Its doc files: path under the docs root (`crates/<crate>/docs/<file>.luna`) and text.
     pub docs: &'static [(&'static str, &'static str)],
     pub entries: ModuleEntries,
 }
@@ -749,7 +750,7 @@ pub mod rt {
 /// to the crate's directory):
 ///
 /// ```ignore
-/// luna_abi::luna_module!(CounterModule, manifest = "counter.toml", docs = ["docs/counter.toml"]);
+/// luna_abi::luna_module!(CounterModule, manifest = "counter.luna", docs = ["docs/counter.luna"]);
 /// ```
 ///
 /// The entry points are exported unmangled, for the host to find in the shared library, except
@@ -846,11 +847,11 @@ macro_rules! luna_module {
 /// The doc files of the host functions and the C API, by path under the docs root.
 pub const DOCS: &[(&str, &str)] = &[
     (
-        "crates/luna-abi/docs/host.toml",
-        include_str!("../docs/host.toml"),
+        "crates/luna-abi/docs/host.luna",
+        include_str!("../docs/host.luna"),
     ),
     (
-        "crates/luna-abi/docs/capi.toml",
-        include_str!("../docs/capi.toml"),
+        "crates/luna-abi/docs/capi.luna",
+        include_str!("../docs/capi.luna"),
     ),
 ];

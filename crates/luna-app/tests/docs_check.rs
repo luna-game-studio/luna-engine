@@ -21,68 +21,52 @@ const TURN: &str = r#"{
 }"#;
 
 const COMPLETE: &str = r#"
-[[entry]]
-id = "wheel.get"
-kind = "capability"
+[docs]
+
+[entry wheel.get kind=capability]
 summary = "Reads the wheel."
-errors = [{ status = "NOT_FOUND", when = "there is no wheel" }]
+errors = [{status = NOT_FOUND, when = "there is no wheel"}]
 
-[[entry]]
-id = "game-wheel::Wheel"
-kind = "component"
+[entry game-wheel::Wheel kind=component]
 summary = "A wheel."
-fields = [{ name = "angle", type = "f32", unit = "rad", summary = "How far it turned." }]
+fields = [{name = angle, type = f32, unit = "rad", summary = "How far it turned."}]
 
-[[entry]]
-id = "game-wheel::Turned"
-kind = "channel"
+[entry game-wheel::Turned kind=channel]
 summary = "Sent when a wheel turns."
 
-[[entry]]
-id = "game.wheel"
-kind = "singleton"
+[entry game.wheel kind=singleton]
 summary = "The wheel module's settings."
 
-[[entry]]
-id = "game.wheel.v1.turn"
-kind = "api"
+[entry game.wheel.v1.turn kind=api]
 summary = "Turns the wheel."
-see_also = ["wheel.get"]
+see_also = [wheel.get]
 
-[[entry]]
-id = "game.wheel.check"
-kind = "operation"
+[entry game.wheel.check kind=operation]
 summary = "Check the wheel."
 goal = "Know the wheel's angle."
 steps = ["Call `wheel.get`."]
-refs = ["wheel.get"]
+refs = [wheel.get]
 
-[[entry.examples]]
-lang = "invoke"
-code = '[{"id": "wheel.get", "args": {}}]'
+[example lang=invoke]
+code = "[{\"id\": \"wheel.get\", \"args\": {}}]"
 "#;
 
 const SLOPPY: &str = r#"
-[[entry]]
-id = "wheel.get"
-kind = "capability"
-summary = "Reads the wheel."
-errors = [{ status = "MISSING", when = "never" }]
-see_also = ["wheel.gone"]
+[docs]
 
-[[entry]]
-id = "wheel.set"
-kind = "capability"
+[entry wheel.get kind=capability]
+summary = "Reads the wheel."
+errors = [{status = MISSING, when = "never"}]
+see_also = [wheel.gone]
+
+[entry wheel.set kind=capability]
 summary = "Sets the wheel."
 
-[[entry]]
-id = "game.wheel.check"
-kind = "operation"
+[entry game.wheel.check kind=operation]
 summary = "Check the wheel."
 
-[[entry.examples]]
-lang = "invoke"
-code = '[{"id": "wheel.get", "args": {"fail": true}}]'
+[example lang=invoke]
+code = "[{\"id\": \"wheel.get\", \"args\": {\"fail\": true}}]"
 "#;
 
 struct Wheel(&'static str);
@@ -92,7 +76,7 @@ impl Module for Wheel {
         ModuleManifest::new("game.wheel", "0.1.0").provides_api("game.wheel.v1", 0)
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-wheel/docs/wheel.toml", self.0)]
+        vec![("crates/game-wheel/docs/wheel.luna", self.0)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let angle = FieldDesc {
@@ -181,17 +165,15 @@ fn the_core_s_docs_cover_it() {
 }
 
 const DIAL: &str = r#"
-[[entry]]
-id = "dial.get"
-kind = "capability"
+[docs]
+
+[entry dial.get kind=capability]
 summary = "Reads the dial."
 
-[[entry.examples]]
-lang = "eval"
+[example lang=eval]
 code = "return 1;"
 
-[[entry.examples]]
-lang = "eval"
+[example lang=eval]
 code = "throw new Error('no dial');"
 "#;
 
@@ -202,7 +184,7 @@ impl Module for Dial {
         ModuleManifest::new("game.dial", "0.1.0")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-dial/docs/dial.toml", DIAL)]
+        vec![("crates/game-dial/docs/dial.luna", DIAL)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(

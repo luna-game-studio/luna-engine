@@ -57,7 +57,7 @@ pub const MODULE: &str = "luna.script";
 /// trust and last error, as a JSON object by module name.
 pub const SCRIPTS: &str = "luna-script::scripts";
 /// The blob on the `luna.script` singleton that holds the policy's eval grants as JSON in the
-/// shape of a manifest's `[grants]`, where `*` in a list names everything: the most any
+/// shape of a manifest's `grants`, where `*` in a list names everything: the most any
 /// `script.eval` gets. Without it, an eval may write every module's inputs, send to every
 /// channel and invoke the read-only capabilities of every area but `module`; a capability
 /// that changes the engine is invoked only when the eval's grants name its area.
@@ -65,7 +65,7 @@ pub const EVAL_GRANTS: &str = "luna-script::eval_grants";
 
 /// Script modules are trusted, as a game's own scripts are: no limits.
 pub const TRUST_OWN: u32 = 0;
-/// Every script module is sandboxed: its `[limits]` apply, and it gets neither the `modules`
+/// Every script module is sandboxed: its `limits` apply, and it gets neither the `modules`
 /// nor the `io_write` grant.
 pub const TRUST_NONE: u32 = 1;
 
@@ -110,8 +110,8 @@ impl Module for ScriptHost {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-script/docs/script.toml",
-            include_str!("../docs/script.toml"),
+            "crates/luna-script/docs/script.luna",
+            include_str!("../docs/script.luna"),
         )]
     }
 
@@ -128,7 +128,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: "`path` is the module's `.toml` manifest; the entry file is its stem \
+                description: "`path` is the module's `.luna` manifest; the entry file is its stem \
                               with `.ts` (or `.js`) beside it. The module requires `luna.script`, \
                               runs on V8 when built with it and trusted, else on QuickJS-NG, and \
                               is sandboxed when `ScriptSettings.trust` is \
@@ -147,7 +147,7 @@ impl Module for ScriptHost {
                     "required": ["path"],
                 }),
                 examples: vec![Example::new(
-                    json!({ "path": "examples/counter/counter.toml" }),
+                    json!({ "path": "examples/counter/counter.luna" }),
                     "load the example counter script",
                 )],
                 ..CapabilityDesc::new("script.load", Effects::Mutating)
@@ -192,7 +192,7 @@ impl Module for ScriptHost {
                               `luna.invoke(id, args)` runs a capability: read-only ones of \
                               any area its grants open, a mutating or destructive one only \
                               when `grants.invoke` names its area. Its grants are \
-                              `grants` (a manifest's `[grants]`; `*` names everything) \
+                              `grants` (a manifest's `grants`; `*` names everything) \
                               within the policy's, the blob `luna-script::eval_grants`. The \
                               value is JSON (BigInts as strings); `logs` holds up to 1,000 \
                               console lines. Out of `fuel` checkpoints (default 50,000,000) or \

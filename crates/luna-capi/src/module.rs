@@ -391,9 +391,9 @@ pub unsafe extern "C" fn luna_module_begin(
 }
 
 /// Opens the C module the manifest JSON describes, creating and enabling it if it does not
-/// exist: the manifest has the shape of a hot module's `<stem>.toml` sidecar (`name`,
-/// `version`, `requires`, `provides`, `uses`, `contract`, `grants`, ...; unknown keys are
-/// invalid) and is resolved like any other module's, so a missing required module fails. A
+/// exist: the manifest holds the fields of a hot module's `<stem>.luna` manifest in JSON
+/// (`name`, `version`, `requires` as `[{name, version}]`, `provides`, `uses`, `contract`,
+/// `grants`, ...; unknown keys are invalid) and is resolved like any other module's, so a missing required module fails. A
 /// module created earlier is reopened and keeps its first manifest. Otherwise as
 /// `luna_module_begin`.
 ///

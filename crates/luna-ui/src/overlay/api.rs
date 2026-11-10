@@ -46,7 +46,7 @@ api_facade! {
 }
 
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.window.v1.json"), entry)
+    ctx.provide_api(include_str!("../../api/luna.ui.window.v1.luna"), entry)
 }
 
 fn entry(call: &mut ApiCall) -> i32 {

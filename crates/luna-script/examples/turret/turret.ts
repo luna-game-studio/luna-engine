@@ -1,6 +1,6 @@
 // An example script module: turrets that look along +Z from their `Transform` every fixed
 // step through `luna.physics`' raycast, send `game.turret::Fired` at the first body in range
-// and cool down for a second. It provides `game.turret.v1` (`api/game.turret.v1.json`):
+// and cool down for a second. It provides `game.turret.v1` (`api/game.turret.v1.luna`):
 // `state` reads a turret from any chunk, `reload` sets its cooldown from exclusive code.
 //
 // Turrets live in the World; the module keeps nothing between calls.

@@ -42,7 +42,7 @@ pub fn set_eval_grants(app: &mut App, grants: Value) {
 
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
 pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String, ModuleError> {
-    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
     luna_script::load_files(app, &manifest, "main.js", [("main.js", js)])
 }
 
@@ -55,7 +55,7 @@ pub fn script_with(
     js: &str,
     files: &[(&str, &str)],
 ) -> Result<String, ModuleError> {
-    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
     let all = files.iter().copied().chain([("main.js", js)]);
     luna_script::load_files(app, &manifest, "main.js", all)
 }
@@ -87,7 +87,7 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &lib).unwrap();
-    std::fs::copy(crate_dir.join("counter.toml"), dir.join("counter.toml")).unwrap();
+    std::fs::copy(crate_dir.join("counter.luna"), dir.join("counter.luna")).unwrap();
     for f in std::fs::read_dir(crate_dir.join("docs")).unwrap() {
         let f = f.unwrap().path();
         std::fs::copy(&f, dir.join("docs").join(f.file_name().unwrap())).unwrap();
@@ -97,7 +97,7 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
 
 /// Adds script module `name` with the TypeScript `main.ts` as its entry.
 pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, ModuleError> {
-    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
     luna_script::load_files(app, &manifest, "main.ts", [("main.ts", code)])
 }
 

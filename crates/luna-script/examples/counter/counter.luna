@@ -8,6 +8,7 @@ contract.components = [
     example.counter_js::Gain,
 ]
 contract.channels = [example.counter_js::Stepped]
+// Applied when luna.script sandboxes its script modules.
 limits.fuel_per_frame = 10000000
 limits.memory_mb = 16
 docs = "docs"

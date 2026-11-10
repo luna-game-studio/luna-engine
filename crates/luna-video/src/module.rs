@@ -62,8 +62,8 @@ impl Module for VideoModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-video/docs/video.toml",
-            include_str!("../docs/video.toml"),
+            "crates/luna-video/docs/video.luna",
+            include_str!("../docs/video.luna"),
         )]
     }
 

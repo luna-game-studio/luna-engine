@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "luna structured doc file",
-  "description": "One file of a module's docs/ directory, in its TOML form: a list of [[entry]] tables. The engine loads a module's files with the module and serves them through docs.search, docs.get and luna_docs_get.",
+  "description": "One file of a module's docs/ directory (kind docs): [docs], then an [entry <id> kind=…] section per entry, each followed by its [example lang=… title=…] sections. The schema gives the fields as JSON sees them, the shape docs.get returns. The engine loads a module's files with the module and serves them through docs.search, docs.get and luna_docs_get.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -44,7 +44,7 @@
             "required": ["lang", "code"],
             "properties": {
               "title": { "type": "string" },
-              "lang": { "type": "string", "description": "\"invoke\": a JSON list of {id, args} capability calls, run in order by the docs check. Other languages (rust, c, toml, json) are shown as they are." },
+              "lang": { "type": "string", "description": "\"invoke\": a JSON list of {id, args} capability calls, run in order by the docs check. Other languages (rust, c, luna, json) are shown as they are." },
               "code": { "type": "string" }
             }
           }
