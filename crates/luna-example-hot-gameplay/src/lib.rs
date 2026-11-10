@@ -107,6 +107,7 @@ fn field<'a>(name: &'a str, offset: usize, kind: &'a str, count: u32) -> Field<'
         offset,
         kind,
         count,
+        hint: "",
     }
 }
 

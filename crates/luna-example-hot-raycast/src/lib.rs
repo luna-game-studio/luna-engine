@@ -37,6 +37,7 @@ struct QueryHit {
 }
 
 const PROBE: &str = "raycast::Probe";
+const METERS: &str = r#"{"unit":"m"}"#;
 const PROBE_SYS: u32 = 0;
 /// `luna.physics.query.v1` entry `raycast`.
 const RAYCAST: u32 = 0;
@@ -48,6 +49,7 @@ fn field<'a>(name: &'a str, offset: usize, kind: &'a str, count: u32) -> Field<'
         offset,
         kind,
         count,
+        hint: "",
     }
 }
 
@@ -60,8 +62,14 @@ impl HotModule for RaycastModule {
             size_of::<Probe>(),
             align_of::<Probe>(),
             &[
-                field("origin", 0, "f32", 3),
-                field("distance", 12, "f32", 1),
+                Field {
+                    hint: METERS,
+                    ..field("origin", 0, "f32", 3)
+                },
+                Field {
+                    hint: METERS,
+                    ..field("distance", 12, "f32", 1)
+                },
                 field("hit", 16, "entity", 1),
             ],
         ))?;

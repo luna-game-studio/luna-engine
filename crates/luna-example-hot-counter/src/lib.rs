@@ -115,6 +115,7 @@ fn int_field(kind: &str) -> [Field<'_>; 1] {
         offset: 0,
         kind,
         count: 1,
+        hint: "",
     }]
 }
 
@@ -124,6 +125,7 @@ fn u64_field(name: &str, offset: usize) -> Field<'_> {
         offset,
         kind: "u64",
         count: 1,
+        hint: "",
     }
 }
 
@@ -241,6 +243,7 @@ impl HotModule for CounterModule {
                     offset: std::mem::offset_of!(Mirror, source),
                     kind: "entity",
                     count: 1,
+                    hint: "",
                 },
                 u64_field("cursor", std::mem::offset_of!(Mirror, cursor)),
                 u64_field("step", std::mem::offset_of!(Mirror, step)),
@@ -249,12 +252,14 @@ impl HotModule for CounterModule {
                     offset: std::mem::offset_of!(Mirror, value),
                     kind: "u32",
                     count: 1,
+                    hint: "",
                 },
                 Field {
                     name: "changes",
                     offset: std::mem::offset_of!(Mirror, changes),
                     kind: "u32",
                     count: 1,
+                    hint: "",
                 },
             ],
             &["output"],
@@ -269,12 +274,14 @@ impl HotModule for CounterModule {
                     offset: std::mem::offset_of!(Stepped, counter),
                     kind: "entity",
                     count: 1,
+                    hint: "",
                 },
                 Field {
                     name: "value",
                     offset: std::mem::offset_of!(Stepped, value),
                     kind: "u32",
                     count: 1,
+                    hint: "",
                 },
             ],
         );
