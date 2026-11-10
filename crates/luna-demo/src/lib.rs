@@ -110,7 +110,13 @@ fn add_demo(app: &mut App) -> Result<(), ModuleError> {
     app.add_plugin(demo.with(UiPanelModule))?;
     #[cfg(not(target_arch = "wasm32"))]
     import_sources(app).map_err(ModuleError::Failed)?;
-    // The UI panel was built before the clip was imported or loaded from the pack.
+    // The UI panel's rich text and video player name these by path; in the browser they load
+    // from the pack here. The panel was built before them.
+    for path in [PICTURE, FONT] {
+        if let Err(e) = luna::luna_scene::load_path(&mut app.world, path) {
+            return Err(ModuleError::Failed(format!("loading {path}: {e}")));
+        }
+    }
     let clip = luna::luna_scene::load_path(&mut app.world, CLIP).ok();
     let ui = app.world.find_singleton(DEMO_UI);
     let video = ui.and_then(|s| app.world.get::<DemoUi>(s)?.video);

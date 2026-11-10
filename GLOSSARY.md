@@ -267,7 +267,7 @@ A Luna File describing one build: platform, profile, Feature Tags, what to inclu
 _Avoid_: Export preset
 
 **Pack**:
-The `.lpk` file a Package cooks: binary Scenes and raw files indexed by Asset Id and path, which the runtime mounts.
+The `.lpk` file a Package cooks: binary Scenes of Assets by Asset Id and path, and raw and text files (the Project, Module manifests) by path, which the runtime mounts.
 _Avoid_: Bundle, archive
 
 **Tag**:

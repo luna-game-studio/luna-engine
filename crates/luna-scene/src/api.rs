@@ -204,7 +204,8 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           subtree, `use=@path#id` on a part's section replaces the part by that \
                           asset, and `from=` on the header makes the file a variant whose parts \
                           are `root/part`. Or `scene` is a binary scene as a byte array, or \
-                          `path` names an entity file of the project (`luna.assets`), which \
+                          `path` names an entity file of the project or of a mounted pack \
+                          (`luna.assets`), which \
                           loads as a new tree each time. The root is attached under \
                           `parent` when given. When the root carries `luna-ecs::Prefab`, every \
                           loaded entity does, so queries skip them until `luna.scene.v1` \
@@ -261,20 +262,21 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     ));
                 }
             };
-            let bytes = match text {
-                _ if binary.is_some() => binary.unwrap(),
-                Some((text, path)) => {
+            let bytes = match (binary, text) {
+                (Some(scene), _) => scene,
+                (None, Some((text, path))) => {
                     let at = |e: &luna_format::Error| match path.as_str() {
                         "" => e.to_string(),
                         p => format!("{p}:{e}"),
                     };
-                    let doc = luna_format::parse(&text).map_err(|e| CapError::InvalidArgs(at(&e)))?;
+                    let doc =
+                        luna_format::parse(&text).map_err(|e| CapError::InvalidArgs(at(&e)))?;
                     crate::database::read_doc(&mut app.world, &doc).map_err(|errors| {
                         let lines: Vec<String> = errors.iter().map(at).collect();
                         CapError::InvalidArgs(lines.join("\n"))
                     })?
                 }
-                None => args["scene"]
+                (None, None) => args["scene"]
                     .as_array()
                     .unwrap()
                     .iter()
