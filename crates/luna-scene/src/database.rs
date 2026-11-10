@@ -40,6 +40,8 @@ pub(crate) struct Database {
     pub mounts: Vec<Pack>,
     /// The text of the package being cooked: its `[importer]` sections replace the project's.
     pub package: Option<String>,
+    /// The sources being imported, each an `asset` dependency of the one before it.
+    pub importing: Vec<String>,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.

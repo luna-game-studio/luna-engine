@@ -250,7 +250,7 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     app.world
         .query::<(luna::Entity, &Asset, &AssetId)>()
         .for_each(&mut app.world, |(e, a, _)| assets.push((e, a.state)));
-    assert_eq!(assets.len(), 4, "two meshes, a texture and a font");
+    assert_eq!(assets.len(), 5, "two meshes, a texture, a font and a video");
     for (e, state) in assets {
         assert_eq!(state, Asset::READY);
         let w = &app.world;
@@ -258,6 +258,7 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
             w.get::<Mesh>(e).is_some()
                 || w.get::<Texture>(e).is_some()
                 || w.get::<luna::luna_ui::text::UiFont>(e).is_some()
+                || w.get::<luna::luna_video::VideoStream>(e).is_some()
         );
     }
     // Everything the scene file holds is under its root, which carries the looks of bodies

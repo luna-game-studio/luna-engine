@@ -1,6 +1,6 @@
 //! Meshes and textures imported as assets through `luna.render_import`, on the null backend.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use luna_app::{App, CapError};
 use luna_ecs::Entity;
@@ -151,6 +151,119 @@ fn image_settings_flip_and_shrink_the_texture() {
     };
     assert_eq!(app.world.get::<Texture>(shrunk), Some(&one));
     assert_eq!(app.world.blob(shrunk, blob), Some(&[128, 0, 128, 255][..]));
+}
+
+/// A `width` x `height` RGB PNG whose texel at (x, y) is `texel(x, y)`.
+fn png_of(width: u32, height: u32, texel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let texel = &texel;
+    let rows: Vec<u8> = (0..height)
+        .flat_map(|y| (0..width).flat_map(move |x| texel(x, y)))
+        .collect();
+    writer.write_image_data(&rows).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+#[test]
+fn max_size_scales_the_image_to_fit_the_limit() {
+    let (mut app, root) = app("png-fit");
+    let rgb = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+    std::fs::write(root.join("rgb.png"), png_of(3, 1, |x, _| rgb[x as usize])).unwrap();
+    let two =
+        "[import id=2jcsb9g1a3 importer=luna.render_import.image]\nImageImport.max_size = 2px\n";
+    std::fs::write(root.join("rgb.png.luna"), two).unwrap();
+    std::fs::write(root.join("wide.png"), png_of(300, 150, |_, _| [9, 9, 9])).unwrap();
+    let wide =
+        "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 256px\n";
+    std::fs::write(root.join("wide.png.luna"), wide).unwrap();
+    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+
+    let fit = entity(&import(&mut app, "rgb.png")["asset"]);
+    let size = |width, height| Some(Texture { width, height });
+    assert_eq!(app.world.get::<Texture>(fit).copied(), size(2, 1));
+    // Each texel covers one and a half: red and half of green, then half of green and blue.
+    assert_eq!(
+        app.world.blob(fit, blob),
+        Some(&[170, 85, 0, 255, 0, 85, 170, 255][..])
+    );
+    let wide = entity(&import(&mut app, "wide.png")["asset"]);
+    assert_eq!(app.world.get::<Texture>(wide).copied(), size(256, 128));
+    let texels = app.world.blob(wide, blob).unwrap();
+    assert!(texels.chunks(4).all(|t| t == [9, 9, 9, 255]));
+}
+
+/// The test asset `name`.
+fn asset(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/assets")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// Whether `texel` is within 8 of `rgba` in every channel (JPEG is lossy).
+fn near(texel: &[u8], rgba: [u8; 4]) -> bool {
+    texel.iter().zip(rgba).all(|(&a, b)| a.abs_diff(b) <= 8)
+}
+
+#[test]
+fn a_jpeg_imports_as_a_texture() {
+    let (mut app, root) = app("jpeg");
+    // 16 x 8: a red left half and a blue right half.
+    std::fs::write(root.join("halves.jpg"), asset("halves.jpg")).unwrap();
+    std::fs::write(root.join("small.JPEG"), asset("halves.jpg")).unwrap();
+    let small =
+        "[import id=7n6g68cgg2 importer=luna.render_import.image]\nImageImport.max_size = 4px\n";
+    std::fs::write(root.join("small.JPEG.luna"), small).unwrap();
+    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+
+    let texture = entity(&import(&mut app, "halves.jpg")["asset"]);
+    let size = |width, height| Some(Texture { width, height });
+    assert_eq!(app.world.get::<Texture>(texture).copied(), size(16, 8));
+    let texels = app.world.blob(texture, blob).unwrap();
+    let at = |x: usize, y: usize| &texels[(y * 16 + x) * 4..][..4];
+    assert!(near(at(2, 4), [255, 0, 0, 255]), "{:?}", at(2, 4));
+    assert!(near(at(13, 4), [0, 0, 255, 255]), "{:?}", at(13, 4));
+    let small = entity(&import(&mut app, "small.JPEG")["asset"]);
+    assert_eq!(app.world.get::<Texture>(small).copied(), size(4, 2));
+}
+
+#[test]
+fn an_svg_rasterizes_at_the_set_size() {
+    let (mut app, root) = app("svg");
+    // 20 x 10: a red left half and a blue right half.
+    std::fs::write(root.join("halves.svg"), asset("halves.svg")).unwrap();
+    std::fs::write(root.join("wide.svg"), asset("halves.svg")).unwrap();
+    let wide = "[import id=7n6g68cgg2 importer=luna.render_import.svg]\nSvgImport.width = 40px\n";
+    std::fs::write(root.join("wide.svg.luna"), wide).unwrap();
+    std::fs::write(root.join("square.svg"), asset("halves.svg")).unwrap();
+    let square = "[import id=2jcsb9g1a3 importer=luna.render_import.svg]\n\
+                  SvgImport.width = 8px\nSvgImport.height = 8px\n";
+    std::fs::write(root.join("square.svg.luna"), square).unwrap();
+    let blob = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let size = |width, height| Some(Texture { width, height });
+
+    let natural = entity(&import(&mut app, "halves.svg")["asset"]);
+    assert_eq!(app.world.get::<Texture>(natural).copied(), size(20, 10));
+    let wide = entity(&import(&mut app, "wide.svg")["asset"]);
+    assert_eq!(app.world.get::<Texture>(wide).copied(), size(40, 20));
+    let square = entity(&import(&mut app, "square.svg")["asset"]);
+    assert_eq!(app.world.get::<Texture>(square).copied(), size(8, 8));
+    let texels = app.world.blob(square, blob).unwrap();
+    assert_eq!(&texels[(4 * 8 + 1) * 4..][..4], [255, 0, 0, 255]);
+    assert_eq!(&texels[(4 * 8 + 6) * 4..][..4], [0, 0, 255, 255]);
+
+    std::fs::write(root.join("bad.svg"), "<svg").unwrap();
+    let err = app
+        .invoke("asset.import", json!({ "path": "bad.svg" }))
+        .unwrap_err();
+    assert!(matches!(err, CapError::InvalidArgs(_)), "{err}");
 }
 
 #[test]

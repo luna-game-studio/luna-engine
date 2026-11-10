@@ -23,12 +23,11 @@ use luna::luna_ui::{
     self, CELL_MODE_CHECK, GraphSlot, NAME_BLOB, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect,
     UiFileDialog, UiFlow, UiFoldableGroup, UiGraphEdit, UiGraphElement, UiGrid, UiListItem,
     UiNinePatch, UiPlace, UiReferenceRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit,
-    UiTextureRect, UiTree, UiVideo, UiVideoStream, add_tab, attach_graph_element_to_frame,
-    connect_graph_nodes, container_bar, create_tree_item, draw, item_cell, screen_root,
-    select_item, set_cell_mode, set_column_title, set_current_tab, set_foldable_group, set_folded,
-    set_graph_element_selected, set_graph_slot, set_item_cell, set_item_checked, set_item_text,
-    set_scroll, set_selected_cell, set_size_flags, set_split_offset, set_tree_columns, style,
-    text_edit,
+    UiTextureRect, UiTree, UiVideo, add_tab, attach_graph_element_to_frame, connect_graph_nodes,
+    container_bar, create_tree_item, draw, item_cell, screen_root, select_item, set_cell_mode,
+    set_column_title, set_current_tab, set_foldable_group, set_folded, set_graph_element_selected,
+    set_graph_slot, set_item_cell, set_item_checked, set_item_text, set_scroll, set_selected_cell,
+    set_size_flags, set_split_offset, set_tree_columns, style, text_edit,
 };
 use luna::{
     Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, World, component,
@@ -44,8 +43,9 @@ const WIDTH: f32 = 340.0;
 const MARGIN: f32 = 8.0;
 /// Least width of a section; a wide panel puts sections side by side.
 const SECTION: f32 = 300.0;
-/// The clip the video player plays: 3 s of a test pattern, 120 × 68, Ogg Theora.
-const CLIP: &[u8] = include_bytes!("../assets/video/clip.ogv");
+/// The clip the video player plays, an imported asset: 3 s of a test pattern, 120 × 68, Ogg
+/// Theora.
+pub const CLIP: &str = "video/clip.ogv";
 
 component! {
     /// The widgets of the demo's UI panel, on the `demo.ui` singleton: the panel, its tabs and
@@ -626,12 +626,10 @@ fn views(world: &mut World, ui: &mut DemoUi, page: Entity) -> Result<(), String>
     ui.sub_viewport = Some(host);
 
     let s = section(world, page, "Video player")?;
-    let stream = world.spawn((UiVideoStream::default(),));
-    let ogg = world.register_blob(luna::luna_video::OGG_BLOB);
-    world.set_blob(stream, ogg, CLIP.to_vec());
     let video = add(world, "video_player", s)?;
+    // Its stream is the clip's asset, which the App points it at once the clip is imported.
     let v = world.get_mut::<UiVideo>(video).unwrap();
-    (v.stream, v.playing, v.looping, v.expand) = (Some(stream), true, true, true);
+    (v.playing, v.looping, v.expand) = (true, true, true);
     min_size(world, video, [240.0, 136.0]);
     ui.video = Some(video);
 

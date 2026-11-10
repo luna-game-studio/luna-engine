@@ -20,22 +20,24 @@ mod web;
 
 pub use bodies::{BodiesModule, Looks};
 pub use camera::CameraModule;
-pub use ui::{DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
+pub use ui::{CLIP, DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
 
 use luna::luna_platform;
 #[cfg(not(target_arch = "wasm32"))]
 use luna::luna_renderer::{RendererConfig, RendererModule};
 #[cfg(not(target_arch = "wasm32"))]
 use luna::luna_scene::SOURCE_BLOB;
+use luna::luna_ui::UiVideo;
 use luna::{AddLinked, App, ModuleError, Plugin, Project};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
 /// Natively, the scene's assets by the path that names them, with their bytes and import
-/// descriptions: a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1), both cooked
-/// by `build.rs`, the checker texture and the font the UI panel's rich text shows.
+/// descriptions: a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1),
+/// both cooked by `build.rs`, the checker texture, the font the UI panel's rich text shows and
+/// the clip its video player plays.
 #[cfg(not(target_arch = "wasm32"))]
-const ASSETS: [(&str, &[u8], &str); 4] = [
+const ASSETS: [(&str, &[u8], &str); 5] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
@@ -55,6 +57,11 @@ const ASSETS: [(&str, &[u8], &str); 4] = [
         FONT,
         include_bytes!("../assets/fonts/Inter_Regular.woff2"),
         include_str!("../assets/fonts/Inter_Regular.woff2.luna"),
+    ),
+    (
+        CLIP,
+        include_bytes!("../assets/video/clip.ogv"),
+        include_str!("../assets/video/clip.ogv.luna"),
     ),
 ];
 
@@ -103,6 +110,13 @@ fn add_demo(app: &mut App) -> Result<(), ModuleError> {
     app.add_plugin(demo.with(UiPanelModule))?;
     #[cfg(not(target_arch = "wasm32"))]
     import_sources(app).map_err(ModuleError::Failed)?;
+    // The UI panel was built before the clip was imported or loaded from the pack.
+    let clip = luna::luna_scene::load_path(&mut app.world, CLIP).ok();
+    let ui = app.world.find_singleton(DEMO_UI);
+    let video = ui.and_then(|s| app.world.get::<DemoUi>(s)?.video);
+    if let Some(v) = video.and_then(|v| app.world.get_mut::<UiVideo>(v)) {
+        v.stream = clip;
+    }
     Ok(())
 }
 

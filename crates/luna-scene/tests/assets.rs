@@ -714,6 +714,32 @@ fn scan_dependencies_reach_the_importer_and_asset_dependencies_import_first() {
 }
 
 #[test]
+fn an_asset_dependency_cycle_is_an_error_naming_its_files() {
+    let root = project(
+        "deps-cycle",
+        &[
+            ("a.txt", "asset b.txt\na"),
+            ("b.txt", "asset c.txt\nb"),
+            ("c.txt", "asset a.txt\nc"),
+        ],
+    );
+    let mut app = app(&root);
+    let err = import(&mut app, "a.txt").unwrap_err();
+    assert!(matches!(err, CapError::InvalidArgs(_)), "{err}");
+    let message = err.to_string();
+    assert!(
+        message.contains("a.txt -> b.txt -> c.txt -> a.txt"),
+        "{message}"
+    );
+    std::fs::write(root.join("c.txt"), "c").unwrap();
+    let a = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    assert_eq!(
+        text(&app, a),
+        "c".to_string() + "asset c.txt\nb" + "asset b.txt\na"
+    );
+}
+
+#[test]
 fn a_changed_source_is_reimported_by_the_watch_system() {
     let root = project(
         "watch",
