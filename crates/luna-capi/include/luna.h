@@ -467,8 +467,10 @@ LunaStatus luna_blob_set(struct LunaApp *app,
                          size_t len);
 
 // Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset,
-// kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count`
-// defaults to 1). Registering the same name and layout again returns the existing id.
+// kind, count, hint}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity;
+// `count` defaults to 1; the optional `hint` is `{unit}`, `{values}`, `{flags}`, `{color}` or
+// `{symbol: true}`, `INVALID` when it does not fit the field). Registering the same name and
+// layout (hints included) again returns the existing id.
 //
 // # Safety
 // `app` must be a live App; `json` must point to `len` bytes; `out_id` must be valid.

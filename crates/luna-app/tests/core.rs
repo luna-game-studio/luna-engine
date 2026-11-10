@@ -156,6 +156,15 @@ fn ecs_components_lists_registered_component_descriptors() {
     assert_eq!(got["components"].as_array().unwrap().len(), 7);
 }
 
+#[test]
+fn ecs_component_list_shows_hints() {
+    let mut app = App::new();
+    let got = app.invoke("ecs.component.list", json!({})).unwrap();
+    let time = component(&got, "luna-ecs::Time");
+    assert_eq!(time["fields"][0]["hint"], json!({ "unit": "s" }));
+    assert_eq!(time["fields"][2].get("hint"), None, "a field without a hint has none");
+}
+
 /// Its capability `spawner.spawn` spawns an entity and adds a second component to it.
 struct Spawner;
 
