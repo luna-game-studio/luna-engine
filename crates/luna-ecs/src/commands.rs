@@ -4,11 +4,11 @@ use std::sync::Arc;
 use crate::entity::Allocator;
 use crate::{
     BlobId, Bundle, ChannelId, Component, ComponentId, EcsError, Entity, FieldDesc, ScalarKind,
-    World,
+    Registry,
 };
 
 /// Reads a bundle from its recorded bytes, remaps its entity fields and inserts it.
-type InsertFn = unsafe fn(&mut World, Entity, *const MaybeUninit<u8>, &[Entity]);
+type InsertFn = unsafe fn(&mut Registry, Entity, *const MaybeUninit<u8>, &[Entity]);
 
 /// One recorded command. Byte ranges (`at`, `len`) point into the buffer's `bytes`.
 enum Op {
@@ -26,7 +26,7 @@ enum Op {
     },
     Remove {
         e: Entity,
-        id: fn(&World) -> Option<ComponentId>,
+        id: fn(&Registry) -> Option<ComponentId>,
     },
     RemoveRaw {
         e: Entity,
@@ -57,8 +57,8 @@ enum Op {
 
 const _: () = assert!(size_of::<Op>() <= 24);
 
-/// Deferred structural changes, recorded as data and applied to the World in push order.
-/// Created by [`World::commands`] (spawns get real ids at once) or by the parallel query runs
+/// Deferred structural changes, recorded as data and applied to the Registry in push order.
+/// Created by [`Registry::commands`] (spawns get real ids at once) or by the parallel query runs
 /// (spawns get provisional ids, replaced by real ones in chunk order when applied).
 pub struct Commands {
     ops: Vec<Op>,
@@ -102,7 +102,7 @@ impl Commands {
     }
 
     /// An entity that becomes live, without components, when the buffer is applied. From
-    /// [`World::commands`] the id is real; in a parallel buffer it is provisional and only
+    /// [`Registry::commands`] the id is real; in a parallel buffer it is provisional and only
     /// means that entity inside this buffer.
     pub fn spawn_empty(&mut self) -> Entity {
         match &self.alloc {
@@ -153,7 +153,7 @@ impl Commands {
     pub fn remove<T: Component>(&mut self, e: Entity) {
         self.ops.push(Op::Remove {
             e,
-            id: World::component_id::<T>,
+            id: Registry::component_id::<T>,
         });
     }
 
@@ -173,7 +173,7 @@ impl Commands {
         });
     }
 
-    /// [`World::attach`] when applied. An entity despawned by then is skipped; applying panics
+    /// [`Registry::attach`] when applied. An entity despawned by then is skipped; applying panics
     /// if the edit would break the tree.
     pub fn attach(&mut self, child: Entity, parent: Entity, before: Option<Entity>) {
         if let Some(before) = before {
@@ -182,7 +182,7 @@ impl Commands {
         self.ops.push(Op::Attach { child, parent });
     }
 
-    /// [`World::detach`] when applied; a dead entity is skipped.
+    /// [`Registry::detach`] when applied; a dead entity is skipped.
     pub fn detach(&mut self, e: Entity) {
         self.ops.push(Op::Detach(e));
     }
@@ -212,38 +212,38 @@ impl Commands {
     }
 
     /// Applies the buffer; all its writes take one tick.
-    pub fn apply(mut self, world: &mut World) {
-        world.one_tick(|world| {
-            world.flush_reserved();
-            let ids = self.resolve(world);
-            self.run(world, &ids);
+    pub fn apply(mut self, registry: &mut Registry) {
+        registry.one_tick(|registry| {
+            registry.flush_reserved();
+            let ids = self.resolve(registry);
+            self.run(registry, &ids);
         });
         self.bytes.clear();
         self.parts.clear();
-        if self.alloc.as_ref().is_some_and(|a| world.owns_allocator(a)) {
-            world.keep_spare_commands(self);
+        if self.alloc.as_ref().is_some_and(|a| registry.owns_allocator(a)) {
+            registry.keep_spare_commands(self);
         }
     }
 
     /// Applies buffers in order as one tick. Provisional ids of every buffer get real ids
     /// first, in buffer order, so how the work was cut into buffers does not change them.
-    pub fn apply_all(buffers: Vec<Commands>, world: &mut World) {
-        world.one_tick(|world| {
-            world.flush_reserved();
-            let ids: Vec<Vec<Entity>> = buffers.iter().map(|c| c.resolve(world)).collect();
+    pub fn apply_all(buffers: Vec<Commands>, registry: &mut Registry) {
+        registry.one_tick(|registry| {
+            registry.flush_reserved();
+            let ids: Vec<Vec<Entity>> = buffers.iter().map(|c| c.resolve(registry)).collect();
             for (mut c, ids) in buffers.into_iter().zip(&ids) {
-                c.run(world, ids);
+                c.run(registry, ids);
             }
         });
     }
 
     /// Spawns the entity behind each provisional id, in the order they were handed out.
-    fn resolve(&self, world: &mut World) -> Vec<Entity> {
-        (0..self.provisional).map(|_| world.spawn_empty()).collect()
+    fn resolve(&self, registry: &mut Registry) -> Vec<Entity> {
+        (0..self.provisional).map(|_| registry.spawn_empty()).collect()
     }
 
     /// Applies and drains the ops.
-    fn run(&mut self, world: &mut World, ids: &[Entity]) {
+    fn run(&mut self, registry: &mut Registry, ids: &[Entity]) {
         let real = |e: Entity| real_id(e, ids);
         let base = self.bytes.as_mut_ptr();
         // SAFETY (for every byte range below): ranges were written by the recording calls and
@@ -255,7 +255,7 @@ impl Commands {
         for op in self.ops.drain(..) {
             match op {
                 Op::Insert { e, at, run } => unsafe {
-                    run(world, real(e), base.add(at as usize), ids)
+                    run(registry, real(e), base.add(at as usize), ids)
                 },
                 Op::InsertRaw {
                     e,
@@ -267,40 +267,40 @@ impl Commands {
                     let mut at = at;
                     for &(id, len) in &self.parts[first as usize..(first + count) as usize] {
                         if !ids.is_empty()
-                            && let Some(desc) = world.component_desc(id)
+                            && let Some(desc) = registry.component_desc(id)
                         {
                             unsafe { remap(&desc.fields, base.add(at as usize).cast(), ids) };
                         }
                         parts.push((id, bytes(at, len)));
                         at += len;
                     }
-                    if let Err(err) = world.insert_raw(real(e), &parts) {
+                    if let Err(err) = registry.insert_raw(real(e), &parts) {
                         panic!("cannot apply a queued insert: {err}");
                     }
                 }
                 Op::Remove { e, id } => {
-                    if let Some(id) = id(world) {
-                        world.remove_raw(real(e), id);
+                    if let Some(id) = id(registry) {
+                        registry.remove_raw(real(e), id);
                     }
                 }
                 Op::RemoveRaw { e, id } => {
-                    world.remove_raw(real(e), id);
+                    registry.remove_raw(real(e), id);
                 }
                 Op::Despawn(e) => {
-                    world.despawn(real(e));
+                    registry.despawn(real(e));
                 }
                 Op::SetBlob { e, id, at, len } => {
-                    world.set_blob(real(e), id, bytes(at, len));
+                    registry.set_blob(real(e), id, bytes(at, len));
                 }
                 Op::Before(e) => before = Some(real(e)),
                 Op::Attach { child, parent } => {
-                    match world.attach(real(child), real(parent), before.take()) {
+                    match registry.attach(real(child), real(parent), before.take()) {
                         Ok(()) | Err(EcsError::DeadEntity(_)) => {}
                         Err(e) => panic!("cannot apply a queued attach: {e}"),
                     }
                 }
                 Op::Detach(e) => {
-                    let _ = world.detach(real(e));
+                    let _ = registry.detach(real(e));
                 }
                 Op::Event {
                     id,
@@ -309,13 +309,13 @@ impl Commands {
                     len,
                 } => {
                     if !ids.is_empty()
-                        && let Some(desc) = world.channel_desc(id)
+                        && let Some(desc) = registry.channel_desc(id)
                     {
                         unsafe { remap(&desc.record.fields, base.add(at as usize).cast(), ids) };
                     }
                     let all = bytes(at, len);
                     let (record, payload) = all.split_at(record as usize);
-                    if let Err(e) = world.send_event(id, record, payload) {
+                    if let Err(e) = registry.send_event(id, record, payload) {
                         panic!("cannot send a queued event: {e}");
                     }
                 }
@@ -355,7 +355,7 @@ unsafe fn remap(fields: &[FieldDesc], base: *mut u8, ids: &[Entity]) {
 /// # Safety
 /// `src` must hold the bytes of a `B` recorded by [`Commands::insert`], read once.
 unsafe fn insert_bundle<B: Bundle>(
-    world: &mut World,
+    registry: &mut Registry,
     e: Entity,
     src: *const MaybeUninit<u8>,
     ids: &[Entity],
@@ -364,15 +364,15 @@ unsafe fn insert_bundle<B: Bundle>(
     let mut bundle = unsafe { (src as *const B).read_unaligned() };
     if !ids.is_empty() {
         let (mut cids, mut ptrs) = (Vec::new(), Vec::new());
-        B::component_ids(world, &mut cids);
+        B::component_ids(registry, &mut cids);
         bundle.ptrs(&mut ptrs);
         let start = &bundle as *const B as usize;
         let base = &mut bundle as *mut B as *mut u8;
         for (id, p) in cids.into_iter().zip(ptrs) {
-            let fields = &world.component_desc(id).unwrap().fields;
+            let fields = &registry.component_desc(id).unwrap().fields;
             // SAFETY: each component lies inside the bundle.
             unsafe { remap(fields, base.add(p as usize - start), ids) };
         }
     }
-    world.insert(e, bundle);
+    registry.insert(e, bundle);
 }

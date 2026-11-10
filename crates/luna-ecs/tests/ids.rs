@@ -3,7 +3,7 @@
 
 use luna_ecs::{
     Access, ChannelDesc, Component, ComponentDesc, Entity, EventCursor, FieldDesc, QueryDesc,
-    ScalarKind, World, component,
+    ScalarKind, Registry, component,
 };
 
 /// Entity counts shrink under Miri but still span several chunks per table.
@@ -20,8 +20,8 @@ const MAX_GENERATION: u32 = (1 << 21) - 1;
 #[test]
 #[cfg_attr(miri, ignore = "reuses one slot two million times")]
 fn entity_bits_stay_below_2_pow_53() {
-    let mut world = World::new();
-    let first = world.spawn_empty();
+    let mut registry = Registry::new();
+    let first = registry.spawn_empty();
     let mut e = first;
     let mut last = first;
     for _ in 0..=MAX_GENERATION {
@@ -30,8 +30,8 @@ fn entity_bits_stay_below_2_pow_53() {
         }
         assert!(e.to_bits() < 1 << 53, "{e:?} has bits beyond 2^53");
         last = e;
-        world.despawn(e);
-        e = world.spawn_empty();
+        registry.despawn(e);
+        e = registry.spawn_empty();
     }
     assert_eq!(last.generation(), MAX_GENERATION);
     assert_ne!(
@@ -55,17 +55,17 @@ fn linked_spawns(threads: usize) -> Vec<(Entity, u32, Entity)> {
         .build()
         .unwrap();
     pool.install(|| {
-        let mut world = World::new();
+        let mut registry = Registry::new();
         let rows: Vec<Entity> = (0..n(20_000))
-            .map(|i| world.spawn((Pos { x: i as f32 },)))
+            .map(|i| registry.spawn((Pos { x: i as f32 },)))
             .collect();
         // Freed slots make the allocator's free list part of the outcome.
         for &e in rows.iter().step_by(5) {
-            world.despawn(e);
+            registry.despawn(e);
         }
-        world
+        registry
             .query::<(Entity, &Pos)>()
-            .par_for_each_with_commands(&mut world, |cmds, (e, p)| {
+            .par_for_each_with_commands(&mut registry, |cmds, (e, p)| {
                 let row = p.x as u32;
                 let a = cmds.spawn_empty();
                 let b = cmds.spawn((Link { row, to: Some(a) },));
@@ -75,11 +75,11 @@ fn linked_spawns(threads: usize) -> Vec<(Entity, u32, Entity)> {
                 }
             });
         let mut links = Vec::new();
-        world
+        registry
             .query::<(Entity, &Link)>()
-            .for_each(&mut world, |(e, l)| links.push((e, l.row, l.to.unwrap())));
+            .for_each(&mut registry, |(e, l)| links.push((e, l.row, l.to.unwrap())));
         for &(e, row, to) in &links {
-            let back = world
+            let back = registry
                 .get::<Link>(to)
                 .expect("a link points at a live entity");
             assert_eq!((back.row, back.to), (row, Some(e)));
@@ -98,8 +98,8 @@ fn parallel_spawns_linking_each_other_get_the_same_ids_at_1_and_8_threads() {
 
 #[test]
 fn an_event_naming_an_entity_spawned_in_the_same_parallel_buffer_names_the_real_one() {
-    let mut world = World::new();
-    let ch = world
+    let mut registry = Registry::new();
+    let ch = registry
         .register_channel(ChannelDesc {
             record: Hit::descriptor(),
             capacity: 1 << 16,
@@ -107,11 +107,11 @@ fn an_event_naming_an_entity_spawned_in_the_same_parallel_buffer_names_the_real_
         })
         .unwrap();
     for i in 0..n(5_000) {
-        world.spawn((Pos { x: i as f32 },));
+        registry.spawn((Pos { x: i as f32 },));
     }
-    world
+    registry
         .query::<(&Pos,)>()
-        .par_for_each_with_commands(&mut world, |cmds, (p,)| {
+        .par_for_each_with_commands(&mut registry, |cmds, (p,)| {
             let e = cmds.spawn((Pos { x: -p.x },));
             cmds.send_event(ch, &e.to_bits().to_ne_bytes(), &[]);
         });
@@ -119,21 +119,21 @@ fn an_event_naming_an_entity_spawned_in_the_same_parallel_buffer_names_the_real_
         channel: ch,
         next: 0,
     };
-    let targets: Vec<Entity> = world
+    let targets: Vec<Entity> = registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|ev| Entity::from_bits(u64::from_ne_bytes(ev.record.try_into().unwrap())).unwrap())
         .collect();
     assert_eq!(targets.len() as u32, n(5_000));
     for (i, e) in targets.into_iter().enumerate() {
-        assert_eq!(world.get::<Pos>(e), Some(&Pos { x: -(i as f32) }));
+        assert_eq!(registry.get::<Pos>(e), Some(&Pos { x: -(i as f32) }));
     }
 }
 
 #[test]
 fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones() {
-    let mut world = World::new();
-    let pos = world.register::<Pos>();
+    let mut registry = Registry::new();
+    let pos = registry.register::<Pos>();
     let mut link = ComponentDesc::opaque("script::Link", 8, 8);
     link.fields.push(FieldDesc {
         name: "to".into(),
@@ -142,17 +142,17 @@ fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones
         count: 1,
         hint: Default::default(),
     });
-    let link = world.register_dynamic(link).unwrap();
+    let link = registry.register_dynamic(link).unwrap();
     for i in 0..n(5_000) {
-        world.spawn((Pos { x: i as f32 },));
+        registry.spawn((Pos { x: i as f32 },));
     }
-    let mut q = world
+    let mut q = registry
         .query_dynamic(QueryDesc {
             terms: vec![Access::Read(pos)],
             ..Default::default()
         })
         .unwrap();
-    q.par_for_each_chunk_with_commands(&mut world, |cmds, chunk| {
+    q.par_for_each_chunk_with_commands(&mut registry, |cmds, chunk| {
         for _ in 0..chunk.len {
             let a = cmds.spawn_empty();
             let b = cmds.spawn_empty();
@@ -160,22 +160,22 @@ fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones
             cmds.insert_raw(b, &[(link, &a.to_bits().to_ne_bytes())]);
         }
     });
-    let to = |world: &World, e: Entity| {
-        let p = world.get_raw(e, link)?;
+    let to = |registry: &Registry, e: Entity| {
+        let p = registry.get_raw(e, link)?;
         Entity::from_bits(unsafe { (p as *const u64).read() })
     };
     let mut linked = 0;
-    let mut q = world
+    let mut q = registry
         .query_dynamic(QueryDesc {
             terms: vec![Access::Entity, Access::Read(link)],
             ..Default::default()
         })
         .unwrap();
     let mut es = Vec::new();
-    q.for_each_chunk_raw(&mut world, |c| es.extend_from_slice(c.entities));
+    q.for_each_chunk_raw(&mut registry, |c| es.extend_from_slice(c.entities));
     for e in es {
-        let other = to(&world, e).expect("a link names a live entity");
-        assert_eq!(to(&world, other), Some(e));
+        let other = to(&registry, e).expect("a link names a live entity");
+        assert_eq!(to(&registry, other), Some(e));
         linked += 1;
     }
     assert_eq!(linked, 2 * n(5_000));
@@ -183,10 +183,10 @@ fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones
 
 #[test]
 fn entity_maps_keep_every_entity_apart() {
-    let mut world = World::new();
-    let es: Vec<Entity> = (0..n(10_000)).map(|_| world.spawn_empty()).collect();
-    world.despawn(es[0]);
-    let reused = world.spawn_empty();
+    let mut registry = Registry::new();
+    let es: Vec<Entity> = (0..n(10_000)).map(|_| registry.spawn_empty()).collect();
+    registry.despawn(es[0]);
+    let reused = registry.spawn_empty();
     assert_eq!(reused.index(), es[0].index());
     let mut map = luna_ecs::EntityMap::default();
     for (i, &e) in es.iter().chain([&reused]).enumerate() {

@@ -1,6 +1,6 @@
 use luna_ecs::{
     ChannelDesc, Component, ComponentDesc, EcsError, Entity, EventCursor, FieldDesc, ScalarKind,
-    World, component,
+    Registry, component,
 };
 
 component! {
@@ -21,9 +21,9 @@ component! {
     flags: TRANSIENT
 }
 
-/// A World with components, a transient cache, a tree, symbols, a singleton, blobs and freed ids.
-fn sample() -> (World, [Entity; 3]) {
-    let mut w = World::new();
+/// A Registry with components, a transient cache, a tree, symbols, a singleton, blobs and freed ids.
+fn sample() -> (Registry, [Entity; 3]) {
+    let mut w = Registry::new();
     w.intern("status.burning");
     let core = w.singleton("game.rules");
     w.insert(core, (Pos { x: 9.0, y: 9.0 },));
@@ -43,11 +43,11 @@ fn sample() -> (World, [Entity; 3]) {
 }
 
 #[test]
-fn a_snapshot_restored_into_a_new_world_saves_the_same_bytes_and_keeps_ids() {
+fn a_snapshot_restored_into_a_new_registry_saves_the_same_bytes_and_keeps_ids() {
     let (mut w, [a, b, c]) = sample();
     let bytes = w.snapshot(false);
 
-    let mut restored = World::new();
+    let mut restored = Registry::new();
     restored.restore(&bytes).unwrap();
     assert_eq!(restored.snapshot(false), bytes);
 
@@ -77,7 +77,7 @@ fn a_snapshot_restored_into_a_new_world_saves_the_same_bytes_and_keeps_ids() {
         restored.find_singleton("game.rules"),
         w.find_singleton("game.rules")
     );
-    let names = |w: &World| {
+    let names = |w: &Registry| {
         w.symbols()
             .map(|(s, n)| (s, n.to_string()))
             .collect::<Vec<_>>()
@@ -91,7 +91,7 @@ fn a_snapshot_restored_into_a_new_world_saves_the_same_bytes_and_keeps_ids() {
 }
 
 #[test]
-fn restoring_into_the_same_world_rolls_back_rows_ids_and_change_logs() {
+fn restoring_into_the_same_registry_rolls_back_rows_ids_and_change_logs() {
     let (mut w, [a, b, _]) = sample();
     let pos = w.component_id::<Pos>().unwrap();
     let bytes = w.snapshot(false);
@@ -118,7 +118,7 @@ fn a_remapped_load_gives_new_ids_and_rewrites_entity_fields() {
     let (w, [a, b, c]) = sample();
     let bytes = w.snapshot(false);
 
-    let mut other = World::new();
+    let mut other = Registry::new();
     let rules = other.singleton("game.rules");
     let keep = other.spawn((Pos { x: -1.0, y: -1.0 },));
     let pairs = other.load_remapped(&bytes).unwrap();
@@ -179,7 +179,7 @@ fn old_health_bytes() -> Vec<u8> {
     v
 }
 
-fn read_new_health(w: &World, e: Entity) -> (i8, f32, u32) {
+fn read_new_health(w: &Registry, e: Entity) -> (i8, f32, u32) {
     let id = w.component_id_by_name("game::Health").unwrap();
     let p = w.get_raw(e, id).unwrap();
     // SAFETY: `game::Health` has the new layout: i8 at 0, f32 at 4, u32 at 8.
@@ -194,12 +194,12 @@ fn read_new_health(w: &World, e: Entity) -> (i8, f32, u32) {
 
 #[test]
 fn a_snapshot_with_an_older_layout_restores_by_field_name() {
-    let mut old = World::new();
+    let mut old = Registry::new();
     let id = old.register_dynamic(old_health()).unwrap();
     let e = old.spawn_raw(&[(id, &old_health_bytes())]).unwrap();
     let bytes = old.snapshot(false);
 
-    let mut w = World::new();
+    let mut w = Registry::new();
     w.register_dynamic(new_health()).unwrap();
     w.restore(&bytes).unwrap();
     assert_eq!(read_new_health(&w, e), (127, 300.0, 5));
@@ -207,7 +207,7 @@ fn a_snapshot_with_an_older_layout_restores_by_field_name() {
 
 #[test]
 fn migrating_a_component_converts_every_row_by_field_name() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let id = w.register_dynamic(old_health()).unwrap();
     let e = w.spawn_raw(&[(id, &old_health_bytes())]).unwrap();
     let mut cursor = w.track_changes(id);
@@ -220,7 +220,7 @@ fn migrating_a_component_converts_every_row_by_field_name() {
 
 #[test]
 fn a_component_registered_by_a_rust_type_cannot_change_layout() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     w.register::<Pos>();
     let wider = ComponentDesc::opaque(<Pos as Component>::NAME, 16, 4);
     assert_eq!(
@@ -247,7 +247,7 @@ fn bytes_that_are_not_a_valid_snapshot_are_refused_and_change_nothing() {
 
 #[test]
 fn channels_are_saved_on_request_with_their_sequence_numbers() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let record = ComponentDesc {
         fields: vec![field("who", 0, ScalarKind::Entity)],
         ..ComponentDesc::opaque("game::Hit", 8, 8)
@@ -266,7 +266,7 @@ fn channels_are_saved_on_request_with_their_sequence_numbers() {
     let with = w.snapshot(true);
     assert_ne!(w.snapshot(false), with);
 
-    let mut r = World::new();
+    let mut r = Registry::new();
     r.restore(&with).unwrap();
     assert_eq!(r.snapshot(true), with);
     let ch = r.channel_id("game::Hit").unwrap();
@@ -285,7 +285,7 @@ fn channels_are_saved_on_request_with_their_sequence_numbers() {
 
 #[test]
 fn a_saved_tree_loads_as_a_copy_with_references_inside_it_remapped() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let top = w.spawn_empty();
     let outside = w.spawn((Pos { x: 0.0, y: 0.0 },));
     let root = w.spawn((Pos { x: 1.0, y: 0.0 },));
@@ -325,7 +325,7 @@ fn a_saved_tree_loads_as_a_copy_with_references_inside_it_remapped() {
     assert_eq!(w.blob(kids[1], label), Some(&b"bee"[..]));
     assert_eq!(w.parent(root), Some(top), "the original stays linked");
 
-    let mut other = World::new();
+    let mut other = Registry::new();
     other.register::<Target>();
     let pairs = other.load_remapped(&bytes).unwrap();
     let copy = pairs
@@ -336,7 +336,7 @@ fn a_saved_tree_loads_as_a_copy_with_references_inside_it_remapped() {
     assert_eq!(
         other.snapshot_tree(copy).unwrap(),
         bytes,
-        "a tree saves the same bytes in any World"
+        "a tree saves the same bytes in any Registry"
     );
 }
 
@@ -345,8 +345,8 @@ component! {
 }
 
 #[test]
-fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
-    let mut w = World::new();
+fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_registry() {
+    let mut w = Registry::new();
     w.intern("unused");
     let name = w.intern("crate.lid").0;
     let hinge = w.intern("hinge").0;
@@ -356,7 +356,7 @@ fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
     },));
     let bytes = w.snapshot_tree(root).unwrap();
 
-    let mut other = World::new();
+    let mut other = Registry::new();
     other.intern("first");
     other.intern("hinge");
     let pairs = other.load_remapped(&bytes).unwrap();
@@ -371,11 +371,11 @@ fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
     assert_eq!(
         other.snapshot_tree(pairs[0].1).unwrap(),
         w.snapshot_tree(root).unwrap(),
-        "a tree saves the same bytes in any World"
+        "a tree saves the same bytes in any Registry"
     );
 
     let full = w.snapshot(false);
-    let mut third = World::new();
+    let mut third = Registry::new();
     third.intern("first");
     let pairs = third.load_remapped(&full).unwrap();
     let (_, copy) = pairs.iter().find(|p| p.0 == root).unwrap();
@@ -385,7 +385,7 @@ fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
 
 #[test]
 fn saving_the_tree_of_a_dead_entity_fails() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let e = w.spawn_empty();
     w.despawn(e);
     assert_eq!(w.snapshot_tree(e), Err(EcsError::DeadEntity(e)));

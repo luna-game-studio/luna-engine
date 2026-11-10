@@ -11,7 +11,7 @@ mod schedule;
 mod snapshot;
 mod symbol;
 mod table;
-mod world;
+mod registry;
 
 pub use commands::Commands;
 #[doc(hidden)]
@@ -29,7 +29,7 @@ pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{CORE, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
 pub use snapshot::SNAPSHOT_FORMAT;
 pub use symbol::Symbol;
-pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
+pub use registry::{BlobId, Bundle, ChangeCursor, ChangeKind, Registry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EcsError {
@@ -54,9 +54,9 @@ pub enum EcsError {
     DeadEntity(Entity),
     /// A hierarchy edit that would break the tree (a cycle, a `before` that is not a sibling).
     InvalidLink(String),
-    /// A query term or a raw write targets a component only the World may change.
+    /// A query term or a raw write targets a component only the Registry may change.
     ManagedWrite(String),
-    /// Bytes that are not a World snapshot this engine can read, or that contradict themselves.
+    /// Bytes that are not a Registry snapshot this engine can read, or that contradict themselves.
     InvalidSnapshot(String),
 }
 
@@ -97,9 +97,9 @@ impl std::fmt::Display for EcsError {
             EcsError::InvalidLink(m) => f.write_str(m),
             EcsError::ManagedWrite(n) => write!(
                 f,
-                "component `{n}` is managed by the World; only its own edits change it"
+                "component `{n}` is managed by the Registry; only its own edits change it"
             ),
-            EcsError::InvalidSnapshot(m) => write!(f, "invalid World snapshot: {m}"),
+            EcsError::InvalidSnapshot(m) => write!(f, "invalid Registry snapshot: {m}"),
             EcsError::OrderCycle(names) => write!(
                 f,
                 "systems are ordered in a cycle: {} → {}",
@@ -112,7 +112,7 @@ impl std::fmt::Display for EcsError {
 
 impl std::error::Error for EcsError {}
 
-/// The doc files of what the World registers itself, by path under the docs root.
+/// The doc files of what the Registry registers itself, by path under the docs root.
 pub const DOCS: &[(&str, &str)] = &[(
     "crates/luna-ecs/docs/ecs.luna",
     include_str!("../docs/ecs.luna"),

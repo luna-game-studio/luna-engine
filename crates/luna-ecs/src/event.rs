@@ -1,6 +1,6 @@
 use crate::{ComponentDesc, EcsError};
 
-/// Index of a registered event channel in one World.
+/// Index of a registered event channel in one Registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChannelId(pub u32);
 

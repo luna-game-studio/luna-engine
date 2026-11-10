@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use crate::{Entity, World};
+use crate::{Entity, Registry};
 
-/// An interned name in one World's symbol table.
+/// An interned name in one Registry's symbol table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Symbol(pub u32);
 
@@ -16,7 +16,7 @@ pub(crate) struct Symbols {
     pub(crate) singletons: Vec<(Symbol, Entity)>,
 }
 
-impl World {
+impl Registry {
     /// The symbol of `name`, interning it (and first its dotted parents: `a` before `a.b`) if it
     /// is new. Ids follow first-interned order, so the same sequence of calls gives the same ids.
     pub fn intern(&mut self, name: &str) -> Symbol {

@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use crate::{BlobId, ChannelId, ComponentId, EcsError, QueryData, QueryDesc, QueryState, World};
+use crate::{BlobId, ChannelId, ComponentId, EcsError, QueryData, QueryDesc, QueryState, Registry};
 
 /// Name of the core singleton, which holds [`Time`] and [`FixedTime`].
 pub const CORE: &str = "luna.core";
@@ -135,7 +135,7 @@ pub struct SystemDesc {
     pub reads_events: Vec<ChannelId>,
     /// Runs the system's row ranges on the thread pool (serial below a row threshold).
     pub parallel: bool,
-    /// Gets the whole World; its accesses are not checked.
+    /// Gets the whole Registry; its accesses are not checked.
     pub exclusive: bool,
 }
 
@@ -163,7 +163,7 @@ impl SystemDesc {
 const READ: u8 = 1;
 const WRITE: u8 = 2;
 
-/// A running system's declared access, checked by the World in debug builds.
+/// A running system's declared access, checked by the Registry in debug builds.
 pub(crate) struct Guard {
     system: String,
     components: Vec<u8>,
@@ -180,7 +180,7 @@ fn grant(v: &mut Vec<u8>, id: u32, bits: u8) {
     v[i] |= bits;
 }
 
-/// What a World access needs from the running system's declaration.
+/// What a Registry access needs from the running system's declaration.
 #[derive(Clone, Copy)]
 pub(crate) enum Need {
     ReadComponent(ComponentId),
@@ -231,7 +231,7 @@ impl Guard {
     }
 
     /// Records the first access the declaration does not cover.
-    pub(crate) fn check(&self, world: &World, need: Need) {
+    pub(crate) fn check(&self, registry: &Registry, need: Need) {
         let (table, id, bit) = match need {
             Need::ReadComponent(id) => (&self.components, id.0, READ),
             Need::WriteComponent(id) => (&self.components, id.0, WRITE),
@@ -246,14 +246,14 @@ impl Guard {
         let what = match need {
             Need::ReadComponent(id) | Need::WriteComponent(id) => format!(
                 "component `{}`",
-                world.component_desc(id).map_or("?", |d| &d.name)
+                registry.component_desc(id).map_or("?", |d| &d.name)
             ),
             Need::ReadBlob(id) | Need::WriteBlob(id) => {
-                format!("blob `{}`", world.blob_name(id).unwrap_or("?"))
+                format!("blob `{}`", registry.blob_name(id).unwrap_or("?"))
             }
             Need::ReadEvents(id) | Need::Send(id) => format!(
                 "channel `{}`",
-                world.channel_desc(id).map_or("?", |d| &d.record.name)
+                registry.channel_desc(id).map_or("?", |d| &d.record.name)
             ),
         };
         let verb = match need {
@@ -269,7 +269,7 @@ impl Guard {
     }
 }
 
-type SystemFn = Box<dyn FnMut(&mut World) + Send>;
+type SystemFn = Box<dyn FnMut(&mut Registry) + Send>;
 
 struct System {
     id: SystemId,
@@ -281,7 +281,7 @@ struct System {
     guard: Option<Box<Guard>>,
 }
 
-/// Runs systems one after another, each with exclusive access to the World, in stage order
+/// Runs systems one after another, each with exclusive access to the Registry, in stage order
 /// and, within a stage, in the stable topological order of their `before` / `after`
 /// constraints.
 #[derive(Default)]
@@ -304,7 +304,7 @@ impl Schedule {
         &mut self,
         stage: Stage,
         name: impl Into<String>,
-        run: impl FnMut(&mut World) + Send + 'static,
+        run: impl FnMut(&mut Registry) + Send + 'static,
     ) -> SystemId {
         self.add_exclusive(u32::MAX, stage, name, run)
     }
@@ -315,7 +315,7 @@ impl Schedule {
         rank: u32,
         stage: Stage,
         name: impl Into<String>,
-        run: impl FnMut(&mut World) + Send + 'static,
+        run: impl FnMut(&mut Registry) + Send + 'static,
     ) -> SystemId {
         let desc = SystemDesc {
             exclusive: true,
@@ -337,11 +337,11 @@ impl Schedule {
     /// [`Schedule::add_ranked`].
     pub fn add<Q: QueryData + 'static>(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         desc: SystemDesc,
-        run: impl FnMut(&mut World, &mut QueryState<Q>) + Send + 'static,
+        run: impl FnMut(&mut Registry, &mut QueryState<Q>) + Send + 'static,
     ) -> Result<SystemId, EcsError> {
-        self.add_ranked(u32::MAX, world, desc, run)
+        self.add_ranked(u32::MAX, registry, desc, run)
     }
 
     /// Adds a system. The schedule keeps its query (terms from `Q` when it has any, else from
@@ -352,16 +352,16 @@ impl Schedule {
     pub fn add_ranked<Q: QueryData + 'static>(
         &mut self,
         rank: u32,
-        world: &mut World,
+        registry: &mut Registry,
         mut desc: SystemDesc,
-        mut run: impl FnMut(&mut World, &mut QueryState<Q>) + Send + 'static,
+        mut run: impl FnMut(&mut Registry, &mut QueryState<Q>) + Send + 'static,
     ) -> Result<SystemId, EcsError> {
         let mut terms = Vec::new();
-        Q::terms(world, &mut terms);
+        Q::terms(registry, &mut terms);
         if !terms.is_empty() {
             desc.query.terms = terms;
         }
-        let mut query = world.query_dynamic(desc.query.clone())?.typed::<Q>();
+        let mut query = registry.query_dynamic(desc.query.clone())?.typed::<Q>();
         query.parallel = desc.parallel;
         let id = self.next_id();
         self.insert(System {
@@ -432,34 +432,34 @@ impl Schedule {
 
     /// Runs every system once; each system run takes one tick for all its writes. The `Fixed`
     /// stage runs as many times as [`FixedTime`] says.
-    pub fn run(&mut self, world: &mut World) {
+    pub fn run(&mut self, registry: &mut Registry) {
         let startup: Vec<System> = self
             .systems
             .extract_if(.., |s| s.desc.stage == Stage::Startup)
             .collect();
         for mut s in startup {
-            run_system(&mut s, world, &mut self.faults);
+            run_system(&mut s, registry, &mut self.faults);
         }
         let (fixed, after) = self.fixed_range();
         for s in &mut self.systems[..fixed] {
-            run_system(s, world, &mut self.faults);
+            run_system(s, registry, &mut self.faults);
         }
         if fixed < after {
-            let n = begin_fixed(world);
-            self.fixed_steps(world, n);
-            end_fixed(world);
+            let n = begin_fixed(registry);
+            self.fixed_steps(registry, n);
+            end_fixed(registry);
         }
         for s in &mut self.systems[after..] {
-            run_system(s, world, &mut self.faults);
+            run_system(s, registry, &mut self.faults);
         }
-        world.end_run();
+        registry.end_run();
     }
 
     /// Runs the `Fixed` stage `n` times now, one fixed step each, whatever [`FixedTime`] says
     /// about accumulated time or pausing; no other stage runs.
-    pub fn run_fixed(&mut self, world: &mut World, n: u64) {
-        self.fixed_steps(world, n);
-        world.end_run();
+    pub fn run_fixed(&mut self, registry: &mut Registry, n: u64) {
+        self.fixed_steps(registry, n);
+        registry.end_run();
     }
 
     /// Where the `Fixed` stage's systems start and end in run order.
@@ -468,12 +468,12 @@ impl Schedule {
         (at(Stage::Fixed), at(Stage::Update))
     }
 
-    fn fixed_steps(&mut self, world: &mut World, n: u64) {
+    fn fixed_steps(&mut self, registry: &mut Registry, n: u64) {
         let (fixed, after) = self.fixed_range();
         for _ in 0..n {
-            begin_step(world);
+            begin_step(registry);
             for s in &mut self.systems[fixed..after] {
-                run_system(s, world, &mut self.faults);
+                run_system(s, registry, &mut self.faults);
             }
         }
     }
@@ -481,17 +481,17 @@ impl Schedule {
 
 /// Runs `s` unless a system of the same rank (its module) faulted earlier in this run. A panic
 /// is caught and recorded as a fault, so the rest of the schedule still runs.
-fn run_system(s: &mut System, world: &mut World, faults: &mut Vec<(SystemId, u32, String)>) {
+fn run_system(s: &mut System, registry: &mut Registry, faults: &mut Vec<(SystemId, u32, String)>) {
     if s.rank != u32::MAX && faults.iter().any(|f| f.1 == s.rank) {
         return;
     }
-    world.begin_run();
+    registry.begin_run();
     if cfg!(debug_assertions) {
-        world.guard = s.guard.take();
+        registry.guard = s.guard.take();
     }
-    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.run)(world)));
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.run)(registry)));
     let mut violation = None;
-    if let Some(mut g) = world.guard.take() {
+    if let Some(mut g) = registry.guard.take() {
         violation = g.violation.take();
         s.guard = Some(g);
     }
@@ -509,20 +509,20 @@ fn run_system(s: &mut System, world: &mut World, faults: &mut Vec<(SystemId, u32
     }
 }
 
-fn fixed_time(world: &mut World) -> &mut FixedTime {
-    let core = world.singleton(CORE);
-    if world.get::<FixedTime>(core).is_none() {
-        world.insert(core, (FixedTime::default(),));
+fn fixed_time(registry: &mut Registry) -> &mut FixedTime {
+    let core = registry.singleton(CORE);
+    if registry.get::<FixedTime>(core).is_none() {
+        registry.insert(core, (FixedTime::default(),));
     }
-    world.get_mut::<FixedTime>(core).unwrap()
+    registry.get_mut::<FixedTime>(core).unwrap()
 }
 
 /// Accumulates the frame's time and returns the number of fixed steps to run.
-fn begin_fixed(world: &mut World) -> u64 {
-    world.begin_run();
-    let core = world.singleton(CORE);
-    let delta = world.get::<Time>(core).map(|t| t.delta);
-    let ft = fixed_time(world);
+fn begin_fixed(registry: &mut Registry) -> u64 {
+    registry.begin_run();
+    let core = registry.singleton(CORE);
+    let delta = registry.get::<Time>(core).map(|t| t.delta);
+    let ft = fixed_time(registry);
     if ft.paused || ft.dt.is_nan() || ft.dt <= 0.0 {
         return 0;
     }
@@ -538,17 +538,17 @@ fn begin_fixed(world: &mut World) -> u64 {
     run
 }
 
-fn begin_step(world: &mut World) {
-    world.begin_run();
-    let ft = fixed_time(world);
+fn begin_step(registry: &mut Registry) {
+    registry.begin_run();
+    let ft = fixed_time(registry);
     ft.step += 1;
     let (step, resimulating) = (ft.step, ft.resimulating);
-    world.set_event_header(step, resimulating);
+    registry.set_event_header(step, resimulating);
 }
 
-fn end_fixed(world: &mut World) {
-    world.begin_run();
-    let ft = fixed_time(world);
+fn end_fixed(registry: &mut Registry) {
+    registry.begin_run();
+    let ft = fixed_time(registry);
     if ft.dt > 0.0 {
         ft.alpha = ft.accumulator / ft.dt;
     }

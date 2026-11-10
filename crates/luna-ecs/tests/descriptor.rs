@@ -1,5 +1,5 @@
 use luna_ecs::{
-    Component, ComponentDesc, EcsError, FieldDesc, FieldHint, ScalarKind, Unit, World, component,
+    Component, ComponentDesc, EcsError, FieldDesc, FieldHint, ScalarKind, Unit, Registry, component,
 };
 
 component! {
@@ -41,32 +41,32 @@ fn component_macro_describes_the_layout() {
 
 #[test]
 fn registering_the_same_layout_twice_returns_the_same_id() {
-    let mut world = World::new();
-    let a = world
+    let mut registry = Registry::new();
+    let a = registry
         .register_dynamic(ComponentDesc::opaque("script::Tag", 8, 4))
         .unwrap();
-    let b = world
+    let b = registry
         .register_dynamic(ComponentDesc::opaque("script::Tag", 8, 4))
         .unwrap();
     assert_eq!(a, b);
-    assert_eq!(world.component_id_by_name("script::Tag"), Some(a));
+    assert_eq!(registry.component_id_by_name("script::Tag"), Some(a));
 }
 
 #[test]
 fn registering_a_name_with_a_different_layout_fails() {
-    let mut world = World::new();
-    world
+    let mut registry = Registry::new();
+    registry
         .register_dynamic(ComponentDesc::opaque("script::Tag", 8, 4))
         .unwrap();
     assert_eq!(
-        world.register_dynamic(ComponentDesc::opaque("script::Tag", 16, 4)),
+        registry.register_dynamic(ComponentDesc::opaque("script::Tag", 16, 4)),
         Err(EcsError::LayoutMismatch("script::Tag".into()))
     );
 }
 
 #[test]
 fn invalid_descriptors_are_rejected() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     for bad in [
         ComponentDesc::opaque("", 4, 4),
         ComponentDesc::opaque("a", 4, 3),
@@ -87,7 +87,7 @@ fn invalid_descriptors_are_rejected() {
         },
     ] {
         assert!(matches!(
-            world.register_dynamic(bad),
+            registry.register_dynamic(bad),
             Err(EcsError::InvalidDescriptor(_))
         ));
     }
@@ -95,15 +95,15 @@ fn invalid_descriptors_are_rejected() {
 
 #[test]
 fn a_typed_component_and_a_dynamic_one_with_the_same_name_share_storage() {
-    let mut world = World::new();
-    let id = world.register_dynamic(Health::descriptor()).unwrap();
-    let e = world.spawn((Health {
+    let mut registry = Registry::new();
+    let id = registry.register_dynamic(Health::descriptor()).unwrap();
+    let e = registry.spawn((Health {
         current: 5.0,
         max: 10.0,
         flags: [1, 2, 3, 4],
     },));
-    assert_eq!(world.register::<Health>(), id);
-    let p = world.get_raw(e, id).unwrap();
+    assert_eq!(registry.register::<Health>(), id);
+    let p = registry.get_raw(e, id).unwrap();
     let bytes = unsafe { std::slice::from_raw_parts(p, 12) };
     assert_eq!(&bytes[0..4], &5.0f32.to_ne_bytes());
     assert_eq!(&bytes[8..12], &[1, 2, 3, 4]);
@@ -111,34 +111,34 @@ fn a_typed_component_and_a_dynamic_one_with_the_same_name_share_storage() {
 
 #[test]
 fn raw_spawn_and_insert_check_sizes() {
-    let mut world = World::new();
-    let id = world
+    let mut registry = Registry::new();
+    let id = registry
         .register_dynamic(ComponentDesc::opaque("script::Score", 4, 4))
         .unwrap();
-    let e = world.spawn_raw(&[(id, &7u32.to_ne_bytes())]).unwrap();
-    assert_eq!(unsafe { *(world.get_raw(e, id).unwrap() as *const u32) }, 7);
+    let e = registry.spawn_raw(&[(id, &7u32.to_ne_bytes())]).unwrap();
+    assert_eq!(unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) }, 7);
     assert!(matches!(
-        world.insert_raw(e, &[(id, &[1, 2])]),
+        registry.insert_raw(e, &[(id, &[1, 2])]),
         Err(EcsError::SizeMismatch {
             expected: 4,
             got: 2,
             ..
         })
     ));
-    assert_eq!(world.insert_raw(e, &[(id, &9u32.to_ne_bytes())]), Ok(true));
-    assert_eq!(unsafe { *(world.get_raw(e, id).unwrap() as *const u32) }, 9);
-    assert!(world.remove_raw(e, id));
-    assert!(!world.has(e, id));
+    assert_eq!(registry.insert_raw(e, &[(id, &9u32.to_ne_bytes())]), Ok(true));
+    assert_eq!(unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) }, 9);
+    assert!(registry.remove_raw(e, id));
+    assert!(!registry.has(e, id));
 }
 
 #[test]
 fn zero_sized_components_work_as_tags() {
-    let mut world = World::new();
-    let tag = world
+    let mut registry = Registry::new();
+    let tag = registry
         .register_dynamic(ComponentDesc::opaque("script::Enemy", 0, 1))
         .unwrap();
-    let e = world.spawn_raw(&[(tag, &[])]).unwrap();
-    assert!(world.has(e, tag));
+    let e = registry.spawn_raw(&[(tag, &[])]).unwrap();
+    assert!(registry.has(e, tag));
 }
 
 component! {
@@ -193,29 +193,29 @@ fn component_macro_sets_descriptor_flags() {
 
 #[test]
 fn a_default_of_the_wrong_size_is_rejected() {
-    let mut world = World::new();
+    let mut registry = Registry::new();
     let bad = ComponentDesc {
         default: vec![1, 2],
         ..ComponentDesc::opaque("script::Bad", 4, 4)
     };
     assert!(matches!(
-        world.register_dynamic(bad),
+        registry.register_dynamic(bad),
         Err(EcsError::InvalidDescriptor(_))
     ));
 }
 
 #[test]
 fn registering_again_with_other_defaults_or_flags_keeps_the_first_registration() {
-    let mut world = World::new();
-    let id = world.register::<Spring>();
+    let mut registry = Registry::new();
+    let id = registry.register::<Spring>();
     let again = ComponentDesc {
         default: Vec::new(),
         flags: luna_ecs::ComponentFlags::OUTPUT,
         ..Spring::descriptor()
     };
-    assert_eq!(world.register_dynamic(again), Ok(id));
+    assert_eq!(registry.register_dynamic(again), Ok(id));
     assert_eq!(
-        world.component_desc(id).unwrap().default,
+        registry.component_desc(id).unwrap().default,
         Spring::descriptor().default
     );
 }
@@ -231,10 +231,10 @@ fn an_optional_entity_field_is_an_entity_field_where_zero_is_none() {
         (d.fields[1].kind, d.fields[1].count),
         (ScalarKind::Entity, 2)
     );
-    let mut world = World::new();
-    let id = world.register::<Link>();
-    let e = world.spawn_raw(&[(id, &[0u8; 24])]).unwrap();
-    assert_eq!(world.get::<Link>(e).unwrap().targets, [None, None]);
+    let mut registry = Registry::new();
+    let id = registry.register::<Link>();
+    let e = registry.spawn_raw(&[(id, &[0u8; 24])]).unwrap();
+    assert_eq!(registry.get::<Link>(e).unwrap().targets, [None, None]);
 }
 
 component! {
@@ -276,7 +276,7 @@ fn component_macro_records_field_hints() {
     );
     assert_eq!(Unit::MPerS.name(), "m/s");
     assert_eq!(Unit::from_name("deg/s"), Some(Unit::DegPerS));
-    World::new().register::<Body>();
+    Registry::new().register::<Body>();
 }
 
 #[test]
@@ -307,8 +307,8 @@ fn a_hint_that_does_not_fit_its_field_is_refused() {
         field(ScalarKind::U32, 1, FieldHint::Flags(named(&[("both", 3)]))),
         field(ScalarKind::U64, 1, FieldHint::Symbol),
     ] {
-        let mut world = World::new();
-        let got = world.register_dynamic(bad.clone());
+        let mut registry = Registry::new();
+        let got = registry.register_dynamic(bad.clone());
         assert!(
             matches!(got, Err(EcsError::InvalidDescriptor(_))),
             "{bad:?}"
@@ -318,12 +318,12 @@ fn a_hint_that_does_not_fit_its_field_is_refused() {
 
 #[test]
 fn registering_again_with_other_hints_is_a_layout_difference() {
-    let mut world = World::new();
-    world.register::<Body>();
+    let mut registry = Registry::new();
+    registry.register::<Body>();
     let mut other = Body::descriptor();
     other.fields[0].hint = FieldHint::Unit(Unit::G);
     assert_eq!(
-        world.register_dynamic(other),
+        registry.register_dynamic(other),
         Err(EcsError::LayoutMismatch(Body::NAME.into()))
     );
 }

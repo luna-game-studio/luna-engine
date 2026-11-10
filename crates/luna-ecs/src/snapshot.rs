@@ -1,4 +1,4 @@
-//! The World snapshot and layout migration by field name.
+//! The Registry snapshot and layout migration by field name.
 //!
 //! A snapshot is one binary blob (framing little-endian, component bytes native): the component
 //! descriptors, the symbol table, the singleton list, the entity allocator, every row of the
@@ -8,10 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::entity::MAX_GENERATION;
 use crate::table::{Column, Table};
-use crate::world::validate;
+use crate::registry::validate;
 use crate::{
     BlobId, ChangeKind, ChannelDesc, ChannelId, ComponentDesc, ComponentFlags, ComponentId,
-    EcsError, Entity, EventCursor, FieldDesc, FieldHint, ScalarKind, Symbol, Unit, World,
+    EcsError, Entity, EventCursor, FieldDesc, FieldHint, ScalarKind, Symbol, Unit, Registry,
 };
 
 const MAGIC: &[u8; 8] = b"LUNASNAP";
@@ -243,7 +243,7 @@ struct Saved<'a> {
 fn parse(bytes: &[u8]) -> Result<Saved<'_>, EcsError> {
     let mut r = In(bytes);
     if r.take(8).ok() != Some(MAGIC) {
-        return Err(bad("the bytes are not a World snapshot"));
+        return Err(bad("the bytes are not a Registry snapshot"));
     }
     let version = r.u32()?;
     if version != VERSION {
@@ -517,10 +517,10 @@ fn remap_symbols(fields: &[FieldDesc], bytes: &mut [u8], f: &mut impl FnMut(u32)
     }
 }
 
-impl World {
-    /// Saves the World as bytes: descriptors, symbols, singletons, the entity allocator, rows of
+impl Registry {
+    /// Saves the Registry as bytes: descriptors, symbols, singletons, the entity allocator, rows of
     /// components not flagged `TRANSIENT`, blobs and, with `channels`, the channels' kept events.
-    /// Change ticks and change logs are not saved. Saving a World restored from
+    /// Change ticks and change logs are not saved. Saving a Registry restored from
     /// a snapshot gives the same bytes.
     pub fn snapshot(&self, channels: bool) -> Vec<u8> {
         let mut o = Out(MAGIC.to_vec());
@@ -552,7 +552,7 @@ impl World {
         }
         o.u32(fresh);
         // Tables that differ only in transient components are written as one, and the sets in
-        // id order, so a restored World saves the same bytes.
+        // id order, so a restored Registry saves the same bytes.
         let mut groups: Vec<(Vec<ComponentId>, Vec<&Table>)> = Vec::new();
         for t in self.tables.iter().filter(|t| t.len() > 0) {
             let ids: Vec<_> = t
@@ -630,11 +630,11 @@ impl World {
         o.0
     }
 
-    /// Saves `root` and its descendants as a snapshot of their own, for [`World::load_remapped`]:
+    /// Saves `root` and its descendants as a snapshot of their own, for [`Registry::load_remapped`]:
     /// the entities numbered in pre-order from `root`, entity fields and links that point
     /// outside the tree cleared, only the components (not `TRANSIENT`) and blob names the tree
     /// uses, sorted by name, the names its symbol fields hold (an id without a name is saved as
-    /// `u32::MAX`), and no singletons or channels. A tree saves the same bytes in any World.
+    /// `u32::MAX`), and no singletons or channels. A tree saves the same bytes in any Registry.
     pub fn snapshot_tree(&self, root: Entity) -> Result<Vec<u8>, EcsError> {
         if !self.contains(root) {
             return Err(EcsError::DeadEntity(root));
@@ -779,11 +779,11 @@ impl World {
         Ok(o.0)
     }
 
-    /// Replaces the World's entities, blobs, symbols and singletons (and channel contents, if
+    /// Replaces the Registry's entities, blobs, symbols and singletons (and channel contents, if
     /// the snapshot has them) with a snapshot's, keeping entity ids, symbol ids and the
-    /// allocator's free order. Components are matched by name: one this World lacks is
+    /// allocator's free order. Components are matched by name: one this Registry lacks is
     /// registered from the snapshot's descriptor, one registered with another layout is
-    /// migrated by field name. Names this World interned that the snapshot lacks are interned
+    /// migrated by field name. Names this Registry interned that the snapshot lacks are interned
     /// after the snapshot's. Every change log reader gets `None` next. Nothing changes if the
     /// bytes are not a valid snapshot.
     pub fn restore(&mut self, bytes: &[u8]) -> Result<(), EcsError> {
@@ -828,7 +828,7 @@ impl World {
             let to = ch.desc.record.clone();
             for &(step, resim, record, payload) in &c.events {
                 let record = migrated(&c.desc.record, &to, record);
-                // An event over this World's payload bound is left out.
+                // An event over this Registry's payload bound is left out.
                 let _ = ch.send(&record, payload, (step, resim));
             }
         }
@@ -836,12 +836,12 @@ impl World {
         Ok(())
     }
 
-    /// Loads a snapshot's entities into this World as new entities and returns `(saved, new)`
+    /// Loads a snapshot's entities into this Registry as new entities and returns `(saved, new)`
     /// id pairs in the snapshot's row order. Entity fields are rewritten to the new ids (ids of
     /// entities outside the snapshot become 0); a saved singleton whose name is a live singleton
     /// here loads onto that entity. Components are matched by name and migrated as in
-    /// [`World::restore`]; symbols are interned and fields with the symbol hint rewritten to
-    /// this World's ids (`u32::MAX` for an id the snapshot has no name for); channel contents
+    /// [`Registry::restore`]; symbols are interned and fields with the symbol hint rewritten to
+    /// this Registry's ids (`u32::MAX` for an id the snapshot has no name for); channel contents
     /// are not loaded.
     pub fn load_remapped(&mut self, bytes: &[u8]) -> Result<Vec<(Entity, Entity)>, EcsError> {
         let s = parse(bytes)?;
@@ -881,7 +881,7 @@ impl World {
     }
 
     /// Changes the layout of a registered component to `desc`, converting every row by field
-    /// name (see [`World::restore`]), stamping and logging each as written; registers `desc` if
+    /// name (see [`Registry::restore`]), stamping and logging each as written; registers `desc` if
     /// the name is new. Fails with `LayoutMismatch` for a component a Rust type registered.
     pub fn migrate_component(&mut self, desc: ComponentDesc) -> Result<ComponentId, EcsError> {
         let Some(id) = self.component_id_by_name(&desc.name) else {
@@ -921,7 +921,7 @@ impl World {
         Ok(id)
     }
 
-    /// This World's id for each saved descriptor, registering the ones it lacks.
+    /// This Registry's id for each saved descriptor, registering the ones it lacks.
     fn map_components(&mut self, descs: &[ComponentDesc]) -> Vec<ComponentId> {
         descs
             .iter()
@@ -937,7 +937,7 @@ impl World {
             .collect()
     }
 
-    /// Row `row` of a saved table as (id, bytes) in this World's layouts.
+    /// Row `row` of a saved table as (id, bytes) in this Registry's layouts.
     fn row_parts(
         &self,
         s: &Saved,
@@ -960,7 +960,7 @@ impl World {
     fn insert_parts(&mut self, e: Entity, parts: &[(ComponentId, Vec<u8>)]) {
         let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, &b[..])).collect();
         self.write_raw(e, &parts)
-            .expect("bytes are in this World's layouts");
+            .expect("bytes are in this Registry's layouts");
     }
 
     fn restore_blobs(&mut self, s: &Saved, entity: impl Fn(Entity) -> Entity) {

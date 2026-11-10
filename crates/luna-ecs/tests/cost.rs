@@ -8,7 +8,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use luna_ecs::{Component, Entity, Schedule, Stage, World, component};
+use luna_ecs::{Component, Entity, Schedule, Stage, Registry, component};
 
 component! { pub struct Pos { pub x: f32 } }
 component! { pub struct Vel { pub x: f32 } }
@@ -33,26 +33,26 @@ fn us(mut f: impl FnMut()) -> f64 {
     v[RUNS / 2]
 }
 
-fn world(n: usize) -> (World, Vec<Entity>) {
-    let mut world = World::new();
+fn registry(n: usize) -> (Registry, Vec<Entity>) {
+    let mut registry = Registry::new();
     let es = (0..n)
-        .map(|i| world.spawn((Pos { x: i as f32 }, Vel { x: 1.0 })))
+        .map(|i| registry.spawn((Pos { x: i as f32 }, Vel { x: 1.0 })))
         .collect();
-    (world, es)
+    (registry, es)
 }
 
 /// Entities spread over `tables` tables by a distinct tag combination each.
-fn fragmented(n: usize, tables: usize) -> World {
-    let mut world = World::new();
+fn fragmented(n: usize, tables: usize) -> Registry {
+    let mut registry = Registry::new();
     let ids: Vec<_> = (0..9)
         .map(|i| {
-            world
+            registry
                 .register_dynamic(luna_ecs::ComponentDesc::opaque(format!("cost::T{i}"), 0, 1))
                 .unwrap()
         })
         .collect();
     for i in 0..n {
-        let e = world.spawn((Pos { x: i as f32 }, Vel { x: 1.0 }));
+        let e = registry.spawn((Pos { x: i as f32 }, Vel { x: 1.0 }));
         let combo = i % tables;
         let parts: Vec<_> = ids
             .iter()
@@ -60,9 +60,9 @@ fn fragmented(n: usize, tables: usize) -> World {
             .filter(|(b, _)| combo & (1 << b) != 0)
             .map(|(_, &id)| (id, &[][..]))
             .collect();
-        world.insert_raw(e, &parts).unwrap();
+        registry.insert_raw(e, &parts).unwrap();
     }
-    world
+    registry
 }
 
 struct Row {
@@ -74,7 +74,7 @@ struct Row {
 }
 
 fn passes(n: usize) -> Row {
-    let (mut w, es) = world(n);
+    let (mut w, es) = registry(n);
     let mut rq = w.query::<(&Pos, &Vel)>();
     let read = us(|| {
         rq.for_each(&mut w, |(p, v)| {
@@ -175,7 +175,7 @@ fn tables(n: usize, tables: usize) -> f64 {
 
 /// `for_each_auto` over `n` rows of one table as a multiple of `for_each`.
 fn auto_vs_serial(n: usize) -> f64 {
-    let (mut w, _) = world(n);
+    let (mut w, _) = registry(n);
     let mut q = w.query::<(&mut Pos, &Vel)>();
     let serial = us(|| q.for_each(&mut w, |(mut p, v)| p.x += v.x));
     let auto = us(|| q.for_each_auto(&mut w, |(mut p, v)| p.x += v.x));
@@ -194,7 +194,7 @@ fn auto_vs_serial(n: usize) -> f64 {
 
 /// Nanoseconds per insert-then-remove of a tag, direct calls, over `n` entities.
 fn tag_pair_ns(n: usize) -> f64 {
-    let (mut w, es) = world(n);
+    let (mut w, es) = registry(n);
     us(|| {
         for &e in &es {
             w.insert(e, (Tag {},));
@@ -208,7 +208,7 @@ fn tag_pair_ns(n: usize) -> f64 {
 
 /// Nanoseconds per `send_event` of an 8-byte record into a channel that keeps `n` events.
 fn send_ns(n: usize) -> f64 {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let ch = w
         .register_channel(luna_ecs::ChannelDesc {
             record: Ping::descriptor(),
@@ -282,9 +282,9 @@ fn query_structure_and_event_costs_meet_their_gates() {
 #[test]
 #[ignore = "benchmark: run with --release --ignored --nocapture"]
 fn a_system_writing_100k_rows_by_id_takes_one_tick() {
-    let (mut w, es) = world(100_000);
+    let (mut w, es) = registry(100_000);
     let mut s = Schedule::new();
-    s.add_system(Stage::Update, "writer", move |w: &mut World| {
+    s.add_system(Stage::Update, "writer", move |w: &mut Registry| {
         for &e in &es {
             w.get_mut::<Pos>(e).unwrap().x += 1.0;
         }
@@ -302,7 +302,7 @@ fn a_system_writing_100k_rows_by_id_takes_one_tick() {
 /// Nanoseconds per entity of (commands, direct) for inserting then removing a tag on `n`
 /// entities, and for spawning then despawning `n` entities with two components.
 fn command_and_direct_ns(n: usize) -> [(f64, f64); 2] {
-    let (mut w, es) = world(n);
+    let (mut w, es) = registry(n);
     let tag_commands = us(|| {
         let mut cmds = w.commands();
         for &e in &es {

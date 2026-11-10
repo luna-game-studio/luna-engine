@@ -1,5 +1,5 @@
 use luna_ecs::{
-    ChannelDesc, ChannelId, Component, ComponentDesc, EcsError, Entity, EventCursor, Missed, World,
+    ChannelDesc, ChannelId, Component, ComponentDesc, EcsError, Entity, EventCursor, Missed, Registry,
     component,
 };
 
@@ -10,8 +10,8 @@ fn n(full: u32) -> u32 {
     if cfg!(miri) { full / 50 } else { full }
 }
 
-fn hit_channel(world: &mut World, capacity: u32, payload_bytes: u32) -> ChannelId {
-    world
+fn hit_channel(registry: &mut Registry, capacity: u32, payload_bytes: u32) -> ChannelId {
+    registry
         .register_channel(ChannelDesc {
             record: Hit::descriptor(),
             capacity,
@@ -32,38 +32,38 @@ fn hit(record: &[u8]) -> Hit {
 }
 
 /// `(seq, amount, payload)` of every event after the cursor.
-fn read(world: &World, cursor: &mut EventCursor) -> Result<Vec<(u64, u32, Vec<u8>)>, Missed> {
-    Ok(world
+fn read(registry: &Registry, cursor: &mut EventCursor) -> Result<Vec<(u64, u32, Vec<u8>)>, Missed> {
+    Ok(registry
         .read_events(cursor)?
         .map(|ev| (ev.seq, hit(ev.record).amount, ev.payload.to_vec()))
         .collect())
 }
 
-fn send(world: &mut World, ch: ChannelId, e: Entity, amount: u32, payload: &[u8]) -> u64 {
+fn send(registry: &mut Registry, ch: ChannelId, e: Entity, amount: u32, payload: &[u8]) -> u64 {
     let h = Hit {
         target: e,
         amount,
         pad: 0,
     };
-    world.send_event(ch, &bytes(&h), payload).unwrap()
+    registry.send_event(ch, &bytes(&h), payload).unwrap()
 }
 
 #[test]
 fn a_channel_is_named_by_its_record_and_registers_once() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 16, 1024);
-    assert_eq!(hit_channel(&mut world, 16, 1024), ch);
-    assert_eq!(world.channel_id(Hit::NAME), Some(ch));
-    assert_eq!(world.channel_desc(ch).unwrap().record, Hit::descriptor());
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 16, 1024);
+    assert_eq!(hit_channel(&mut registry, 16, 1024), ch);
+    assert_eq!(registry.channel_id(Hit::NAME), Some(ch));
+    assert_eq!(registry.channel_desc(ch).unwrap().record, Hit::descriptor());
 
     let other = ComponentDesc::opaque(Hit::NAME, 4, 4);
-    let clash = world.register_channel(ChannelDesc {
+    let clash = registry.register_channel(ChannelDesc {
         record: other,
         capacity: 16,
         payload_bytes: 0,
     });
     assert_eq!(clash, Err(EcsError::LayoutMismatch(Hit::NAME.into())));
-    let empty = world.register_channel(ChannelDesc {
+    let empty = registry.register_channel(ChannelDesc {
         record: ComponentDesc::opaque("x", 4, 4),
         capacity: 0,
         payload_bytes: 0,
@@ -73,43 +73,43 @@ fn a_channel_is_named_by_its_record_and_registers_once() {
 
 #[test]
 fn a_reader_gets_the_records_and_payloads_sent_after_its_cursor_in_order() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 16, 1024);
-    let e = world.spawn((Pos { x: 0.0 },));
-    assert_eq!(send(&mut world, ch, e, 1, b""), 0);
-    let mut cursor = world.channel_cursor(ch);
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 16, 1024);
+    let e = registry.spawn((Pos { x: 0.0 },));
+    assert_eq!(send(&mut registry, ch, e, 1, b""), 0);
+    let mut cursor = registry.channel_cursor(ch);
     assert_eq!(
-        read(&world, &mut cursor).unwrap(),
+        read(&registry, &mut cursor).unwrap(),
         vec![],
         "starts at the end"
     );
 
-    assert_eq!(send(&mut world, ch, e, 2, b"two"), 1);
-    assert_eq!(send(&mut world, ch, e, 3, b""), 2);
+    assert_eq!(send(&mut registry, ch, e, 2, b"two"), 1);
+    assert_eq!(send(&mut registry, ch, e, 3, b""), 2);
     assert_eq!(
-        read(&world, &mut cursor).unwrap(),
+        read(&registry, &mut cursor).unwrap(),
         vec![(1, 2, b"two".to_vec()), (2, 3, vec![])]
     );
-    assert_eq!(read(&world, &mut cursor).unwrap(), vec![], "read once");
+    assert_eq!(read(&registry, &mut cursor).unwrap(), vec![], "read once");
 
     let mut from_start = EventCursor {
         channel: ch,
         next: 0,
     };
-    assert_eq!(read(&world, &mut from_start).unwrap().len(), 3);
+    assert_eq!(read(&registry, &mut from_start).unwrap().len(), 3);
 }
 
 #[test]
 fn a_reader_behind_the_record_bound_is_told_how_many_it_missed() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 4, 1024);
-    let e = world.spawn((Pos { x: 0.0 },));
-    let mut cursor = world.channel_cursor(ch);
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 4, 1024);
+    let e = registry.spawn((Pos { x: 0.0 },));
+    let mut cursor = registry.channel_cursor(ch);
     for i in 0..6 {
-        send(&mut world, ch, e, i, b"");
+        send(&mut registry, ch, e, i, b"");
     }
-    assert_eq!(read(&world, &mut cursor), Err(Missed { lost: 2 }));
-    let kept: Vec<u64> = read(&world, &mut cursor)
+    assert_eq!(read(&registry, &mut cursor), Err(Missed { lost: 2 }));
+    let kept: Vec<u64> = read(&registry, &mut cursor)
         .unwrap()
         .iter()
         .map(|r| r.0)
@@ -123,17 +123,17 @@ fn a_reader_behind_the_record_bound_is_told_how_many_it_missed() {
 
 #[test]
 fn the_payload_bound_drops_the_oldest_events_and_rejects_oversized_payloads() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 100, 10);
-    let e = world.spawn((Pos { x: 0.0 },));
-    let mut cursor = world.channel_cursor(ch);
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 100, 10);
+    let e = registry.spawn((Pos { x: 0.0 },));
+    let mut cursor = registry.channel_cursor(ch);
     for i in 0..4 {
-        send(&mut world, ch, e, i, b"four");
+        send(&mut registry, ch, e, i, b"four");
     }
-    assert_eq!(read(&world, &mut cursor), Err(Missed { lost: 2 }));
-    assert_eq!(read(&world, &mut cursor).unwrap().len(), 2);
+    assert_eq!(read(&registry, &mut cursor), Err(Missed { lost: 2 }));
+    assert_eq!(read(&registry, &mut cursor).unwrap().len(), 2);
 
-    let big = world.send_event(
+    let big = registry.send_event(
         ch,
         &bytes(&Hit {
             target: e,
@@ -146,14 +146,14 @@ fn the_payload_bound_drops_the_oldest_events_and_rejects_oversized_payloads() {
         matches!(big, Err(EcsError::PayloadTooLarge { .. })),
         "{big:?}"
     );
-    let short = world.send_event(ch, &[0; 3], b"");
+    let short = registry.send_event(ch, &[0; 3], b"");
     assert!(
         matches!(short, Err(EcsError::SizeMismatch { .. })),
         "{short:?}"
     );
     let unknown = ChannelId(7);
     assert_eq!(
-        world.send_event(unknown, &[0; 16], b""),
+        registry.send_event(unknown, &[0; 16], b""),
         Err(EcsError::UnknownChannel(unknown))
     );
 }
@@ -166,13 +166,13 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
             .build()
             .unwrap();
         pool.install(|| {
-            let mut world = World::new();
-            let ch = hit_channel(&mut world, 100_000, 1 << 20);
+            let mut registry = Registry::new();
+            let ch = hit_channel(&mut registry, 100_000, 1 << 20);
             for i in 0..n(20_000) {
-                world.spawn((Pos { x: i as f32 },));
+                registry.spawn((Pos { x: i as f32 },));
             }
-            world.query::<(Entity, &Pos)>().par_for_each_with_commands(
-                &mut world,
+            registry.query::<(Entity, &Pos)>().par_for_each_with_commands(
+                &mut registry,
                 |cmds, (e, p)| {
                     if (p.x as u32).is_multiple_of(3) {
                         let h = Hit {
@@ -188,7 +188,7 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
                 channel: ch,
                 next: 0,
             };
-            read(&world, &mut cursor).unwrap()
+            read(&registry, &mut cursor).unwrap()
         })
     };
     let one = run(1);
@@ -199,13 +199,13 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
 
 #[test]
 fn a_full_channel_keeps_the_newest_records_and_payloads_over_many_sends() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 5, 64);
-    let e = world.spawn((Pos { x: 0.0 },));
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 5, 64);
+    let e = registry.spawn((Pos { x: 0.0 },));
     let sent = n(10_000);
     for i in 0..sent {
         let payload = vec![i as u8; (i % 7) as usize];
-        send(&mut world, ch, e, i, &payload);
+        send(&mut registry, ch, e, i, &payload);
     }
     let last = sent as u64;
     let mut cursor = EventCursor {
@@ -215,13 +215,13 @@ fn a_full_channel_keeps_the_newest_records_and_payloads_over_many_sends() {
     let want: Vec<(u64, u32, Vec<u8>)> = (last - 5..last)
         .map(|s| (s, s as u32, vec![s as u8; (s % 7) as usize]))
         .collect();
-    assert_eq!(read(&world, &mut cursor), Ok(want));
+    assert_eq!(read(&registry, &mut cursor), Ok(want));
 }
 
 #[test]
 fn a_channel_is_found_by_its_record_name() {
-    let mut world = World::new();
-    let ch = hit_channel(&mut world, 4, 0);
-    assert_eq!(world.channel_id(Hit::NAME), Some(ch));
-    assert_eq!(world.channel_id("nope"), None);
+    let mut registry = Registry::new();
+    let ch = hit_channel(&mut registry, 4, 0);
+    assert_eq!(registry.channel_id(Hit::NAME), Some(ch));
+    assert_eq!(registry.channel_id("nope"), None);
 }

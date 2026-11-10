@@ -1,10 +1,10 @@
-//! Parent and child links with ordered siblings, kept consistent by the World.
+//! Parent and child links with ordered siblings, kept consistent by the Registry.
 
-use crate::{ComponentId, EcsError, Entity, World, component};
+use crate::{ComponentId, EcsError, Entity, Registry, component};
 
 component! {
-    /// An entity's links in the hierarchy. Only [`World::attach`], [`World::detach`],
-    /// [`World::move_before`] and despawning change them; queries cannot write them.
+    /// An entity's links in the hierarchy. Only [`Registry::attach`], [`Registry::detach`],
+    /// [`Registry::move_before`] and despawning change them; queries cannot write them.
     pub struct Hierarchy {
         parent: Option<Entity>,
         first_child: Option<Entity>,
@@ -15,7 +15,7 @@ component! {
     flags: MANAGED
 }
 
-/// `World::new` registers `Hierarchy` first, so it has the smallest id and a table holds it iff
+/// `Registry::new` registers `Hierarchy` first, so it has the smallest id and a table holds it iff
 /// its sorted id list starts with it.
 pub(crate) const HIERARCHY: ComponentId = ComponentId(0);
 
@@ -29,7 +29,7 @@ component! {
     pub struct Disabled {}
 }
 
-/// Registered by `World::new` right after `Hierarchy`.
+/// Registered by `Registry::new` right after `Hierarchy`.
 pub(crate) const PREFAB: ComponentId = ComponentId(1);
 pub(crate) const DISABLED: ComponentId = ComponentId(2);
 
@@ -41,7 +41,7 @@ const UNLINKED: Hierarchy = Hierarchy {
     prev_sibling: None,
 };
 
-impl World {
+impl Registry {
     fn links(&self, e: Entity) -> Hierarchy {
         match self.get_raw(e, HIERARCHY) {
             // SAFETY: the column holds `Hierarchy` values, aligned.
@@ -102,7 +102,7 @@ impl World {
     }
 
     /// Spawns one entity from `parts` under each of `parents`, attached last, as
-    /// [`World::spawn_raw`] then [`World::attach`] would, but straight into its table.
+    /// [`Registry::spawn_raw`] then [`Registry::attach`] would, but straight into its table.
     pub fn spawn_raw_under(
         &mut self,
         parts: &[(ComponentId, &[u8])],

@@ -1,6 +1,6 @@
 use crate::Entity;
 
-/// Index of a registered component in one World.
+/// Index of a registered component in one Registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ComponentId(pub u32);
 
@@ -114,7 +114,7 @@ pub enum FieldHint {
     Flags(Vec<(String, u64)>),
     /// 3 or 4 floats: a colour, linear or sRGB-encoded; alpha is never encoded.
     Color { linear: bool },
-    /// `u32`s holding symbols of the World.
+    /// `u32`s holding symbols of the Registry.
     Symbol,
 }
 
@@ -155,7 +155,7 @@ impl FieldDesc {
     }
 }
 
-/// What the World and the generic access paths allow on a component, as a bit set.
+/// What the Registry and the generic access paths allow on a component, as a bit set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ComponentFlags(pub u32);
 

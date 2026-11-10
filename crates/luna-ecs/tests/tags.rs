@@ -1,16 +1,16 @@
-use luna_ecs::{Disabled, Entity, Prefab, World, component};
+use luna_ecs::{Disabled, Entity, Prefab, Registry, component};
 
 component! { pub struct Pos { pub x: f32 } }
 
-fn matched(world: &mut World, mut q: luna_ecs::QueryState<(Entity, &'static Pos)>) -> Vec<Entity> {
+fn matched(registry: &mut Registry, mut q: luna_ecs::QueryState<(Entity, &'static Pos)>) -> Vec<Entity> {
     let mut out = Vec::new();
-    q.for_each(world, |(e, _)| out.push(e));
+    q.for_each(registry, |(e, _)| out.push(e));
     out
 }
 
 #[test]
 fn queries_skip_prefab_and_disabled_entities_unless_they_name_the_tag() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let plain = w.spawn((Pos { x: 1.0 },));
     let prefab = w.spawn((Pos { x: 2.0 }, Prefab {}));
     let off = w.spawn((Pos { x: 3.0 }, Disabled {}));
@@ -25,7 +25,7 @@ fn queries_skip_prefab_and_disabled_entities_unless_they_name_the_tag() {
 
 #[test]
 fn a_kept_query_drops_an_entity_once_it_is_disabled() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let e = w.spawn((Pos { x: 1.0 },));
     let mut q = w.query::<(Entity, &Pos)>();
     let mut seen = Vec::new();

@@ -14,18 +14,18 @@ use crate::{
     EcsError, Entity, Event, EventCursor, Missed,
 };
 
-static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static NEXT_REGISTRY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-pub struct World {
+pub struct Registry {
     pub(crate) entities: Entities,
     pub(crate) components: Vec<ComponentDesc>,
     by_name: HashMap<String, ComponentId>,
     by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
-    /// Unique among the Worlds of the process.
+    /// Unique among the Registries of the process.
     id: u64,
-    /// Ticks taken since the World was made; rows store the low 32 bits.
+    /// Ticks taken since the Registry was made; rows store the low 32 bits.
     ticks: u64,
     /// Inside a run every write takes the run's tick; outside, each write takes its own.
     in_run: bool,
@@ -58,7 +58,7 @@ struct InsertBuf {
     set: Vec<ComponentId>,
 }
 
-// SAFETY: the pointers are only held during one `insert` call, which borrows the World mutably.
+// SAFETY: the pointers are only held during one `insert` call, which borrows the Registry mutably.
 unsafe impl Send for InsertBuf {}
 unsafe impl Sync for InsertBuf {}
 
@@ -83,7 +83,7 @@ impl Hasher for TypeIdHasher {
 
 type HeldBlob = (BlobId, Box<[u8]>);
 
-/// Index of a registered blob name in one World.
+/// Index of a registered blob name in one Registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlobId(pub u32);
 
@@ -120,7 +120,7 @@ struct ChangeLog {
 const MIN_LOG_LIMIT: usize = 4096;
 
 /// Where a reader stopped in one component's or blob's change log; see
-/// [`World::track_changes`] and [`World::track_blob_changes`].
+/// [`Registry::track_changes`] and [`Registry::track_blob_changes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChangeCursor {
     log: LogKey,
@@ -172,7 +172,7 @@ fn track(logs: &mut Vec<Option<ChangeLog>>, i: usize) -> u64 {
     logs[i].get_or_insert_with(ChangeLog::new).end()
 }
 
-impl Default for World {
+impl Default for Registry {
     fn default() -> Self {
         Self::new()
     }
@@ -180,7 +180,7 @@ impl Default for World {
 
 /// A set of components inserted together, implemented for tuples of [`Component`]s.
 pub trait Bundle: Send + 'static {
-    fn component_ids(world: &mut World, out: &mut Vec<ComponentId>);
+    fn component_ids(registry: &mut Registry, out: &mut Vec<ComponentId>);
     /// Pointers to each component's value, in `component_ids` order.
     fn ptrs(&self, out: &mut Vec<*const u8>);
 }
@@ -188,8 +188,8 @@ pub trait Bundle: Send + 'static {
 macro_rules! impl_bundle {
     ($($t:ident $i:tt),*) => {
         impl<$($t: Component),*> Bundle for ($($t,)*) {
-            fn component_ids(world: &mut World, out: &mut Vec<ComponentId>) {
-                $(out.push(world.register::<$t>());)*
+            fn component_ids(registry: &mut Registry, out: &mut Vec<ComponentId>) {
+                $(out.push(registry.register::<$t>());)*
             }
             fn ptrs(&self, out: &mut Vec<*const u8>) {
                 $(out.push(&self.$i as *const $t as *const u8);)*
@@ -206,16 +206,16 @@ impl_bundle!(A 0, B 1, C 2, D 3, E 4, F 5);
 impl_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
 impl_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
 
-impl World {
+impl Registry {
     pub fn new() -> Self {
-        let mut w = World {
+        let mut w = Registry {
             entities: Entities::default(),
             components: Vec::new(),
             by_name: HashMap::new(),
             by_type: HashMap::default(),
             tables: Vec::new(),
             table_by_ids: HashMap::new(),
-            id: NEXT_WORLD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            id: NEXT_REGISTRY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             ticks: 0,
             in_run: false,
             change_logs: Vec::new(),
@@ -249,12 +249,12 @@ impl World {
         self.ticks as u32
     }
 
-    /// Ticks taken since the World was made; never wraps.
+    /// Ticks taken since the Registry was made; never wraps.
     pub(crate) fn ticks(&self) -> u64 {
         self.ticks
     }
 
-    /// Advances and returns the world change tick.
+    /// Advances and returns the registry change tick.
     pub fn next_tick(&mut self) -> u32 {
         self.ticks += 1;
         if self.ticks.is_multiple_of(CLAMP_EVERY) {
@@ -263,7 +263,7 @@ impl World {
         self.ticks as u32
     }
 
-    /// Advances the change tick by `n`, as `n` calls of [`World::next_tick`] would.
+    /// Advances the change tick by `n`, as `n` calls of [`Registry::next_tick`] would.
     pub fn advance_ticks(&mut self, mut n: u64) {
         while n > 0 {
             let step = n.min(CLAMP_EVERY - self.ticks % CLAMP_EVERY);
@@ -276,7 +276,7 @@ impl World {
     }
 
     /// Starts a run (a system, a capability invocation, a batch of host calls): advances the
-    /// tick once, and every write until [`World::end_run`] takes that tick.
+    /// tick once, and every write until [`Registry::end_run`] takes that tick.
     pub fn begin_run(&mut self) -> u32 {
         self.in_run = true;
         self.next_tick()
@@ -301,7 +301,7 @@ impl World {
     }
 
     /// Runs `f` as one run unless a run is going on already, so all its writes share a tick.
-    pub(crate) fn one_tick<R>(&mut self, f: impl FnOnce(&mut World) -> R) -> R {
+    pub(crate) fn one_tick<R>(&mut self, f: impl FnOnce(&mut Registry) -> R) -> R {
         if self.in_run {
             return f(self);
         }
@@ -468,7 +468,7 @@ impl World {
         Arc::ptr_eq(alloc, &self.entities.alloc)
     }
 
-    /// Keeps an applied, empty buffer of this World for the next `commands` call.
+    /// Keeps an applied, empty buffer of this Registry for the next `commands` call.
     pub(crate) fn keep_spare_commands(&mut self, cmds: Commands) {
         *self.spare_commands.get_mut().unwrap() = Some(cmds);
     }
@@ -562,7 +562,7 @@ impl World {
     }
 
     /// Inserts or overwrites components from raw bytes. Managed components are refused: only the
-    /// World's own edits (attach, detach, despawn) change them.
+    /// Registry's own edits (attach, detach, despawn) change them.
     pub fn insert_raw(
         &mut self,
         e: Entity,
@@ -694,7 +694,7 @@ impl World {
     }
 
     /// Removes one component. Returns false if the entity is dead or lacks it, or the component
-    /// is managed (only the World's own edits remove it).
+    /// is managed (only the Registry's own edits remove it).
     pub fn remove_raw(&mut self, e: Entity, id: ComponentId) -> bool {
         self.check(Need::WriteComponent(id));
         let managed = self.components.get(id.0 as usize);
@@ -777,7 +777,7 @@ impl World {
 
     /// Starts logging the entities whose `id` component is inserted, written (also through a
     /// query with write access) or removed, including by despawning; tracking a component again
-    /// keeps its log. Returns a cursor at the log's end for [`World::read_changes`].
+    /// keeps its log. Returns a cursor at the log's end for [`Registry::read_changes`].
     pub fn track_changes(&mut self, id: ComponentId) -> ChangeCursor {
         ChangeCursor {
             log: LogKey::Component(id),
@@ -785,7 +785,7 @@ impl World {
         }
     }
 
-    /// Like [`World::track_changes`] for the entities whose `id` blob is set or that are
+    /// Like [`Registry::track_changes`] for the entities whose `id` blob is set or that are
     /// despawned while holding it.
     pub fn track_blob_changes(&mut self, id: BlobId) -> ChangeCursor {
         ChangeCursor {
@@ -803,7 +803,7 @@ impl World {
         Some(&log.entities[from..])
     }
 
-    /// Like [`World::read_changes`], with the kind of each change.
+    /// Like [`Registry::read_changes`], with the kind of each change.
     pub fn read_change_kinds(
         &self,
         cursor: &mut ChangeCursor,
@@ -1052,7 +1052,7 @@ impl World {
         self.channels[cursor.channel.0 as usize].read(cursor)
     }
 
-    /// A number no other World of this process has had, kept by [`World::restore`]. Module
+    /// A number no other Registry of this process has had, kept by [`Registry::restore`]. Module
     /// caches are found by it (`luna_app::ModuleCache`).
     pub fn id(&self) -> u64 {
         self.id

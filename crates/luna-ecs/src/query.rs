@@ -3,8 +3,8 @@ use std::ops::{Deref, DerefMut};
 
 use crate::hierarchy::{DISABLED, PREFAB};
 use crate::schedule::Need;
-use crate::world::MAX_TICK_AGE;
-use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, World};
+use crate::registry::MAX_TICK_AGE;
+use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, Registry};
 
 /// One term of a query: what a row hands to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +154,7 @@ pub unsafe trait QueryData {
     /// A run of rows: `&[Entity]`, `&[T]`, `&mut [T]` and tuples of them.
     type Slice<'a>;
     type Fetch: Copy;
-    fn terms(world: &mut World, out: &mut Vec<Access>);
+    fn terms(registry: &mut Registry, out: &mut Vec<Access>);
     fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch;
     /// # Safety
     /// `row` must be in bounds of the table the fetch was built from.
@@ -168,7 +168,7 @@ unsafe impl QueryData for Entity {
     type Item<'a> = Entity;
     type Slice<'a> = &'a [Entity];
     type Fetch = *const Entity;
-    fn terms(_: &mut World, out: &mut Vec<Access>) {
+    fn terms(_: &mut Registry, out: &mut Vec<Access>) {
         out.push(Access::Entity);
     }
     fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch {
@@ -186,8 +186,8 @@ unsafe impl<T: Component> QueryData for &T {
     type Item<'a> = &'a T;
     type Slice<'a> = &'a [T];
     type Fetch = *const T;
-    fn terms(world: &mut World, out: &mut Vec<Access>) {
-        out.push(Access::Read(world.register::<T>()));
+    fn terms(registry: &mut Registry, out: &mut Vec<Access>) {
+        out.push(Access::Read(registry.register::<T>()));
     }
     fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch {
         terms.next().unwrap().data as *const T
@@ -205,8 +205,8 @@ unsafe impl<T: Component> QueryData for &mut T {
     /// Every row of the slice counts as written.
     type Slice<'a> = &'a mut [T];
     type Fetch = TermPtr;
-    fn terms(world: &mut World, out: &mut Vec<Access>) {
-        out.push(Access::Write(world.register::<T>()));
+    fn terms(registry: &mut Registry, out: &mut Vec<Access>) {
+        out.push(Access::Write(registry.register::<T>()));
     }
     fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch {
         *terms.next().unwrap()
@@ -229,7 +229,7 @@ unsafe impl QueryData for () {
     type Item<'a> = ();
     type Slice<'a> = ();
     type Fetch = ();
-    fn terms(_: &mut World, _: &mut Vec<Access>) {}
+    fn terms(_: &mut Registry, _: &mut Vec<Access>) {}
     fn fetch(_: &mut std::slice::Iter<'_, TermPtr>) {}
     unsafe fn item<'a>(_: (), _: usize) -> Self::Item<'a> {}
     unsafe fn slice<'a>(_: (), _: usize, _: usize) -> Self::Slice<'a> {}
@@ -241,8 +241,8 @@ macro_rules! impl_query_tuple {
             type Item<'a> = ($($q::Item<'a>,)*);
             type Slice<'a> = ($($q::Slice<'a>,)*);
             type Fetch = ($($q::Fetch,)*);
-            fn terms(world: &mut World, out: &mut Vec<Access>) {
-                $($q::terms(world, out);)*
+            fn terms(registry: &mut Registry, out: &mut Vec<Access>) {
+                $($q::terms(registry, out);)*
             }
             fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch {
                 ($($q::fetch(terms),)*)
@@ -293,7 +293,7 @@ struct TablePtrs<'a> {
     changed_ticks: &'a [*const u32],
 }
 
-// SAFETY: tasks only touch disjoint row ranges of these pointers while the World is borrowed
+// SAFETY: tasks only touch disjoint row ranges of these pointers while the Registry is borrowed
 // mutably by the query run.
 unsafe impl Send for TablePtrs<'_> {}
 unsafe impl Sync for TablePtrs<'_> {}
@@ -359,7 +359,7 @@ struct Scratch {
     chunk: ChunkBufs,
 }
 
-// SAFETY: the pointers are only dereferenced during a run, which borrows the World mutably;
+// SAFETY: the pointers are only dereferenced during a run, which borrows the Registry mutably;
 // between runs they are stale and never read.
 unsafe impl Send for Scratch {}
 unsafe impl Sync for Scratch {}
@@ -558,7 +558,7 @@ fn thread_count() -> usize {
     return 1;
 }
 
-type RegisterFn = fn(&mut World) -> ComponentId;
+type RegisterFn = fn(&mut Registry) -> ComponentId;
 
 /// A query with its cached table matches and change-detection state. Keep it from run to run
 /// (a system owns its queries): a kept query matches only tables created since its last run,
@@ -604,25 +604,25 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     pub fn with<T: Component>(mut self) -> Self {
-        self.pending.push((Filter::With, World::register::<T>));
+        self.pending.push((Filter::With, Registry::register::<T>));
         self
     }
 
     pub fn without<T: Component>(mut self) -> Self {
-        self.pending.push((Filter::Without, World::register::<T>));
+        self.pending.push((Filter::Without, Registry::register::<T>));
         self
     }
 
     pub fn changed<T: Component>(mut self) -> Self {
-        self.pending.push((Filter::Changed, World::register::<T>));
+        self.pending.push((Filter::Changed, Registry::register::<T>));
         self
     }
 
     /// Resolves filters and matches tables created since the last call.
-    fn match_tables(&mut self, world: &mut World) {
+    fn match_tables(&mut self, registry: &mut Registry) {
         if !self.pending.is_empty() {
             for (kind, reg) in std::mem::take(&mut self.pending) {
-                let id = reg(world);
+                let id = reg(registry);
                 match kind {
                     Filter::With => self.desc.with.push(id),
                     Filter::Without => self.desc.without.push(id),
@@ -633,8 +633,8 @@ impl<Q: QueryData> QueryState<Q> {
             self.cols.clear();
             self.seen_tables = 0;
         }
-        for t in self.seen_tables..world.tables.len() {
-            let table = &world.tables[t];
+        for t in self.seen_tables..registry.tables.len() {
+            let table = &registry.tables[t];
             let col = |id: ComponentId| table.column_index(id).map(|c| c as u32);
             // Prefab and disabled entities match only queries that name their tag.
             let hidden = |id| col(id).is_some() && !self.desc.required().any(|r| r == id);
@@ -658,26 +658,26 @@ impl<Q: QueryData> QueryState<Q> {
                 self.cols.push(col(id).unwrap());
             }
         }
-        self.seen_tables = world.tables.len();
+        self.seen_tables = registry.tables.len();
     }
 
-    /// Matches new tables and returns this run's ticks: the World's run tick inside a run, a
+    /// Matches new tables and returns this run's ticks: the Registry's run tick inside a run, a
     /// fresh tick outside one.
-    fn prepare(&mut self, world: &mut World) -> Run {
-        self.match_tables(world);
-        if world.guard.is_some() {
+    fn prepare(&mut self, registry: &mut Registry) -> Run {
+        self.match_tables(registry);
+        if registry.guard.is_some() {
             for t in &self.desc.terms {
                 match *t {
                     Access::Entity => {}
-                    Access::Read(id) => world.check(Need::ReadComponent(id)),
+                    Access::Read(id) => registry.check(Need::ReadComponent(id)),
                     Access::Write(id) | Access::WriteMarked(id) => {
-                        world.check(Need::WriteComponent(id))
+                        registry.check(Need::WriteComponent(id))
                     }
                 }
             }
         }
-        let this = world.write_tick();
-        let now = world.ticks();
+        let this = registry.write_tick();
+        let now = registry.ticks();
         let last = if now.saturating_sub(self.last_run) > MAX_TICK_AGE as u64 {
             this.wrapping_sub(MAX_TICK_AGE)
         } else {
@@ -687,7 +687,7 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     /// Points the run's pointers at every non-empty matched table.
-    fn fill(&mut self, world: &mut World, run: Run) {
+    fn fill(&mut self, registry: &mut Registry, run: Run) {
         let terms = &self.desc.terms;
         let nt = terms.len();
         let stride = nt + self.desc.changed.len();
@@ -698,7 +698,7 @@ impl<Q: QueryData> QueryState<Q> {
             p.sizes.extend(terms.iter().map(|t| match *t {
                 Access::Entity => size_of::<Entity>(),
                 Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => {
-                    world.component_desc(id).unwrap().size as usize
+                    registry.component_desc(id).unwrap().size as usize
                 }
             }));
         }
@@ -706,14 +706,14 @@ impl<Q: QueryData> QueryState<Q> {
         p.logged.extend(
             terms
                 .iter()
-                .map(|a| a.writes().is_some_and(|id| world.is_tracked(id))),
+                .map(|a| a.writes().is_some_and(|id| registry.is_tracked(id))),
         );
         p.tables.clear();
         p.terms.clear();
         p.changed_ticks.clear();
         p.changed_per_table = if filter { self.desc.changed.len() } else { 0 };
         for (i, &t) in self.matched.iter().enumerate() {
-            let table = &mut world.tables[t as usize];
+            let table = &mut registry.tables[t as usize];
             if table.len() == 0 {
                 continue;
             }
@@ -744,9 +744,9 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// Calls `f` for each non-empty matched table in turn, logging the rows it marked after
     /// each table, and remembers this run.
-    fn serial(&mut self, world: &mut World, f: &mut SerialFn<'_>) {
-        let run = self.prepare(world);
-        self.fill(world, run);
+    fn serial(&mut self, registry: &mut Registry, f: &mut SerialFn<'_>) {
+        let run = self.prepare(registry);
+        self.fill(registry, run);
         let s = &mut self.scratch;
         let any_logged = s.ptrs.logged.contains(&true);
         for k in 0..s.ptrs.tables.len() {
@@ -759,7 +759,7 @@ impl<Q: QueryData> QueryState<Q> {
             f(&p, &s.marked_terms, run, &self.desc.terms, &mut s.chunk);
             for (rows, access) in s.marks.iter_mut().zip(&self.desc.terms) {
                 if let (false, Some(id)) = (rows.is_empty(), access.writes()) {
-                    world.log_marked(p.table, id, rows);
+                    registry.log_marked(p.table, id, rows);
                 }
                 rows.clear();
             }
@@ -768,16 +768,16 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     /// Number of matching rows. Does not mark anything changed.
-    pub fn count(&mut self, world: &mut World) -> usize {
+    pub fn count(&mut self, registry: &mut Registry) -> usize {
         let mut n = 0;
-        self.serial(world, &mut |p, _, run, _, _| unsafe {
+        self.serial(registry, &mut |p, _, run, _, _| unsafe {
             p.rows(0, p.len, run.last, |_| n += 1)
         });
         n
     }
 
-    pub fn for_each(&mut self, world: &mut World, mut f: impl for<'a> FnMut(Q::Item<'a>)) {
-        self.serial(world, &mut |p, terms, run, _, _| {
+    pub fn for_each(&mut self, registry: &mut Registry, mut f: impl for<'a> FnMut(Q::Item<'a>)) {
+        self.serial(registry, &mut |p, terms, run, _, _| {
             let fetch = Q::fetch(&mut terms.iter());
             // SAFETY: single-threaded, rows in bounds, access validated at construction.
             unsafe { p.rows(0, p.len, run.last, |row| f(Q::item(fetch, row))) };
@@ -786,8 +786,8 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// Hands each run of consecutive matching rows to `f` as slices, one per term. Every row
     /// handed out in a `&mut [T]` slice counts as written.
-    pub fn for_each_chunk(&mut self, world: &mut World, mut f: impl for<'a> FnMut(Q::Slice<'a>)) {
-        self.serial(world, &mut |p, terms, run, access, _| {
+    pub fn for_each_chunk(&mut self, registry: &mut Registry, mut f: impl for<'a> FnMut(Q::Slice<'a>)) {
+        self.serial(registry, &mut |p, terms, run, access, _| {
             let fetch = Q::fetch(&mut terms.iter());
             // SAFETY: single-threaded, spans in bounds, access validated at construction.
             unsafe {
@@ -801,14 +801,14 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// Whether `for_each_auto` runs on threads: there is more than one, and the matched tables
     /// hold enough rows to gain from them.
-    pub fn wants_threads(&mut self, world: &mut World) -> bool {
+    pub fn wants_threads(&mut self, registry: &mut Registry) -> bool {
         if thread_count() <= 1 {
             return false;
         }
-        self.match_tables(world);
+        self.match_tables(registry);
         let tables = self.matched.iter();
         tables
-            .map(|&t| world.tables[t as usize].len())
+            .map(|&t| registry.tables[t as usize].len())
             .sum::<usize>()
             >= PAR_MIN_ROWS
     }
@@ -817,13 +817,13 @@ impl<Q: QueryData> QueryState<Q> {
     /// `for_each` otherwise; both write and log the same rows in the same order.
     pub fn for_each_auto(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
     ) {
-        if self.wants_threads(world) {
-            self.par_for_each(world, f);
+        if self.wants_threads(registry) {
+            self.par_for_each(registry, f);
         } else {
-            self.for_each(world, f);
+            self.for_each(registry, f);
         }
     }
 
@@ -832,13 +832,13 @@ impl<Q: QueryData> QueryState<Q> {
     /// write and log the same rows in the same order.
     pub fn for_each_sys(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
     ) {
         if self.parallel {
-            self.for_each_auto(world, f);
+            self.for_each_auto(registry, f);
         } else {
-            self.for_each(world, f);
+            self.for_each(registry, f);
         }
     }
 
@@ -847,23 +847,23 @@ impl<Q: QueryData> QueryState<Q> {
     /// results do not depend on the switch or the thread count.
     pub fn for_each_sys_with_commands(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
     ) {
-        if self.parallel && self.wants_threads(world) {
-            return self.par_for_each_with_commands(world, f);
+        if self.parallel && self.wants_threads(registry) {
+            return self.par_for_each_with_commands(registry, f);
         }
-        let mut cmds = world.commands();
-        self.for_each(world, |item| f(&mut cmds, item));
-        cmds.apply(world);
+        let mut cmds = registry.commands();
+        self.for_each(registry, |item| f(&mut cmds, item));
+        cmds.apply(registry);
     }
 
     /// Logs the rows each range marked, in range order, and remembers this run.
-    fn finish(&mut self, world: &mut World, run: Run, marks: Vec<(u32, Marks)>) {
+    fn finish(&mut self, registry: &mut Registry, run: Run, marks: Vec<(u32, Marks)>) {
         for (table, per_term) in marks {
             for (rows, access) in per_term.iter().zip(&self.desc.terms) {
                 if let (false, Some(id)) = (rows.is_empty(), access.writes()) {
-                    world.log_marked(table, id, rows);
+                    registry.log_marked(table, id, rows);
                 }
             }
         }
@@ -873,11 +873,11 @@ impl<Q: QueryData> QueryState<Q> {
     /// Runs `task` over row ranges in parallel; results come back in range order.
     fn par_run<R: Send>(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         task: impl Fn(&TablePtrs<'_>, usize, usize, Run, &[TermPtr]) -> R + Send + Sync,
     ) -> Vec<R> {
-        let run = self.prepare(world);
-        self.fill(world, run);
+        let run = self.prepare(registry);
+        self.fill(registry, run);
         let ptrs = &self.scratch.ptrs;
         let logged = &ptrs.logged;
         let any_logged = logged.contains(&true);
@@ -894,17 +894,17 @@ impl<Q: QueryData> QueryState<Q> {
             (r, Some((p.table, marks)))
         });
         let (out, marks): (Vec<R>, Vec<_>) = out.into_iter().unzip();
-        self.finish(world, run, marks.into_iter().flatten().collect());
+        self.finish(registry, run, marks.into_iter().flatten().collect());
         out
     }
 
     /// Processes matching rows in parallel row ranges.
     pub fn par_for_each(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
     ) {
-        self.par_run(world, |p, s, e, run, terms| {
+        self.par_run(registry, |p, s, e, run, terms| {
             let fetch = Q::fetch(&mut terms.iter());
             // SAFETY: ranges are disjoint, so items handed to different tasks never alias.
             unsafe { p.rows(s, e, run.last, |row| f(Q::item(fetch, row))) };
@@ -914,31 +914,31 @@ impl<Q: QueryData> QueryState<Q> {
     /// Like `par_for_each`, with a per-range command buffer applied afterwards in row order.
     pub fn par_for_each_with_commands(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
     ) {
-        let buffers = self.par_run(world, |p, s, e, run, terms| {
+        let buffers = self.par_run(registry, |p, s, e, run, terms| {
             let mut cmds = Commands::new(None);
             let fetch = Q::fetch(&mut terms.iter());
             unsafe { p.rows(s, e, run.last, |row| f(&mut cmds, Q::item(fetch, row))) };
             cmds
         });
-        Commands::apply_all(buffers, world);
+        Commands::apply_all(buffers, registry);
     }
 
-    pub fn for_each_chunk_raw(&mut self, world: &mut World, mut f: impl FnMut(RawChunk<'_>)) {
-        self.serial(world, &mut |p, terms, run, access, bufs| unsafe {
+    pub fn for_each_chunk_raw(&mut self, registry: &mut Registry, mut f: impl FnMut(RawChunk<'_>)) {
+        self.serial(registry, &mut |p, terms, run, access, bufs| unsafe {
             p.raw_chunks(0, p.len, run, access, terms, bufs, &mut f)
         });
     }
 
     pub fn par_for_each_chunk_raw(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl Fn(RawChunk<'_>) + Send + Sync,
     ) {
         let access = self.desc.terms.clone();
-        self.par_run(world, |p, s, e, run, terms| unsafe {
+        self.par_run(registry, |p, s, e, run, terms| unsafe {
             p.raw_chunks(s, e, run, &access, terms, &mut ChunkBufs::default(), &f)
         });
     }
@@ -946,22 +946,22 @@ impl<Q: QueryData> QueryState<Q> {
     /// Like `par_for_each_chunk_raw`, with a per-range command buffer applied afterwards in row order.
     pub fn par_for_each_chunk_with_commands(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
     ) {
-        let buffers = self.par_chunk_commands(world, f);
-        Commands::apply_all(buffers, world);
+        let buffers = self.par_chunk_commands(registry, f);
+        Commands::apply_all(buffers, registry);
     }
 
     /// Like `par_for_each_chunk_with_commands`, returning the per-range buffers in row order
     /// instead of applying them, so a caller whose run failed can drop them.
     pub fn par_chunk_commands(
         &mut self,
-        world: &mut World,
+        registry: &mut Registry,
         f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
     ) -> Vec<Commands> {
         let access = self.desc.terms.clone();
-        self.par_run(world, |p, s, e, run, terms| {
+        self.par_run(registry, |p, s, e, run, terms| {
             let mut cmds = Commands::new(None);
             let mut bufs = ChunkBufs::default();
             unsafe { p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c)) };
@@ -987,7 +987,7 @@ impl QueryState<()> {
     }
 }
 
-impl World {
+impl Registry {
     /// Builds a typed query. Panics if the terms alias (e.g. `(&mut T, &T)`).
     pub fn query<Q: QueryData>(&mut self) -> QueryState<Q> {
         let mut terms = Vec::new();

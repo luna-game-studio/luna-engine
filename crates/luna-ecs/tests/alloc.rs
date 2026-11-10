@@ -4,7 +4,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use luna_ecs::{ChannelDesc, Component, QueryState, World, component};
+use luna_ecs::{ChannelDesc, Component, QueryState, Registry, component};
 
 struct Counting;
 
@@ -42,8 +42,8 @@ component! { pub struct Tag {} }
 component! { pub struct Other {} }
 component! { pub struct Ping { pub x: u64 } }
 
-fn world() -> World {
-    let mut w = World::new();
+fn registry() -> Registry {
+    let mut w = Registry::new();
     for i in 0..64 {
         let e = w.spawn((Pos { x: i as f32 }, Vel { x: 1.0 }));
         if i % 2 == 0 {
@@ -56,7 +56,7 @@ fn world() -> World {
     w
 }
 
-fn run(w: &mut World, q: &mut QueryState<(&mut Pos, &Vel)>) {
+fn run(w: &mut Registry, q: &mut QueryState<(&mut Pos, &Vel)>) {
     q.for_each(w, |(mut p, v)| p.x += v.x);
     q.for_each_chunk(w, |(ps, vs)| {
         for (p, v) in ps.iter_mut().zip(vs) {
@@ -68,7 +68,7 @@ fn run(w: &mut World, q: &mut QueryState<(&mut Pos, &Vel)>) {
 
 #[test]
 fn a_kept_query_allocates_nothing_per_run() {
-    let mut w = world();
+    let mut w = registry();
     let mut q = w.query::<(&mut Pos, &Vel)>();
     let mut changed = w.query::<(&Pos,)>().changed::<Vel>();
     // Two warm-up runs: a `changed` query's first run matches every row without reading ticks.
@@ -85,7 +85,7 @@ fn a_kept_query_allocates_nothing_per_run() {
 
 #[test]
 fn moving_between_known_tables_allocates_nothing() {
-    let mut w = world();
+    let mut w = registry();
     let e = w.spawn((Pos { x: 0.0 },));
     w.insert(e, (Tag {},));
     w.remove::<Tag>(e);
@@ -98,7 +98,7 @@ fn moving_between_known_tables_allocates_nothing() {
 
 #[test]
 fn sending_into_a_full_channel_allocates_nothing() {
-    let mut w = World::new();
+    let mut w = Registry::new();
     let ch = w
         .register_channel(ChannelDesc {
             record: Ping::descriptor(),
@@ -106,7 +106,7 @@ fn sending_into_a_full_channel_allocates_nothing() {
             payload_bytes: 256,
         })
         .unwrap();
-    let send = |w: &mut World| {
+    let send = |w: &mut Registry| {
         for i in 0..100u64 {
             w.send_event(ch, &i.to_ne_bytes(), &[1, 2, 3]).unwrap();
         }
