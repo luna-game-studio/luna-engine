@@ -346,7 +346,7 @@ impl Project {
 
     /// Loads `main_scene`, when there is one, as a new live tree: the file the project's index
     /// holds for its id, or else its path.
-    pub fn load_main_scene(&self, app: &mut App) -> Result<(), String> {
+    fn load_main_scene(&self, app: &mut App) -> Result<(), String> {
         let Some(scene) = &self.main_scene else {
             return Ok(());
         };
