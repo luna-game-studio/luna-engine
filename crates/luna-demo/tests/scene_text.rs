@@ -33,18 +33,32 @@ fn root(app: &mut App) -> Entity {
 }
 
 #[test]
-fn the_demo_scene_is_the_example_scene_with_the_demo_asset_ids() {
-    let example = include_str!("../../../docs/design/assets-examples/scene.luna");
-    // The example's ids are drawn at random; the demo's still come from the asset paths.
-    let ids = [
-        ("kna1gt9a62", "1ctbmfes5h"),
-        ("14xjzccnr6", "7ghcpr4c0r"),
-        ("7n6g68cgg2", "sr6meme7sz"),
-    ];
-    let demo = ids
-        .iter()
-        .fold(example.to_string(), |t, (from, to)| t.replace(from, to));
-    assert_eq!(SCENE, demo);
+fn the_demo_scene_and_its_descriptions_are_the_examples() {
+    let examples = "../../docs/design/assets-examples";
+    for file in [
+        "scene.luna",
+        "sphere.lvgm.luna",
+        "cube.lvgm.luna",
+        "checker.png.luna",
+    ] {
+        let read = |dir: &str| std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
+        assert_eq!(read("assets"), read(examples), "{file}");
+    }
+}
+
+#[test]
+fn the_demo_assets_have_the_ids_of_their_descriptions() {
+    let app = demo();
+    for (path, id) in [
+        ("sphere.lvgm", "kna1gt9a62"),
+        ("cube.lvgm", "14xjzccnr6"),
+        ("checker.png", "7n6g68cgg2"),
+        ("fonts/Inter_Regular.woff2", "dft8zxpkbx"),
+    ] {
+        let asset = luna::luna_scene::find_path(&app.world, path).unwrap();
+        let held = app.world.get::<luna::luna_scene::AssetId>(asset).unwrap();
+        assert_eq!(held.to_string(), id, "{path}");
+    }
 }
 
 #[test]

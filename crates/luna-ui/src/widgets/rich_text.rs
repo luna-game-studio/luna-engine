@@ -199,8 +199,8 @@ struct Node {
     /// The focus as of the last frame, and whether selecting was on.
     focused: bool,
     selectable: bool,
-    /// The ids of asset paths the last parse found no imported asset for.
-    missed: Vec<u64>,
+    /// The asset paths the last parse found no imported asset at.
+    missed: Vec<String>,
 }
 
 impl Node {
@@ -594,7 +594,7 @@ fn sync_node(
     let mut found = vec![];
     if reparse {
         let effect = |name: &str| effects.iter().any(|n| n == name);
-        let lookup = assets::Lookup::new(world, assets);
+        let lookup = assets::Lookup::new(world);
         let (image, font) = (|p: &str| lookup.image(p), |p: &str| lookup.font(p));
         let env = bbcode_env(world, e, r, &effect, &image, &font);
         node.doc.set_text(&text, r.bbcode, &env);
@@ -921,7 +921,7 @@ fn edit<R>(
         assets.refresh(world);
         let mut nodes = docs.nodes.lock().unwrap();
         let (_, mut found) = sync_node(world, e, &r, &mut nodes, &effects, &assets);
-        let lookup = assets::Lookup::new(world, &assets);
+        let lookup = assets::Lookup::new(world);
         let out = f(&lookup, &mut nodes.get_mut(&e).unwrap().doc);
         found.extend(lookup.found.take());
         (out, found)

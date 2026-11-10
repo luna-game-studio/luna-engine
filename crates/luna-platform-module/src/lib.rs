@@ -597,6 +597,8 @@ impl Module for PlatformModule {
             attach(w, &h);
             h
         });
+        luna_scene::register_kind(w, "input", ActionSet::NAME)
+            .map_err(|_| ModuleError::Failed("registering the `input` kind".into()))?;
         w.register::<Window>();
         let channel = input::register(w);
         if w.query::<&ActionSet>().count(w) == 0 {

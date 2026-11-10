@@ -1,30 +1,29 @@
-//! Images and fonts rich text names by asset path: the `luna.assets` entity whose id comes
-//! from the path, once imported. An image is the asset's `luna-renderer::Texture`, copied into a
-//! `UiTexture` on the same entity (UI drawing reads only those); a font is the asset's
-//! `UiFont`. Labels follow their assets: images whose texture is imported again take its new
-//! size, and a label whose text named a missing asset parses it again once that is imported.
+//! Images and fonts rich text names by asset path: the `luna.assets` entity of that path
+//! (`luna_scene::find_path`), once imported. An image is the asset's `luna-renderer::Texture`,
+//! copied into a `UiTexture` on the same entity (UI drawing reads only those); a font is the
+//! asset's `UiFont`. Labels follow their assets: images whose texture is imported again take
+//! its new size, and a label whose text named a missing asset parses it again once that is
+//! imported.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use luna_ecs::{ChangeCursor, Entity, World};
 use luna_renderer::Texture;
-use luna_scene::{Asset, AssetId, path_asset_id};
+use luna_scene::{Asset, AssetId};
 use luna_text::rich::RichDoc;
 
 use crate::draw::{PIXELS_BLOB, UiTexture};
 use crate::text::UiFont;
 
-/// The imported assets by id, and those imported since the labels last followed them.
+/// The assets imported since the labels last followed them.
 #[derive(Default)]
 pub(super) struct Assets {
     changes: Option<ChangeCursor>,
-    by_id: HashMap<u64, Entity>,
     pending: Vec<Entity>,
 }
 
 impl Assets {
-    /// Indexes the assets imported since the last call (all of them the first time).
+    /// Notes the assets imported since the last call (all of them the first time).
     pub(super) fn refresh(&mut self, world: &mut World) {
         let Some(id) = world.component_id::<Asset>() else {
             return;
@@ -42,11 +41,6 @@ impl Assets {
                 .map(|(e, _)| e)
                 .collect()
         });
-        for &e in &changed {
-            if let Some(a) = world.get::<AssetId>(e) {
-                self.by_id.insert(a.id, e);
-            }
-        }
         self.pending.extend(changed);
     }
 
@@ -58,7 +52,7 @@ impl Assets {
                 mirror(world, e);
             }
             out.push(Changed {
-                id: world.get::<AssetId>(e).map(|a| a.id),
+                path: (world.get::<AssetId>(e)).and_then(|a| luna_scene::asset_path(world, a.id)),
                 image: e.to_bits(),
                 size: world
                     .get::<UiTexture>(e)
@@ -69,27 +63,25 @@ impl Assets {
     }
 }
 
-/// An asset imported (again): its id and, as an image, its texture's size.
+/// An asset imported (again): its path and, as an image, its texture's size.
 pub(super) struct Changed {
-    id: Option<u64>,
+    path: Option<String>,
     image: u64,
     size: Option<[f32; 2]>,
 }
 
-/// Path lookups of one parse: the assets they found, and the ids of paths that named no
-/// imported asset (an error in the log, no item, as Godot's failed loads).
+/// Path lookups of one parse: the assets they found, and the paths that named no imported
+/// asset (an error in the log, no item, as Godot's failed loads).
 pub(super) struct Lookup<'a> {
     world: &'a World,
-    assets: &'a Assets,
-    pub missed: RefCell<Vec<u64>>,
+    pub missed: RefCell<Vec<String>>,
     pub found: RefCell<Vec<Entity>>,
 }
 
 impl<'a> Lookup<'a> {
-    pub(super) fn new(world: &'a World, assets: &'a Assets) -> Self {
+    pub(super) fn new(world: &'a World) -> Self {
         Lookup {
             world,
-            assets,
             missed: RefCell::default(),
             found: RefCell::default(),
         }
@@ -100,15 +92,13 @@ impl<'a> Lookup<'a> {
     }
 
     fn asset<T: luna_ecs::Component>(&self, path: &str, what: &str) -> Option<(Entity, &'a T)> {
-        let id = path_asset_id(path).map(|a| a.id);
-        let found = (id.and_then(|id| self.assets.by_id.get(&id)).copied())
+        let found = luna_scene::find_path(self.world, path)
             .filter(|&e| (self.world.get::<Asset>(e)).is_some_and(|a| a.state == Asset::READY))
             .and_then(|e| Some((e, self.world.get::<T>(e)?)));
-        match (found, id) {
-            (Some(f), _) => return Some(f),
-            (None, Some(id)) => self.missed.borrow_mut().push(id),
-            (None, None) => {}
+        if found.is_some() {
+            return found;
         }
+        self.missed.borrow_mut().push(normal(path));
         log::error!("rich text: `{path}` names no imported {what}");
         None
     }
@@ -143,14 +133,21 @@ pub(super) fn mirror(world: &mut World, e: Entity) {
 /// Follows the assets imported since the last frame in `doc`: its images take their
 /// texture's new size (Godot's `_texture_changed`). Returns whether a size changed, and
 /// whether a path of its last parse named one of them while it was missing.
-pub(super) fn follow(doc: &mut RichDoc, missed: &[u64], changed: &[Changed]) -> (bool, bool) {
+pub(super) fn follow(doc: &mut RichDoc, missed: &[String], changed: &[Changed]) -> (bool, bool) {
     let mut resized = false;
     let mut found = false;
     for c in changed {
         if let Some(size) = c.size {
             resized |= doc.texture_changed(c.image, size);
         }
-        found |= c.id.is_some_and(|id| missed.contains(&id));
+        found |= c.path.as_ref().is_some_and(|p| missed.contains(p));
     }
     (resized, found)
+}
+
+/// `path` as the project names it (`./a.png` is `a.png`).
+fn normal(path: &str) -> String {
+    luna_platform::Assets::new("")
+        .resolve(path)
+        .unwrap_or_else(|_| path.to_string())
 }

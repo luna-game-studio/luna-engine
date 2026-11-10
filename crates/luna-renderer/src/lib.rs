@@ -774,6 +774,8 @@ impl Module for RendererModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let singleton = ctx.singleton();
         let world = ctx.world();
+        luna_scene::register_kind(world, "material", Material::NAME)
+            .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
         world.register::<Camera>();
         world.register::<MeshInstance>();
         world.register::<DirectionalLight>();

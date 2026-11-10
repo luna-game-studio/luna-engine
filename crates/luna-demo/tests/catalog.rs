@@ -44,8 +44,16 @@ const KEEP: &[&str] = &[
     "physics.state.save",
     "physics.state.restore",
     "physics.step",
-    // Files and formats: importing sources, JSON scenes through the blob codecs.
+    // Files and formats: importing sources, the project's files, scene text through the blob
+    // codecs.
     "asset.import",
+    "asset.list",
+    "asset.get",
+    "asset.save",
+    "asset.check",
+    "asset.move",
+    "asset.remove",
+    "asset.create",
     "scene.load",
     "scene.save",
     // The window and the operating system.

@@ -27,32 +27,50 @@ use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::PhysicsHairModule;
 use serde_json::json;
 
-/// The scene's assets by the path that names them: a unit cube sphere with 196,608 triangles
-/// and the cube (-1, -1, -1)..(1, 1, 1), both cooked by `build.rs`, the checker texture and the
-/// font the UI panel's rich text shows.
-const ASSETS: [(&str, &[u8]); 4] = [
+/// The scene's assets by the path that names them, with their bytes and import descriptions:
+/// a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1), both cooked
+/// by `build.rs`, the checker texture and the font the UI panel's rich text shows.
+const ASSETS: [(&str, &[u8], &str); 4] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
+        include_str!("../assets/sphere.lvgm.luna"),
     ),
     (
         "cube.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/cube.lvgm")),
+        include_str!("../assets/cube.lvgm.luna"),
     ),
-    (PICTURE, include_bytes!("../assets/checker.png")),
-    (FONT, include_bytes!("../assets/fonts/Inter_Regular.woff2")),
+    (
+        PICTURE,
+        include_bytes!("../assets/checker.png"),
+        include_str!("../assets/checker.png.luna"),
+    ),
+    (
+        FONT,
+        include_bytes!("../assets/fonts/Inter_Regular.woff2"),
+        include_str!("../assets/fonts/Inter_Regular.woff2.luna"),
+    ),
 ];
+
+/// The `id=` of an import description's header.
+fn description_id(text: &str) -> String {
+    let doc = luna_format::parse(text).expect("an import description");
+    let id = doc.sections[0].attrs.iter().find(|a| a.0 == "id");
+    id.expect("a description with an id").1.to_text()
+}
 /// The scene, its meshes and texture referenced by asset id.
 const SCENE: &str = include_str!("../assets/scene.luna");
 
 /// The demo App: the engine modules, the `demo` plugin and the scene.
 pub fn app(renderer: RendererConfig) -> App {
     let mut app = App::new();
-    app.add_module(PlatformModule).expect("platform module");
+    // `luna.assets` first, so the modules after it register their data kinds with it.
     app.add_module(luna::luna_scene::SceneModule)
         .expect("luna.scene module");
     app.add_module(AssetsModule::default())
         .expect("luna.assets module");
+    app.add_module(PlatformModule).expect("platform module");
     app.add_module(RendererModule::new(renderer))
         .expect("renderer module");
     app.add_module(RenderImportModule)
@@ -81,11 +99,13 @@ fn load_scene(app: &mut App) {
         .world
         .blob_id(SOURCE_BLOB)
         .expect("luna.assets is loaded");
-    for (path, bytes) in ASSETS {
-        // The bytes go in as a blob: a JSON byte array of the sphere would be megabytes.
+    for (path, bytes, description) in ASSETS {
+        // The bytes go in as a blob: a JSON byte array of the sphere would be megabytes. The
+        // id comes from the embedded description, since the browser has no project files.
         let source = app.world.spawn_empty();
         app.world.set_blob(source, blob, bytes.to_vec());
-        let args = json!({ "path": path, "source": source.to_bits() });
+        let id = description_id(description);
+        let args = json!({ "path": path, "source": source.to_bits(), "id": id });
         let imported = app.invoke("asset.import", args);
         app.world.despawn(source);
         imported.unwrap_or_else(|e| panic!("importing {path}: {e}"));

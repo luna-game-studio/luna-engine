@@ -1,0 +1,4 @@
+// checker.png's import description. The PNG and this file are the asset; the texture made from
+// them is a cache under .luna-cache/ that any checkout rebuilds. The importer's default
+// settings apply, so the file holds only the id and the importer.
+[import id=7n6g68cgg2 importer=luna.render_import.image]
