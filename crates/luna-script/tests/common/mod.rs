@@ -15,15 +15,15 @@ pub fn app() -> App {
 /// An App whose script host sandboxes every script module.
 pub fn sandboxed_app() -> App {
     let mut app = app();
-    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
-    app.world.get_mut::<ScriptSettings>(e).unwrap().trust = TRUST_NONE;
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry.get_mut::<ScriptSettings>(e).unwrap().trust = TRUST_NONE;
     app
 }
 
 /// Lets agents run `script.eval` on `app`.
 pub fn enable_eval(app: &mut App) {
-    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
-    app.world.get_mut::<ScriptSettings>(e).unwrap().eval = 1;
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry.get_mut::<ScriptSettings>(e).unwrap().eval = 1;
 }
 
 /// An App with the script host that runs `script.eval`.
@@ -35,9 +35,9 @@ pub fn eval_app() -> App {
 
 /// Sets the policy's eval grants, the most any `script.eval` gets.
 pub fn set_eval_grants(app: &mut App, grants: Value) {
-    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
-    let b = app.world.blob_id(luna_script::EVAL_GRANTS).unwrap();
-    app.world.set_blob(e, b, grants.to_string().into_bytes());
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    let b = app.registry.blob_id(luna_script::EVAL_GRANTS).unwrap();
+    app.registry.set_blob(e, b, grants.to_string().into_bytes());
 }
 
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
@@ -102,7 +102,7 @@ pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, 
 }
 
 pub fn id(app: &App, component: &str) -> ComponentId {
-    app.world
+    app.registry
         .component_id_by_name(component)
         .unwrap_or_else(|| panic!("no component `{component}`"))
 }
@@ -110,14 +110,14 @@ pub fn id(app: &App, component: &str) -> ComponentId {
 /// Spawns an entity with the components' bytes.
 pub fn spawn(app: &mut App, parts: &[(&str, &[u8])]) -> Entity {
     let parts: Vec<_> = parts.iter().map(|(n, b)| (id(app, n), *b)).collect();
-    app.world.spawn_raw(&parts).unwrap()
+    app.registry.spawn_raw(&parts).unwrap()
 }
 
 /// The bytes of `e`'s `component`, if it has one.
 pub fn read(app: &App, e: Entity, component: &str) -> Option<Vec<u8>> {
     let c = id(app, component);
-    let size = app.world.component_desc(c).unwrap().size as usize;
-    let p = app.world.get_raw(e, c)?;
+    let size = app.registry.component_desc(c).unwrap().size as usize;
+    let p = app.registry.get_raw(e, c)?;
     // SAFETY: the row holds `size` bytes of the component.
     Some(unsafe { std::slice::from_raw_parts(p, size) }.to_vec())
 }

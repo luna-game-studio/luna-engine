@@ -13,7 +13,7 @@ use luna::luna_platform::{InputEvent, MouseButton, Services};
 use luna::luna_platform_module::{NativeWindow, PLATFORM, Window};
 use luna::luna_renderer::{RendererConfig, RendererModule};
 use luna::luna_ui::{self as ui, UiModule, UiWindow, events};
-use luna::{App, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Stage, World};
+use luna::{App, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Stage, Registry};
 
 /// 0 running, 1 passed, 2 failed.
 static RESULT: AtomicU8 = AtomicU8::new(0);
@@ -38,12 +38,12 @@ fn click(services: &Services, window: u64, x: f32, y: f32) {
 }
 
 impl Check {
-    fn run(&mut self, world: &mut World) {
+    fn run(&mut self, registry: &mut Registry) {
         self.frame += 1;
-        let services = luna::luna_platform_module::services(world).unwrap();
-        let cursor = self.cursor.get_or_insert_with(|| events::cursor(world));
-        for (ev, _) in events::read(world, cursor).unwrap_or_default() {
-            let kind = world.symbol_name(luna::luna_ecs::Symbol(ev.kind));
+        let services = luna::luna_platform_module::services(registry).unwrap();
+        let cursor = self.cursor.get_or_insert_with(|| events::cursor(registry));
+        for (ev, _) in events::read(registry, cursor).unwrap_or_default() {
+            let kind = registry.symbol_name(luna::luna_ecs::Symbol(ev.kind));
             if kind == Some("pressed") && ev.source == self.button {
                 self.pressed = true;
             }
@@ -51,24 +51,24 @@ impl Check {
         match self.step {
             // The platform says whether it opens native windows once the first frame ran.
             0 if self.frame > 2 => {
-                let platform = world.find_singleton(PLATFORM).unwrap();
-                let tagged = world
+                let platform = registry.find_singleton(PLATFORM).unwrap();
+                let tagged = registry
                     .get::<luna::luna_platform_module::NativeWindows>(platform)
                     .is_some();
                 println!("native windows supported: {tagged}");
-                let p = ui::spawn(world, "popup_panel", None).unwrap();
-                world.get_mut::<UiWindow>(p).unwrap().force_native = true;
-                let b = ui::spawn(world, "button", Some(p)).unwrap();
-                ui::set_size(world, b, [120.0, 40.0], false).unwrap();
-                ui::popup(world, p, [200.0, 150.0, 160.0, 80.0]).unwrap();
+                let p = ui::spawn(registry, "popup_panel", None).unwrap();
+                registry.get_mut::<UiWindow>(p).unwrap().force_native = true;
+                let b = ui::spawn(registry, "button", Some(p)).unwrap();
+                ui::set_size(registry, b, [120.0, 40.0], false).unwrap();
+                ui::popup(registry, p, [200.0, 150.0, 160.0, 80.0]).unwrap();
                 (self.popup, self.button) = (Some(p), Some(b));
                 self.step = 1;
             }
             1 => {
                 let p = self.popup.unwrap();
                 let open = services.native_window(p.to_bits()).is_some();
-                if let (true, Some(w)) = (open, world.get::<Window>(p).copied()) {
-                    let n = world.get::<NativeWindow>(p).unwrap();
+                if let (true, Some(w)) = (open, registry.get::<Window>(p).copied()) {
+                    let n = registry.get::<NativeWindow>(p).unwrap();
                     println!(
                         "popup opened as an OS window: {} x {} logical at scale {} (asked {:?})",
                         w.width, w.height, w.scale, n.size
@@ -80,14 +80,14 @@ impl Check {
             // A few frames for the window to show what it draws.
             2 if self.frame > 30 => {
                 let (p, b) = (self.popup.unwrap(), self.button.unwrap());
-                let Some(scale) = world.get::<Window>(p).map(|w| w.scale) else {
-                    let s = world.get::<ui::UiWindowState>(p).copied();
+                let Some(scale) = registry.get::<Window>(p).map(|w| w.scale) else {
+                    let s = registry.get::<ui::UiWindowState>(p).copied();
                     println!("the popup closed before the click: {s:?}");
-                    return self.finish(world, false);
+                    return self.finish(registry, false);
                 };
-                let r = *world.get::<ui::UiRect>(b).unwrap();
-                let g = *world.get::<ui::UiGlobal>(b).unwrap();
-                let at = world.get::<UiWindow>(p).unwrap().position;
+                let r = *registry.get::<ui::UiRect>(b).unwrap();
+                let g = *registry.get::<ui::UiGlobal>(b).unwrap();
+                let at = registry.get::<UiWindow>(p).unwrap().position;
                 let local = [g.xform[4] - at[0], g.xform[5] - at[1]];
                 let (x, y) = (
                     (local[0] + r.size[0] / 2.0) * scale,
@@ -99,14 +99,14 @@ impl Check {
             }
             3 if self.frame > 5 => {
                 let (p, b) = (self.popup.unwrap(), self.button.unwrap());
-                let focused = ui::focused_window(world) == Some(p);
-                let owner = ui::focus_owner(world, p) == Some(b);
+                let focused = ui::focused_window(registry) == Some(p);
+                let owner = ui::focus_owner(registry, p) == Some(b);
                 println!(
                     "button pressed: {}, popup holds the window focus: {focused}, button the focus: {owner}",
                     self.pressed
                 );
                 if !(self.pressed && focused && owner) {
-                    return self.finish(world, false);
+                    return self.finish(registry, false);
                 }
                 click(&services, 0, 5.0, 5.0);
                 self.step = 4;
@@ -114,22 +114,22 @@ impl Check {
             }
             4 if self.frame > 5 => {
                 let p = self.popup.unwrap();
-                let shown = world.get::<ui::UiCanvas>(p).is_some_and(|c| c.visible);
+                let shown = registry.get::<ui::UiCanvas>(p).is_some_and(|c| c.visible);
                 let open = services.native_window(p.to_bits()).is_some();
                 println!("after a press in the main window: shown {shown}, OS window open {open}");
-                self.finish(world, !shown && !open);
+                self.finish(registry, !shown && !open);
             }
             _ if self.frame > 600 => {
                 println!("timed out at step {}", self.step);
-                self.finish(world, false);
+                self.finish(registry, false);
             }
             _ => {}
         }
     }
 
-    fn finish(&mut self, world: &mut World, ok: bool) {
+    fn finish(&mut self, registry: &mut Registry, ok: bool) {
         RESULT.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
-        luna::luna_platform_module::request_exit(world);
+        luna::luna_platform_module::request_exit(registry);
         self.step = u8::MAX;
     }
 }

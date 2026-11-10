@@ -21,7 +21,7 @@ pub unsafe extern "C" fn luna_symbol_intern(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        put(out_id, app.world.intern(name).0, "out_id")
+        put(out_id, app.registry.intern(name).0, "out_id")
     })
 }
 
@@ -36,8 +36,8 @@ pub unsafe extern "C" fn luna_symbol_name(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     guard(|| {
-        let world = &self::app(app)?.world;
-        match world.symbol_name(Symbol(id)) {
+        let registry = &self::app(app)?.registry;
+        match registry.symbol_name(Symbol(id)) {
             Some(n) => put_buf(out, n),
             None => err(LUNA_ERR_NOT_FOUND, format!("symbol {id} does not exist")),
         }
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn luna_singleton_get(
         let name = text(name, len, "name")?;
         put(
             out_entity,
-            app.world.singleton(name).to_bits(),
+            app.registry.singleton(name).to_bits(),
             "out_entity",
         )
     })

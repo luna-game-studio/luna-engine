@@ -28,7 +28,7 @@ const KEEP: &[&str] = &[
     "ui.input.click",
     "agent_link.get",
     "docs_http.get",
-    // What the World does not hold: the schedule, reflection, a frame's render graph, layout
+    // What the Registry does not hold: the schedule, reflection, a frame's render graph, layout
     // reasons and the counters of a module's own work.
     "schedule.list",
     "ecs.component.list",
@@ -38,7 +38,7 @@ const KEEP: &[&str] = &[
     "ui.layout.explain",
     "ui.stats",
     "physics.stats",
-    // The whole World or a module's whole state, and running fixed steps.
+    // The whole Registry or a module's whole state, and running fixed steps.
     "ecs.snapshot.save",
     "ecs.snapshot.restore",
     "physics.state.save",
@@ -94,8 +94,8 @@ fn with_eval() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.world.get::<luna::luna_script::ScriptSettings>(host);
+    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.registry.get::<luna::luna_script::ScriptSettings>(host);
     assert_eq!(settings.unwrap().eval, 1);
     app
 }

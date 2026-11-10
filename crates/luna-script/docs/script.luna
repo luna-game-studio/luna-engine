@@ -3,7 +3,7 @@
 
 [entry luna.script kind=singleton]
 summary = "The script host's singleton: holds `luna-script::ScriptSettings` and the blobs `luna-script::scripts` and `luna-script::eval_grants`."
-details = "The script host's singleton. `luna-script::ScriptSettings` is its policy; the blob `luna-script::scripts` is a JSON object by script module name with each module's entry file, backend, trust and last error, which `script.list` shows. The blob `luna-script::eval_grants`, set by the App, holds the most any `script.eval` may get, as JSON in the shape of a manifest's `grants` (`{\"world_write\": [\"game\"], \"send\": [], \"invoke\": [\"physics\"]}`), where `*` in a list names every module, channel or capability area (`invoke`'s `*` leaves out the area `module`, which must be named). Without it, an eval may write every module's inputs, send to every channel and invoke the read-only capabilities of every area but `module`; a capability that changes the engine needs its area named, never through `*`. An eval never changes this singleton."
+details = "The script host's singleton. `luna-script::ScriptSettings` is its policy; the blob `luna-script::scripts` is a JSON object by script module name with each module's entry file, backend, trust and last error, which `script.list` shows. The blob `luna-script::eval_grants`, set by the App, holds the most any `script.eval` may get, as JSON in the shape of a manifest's `grants` (`{\"registry_write\": [\"game\"], \"send\": [], \"invoke\": [\"physics\"]}`), where `*` in a list names every module, channel or capability area (`invoke`'s `*` leaves out the area `module`, which must be named). Without it, an eval may write every module's inputs, send to every channel and invoke the read-only capabilities of every area but `module`; a capability that changes the engine needs its area named, never through `*`. An eval never changes this singleton."
 
 [entry luna-script::ScriptSettings kind=component]
 summary = "How `luna.script` runs script modules: `trust` 0 (trusted) or 1 (every script module sandboxed), `eval` 0 (off) or 1."
@@ -34,12 +34,12 @@ details = """
 
     It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
 
-    - `luna.world`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
+    - `luna.registry`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
     - `luna.api(table)`: a wrapper over any API table an enabled module provides (its name or a contract module's constant), exclusive entries included: `luna.api("luna.physics.query.v1").raycast({ ... })`.
-    - `luna.invoke(id, args)`: runs a capability and returns its result. Read-only capabilities of any area the grants open; a mutating or destructive one only when the grants name its area in `invoke` (`"grants": {"invoke": ["physics"]}`; `*` does not count); never `script.eval` itself. `ecs.snapshot.restore` is refused, since it replaces World data the grants cannot check.
+    - `luna.invoke(id, args)`: runs a capability and returns its result. Read-only capabilities of any area the grants open; a mutating or destructive one only when the grants name its area in `invoke` (`"grants": {"invoke": ["physics"]}`; `*` does not count); never `script.eval` itself. `ecs.snapshot.restore` is refused, since it replaces Registry data the grants cannot check.
     - `luna.Status`: the error type of a failed host call.
 
-    Grants: `grants` (a manifest's `grants`: `world_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
+    Grants: `grants` (a manifest's `grants`: `registry_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
 
     Limits: `fuel` interpreter checkpoints (default 50,000,000) and `memory_mb` (default 64); out of either it ends with `LIMIT`, and writes made before stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
     """
@@ -61,10 +61,10 @@ errors = [
 see_also = [script.describe, op.script.agent]
 
 [example lang=invoke title="Spawn an entity and read it back"]
-code = "[{\"id\": \"script.eval\", \"args\": {\"code\": \"import { ScriptSettings } from \\\"luna.script\\\";\\nconst e = luna.world.spawn([[ScriptSettings, { trust: 1 }]]);\\nconsole.log(\\\"spawned\\\", e);\\nreturn luna.world.get(e, ScriptSettings);\"}}]"
+code = "[{\"id\": \"script.eval\", \"args\": {\"code\": \"import { ScriptSettings } from \\\"luna.script\\\";\\nconst e = luna.registry.spawn([[ScriptSettings, { trust: 1 }]]);\\nconsole.log(\\\"spawned\\\", e);\\nreturn luna.registry.get(e, ScriptSettings);\"}}]"
 
 [example lang=eval title="Count the entities"]
-code = "return luna.world.query().length;"
+code = "return luna.registry.query().length;"
 
 [entry script.describe kind=capability]
 summary = "Returns the TypeScript declarations of a module, API table, component or channel for script.eval, or of `luna` itself."
@@ -90,10 +90,10 @@ goal = "Read and change the running engine with a few lines of TypeScript instea
 steps = [
     "Find the module, component or API table you need with `docs.search` (the bridge's `luna_search`).",
     "Call `script.describe` with its `module`, `component`, `channel` or `api` to get its TypeScript declarations, doc summaries and eval examples; without arguments it gives the `luna` runtime (`EvalLuna` is what your code gets as `luna`).",
-    "Call `script.eval` with the code: import handles from the contract modules (`import { Transform } from \"luna.scene\"`), read and write through `luna.world`, call tables with `luna.api(name)` and capabilities with `luna.invoke(id, args)`, and `return` what you want to see. Writes apply at once; frames run between evals.",
+    "Call `script.eval` with the code: import handles from the contract modules (`import { Transform } from \"luna.scene\"`), read and write through `luna.registry`, call tables with `luna.api(name)` and capabilities with `luna.invoke(id, args)`, and `return` what you want to see. Writes apply at once; frames run between evals.",
     "On an error, the message names the status and the line of your code; `console.log` lines come back in `logs`.",
 ]
 refs = [docs.search, script.describe, script.eval]
 
 [example lang=invoke]
-code = "[{\"id\": \"script.describe\", \"args\": {\"component\": \"luna-script::ScriptSettings\"}}, {\"id\": \"script.eval\", \"args\": {\"code\": \"return luna.world.query().length;\"}}]"
+code = "[{\"id\": \"script.describe\", \"args\": {\"component\": \"luna-script::ScriptSettings\"}}, {\"id\": \"script.eval\", \"args\": {\"code\": \"return luna.registry.query().length;\"}}]"

@@ -25,7 +25,7 @@ pub struct LunaHostV2 {
     pub insert: unsafe extern "C" fn(run: u64, entity: u64, component: u32, ptr: *const u8, len: u32) -> i32,
     /// Thread class `chunk`. Deferred removal of one component.
     pub remove: unsafe extern "C" fn(run: u64, entity: u64, component: u32) -> i32,
-    /// Thread class `exclusive`. Copies a component out of the World.
+    /// Thread class `exclusive`. Copies a component out of the Registry.
     pub get: unsafe extern "C" fn(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32,
     /// Thread class `exclusive`. A component by name; also during load.
     pub component_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,

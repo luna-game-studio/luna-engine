@@ -60,8 +60,8 @@ pub fn docs_app() -> luna_app::App {
 pub fn script_app() -> luna_app::App {
     let mut app = luna_app::App::new();
     app.add_module(luna_script::ScriptHost).unwrap();
-    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna_script::ScriptSettings>(e);
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    let settings = app.registry.get_mut::<luna_script::ScriptSettings>(e);
     settings.unwrap().eval = 1;
     app
 }

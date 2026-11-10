@@ -302,7 +302,7 @@
         }
       ],
       "result": "int32_t",
-      "doc": "Copies a component out of the World."
+      "doc": "Copies a component out of the Registry."
     },
     {
       "name": "component_id",

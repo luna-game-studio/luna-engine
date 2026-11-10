@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
 
 use luna_abi::status;
-use luna_app::{Api, ApiCall, ApiWorld, App, Boundary, CapError, Limits, SystemAccess};
+use luna_app::{Api, ApiCall, ApiRegistry, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
     Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage, SystemDesc, Time,
-    World,
+    Registry,
 };
 use serde_json::Value as Json;
 
@@ -84,11 +84,11 @@ impl Host {
     }
 
     /// The module's first `n` replicas, made now if missing: each a fresh context on the
-    /// module's engine that evaluates its entry and runs its `load` in replay, reading `world`.
+    /// module's engine that evaluates its entry and runs its `load` in replay, reading `registry`.
     /// Empty when the engine makes none. A replica whose registrations differ from the
     /// module's is an error.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    fn replicas(&self, world: &World, n: usize) -> Result<Vec<Arc<Host>>, Fail> {
+    fn replicas(&self, registry: &Registry, n: usize) -> Result<Vec<Arc<Host>>, Fail> {
         let mut replicas = self.replicas.lock().unwrap();
         let entry = self.entry.get().expect("systems run after load");
         let log = self.shared.log.lock().unwrap();
@@ -101,7 +101,7 @@ impl Host {
             let live = Some(Live::new(&self.name));
             let replica = Host::with(&self.name, engine, self.program.clone(), shared, live);
             let mut scope = Scope::Replay {
-                world,
+                registry,
                 log: &log,
                 at: 0,
                 differs: None,
@@ -216,7 +216,7 @@ impl Host {
         }
     }
 
-    /// Runs capability `index` with `args` on `app`'s World; its commands apply when it
+    /// Runs capability `index` with `args` on `app`'s Registry; its commands apply when it
     /// succeeds. A thrown `luna.Status` is the capability's error; anything else faults.
     pub(crate) fn invoke(&self, index: u32, app: &mut App, args: Json) -> Result<Json, CapError> {
         if self.faulted() {
@@ -227,12 +227,12 @@ impl Host {
         }
         self.refuel();
         let boundary = self.boundary.get().expect("capabilities run after load");
-        let mut cmds = app.world.commands();
+        let mut cmds = app.registry.commands();
         let app: *mut App = app;
         let mut scope = Scope::Invoke {
             // SAFETY: `app` is the handler's exclusive App; the scope's pointers are its only
             // users until the call returns.
-            world: unsafe { &mut (*app).world },
+            registry: unsafe { &mut (*app).registry },
             app,
             boundary,
             cmds: &mut cmds,
@@ -244,7 +244,7 @@ impl Host {
         let r = self.enter(Some(&mut scope), |e| e.invoke(index, &args));
         match r {
             Ok(text) => {
-                cmds.apply(&mut app.world);
+                cmds.apply(&mut app.registry);
                 serde_json::from_str(&text).map_err(|e| {
                     CapError::Failed(format!("the capability returned invalid JSON: {e}"))
                 })
@@ -260,7 +260,7 @@ impl Host {
     }
 
     /// Serves a call of an entry of the table the module provided as the runtime's table
-    /// `index`. A `chunk` call reads the shared World, only components the module created; an
+    /// `index`. A `chunk` call reads the shared Registry, only components the module created; an
     /// exclusive call's commands apply when the entry returns. A thrown `luna.Status` is the
     /// call's status; any other exception faults the module, and its entries then return
     /// `FAILED` until the App unloads it.
@@ -268,15 +268,15 @@ impl Host {
         let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
             return status::FAILED;
         };
-        let exclusive = matches!(call.world, ApiWorld::Exclusive(_));
-        let mut cmds = call.world.read().commands();
-        let mut scope = match &mut call.world {
-            ApiWorld::Chunk(w) => Scope::Read {
-                world: *w,
+        let exclusive = matches!(call.registry, ApiRegistry::Exclusive(_));
+        let mut cmds = call.registry.read().commands();
+        let mut scope = match &mut call.registry {
+            ApiRegistry::Chunk(w) => Scope::Read {
+                registry: *w,
                 owned: boundary.owned(),
             },
-            ApiWorld::Exclusive(w) => Scope::Invoke {
-                world: &mut **w,
+            ApiRegistry::Exclusive(w) => Scope::Invoke {
+                registry: &mut **w,
                 app: std::ptr::null_mut(),
                 boundary,
                 cmds: &mut cmds,
@@ -290,7 +290,7 @@ impl Host {
         drop(scope);
         match r {
             Ok(()) => {
-                if let ApiWorld::Exclusive(w) = &mut call.world {
+                if let ApiRegistry::Exclusive(w) = &mut call.registry {
                     cmds.apply(w);
                 }
                 status::OK
@@ -322,7 +322,7 @@ pub(crate) struct ScriptSystem {
 /// Rows per call into the script, as the parallel host cuts chunks.
 const ROWS: usize = 4096;
 /// Chunk calls of at most this many rows (without marks) are copied together into calls of
-/// at most [`ROWS`] rows, so a World of many small archetypes costs one call into the script
+/// at most [`ROWS`] rows, so a Registry of many small archetypes costs one call into the script
 /// per [`ROWS`] rows. The host batches, so every backend sees the same calls of `run`.
 const SMALL: usize = 256;
 /// Ends a system run at the chunk call that made an undeclared access.
@@ -370,8 +370,8 @@ fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
 }
 
 impl ScriptSystem {
-    pub(crate) fn new(host: Arc<Host>, index: u32, world: &World, desc: &SystemDesc) -> Self {
-        let size = |id: ComponentId| world.component_desc(id).map_or(0, |d| d.size as usize);
+    pub(crate) fn new(host: Arc<Host>, index: u32, registry: &Registry, desc: &SystemDesc) -> Self {
+        let size = |id: ComponentId| registry.component_desc(id).map_or(0, |d| d.size as usize);
         let terms = desc.query.terms.iter().map(|t| match *t {
             Access::Entity => (size_of::<Entity>(), true),
             Access::Read(id) => (size(id), true),
@@ -384,22 +384,22 @@ impl ScriptSystem {
             index,
             batched: sizes.map(|size| vec![0; ROWS * size]).collect(),
             terms,
-            access: SystemAccess::new(world, desc),
+            access: SystemAccess::new(registry, desc),
             fixed: desc.stage == Stage::Fixed,
             parallel: desc.parallel,
         }
     }
 
     /// `(dt, step)`: the fixed clock in the `fixed` stage, else the frame clock.
-    fn clock(&self, world: &World) -> (f64, f64) {
-        let Some(core) = world.find_singleton(CORE) else {
+    fn clock(&self, registry: &Registry) -> (f64, f64) {
+        let Some(core) = registry.find_singleton(CORE) else {
             return (0.0, 0.0);
         };
         if self.fixed {
-            let ft = world.get::<FixedTime>(core);
+            let ft = registry.get::<FixedTime>(core);
             ft.map_or((0.0, 0.0), |t| (t.dt, t.step as f64))
         } else {
-            let t = world.get::<Time>(core);
+            let t = registry.get::<Time>(core);
             t.map_or((0.0, 0.0), |t| (t.delta, t.frame as f64))
         }
     }
@@ -407,21 +407,21 @@ impl ScriptSystem {
     /// Hands the query's chunks to the script in calls of at most [`ROWS`] rows (small chunk
     /// calls batched), all within one call into the module; stops at the first failure or
     /// undeclared access. A parallel system with enough rows runs on the pool instead.
-    pub(crate) fn run(&mut self, world: &mut World, query: &mut QueryState) {
+    pub(crate) fn run(&mut self, registry: &mut Registry, query: &mut QueryState) {
         let host = &self.host;
         if host.faulted() {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parallel && query.wants_threads(world) && self.run_parallel(world, query) {
+        if self.parallel && query.wants_threads(registry) && self.run_parallel(registry, query) {
             return;
         }
-        let (dt, step) = self.clock(world);
-        let reader: *const World = world;
-        let mut cmds = world.commands();
+        let (dt, step) = self.clock(registry);
+        let reader: *const Registry = registry;
+        let mut cmds = registry.commands();
         let mut scope = Scope::Chunk {
             access: &self.access,
-            world: reader,
+            registry: reader,
             cmds: &mut cmds,
             violation: None,
         };
@@ -435,7 +435,7 @@ impl ScriptSystem {
         };
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
             let mut failure = Ok(());
-            query.for_each_chunk_raw(world, |chunk| {
+            query.for_each_chunk_raw(registry, |chunk| {
                 if failure.is_err() {
                     return;
                 }
@@ -461,7 +461,7 @@ impl ScriptSystem {
         };
         match failed(r, violation) {
             Some(f) => host.fault(f),
-            None => cmds.apply(world),
+            None => cmds.apply(registry),
         }
     }
 
@@ -469,9 +469,9 @@ impl ScriptSystem {
     /// runs it, with a command buffer per range applied in row order; the first failure faults
     /// the module and drops every buffer. False when the module's engine makes no replicas.
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_parallel(&self, world: &mut World, query: &mut QueryState) -> bool {
+    fn run_parallel(&self, registry: &mut Registry, query: &mut QueryState) -> bool {
         let host = &self.host;
-        let replicas = match host.replicas(world, rayon::current_num_threads()) {
+        let replicas = match host.replicas(registry, rayon::current_num_threads()) {
             Ok(r) if r.is_empty() => return false,
             Ok(r) => r,
             Err(f) => {
@@ -479,12 +479,12 @@ impl ScriptSystem {
                 return true;
             }
         };
-        let (dt, step) = self.clock(world);
-        let reader = Reader(world);
+        let (dt, step) = self.clock(registry);
+        let reader = Reader(registry);
         let (index, terms, access) = (self.index, &self.terms[..], &self.access);
         let failure = Mutex::new(None);
         let stop = AtomicBool::new(false);
-        let buffers = query.par_chunk_commands(world, |cmds, chunk| {
+        let buffers = query.par_chunk_commands(registry, |cmds, chunk| {
             if stop.load(Ordering::Acquire) {
                 return;
             }
@@ -496,7 +496,7 @@ impl ScriptSystem {
             };
             let mut scope = Scope::Chunk {
                 access,
-                world: reader.get(),
+                registry: reader.get(),
                 cmds,
                 violation: None,
             };
@@ -518,25 +518,25 @@ impl ScriptSystem {
         });
         match failure.into_inner().unwrap() {
             Some(f) => host.fault(f),
-            None => luna_ecs::Commands::apply_all(buffers, world),
+            None => luna_ecs::Commands::apply_all(buffers, registry),
         }
         true
     }
 }
 
-/// The World a parallel run's chunks read, shared by the pool's threads.
+/// The Registry a parallel run's chunks read, shared by the pool's threads.
 #[cfg(not(target_arch = "wasm32"))]
-struct Reader(*const World);
+struct Reader(*const Registry);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Reader {
     // A method, so closures capture the whole `Reader` rather than its pointer field.
-    fn get(&self) -> *const World {
+    fn get(&self) -> *const Registry {
         self.0
     }
 }
 
-// SAFETY: the World stays borrowed until every chunk is done, and chunk reads never touch a
+// SAFETY: the Registry stays borrowed until every chunk is done, and chunk reads never touch a
 // column the query writes.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe impl Sync for Reader {}

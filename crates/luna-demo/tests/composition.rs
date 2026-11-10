@@ -41,7 +41,7 @@ fn stand_in(app: &mut App, id: &str) -> Entity {
     let id = AssetId {
         id: luna_format::AssetId::parse(id).unwrap().bits(),
     };
-    app.world.spawn((id,))
+    app.registry.spawn((id,))
 }
 
 /// The demo App over a fresh copy of the examples' project, with the stand-ins.
@@ -74,9 +74,9 @@ fn project() -> App {
     stand_in(&mut app, "14xjzccnr6");
     stand_in(&mut app, "2jcsb9g1a3");
     let ship = stand_in(&mut app, "w84e430t70");
-    let scene = app.world.intern("scene").0;
-    let scene = app.world.spawn((Name { name: scene }, Prefab {}));
-    app.world.attach(scene, ship, None).unwrap();
+    let scene = app.registry.intern("scene").0;
+    let scene = app.registry.spawn((Name { name: scene }, Prefab {}));
+    app.registry.attach(scene, ship, None).unwrap();
     app
 }
 
@@ -89,7 +89,7 @@ fn saving_a_loaded_scene_writes_instances_as_from_and_differences() {
         let saved = app
             .invoke("scene.save", json!({ "root": root.to_bits() }))
             .unwrap();
-        // A save from the World has no comments to keep.
+        // A save from the Registry has no comments to keep.
         let uncommented: String = text
             .lines()
             .filter(|l| !l.starts_with("//"))

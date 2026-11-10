@@ -55,9 +55,9 @@ fn mathbits_app(backend: Backend) -> App {
 /// `[x, y, result]` of every input of the fixture's operation `op`.
 fn results(app: &mut App, op: &str) -> Vec<[f64; 3]> {
     app.invoke("mathbits.run", json!({ "op": op })).unwrap();
-    let e = app.world.find_singleton("test.mathbits").unwrap();
-    let b = app.world.blob_id("test.mathbits::results").unwrap();
-    let bytes = app.world.blob(e, b).unwrap();
+    let e = app.registry.find_singleton("test.mathbits").unwrap();
+    let b = app.registry.blob_id("test.mathbits::results").unwrap();
+    let bytes = app.registry.blob(e, b).unwrap();
     let f = |c: &[u8], at: usize| f64::from_ne_bytes(c[at..at + 8].try_into().unwrap());
     let (rows, _) = bytes.as_chunks::<24>();
     rows.iter().map(|c| [f(c, 0), f(c, 8), f(c, 16)]).collect()
@@ -194,8 +194,8 @@ fn orbit_hash(backend: Backend, platform: bool) -> u64 {
         luna_script::load_files(&mut app, manifest, "orbit.ts", files).unwrap();
         app.invoke("orbit.spawn", json!({ "count": 300 })).unwrap();
         app.run_fixed(200);
-        let root = app.world.find_singleton("example.orbit").unwrap();
-        fnv(&app.world.snapshot_tree(root).unwrap())
+        let root = app.registry.find_singleton("example.orbit").unwrap();
+        fnv(&app.registry.snapshot_tree(root).unwrap())
     })
 }
 

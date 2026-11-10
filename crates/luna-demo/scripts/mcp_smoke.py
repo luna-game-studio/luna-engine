@@ -3,7 +3,7 @@
 
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
 bridge's stdio like an agent: `luna_search` for the body-dropping guide, then `script.eval` for
-everything that reads or writes the World (a box and a ball dropped into the scene, a body whose
+everything that reads or writes the Registry (a box and a ball dropped into the scene, a body whose
 fall a second eval reads, the camera, debug drawing, the UI panel), `render.stats`,
 `physics.stats`, `render.screenshot` and a second screenshot with physics debug drawing on, then
 builds the advanced physics scene with one eval (`advanced_scene.ts`: a jointed chain, a walking
@@ -114,16 +114,16 @@ const { shape, at, motion, angular } = %s;
 const text = (v) => Array.isArray(v) ? `(${v.join(", ")})`
   : typeof v === "object" ? `{${Object.entries(v).map(([k, x]) => `${k} = ${text(x)}`).join(", ")}}`
   : String(v);
-const s = luna.world.spawn([]);
-luna.world.setBlob(s, blob("luna-scene::value"), utf8(text(shape)));
+const s = luna.registry.spawn([]);
+luna.registry.setBlob(s, blob("luna-scene::value"), utf8(text(shape)));
 luna.api(codec).decode({ entity: s, blob: blob("luna-physics-module::shape").id });
-const e = luna.world.spawn([
+const e = luna.registry.spawn([
   [Transform, { translation: at }],
   // Static bodies go on the non-moving layer (0), the rest on the moving one (1).
   [RigidBody, { shape: s, motion_type: motion, layer: motion === 0 ? 0 : 1 }],
   [Velocity, { angular }],
 ]);
-luna.world.attach(s, e);
+luna.registry.attach(s, e);
 return e;"""
 
 
@@ -134,7 +134,7 @@ def spawn_body(bridge, shape, at, motion=2, angular=(0.0, 0.0, 0.0)):
 
 
 def despawn(bridge, entity):
-    run_eval(bridge, f"luna.world.despawn({entity});")
+    run_eval(bridge, f"luna.registry.despawn({entity});")
 
 
 def non_sky_fraction(path):
@@ -194,7 +194,7 @@ SCENE = Path(__file__).resolve().parent / "advanced_scene.ts"
 def build_advanced_scene(bridge):
     """Builds the scene of advanced_scene.ts with one `script.eval`; returns the named entities.
     Its preset builders change the engine, so the eval asks for the physics area by name."""
-    return run_eval(bridge, SCENE.read_text(), {"world_write": ["*"], "invoke": ["physics"]})
+    return run_eval(bridge, SCENE.read_text(), {"registry_write": ["*"], "invoke": ["physics"]})
 
 
 # Reads every object of the advanced scene; `%s` is the JSON of the named entities.
@@ -203,26 +203,26 @@ import { CharacterState, HingeJoint, RagdollPart, VehicleState } from "luna.phys
 import { GlobalTransform } from "luna.scene";
 import { Hierarchy } from "luna.core";
 const n = %s;
-const at = (e) => luna.world.get(e, GlobalTransform).translation;
+const at = (e) => luna.registry.get(e, GlobalTransform).translation;
 const vertices = blob("luna-physics-module::vertices");
 const lowest = (e) => {
-  const bytes = luna.world.blob(e, vertices);
+  const bytes = luna.registry.blob(e, vertices);
   const f = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
   let low = Infinity;
   for (let i = 1; i < f.length; i += 3) low = Math.min(low, f[i]);
   return at(e)[1] + low;
 };
 let ragdollTop = -Infinity;
-for (let c = luna.world.get(n.ragdoll, Hierarchy).first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
-  if (luna.world.get(c, RagdollPart)) ragdollTop = Math.max(ragdollTop, at(c)[1]);
+for (let c = luna.registry.get(n.ragdoll, Hierarchy).first_child; c; c = luna.registry.get(c, Hierarchy).next_sibling) {
+  if (luna.registry.get(c, RagdollPart)) ragdollTop = Math.max(ragdollTop, at(c)[1]);
 }
 return {
   chain_tip_y: at(n.link4)[1],
-  hinge: luna.world.get(n.pivot, HingeJoint) !== undefined,
-  walker: { ground_state: luna.world.get(n.walker, CharacterState).ground_state, z: at(n.walker)[2] },
+  hinge: luna.registry.get(n.pivot, HingeJoint) !== undefined,
+  walker: { ground_state: luna.registry.get(n.walker, CharacterState).ground_state, z: at(n.walker)[2] },
   cloth_lowest: lowest(n.cloth),
   rope_lowest: lowest(n.rope),
-  car: luna.world.get(n.car, VehicleState),
+  car: luna.registry.get(n.car, VehicleState),
   ragdoll_top: ragdollTop,
 };"""
 
@@ -289,8 +289,8 @@ def look_at(bridge, eye, target):
 # Replaces every camera with an active one; `%s` is the JSON of its Transform.
 LOOK = """import { Camera } from "luna.renderer";
 import { Transform } from "luna.scene";
-for (const e of luna.world.query(Camera)) luna.world.despawn(e);
-return luna.world.spawn([[Transform, %s], [Camera, { fov_y: 0.9, near: 0.05, active: 1 }]]);"""
+for (const e of luna.registry.query(Camera)) luna.registry.despawn(e);
+return luna.registry.spawn([[Transform, %s], [Camera, { fov_y: 0.9, near: 0.05, active: 1 }]]);"""
 
 
 # Debug drawing for the hair close-up: body wireframes and the hair's rods and render strands,
@@ -301,9 +301,9 @@ HAIR_DEBUG = {"enabled": True, "contacts": False, "velocity": False, "constraint
 # Sets the given fields of the physics debug drawing settings on the `luna.physics` singleton and
 # returns them all; `%s` is the JSON of the fields.
 DEBUG = """import { PhysicsDebugSettings } from "luna.physics";
-const physics = luna.world.singleton("luna.physics");
-luna.world.set(physics, PhysicsDebugSettings, %s);
-return luna.world.get(physics, PhysicsDebugSettings);"""
+const physics = luna.registry.singleton("luna.physics");
+luna.registry.set(physics, PhysicsDebugSettings, %s);
+return luna.registry.get(physics, PhysicsDebugSettings);"""
 
 
 def debug_draw(bridge, shot, screenshot=None, settings=None):
@@ -336,7 +336,7 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
 
 
 EVAL_READ = """import { Transform } from "luna.scene";
-return luna.world.get(%d, Transform).translation;"""
+return luna.registry.get(%d, Transform).translation;"""
 
 
 def check_eval(bridge):
@@ -368,14 +368,14 @@ def wait_until(what, timeout, probe):
 
 def panel_widgets(bridge):
     """The UI panel's widgets by name, from the `demo.ui` singleton."""
-    code = 'import { DemoUi } from "demo.ui";\nreturn luna.world.get(luna.world.singleton("demo.ui"), DemoUi);'
+    code = 'import { DemoUi } from "demo.ui";\nreturn luna.registry.get(luna.registry.singleton("demo.ui"), DemoUi);'
     return run_eval(bridge, code)
 
 
 def show_panel(bridge, visible):
     """Shows or hides the UI panel through its `UiCanvas`."""
     panel = panel_widgets(bridge)["panel"]
-    code = f'import {{ UiCanvas }} from "luna.ui";\nluna.world.set({panel}, UiCanvas, {{ visible: {str(visible).lower()} }});'
+    code = f'import {{ UiCanvas }} from "luna.ui";\nluna.registry.set({panel}, UiCanvas, {{ visible: {str(visible).lower()} }});'
     run_eval(bridge, code)
 
 
@@ -398,11 +398,11 @@ def check_panel_click(bridge, widgets):
 
 # The `pressed` events of node `%d`, with their cause's name.
 PRESSED = """import { UiEvent } from "luna.ui";
-const events = luna.world.events(UiEvent, 0);
+const events = luna.registry.events(UiEvent, 0);
 const causes = ["pointer", "key", "text", "api", "accessibility", "agent"];
 const out = [];
 for (let i = 0; i < events.len; i++) {
-  if (events.source(i) === %d && luna.world.symbolName(events.kind(i)) === "pressed") {
+  if (events.source(i) === %d && luna.registry.symbolName(events.kind(i)) === "pressed") {
     out.push({ frame: events.frame(i), cause: causes[events.cause(i)] });
   }
 }

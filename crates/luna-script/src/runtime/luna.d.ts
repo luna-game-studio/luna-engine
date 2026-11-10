@@ -287,10 +287,10 @@ export interface SystemDesc {
 /** Registers a system. Valid only while the module loads. */
 export declare function system(desc: SystemDesc): void;
 
-/** What a capability's handler may do: read the World, queue commands, send, call the API
+/** What a capability's handler may do: read the Registry, queue commands, send, call the API
  *  tables the module uses (exclusive entries too) and invoke capabilities its grants open. */
 export interface CapabilityContext {
-  readonly world: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
+  readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
   readonly commands: Commands;
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
   /** The wrapper `api.use` made for `table` during load. */
@@ -304,7 +304,7 @@ export interface CapabilityContext {
  *  in an `exclusive` entry also queue commands, send and call used tables. `out` is the output
  *  record the entry fills when it returns nothing. */
 export interface ApiContext {
-  readonly world: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
+  readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
   readonly commands?: Commands;
   send?<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
   api?<E>(table: ApiTable<E> | string): E;
@@ -346,8 +346,8 @@ export declare function capability(
   handler: (cx: CapabilityContext, args: any) => unknown,
 ): void;
 
-/** The World as `script.eval` code sees it: reads, and writes applied at once. */
-export interface EvalWorld extends Commands {
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+export interface EvalRegistry extends Commands {
   /** Component `h` of entity `e`, or undefined if it has none. */
   get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
   /** The entities that have every component of `handles`; none given, every entity. */
@@ -368,7 +368,7 @@ export interface EvalWorld extends Commands {
 /** What `script.eval` code gets as `luna`. The code is the body of an async function and may
  *  import `luna` and the contract module of any of the App's modules, enabled or not. */
 export interface EvalLuna {
-  readonly world: EvalWorld;
+  readonly registry: EvalRegistry;
   /** A wrapper over any API table an enabled module provides, exclusive entries included. */
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
@@ -379,9 +379,9 @@ export interface EvalLuna {
 }
 
 /** What each `test_*` export of a script module's `*.test.ts` file gets: the test's App, which
- *  has the module. Writes to `world` apply at once. */
+ *  has the module. Writes to `registry` apply at once. */
 export interface Test {
-  readonly world: EvalWorld;
+  readonly registry: EvalRegistry;
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
   invoke(id: string, args?: object): any;

@@ -4,5 +4,5 @@
 version = "0.1.0"
 abi = "2.5"
 // Defines a widget kind by spawning a `luna-ui::UiKindDef` entity.
-grants.world_write = [luna.ui]
+grants.registry_write = [luna.ui]
 docs = "docs"

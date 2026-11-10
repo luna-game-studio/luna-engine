@@ -50,7 +50,7 @@ pub struct LunaPhysicsVehicleState {
 }
 
 fn physics_running(app: &mut App) -> Res {
-    luna_physics_module::physics_of(&app.world).map_or_else(
+    luna_physics_module::physics_of(&app.registry).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -63,7 +63,7 @@ fn physics_running(app: &mut App) -> Res {
 
 fn live(app: &App, bits: u64) -> Res<Entity> {
     Entity::from_bits(bits)
-        .filter(|&e| app.world.contains(e))
+        .filter(|&e| app.registry.contains(e))
         .map_or_else(
             || err(LUNA_ERR_NOT_FOUND, format!("entity {bits} is not live")),
             Ok,
@@ -116,14 +116,14 @@ fn info(
     app: *mut LunaApp,
     entity: u64,
     out: *mut LunaBuf,
-    f: fn(&mut luna_ecs::World, Entity) -> Result<Value, String>,
+    f: fn(&mut luna_ecs::Registry, Entity) -> Result<Value, String>,
 ) -> LunaStatus {
     guard(|| {
         let app = self::app(app)?;
         non_null(out, "out")?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        let r = f(&mut app.world, e).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        let r = f(&mut app.registry, e).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         put_json(out, &r)
     })
 }
@@ -160,8 +160,8 @@ pub unsafe extern "C" fn luna_physics_remove(app: *mut LunaApp, entity: u64) -> 
         let app = self::app(app)?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        app.world.despawn(e);
-        luna_physics_module::sync_in(&mut app.world);
+        app.registry.despawn(e);
+        luna_physics_module::sync_in(&mut app.registry);
         Ok(())
     })
 }
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn luna_physics_constraint_create(
         };
         let body2 = live(app, body2)?;
         made(
-            create_joint(&mut app.world, kind, body1, body2, Some(&s)),
+            create_joint(&mut app.registry, kind, body1, body2, Some(&s)),
             out_entity,
         )
     })
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn luna_physics_constraint_set_enabled(
         let app = self::app(app)?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        set_joint_enabled(&mut app.world, e, enabled != 0).or_else(|e| err(LUNA_ERR_INVALID, e))
+        set_joint_enabled(&mut app.registry, e, enabled != 0).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }
 
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn luna_physics_constraint_set_motor(
         physics_running(app)?;
         let e = live(app, entity)?;
         let args = json_arg(motor, motor_len, "motor")?;
-        set_joint_motor(&mut app.world, e, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        set_joint_motor(&mut app.registry, e, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         Ok(())
     })
 }
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn luna_physics_constraint_list(
         let app = self::app(app)?;
         non_null(out, "out")?;
         physics_running(app)?;
-        let joints = list_joints(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let joints = list_joints(&mut app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
         put_json(out, &json!({ "constraints": joints }))
     })
 }
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn luna_physics_character_create(
         non_null(out_entity, "out_entity")?;
         physics_running(app)?;
         let args = json_arg(settings, settings_len, "settings")?;
-        made(create_character(&mut app.world, &args), out_entity)
+        made(create_character(&mut app.registry, &args), out_entity)
     })
 }
 
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn luna_physics_character_move(
         physics_running(app)?;
         let e = live(app, entity)?;
         let v = floats3(velocity, "velocity")?;
-        move_character(&mut app.world, e, v, jump).or_else(|e| err(LUNA_ERR_INVALID, e))
+        move_character(&mut app.registry, e, v, jump).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }
 
@@ -337,14 +337,14 @@ pub unsafe extern "C" fn luna_physics_character_state(
         non_null(out, "out")?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        let Some(s) = app.world.get::<CharacterState>(e).copied() else {
+        let Some(s) = app.registry.get::<CharacterState>(e).copied() else {
             return err(
                 LUNA_ERR_NOT_FOUND,
                 format!("entity {entity} is not a character"),
             );
         };
         let t = app
-            .world
+            .registry
             .get::<Transform>(e)
             .copied()
             .unwrap_or(Transform::IDENTITY);
@@ -407,7 +407,7 @@ pub unsafe extern "C" fn luna_physics_soft_pin(
             .iter()
             .map(|&c| u32::from_ne_bytes(c))
             .collect();
-        let n = pin_soft_body_vertices(&mut app.world, e, &list, pinned != 0)
+        let n = pin_soft_body_vertices(&mut app.registry, e, &list, pinned != 0)
             .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         if !out_pinned.is_null() {
             put(out_pinned, n, "out_pinned")?;
@@ -448,7 +448,7 @@ pub unsafe extern "C" fn luna_physics_soft_vertices(
         non_null(out_count, "out_count")?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        let v = soft_body_vertices(&app.world, e).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))?;
+        let v = soft_body_vertices(&app.registry, e).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))?;
         let n = v.len().min(capacity);
         if n > 0 {
             non_null(out_xyz, "out_xyz")?;
@@ -507,7 +507,7 @@ pub unsafe extern "C" fn luna_physics_vehicle_drive(
             brake,
             hand_brake,
         };
-        drive_vehicle(&mut app.world, e, input).or_else(|e| err(LUNA_ERR_INVALID, e))
+        drive_vehicle(&mut app.registry, e, input).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }
 
@@ -526,7 +526,7 @@ pub unsafe extern "C" fn luna_physics_vehicle_state(
         non_null(out, "out")?;
         physics_running(app)?;
         let e = live(app, entity)?;
-        let Some(s) = app.world.get::<VehicleState>(e).copied() else {
+        let Some(s) = app.registry.get::<VehicleState>(e).copied() else {
             return err(
                 LUNA_ERR_NOT_FOUND,
                 format!("entity {entity} is not a vehicle"),
@@ -634,7 +634,7 @@ pub unsafe extern "C" fn luna_physics_set_layers(
         let app = self::app(app)?;
         physics_running(app)?;
         let args = json_arg(layers, layers_len, "layers")?;
-        set_layers_json(&mut app.world, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        set_layers_json(&mut app.registry, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         Ok(())
     })
 }
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn luna_physics_get_layers(
         let app = self::app(app)?;
         non_null(out, "out")?;
         physics_running(app)?;
-        let r = get_layers_json(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let r = get_layers_json(&mut app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
         put_json(out, &r)
     })
 }
@@ -686,7 +686,7 @@ pub unsafe extern "C" fn luna_physics_add_group_filter(
                 [w(0), w(4)]
             })
             .collect();
-        let h = add_group_filter(&mut app.world, sub_groups, &pairs)
+        let h = add_group_filter(&mut app.registry, sub_groups, &pairs)
             .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         put(out_handle, h, "out_handle")
     })
@@ -738,14 +738,14 @@ pub unsafe extern "C" fn luna_physics_hair_create(
     guard(|| {
         let app = self::app(app)?;
         non_null(out_entity, "out_entity")?;
-        if hairs_of(&app.world).is_none() {
+        if hairs_of(&app.registry).is_none() {
             return err(
                 LUNA_ERR_FAILED,
                 "luna.physics_hair is not running; call luna_physics_hair_add_module first",
             );
         }
         let args = json_arg(settings, settings_len, "settings")?;
-        made(create_hair(&mut app.world, &args), out_entity)
+        made(create_hair(&mut app.registry, &args), out_entity)
     })
 }
 

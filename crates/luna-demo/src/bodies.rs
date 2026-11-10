@@ -7,7 +7,7 @@ use luna::luna_renderer::{DynamicMesh, MeshInstance, set_dynamic_mesh};
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
     Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, QueryState, Stage,
-    SystemDesc, World, component,
+    SystemDesc, Registry, component,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
@@ -57,21 +57,21 @@ impl Module for BodiesModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        world.register::<Looks>();
+        let registry = ctx.registry();
+        registry.register::<Looks>();
         let drawn = [
-            world.component_id::<RigidBody>(),
-            world.component_id::<Character>(),
-            world.component_id::<RagdollPart>(),
-            world.component_id::<VehicleWheel>(),
+            registry.component_id::<RigidBody>(),
+            registry.component_id::<Character>(),
+            registry.component_id::<RagdollPart>(),
+            registry.component_id::<VehicleWheel>(),
         ]
-        .map(|id| world.track_changes(id.expect("luna.physics registers it")));
-        let vertices = world.register_blob(VERTICES_BLOB);
+        .map(|id| registry.track_changes(id.expect("luna.physics registers it")));
+        let vertices = registry.register_blob(VERTICES_BLOB);
         let mut logs = Logs {
             drawn,
-            vertices: world.track_blob_changes(vertices),
-            looks: world.query::<&Looks>(),
-            soft_bodies: world.query::<(Entity, &SoftBody)>(),
+            vertices: registry.track_blob_changes(vertices),
+            looks: registry.query::<&Looks>(),
+            soft_bodies: registry.query::<(Entity, &SoftBody)>(),
             waiting: Vec::new(),
         };
         // After physics writes this frame's poses and soft-body vertices, so the meshes it
@@ -103,20 +103,20 @@ struct Logs {
 /// Gives each new physics object without a `MeshInstance` a child entity with a mesh scaled to
 /// its shape (a child, so a vehicle's wheels do not inherit its chassis' scale), and rewrites
 /// the dynamic mesh of each soft body whose vertices moved.
-fn draw_bodies(world: &mut World, logs: &mut Logs) {
+fn draw_bodies(registry: &mut Registry, logs: &mut Logs) {
     let mut new = std::mem::take(&mut logs.waiting);
     for cursor in &mut logs.drawn {
         // shortcut: a log that dropped entries leaves those objects undrawn; it keeps four
         // entries per live entity and is read every frame, so inserts never overflow it.
-        if let Some(changes) = world.read_change_kinds(cursor) {
+        if let Some(changes) = registry.read_change_kinds(cursor) {
             new.extend(changes.filter(|c| c.1 == ChangeKind::Inserted).map(|c| c.0));
         }
     }
-    let mut soft = match world.read_changes(&mut logs.vertices) {
+    let mut soft = match registry.read_changes(&mut logs.vertices) {
         Some(moved) => moved.to_vec(),
         None => {
             let mut all = Vec::new();
-            logs.soft_bodies.for_each(world, |(e, _)| all.push(e));
+            logs.soft_bodies.for_each(registry, |(e, _)| all.push(e));
             all
         }
     };
@@ -124,7 +124,7 @@ fn draw_bodies(world: &mut World, logs: &mut Logs) {
         return;
     }
     let mut found = None;
-    logs.looks.for_each(world, |l| found = found.or(Some(*l)));
+    logs.looks.for_each(registry, |l| found = found.or(Some(*l)));
     let Some(looks) = found else {
         return;
     };
@@ -132,16 +132,16 @@ fn draw_bodies(world: &mut World, logs: &mut Logs) {
     new.sort_unstable_by_key(|e| e.to_bits());
     new.dedup();
     for e in new {
-        if !world.contains(e) || world.get::<MeshInstance>(e).is_some() {
+        if !registry.contains(e) || registry.get::<MeshInstance>(e).is_some() {
             continue;
         }
-        let Some((mesh, material, scale)) = look_of(world, &looks, e) else {
-            if world.get::<RagdollPart>(e).is_some() {
+        let Some((mesh, material, scale)) = look_of(registry, &looks, e) else {
+            if registry.get::<RagdollPart>(e).is_some() {
                 logs.waiting.push(e);
             }
             continue;
         };
-        let look = world.spawn((
+        let look = registry.spawn((
             Transform {
                 scale,
                 ..Transform::IDENTITY
@@ -151,7 +151,7 @@ fn draw_bodies(world: &mut World, logs: &mut Logs) {
                 material: Some(material),
             },
         ));
-        world
+        registry
             .attach(look, e, None)
             .expect("a new entity attaches under a live one");
     }
@@ -159,33 +159,33 @@ fn draw_bodies(world: &mut World, logs: &mut Logs) {
     soft.sort_unstable_by_key(|e| e.to_bits());
     soft.dedup();
     for e in soft {
-        let Ok(mesh) = soft_body_mesh(world, e, ROPE_RADIUS) else {
+        let Ok(mesh) = soft_body_mesh(registry, e, ROPE_RADIUS) else {
             continue;
         };
-        if world.get::<DynamicMesh>(e).is_none() {
+        if registry.get::<DynamicMesh>(e).is_none() {
             let material = looks.cloth;
-            world.insert(e, (DynamicMesh { material },));
+            registry.insert(e, (DynamicMesh { material },));
         }
-        set_dynamic_mesh(world, e, &mesh.vertices, &mesh.indices);
+        set_dynamic_mesh(registry, e, &mesh.vertices, &mesh.indices);
     }
 }
 
 /// The mesh, material and scale that draw `e`, or `None` when it is not a physics object the
 /// demo draws or its shape is not known yet.
-fn look_of(world: &World, looks: &Looks, e: Entity) -> Option<(Entity, Entity, [f32; 3])> {
-    if let Some(w) = world.get::<VehicleWheel>(e) {
+fn look_of(registry: &Registry, looks: &Looks, e: Entity) -> Option<(Entity, Entity, [f32; 3])> {
+    if let Some(w) = registry.get::<VehicleWheel>(e) {
         let scale = [w.radius, 0.5 * w.width, w.radius];
         return Some((looks.sphere?, looks.tire?, scale));
     }
-    let shape = if let Some(rb) = world.get::<RigidBody>(e) {
-        shape_of(world, rb.shape?)?
-    } else if let Some(c) = world.get::<Character>(e) {
-        shape_of(world, c.shape?)?
+    let shape = if let Some(rb) = registry.get::<RigidBody>(e) {
+        shape_of(registry, rb.shape?)?
+    } else if let Some(c) = registry.get::<Character>(e) {
+        shape_of(registry, c.shape?)?
     } else {
         // A ragdoll part's shape is in its ragdoll's settings: take it from the body.
-        world.get::<RagdollPart>(e)?;
-        let id = entity_body(world, e).ok()?;
-        luna_physics_module::physics_of(world)?
+        registry.get::<RagdollPart>(e)?;
+        let id = entity_body(registry, e).ok()?;
+        luna_physics_module::physics_of(registry)?
             .world
             .body(id)?
             .shape()

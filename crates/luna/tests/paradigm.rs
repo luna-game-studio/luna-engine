@@ -1,4 +1,4 @@
-//! Rules of the development paradigm that need the whole engine to check: what the World holds,
+//! Rules of the development paradigm that need the whole engine to check: what the Registry holds,
 //! and how module crates depend on each other.
 
 use std::process::Command;
@@ -43,17 +43,17 @@ fn engine() -> App {
 }
 
 #[test]
-fn the_world_has_no_typed_resource_map() {
-    let world = include_str!("../../luna-ecs/src/world.rs");
+fn the_registry_has_no_typed_resource_map() {
+    let registry = include_str!("../../luna-ecs/src/registry.rs");
     for name in ["fn insert_resource", "fn resource", "fn remove_resource"] {
-        assert!(!world.contains(name), "World still has `{name}`");
+        assert!(!registry.contains(name), "Registry still has `{name}`");
     }
 }
 
 #[test]
-fn everything_the_engine_registers_in_the_world_has_a_descriptor() {
+fn everything_the_engine_registers_in_the_registry_has_a_descriptor() {
     let app = engine();
-    let w = &app.world;
+    let w = &app.registry;
     let mut bad = Vec::new();
     for (_, d) in w.components() {
         if !d.name.contains("::") {

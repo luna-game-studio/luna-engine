@@ -63,9 +63,9 @@ const TESTED_TESTS: &str = r#"import type { Test } from "luna";
 import { N } from "t.tested";
 
 export function test_counts_fixed_steps(t: Test): void {
-  const e = t.world.spawn([[N, { n: 0 }]]);
+  const e = t.registry.spawn([[N, { n: 0 }]]);
   t.fixed(3);
-  t.equal(t.world.get(e, N)?.n, 3);
+  t.equal(t.registry.get(e, N)?.n, 3);
 }
 
 export function test_fails(t: Test): void {
@@ -111,12 +111,12 @@ fn the_example_counter_counts_scales_and_sends() {
     assert_eq!(u32_of(&app, e, "example.counter_js::Scaled"), Some(9));
     let gain = app.invoke("counter_js.gain.get", json!({})).unwrap();
     assert_eq!(gain, json!({ "gain": 3 }));
-    let ch = app.world.channel_id("example.counter_js::Stepped").unwrap();
+    let ch = app.registry.channel_id("example.counter_js::Stepped").unwrap();
     let mut cursor = luna_ecs::EventCursor {
         channel: ch,
         next: 0,
     };
-    assert_eq!(app.world.read_events(&mut cursor).unwrap().count(), 8);
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().count(), 8);
     assert_eq!(
         listed(&mut app, "example.counter_js")["entry"],
         "counter.ts"
@@ -149,7 +149,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
 }
 
 #[test]
-fn reload_keeps_world_state_and_drops_module_variables() {
+fn reload_keeps_registry_state_and_drops_module_variables() {
     let mut app = app();
     script(
         &mut app,

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use common::*;
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Entity, EventCursor, Stage, World};
+use luna_ecs::{Entity, EventCursor, Stage, Registry};
 use luna_physics_module::{
     MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, spawn_body, sync_in,
 };
@@ -60,8 +60,8 @@ fn wall(app: &mut App, at: [f32; 3]) -> Entity {
     };
     let rb = RigidBody::new(None, MotionType::Static);
     let t = Transform::from_translation(at);
-    let e = spawn_body(&mut app.world, shape, rb, t, Velocity::default()).unwrap();
-    sync_in(&mut app.world);
+    let e = spawn_body(&mut app.registry, shape, rb, t, Velocity::default()).unwrap();
+    sync_in(&mut app.registry);
     e
 }
 
@@ -108,13 +108,13 @@ fn a_script_raycasts_from_a_fixed_system() {
     assert_eq!(state(&app, "game.turret"), Some(ModuleState::Enabled));
     assert_eq!(turret_state(&app, aiming), (1.0, wall.to_bits(), 1));
     assert_eq!(turret_state(&app, idle), (0.0, 0, 0));
-    let ch = app.world.channel_id("game.turret::Fired").unwrap();
+    let ch = app.registry.channel_id("game.turret::Fired").unwrap();
     let mut cursor = EventCursor {
         channel: ch,
         next: 0,
     };
     let fired: Vec<Vec<u8>> = app
-        .world
+        .registry
         .read_events(&mut cursor)
         .unwrap()
         .map(|e| e.record.to_vec())
@@ -144,7 +144,7 @@ impl Module for Gunner {
         let api = ctx.api("game.turret.v1")?;
         let turret = self.0.to_bits();
         let state_api = api.clone();
-        ctx.add_system(Stage::Update, "t.gunner.look", move |w: &mut World| {
+        ctx.add_system(Stage::Update, "t.gunner.look", move |w: &mut Registry| {
             let r = turret_api::state(&state_api, &*w, &TurretRef { turret });
             SEEN.lock().unwrap().push(r);
         });
@@ -152,7 +152,7 @@ impl Module for Gunner {
             luna_app::CapabilityDesc::new("gunner.reload", luna_app::Effects::Mutating),
             move |app, args| {
                 let cooldown = args["cooldown"].as_f64().unwrap_or(0.0) as f32;
-                let r = turret_api::reload(&api, &mut app.world, &Reload { turret, cooldown });
+                let r = turret_api::reload(&api, &mut app.registry, &Reload { turret, cooldown });
                 let shots = r.map_err(|s| luna_app::CapError::from_status(s, "reload failed"))?;
                 Ok(json!({ "shots": shots.shots }))
             },
@@ -190,7 +190,7 @@ fn a_rust_module_calls_a_script_api_through_a_facade() {
     let bare = TurretRef {
         turret: wall.to_bits(),
     };
-    let missing = turret_api::state(&api, &app.world, &bare);
+    let missing = turret_api::state(&api, &app.registry, &bare);
     assert_eq!(missing, Err(luna_abi::status::NOT_FOUND));
     assert_eq!(state(&app, "game.turret"), Some(ModuleState::Enabled));
 }

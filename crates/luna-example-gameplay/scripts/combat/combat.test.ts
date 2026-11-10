@@ -27,7 +27,7 @@ shape = {kind = box, half_extents = (2, 1, 2)}
 /** Loads a floating body at `x` with 100 health, tagged `combat.damageable` if `tagged`. */
 function creature(t: Test, x: number, tagged: boolean): Entity {
   const ids = new Array(15).fill(0);
-  if (tagged) ids[0] = t.world.symbol("combat.damageable");
+  if (tagged) ids[0] = t.registry.symbol("combat.damageable");
   const scene = `[scene]
 Health.current = 100
 Health.max = 100
@@ -50,9 +50,9 @@ export function test_a_zone_hurts_only_the_damageable_body_inside_it(t: Test): v
   const outside = creature(t, 10, true);
   // One second at 60 Hz plus the step whose physics reports the bodies inside.
   t.fixed(61);
-  const health = [victim, untagged, outside].map((e) => t.world.get(e, Health)!.current);
+  const health = [victim, untagged, outside].map((e) => t.registry.get(e, Health)!.current);
   t.equal(health, [90, 100, 100]);
-  const hits = t.world.events(HitEvent, 0);
+  const hits = t.registry.events(HitEvent, 0);
   t.equal(hits.len, 2);
   for (let i = 0; i < hits.len; i++) {
     t.equal([hits.target(i), hits.source(i), hits.amount(i), hits.health(i)], [victim, z, 5, 95 - 5 * i]);
@@ -63,7 +63,7 @@ export function test_health_stops_at_zero(t: Test): void {
   zone(t, 60);
   const victim = creature(t, 0, true);
   t.fixed(61);
-  t.equal(t.world.get(victim, Health)!.current, 0);
-  const hits = t.world.events(HitEvent, 0);
+  t.equal(t.registry.get(victim, Health)!.current, 0);
+  const hits = t.registry.events(HitEvent, 0);
   t.equal([hits.health(0), hits.health(1)], [40, 0]);
 }

@@ -6,7 +6,7 @@ use luna::luna_platform_module::{Action, PLATFORM, PointerState};
 use luna::luna_renderer::Camera;
 use luna::luna_scene::Transform;
 use luna::{Module, ModuleContext, ModuleError, ModuleManifest, QueryState};
-use luna::{Stage, SystemDesc, World};
+use luna::{Stage, SystemDesc, Registry};
 
 /// Fly speed in meters per second.
 const SPEED: f32 = 8.0;
@@ -52,9 +52,9 @@ impl Module for CameraModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        let names = ACTIONS.map(|a| world.intern(a).0);
-        let mut actions = world.query::<&Action>();
+        let registry = ctx.registry();
+        let names = ACTIONS.map(|a| registry.intern(a).0);
+        let mut actions = registry.query::<&Action>();
         // Exclusive: `luna-ecs::Time` is registered by the first frame, after this module
         // loads, so its read cannot be declared yet.
         let fly = SystemDesc {
@@ -80,13 +80,13 @@ impl Module for CameraModule {
 /// The move actions fly along the view, the look actions and dragging with the left or right
 /// button turn it, the wheel moves along it. Yaw and pitch are read back from the camera's
 /// rotation each frame, so whoever else sets the camera (an agent, a script) is not overridden.
-fn fly_camera(world: &mut World, cameras: &mut QueryState<(&mut Transform, &Camera)>, axes: Axes) {
-    let pointer = world
+fn fly_camera(registry: &mut Registry, cameras: &mut QueryState<(&mut Transform, &Camera)>, axes: Axes) {
+    let pointer = registry
         .find_singleton(PLATFORM)
-        .and_then(|p| world.get::<PointerState>(p).copied());
-    let clock = world
+        .and_then(|p| registry.get::<PointerState>(p).copied());
+    let clock = registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<Time>(c).copied());
+        .and_then(|c| registry.get::<Time>(c).copied());
     let (Some(pointer), Some(clock)) = (pointer, clock) else {
         return;
     };
@@ -104,7 +104,7 @@ fn fly_camera(world: &mut World, cameras: &mut QueryState<(&mut Transform, &Came
     let (ahead, side) = (forward - back, right - left);
     let wheel = pointer.wheel_y;
 
-    cameras.for_each_sys(world, |(mut t, c)| {
+    cameras.for_each_sys(registry, |(mut t, c)| {
         // Cameras drawing into a texture (the UI's sub-viewport) stay where they are.
         if c.active == 0 || c.target.is_some() {
             return;

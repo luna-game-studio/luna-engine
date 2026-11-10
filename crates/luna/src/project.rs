@@ -392,7 +392,7 @@ impl Project {
             _ => return Err(bad()),
         };
         let id = luna_format::AssetId::parse(&id).map_err(|_| bad())?.bits();
-        let path = luna_scene::asset_path(&app.world, id).unwrap_or(path);
+        let path = luna_scene::asset_path(&app.registry, id).unwrap_or(path);
         app.invoke("scene.load", serde_json::json!({ "path": path }))
             .map(drop)
             .map_err(|e| format!("loading the main scene `{path}`: {e}"))

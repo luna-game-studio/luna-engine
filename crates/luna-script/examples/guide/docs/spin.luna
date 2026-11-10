@@ -9,5 +9,5 @@ fields = [{name = speed, type = f32}]
 code = """
     import { Transform } from "luna.scene";
     import { Spin } from "game.spin";
-    return luna.world.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
+    return luna.registry.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
     """

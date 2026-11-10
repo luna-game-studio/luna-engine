@@ -453,7 +453,7 @@ def check_ui(bridge, browser, out):
     widgets = panel_widgets(bridge)
     report = {}
 
-    code = 'import { UiGlobal, UiRect } from "luna.ui";\nconst e = %d;\nreturn [luna.world.get(e, UiGlobal), luna.world.get(e, UiRect)];'
+    code = 'import { UiGlobal, UiRect } from "luna.ui";\nconst e = %d;\nreturn [luna.registry.get(e, UiGlobal), luna.registry.get(e, UiRect)];'
     placed, rect = run_eval(bridge, code % widgets["button"])
     x, y = placed["xform"][4:6]
     w, h = rect["size"]
@@ -482,7 +482,7 @@ def check_ui(bridge, browser, out):
     field = widgets["line_edit"]
 
     def text():
-        code = 'import { blob, fromUtf8 } from "luna";\nconst b = luna.world.blob(%d, blob("luna-ui::text"));\nreturn b ? fromUtf8(b) : "";'
+        code = 'import { blob, fromUtf8 } from "luna";\nconst b = luna.registry.blob(%d, blob("luna-ui::text"));\nreturn b ? fromUtf8(b) : "";'
         return run_eval(bridge, code % field)
 
     def typed(want):
@@ -641,14 +641,14 @@ def check_script(bridge, browser):
     before = counter_js(bridge, entity)["counter"]
     invoke("module.reload", {"name": name})
     after = wait_for(
-        "the reloaded module counting on from the World's counter",
+        "the reloaded module counting on from the Registry's counter",
         10,
         lambda: (lambda c: (c > before, c))(counter_js(bridge, entity)["counter"]),
     )
     report["reload"] = {"before": before, "after": after}
 
     # Past u32 the scale system throws: the module faults with the throw's TypeScript position.
-    singleton = invoke("script.eval", {"code": f'return luna.world.singleton("{name}");'})["value"]
+    singleton = invoke("script.eval", {"code": f'return luna.registry.singleton("{name}");'})["value"]
     invoke("counter_js.gain.set", {"gain": 2**31})
     wait_for("the module faulting", 10, lambda: (state().get("state") == "faulted", state()))
     line = next(i for i, l in enumerate(COUNTER_TS.read_text().splitlines(), 1) if "throw new RangeError" in l)
@@ -657,7 +657,7 @@ def check_script(bridge, browser):
     if "overflows u32" not in error or f"counter.ts:{line}:" not in error:
         raise RuntimeError(f"the fault does not name counter.ts:{line}: {error}")
 
-    run_eval(bridge, f'import {{ Gain }} from "{name}";\nluna.world.set({singleton}, Gain, {{ value: 1 }});')
+    run_eval(bridge, f'import {{ Gain }} from "{name}";\nluna.registry.set({singleton}, Gain, {{ value: 1 }});')
     invoke("module.enable", {"name": name})
     wait_for(
         "the module enabled again and counting",
@@ -695,7 +695,7 @@ def check_script(bridge, browser):
 
 
 EVAL_READ = """import { Transform } from "luna.scene";
-return luna.world.get(%d, Transform).translation;"""
+return luna.registry.get(%d, Transform).translation;"""
 
 
 def check_eval(bridge):
@@ -739,7 +739,7 @@ def check_pack(bridge):
 
 
 def counter_js(bridge, entity):
-    code = 'import { Counter, Scaled } from "example.counter_js";\nconst e = %d;\nreturn { counter: luna.world.get(e, Counter).value, scaled: luna.world.get(e, Scaled).value };'
+    code = 'import { Counter, Scaled } from "example.counter_js";\nconst e = %d;\nreturn { counter: luna.registry.get(e, Counter).value, scaled: luna.registry.get(e, Scaled).value };'
     return run_eval(bridge, code % entity)
 
 

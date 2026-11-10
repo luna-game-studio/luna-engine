@@ -302,7 +302,7 @@ fn a_send_to_an_undeclared_channel_is_denied_and_faults() {
     )
     .unwrap();
     spawn(&mut app, &[("t.sendsneak::A", &[0; 4])]);
-    let mine = app.world.channel_id("t.sendsneak::Mine").unwrap();
+    let mine = app.registry.channel_id("t.sendsneak::Mine").unwrap();
 
     app.update();
 
@@ -314,7 +314,7 @@ fn a_send_to_an_undeclared_channel_is_denied_and_faults() {
         channel: mine,
         next: 0,
     };
-    assert_eq!(app.world.read_events(&mut cursor).unwrap().len(), 0);
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().len(), 0);
 }
 
 #[test]
@@ -375,14 +375,14 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
 
     let why = script(&mut app, "t.writer", "", WRITER).unwrap_err();
     assert!(matches!(why, ModuleError::Failed(_)), "{why:?}");
-    assert!(why.to_string().contains("grants.world_write"), "{why}");
+    assert!(why.to_string().contains("grants.registry_write"), "{why}");
 
     script(&mut app, "t.inserter", "", INSERTER).unwrap();
     let r = app.invoke("inserter.x.set", json!({}));
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
     assert_eq!(state(&app, "t.inserter"), Some(ModuleState::Enabled));
 
-    let granted = "grants.world_write = [\"t.own\"]\n";
+    let granted = "grants.registry_write = [\"t.own\"]\n";
     script(
         &mut app,
         "t.granted",

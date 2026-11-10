@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 
 use luna_app::reflect;
-use luna_ecs::{ChannelDesc, ChannelId, Event, EventCursor, World};
+use luna_ecs::{ChannelDesc, ChannelId, Event, EventCursor, Registry};
 
 use crate::module::in_open_module;
 use crate::*;
@@ -35,8 +35,8 @@ pub struct LunaEventHeader2 {
 /// `LunaEventHeader2::flags`: the event was sent while a past step was simulated again.
 pub const LUNA_EVENT_RESIMULATING: u32 = 1;
 
-pub(crate) fn channel(world: &World, id: u32) -> Res<&ChannelDesc> {
-    world.channel_desc(ChannelId(id)).map_or_else(
+pub(crate) fn channel(registry: &Registry, id: u32) -> Res<&ChannelDesc> {
+    registry.channel_desc(ChannelId(id)).map_or_else(
         || {
             err(
                 LUNA_ERR_NOT_FOUND,
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn luna_events_channel(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        match app.world.channel_id(name) {
+        match app.registry.channel_id(name) {
             Some(id) => put(out_id, id.0, "out_id"),
             None => err(
                 LUNA_ERR_NOT_FOUND,
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn luna_events_describe(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     guard(|| {
-        let desc = self::channel(&self::app(app)?.world, channel)?;
+        let desc = self::channel(&self::app(app)?.registry, channel)?;
         put_json(out, &reflect::describe_channel(desc))
     })
 }
@@ -126,9 +126,9 @@ pub unsafe extern "C" fn luna_events_send(
     out_seq: *mut u64,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        self::channel(world, channel)?;
-        let seq = world.send_event(
+        let registry = &mut self::app(app)?.registry;
+        self::channel(registry, channel)?;
+        let seq = registry.send_event(
             ChannelId(channel),
             bytes(record, record_len, "record")?,
             bytes(payload, payload_len, "payload")?,
@@ -156,8 +156,8 @@ pub unsafe extern "C" fn luna_events_read(
     out_count: *mut usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &self::app(app)?.world;
-        read(world, channel, cursor, out, out_count, |events| {
+        let registry = &self::app(app)?.registry;
+        read(registry, channel, cursor, out, out_count, |events| {
             luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)))
         })
     })
@@ -176,41 +176,41 @@ pub unsafe extern "C" fn luna_events_read2(
     out: *mut LunaBuf,
     out_count: *mut usize,
 ) -> LunaStatus {
-    guard(|| read2(&self::app(app)?.world, channel, cursor, out, out_count))
+    guard(|| read2(&self::app(app)?.registry, channel, cursor, out, out_count))
 }
 
-/// The body of `luna_events_read2` on `world`.
+/// The body of `luna_events_read2` on `registry`.
 pub(crate) fn read2(
-    world: &World,
+    registry: &Registry,
     channel: u32,
     cursor: *mut u64,
     out: *mut LunaBuf,
     out_count: *mut usize,
 ) -> Res {
-    read(world, channel, cursor, out, out_count, |events| {
+    read(registry, channel, cursor, out, out_count, |events| {
         let events = events.map(|e| (e.seq, e.step, e.resimulating, e.record, e.payload));
         luna_abi::pack_read_events(events)
     })
 }
 
 fn read<'w>(
-    world: &'w World,
+    registry: &'w Registry,
     channel: u32,
     cursor: *mut u64,
     out: *mut LunaBuf,
     out_count: *mut usize,
     pack: impl FnOnce(&mut dyn ExactSizeIterator<Item = Event<'w>>) -> Vec<u8>,
 ) -> Res {
-    self::channel(world, channel)?;
+    self::channel(registry, channel)?;
     let since = non_null(cursor, "cursor")?;
     non_null(out_count, "out_count")?;
     let mut c = EventCursor {
         channel: ChannelId(channel),
         next: *since,
     };
-    let mut events = match world.read_events(&mut c) {
+    let mut events = match registry.read_events(&mut c) {
         Ok(events) => events,
-        Err(_) => world
+        Err(_) => registry
             .read_events(&mut c)
             .expect("cursor is at the oldest event"),
     };

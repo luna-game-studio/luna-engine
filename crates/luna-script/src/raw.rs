@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_abi::status;
 use luna_app::{
-    Api, ApiDesc, ApiWorld, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ,
+    Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ,
     SystemAccess, WRITE,
 };
 use luna_ecs::{
     BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Symbol,
-    Time, World,
+    Time, Registry,
 };
 use serde_json::{Value as Json, json};
 
@@ -70,7 +70,7 @@ pub(crate) enum Scope<'a, 'c> {
         access: &'a SystemAccess,
         /// Read-only while the query hands out chunks; chunk reads never touch a component
         /// the query writes.
-        world: *const World,
+        registry: *const Registry,
         cmds: &'a mut Commands,
         /// The first access the declaration does not cover; the module faults for it.
         violation: Option<String>,
@@ -78,14 +78,14 @@ pub(crate) enum Scope<'a, 'c> {
     /// A `chunk` entry of a table the module provides: it reads only the components its module
     /// created, since the caller's chunks may be writing any other column.
     Read {
-        world: *const World,
+        registry: *const Registry,
         owned: &'a [ComponentId],
     },
     /// A replica's evaluation and load: each registration returns what the module's own load
-    /// got for the same call in the same order and registers nothing; other calls read `world`.
+    /// got for the same call in the same order and registers nothing; other calls read `registry`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Replay {
-        world: *const World,
+        registry: *const Registry,
         log: &'a [Logged],
         /// The next registration of `log`.
         at: usize,
@@ -94,7 +94,7 @@ pub(crate) enum Scope<'a, 'c> {
     },
     /// A capability, with its App for `cx.invoke`, or an exclusive API entry, whose App is null.
     Invoke {
-        world: *mut World,
+        registry: *mut Registry,
         app: *mut App,
         boundary: &'a Boundary,
         cmds: &'a mut Commands,
@@ -188,25 +188,25 @@ impl Shared {
 }
 
 impl Scope<'_, '_> {
-    /// The World a call may read.
-    fn reader(&mut self) -> &World {
+    /// The Registry a call may read.
+    fn reader(&mut self) -> &Registry {
         match self {
-            Scope::Load { ctx, .. } => ctx.world(),
-            // SAFETY: see `Scope::Chunk::world`; an API entry's World is shared the same way,
-            // and an invoke owns the World.
-            Scope::Chunk { world, .. } | Scope::Read { world, .. } => unsafe { &**world },
-            // SAFETY: a replica is made while its system holds the World, before any chunk runs.
-            Scope::Replay { world, .. } => unsafe { &**world },
-            Scope::Invoke { world, .. } => unsafe { &**world },
+            Scope::Load { ctx, .. } => ctx.registry(),
+            // SAFETY: see `Scope::Chunk::registry`; an API entry's Registry is shared the same way,
+            // and an invoke owns the Registry.
+            Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => unsafe { &**registry },
+            // SAFETY: a replica is made while its system holds the Registry, before any chunk runs.
+            Scope::Replay { registry, .. } => unsafe { &**registry },
+            Scope::Invoke { registry, .. } => unsafe { &**registry },
         }
     }
 
-    /// The World of a load or an invoke, which may change it now.
-    fn world(&mut self, what: &str) -> Result<&mut World, Fail> {
+    /// The Registry of a load or an invoke, which may change it now.
+    fn registry(&mut self, what: &str) -> Result<&mut Registry, Fail> {
         match self {
-            Scope::Load { ctx, .. } => Ok(ctx.world()),
-            // SAFETY: the invoke owns the World while the script runs.
-            Scope::Invoke { world, .. } => Ok(unsafe { &mut **world }),
+            Scope::Load { ctx, .. } => Ok(ctx.registry()),
+            // SAFETY: the invoke owns the Registry while the script runs.
+            Scope::Invoke { registry, .. } => Ok(unsafe { &mut **registry }),
             Scope::Chunk { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
         }
     }
@@ -220,28 +220,28 @@ impl Scope<'_, '_> {
 
     /// The size of component `id` if the call may write it.
     fn writable(&mut self, id: u32) -> Result<usize, Fail> {
-        let name = |world: &World| {
-            let d = world.component_desc(ComponentId(id));
+        let name = |registry: &Registry| {
+            let d = registry.component_desc(ComponentId(id));
             d.map_or(format!("component {id}"), |d| format!("`{}`", d.name))
         };
         match self {
-            Scope::Chunk { access, world, .. } => access.component(id, WRITE).map_err(|s| {
-                // SAFETY: see `Scope::Chunk::world`.
-                let world = unsafe { &**world };
+            Scope::Chunk { access, registry, .. } => access.component(id, WRITE).map_err(|s| {
+                // SAFETY: see `Scope::Chunk::registry`.
+                let registry = unsafe { &**registry };
                 (
                     s,
-                    format!("the system does not declare writing {}", name(world)),
+                    format!("the system does not declare writing {}", name(registry)),
                 )
             }),
             Scope::Invoke {
-                boundary, world, ..
+                boundary, registry, ..
             } => {
-                // SAFETY: the invoke owns the World while the script runs.
-                let world = unsafe { &**world };
-                let d = world
+                // SAFETY: the invoke owns the Registry while the script runs.
+                let registry = unsafe { &**registry };
+                let d = registry
                     .component_desc(ComponentId(id))
-                    .ok_or_else(|| (status::NOT_FOUND, name(world)))?;
-                match boundary.write_denied(world, ComponentId(id)) {
+                    .ok_or_else(|| (status::NOT_FOUND, name(registry)))?;
+                match boundary.write_denied(registry, ComponentId(id)) {
                     Some(why) => Err((status::DENIED, format!("writes {why}"))),
                     None => Ok(d.size as usize),
                 }
@@ -255,16 +255,16 @@ impl Scope<'_, '_> {
     /// Applies an eval's commands now.
     fn flush(&mut self) {
         if let Scope::Invoke {
-            world,
+            registry,
             cmds,
             eval: Some(_),
             ..
         } = self
             && !cmds.is_empty()
         {
-            // SAFETY: the invoke owns the World while the script runs.
-            let world = unsafe { &mut **world };
-            std::mem::replace(&mut **cmds, world.commands()).apply(world);
+            // SAFETY: the invoke owns the Registry while the script runs.
+            let registry = unsafe { &mut **registry };
+            std::mem::replace(&mut **cmds, registry.commands()).apply(registry);
         }
     }
 
@@ -301,12 +301,12 @@ impl Scope<'_, '_> {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
-        let world = ctx.world();
-        let existing = world.component_id_by_name(&d.name);
+        let registry = ctx.registry();
+        let existing = registry.component_id_by_name(&d.name);
         let id = match existing {
             // The module's own component migrates its rows by field name to a new layout.
-            Some(id) if owned.contains(&id) => world.migrate_component(d),
-            _ => world.register_dynamic(d),
+            Some(id) if owned.contains(&id) => registry.migrate_component(d),
+            _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
         if existing.is_none() {
@@ -320,7 +320,7 @@ impl Scope<'_, '_> {
             return Err(phase("channel()"));
         };
         let d = luna_app::reflect::parse_channel(&parse(json)?).map_err(|e| invalid(e.0))?;
-        let id = ctx.world().register_channel(d).map_err(ecs)?;
+        let id = ctx.registry().register_channel(d).map_err(ecs)?;
         Ok(f64::from(id.0))
     }
 
@@ -330,7 +330,7 @@ impl Scope<'_, '_> {
             let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
             return Ok(f64::from(id.0));
         }
-        Ok(f64::from(self.world("blob()")?.register_blob(name).0))
+        Ok(f64::from(self.registry("blob()")?.register_blob(name).0))
     }
 
     fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
@@ -339,13 +339,13 @@ impl Scope<'_, '_> {
                 .reader()
                 .find_singleton(name)
                 .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?,
-            _ => self.world("singleton()")?.singleton(name),
+            _ => self.registry("singleton()")?.singleton(name),
         };
         Ok(e.to_bits() as f64)
     }
 
     fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
-        Ok(f64::from(self.world("symbol()")?.intern(name).0))
+        Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
     fn symbol_name(&mut self, id: u32) -> Result<String, Fail> {
@@ -362,17 +362,17 @@ impl Scope<'_, '_> {
             return Err(phase("system()"));
         };
         let v = parse(json)?;
-        let mut desc = luna_app::parse_system(ctx.world(), &v).map_err(invalid)?;
+        let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
         // The chunk's `dt` and `step` come from the clocks on the `luna.core` singleton.
-        let world = ctx.world();
+        let registry = ctx.registry();
         let clocks = [
-            world.component_id::<Time>(),
-            world.component_id::<FixedTime>(),
+            registry.component_id::<Time>(),
+            registry.component_id::<FixedTime>(),
         ];
         desc.reads.extend(clocks.into_iter().flatten());
-        let mut system = crate::host::ScriptSystem::new(host.clone(), index, world, &desc);
+        let mut system = crate::host::ScriptSystem::new(host.clone(), index, registry, &desc);
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
         })
@@ -450,8 +450,8 @@ impl Scope<'_, '_> {
         Ok(r.to_string())
     }
 
-    /// Calls entry `entry` of used table `api`: with the chunk's shared World from a chunk or a
-    /// `chunk` entry, with the exclusive World from a capability or an exclusive entry.
+    /// Calls entry `entry` of used table `api`: with the chunk's shared Registry from a chunk or a
+    /// `chunk` entry, with the exclusive Registry from a capability or an exclusive entry.
     fn api_call(
         &mut self,
         apis: &[Api],
@@ -471,18 +471,18 @@ impl Scope<'_, '_> {
         let api = apis
             .get(api as usize)
             .ok_or_else(|| (status::NOT_FOUND, format!("no API handle {api}")))?;
-        let world = match self {
-            // SAFETY: see `Scope::Chunk::world`.
-            Scope::Chunk { world, .. } | Scope::Read { world, .. } => {
-                ApiWorld::Chunk(unsafe { &**world })
+        let registry = match self {
+            // SAFETY: see `Scope::Chunk::registry`.
+            Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => {
+                ApiRegistry::Chunk(unsafe { &**registry })
             }
-            // SAFETY: the invoke owns the World while the script runs.
-            Scope::Invoke { world, .. } => ApiWorld::Exclusive(unsafe { &mut **world }),
+            // SAFETY: the invoke owns the Registry while the script runs.
+            Scope::Invoke { registry, .. } => ApiRegistry::Exclusive(unsafe { &mut **registry }),
             Scope::Load { .. } | Scope::Replay { .. } => {
                 return Err(phase("an API call during load"));
             }
         };
-        let s = api.call_raw(entry, world, input, output);
+        let s = api.call_raw(entry, registry, input, output);
         if s >= 0 {
             return Ok(0.0);
         }
@@ -507,7 +507,7 @@ impl Scope<'_, '_> {
         let Scope::Invoke { app, eval, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
-        // SAFETY: a capability's App, which the script's call holds exclusively; the World
+        // SAFETY: a capability's App, which the script's call holds exclusively; the Registry
         // pointer of this scope stays valid through the nested invocation.
         let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
         let area = id.split('.').next().unwrap_or(id);
@@ -550,7 +550,7 @@ impl Scope<'_, '_> {
                 app.update();
             }
         }
-        **cmds = app.world.commands();
+        **cmds = app.registry.commands();
         Ok(0.0)
     }
 
@@ -578,13 +578,13 @@ impl Scope<'_, '_> {
             }
             _ => {}
         }
-        let world = self.reader();
+        let registry = self.reader();
         let id = ComponentId(id);
-        let size = world
+        let size = registry
             .component_desc(id)
             .ok_or_else(|| (status::NOT_FOUND, format!("no component {}", id.0)))?
             .size as usize;
-        let p = world.get_raw(e, id).ok_or_else(|| {
+        let p = registry.get_raw(e, id).ok_or_else(|| {
             let why = format!("entity {} has no component {}", e.to_bits(), id.0);
             (status::NOT_FOUND, why)
         })?;
@@ -613,9 +613,9 @@ impl Scope<'_, '_> {
         if !(since >= 0.0 && since.fract() == 0.0) {
             return Err(invalid(format!("{since} is not an event cursor")));
         }
-        let world = self.reader();
+        let registry = self.reader();
         let ch = ChannelId(channel);
-        let size = world
+        let size = registry
             .channel_desc(ch)
             .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?
             .record
@@ -624,10 +624,10 @@ impl Scope<'_, '_> {
             channel: ch,
             next: since as u64,
         };
-        let events = match world.read_events(&mut cursor) {
+        let events = match registry.read_events(&mut cursor) {
             Ok(events) => events,
             // The cursor moved to the oldest event kept; the script sees the gap in `seq`.
-            Err(_) => world
+            Err(_) => registry
                 .read_events(&mut cursor)
                 .expect("the cursor is at the oldest event"),
         };
@@ -668,11 +668,11 @@ impl Scope<'_, '_> {
             });
             self.checked(r)?;
         }
-        let world = self.reader();
-        world
+        let registry = self.reader();
+        registry
             .blob_name(BlobId(blob))
             .ok_or_else(|| (status::NOT_FOUND, format!("no blob {blob}")))?;
-        let b = world.blob(e, BlobId(blob));
+        let b = registry.blob(e, BlobId(blob));
         let b = b.ok_or_else(|| (status::NOT_FOUND, format!("entity has no blob {blob}")))?;
         Ok(b.to_vec())
     }
@@ -701,15 +701,15 @@ impl Scope<'_, '_> {
 
     /// The entities that have every component of `ids`, as entity bits.
     fn query(&mut self, ids: &[u32]) -> Result<Vec<f64>, Fail> {
-        let world = self.world("luna.world.query()")?;
+        let registry = self.registry("luna.registry.query()")?;
         let with = ids.iter().map(|&id| ComponentId(id)).collect();
         let desc = luna_ecs::QueryDesc {
             with,
             ..Default::default()
         };
-        let mut q = world.query_dynamic(desc).map_err(ecs)?;
+        let mut q = registry.query_dynamic(desc).map_err(ecs)?;
         let mut out = Vec::new();
-        q.for_each_chunk_raw(world, |c| {
+        q.for_each_chunk_raw(registry, |c| {
             out.extend(c.entities[..c.len].iter().map(|e| e.to_bits() as f64))
         });
         Ok(out)
@@ -763,14 +763,14 @@ impl Scope<'_, '_> {
                 )
             }),
             Scope::Invoke {
-                boundary, world, ..
+                boundary, registry, ..
             } => {
-                // SAFETY: the invoke owns the World while the script runs.
-                let world = unsafe { &**world };
-                let d = world
+                // SAFETY: the invoke owns the Registry while the script runs.
+                let registry = unsafe { &**registry };
+                let d = registry
                     .channel_desc(ch)
                     .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?;
-                match boundary.send_denied(world, ch) {
+                match boundary.send_denied(registry, ch) {
                     Some(why) => Err((status::DENIED, format!("sends to {why}"))),
                     None => Ok((d.record.size, d.payload_bytes)),
                 }

@@ -18,10 +18,10 @@ fn demo() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.registry.get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
-    set_screen_size(&mut app.world, [1280.0, 720.0], 1.0);
+    set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
     for _ in 0..3 {
         frame(&mut app);
     }
@@ -50,7 +50,7 @@ fn eval(app: &mut App, code: &str) -> Value {
 fn widgets(app: &mut App) -> serde_json::Map<String, Value> {
     let code = r#"
         import { DemoUi } from "demo.ui";
-        return luna.world.get(luna.world.singleton("demo.ui"), DemoUi);
+        return luna.registry.get(luna.registry.singleton("demo.ui"), DemoUi);
     "#;
     eval(app, code).as_object().unwrap().clone()
 }
@@ -65,10 +65,10 @@ fn events(app: &mut App, kind: &str, source: Entity) -> Vec<Value> {
     let code = format!(
         r#"
         import {{ UiEvent }} from "luna.ui";
-        const events = luna.world.events(UiEvent, 0);
+        const events = luna.registry.events(UiEvent, 0);
         const causes = [];
         for (let i = 0; i < events.len; i++) {{
-          if (luna.world.symbolName(events.kind(i)) === "{kind}" && events.source(i) === {source}) {{
+          if (luna.registry.symbolName(events.kind(i)) === "{kind}" && events.source(i) === {source}) {{
             causes.push(events.cause(i));
           }}
         }}
@@ -84,7 +84,7 @@ fn show(app: &mut App, node: Entity, visible: bool) {
     let code = format!(
         r#"
         import {{ UiCanvas }} from "luna.ui";
-        luna.world.set({node}, UiCanvas, {{ visible: {visible} }});
+        luna.registry.set({node}, UiCanvas, {{ visible: {visible} }});
         "#,
         node = node.to_bits()
     );
@@ -96,13 +96,13 @@ fn the_panel_names_its_widgets_on_the_demo_ui_singleton() {
     let mut app = demo();
     for (name, bits) in widgets(&mut app) {
         let e = Entity::from_bits(bits.as_u64().unwrap()).unwrap();
-        assert!(app.world.contains(e), "{name}");
-        let kind = app.world.get::<luna_ui::UiKind>(e);
+        assert!(app.registry.contains(e), "{name}");
+        let kind = app.registry.get::<luna_ui::UiKind>(e);
         assert!(kind.is_some(), "{name} is a UI node");
     }
     let code = r#"
         import { UiNode } from "luna.ui";
-        return luna.world.query(UiNode).length;
+        return luna.registry.query(UiNode).length;
     "#;
     let nodes = eval(&mut app, code).as_u64().unwrap();
     assert!(nodes > 50, "{nodes}");
@@ -125,8 +125,8 @@ fn clicking_the_button_over_mcp_presses_it() {
 fn hiding_the_panel_over_mcp_takes_its_drawing_off_the_screen() {
     let mut app = demo();
     let drawn = |app: &mut App| {
-        let root = screen_root(&mut app.world).unwrap();
-        UiDrawData::read(&app.world, root).order.len()
+        let root = screen_root(&mut app.registry).unwrap();
+        UiDrawData::read(&app.registry, root).order.len()
     };
     let shown = drawn(&mut app);
     let panel = widget(&mut app, "panel");
@@ -148,22 +148,22 @@ fn text_typed_after_a_click_lands_in_the_line_edit() {
     let typed = json!({ "events": [{ "type": "text", "text": "hi" }] });
     app.invoke("platform.input.simulate", typed).unwrap();
     frame(&mut app);
-    assert_eq!(text::text(&mut app.world, field), "hi");
+    assert_eq!(text::text(&mut app.registry, field), "hi");
 }
 
 #[test]
 fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
     let mut app = demo();
     let mut fonts = 0;
-    app.world
+    app.registry
         .query::<(&Asset, &UiFont)>()
-        .for_each(&mut app.world, |(a, _)| {
+        .for_each(&mut app.registry, |(a, _)| {
             assert_eq!(a.state, Asset::READY);
             fonts += 1;
         });
     assert_eq!(fonts, 1, "the imported font");
-    let root = screen_root(&mut app.world).unwrap();
-    let d = UiDrawData::read(&app.world, root);
+    let root = screen_root(&mut app.registry).unwrap();
+    let d = UiDrawData::read(&app.registry, root);
     let images = d
         .order
         .iter()
@@ -171,7 +171,7 @@ fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
         .count();
     assert!(images >= 1, "the checker picture is drawn");
     let rich = widget(&mut app, "rich_text");
-    let parsed = luna_ui::rich_text_parsed_text(&mut app.world, rich).unwrap();
+    let parsed = luna_ui::rich_text_parsed_text(&mut app.registry, rich).unwrap();
     assert!(parsed.contains("luna"), "{parsed}");
 }
 
@@ -179,11 +179,11 @@ fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
 fn the_video_player_plays_the_imported_clip() {
     let mut app = demo();
     let video = widget(&mut app, "video");
-    let player = *app.world.get::<luna_ui::UiVideo>(video).unwrap();
-    let clip = luna::luna_scene::find_path(&app.world, luna_demo::CLIP);
+    let player = *app.registry.get::<luna_ui::UiVideo>(video).unwrap();
+    let clip = luna::luna_scene::find_path(&app.registry, luna_demo::CLIP);
     assert_eq!(player.stream, clip, "the clip's asset");
     let info = app
-        .world
+        .registry
         .get::<luna::luna_video::VideoStream>(clip.unwrap());
     assert_eq!(info.map(|i| (i.width, i.height)), Some((120, 68)));
     assert!(player.texture.is_some(), "a frame is shown");

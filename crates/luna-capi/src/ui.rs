@@ -2,7 +2,7 @@
 
 use std::ffi::c_char;
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_ui::{UiGlobal, UiModule, UiRect};
 
 use crate::*;
@@ -18,9 +18,9 @@ pub struct LunaUiRect {
 }
 
 /// A live UI node, else `LUNA_ERR_NOT_FOUND`.
-fn node(world: &World, bits: u64) -> Res<Entity> {
+fn node(registry: &Registry, bits: u64) -> Res<Entity> {
     match Entity::from_bits(bits) {
-        Some(e) if world.get::<luna_ui::UiNode>(e).is_some() => Ok(e),
+        Some(e) if registry.get::<luna_ui::UiNode>(e).is_some() => Ok(e),
         _ => err(
             LUNA_ERR_NOT_FOUND,
             format!("entity {bits} is not a UI node"),
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn luna_ui_spawn(
         non_null(out, "out")?;
         let kind = text(kind, kind_len, "kind")?;
         let props = json_arg(props_json, len, "props_json")?;
-        let w = &mut app.world;
+        let w = &mut app.registry;
         let parent = match parent {
             0 => match luna_ui::screen_root(w) {
                 Some(root) => root,
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn luna_ui_attach(
     before: u64,
 ) -> LunaStatus {
     guard(|| {
-        let w = &mut self::app(app)?.world;
+        let w = &mut self::app(app)?.registry;
         let (e, p) = (self::node(w, node)?, self::node(w, parent)?);
         let before = match before {
             0 => None,
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn luna_ui_attach(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn luna_ui_detach(app: *mut LunaApp, node: u64) -> LunaStatus {
     guard(|| {
-        let w = &mut self::app(app)?.world;
+        let w = &mut self::app(app)?.registry;
         let e = self::node(w, node)?;
         Ok(w.detach(e)?)
     })
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn luna_ui_rect(
     out: *mut LunaUiRect,
 ) -> LunaStatus {
     guard(|| {
-        let w = &self::app(app)?.world;
+        let w = &self::app(app)?.registry;
         let e = self::node(w, node)?;
         let r = w.get::<UiRect>(e).copied().unwrap_or_default();
         let g = w.get::<UiGlobal>(e).copied().unwrap_or_default();

@@ -63,7 +63,7 @@ pub struct LunaActionState {
 }
 
 fn services(app: &mut luna_app::App) -> Res<Services> {
-    match luna::luna_platform_module::services(&app.world) {
+    match luna::luna_platform_module::services(&app.registry) {
         Some(s) => Ok(s),
         None => err(LUNA_ERR_FAILED, "luna.platform is not added"),
     }
@@ -123,8 +123,8 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
         }
         // The clock continues from the last frame `luna.platform` published.
         let mut time = Time::new(Instant::now());
-        let core = app.world.find_singleton(luna_app::CORE);
-        if let Some(c) = core.and_then(|c| app.world.get::<luna_ecs::Time>(c)) {
+        let core = app.registry.find_singleton(luna_app::CORE);
+        if let Some(c) = core.and_then(|c| app.registry.get::<luna_ecs::Time>(c)) {
             time.elapsed = Duration::from_secs_f64(c.elapsed);
             time.frame = c.frame;
         }
@@ -518,7 +518,7 @@ pub unsafe extern "C" fn luna_platform_actions_set(
         let app = self::app(app)?;
         services(app)?;
         let args = json_arg(json, len, "json")?;
-        luna::luna_platform_module::set_actions(&mut app.world, &args)?;
+        luna::luna_platform_module::set_actions(&mut app.registry, &args)?;
         Ok(())
     })
 }
@@ -537,11 +537,11 @@ pub unsafe extern "C" fn luna_platform_action_state(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        if app.world.component_id::<Action>().is_none() {
+        if app.registry.component_id::<Action>().is_none() {
             return err(LUNA_ERR_FAILED, "luna.platform is not added");
         }
-        let s = action(&mut app.world, name)
-            .and_then(|e| app.world.get::<Action>(e).copied())
+        let s = action(&mut app.registry, name)
+            .and_then(|e| app.registry.get::<Action>(e).copied())
             .unwrap_or_default();
         let state = LunaActionState {
             pressed: s.pressed,

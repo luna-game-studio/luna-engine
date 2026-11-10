@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's TypeScript or JavaScript, run at the invoke boundary in a fresh
-//! sandboxed QuickJS-NG context as the body of an async function. It sees `luna.world` (reads,
+//! sandboxed QuickJS-NG context as the body of an async function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
 //! for and the policy allows.
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use luna_abi::status;
 use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
-use luna_ecs::{ChannelId, World};
+use luna_ecs::{ChannelId, Registry};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
 use oxc_parser::{ParseOptions, Parser};
@@ -35,7 +35,7 @@ fn invalid(why: impl Into<String>) -> CapError {
 
 /// Refuses a capability call an eval's own grants do not cover, before it runs with the
 /// capability's rights: `script.eval` itself; a mutating or destructive capability whose area
-/// the grants do not name (`*` opens only read-only capabilities); and a changing core World
+/// the grants do not name (`*` opens only read-only capabilities); and a changing core Registry
 /// capability (`ecs.snapshot.restore`), which replaces data the eval's grants cannot check.
 pub(crate) fn check_invoke(app: &App, eval: &Eval, id: &str) -> Result<(), Fail> {
     let denied = |why: String| Err((status::DENIED, why));
@@ -61,7 +61,7 @@ pub(crate) fn check_invoke(app: &App, eval: &Eval, id: &str) -> Result<(), Fail>
     }
     if area == "ecs" {
         return denied(format!(
-            "script.eval does not invoke `{id}`, which changes World data its grants cannot \
+            "script.eval does not invoke `{id}`, which changes Registry data its grants cannot \
              check"
         ));
     }
@@ -71,12 +71,12 @@ pub(crate) fn check_invoke(app: &App, eval: &Eval, id: &str) -> Result<(), Fail>
 /// The policy's eval grants: the JSON grants in the `luna.script` singleton's blob
 /// [`EVAL_GRANTS`], else writes to every module's inputs, sends to every channel and invokes of
 /// every area but `module` (read-only capabilities only, since `*` names no area).
-fn policy(world: &World) -> Result<Grants, CapError> {
-    let host = world.find_singleton(MODULE).zip(world.blob_id(EVAL_GRANTS));
-    let Some(text) = host.and_then(|(e, b)| world.blob(e, b)) else {
+fn policy(registry: &Registry) -> Result<Grants, CapError> {
+    let host = registry.find_singleton(MODULE).zip(registry.blob_id(EVAL_GRANTS));
+    let Some(text) = host.and_then(|(e, b)| registry.blob(e, b)) else {
         let all = vec!["*".to_string()];
         return Ok(Grants {
-            world_write: all.clone(),
+            registry_write: all.clone(),
             send: all.clone(),
             invoke: all,
             ..Grants::default()
@@ -98,7 +98,7 @@ fn both(a: &[String], b: &[String]) -> Vec<String> {
 
 fn intersect(a: &Grants, b: &Grants) -> Grants {
     Grants {
-        world_write: both(&a.world_write, &b.world_write),
+        registry_write: both(&a.registry_write, &b.registry_write),
         send: both(&a.send, &b.send),
         invoke: both(&a.invoke, &b.invoke),
         gpu: a.gpu && b.gpu,
@@ -122,8 +122,8 @@ fn expand(list: &mut Vec<String>, all: impl Iterator<Item = String>) {
 /// area `module` is invoked only when named.
 fn concrete(app: &App, mut grants: Grants) -> Grants {
     let modules = app.modules().into_iter().map(|m| m.manifest.name);
-    expand(&mut grants.world_write, modules);
-    let channels = (0..).map_while(|i| app.world.channel_desc(ChannelId(i)));
+    expand(&mut grants.registry_write, modules);
+    let channels = (0..).map_while(|i| app.registry.channel_desc(ChannelId(i)));
     expand(&mut grants.send, channels.map(|d| d.record.name.clone()));
     let caps = app.capabilities().iter();
     let areas = caps.map(|(_, d)| d.id.split('.').next().unwrap_or(&d.id).to_string());
@@ -165,7 +165,7 @@ fn wrap(path: &str, code: &str) -> String {
 }
 
 /// The contract module of `name`, enabled or not: a disabled or faulted module's data stays in
-/// the World, and an agent may repair it before enabling the module again.
+/// the Registry, and an agent may repair it before enabling the module again.
 fn contract(app: &App, name: &str) -> Result<String, String> {
     let exports = app.exports(name).ok_or_else(|| {
         format!(
@@ -173,7 +173,7 @@ fn contract(app: &App, name: &str) -> Result<String, String> {
              is not a module of this App"
         )
     })?;
-    Ok(ContractModule::new(&app.world, &exports).js())
+    Ok(ContractModule::new(&app.registry, &exports).js())
 }
 
 /// Runs `host`'s module `entry` as eval code at `app`'s invoke boundary (or its test `test`);
@@ -186,12 +186,12 @@ fn call(
     entry: &str,
     test: Option<&str>,
 ) -> Result<Option<String>, Fail> {
-    let mut cmds = app.world.commands();
+    let mut cmds = app.registry.commands();
     let app: *mut App = app;
     let mut scope = Scope::Invoke {
         // SAFETY: `app` is the caller's exclusive App; the scope's pointers are its only users
         // until the call returns.
-        world: unsafe { &mut (*app).world },
+        registry: unsafe { &mut (*app).registry },
         app,
         boundary,
         cmds: &mut cmds,
@@ -201,13 +201,13 @@ fn call(
     drop(scope);
     // SAFETY: the scope is done with the App.
     let app = unsafe { &mut *app };
-    cmds.apply(&mut app.world);
+    cmds.apply(&mut app.registry);
     r
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
 /// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`.
-/// The test gets `t`: `luna.world`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
+/// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.
 pub(crate) fn test(
     app: &mut App,
@@ -218,7 +218,7 @@ pub(crate) fn test(
 ) -> Result<String, String> {
     let all = vec!["*".to_string()];
     let everything = Grants {
-        world_write: all.clone(),
+        registry_write: all.clone(),
         send: all.clone(),
         invoke: all,
         ..Grants::default()
@@ -248,7 +248,7 @@ pub(crate) fn test(
 
 /// Runs `script.eval { code, lang?, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
-    if crate::settings(&app.world).eval != 1 {
+    if crate::settings(&app.registry).eval != 1 {
         return Err(CapError::Denied(
             "script.eval is off: set `eval` of `luna-script::ScriptSettings` on the \
              `luna.script` singleton to 1 to let agents run code"
@@ -274,7 +274,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
         fuel_per_frame: number("fuel", FUEL)?,
         memory_mb: number("memory_mb", MEMORY_MB.into())?.min(u32::MAX.into()) as u32,
     };
-    let policy = policy(&app.world)?;
+    let policy = policy(&app.registry)?;
     let grants = match args.get("grants") {
         None => policy,
         Some(g) => {
@@ -309,7 +309,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
 
     let eval = Eval {
         apis: Vec::new(),
-        host: app.world.find_singleton(MODULE),
+        host: app.registry.find_singleton(MODULE),
         named,
         test: false,
     };

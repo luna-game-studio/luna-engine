@@ -70,7 +70,7 @@ static LunaStatus pending_write(Pending *p, LunaCommands *cmds, uint32_t compone
     return s;
 }
 
-/* The pending value of `component` on `e`, read from the World the first time: NULL if `e` lacks
+/* The pending value of `component` on `e`, read from the Registry the first time: NULL if `e` lacks
  * it. Sets `*status` on failure. */
 static void *pending_get(Pending *p, LunaCommands *cmds, uint64_t e, uint32_t component,
                          LunaStatus *status) {
@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
     check(luna_app_add_module(app, STR("luna.scene")), "adding luna.scene");
     check(luna_app_add_module(app, STR("luna.logic")), "adding luna.logic");
     check(luna_app_add_module(app, STR("luna.physics")), "adding luna.physics");
-    /* The agent reads and writes the World through script.eval. */
+    /* The agent reads and writes the Registry through script.eval. */
     check(luna_app_add_module(app, STR("luna.script")), "adding luna.script");
     uint64_t host;
     uint32_t settings;

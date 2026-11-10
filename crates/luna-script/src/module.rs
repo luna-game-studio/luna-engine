@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use luna_app::{Determinism, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ComponentId, World};
+use luna_ecs::{ComponentId, Registry};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
@@ -61,7 +61,7 @@ impl ScriptModule {
                      `uses.apis`)"
                 )
             })?;
-            Ok(ContractModule::new(ctx.world(), &exports).js())
+            Ok(ContractModule::new(ctx.registry(), &exports).js())
         });
         let program = Arc::new(program.map_err(failed)?);
         let invoke = self.manifest.grants.invoke.clone();
@@ -108,16 +108,16 @@ impl Module for ScriptModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let r = self.start(ctx);
         let status = self.status(r.as_ref().err().map(|e| e.to_string()));
-        crate::record(ctx.world(), &self.manifest.name, status);
+        crate::record(ctx.registry(), &self.manifest.name, status);
         r
     }
 
-    fn unload(&mut self, world: &mut World) {
+    fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
         host.unload();
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {
-            crate::record(world, &self.manifest.name, self.status(fault));
+            crate::record(registry, &self.manifest.name, self.status(fault));
         }
     }
 

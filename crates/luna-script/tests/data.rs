@@ -107,9 +107,9 @@ fn a_chunk_reads_events_since_its_cursor() {
     )
     .unwrap();
     let reader = spawn(&mut app, &[("t.ev::Reader", &[0; 32])]);
-    let ch = app.world.channel_id("t.ev::Ping").unwrap();
+    let ch = app.registry.channel_id("t.ev::Ping").unwrap();
     let mut send = |v: u32, payload: &[u8]| {
-        app.world.send_event(ch, &v.to_ne_bytes(), payload).unwrap();
+        app.registry.send_event(ch, &v.to_ne_bytes(), payload).unwrap();
     };
     send(1, b"ab");
     send(2, b"");
@@ -132,8 +132,8 @@ fn a_chunk_reads_events_since_its_cursor() {
     app.update();
     assert_eq!(fields(&app), (3.0, 6, 3, 2.0, 3, 0));
 
-    app.world.send_event(ch, &10u32.to_ne_bytes(), &[]).unwrap();
-    app.world.send_event(ch, &20u32.to_ne_bytes(), &[]).unwrap();
+    app.registry.send_event(ch, &10u32.to_ne_bytes(), &[]).unwrap();
+    app.registry.send_event(ch, &20u32.to_ne_bytes(), &[]).unwrap();
     app.update();
     assert_eq!(fields(&app), (5.0, 36, 5, 4.0, 3, 0));
 }
@@ -164,8 +164,8 @@ fn a_chunk_reads_a_declared_blob() {
     .unwrap();
     let noted = spawn(&mut app, &[("t.blob::Len", &[0; 8])]);
     let bare = spawn(&mut app, &[("t.blob::Len", &[0; 8])]);
-    let notes = app.world.blob_id("t.blob::notes").unwrap();
-    app.world.set_blob(noted, notes, vec![7u8, 8, 9]);
+    let notes = app.registry.blob_id("t.blob::notes").unwrap();
+    app.registry.set_blob(noted, notes, vec![7u8, 8, 9]);
 
     app.update();
 

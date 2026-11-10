@@ -54,23 +54,23 @@ fn open(root: &Path) -> App {
 }
 
 fn name(app: &App, e: Entity) -> String {
-    let name = app.world.get::<Name>(e).unwrap().name;
-    app.world.symbol_name(Symbol(name)).unwrap().to_string()
+    let name = app.registry.get::<Name>(e).unwrap().name;
+    app.registry.symbol_name(Symbol(name)).unwrap().to_string()
 }
 
 fn children(app: &App, e: Entity) -> Vec<String> {
-    app.world.children(e).map(|c| name(app, c)).collect()
+    app.registry.children(e).map(|c| name(app, c)).collect()
 }
 
 fn part(app: &App, e: Entity, path: &str) -> Entity {
     path.split('/').fold(e, |at, n| {
-        let found = app.world.children(at).find(|&c| name(app, c) == n);
+        let found = app.registry.children(at).find(|&c| name(app, c) == n);
         found.unwrap_or_else(|| panic!("no `{n}` of `{path}`"))
     })
 }
 
 fn id_of(app: &App, e: Entity) -> String {
-    app.world.get::<AssetId>(e).unwrap().to_string()
+    app.registry.get::<AssetId>(e).unwrap().to_string()
 }
 
 /// Imports the ship and checks what its description's sections say; returns the asset.
@@ -86,25 +86,25 @@ fn check(app: &mut App, force: bool) -> Entity {
     let scene = part(app, ship, "scene");
     assert_eq!(children(app, scene), ["hull", "camera", "sun", "lamp"]);
     assert!(
-        app.world
+        app.registry
             .get::<Camera>(part(app, scene, "camera"))
             .is_none()
     );
 
     let hull = part(app, scene, "hull");
-    let body = app.world.get::<RigidBody>(hull).expect("the added body");
+    let body = app.registry.get::<RigidBody>(hull).expect("the added body");
     assert_eq!((body.motion_type, body.layer), (0, 0));
     let shape = part(app, hull, "hull_shape");
     assert_eq!(body.shape, Some(shape));
 
     let mesh = part(app, ship, "meshes/hull");
-    let slots = app.world.get::<MaterialSlots>(mesh).unwrap().materials;
+    let slots = app.registry.get::<MaterialSlots>(mesh).unwrap().materials;
     let (paint, flag) = (slots[0].unwrap(), slots[1].unwrap());
     assert_eq!(
         (id_of(app, paint), id_of(app, flag)),
         ("shjzn0f7en".into(), "e4k62kd2pa".into())
     );
-    let m = app.world.get::<Material>(paint).unwrap();
+    let m = app.registry.get::<Material>(paint).unwrap();
     assert_eq!((m.metallic, m.roughness), (0.1, 0.35));
     let albedo = part(app, ship, "textures/hull_albedo");
     assert_eq!(

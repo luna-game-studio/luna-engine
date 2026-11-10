@@ -186,7 +186,7 @@ returns = "LunaStatus"
 since = "2.0"
 
 [entry luna_query_create kind=c_function]
-summary = "Creates a query over the App's World."
+summary = "Creates a query over the App's Registry."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = desc, type = "const LunaQueryDesc*", summary = "The descriptor."},
@@ -377,7 +377,7 @@ returns = "LunaStatus"
 since = "2.0"
 
 [entry luna_module_disable kind=c_function]
-summary = "Disables a module: removes its systems and capabilities, keeps World data."
+summary = "Disables a module: removes its systems and capabilities, keeps Registry data."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = name, type = "const char*", summary = "UTF-8 name."},
@@ -388,7 +388,7 @@ since = "2.0"
 
 [entry luna_module_load_hot kind=c_function]
 summary = "Loads a hot module from a native shared library, enables it and writes its name to `out_name`."
-details = "Loads a hot module from a native shared library, enables it and writes its name to `out_name`. World data registered by an earlier load of the same module is reused."
+details = "Loads a hot module from a native shared library, enables it and writes its name to `out_name`. Registry data registered by an earlier load of the same module is reused."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = path, type = "const char*", summary = "UTF-8 path."},
@@ -399,7 +399,7 @@ returns = "LunaStatus"
 since = "2.0"
 
 [entry luna_module_unload kind=c_function]
-summary = "Unloads a module: its systems and capabilities go away (and a hot module's code), World data stays."
+summary = "Unloads a module: its systems and capabilities go away (and a hot module's code), Registry data stays."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = name, type = "const char*", summary = "UTF-8 name."},
@@ -1205,9 +1205,9 @@ params = [
 returns = "LunaStatus"
 since = "2.2"
 
-[entry luna_world_snapshot kind=c_function]
-summary = "Saves the World into `out` (release it with `luna_buf_free`)."
-details = "Saves the World into `out` (release it with `luna_buf_free`): descriptors, symbols, singletons, entity ids, components not flagged transient, blobs and, with `channels`, the events channels keep."
+[entry luna_registry_snapshot kind=c_function]
+summary = "Saves the Registry into `out` (release it with `luna_buf_free`)."
+details = "Saves the Registry into `out` (release it with `luna_buf_free`): descriptors, symbols, singletons, entity ids, components not flagged transient, blobs and, with `channels`, the events channels keep."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = channels, type = bool, summary = "Also save the events channels keep."},
@@ -1216,21 +1216,21 @@ params = [
 returns = "LunaStatus"
 since = "2.3"
 
-[entry luna_world_restore kind=c_function]
-summary = "Restores a snapshot made by `luna_world_snapshot`."
-details = "Restores a snapshot made by `luna_world_snapshot`. Without `remap` the World's entities, blobs, symbols and singletons are replaced and entity ids are kept; with `remap` the snapshot's entities are added as new entities and their entity fields rewritten. `LUNA_ERR_INVALID` for bytes that are not a snapshot; nothing changes then."
+[entry luna_registry_restore kind=c_function]
+summary = "Restores a snapshot made by `luna_registry_snapshot`."
+details = "Restores a snapshot made by `luna_registry_snapshot`. Without `remap` the Registry's entities, blobs, symbols and singletons are replaced and entity ids are kept; with `remap` the snapshot's entities are added as new entities and their entity fields rewritten. `LUNA_ERR_INVALID` for bytes that are not a snapshot; nothing changes then."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = data, type = "const uint8_t*", summary = "The bytes."},
     {name = len, type = size_t, summary = "Length in bytes of the preceding pointer's data."},
-    {name = remap, type = bool, summary = "Add the snapshot's entities as new ones instead of replacing the World."},
+    {name = remap, type = bool, summary = "Add the snapshot's entities as new ones instead of replacing the Registry."},
 ]
 returns = "LunaStatus"
 since = "2.3"
 
 [entry luna_api_call kind=c_function]
-summary = "Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its enabled provider with the whole World."
-details = "Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its enabled provider with the whole World. `input_len` must be the entry's input size and `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first bytes of `output`. `LUNA_ERR_NOT_FOUND` if no module provides the table or it has no such entry; otherwise the provider's status."
+summary = "Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its enabled provider with the whole Registry."
+details = "Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its enabled provider with the whole Registry. `input_len` must be the entry's input size and `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first bytes of `output`. `LUNA_ERR_NOT_FOUND` if no module provides the table or it has no such entry; otherwise the provider's status."
 params = [
     {name = app, type = "LunaApp*", summary = "The App."},
     {name = api, type = "const char*", summary = "The API table (name or handle)."},

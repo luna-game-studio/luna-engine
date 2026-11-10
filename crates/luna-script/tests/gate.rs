@@ -10,7 +10,7 @@
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
 //!
 //! The V8 comparisons time a frame of a script system against the same system written in Rust
-//! over the same World: one where 10k or 100k rows are spread over 4,096 archetypes (chunks of
+//! over the same Registry: one where 10k or 100k rows are spread over 4,096 archetypes (chunks of
 //! 2 to 24 rows), one that reads another entity's component per row with `chunk.get`, and one
 //! where a tenth of a million entities send an event that a second system reads.
 //!
@@ -32,7 +32,7 @@ use std::time::Instant;
 
 use common::*;
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{QueryState, World};
+use luna_ecs::{QueryState, Registry};
 use luna_script::testing::{Backend, with_backend};
 use serde_json::json;
 
@@ -89,16 +89,16 @@ fn integrate_chunk(c: luna_ecs::RawChunk) {
     }
 }
 
-fn integrate(w: &mut World, q: &mut QueryState) {
+fn integrate(w: &mut Registry, q: &mut QueryState) {
     q.for_each_chunk_raw(w, integrate_chunk);
 }
 
-fn integrate_par(w: &mut World, q: &mut QueryState) {
+fn integrate_par(w: &mut Registry, q: &mut QueryState) {
     q.par_for_each_chunk_raw(w, integrate_chunk);
 }
 
 /// The Rust body of a system.
-type Run = fn(&mut World, &mut QueryState);
+type Run = fn(&mut Registry, &mut QueryState);
 
 /// A static module that registers components and channels from their descriptors and systems
 /// declared as a script declares them, each running its function: the Rust side of a
@@ -129,18 +129,18 @@ impl Module for Rust {
             |c: &str| serde_json::from_str::<serde_json::Value>(c).map_err(|e| fail(e.to_string()));
         for c in &self.components {
             let d = luna_app::reflect::parse_descriptor(&json(c)?).map_err(|e| fail(e.0))?;
-            ctx.world()
+            ctx.registry()
                 .register_dynamic(d)
                 .map_err(|e| fail(format!("{e:?}")))?;
         }
         for c in &self.channels {
             let d = luna_app::reflect::parse_channel(&json(c)?).map_err(|e| fail(e.0))?;
-            ctx.world()
+            ctx.registry()
                 .register_channel(d)
                 .map_err(|e| fail(format!("{e:?}")))?;
         }
         for (system, run) in &self.systems {
-            let desc = luna_app::parse_system(ctx.world(), system).map_err(fail)?;
+            let desc = luna_app::parse_system(ctx.registry(), system).map_err(fail)?;
             let run = *run;
             ctx.system(desc, move |w, q: &mut QueryState| run(w, q))?;
         }
@@ -148,16 +148,16 @@ impl Module for Rust {
     }
 }
 
-/// The integrate system's World: `rows` rows, spread over `archetypes` archetypes by 1-byte tag
+/// The integrate system's Registry: `rows` rows, spread over `archetypes` archetypes by 1-byte tag
 /// components.
-fn integrate_world(app: &mut App, rows: usize, archetypes: usize) {
+fn integrate_registry(app: &mut App, rows: usize, archetypes: usize) {
     let mut tags = Vec::with_capacity(archetypes);
     for k in 0..archetypes {
         let name = format!("t.gate::T{k}");
         let d = json!({ "name": name, "size": 1, "align": 1,
             "fields": [{ "name": "v", "offset": 0, "kind": "u8", "count": 1 }] });
         let d = luna_app::reflect::parse_descriptor(&d).unwrap();
-        app.world.register_dynamic(d).unwrap();
+        app.registry.register_dynamic(d).unwrap();
         tags.push(name);
     }
     let vel: Vec<u8> = [1.0f32, 2.0, 3.0]
@@ -177,7 +177,7 @@ fn integrate_on(backend: Backend, rows: usize, archetypes: usize) -> f64 {
     with_backend(backend, || {
         script(&mut app, "t.gate", "", INTEGRATE).unwrap()
     });
-    integrate_world(&mut app, rows, archetypes);
+    integrate_registry(&mut app, rows, archetypes);
     let ms = frame_ms(&mut app, 20);
     assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
     ms
@@ -191,7 +191,7 @@ fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
         { "access": "write", "component": "t.gate::P" }] });
     app.add_module(Rust::new(&[P, V], system, integrate))
         .unwrap();
-    integrate_world(&mut app, rows, archetypes);
+    integrate_registry(&mut app, rows, archetypes);
     frame_ms(&mut app, 20)
 }
 
@@ -249,18 +249,18 @@ export function load() {
 "#;
 
 /// The script's `chunk.get` system in Rust: each row reads its target's `T`.
-fn sum_targets(w: &mut World, q: &mut QueryState) {
+fn sum_targets(w: &mut Registry, q: &mut QueryState) {
     let t = w.component_id_by_name("t.get::T").unwrap();
-    let reader: *const World = w;
+    let reader: *const Registry = w;
     q.for_each_chunk_raw(w, |c| {
         // SAFETY: the query's one column, `len` rows of `R` (an entity's bits, then an f32).
         let r = unsafe { std::slice::from_raw_parts_mut(c.columns[0] as *mut [u32; 4], c.len) };
         // SAFETY: the system declares reading `T`, which no query term writes.
-        let world = unsafe { &*reader };
+        let registry = unsafe { &*reader };
         for row in r {
             let bits = u64::from(row[0]) | (u64::from(row[1]) << 32);
             let e = luna_ecs::Entity::from_bits(bits).unwrap();
-            let p = world.get_raw(e, t).unwrap() as *const [f32; 3];
+            let p = registry.get_raw(e, t).unwrap() as *const [f32; 3];
             // SAFETY: the target has a `T`, three f32s.
             let v = unsafe { *p };
             row[2] = (v[0] + v[1] + v[2]).to_bits();
@@ -269,7 +269,7 @@ fn sum_targets(w: &mut World, q: &mut QueryState) {
 }
 
 /// 100k rows of `R`, each pointing at its own entity with a `T`.
-fn get_world(app: &mut App) {
+fn get_registry(app: &mut App) {
     let t: Vec<u8> = [1.0f32, 2.0, 3.0]
         .iter()
         .flat_map(|v| v.to_ne_bytes())
@@ -288,7 +288,7 @@ fn get_world(app: &mut App) {
 fn a_chunk_get_on_v8_takes_at_most_40_ns() {
     let mut app = app();
     with_backend(Backend::V8, || script(&mut app, "t.get", "", GET).unwrap());
-    get_world(&mut app);
+    get_registry(&mut app);
     let median = frame_ms(&mut app, 20);
     assert_eq!(state(&app, "t.get"), Some(ModuleState::Enabled));
     let mut rust = App::new();
@@ -303,12 +303,12 @@ fn a_chunk_get_on_v8_takes_at_most_40_ns() {
         "terms": [{ "access": "write", "component": "t.get::R" }] });
     rust.add_module(Rust::new(&[t, r], system, sum_targets))
         .unwrap();
-    get_world(&mut rust);
+    get_registry(&mut rust);
     let rust = frame_ms(&mut rust, 20);
     let ratio = median / rust;
     let ns = median * 1e6 / 100_000.0;
     println!(
-        "100k chunk.get calls on V8: {median:.3} ms per frame, {ns:.1} ns each (Rust reading the World directly {rust:.3} ms, {ratio:.2}x)"
+        "100k chunk.get calls on V8: {median:.3} ms per frame, {ns:.1} ns each (Rust reading the Registry directly {rust:.3} ms, {ratio:.2}x)"
     );
     assert!(ns <= 40.0, "{ns:.1} ns per chunk.get");
 }
@@ -349,7 +349,7 @@ export function load() {
 
 /// The script's sender in Rust: a `Hit` with the row's `hp` for every entity whose `hp` is not
 /// 0.
-fn send_hits(w: &mut World, q: &mut QueryState) {
+fn send_hits(w: &mut Registry, q: &mut QueryState) {
     let hit = w.channel_id("t.ev::Hit").unwrap();
     let mut cmds = w.commands();
     q.for_each_chunk_raw(w, |c| {
@@ -369,20 +369,20 @@ fn send_hits(w: &mut World, q: &mut QueryState) {
 
 /// The script's reader in Rust: adds every new `Hit`'s amount to `S.total`, its cursor in
 /// `S.since`.
-fn read_hits(w: &mut World, q: &mut QueryState) {
+fn read_hits(w: &mut Registry, q: &mut QueryState) {
     let hit = w.channel_id("t.ev::Hit").unwrap();
-    let reader: *const World = w;
+    let reader: *const Registry = w;
     q.for_each_chunk_raw(w, |c| {
         // SAFETY: the query's one column, `len` rows of `S` (two f64s).
         let s = unsafe { std::slice::from_raw_parts_mut(c.columns[0] as *mut [f64; 2], c.len) };
         // SAFETY: the system declares reading `Hit`'s events, which no query term touches.
-        let world = unsafe { &*reader };
+        let registry = unsafe { &*reader };
         for s in s {
             let mut cursor = luna_ecs::EventCursor {
                 channel: hit,
                 next: s[1] as u64,
             };
-            let sum: f64 = world.read_events(&mut cursor).unwrap().fold(0.0, |sum, e| {
+            let sum: f64 = registry.read_events(&mut cursor).unwrap().fold(0.0, |sum, e| {
                 sum + f64::from(f32::from_ne_bytes(e.record[8..12].try_into().unwrap()))
             });
             s[0] += sum;
@@ -393,7 +393,7 @@ fn read_hits(w: &mut World, q: &mut QueryState) {
 
 /// A million entities with `H`, every tenth with hp 1 and the others 0, and one with `S`;
 /// returns the one with `S`.
-fn events_world(app: &mut App) -> luna_ecs::Entity {
+fn events_registry(app: &mut App) -> luna_ecs::Entity {
     for i in 0..1_000_000 {
         let hp = if i % 10 == 0 { 1f32 } else { 0.0 };
         spawn(app, &[("t.ev::H", &hp.to_ne_bytes())]);
@@ -417,7 +417,7 @@ fn events_from_a_tenth_of_a_million_entities_on_v8_stay_within_3x_rust() {
     with_backend(Backend::V8, || {
         script(&mut app, "t.ev", "", EVENTS).unwrap()
     });
-    let s = events_world(&mut app);
+    let s = events_registry(&mut app);
     let median = frame_ms(&mut app, 20);
     assert_eq!(state(&app, "t.ev"), Some(ModuleState::Enabled));
     assert_eq!(total(&app, s), SENT);
@@ -435,7 +435,7 @@ fn events_from_a_tenth_of_a_million_entities_on_v8_stay_within_3x_rust() {
         read_hits,
     ));
     rust.add_module(module).unwrap();
-    let rs = events_world(&mut rust);
+    let rs = events_registry(&mut rust);
     let rust_ms = frame_ms(&mut rust, 20);
     assert_eq!(total(&rust, rs), SENT);
     let ratio = median / rust_ms;
@@ -630,7 +630,7 @@ fn parallel_integrate_on(backend: Backend, threads: usize, rows: usize) -> f64 {
         let mut app = app();
         let js = INTEGRATE.replace("query:", "parallel: true, query:");
         with_backend(backend, || script(&mut app, "t.gate", "", &js).unwrap());
-        integrate_world(&mut app, rows, 1);
+        integrate_registry(&mut app, rows, 1);
         warm(&mut app, backend);
         let ms = frame_ms(&mut app, 10);
         assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
@@ -665,7 +665,7 @@ fn a_1m_row_parallel_system_on_v8_replicas() {
             { "access": "write", "component": "t.gate::P" }] });
         app.add_module(Rust::new(&[P, V], system, integrate_par))
             .unwrap();
-        integrate_world(&mut app, 1_000_000, 1);
+        integrate_registry(&mut app, 1_000_000, 1);
         frame_ms(&mut app, 10)
     });
     println!(
@@ -785,10 +785,10 @@ export function load() {
 }
 "#;
 
-/// The study's frame World: `n` entities with `Pos`, `Vel`, `Health`, `Cooldown` and `Flags`,
+/// The study's frame Registry: `n` entities with `Pos`, `Vel`, `Health`, `Cooldown` and `Flags`,
 /// every tenth also with a `Target` (another entity), initial values from a hash of the index;
 /// the first eight are the flock's anchors.
-fn frame_world(app: &mut App, n: u32) {
+fn frame_registry(app: &mut App, n: u32) {
     let hash = |i: u32, k: u32| {
         let mut h = i.wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
         h ^= h >> 15;
@@ -825,9 +825,9 @@ fn frame_world(app: &mut App, n: u32) {
         .iter()
         .flat_map(|e| e.to_bits().to_ne_bytes())
         .collect();
-    let e = app.world.find_singleton("t.frame.anchors").unwrap();
+    let e = app.registry.find_singleton("t.frame.anchors").unwrap();
     let c = id(app, "t.frame::Anchors");
-    app.world.insert_raw(e, &[(c, &anchors)]).unwrap();
+    app.registry.insert_raw(e, &[(c, &anchors)]).unwrap();
 }
 
 /// The frame of eight systems over 1M entities on `backend` with `threads` threads.
@@ -835,7 +835,7 @@ fn frame_on(backend: Backend, threads: usize, frames: usize) -> f64 {
     on_threads(threads, || {
         let mut app = app();
         with_backend(backend, || script(&mut app, "t.frame", "", FRAME).unwrap());
-        frame_world(&mut app, 1_000_000);
+        frame_registry(&mut app, 1_000_000);
         warm(&mut app, backend);
         let ms = frame_ms(&mut app, frames);
         assert_eq!(state(&app, "t.frame"), Some(ModuleState::Enabled));

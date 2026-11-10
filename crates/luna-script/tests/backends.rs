@@ -62,9 +62,9 @@ fn a_trusted_module_runs_on_v8_and_a_sandboxed_one_on_quickjs() {
     assert_eq!(backends(), [Backend::QuickJs, Backend::V8]);
     let mut app = app();
     let fast = counter(&mut app, "t.fast");
-    let host = app.world.find_singleton(luna_script::MODULE).unwrap();
+    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
     let settings = app
-        .world
+        .registry
         .get_mut::<luna_script::ScriptSettings>(host)
         .unwrap();
     settings.trust = luna_script::TRUST_NONE;

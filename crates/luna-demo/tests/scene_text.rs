@@ -1,5 +1,5 @@
 //! The demo scene's text: it is the design's example scene with the demo's asset ids, it reads
-//! into the World and writes back unchanged, and it reads fast. The speed gate is a release
+//! into the Registry and writes back unchanged, and it reads fast. The speed gate is a release
 //! test, run pinned:
 //! `taskset -c 0-11 cargo test --release -p luna-demo --test scene_text -- --ignored --nocapture`.
 
@@ -26,9 +26,9 @@ fn demo() -> App {
 
 fn root(app: &mut App) -> Entity {
     let mut root = None;
-    app.world
+    app.registry
         .query::<(Entity, &Looks)>()
-        .for_each(&mut app.world, |(e, _)| root = Some(e));
+        .for_each(&mut app.registry, |(e, _)| root = Some(e));
     root.expect("the scene's root holds Looks")
 }
 
@@ -55,8 +55,8 @@ fn the_demo_assets_have_the_ids_of_their_descriptions() {
         ("checker.png", "7n6g68cgg2"),
         ("fonts/Inter_Regular.woff2", "dft8zxpkbx"),
     ] {
-        let asset = luna::luna_scene::find_path(&app.world, path).unwrap();
-        let held = app.world.get::<luna::luna_scene::AssetId>(asset).unwrap();
+        let asset = luna::luna_scene::find_path(&app.registry, path).unwrap();
+        let held = app.registry.get::<luna::luna_scene::AssetId>(asset).unwrap();
         assert_eq!(held.to_string(), id, "{path}");
     }
 }
@@ -68,7 +68,7 @@ fn text_to_binary_to_text_gives_the_same_text() {
     let saved = app
         .invoke("scene.save", json!({ "root": root.to_bits() }))
         .unwrap();
-    // A save from the World has no comments to keep.
+    // A save from the Registry has no comments to keep.
     let uncommented: String = SCENE
         .lines()
         .filter(|l| !l.starts_with("//"))
@@ -87,7 +87,7 @@ fn the_demo_scene_text_reads_into_a_binary_scene_in_400_us() {
     )]);
     let read = || {
         let doc = luna_format::parse(std::hint::black_box(SCENE)).unwrap();
-        std::hint::black_box(read_scene(&app.world, &doc, &codecs, &|_| None).unwrap());
+        std::hint::black_box(read_scene(&app.registry, &doc, &codecs, &|_| None).unwrap());
     };
     let iters = 200;
     let best = (0..20)

@@ -47,9 +47,9 @@ const COUNTER: &str = "[module counter]\nversion = \"0.1.0\"\nabi = \"2.4\"\n\
 /// How many entities are named `name`.
 fn named(app: &mut App, name: &str) -> usize {
     let mut names = vec![];
-    let w = &mut app.world;
+    let w = &mut app.registry;
     w.query::<&Name>().for_each(w, |n| names.push(n.name));
-    let w = &app.world;
+    let w = &app.registry;
     names
         .into_iter()
         .filter(|&s| w.symbol_name(Symbol(s)) == Some(name))
@@ -82,7 +82,7 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
     }
     assert_eq!(named(&mut app, "marker"), 1, "the main scene is loaded");
     // `luna.platform` registers its data kind although the project lists it first.
-    let kinds = luna::luna_app::state_blob(&app.world, "luna.assets", KINDS_BLOB).unwrap();
+    let kinds = luna::luna_app::state_blob(&app.registry, "luna.assets", KINDS_BLOB).unwrap();
     let kinds = String::from_utf8_lossy(kinds);
     assert!(kinds.lines().any(|l| l.starts_with("input ")), "{kinds}");
 }

@@ -423,7 +423,7 @@ LunaStatus luna_app_add_module(struct LunaApp *app, const char *name, size_t nam
 LunaStatus luna_agent_link_add_module(struct LunaApp *app, uint16_t port);
 
 // Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its
-// enabled provider with the whole World. `input_len` must be the entry's input size and
+// enabled provider with the whole Registry. `input_len` must be the entry's input size and
 // `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first
 // bytes of `output`. `LUNA_ERR_NOT_FOUND` if no module provides the table or it has no such
 // entry; otherwise the provider's status.
@@ -576,7 +576,7 @@ LunaStatus luna_entity_set_json(struct LunaApp *app,
                                 const char *json,
                                 size_t len);
 
-// Creates a query over the App's World.
+// Creates a query over the App's Registry.
 //
 // # Safety
 // `app` must be a live App; `desc` must be valid with arrays of the given counts; `out` valid.
@@ -808,14 +808,14 @@ LunaStatus luna_module_list(struct LunaApp *app, struct LunaBuf *out);
 // `app` must be a live App; `name` must point to `name_len` bytes.
 LunaStatus luna_module_enable(struct LunaApp *app, const char *name, size_t name_len);
 
-// Disables a module: removes its systems and capabilities, keeps World data.
+// Disables a module: removes its systems and capabilities, keeps Registry data.
 //
 // # Safety
 // `app` must be a live App; `name` must point to `name_len` bytes.
 LunaStatus luna_module_disable(struct LunaApp *app, const char *name, size_t name_len);
 
 // Loads a hot module from a native shared library, enables it and writes its name
-// to `out_name`. World data registered by an earlier load of the same module is reused.
+// to `out_name`. Registry data registered by an earlier load of the same module is reused.
 //
 // # Safety
 // `app` must be a live App; `path` must point to `path_len` bytes; `out_name` must be valid.
@@ -824,7 +824,7 @@ LunaStatus luna_module_load_hot(struct LunaApp *app,
                                 size_t path_len,
                                 struct LunaBuf *out_name);
 
-// Unloads a module: its systems and capabilities go away (and a hot module's code), World
+// Unloads a module: its systems and capabilities go away (and a hot module's code), Registry
 // data stays.
 //
 // # Safety
@@ -1619,22 +1619,22 @@ LunaStatus luna_ui_detach(struct LunaApp *app, uint64_t node);
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_ui_rect(struct LunaApp *app, uint64_t node, struct LunaUiRect *out);
 
-// Saves the World into `out` (release it with `luna_buf_free`): descriptors, symbols,
+// Saves the Registry into `out` (release it with `luna_buf_free`): descriptors, symbols,
 // singletons, entity ids, components not flagged transient, blobs and, with `channels`, the
 // events channels keep.
 //
 // # Safety
 // `app` must be a live App and `out` a valid pointer.
-LunaStatus luna_world_snapshot(struct LunaApp *app, bool channels, struct LunaBuf *out);
+LunaStatus luna_registry_snapshot(struct LunaApp *app, bool channels, struct LunaBuf *out);
 
-// Restores a snapshot made by `luna_world_snapshot`. Without `remap` the World's entities,
+// Restores a snapshot made by `luna_registry_snapshot`. Without `remap` the Registry's entities,
 // blobs, symbols and singletons are replaced and entity ids are kept; with `remap` the
 // snapshot's entities are added as new entities and their entity fields rewritten.
 // `LUNA_ERR_INVALID` for bytes that are not a snapshot; nothing changes then.
 //
 // # Safety
 // `app` must be a live App; `data` must point to `len` bytes.
-LunaStatus luna_world_restore(struct LunaApp *app, const uint8_t *data, size_t len, bool remap);
+LunaStatus luna_registry_restore(struct LunaApp *app, const uint8_t *data, size_t len, bool remap);
 
 #ifdef __cplusplus
 }  // extern "C"

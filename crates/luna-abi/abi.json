@@ -303,7 +303,7 @@
         }
       ],
       "result": "int32_t",
-      "doc": "Copies a component out of the World."
+      "doc": "Copies a component out of the Registry."
     },
     {
       "name": "component_id",
@@ -3709,7 +3709,7 @@
       "result": "LunaStatus"
     },
     {
-      "name": "luna_world_snapshot",
+      "name": "luna_registry_snapshot",
       "surfaces": [
         "capi"
       ],
@@ -3732,7 +3732,7 @@
       "result": "LunaStatus"
     },
     {
-      "name": "luna_world_restore",
+      "name": "luna_registry_restore",
       "surfaces": [
         "capi"
       ],

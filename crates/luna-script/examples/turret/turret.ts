@@ -3,7 +3,7 @@
 // and cool down for a second. It provides `game.turret.v1` (`api/game.turret.v1.luna`):
 // `state` reads a turret from any chunk, `reload` sets its cooldown from exclusive code.
 //
-// Turrets live in the World; the module keeps nothing between calls.
+// Turrets live in the Registry; the module keeps nothing between calls.
 
 import { api, channel, component, entity, f32, system, u32, Status } from "luna";
 import type { ApiContext, Chunk, Entity } from "luna";
@@ -20,7 +20,7 @@ export const Fired = channel("game.turret::Fired", { turret: entity, target: ent
 const COOLDOWN = 1;
 
 function turret(cx: ApiContext, e: Entity) {
-  const t = cx.world.get(e, Turret);
+  const t = cx.registry.get(e, Turret);
   if (!t) throw new Status("NOT_FOUND", `entity ${e} is not a turret`);
   return t;
 }

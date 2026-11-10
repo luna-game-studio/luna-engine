@@ -58,7 +58,7 @@ pub(crate) fn describe(app: &mut App, args: Value) -> Result<Value, CapError> {
         let Some(exports) = app.exports(&module) else {
             continue;
         };
-        let c = ContractModule::new(&app.world, &exports);
+        let c = ContractModule::new(&app.registry, &exports);
         let named = |d: &Value| d["name"] == name;
         let (declarations, ids) = match kind {
             "module" if module == name => {

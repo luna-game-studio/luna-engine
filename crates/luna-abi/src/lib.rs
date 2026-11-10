@@ -146,7 +146,7 @@ pub struct LinkedModule {
 }
 
 /// What a hot module implements. A hot module keeps no state of its own: everything lives in
-/// the World, so the functions take no `self`.
+/// the Registry, so the functions take no `self`.
 pub trait HotModule {
     /// Registers components, systems and capabilities through `host`.
     fn load(host: Host) -> Result<(), i32>;

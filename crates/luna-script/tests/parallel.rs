@@ -1,5 +1,5 @@
 //! Parallel script systems: their chunks run on the pool, each thread on its own replica of the
-//! module's context, and the World comes out the same for any thread count.
+//! module's context, and the Registry comes out the same for any thread count.
 
 mod common;
 
@@ -68,16 +68,16 @@ fn hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-/// The World's snapshot after 30 fixed steps of `MOVE` on `backend` with `threads` threads,
+/// The Registry's snapshot after 30 fixed steps of `MOVE` on `backend` with `threads` threads,
 /// and how many replicas the module had then.
 fn moved(backend: Backend, threads: usize) -> (u64, usize) {
     on_threads(threads, || {
         with_backend(backend, || {
             let mut app = app();
             script(&mut app, "t.par", "", MOVE).unwrap();
-            let gain = app.world.find_singleton("t.par.gain").unwrap();
+            let gain = app.registry.find_singleton("t.par.gain").unwrap();
             let g = id(&app, "t.par::G");
-            app.world.insert_raw(gain, &[(g, &f32s(&[2.0]))]).unwrap();
+            app.registry.insert_raw(gain, &[(g, &f32s(&[2.0]))]).unwrap();
             for i in 0..ROWS {
                 let v = f32s(&[(i % 97) as f32 / 10.0, (i % 13) as f32]);
                 let parts: [(&str, &[u8]); 4] = [
@@ -90,7 +90,7 @@ fn moved(backend: Backend, threads: usize) -> (u64, usize) {
             }
             app.run_fixed(30);
             assert_eq!(state(&app, "t.par"), Some(ModuleState::Enabled));
-            (hash(&app.world.snapshot(true)), replicas("t.par"))
+            (hash(&app.registry.snapshot(true)), replicas("t.par"))
         })
     })
 }
@@ -144,8 +144,8 @@ fn a_replica_that_registers_differently_faults_the_module() {
         )
         .unwrap();
         rows(&mut app, "t.diff::none");
-        let probe = app.world.intern("probe");
-        assert_eq!(app.world.intern("late").0, probe.0 + 1);
+        let probe = app.registry.intern("probe");
+        assert_eq!(app.registry.intern("late").0, probe.0 + 1);
 
         app.update();
 
@@ -227,9 +227,9 @@ fn fuel_is_shared_across_replicas() {
         for _ in 0..65_536 {
             spawn(&mut app, &[("t.fuel::C", &[0; 4])]);
         }
-        let work = app.world.find_singleton("t.fuel.work").unwrap();
+        let work = app.registry.find_singleton("t.fuel.work").unwrap();
         let w = id(&app, "t.fuel::Work");
-        app.world
+        app.registry
             .insert_raw(work, &[(w, &10u32.to_ne_bytes())])
             .unwrap();
 
@@ -237,7 +237,7 @@ fn fuel_is_shared_across_replicas() {
         assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Enabled));
         assert_eq!(replicas("t.fuel"), 8);
 
-        app.world
+        app.registry
             .insert_raw(work, &[(w, &75u32.to_ne_bytes())])
             .unwrap();
         app.update();
@@ -287,9 +287,9 @@ fn a_throw_in_a_parallel_chunk_faults_the_module_and_applies_none_of_its_command
             with: vec![born],
             ..Default::default()
         };
-        let mut q = app.world.query_dynamic(desc).unwrap();
+        let mut q = app.registry.query_dynamic(desc).unwrap();
         let mut spawned = 0;
-        q.for_each_chunk_raw(&mut app.world, |c| spawned += c.len);
+        q.for_each_chunk_raw(&mut app.registry, |c| spawned += c.len);
         assert_eq!(spawned, 0);
     });
 }

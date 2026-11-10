@@ -5,7 +5,7 @@
 // counters and read and set the gain.
 //
 // Module-level variables are a cache rebuilt by `load`; counters, gain and events live in
-// the World, so a reload keeps them.
+// the Registry, so a reload keeps them.
 
 import { capability, channel, component, entity, singleton, system, u32, Status } from "luna";
 import type { CapabilityContext, Chunk, Entity } from "luna";
@@ -76,5 +76,5 @@ export function load(): void {
     id: "counter_js.gain.get", effects: "read_only",
     summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
     examples: [{ args: {}, note: "read the gain" }],
-  }, (cx: CapabilityContext) => ({ gain: cx.world.get(input, Gain)?.value ?? 1 }));
+  }, (cx: CapabilityContext) => ({ gain: cx.registry.get(input, Gain)?.value ?? 1 }));
 }

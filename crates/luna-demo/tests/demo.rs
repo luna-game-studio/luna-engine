@@ -63,9 +63,9 @@ fn time(secs: f32) -> Time {
 
 fn camera(app: &mut App) -> Transform {
     let mut found = None;
-    app.world
+    app.registry
         .query::<(&Transform, &Camera)>()
-        .for_each(&mut app.world, |(t, c)| {
+        .for_each(&mut app.registry, |(t, c)| {
             if c.active != 0 {
                 found = Some(*t);
             }
@@ -104,15 +104,15 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
         );
     }
     use luna::luna_renderer::{MESH_BLOB, Material, Mesh};
-    let blob = app.world.blob_id(MESH_BLOB).unwrap();
+    let blob = app.registry.blob_id(MESH_BLOB).unwrap();
     let mut meshes = vec![];
-    app.world
+    app.registry
         .query::<(luna::Entity, &Mesh)>()
-        .for_each(&mut app.world, |(e, _)| meshes.push(e));
+        .for_each(&mut app.registry, |(e, _)| meshes.push(e));
     let clusters: Vec<usize> = meshes
         .into_iter()
         .map(|e| {
-            let bytes = app.world.blob(e, blob).unwrap();
+            let bytes = app.registry.blob(e, blob).unwrap();
             luna_vgeo::VgMesh::from_bytes(bytes).unwrap().clusters.len()
         })
         .collect();
@@ -123,9 +123,9 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
         "the sphere is high-poly ({sphere_clusters} clusters)"
     );
     let mut textured = 0;
-    app.world
+    app.registry
         .query::<&Material>()
-        .for_each(&mut app.world, |m| {
+        .for_each(&mut app.registry, |m| {
             textured += m.base_color_tex.is_some() as u32
         });
     assert_eq!(textured, 5, "the diagonal spheres wear the checker texture");
@@ -133,7 +133,7 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
 
 fn translation_of(app: &App, entity: u64) -> Vec3 {
     let e = luna::Entity::from_bits(entity).unwrap();
-    translation(app.world.get::<Transform>(e).unwrap())
+    translation(app.registry.get::<Transform>(e).unwrap())
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn a_box_spawned_as_a_rigid_body_is_drawn_and_lands() {
     };
     let body = RigidBody::new(None, MotionType::Dynamic);
     let spawned =
-        luna_physics_module::spawn_body(&mut app.world, shape, body, at, Velocity::default());
+        luna_physics_module::spawn_body(&mut app.registry, shape, body, at, Velocity::default());
     let e = spawned.unwrap().to_bits();
     for _ in 0..120 {
         step(&mut app, vec![], &time(1.0 / 60.0));
@@ -179,7 +179,7 @@ fn a_box_spawned_as_a_rigid_body_is_drawn_and_lands() {
     let body = luna::Entity::from_bits(e).unwrap();
     let looks = drawn_children(&app, body);
     assert_eq!(looks.len(), 1, "one child draws it");
-    let t = app.world.get::<Transform>(looks[0]).unwrap();
+    let t = app.registry.get::<Transform>(looks[0]).unwrap();
     assert_eq!(t.scale, [0.4; 3], "drawn at its size");
     assert!(
         (translation_of(&app, e).y - 0.4).abs() < 0.03,
@@ -190,9 +190,9 @@ fn a_box_spawned_as_a_rigid_body_is_drawn_and_lands() {
 /// The children of `e` holding a `MeshInstance`.
 fn drawn_children(app: &App, e: luna::Entity) -> Vec<luna::Entity> {
     use luna::luna_renderer::MeshInstance;
-    let children = app.world.children(e);
+    let children = app.registry.children(e);
     children
-        .filter(|&c| app.world.get::<MeshInstance>(c).is_some())
+        .filter(|&c| app.registry.get::<MeshInstance>(c).is_some())
         .collect()
 }
 
@@ -247,13 +247,13 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     use luna::luna_scene::{Asset, AssetId};
     let mut app = demo();
     let mut assets = vec![];
-    app.world
+    app.registry
         .query::<(luna::Entity, &Asset, &AssetId)>()
-        .for_each(&mut app.world, |(e, a, _)| assets.push((e, a.state)));
+        .for_each(&mut app.registry, |(e, a, _)| assets.push((e, a.state)));
     assert_eq!(assets.len(), 5, "two meshes, a texture, a font and a video");
     for (e, state) in assets {
         assert_eq!(state, Asset::READY);
-        let w = &app.world;
+        let w = &app.registry;
         assert!(
             w.get::<Mesh>(e).is_some()
                 || w.get::<Texture>(e).is_some()
@@ -264,12 +264,12 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     // Everything the scene file holds is under its root, which carries the looks of bodies
     // without a mesh; the bodies under it are still simulated.
     let mut roots = vec![];
-    app.world
+    app.registry
         .query::<(luna::Entity, &luna_demo::Looks)>()
-        .for_each(&mut app.world, |(e, _)| roots.push(e));
+        .for_each(&mut app.registry, |(e, _)| roots.push(e));
     assert_eq!(roots.len(), 1);
     assert_eq!(
-        app.world.children(roots[0]).count(),
+        app.registry.children(roots[0]).count(),
         99,
         "the scene file's entities"
     );
@@ -282,7 +282,7 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
 fn the_move_actions_fly_the_camera_whatever_key_they_are_bound_to() {
     let mut app = demo();
     let rebind = json!({ "actions": { "move_forward": { "bindings": ["code:KeyI"] } } });
-    luna::luna_platform_module::set_actions(&mut app.world, &rebind).unwrap();
+    luna::luna_platform_module::set_actions(&mut app.registry, &rebind).unwrap();
     let before = camera(&mut app);
     step(&mut app, vec![key(KeyCode::KeyW, true)], &time(0.5));
     assert_eq!(
@@ -373,11 +373,11 @@ fn scrolling_the_wheel_moves_along_the_view() {
 
 /// Builds `scripts/advanced_scene.ts` with one `script.eval`; returns the named entities.
 fn build_advanced_scene(app: &mut App) -> std::collections::BTreeMap<String, u64> {
-    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.registry.get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
     let code = include_str!("../scripts/advanced_scene.ts");
-    let grants = json!({ "world_write": ["*"], "invoke": ["physics"] });
+    let grants = json!({ "registry_write": ["*"], "invoke": ["physics"] });
     let out = app
         .invoke("script.eval", json!({ "code": code, "grants": grants }))
         .unwrap();
@@ -412,12 +412,12 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
     // The car's wheels are its children, each drawn by a child of its own; the chassis keeps
     // scale 1, so the wheels do not inherit the size of its box.
     let car = luna::Entity::from_bits(named["car"]).unwrap();
-    assert_eq!(app.world.get::<Transform>(car).unwrap().scale, [1.0; 3]);
+    assert_eq!(app.registry.get::<Transform>(car).unwrap().scale, [1.0; 3]);
     let wheels: Vec<luna::Entity> = app
-        .world
+        .registry
         .children(car)
         .filter(|&c| {
-            app.world
+            app.registry
                 .get::<luna_physics_module::vehicle::VehicleWheel>(c)
                 .is_some()
         })

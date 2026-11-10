@@ -1,7 +1,7 @@
 //! One behaviour, five implementations of module `game.combat`: the static Rust module, the hot
 //! module, a C program, an agent working through the MCP bridge and the TypeScript script module
 //! all pass [`damage_zone_behaviour`], which only uses capabilities: it loads scenes, steps physics and
-//! reads and writes the World through `script.eval`.
+//! reads and writes the Registry through `script.eval`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -56,8 +56,8 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
         invoke,
         r#"
         import { FixedTime } from "luna.core";
-        luna.world.set(luna.world.singleton("luna.core"), FixedTime, { paused: true });
-        return luna.world.symbol("combat.damageable");
+        luna.registry.set(luna.registry.singleton("luna.core"), FixedTime, { paused: true });
+        return luna.registry.symbol("combat.damageable");
         "#,
     );
     let damageable = damageable.as_u64().expect("a symbol id") as u32;
@@ -74,8 +74,8 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     let read = format!(
         r#"
         import {{ Health, HitEvent }} from "game.combat";
-        const health = [{victim}, {untagged}, {outside}].map((e) => luna.world.get(e, Health).current);
-        const events = luna.world.events(HitEvent, 0);
+        const health = [{victim}, {untagged}, {outside}].map((e) => luna.registry.get(e, Health).current);
+        const events = luna.registry.events(HitEvent, 0);
         const hits = [];
         for (let i = 0; i < events.len; i++) {{
           hits.push([events.target(i), events.source(i), events.amount(i), events.health(i)]);
@@ -100,8 +100,8 @@ fn engine() -> App {
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
     app.add_module(luna_script::ScriptHost).unwrap();
-    let host = app.world.find_singleton(luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna_script::ScriptSettings>(host);
+    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    let settings = app.registry.get_mut::<luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
     app
 }
@@ -133,7 +133,7 @@ fn text_to_binary_to_text_gives_the_same_text() {
     let saved = app
         .invoke("scene.save", json!({ "root": root["root"] }))
         .unwrap();
-    // A save from the World has no comments to keep.
+    // A save from the Registry has no comments to keep.
     let uncommented: String = ZONE
         .lines()
         .filter(|l| !l.starts_with("//"))

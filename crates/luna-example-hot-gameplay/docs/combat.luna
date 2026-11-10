@@ -7,8 +7,8 @@ keywords = ["damage", "zone", "hazard", "health", "trap", "伤害区域"]
 goal = "Entities tagged `combat.damageable` with a `Health` lose health while they stand inside an area, and each hit is recorded."
 steps = [
     "Load a scene whose root is a sensor `RigidBody` with a `DamageZone` (damage per hit) and a repeating `luna-logic::Timer` (its period is the hit interval), and a child with the zone's shape blob.",
-    "Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags` (the symbol `luna.world.symbol(\"combat.damageable\")` returns in `script.eval`).",
-    "Step the simulation: targets inside lose `damage` health each time the timer fires, and `luna-example-gameplay::HitEvent` records each hit (read it with `luna.world.events(HitEvent, since)` in `script.eval`).",
+    "Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags` (the symbol `luna.registry.symbol(\"combat.damageable\")` returns in `script.eval`).",
+    "Step the simulation: targets inside lose `damage` health each time the timer fires, and `luna-example-gameplay::HitEvent` records each hit (read it with `luna.registry.events(HitEvent, since)` in `script.eval`).",
 ]
 refs = [
     luna-example-gameplay::DamageZone,

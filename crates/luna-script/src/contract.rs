@@ -1,13 +1,13 @@
 //! Contract modules: the JavaScript module named after a module (`luna.scene`) through which a
 //! script imports that module's component and channel handles and its API tables. Generated
-//! when the importing script module loads, from the World's descriptors and the providers'
+//! when the importing script module loads, from the Registry's descriptors and the providers'
 //! descriptions, so they always match the running modules.
 
 use std::collections::HashSet;
 
 use luna_app::ModuleExports;
 use luna_app::reflect::describe;
-use luna_ecs::World;
+use luna_ecs::Registry;
 use serde_json::{Value, json};
 
 /// What a contract module exports. Descriptors are JSON in the shape `component()` registers.
@@ -58,21 +58,21 @@ pub(crate) fn api_name(module: &str, table: &str) -> String {
 }
 
 impl ContractModule {
-    pub(crate) fn new(world: &World, exports: &ModuleExports) -> ContractModule {
+    pub(crate) fn new(registry: &Registry, exports: &ModuleExports) -> ContractModule {
         // shortcut: a second export with the same name is left out; prefix names if modules
         // start registering the same short name twice.
         let mut used = HashSet::new();
         let mut fresh = |name: String| used.insert(name.clone()).then_some(name);
         let owned = &exports.owned;
         let components = owned.components.iter().filter_map(|n| {
-            let id = world.component_id_by_name(n)?;
-            let desc = world.component_desc(id)?;
+            let id = registry.component_id_by_name(n)?;
+            let desc = registry.component_desc(id)?;
             Some((fresh(data_name(n))?, id.0, describe(desc)))
         });
         let components = components.collect();
         let channels = owned.channels.iter().filter_map(|n| {
-            let id = world.channel_id(n)?;
-            let desc = world.channel_desc(id)?;
+            let id = registry.channel_id(n)?;
+            let desc = registry.channel_desc(id)?;
             let record = describe(&desc.record);
             Some((fresh(data_name(n))?, id.0, record))
         });

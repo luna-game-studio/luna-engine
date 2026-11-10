@@ -4,5 +4,5 @@ disallowed-methods = [
     { path = "std::time::Instant::now", reason = "simulation reads FixedTime, not the wall clock" },
     { path = "std::time::SystemTime::now", reason = "simulation reads FixedTime, not the wall clock" },
     { path = "std::collections::HashMap::new", reason = "iteration order is random; use BTreeMap or a sorted Vec" },
-    { path = "rand::thread_rng", reason = "use luna_logic::Rng, seeded in the World", allow-invalid = true },
+    { path = "rand::thread_rng", reason = "use luna_logic::Rng, seeded in the Registry", allow-invalid = true },
 ]

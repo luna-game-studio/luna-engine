@@ -14,7 +14,7 @@ impl App {
     fn snapshot(&self) -> Vec<u8> {
         let mut buf = LunaBuf::default();
         assert_eq!(
-            unsafe { luna_world_snapshot(self.0, false, &mut buf) },
+            unsafe { luna_registry_snapshot(self.0, false, &mut buf) },
             LUNA_OK
         );
         // SAFETY: the library filled `buf` with `len` bytes.
@@ -38,13 +38,13 @@ impl Drop for App {
 }
 
 #[test]
-fn a_world_snapshot_from_c_restores_exactly_or_as_new_entities() {
+fn a_registry_snapshot_from_c_restores_exactly_or_as_new_entities() {
     let app = App::new();
     let rules = app.singleton("game.rules");
     let bytes = app.snapshot();
     assert_eq!(unsafe { luna_entity_despawn(app.0, rules) }, LUNA_OK);
 
-    let restore = |remap| unsafe { luna_world_restore(app.0, bytes.as_ptr(), bytes.len(), remap) };
+    let restore = |remap| unsafe { luna_registry_restore(app.0, bytes.as_ptr(), bytes.len(), remap) };
     assert_eq!(restore(false), LUNA_OK);
     assert_eq!(app.snapshot(), bytes);
     assert_eq!(app.singleton("game.rules"), rules);
@@ -57,7 +57,7 @@ fn a_world_snapshot_from_c_restores_exactly_or_as_new_entities() {
     );
 
     let junk = [1u8, 2, 3];
-    let s = unsafe { luna_world_restore(app.0, junk.as_ptr(), junk.len(), false) };
+    let s = unsafe { luna_registry_restore(app.0, junk.as_ptr(), junk.len(), false) };
     assert_eq!(s, LUNA_ERR_INVALID);
     assert_eq!(app.snapshot(), bytes);
 }

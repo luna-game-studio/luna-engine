@@ -26,7 +26,7 @@ use luna_app::{
     CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext, ModuleError,
     ModuleManifest, catalog_async, catalog_version, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, EventCursor, Stage, World};
+use luna_ecs::{Component, EventCursor, Stage, Registry};
 use serde_json::{Value, json};
 
 use protocol::Request;
@@ -91,8 +91,8 @@ impl Module for AgentLink {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let url = format!("ws://127.0.0.1:{}", self.port);
-        let world = ctx.world();
-        let results = world.channel_id(InvokeResult::NAME).unwrap();
+        let registry = ctx.registry();
+        let results = registry.channel_id(InvokeResult::NAME).unwrap();
         let link = Arc::new(Link {
             transport: transport::Transport::open(url.clone()),
             url,
@@ -100,7 +100,7 @@ impl Module for AgentLink {
                 current: None,
                 sent_version: 0,
                 pending: HashMap::new(),
-                results: world.channel_cursor(results),
+                results: registry.channel_cursor(results),
             }),
         });
         let l = link.clone();
@@ -135,13 +135,13 @@ impl Module for AgentLink {
 }
 
 /// Takes what the bridge sent since the last frame: greets new connections and queues requests.
-fn receive(link: &Link, world: &mut World) {
+fn receive(link: &Link, registry: &mut Registry) {
     let mut conn = link.conn.lock().unwrap();
     for event in link.transport.poll() {
         match event {
             Event::Connected(c) => {
                 conn.current = Some(c);
-                conn.sent_version = catalog_version(world);
+                conn.sent_version = catalog_version(registry);
                 conn.pending.clear();
                 let hello = protocol::hello(conn.sent_version);
                 link.transport.send(c, hello.to_string());
@@ -164,8 +164,8 @@ fn receive(link: &Link, world: &mut World) {
                 let queued = request.and_then(|r| {
                     let catalog = r == Request::Catalog;
                     let ticket = match r {
-                        Request::Catalog => catalog_async(world),
-                        Request::Invoke { id, args } => invoke_async(world, &id, args),
+                        Request::Catalog => catalog_async(registry),
+                        Request::Invoke { id, args } => invoke_async(registry, &id, args),
                     };
                     ticket
                         .map(|t| (t, catalog))
@@ -185,10 +185,10 @@ fn receive(link: &Link, world: &mut World) {
 }
 
 /// Answers the requests whose results arrived and announces a changed catalog.
-fn reply(link: &Link, world: &mut World) {
+fn reply(link: &Link, registry: &mut Registry) {
     let mut conn = link.conn.lock().unwrap();
     let results: Vec<(u64, Result<Value, CapError>)> = loop {
-        match world.read_events(&mut conn.results) {
+        match registry.read_events(&mut conn.results) {
             Ok(events) => break events.map(|e| invoke_result(&e)).collect(),
             Err(m) => eprintln!("the agent link missed {} invocation results", m.lost),
         }
@@ -208,7 +208,7 @@ fn reply(link: &Link, world: &mut World) {
         link.transport
             .send(c, protocol::reply(&id, result).to_string());
     }
-    let version = catalog_version(world);
+    let version = catalog_version(registry);
     if let Some(c) = conn.current
         && conn.sent_version != version
     {

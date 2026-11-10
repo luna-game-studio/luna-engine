@@ -18,7 +18,7 @@
 
 use luna_app::{DocFile, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    ChannelDesc, Component, Entity, EventCursor, QueryState, Stage, SystemDesc, World, component,
+    ChannelDesc, Component, Entity, EventCursor, QueryState, Stage, SystemDesc, Registry, component,
 };
 use luna_logic::{Tags, TimerFired};
 use luna_physics_module::TriggerEvent;
@@ -104,7 +104,7 @@ impl Module for CombatModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let w = ctx.world();
+        let w = ctx.registry();
         let health = w.register::<Health>();
         let zone = w.register::<DamageZone>();
         let inside = w.register::<Inside>();
@@ -180,13 +180,13 @@ impl Module for CombatModule {
     }
 }
 
-fn channel(w: &World, name: &str) -> luna_ecs::ChannelId {
+fn channel(w: &Registry, name: &str) -> luna_ecs::ChannelId {
     w.channel_id(name)
         .unwrap_or_else(|| panic!("a required module registers the `{name}` channel"))
 }
 
 /// The records after `cursor`, which moves past them; dropped ones are skipped.
-fn records<T: Component>(w: &World, cursor: &mut EventCursor) -> Vec<T> {
+fn records<T: Component>(w: &Registry, cursor: &mut EventCursor) -> Vec<T> {
     let events = match w.read_events(cursor) {
         Ok(events) => events,
         Err(_) => w

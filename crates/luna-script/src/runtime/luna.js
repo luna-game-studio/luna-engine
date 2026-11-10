@@ -718,8 +718,8 @@ raw.rebind = function (entities, columns, marks) {
   if (running) bindChunk(running, entities, columns, marks);
 };
 
-const world = Object.freeze({ get });
-const cx = Object.freeze({ world, commands, send, api: usedTable, invoke });
+const registry = Object.freeze({ get });
+const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));
 };
@@ -728,7 +728,7 @@ raw.serve = function (index, entry, input, output, exclusive) {
   const e = provided[index][entry];
   e.input.bytes.set(new Uint8Array(input));
   const out = {};
-  const cx = exclusive ? { world, commands, send, api: usedTable, out } : { world, out };
+  const cx = exclusive ? { registry, commands, send, api: usedTable, out } : { registry, out };
   const done = (ret) => {
     e.output.put(ret !== null && typeof ret === "object" ? ret : out);
     new Uint8Array(output).set(e.output.bytes);
@@ -750,8 +750,8 @@ globalThis.console = Object.freeze(console);
 
 // ---- script.eval ----
 
-/** The World as `script.eval` code sees it: reads, and writes applied at once. */
-const evalWorld = Object.freeze({
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+const evalRegistry = Object.freeze({
   get,
   /** The entities that have every component of `handles`. */
   query(...handles) {
@@ -782,7 +782,7 @@ raw.script_eval = async function (fn) {
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
-  const value = await fn(Object.freeze({ world: evalWorld, api: anyApi(), invoke, Status }));
+  const value = await fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }));
   return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
 };
 
@@ -808,7 +808,7 @@ raw.script_test = async function (tests, name) {
     return JSON.stringify(names);
   }
   const t = Object.freeze({
-    world: evalWorld,
+    registry: evalRegistry,
     api: anyApi(),
     invoke,
     /** Runs `n` frames of the App. */

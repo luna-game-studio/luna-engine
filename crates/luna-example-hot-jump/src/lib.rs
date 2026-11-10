@@ -1,4 +1,4 @@
-//! An example hot module reading input as World data: its fixed-step system `jump.count` reads
+//! An example hot module reading input as Registry data: its fixed-step system `jump.count` reads
 //! each action's `luna-platform-module::StepInput` and adds the presses of the `jump` action;
 //! the capability `jump.count` returns them and the number of steps that saw the action.
 

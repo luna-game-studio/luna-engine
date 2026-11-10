@@ -55,9 +55,9 @@ fn the_demo_imports_through_descriptions_and_its_second_start_imports_nothing() 
     let mut first = start(&root);
     let mut ids = vec![];
     first
-        .world
+        .registry
         .query::<(&Asset, &AssetId)>()
-        .for_each(&mut first.world, |(a, id)| {
+        .for_each(&mut first.registry, |(a, id)| {
             ids.push((id.to_string(), a.state))
         });
     ids.sort();
@@ -92,9 +92,9 @@ fn the_demo_imports_through_descriptions_and_its_second_start_imports_nothing() 
     assert_eq!(entries(&root), written, "every import came from the cache");
     let mut states = vec![];
     second
-        .world
+        .registry
         .query::<(&Asset, &AssetId)>()
-        .for_each(&mut second.world, |(a, id)| {
+        .for_each(&mut second.registry, |(a, id)| {
             states.push((id.to_string(), a.state))
         });
     states.sort();

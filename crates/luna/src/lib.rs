@@ -16,7 +16,7 @@ pub use luna_app::{
     ModuleManifest, Plugin,
 };
 pub use luna_ecs::{
-    Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, World, component,
+    Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, Registry, component,
 };
 pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
 pub use luna_platform_module::{PlatformFrame, PlatformHost, PlatformModule};
@@ -29,9 +29,9 @@ pub use {
 /// schedule and the invoke boundary. Returns false once something requested exit
 /// (`luna_platform_module::request_exit`).
 pub fn step(app: &mut App, frame: PlatformFrame) -> bool {
-    luna_platform_module::hand(&app.world, frame);
+    luna_platform_module::hand(&app.registry, frame);
     app.update();
-    !luna_platform_module::exit_requested(&app.world)
+    !luna_platform_module::exit_requested(&app.registry)
 }
 
 struct Runner {
@@ -43,7 +43,7 @@ impl luna_platform::PlatformApp for Runner {
     fn init(&mut self, platform: &mut luna_platform::Platform) {
         let window = platform.window().clone();
         let host = PlatformHost::new(Some(window), platform.services().clone());
-        luna_platform_module::attach(&self.app.world, &host);
+        luna_platform_module::attach(&self.app.registry, &host);
         self.host = Some(host);
     }
 

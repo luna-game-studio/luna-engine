@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 
 use luna_app::{Api, App};
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_physics_module::hair::{restore_hair_bytes, save_hair_bytes};
 use luna_physics_module::luna_physics::math::Quat;
 use luna_physics_module::query::{BodyPush, BodyRef, QUERY, RayQuery, ShapeQuery, query_api};
@@ -139,8 +139,8 @@ pub struct LunaPhysicsStats {
     pub steps: u64,
 }
 
-fn physics(world: &mut World) -> Res<luna_app::SlotMut<Physics>> {
-    luna_physics_module::physics_of_mut(world).map_or_else(
+fn physics(registry: &mut Registry) -> Res<luna_app::SlotMut<Physics>> {
+    luna_physics_module::physics_of_mut(registry).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -154,8 +154,8 @@ fn physics(world: &mut World) -> Res<luna_app::SlotMut<Physics>> {
 /// The query table, after a sync-in so the simulation holds every body the components
 /// describe.
 fn query(app: &mut App) -> Res<Api> {
-    physics(&mut app.world)?;
-    sync_in(&mut app.world);
+    physics(&mut app.registry)?;
+    sync_in(&mut app.registry);
     app.api(QUERY)
         .map_or_else(|| err(LUNA_ERR_FAILED, "luna.physics is not running"), Ok)
 }
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn luna_physics_create_body(
         let app = self::app(app)?;
         let d = *non_null(desc as *mut LunaPhysicsBodyDesc, "desc")?;
         non_null(out_entity, "out_entity")?;
-        physics(&mut app.world)?;
+        physics(&mut app.registry)?;
         let shape = shape_desc(d.shape, d.size)?;
         let motion = match d.motion_type {
             LUNA_MOTION_STATIC => MotionType::Static,
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn luna_physics_create_body(
         }
         body.num_velocity_steps_override = d.num_velocity_steps_override;
         body.num_position_steps_override = d.num_position_steps_override;
-        let e = spawn_body(&mut app.world, shape, body, transform, velocity)
+        let e = spawn_body(&mut app.registry, shape, body, transform, velocity)
             .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         put(out_entity, e.to_bits(), "out_entity")
     })
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn luna_physics_remove_body(app: *mut LunaApp, entity: u64
     guard(|| {
         let app = self::app(app)?;
         query(app)?;
-        remove_body(&mut app.world, self::entity(entity)?).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))
+        remove_body(&mut app.registry, self::entity(entity)?).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))
     })
 }
 
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn luna_physics_raycast(
         };
         let api = query(app)?;
         let h = queried(
-            query_api::raycast(&api, &app.world, &ray),
+            query_api::raycast(&api, &app.registry, &ray),
             "need a nonzero direction and max_distance >= 0",
         )?;
         let hit = h
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn luna_physics_shape_cast(
         };
         let api = query(app)?;
         let h = queried(
-            query_api::shape_cast(&api, &app.world, &q),
+            query_api::shape_cast(&api, &app.registry, &q),
             "need a valid shape, a finite position and a nonzero direction",
         )?;
         let hit = h.entity.map_or_else(LunaPhysicsShapeCastHit::default, |e| {
@@ -390,7 +390,7 @@ pub unsafe extern "C" fn luna_physics_get_body(
             entity: Some(self::entity(entity)?),
         };
         let b = queried(
-            query_api::get_body(&api, &app.world, &e),
+            query_api::get_body(&api, &app.registry, &e),
             "the entity has no physics body",
         )?;
         let info = LunaPhysicsBodyInfo {
@@ -436,12 +436,12 @@ pub unsafe extern "C" fn luna_physics_set_gravity(
 ) -> LunaStatus {
     guard(|| {
         let app = self::app(app)?;
-        physics(&mut app.world)?;
-        let single = app.world.singleton(PHYSICS);
-        let mut s = app.world.get::<PhysicsSettings>(single).copied();
+        physics(&mut app.registry)?;
+        let single = app.registry.singleton(PHYSICS);
+        let mut s = app.registry.get::<PhysicsSettings>(single).copied();
         let s = s.get_or_insert_with(PhysicsSettings::default);
         s.gravity = [x, y, z];
-        app.world.insert(single, (*s,));
+        app.registry.insert(single, (*s,));
         Ok(())
     })
 }
@@ -464,12 +464,12 @@ pub unsafe extern "C" fn luna_physics_set_debug_draw(
     guard(|| {
         let app = self::app(app)?;
         let args = json_arg(json, len, "json")?;
-        physics(&mut app.world)?;
-        let single = app.world.singleton(PHYSICS);
-        let now = app.world.get::<PhysicsDebugSettings>(single).copied();
+        physics(&mut app.registry)?;
+        let single = app.registry.singleton(PHYSICS);
+        let now = app.registry.get::<PhysicsDebugSettings>(single).copied();
         let new =
             (now.unwrap_or_default().with_json(&args)).or_else(|e| err(LUNA_ERR_INVALID, e))?;
-        app.world.insert(single, (new,));
+        app.registry.insert(single, (new,));
         Ok(())
     })
 }
@@ -496,7 +496,7 @@ pub unsafe extern "C" fn luna_physics_apply_impulse(
         };
         let api = query(app)?;
         queried(
-            query_api::apply_impulse(&api, &mut app.world, &push),
+            query_api::apply_impulse(&api, &mut app.registry, &push),
             "the entity has no dynamic body",
         )?;
         Ok(())
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn luna_physics_stats(
     guard(|| {
         let app = self::app(app)?;
         query(app)?;
-        let s = physics(&mut app.world)?.stats();
+        let s = physics(&mut app.registry)?.stats();
         let stats = LunaPhysicsStats {
             bodies: s.bodies,
             active_bodies: s.active_bodies,
@@ -543,10 +543,10 @@ pub unsafe extern "C" fn luna_physics_save_state(
         let app = self::app(app)?;
         non_null(out, "out")?;
         query(app)?;
-        let world = save_state(&app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
-        let hair = save_hair_bytes(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
-        let mut data = (world.len() as u64).to_le_bytes().to_vec();
-        data.extend(world);
+        let registry = save_state(&app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let hair = save_hair_bytes(&mut app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let mut data = (registry.len() as u64).to_le_bytes().to_vec();
+        data.extend(registry);
         data.extend(hair);
         put_buf(out, data)
     })
@@ -568,12 +568,12 @@ pub unsafe extern "C" fn luna_physics_restore_state(
     guard(|| {
         let app = self::app(app)?;
         let data = bytes(data, len, "data")?;
-        physics(&mut app.world)?;
+        physics(&mut app.registry)?;
         let cut = || Error(LUNA_ERR_INVALID, "the state is cut off".into());
         let (len, rest) = data.split_first_chunk::<8>().ok_or_else(cut)?;
         let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| cut())?;
-        let (world, hair) = rest.split_at_checked(len).ok_or_else(cut)?;
-        restore_state(&mut app.world, world).or_else(|e| err(LUNA_ERR_INVALID, e))?;
-        restore_hair_bytes(&mut app.world, hair).or_else(|e| err(LUNA_ERR_INVALID, e))
+        let (registry, hair) = rest.split_at_checked(len).ok_or_else(cut)?;
+        restore_state(&mut app.registry, registry).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        restore_hair_bytes(&mut app.registry, hair).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }

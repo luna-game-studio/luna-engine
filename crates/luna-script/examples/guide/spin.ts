@@ -1,7 +1,7 @@
 // An example script module, `game.spin`: every fixed step, entities with a `Spin` turn about
 // their Y axis.
 //
-// The module keeps nothing between calls: speeds and rotations live in the World.
+// The module keeps nothing between calls: speeds and rotations live in the Registry.
 
 import { component, f32, system } from "luna";
 import type { Chunk } from "luna";

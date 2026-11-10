@@ -40,7 +40,7 @@ use std::sync::Arc;
 use luna_app::{App, Build, ModuleError, ModuleManifest, Requirement};
 #[cfg(feature = "module")]
 use luna_app::{CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleState};
-use luna_ecs::World;
+use luna_ecs::Registry;
 use serde_json::Value;
 #[cfg(feature = "module")]
 use serde_json::json;
@@ -117,12 +117,12 @@ impl Module for ScriptHost {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let e = ctx.singleton();
-        let world = ctx.world();
-        world.register::<ScriptSettings>();
-        world.register_blob(SCRIPTS);
-        world.register_blob(EVAL_GRANTS);
-        if world.get::<ScriptSettings>(e).is_none() {
-            world.insert(e, (ScriptSettings::default(),));
+        let registry = ctx.registry();
+        registry.register::<ScriptSettings>();
+        registry.register_blob(SCRIPTS);
+        registry.register_blob(EVAL_GRANTS);
+        if registry.get::<ScriptSettings>(e).is_none() {
+            registry.insert(e, (ScriptSettings::default(),));
         }
         ctx.capability(
             CapabilityDesc {
@@ -185,7 +185,7 @@ impl Module for ScriptHost {
                               `await` works) run on QuickJS-NG in a fresh context. It imports \
                               `luna` and the contract module of any enabled module \
                               (`import { Transform } from \"luna.scene\"`) and gets `luna`: \
-                              `luna.world` reads and writes the World at once (get, query, \
+                              `luna.registry` reads and writes the Registry at once (get, query, \
                               events, blob, singleton, symbol, spawn, insert, set, remove, \
                               despawn, attach, detach, setBlob, send), `luna.api(table)` \
                               calls any API table, exclusive entries too, and \
@@ -214,7 +214,7 @@ impl Module for ScriptHost {
                         "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts" },
                         "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000 },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64 },
-                        "grants": { "type": "object", "description": "world_write, send and invoke lists, as in a manifest" },
+                        "grants": { "type": "object", "description": "registry_write, send and invoke lists, as in a manifest" },
                     },
                     "required": ["code"],
                 }),
@@ -224,11 +224,11 @@ impl Module for ScriptHost {
                 })),
                 examples: vec![
                     Example::new(
-                        json!({ "code": "return luna.world.query().length;" }),
+                        json!({ "code": "return luna.registry.query().length;" }),
                         "count the entities",
                     ),
                     Example::new(
-                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nreturn luna.world.get(luna.world.singleton(\"luna.script\"), ScriptSettings);" }),
+                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nreturn luna.registry.get(luna.registry.singleton(\"luna.script\"), ScriptSettings);" }),
                         "read a component through a contract module",
                     ),
                 ],
@@ -285,9 +285,9 @@ impl Module for ScriptHost {
 }
 
 /// The script host's settings, the defaults while it has none.
-pub fn settings(world: &World) -> ScriptSettings {
-    let e = world.find_singleton(MODULE);
-    e.and_then(|e| world.get::<ScriptSettings>(e).copied())
+pub fn settings(registry: &Registry) -> ScriptSettings {
+    let e = registry.find_singleton(MODULE);
+    e.and_then(|e| registry.get::<ScriptSettings>(e).copied())
         .unwrap_or_default()
 }
 
@@ -344,7 +344,7 @@ fn add(
         name: MODULE.into(),
         version: format!("^{}", env!("CARGO_PKG_VERSION")),
     });
-    let sandboxed = settings(&app.world).trust == TRUST_NONE;
+    let sandboxed = settings(&app.registry).trust == TRUST_NONE;
     if sandboxed {
         manifest.grants.modules = false;
         manifest.grants.io_write = false;
@@ -358,22 +358,22 @@ fn add(
 }
 
 /// Keeps `status` as module `module`'s entry in the `luna.script` singleton's blob.
-pub(crate) fn record(world: &mut World, module: &str, status: Value) {
-    let (Some(host), Some(blob)) = (world.find_singleton(MODULE), world.blob_id(SCRIPTS)) else {
+pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
+    let (Some(host), Some(blob)) = (registry.find_singleton(MODULE), registry.blob_id(SCRIPTS)) else {
         return;
     };
-    let old = world
+    let old = registry
         .blob(host, blob)
         .and_then(|b| serde_json::from_slice(b).ok());
     let mut all: serde_json::Map<String, Value> = old.unwrap_or_default();
     all.insert(module.to_string(), status);
     let bytes = serde_json::to_vec(&all).expect("JSON serializes");
-    world.set_blob(host, blob, bytes);
+    registry.set_blob(host, blob, bytes);
 }
 
 #[cfg(feature = "module")]
 fn list(app: &App) -> Vec<Value> {
-    let w = &app.world;
+    let w = &app.registry;
     let known = w.find_singleton(MODULE).zip(w.blob_id(SCRIPTS));
     let blob = known.and_then(|(e, b)| w.blob(e, b));
     let all: serde_json::Map<String, Value> = blob

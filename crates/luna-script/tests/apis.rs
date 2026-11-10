@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use common::*;
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Stage, World};
+use luna_ecs::{Stage, Registry};
 use serde_json::json;
 
 luna_ecs::component! {
@@ -158,7 +158,7 @@ fn a_script_calls_a_native_modules_api() {
         const Watch = component("t.watch::Watch", { of: entity, seen: u32 });
         export function load() {
           const c = api.use(counter);
-          // What the chunk entry reads of the World, the calling system declares.
+          // What the chunk entry reads of the Registry, the calling system declares.
           system({ name: "t.watch.look", query: { write: [Watch] }, reads: [Counter], run(chunk) {
             const w = chunk.write(Watch);
             for (let i = 0; i < chunk.len; i++) w.setSeen(i, c.value({ entity: w.of(i) }).value);
@@ -227,7 +227,7 @@ impl Module for Poker {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let api = ctx.api("t.boom.v1")?;
-        ctx.add_system(Stage::Update, "t.poker.poke", move |w: &mut World| {
+        ctx.add_system(Stage::Update, "t.poker.poke", move |w: &mut Registry| {
             let input = Number {
                 value: POKE.load(Ordering::Relaxed),
             };

@@ -40,7 +40,7 @@ fn has_capability(link: &EngineLink, id: &str) -> bool {
 }
 
 #[test]
-fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
+fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_registry() {
     let rt = Runtime::new().unwrap();
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
@@ -50,7 +50,7 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
     });
     assert!(has_capability(&link, "agent_link.get"));
 
-    app.world.intern("only.in.this.world");
+    app.registry.intern("only.in.this.registry");
     let bridge = link.clone();
     let call = rt.spawn(async move {
         bridge
@@ -64,7 +64,7 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
         value["symbols"]
             .as_array()
             .unwrap()
-            .contains(&json!("only.in.this.world"))
+            .contains(&json!("only.in.this.registry"))
     );
 }
 
@@ -172,7 +172,7 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
         rt.block_on(task).unwrap()
     };
 
-    let found = call("luna_search", json!({"query": "save world snapshot"}));
+    let found = call("luna_search", json!({"query": "save registry snapshot"}));
     let hits = &found.structured_content.unwrap()["hits"];
     assert_eq!(hits[0]["id"], "ecs.snapshot.save");
 

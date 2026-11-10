@@ -106,8 +106,8 @@ pub fn check_script_module(
 
 /// Runs the tests of script module `module` on every backend of [`backends`]: each `test_*`
 /// export of each `*.test.ts` and `*.test.js` file among `files` (the module's files by path),
-/// in a fresh App from `make_app`, which adds the module. A test is a function of `t`: `t.world`
-/// reads and writes the World at once (as `luna.world` does in `script.eval`), `t.api` and
+/// in a fresh App from `make_app`, which adds the module. A test is a function of `t`: `t.registry`
+/// reads and writes the Registry at once (as `luna.registry` does in `script.eval`), `t.api` and
 /// `t.invoke` call any API table and capability, `t.update(n)` runs `n` frames and `t.fixed(n)`
 /// `n` fixed steps, and `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`
 /// throw when they fail. Test files import the module's contract module by its name (and may

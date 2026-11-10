@@ -113,14 +113,14 @@ fn add_demo(app: &mut App) -> Result<(), ModuleError> {
     // The UI panel's rich text and video player name these by path; in the browser they load
     // from the pack here. The panel was built before them.
     for path in [PICTURE, FONT] {
-        if let Err(e) = luna::luna_scene::load_path(&mut app.world, path) {
+        if let Err(e) = luna::luna_scene::load_path(&mut app.registry, path) {
             return Err(ModuleError::Failed(format!("loading {path}: {e}")));
         }
     }
-    let clip = luna::luna_scene::load_path(&mut app.world, CLIP).ok();
-    let ui = app.world.find_singleton(DEMO_UI);
-    let video = ui.and_then(|s| app.world.get::<DemoUi>(s)?.video);
-    if let Some(v) = video.and_then(|v| app.world.get_mut::<UiVideo>(v)) {
+    let clip = luna::luna_scene::load_path(&mut app.registry, CLIP).ok();
+    let ui = app.registry.find_singleton(DEMO_UI);
+    let video = ui.and_then(|s| app.registry.get::<DemoUi>(s)?.video);
+    if let Some(v) = video.and_then(|v| app.registry.get_mut::<UiVideo>(v)) {
         v.stream = clip;
     }
     Ok(())
@@ -130,18 +130,18 @@ fn add_demo(app: &mut App) -> Result<(), ModuleError> {
 #[cfg(not(target_arch = "wasm32"))]
 fn import_sources(app: &mut App) -> Result<(), String> {
     let blob = app
-        .world
+        .registry
         .blob_id(SOURCE_BLOB)
         .ok_or("luna.assets is not loaded")?;
     for (path, bytes, description) in ASSETS {
         // The bytes go in as a blob: a JSON byte array of the sphere would be megabytes. The
         // id comes from the embedded description, since the browser has no project files.
-        let source = app.world.spawn_empty();
-        app.world.set_blob(source, blob, bytes.to_vec());
+        let source = app.registry.spawn_empty();
+        app.registry.set_blob(source, blob, bytes.to_vec());
         let id = description_id(description);
         let args = json!({ "path": path, "source": source.to_bits(), "id": id });
         let imported = app.invoke("asset.import", args);
-        app.world.despawn(source);
+        app.registry.despawn(source);
         imported.map_err(|e| format!("importing {path}: {e}"))?;
     }
     Ok(())

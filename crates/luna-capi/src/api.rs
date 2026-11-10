@@ -1,11 +1,11 @@
 //! API tables: per-frame calls into the modules that provide them.
 
-use luna_app::ApiWorld;
+use luna_app::ApiRegistry;
 
 use crate::*;
 
 /// Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its
-/// enabled provider with the whole World. `input_len` must be the entry's input size and
+/// enabled provider with the whole Registry. `input_len` must be the entry's input size and
 /// `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first
 /// bytes of `output`. `LUNA_ERR_NOT_FOUND` if no module provides the table or it has no such
 /// entry; otherwise the provider's status.
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn luna_api_call(
                 format!("no module provides API `{name}`"),
             );
         };
-        match handle.call_raw(entry, ApiWorld::Exclusive(&mut app.world), input, output) {
+        match handle.call_raw(entry, ApiRegistry::Exclusive(&mut app.registry), input, output) {
             s if s < 0 => err(s, format!("API `{name}` entry {entry} failed")),
             _ => Ok(()),
         }

@@ -121,16 +121,16 @@ pub fn script_paths() -> String {
                     uses.apis = [{name = \"check.p.v1\", minor = 0}]\n";
     luna::luna_script::load_files(&mut app, manifest, "u.js", [("u.js", USER)]).expect("the user");
     let r = app
-        .world
+        .registry
         .component_id_by_name("check.u::R")
         .expect("registered");
-    let e = app.world.spawn_raw(&[(r, &[0; 20])]).expect("a row");
+    let e = app.registry.spawn_raw(&[(r, &[0; 20])]).expect("a row");
     let args = serde_json::json!({ "entity": e.to_bits() });
     app.invoke("check_u.blob.set", args).expect("the blob set");
     for _ in 0..3 {
         app.update();
     }
-    let p = app.world.get_raw(e, r).expect("the row") as *const [u32; 5];
+    let p = app.registry.get_raw(e, r).expect("the row") as *const [u32; 5];
     // SAFETY: `check.u::R` is five u32s.
     let [doubled, events, _, blob, named] = unsafe { *p };
     serde_json::json!({ "doubled": doubled, "events": events, "blob": blob, "named": named })
@@ -149,17 +149,17 @@ pub fn script_memory_growth() -> String {
     luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
         .expect("the growth script module");
     let x = app
-        .world
+        .registry
         .component_id_by_name("grow::X")
         .expect("registered");
     let rows: Vec<_> = (0..1000)
-        .map(|_| app.world.spawn_raw(&[(x, &[0; 4])]).expect("a row"))
+        .map(|_| app.registry.spawn_raw(&[(x, &[0; 4])]).expect("a row"))
         .collect();
     let pages = core::arch::wasm32::memory_size(0);
     app.update();
     let grew = core::arch::wasm32::memory_size(0) > pages;
     let written = rows.iter().filter(|&&e| {
-        let p = app.world.get_raw(e, x).expect("a row") as *const f32;
+        let p = app.registry.get_raw(e, x).expect("a row") as *const f32;
         // SAFETY: the row's `grow::X` is one f32.
         unsafe { *p == 1.0 }
     });
@@ -178,16 +178,16 @@ pub fn script_gate() -> String {
     let manifest = "[module gate]\nversion = \"0.1.0\"\n";
     luna::luna_script::load_files(&mut app, manifest, "gate.js", [("gate.js", GATE)])
         .expect("the gate script module");
-    let id = |name| app.world.component_id_by_name(name).expect("registered");
+    let id = |name| app.registry.component_id_by_name(name).expect("registered");
     let (p, v) = (id("gate::P"), id("gate::V"));
     let vel: Vec<u8> = [1.0f32, 2.0, 3.0]
         .iter()
         .flat_map(|f| f.to_ne_bytes())
         .collect();
-    let first = app.world.spawn_raw(&[(p, &[0; 12]), (v, &vel)]);
+    let first = app.registry.spawn_raw(&[(p, &[0; 12]), (v, &vel)]);
     let first = first.expect("a row");
     for _ in 1..100_000 {
-        app.world
+        app.registry
             .spawn_raw(&[(p, &[0; 12]), (v, &vel)])
             .expect("a row");
     }
@@ -204,7 +204,7 @@ pub fn script_gate() -> String {
         })
         .collect();
     batches.sort_by(f64::total_cmp);
-    let x = app.world.get_raw(first, p).expect("a position") as *const f32;
+    let x = app.registry.get_raw(first, p).expect("a position") as *const f32;
     let listed = app.invoke("script.list", serde_json::json!({}));
     let backend = listed.ok().map(|l| l["scripts"][0]["backend"].clone());
     serde_json::json!({
@@ -315,8 +315,8 @@ pub fn script_tests() -> String {
             let args = serde_json::json!({ "count": 300 });
             app.invoke("orbit.spawn", args).expect("bodies");
             app.run_fixed(200);
-            let root = app.world.find_singleton("example.orbit");
-            let tree = app.world.snapshot_tree(root.expect("the orbit"));
+            let root = app.registry.find_singleton("example.orbit");
+            let tree = app.registry.snapshot_tree(root.expect("the orbit"));
             let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
             let hash = tree
                 .expect("a snapshot")

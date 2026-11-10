@@ -87,7 +87,7 @@ returns = "int32_t"
 since = "2.0"
 
 [entry get kind=host_function]
-summary = "Copies a component out of the World."
+summary = "Copies a component out of the Registry."
 params = [
     {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
     {name = entity, type = uint64_t, summary = "The entity id."},

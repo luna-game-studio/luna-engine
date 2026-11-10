@@ -24,7 +24,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext,
     ModuleError, ModuleManifest, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, EventCursor, Stage, World};
+use luna_ecs::{Component, EventCursor, Stage, Registry};
 use serde_json::{Value, json};
 
 pub const MODULE: &str = "luna.docs_http";
@@ -83,12 +83,12 @@ impl Module for DocsHttp {
         })?;
         let url = server.url();
         eprintln!("{MODULE}: the docs are at {url}");
-        let world = ctx.world();
-        let results = world.channel_id(InvokeResult::NAME).unwrap();
+        let registry = ctx.registry();
+        let results = registry.channel_id(InvokeResult::NAME).unwrap();
         let queue = Mutex::new(Queue {
             calls,
             pending: HashMap::new(),
-            results: world.channel_cursor(results),
+            results: registry.channel_cursor(results),
         });
         let server = Arc::new(server);
         ctx.capability(
@@ -119,10 +119,10 @@ impl Module for DocsHttp {
 
 /// Hands results that arrived from the last boundary back to their requests and queues the
 /// calls that came in since. Idle, it only finds the call queue empty.
-fn serve(q: &mut Queue, world: &mut World) {
+fn serve(q: &mut Queue, registry: &mut Registry) {
     if !q.pending.is_empty() {
         let results: Vec<(u64, Result<Value, CapError>)> = loop {
-            match world.read_events(&mut q.results) {
+            match registry.read_events(&mut q.results) {
                 Ok(events) => break events.map(|e| invoke_result(&e)).collect(),
                 Err(m) => eprintln!("{MODULE} missed {} invocation results", m.lost),
             }
@@ -136,9 +136,9 @@ fn serve(q: &mut Queue, world: &mut World) {
     while let Ok(call) = q.calls.try_recv() {
         if q.pending.is_empty() {
             // Results posted while nothing waited belong to others; skip them unread.
-            q.results = world.channel_cursor(q.results.channel);
+            q.results = registry.channel_cursor(q.results.channel);
         }
-        match invoke_async(world, call.id, call.args) {
+        match invoke_async(registry, call.id, call.args) {
             Ok(ticket) => {
                 q.pending.insert(ticket, call.reply);
             }

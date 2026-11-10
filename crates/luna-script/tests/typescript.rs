@@ -100,11 +100,11 @@ impl Module for Provider {
             { "name": "pos", "offset": 4, "kind": "u8", "count": 3 }] });
         let hurt = json!({ "record": { "name": "t-prov::Hurt", "size": 4, "align": 4, "fields": [
             { "name": "amount", "offset": 0, "kind": "f32", "count": 1 }] }, "capacity": 16, "payload_bytes": 0 });
-        let world = ctx.world();
-        world
+        let registry = ctx.registry();
+        registry
             .register_dynamic(parse_descriptor(&health).unwrap())
             .unwrap();
-        world
+        registry
             .register_channel(parse_channel(&hurt).unwrap())
             .unwrap();
         ctx.provide_api(STATS, |_| luna_abi::status::OK)
@@ -186,9 +186,9 @@ export function load(): void {
         scale: [1.0, 2.0, 1.0],
         ..luna_scene::Transform::IDENTITY
     };
-    let e = app.world.spawn((t,));
+    let e = app.registry.spawn((t,));
     let seen = id(&app, "t.seen::Seen");
-    app.world.insert_raw(e, &[(seen, &[0; 4][..])]).unwrap();
+    app.registry.insert_raw(e, &[(seen, &[0; 4][..])]).unwrap();
 
     app.update();
 

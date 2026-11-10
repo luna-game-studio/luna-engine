@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's TypeScript runs at the invoke boundary in a fresh sandboxed
-//! context, with the World, every API table and the capabilities its grants open.
+//! context, with the Registry, every API table and the capabilities its grants open.
 
 mod common;
 
@@ -108,12 +108,12 @@ fn eval_spawns_reads_back_and_returns_json() {
         &mut app,
         r#"
         import { Transform } from "luna.scene";
-        const e: number = luna.world.spawn([[Transform, { translation: [1, 2, 3] }]]);
-        luna.world.set(e, Transform, { scale: [2, 2, 2] });
+        const e: number = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
+        luna.registry.set(e, Transform, { scale: [2, 2, 2] });
         console.log("spawned", e);
         console.warn({ big: 5n > 4n });
         await Promise.resolve();
-        return { e, t: luna.world.get(e, Transform), found: luna.world.query(Transform).includes(e), big: 5n };
+        return { e, t: luna.registry.get(e, Transform), found: luna.registry.query(Transform).includes(e), big: 5n };
         "#,
     )
     .unwrap();
@@ -128,7 +128,7 @@ fn eval_spawns_reads_back_and_returns_json() {
         out["logs"],
         json!([format!("spawned {}", value["e"]), "warn: {\"big\":true}"])
     );
-    let t = app.world.get::<luna_scene::Transform>(e).unwrap();
+    let t = app.registry.get::<luna_scene::Transform>(e).unwrap();
     assert_eq!((t.translation, t.scale), ([1.0, 2.0, 3.0], [2.0; 3]));
 }
 
@@ -208,7 +208,7 @@ fn eval_invokes_capabilities_that_change_the_engine_only_when_its_grants_name_th
 }
 
 #[test]
-fn eval_cannot_restore_a_world_snapshot_even_with_the_ecs_area_named() {
+fn eval_cannot_restore_a_registry_snapshot_even_with_the_ecs_area_named() {
     let mut app = eval_app();
     let grants = json!({ "grants": { "invoke": ["ecs"] } });
 
@@ -232,12 +232,12 @@ fn eval_cannot_write_outputs_or_managed_components() {
 
     for code in [
         format!(
-            r#"import {{ Out }} from "t.data"; luna.world.insert({bits}, Out, {{ value: 1 }});"#
+            r#"import {{ Out }} from "t.data"; luna.registry.insert({bits}, Out, {{ value: 1 }});"#
         ),
         format!(
-            r#"import {{ Man }} from "t.data"; luna.world.insert({bits}, Man, {{ value: 1 }});"#
+            r#"import {{ Man }} from "t.data"; luna.registry.insert({bits}, Man, {{ value: 1 }});"#
         ),
-        r#"import { Out } from "t.data"; luna.world.spawn([[Out, { value: 1 }]]);"#.into(),
+        r#"import { Out } from "t.data"; luna.registry.spawn([[Out, { value: 1 }]]);"#.into(),
     ] {
         let r = eval(&mut app, &code).unwrap_err();
         assert_eq!(r.status(), status::DENIED, "{code}: {r}");
@@ -245,7 +245,7 @@ fn eval_cannot_write_outputs_or_managed_components() {
     }
     let wrote = eval(
         &mut app,
-        &format!(r#"import {{ N }} from "t.data"; luna.world.set({bits}, N, {{ value: 9 }});"#),
+        &format!(r#"import {{ N }} from "t.data"; luna.registry.set({bits}, N, {{ value: 9 }});"#),
     );
     assert!(wrote.is_ok(), "{wrote:?}");
     assert_eq!(u32_of(&app, e, "t.data::N"), Some(9));
@@ -259,7 +259,7 @@ fn eval_repairs_the_data_of_a_module_that_is_not_running() {
     app.disable_module("t.data").unwrap();
 
     let code = format!(
-        r#"import {{ N }} from "t.data"; luna.world.set({}, N, {{ value: 7 }});"#,
+        r#"import {{ N }} from "t.data"; luna.registry.set({}, N, {{ value: 7 }});"#,
         e.to_bits()
     );
     let wrote = eval(&mut app, &code);
@@ -274,14 +274,14 @@ fn eval_grants_are_intersected_with_the_policy() {
     data_module(&mut app, "t.b");
     set_eval_grants(
         &mut app,
-        json!({ "world_write": ["t.a", "t.b"], "invoke": ["script"] }),
+        json!({ "registry_write": ["t.a", "t.b"], "invoke": ["script"] }),
     );
     let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
     let bits = e.to_bits();
     let write = |m: &str| {
-        format!(r#"import {{ N }} from "{m}"; luna.world.set({bits}, N, {{ value: 3 }});"#)
+        format!(r#"import {{ N }} from "{m}"; luna.registry.set({bits}, N, {{ value: 3 }});"#)
     };
-    let granted = |w: &[&str]| json!({ "grants": { "world_write": w, "invoke": ["*"] } });
+    let granted = |w: &[&str]| json!({ "grants": { "registry_write": w, "invoke": ["*"] } });
 
     // The policy alone: what it opens.
     assert!(eval(&mut app, &write("t.a")).is_ok());
@@ -293,7 +293,7 @@ fn eval_grants_are_intersected_with_the_policy() {
     let r = eval_with(&mut app, &write("t.b"), granted(&["t.a"])).unwrap_err();
     assert_eq!(r.status(), status::DENIED, "{r}");
     assert!(eval_with(&mut app, &write("t.b"), granted(&["*"])).is_ok());
-    set_eval_grants(&mut app, json!({ "world_write": ["t.a"] }));
+    set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
     let r = eval_with(&mut app, &write("t.b"), granted(&["*"])).unwrap_err();
     assert_eq!(r.status(), status::DENIED, "{r}");
     let r = eval_with(
@@ -312,9 +312,9 @@ fn eval_cannot_change_the_script_hosts_singleton() {
     let mut app = eval_app();
 
     for code in [
-        r#"luna.world.despawn(luna.world.singleton("luna.script"));"#,
+        r#"luna.registry.despawn(luna.registry.singleton("luna.script"));"#,
         r#"import { blob } from "luna";
-           luna.world.setBlob(luna.world.singleton("luna.script"), blob("luna-script::eval_grants"),
+           luna.registry.setBlob(luna.registry.singleton("luna.script"), blob("luna-script::eval_grants"),
              new Uint8Array([123, 125]));"#,
     ] {
         let r = eval(&mut app, code).unwrap_err();
@@ -334,7 +334,7 @@ fn a_looping_eval_ends_with_limit_and_keeps_earlier_writes() {
         &mut app,
         &format!(
             r#"import {{ N }} from "t.data";
-               luna.world.set({bits}, N, {{ value: 7 }});
+               luna.registry.set({bits}, N, {{ value: 7 }});
                for (;;) {{}}"#
         ),
         json!({ "fuel": 1_000_000 }),
@@ -355,7 +355,7 @@ fn an_eval_error_names_its_line() {
     assert_eq!(r.status(), status::PANIC, "{r}");
     assert!(r.message().contains("Error: no 1"), "{r}");
     assert!(r.message().contains("eval.ts:2:"), "{r}");
-    let r = eval(&mut app, "return luna.world.get(1, 2)").unwrap_err();
+    let r = eval(&mut app, "return luna.registry.get(1, 2)").unwrap_err();
     assert_eq!(r.status(), status::INVALID, "{r}");
 }
 

@@ -1,4 +1,4 @@
-//! The demo's simulation is deterministic: the World after 600 fixed steps of the scene and the
+//! The demo's simulation is deterministic: the Registry after 600 fixed steps of the scene and the
 //! advanced physics scene is the same byte for byte on 1 and on 8 threads.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -22,15 +22,15 @@ fn demo() -> App {
 
 /// Builds `scripts/advanced_scene.ts` with one `script.eval`.
 fn build_advanced_scene(app: &mut App) {
-    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.registry.get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
     let code = include_str!("../scripts/advanced_scene.ts");
-    let grants = json!({ "world_write": ["*"], "invoke": ["physics"] });
+    let grants = json!({ "registry_write": ["*"], "invoke": ["physics"] });
     app.invoke("script.eval", json!({ "code": code, "grants": grants }))
         .unwrap();
 }
-/// The World's snapshot after `STEPS` fixed steps on a pool of `threads`.
+/// The Registry's snapshot after `STEPS` fixed steps on a pool of `threads`.
 fn snapshot_after_steps(threads: usize) -> Vec<u8> {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -41,7 +41,7 @@ fn snapshot_after_steps(threads: usize) -> Vec<u8> {
         app.update();
         build_advanced_scene(&mut app);
         app.run_fixed(STEPS);
-        app.world.snapshot(true)
+        app.registry.snapshot(true)
     })
 }
 
@@ -52,7 +52,7 @@ fn hash(bytes: &[u8]) -> u64 {
 }
 
 #[test]
-fn six_hundred_fixed_steps_give_the_same_world_on_1_and_8_threads() {
+fn six_hundred_fixed_steps_give_the_same_registry_on_1_and_8_threads() {
     let one = snapshot_after_steps(1);
     let eight = snapshot_after_steps(8);
     let first_difference = one.iter().zip(&eight).position(|(a, b)| a != b);

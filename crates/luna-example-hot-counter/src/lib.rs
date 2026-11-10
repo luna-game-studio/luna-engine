@@ -14,7 +14,7 @@
 //! `counter::Gain` of the `counter.input` singleton. Its manifest is `counter.luna`.
 //!
 //! Its statics are caches: ids looked up again at every load, and the sum one `counter.total.get`
-//! gathers from its chunks. Counters, events and labels live in the World.
+//! gathers from its chunks. Counters, events and labels live in the Registry.
 //!
 //! Builds as a native `cdylib` (and an `rlib`). The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature

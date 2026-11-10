@@ -17,7 +17,7 @@ fn check(app: &App, file: &str) -> Result<(), String> {
         .join(file);
     let text = std::fs::read_to_string(path).unwrap();
     let doc = luna_format::parse(&text).unwrap();
-    read_scene(&app.world, &doc, &Codecs::new(), &|_| None)
+    read_scene(&app.registry, &doc, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
@@ -47,7 +47,7 @@ fn the_examples_check_with_only_scene_and_assets_loaded_after_a_run_with_every_m
     offline.add_module(AssetsModule::default()).unwrap();
     assert!(
         offline
-            .world
+            .registry
             .component_id_by_name("luna-physics-module::RigidBody")
             .is_none()
     );

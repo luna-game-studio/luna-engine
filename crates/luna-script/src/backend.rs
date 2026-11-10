@@ -32,7 +32,7 @@ const PRUNE: &str = r#"(() => {
   const time = "the luna-ecs::Time or luna-ecs::FixedTime clock (chunk.dt, chunk.step)";
   for (const [name, use] of [
     ["Date", time], ["performance", time], ["setTimeout", "a system"], ["setInterval", "a system"],
-    ["WeakRef", "World data"], ["FinalizationRegistry", "World data"],
+    ["WeakRef", "Registry data"], ["FinalizationRegistry", "Registry data"],
     ["SharedArrayBuffer", "ArrayBuffer"], ["Atomics", null], ["eval", null], ["Function", null],
   ]) {
     delete globalThis[name];

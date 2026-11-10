@@ -107,21 +107,21 @@ fn the_demo_runs_from_its_web_pack_alone() {
         "the script module from the pack"
     );
     let mut names = vec![];
-    let w = &mut app.world;
+    let w = &mut app.registry;
     w.query::<&Name>().for_each(w, |n| names.push(n.name));
     let named = |n: &str| {
         names
             .iter()
-            .any(|&s| app.world.symbol_name(Symbol(s)) == Some(n))
+            .any(|&s| app.registry.symbol_name(Symbol(s)) == Some(n))
     };
     assert!(named("ground_paint"), "the main scene is loaded");
     let mut kinds = vec![];
-    let w = &mut app.world;
+    let w = &mut app.registry;
     w.query::<&Asset>()
         .for_each(w, |a| kinds.push((a.kind, a.state)));
     let imports = kinds
         .iter()
-        .filter(|(k, s)| app.world.symbol_name(Symbol(*k)) == Some("import") && *s == Asset::READY);
+        .filter(|(k, s)| app.registry.symbol_name(Symbol(*k)) == Some("import") && *s == Asset::READY);
     assert!(
         imports.count() >= 3,
         "the meshes and the texture: {kinds:?}"

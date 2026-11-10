@@ -26,7 +26,7 @@ struct Socket {
 }
 
 thread_local! {
-    // A WebSocket cannot leave the page's thread, so it lives here rather than in the World.
+    // A WebSocket cannot leave the page's thread, so it lives here rather than in the Registry.
     static SOCKET: RefCell<Option<Socket>> = const { RefCell::new(None) };
 }
 

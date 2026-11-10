@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use luna_app::{
     App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{ComponentId, QueryState, SystemDesc, SystemId, World};
+use luna_ecs::{ComponentId, QueryState, SystemDesc, SystemId, Registry};
 use serde_json::{Value, json};
 
 use crate::ecs::{ChunkFn, run_chunks};
@@ -94,8 +94,8 @@ struct CState {
     created: Vec<ComponentId>,
 }
 
-pub(crate) fn created_by_c(world: &World, id: ComponentId) -> bool {
-    state_of(world).created.contains(&id)
+pub(crate) fn created_by_c(registry: &Registry, id: ComponentId) -> bool {
+    state_of(registry).created.contains(&id)
 }
 
 pub(crate) fn note_created(app: &mut App, id: ComponentId) {
@@ -104,16 +104,16 @@ pub(crate) fn note_created(app: &mut App, id: ComponentId) {
 
 /// Runs `f` inside the open C module when there is one, so what it registers belongs to that
 /// module's contract; otherwise on the bare App.
-pub(crate) fn in_open_module<R>(app: &mut App, f: impl FnOnce(&mut World) -> R) -> R {
+pub(crate) fn in_open_module<R>(app: &mut App, f: impl FnOnce(&mut Registry) -> R) -> R {
     let open = state(app).current.clone();
     match open.filter(|name| app.module_state(name) == Some(ModuleState::Enabled)) {
-        Some(name) => (app.with_module(&name, |ctx| f(ctx.world())))
+        Some(name) => (app.with_module(&name, |ctx| f(ctx.registry())))
             .expect("an enabled module takes registrations"),
-        None => f(&mut app.world),
+        None => f(&mut app.registry),
     }
 }
 
-/// Every App's `CState`, by World id. Held only for one statement or a short block.
+/// Every App's `CState`, by Registry id. Held only for one statement or a short block.
 static STATES: Mutex<Vec<(u64, CState)>> = Mutex::new(Vec::new());
 
 struct StateGuard(std::sync::MutexGuard<'static, Vec<(u64, CState)>>, usize);
@@ -131,12 +131,12 @@ impl std::ops::DerefMut for StateGuard {
     }
 }
 
-fn state_of(world: &World) -> StateGuard {
+fn state_of(registry: &Registry) -> StateGuard {
     let mut all = STATES.lock().unwrap_or_else(|e| e.into_inner());
-    let i = match all.iter().position(|(id, _)| *id == world.id()) {
+    let i = match all.iter().position(|(id, _)| *id == registry.id()) {
         Some(i) => i,
         None => {
-            all.push((world.id(), CState::default()));
+            all.push((registry.id(), CState::default()));
             all.len() - 1
         }
     };
@@ -144,13 +144,13 @@ fn state_of(world: &World) -> StateGuard {
 }
 
 fn state(app: &App) -> StateGuard {
-    state_of(&app.world)
+    state_of(&app.registry)
 }
 
 /// Forgets `app`'s C-side bookkeeping; `luna_app_destroy` calls it.
 pub(crate) fn drop_state(app: &App) {
     let mut all = STATES.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|(id, _)| *id != app.world.id());
+    all.retain(|(id, _)| *id != app.registry.id());
 }
 
 /// A module whose systems and capabilities come from C; `load` registers them again.
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn luna_module_enable(
     guard(|| Ok(self::app(app)?.enable_module(text(name, name_len, "name")?)?))
 }
 
-/// Disables a module: removes its systems and capabilities, keeps World data.
+/// Disables a module: removes its systems and capabilities, keeps Registry data.
 ///
 /// # Safety
 /// `app` must be a live App; `name` must point to `name_len` bytes.
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn luna_module_disable(
 }
 
 /// Loads a hot module from a native shared library, enables it and writes its name
-/// to `out_name`. World data registered by an earlier load of the same module is reused.
+/// to `out_name`. Registry data registered by an earlier load of the same module is reused.
 ///
 /// # Safety
 /// `app` must be a live App; `path` must point to `path_len` bytes; `out_name` must be valid.
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn luna_module_load_hot(
     })
 }
 
-/// Unloads a module: its systems and capabilities go away (and a hot module's code), World
+/// Unloads a module: its systems and capabilities go away (and a hot module's code), Registry
 /// data stays.
 ///
 /// # Safety

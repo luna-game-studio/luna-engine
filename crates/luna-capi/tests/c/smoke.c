@@ -389,11 +389,11 @@ static int blobs_and_events(void) {
     CHECK(luna_entity_spawn(app, NULL, 0, NULL, 0, &kept) == LUNA_OK);
     CHECK(luna_blob_set(app, kept, text, (const uint8_t *)"hi", 2) == LUNA_OK);
     LunaBuf snap = {0};
-    CHECK(luna_world_snapshot(app, true, &snap) == LUNA_OK && snap.len > 0);
+    CHECK(luna_registry_snapshot(app, true, &snap) == LUNA_OK && snap.len > 0);
     CHECK(luna_entity_despawn(app, kept) == LUNA_OK);
-    CHECK(luna_world_restore(app, snap.ptr, snap.len, false) == LUNA_OK);
+    CHECK(luna_registry_restore(app, snap.ptr, snap.len, false) == LUNA_OK);
     CHECK(luna_blob_get(app, kept, text, &bytes, &len) == LUNA_OK && len == 2);
-    CHECK(luna_world_restore(app, snap.ptr, 3, false) == LUNA_ERR_INVALID);
+    CHECK(luna_registry_restore(app, snap.ptr, 3, false) == LUNA_ERR_INVALID);
     CHECK(luna_buf_free(&snap) == LUNA_OK);
     CHECK(luna_app_destroy(app) == LUNA_OK);
     return 0;

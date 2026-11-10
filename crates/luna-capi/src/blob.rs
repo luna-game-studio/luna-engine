@@ -2,14 +2,14 @@
 
 use std::ffi::c_char;
 
-use luna_ecs::{BlobId, Entity, World};
+use luna_ecs::{BlobId, Entity, Registry};
 
 use crate::module::in_open_module;
 use crate::*;
 
-fn live(world: &World, bits: u64) -> Res<Entity> {
+fn live(registry: &Registry, bits: u64) -> Res<Entity> {
     match Entity::from_bits(bits) {
-        Some(e) if world.contains(e) => Ok(e),
+        Some(e) if registry.contains(e) => Ok(e),
         _ => err(LUNA_ERR_NOT_FOUND, format!("entity {bits} does not exist")),
     }
 }
@@ -51,9 +51,9 @@ pub unsafe extern "C" fn luna_blob_get(
     out_len: *mut usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &self::app(app)?.world;
-        let e = live(world, entity)?;
-        let Some(b) = world.blob(e, BlobId(blob)) else {
+        let registry = &self::app(app)?.registry;
+        let e = live(registry, entity)?;
+        let Some(b) = registry.blob(e, BlobId(blob)) else {
             return err(
                 LUNA_ERR_NOT_FOUND,
                 format!("entity {entity} holds no blob {blob}"),
@@ -77,10 +77,10 @@ pub unsafe extern "C" fn luna_blob_set(
     len: usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        let e = live(world, entity)?;
+        let registry = &mut self::app(app)?.registry;
+        let e = live(registry, entity)?;
         let bytes = bytes(data, len, "data")?;
-        if !world.set_blob(e, BlobId(blob), bytes) {
+        if !registry.set_blob(e, BlobId(blob), bytes) {
             return err(
                 LUNA_ERR_NOT_FOUND,
                 format!("blob id {blob} is not registered"),

@@ -2,11 +2,11 @@ use std::sync::{Arc, Mutex};
 
 use luna::{
     App, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame, PlatformModule, Stage,
-    Time, World, step,
+    Time, Registry, step,
 };
 use luna_platform::Instant;
 
-type Run = Box<dyn FnMut(&mut World) + Send>;
+type Run = Box<dyn FnMut(&mut Registry) + Send>;
 
 /// A module with one exclusive system, the way a game adds its frame code.
 struct OneSystem(Stage, Option<Run>);
@@ -22,7 +22,7 @@ impl Module for OneSystem {
     }
 }
 
-fn with_system(stage: Stage, run: impl FnMut(&mut World) + Send + 'static) -> App {
+fn with_system(stage: Stage, run: impl FnMut(&mut Registry) + Send + 'static) -> App {
     let mut app = App::new();
     app.add_module(PlatformModule).unwrap();
     app.add_module(OneSystem(stage, Some(Box::new(run))))

@@ -13,7 +13,7 @@ fn the_demo_frame_graph_builds_in_at_most_30_microseconds() {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let renderer = luna_renderer::renderer_handle(&app.world).unwrap();
+    let renderer = luna_renderer::renderer_handle(&app.registry).unwrap();
     let mut times = vec![];
     for frame in 0..300 {
         app.update();

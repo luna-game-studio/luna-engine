@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use luna_app::reflect;
 use luna_ecs::{
     Access, Commands, ComponentDesc, ComponentFlags, ComponentId, Entity, QueryDesc, QueryState,
-    RawChunk, Stage, SystemDesc, World,
+    RawChunk, Stage, SystemDesc, Registry,
 };
 
 use crate::module::{
@@ -79,7 +79,7 @@ pub struct LunaCommands<'a> {
 pub(crate) struct Reach {
     /// Only read while the query runs: no structural change happens then, and `readable` never
     /// holds a component the query writes, whose other rows may be written meanwhile.
-    world: *const World,
+    registry: *const Registry,
     /// By component id: declared read (query read terms, `reads`, `writes`), not written by the
     /// query.
     readable: Vec<bool>,
@@ -88,19 +88,19 @@ pub(crate) struct Reach {
     sends: Vec<bool>,
 }
 
-// SAFETY: `world` is only read, while the system's query runs and nothing writes what it reads.
+// SAFETY: `registry` is only read, while the system's query runs and nothing writes what it reads.
 unsafe impl Send for Reach {}
 unsafe impl Sync for Reach {}
 
 impl Reach {
-    fn new(world: &World, desc: &SystemDesc) -> Reach {
+    fn new(registry: &Registry, desc: &SystemDesc) -> Reach {
         let written = declared_writes(desc);
         let query_reads = desc.query.terms.iter().filter_map(|t| match *t {
             Access::Read(id) => Some(id),
             _ => None,
         });
         let declared: Vec<ComponentId> = query_reads.chain(desc.reads.iter().copied()).collect();
-        let readable = world
+        let readable = registry
             .components()
             .map(|(id, _)| {
                 let query_writes =
@@ -112,23 +112,23 @@ impl Reach {
             .collect();
         let channels = |ids: &[luna_ecs::ChannelId]| {
             (0..)
-                .map_while(|i| world.channel_desc(luna_ecs::ChannelId(i)).map(|_| i))
+                .map_while(|i| registry.channel_desc(luna_ecs::ChannelId(i)).map(|_| i))
                 .map(|i| ids.contains(&luna_ecs::ChannelId(i)))
                 .collect()
         };
         Reach {
-            world,
+            registry,
             readable,
             reads_events: channels(&desc.reads_events),
             sends: channels(&desc.sends),
         }
     }
 
-    /// The World, if `allowed` says the declaration covers the access.
-    fn world(&self, allowed: &[bool], id: u32, what: &str) -> Res<&World> {
+    /// The Registry, if `allowed` says the declaration covers the access.
+    fn registry(&self, allowed: &[bool], id: u32, what: &str) -> Res<&Registry> {
         match allowed.get(id as usize) {
-            // SAFETY: see `Reach::world`.
-            Some(true) => Ok(unsafe { &*self.world }),
+            // SAFETY: see `Reach::registry`.
+            Some(true) => Ok(unsafe { &*self.registry }),
             Some(false) => err(
                 LUNA_ERR_DENIED,
                 format!("{what} {id} is not declared by the system, or its query writes it"),
@@ -237,16 +237,16 @@ fn entity(bits: u64) -> Res<Entity> {
     )
 }
 
-fn live(world: &World, bits: u64) -> Res<Entity> {
+fn live(registry: &Registry, bits: u64) -> Res<Entity> {
     let e = entity(bits)?;
-    if !world.contains(e) {
+    if !registry.contains(e) {
         return err(LUNA_ERR_NOT_FOUND, format!("entity {bits} does not exist"));
     }
     Ok(e)
 }
 
-fn desc(world: &World, id: u32) -> Res<&ComponentDesc> {
-    world.component_desc(ComponentId(id)).map_or_else(
+fn desc(registry: &Registry, id: u32) -> Res<&ComponentDesc> {
+    registry.component_desc(ComponentId(id)).map_or_else(
         || {
             err(
                 LUNA_ERR_NOT_FOUND,
@@ -257,11 +257,11 @@ fn desc(world: &World, id: u32) -> Res<&ComponentDesc> {
     )
 }
 
-/// Why C may not write component `id`: managed components change only through the World's own
+/// Why C may not write component `id`: managed components change only through the Registry's own
 /// edits, outputs only through their owner (C owns the ones `luna_component_register` created).
-pub(crate) fn write_denied(world: &World, id: ComponentId) -> Option<String> {
-    let d = world.component_desc(id)?;
-    let output = d.flags.contains(ComponentFlags::OUTPUT) && !created_by_c(world, id);
+pub(crate) fn write_denied(registry: &Registry, id: ComponentId) -> Option<String> {
+    let d = registry.component_desc(id)?;
+    let output = d.flags.contains(ComponentFlags::OUTPUT) && !created_by_c(registry, id);
     (output || d.flags.contains(ComponentFlags::MANAGED)).then(|| {
         format!(
             "`{}`, which is written by its owner only (an output or managed component)",
@@ -270,8 +270,8 @@ pub(crate) fn write_denied(world: &World, id: ComponentId) -> Option<String> {
     })
 }
 
-fn check_write(world: &World, id: ComponentId) -> Res {
-    match write_denied(world, id) {
+fn check_write(registry: &Registry, id: ComponentId) -> Res {
+    match write_denied(registry, id) {
         Some(why) => err(LUNA_ERR_DENIED, format!("C may not write {why}")),
         None => Ok(()),
     }
@@ -279,18 +279,18 @@ fn check_write(world: &World, id: ComponentId) -> Res {
 
 /// Per component id: whether chunk commands may write it, which for a declared system is what
 /// it declares.
-fn writable(world: &World, declared: Option<&[ComponentId]>) -> Vec<bool> {
-    world
+fn writable(registry: &Registry, declared: Option<&[ComponentId]>) -> Vec<bool> {
+    registry
         .components()
         .map(|(id, _)| match declared {
             Some(d) => d.contains(&id),
-            None => write_denied(world, id).is_none(),
+            None => write_denied(registry, id).is_none(),
         })
         .collect()
 }
 
-fn sizes(world: &World) -> Vec<u32> {
-    world.components().map(|(_, d)| d.size).collect()
+fn sizes(registry: &Registry) -> Vec<u32> {
+    registry.components().map(|(_, d)| d.size).collect()
 }
 
 /// Splits packed component bytes (back to back in `ids` order) into one slice per component.
@@ -333,16 +333,16 @@ pub(crate) fn declared_writes(desc: &SystemDesc) -> Vec<ComponentId> {
 
 /// Runs `cb` over every chunk the query matches, then applies the commands it recorded.
 pub(crate) fn run_chunks(
-    world: &mut World,
+    registry: &mut Registry,
     q: &mut QueryState,
     cb: ChunkFn,
     user: UserData,
     parallel: bool,
     declared: Option<&SystemDesc>,
 ) -> LunaStatus {
-    let sizes = sizes(world);
-    let writable = writable(world, declared.map(declared_writes).as_deref());
-    let reach = declared.map(|d| Reach::new(world, d));
+    let sizes = sizes(registry);
+    let writable = writable(registry, declared.map(declared_writes).as_deref());
+    let reach = declared.map(|d| Reach::new(registry, d));
     let status = AtomicI32::new(LUNA_OK);
     let call = |cmds: &mut Commands, c: RawChunk<'_>| {
         if status.load(Ordering::Relaxed) != LUNA_OK {
@@ -367,11 +367,11 @@ pub(crate) fn run_chunks(
         }
     };
     if parallel {
-        q.par_for_each_chunk_with_commands(world, call);
+        q.par_for_each_chunk_with_commands(registry, call);
     } else {
-        let mut cmds = world.commands();
-        q.for_each_chunk_raw(world, |c| call(&mut cmds, c));
-        cmds.apply(world);
+        let mut cmds = registry.commands();
+        q.for_each_chunk_raw(registry, |c| call(&mut cmds, c));
+        cmds.apply(registry);
     }
     status.into_inner()
 }
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn luna_component_register(
         let app = self::app(app)?;
         let desc = reflect::parse_descriptor(&json_arg(json, len, "json")?)
             .or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
-        let new = app.world.component_id_by_name(&desc.name).is_none();
+        let new = app.registry.component_id_by_name(&desc.name).is_none();
         let id = in_open_module(app, |w| w.register_dynamic(desc))?;
         if new {
             note_created(app, id);
@@ -418,7 +418,7 @@ pub unsafe extern "C" fn luna_component_id(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        match app.world.component_id_by_name(name) {
+        match app.registry.component_id_by_name(name) {
             Some(id) => put(out_id, id.0, "out_id"),
             None => err(LUNA_ERR_NOT_FOUND, format!("no component named `{name}`")),
         }
@@ -435,7 +435,7 @@ pub unsafe extern "C" fn luna_component_describe(
     id: u32,
     out: *mut LunaBuf,
 ) -> LunaStatus {
-    guard(|| put_json(out, &reflect::describe(desc(&self::app(app)?.world, id)?)))
+    guard(|| put_json(out, &reflect::describe(desc(&self::app(app)?.registry, id)?)))
 }
 
 /// Spawns an entity with `count` components; `data` holds their bytes back to back in `ids`
@@ -454,15 +454,15 @@ pub unsafe extern "C" fn luna_entity_spawn(
     out_entity: *mut u64,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
+        let registry = &mut self::app(app)?.registry;
         let ids = slice(ids, count, "ids")?;
-        let sizes = sizes(world);
+        let sizes = sizes(registry);
         let parts = split(&sizes, ids, bytes(data, data_len, "data")?)?;
         for (id, _) in &parts {
-            check_write(world, *id)?;
+            check_write(registry, *id)?;
         }
         let out = non_null(out_entity, "out_entity")?;
-        *out = world.spawn_raw(&parts)?.to_bits();
+        *out = registry.spawn_raw(&parts)?.to_bits();
         Ok(())
     })
 }
@@ -474,8 +474,8 @@ pub unsafe extern "C" fn luna_entity_spawn(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn luna_entity_despawn(app: *mut LunaApp, entity: u64) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        world.despawn(live(world, entity)?);
+        let registry = &mut self::app(app)?.registry;
+        registry.despawn(live(registry, entity)?);
         Ok(())
     })
 }
@@ -494,12 +494,12 @@ pub unsafe extern "C" fn luna_entity_attach(
     before: u64,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
+        let registry = &mut self::app(app)?.registry;
         let before = match before {
             0 => None,
             b => Some(entity(b)?),
         };
-        world.attach(entity(child)?, entity(parent)?, before)?;
+        registry.attach(entity(child)?, entity(parent)?, before)?;
         Ok(())
     })
 }
@@ -511,8 +511,8 @@ pub unsafe extern "C" fn luna_entity_attach(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn luna_entity_detach(app: *mut LunaApp, entity: u64) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        world.detach(self::entity(entity)?)?;
+        let registry = &mut self::app(app)?.registry;
+        registry.detach(self::entity(entity)?)?;
         Ok(())
     })
 }
@@ -530,11 +530,11 @@ pub unsafe extern "C" fn luna_entity_insert(
     len: usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        let e = live(world, entity)?;
-        desc(world, component)?;
-        check_write(world, ComponentId(component))?;
-        world.insert_raw(e, &[(ComponentId(component), bytes(data, len, "data")?)])?;
+        let registry = &mut self::app(app)?.registry;
+        let e = live(registry, entity)?;
+        desc(registry, component)?;
+        check_write(registry, ComponentId(component))?;
+        registry.insert_raw(e, &[(ComponentId(component), bytes(data, len, "data")?)])?;
         Ok(())
     })
 }
@@ -550,11 +550,11 @@ pub unsafe extern "C" fn luna_entity_remove(
     component: u32,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
-        let e = live(world, entity)?;
-        desc(world, component)?;
-        check_write(world, ComponentId(component))?;
-        if !world.remove_raw(e, ComponentId(component)) {
+        let registry = &mut self::app(app)?.registry;
+        let e = live(registry, entity)?;
+        desc(registry, component)?;
+        check_write(registry, ComponentId(component))?;
+        if !registry.remove_raw(e, ComponentId(component)) {
             return err(
                 LUNA_ERR_NOT_FOUND,
                 format!("entity {entity} has no component {component}"),
@@ -564,10 +564,10 @@ pub unsafe extern "C" fn luna_entity_remove(
     })
 }
 
-fn get_bytes(world: &World, entity: u64, component: u32) -> Res<&[u8]> {
-    let e = live(world, entity)?;
-    let size = desc(world, component)?.size as usize;
-    match world.get_raw(e, ComponentId(component)) {
+fn get_bytes(registry: &Registry, entity: u64, component: u32) -> Res<&[u8]> {
+    let e = live(registry, entity)?;
+    let size = desc(registry, component)?.size as usize;
+    match registry.get_raw(e, ComponentId(component)) {
         // SAFETY: the column holds `size` bytes for this row.
         Some(p) => Ok(unsafe { std::slice::from_raw_parts(p, size) }),
         None => err(
@@ -591,7 +591,7 @@ pub unsafe extern "C" fn luna_entity_get(
     out_len: *mut usize,
 ) -> LunaStatus {
     guard(|| {
-        let b = get_bytes(&self::app(app)?.world, entity, component)?;
+        let b = get_bytes(&self::app(app)?.registry, entity, component)?;
         put(out_ptr, b.as_ptr(), "out_ptr")?;
         put(out_len, b.len(), "out_len")
     })
@@ -609,9 +609,9 @@ pub unsafe extern "C" fn luna_entity_get_json(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     guard(|| {
-        let world = &self::app(app)?.world;
-        let b = get_bytes(world, entity, component)?;
-        let v = reflect::read(world, desc(world, component)?, b)
+        let registry = &self::app(app)?.registry;
+        let b = get_bytes(registry, entity, component)?;
+        let v = reflect::read(registry, desc(registry, component)?, b)
             .or_else(|e| err(LUNA_ERR_FAILED, e.0))?;
         put_json(out, &v)
     })
@@ -631,22 +631,22 @@ pub unsafe extern "C" fn luna_entity_set_json(
     len: usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &mut self::app(app)?.world;
+        let registry = &mut self::app(app)?.registry;
         let value = json_arg(json, len, "json")?;
-        let e = live(world, entity)?;
-        let d = desc(world, component)?.clone();
-        check_write(world, ComponentId(component))?;
-        let mut b = match get_bytes(world, entity, component) {
+        let e = live(registry, entity)?;
+        let d = desc(registry, component)?.clone();
+        check_write(registry, ComponentId(component))?;
+        let mut b = match get_bytes(registry, entity, component) {
             Ok(b) => b.to_vec(),
             Err(_) => vec![0; d.size as usize],
         };
-        reflect::write(world, &d, &value, &mut b).or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
-        world.insert_raw(e, &[(ComponentId(component), &b)])?;
+        reflect::write(registry, &d, &value, &mut b).or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
+        registry.insert_raw(e, &[(ComponentId(component), &b)])?;
         Ok(())
     })
 }
 
-/// Creates a query over the App's World.
+/// Creates a query over the App's Registry.
 ///
 /// # Safety
 /// `app` must be a live App; `desc` must be valid with arrays of the given counts; `out` valid.
@@ -658,7 +658,7 @@ pub unsafe extern "C" fn luna_query_create(
 ) -> LunaStatus {
     guard(|| {
         let a = self::app(app)?;
-        let state = a.world.query_dynamic(query_desc(desc)?)?;
+        let state = a.registry.query_dynamic(query_desc(desc)?)?;
         let out = non_null(out, "out")?;
         *out = Box::into_raw(Box::new(LunaQuery { state, app }));
         Ok(())
@@ -696,7 +696,7 @@ fn for_each(
         return err(LUNA_ERR_INVALID, "`callback` is null");
     };
     match run_chunks(
-        &mut a.world,
+        &mut a.registry,
         &mut q.state,
         cb,
         UserData(user),
@@ -774,7 +774,7 @@ pub unsafe extern "C" fn luna_system_add(
             s => return err(LUNA_ERR_INVALID, format!("unknown stage {s}")),
         };
         let desc = query_desc(desc)?;
-        app.world.query_dynamic(desc.clone())?;
+        app.registry.query_dynamic(desc.clone())?;
         let Some(cb) = callback else {
             return err(LUNA_ERR_INVALID, "`callback` is null");
         };
@@ -827,9 +827,9 @@ pub unsafe extern "C" fn luna_system_register(
         let app = self::app(app)?;
         let json = json_arg(desc, desc_len, "desc")?;
         let desc =
-            luna_app::parse_system(&mut app.world, &json).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+            luna_app::parse_system(&mut app.registry, &json).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         for id in declared_writes(&desc) {
-            if let Some(why) = write_denied(&app.world, id) {
+            if let Some(why) = write_denied(&app.registry, id) {
                 return err(
                     LUNA_ERR_DENIED,
                     format!("system `{}` writes {why}", desc.name),
@@ -970,8 +970,8 @@ pub unsafe extern "C" fn luna_commands_get(
 ) -> LunaStatus {
     guard(|| {
         let reach = non_null(commands, "commands")?.reach()?;
-        let world = reach.world(&reach.readable, component, "component")?;
-        let b = get_bytes(world, entity, component)?;
+        let registry = reach.registry(&reach.readable, component, "component")?;
+        let b = get_bytes(registry, entity, component)?;
         put(out_len, b.len(), "out_len")?;
         put(out_ptr, b.as_ptr(), "out_ptr")
     })
@@ -994,8 +994,8 @@ pub unsafe extern "C" fn luna_commands_read_events(
 ) -> LunaStatus {
     guard(|| {
         let reach = non_null(commands, "commands")?.reach()?;
-        let world = reach.world(&reach.reads_events, channel, "event channel")?;
-        crate::events::read2(world, channel, cursor, out, out_count)
+        let registry = reach.registry(&reach.reads_events, channel, "event channel")?;
+        crate::events::read2(registry, channel, cursor, out, out_count)
     })
 }
 
@@ -1019,7 +1019,7 @@ pub unsafe extern "C" fn luna_commands_send_event(
         let c = non_null(commands, "commands")?;
         let reach = c.reach()?;
         let desc = crate::events::channel(
-            reach.world(&reach.sends, channel, "event channel")?,
+            reach.registry(&reach.sends, channel, "event channel")?,
             channel,
         )?;
         let record = bytes(record, record_len, "record")?;
