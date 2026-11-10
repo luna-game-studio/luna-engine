@@ -140,6 +140,7 @@ fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones
         offset: 0,
         kind: ScalarKind::Entity,
         count: 1,
+        hint: Default::default(),
     });
     let link = world.register_dynamic(link).unwrap();
     for i in 0..n(5_000) {

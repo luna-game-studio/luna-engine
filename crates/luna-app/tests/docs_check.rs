@@ -100,6 +100,7 @@ impl Module for Wheel {
             offset: 0,
             kind: ScalarKind::F32,
             count: 1,
+            hint: Default::default(),
         };
         let desc = |name: &str| ComponentDesc {
             name: name.into(),

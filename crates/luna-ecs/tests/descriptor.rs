@@ -1,4 +1,6 @@
-use luna_ecs::{Component, ComponentDesc, EcsError, FieldDesc, ScalarKind, World, component};
+use luna_ecs::{
+    Component, ComponentDesc, EcsError, FieldDesc, FieldHint, ScalarKind, Unit, World, component,
+};
 
 component! {
     pub struct Health { pub current: f32, pub max: f32, pub flags: [u8; 4] }
@@ -16,19 +18,22 @@ fn component_macro_describes_the_layout() {
                 name: "current".into(),
                 offset: 0,
                 kind: ScalarKind::F32,
-                count: 1
+                count: 1,
+                hint: Default::default(),
             },
             FieldDesc {
                 name: "max".into(),
                 offset: 4,
                 kind: ScalarKind::F32,
-                count: 1
+                count: 1,
+                hint: Default::default(),
             },
             FieldDesc {
                 name: "flags".into(),
                 offset: 8,
                 kind: ScalarKind::U8,
-                count: 4
+                count: 4,
+                hint: Default::default(),
             },
         ]
     );
@@ -76,6 +81,7 @@ fn invalid_descriptors_are_rejected() {
                 offset: 2,
                 kind: ScalarKind::F32,
                 count: 1,
+                hint: Default::default(),
             }],
             ..Default::default()
         },
@@ -229,4 +235,95 @@ fn an_optional_entity_field_is_an_entity_field_where_zero_is_none() {
     let id = world.register::<Link>();
     let e = world.spawn_raw(&[(id, &[0u8; 24])]).unwrap();
     assert_eq!(world.get::<Link>(e).unwrap().targets, [None, None]);
+}
+
+component! {
+    pub struct Body {
+        #[unit(kg)] pub mass: f32,
+        #[unit(m/s)] pub speed: [f32; 3],
+        #[values(static = 0, kinematic = 1, dynamic = 2)] pub motion: u32,
+        #[flags(contacts = 1, no_triggers = 2)] pub events: u32,
+        #[color(linear)] pub tint: [f32; 4],
+        #[color(srgb)] pub paint: [f32; 3],
+        #[symbol] pub name: u32,
+        pub plain: f32,
+    }
+}
+
+fn named(n: &[(&str, u64)]) -> Vec<(String, u64)> {
+    n.iter().map(|&(s, v)| (s.to_string(), v)).collect()
+}
+
+#[test]
+fn component_macro_records_field_hints() {
+    let hints: Vec<FieldHint> = Body::descriptor()
+        .fields
+        .into_iter()
+        .map(|f| f.hint)
+        .collect();
+    assert_eq!(
+        hints,
+        vec![
+            FieldHint::Unit(Unit::Kg),
+            FieldHint::Unit(Unit::MPerS),
+            FieldHint::Values(named(&[("static", 0), ("kinematic", 1), ("dynamic", 2)])),
+            FieldHint::Flags(named(&[("contacts", 1), ("no_triggers", 2)])),
+            FieldHint::Color { linear: true },
+            FieldHint::Color { linear: false },
+            FieldHint::Symbol,
+            FieldHint::None,
+        ]
+    );
+    assert_eq!(Unit::MPerS.name(), "m/s");
+    assert_eq!(Unit::from_name("deg/s"), Some(Unit::DegPerS));
+    World::new().register::<Body>();
+}
+
+#[test]
+fn a_hint_that_does_not_fit_its_field_is_refused() {
+    let field = |kind, count, hint| ComponentDesc {
+        fields: vec![FieldDesc {
+            name: "x".into(),
+            offset: 0,
+            kind,
+            count,
+            hint,
+        }],
+        ..ComponentDesc::opaque("script::Hinted", 16, 8)
+    };
+    let values = |n: &[(&str, u64)]| FieldHint::Values(named(n));
+    for bad in [
+        field(ScalarKind::Bool, 1, FieldHint::Unit(Unit::M)),
+        field(ScalarKind::Entity, 1, FieldHint::Unit(Unit::M)),
+        field(ScalarKind::F32, 2, FieldHint::Color { linear: true }),
+        field(ScalarKind::U32, 3, FieldHint::Color { linear: true }),
+        field(ScalarKind::F32, 1, values(&[("a", 0)])),
+        field(ScalarKind::U32, 1, values(&[("a", 0), ("a", 1)])),
+        field(ScalarKind::U32, 1, values(&[("b", 1), ("a", 0)])),
+        field(ScalarKind::U32, 1, values(&[("not a word", 0)])),
+        field(ScalarKind::U32, 1, values(&[("none", 0)])),
+        field(ScalarKind::U8, 1, values(&[("big", 256)])),
+        field(ScalarKind::I8, 1, values(&[("big", 128)])),
+        field(ScalarKind::U32, 1, FieldHint::Flags(named(&[("both", 3)]))),
+        field(ScalarKind::U64, 1, FieldHint::Symbol),
+    ] {
+        let mut world = World::new();
+        let got = world.register_dynamic(bad.clone());
+        assert!(
+            matches!(got, Err(EcsError::InvalidDescriptor(_))),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn registering_again_with_other_hints_is_a_layout_difference() {
+    let mut world = World::new();
+    world.register::<Body>();
+    let mut other = Body::descriptor();
+    other.fields[0].hint = FieldHint::Unit(Unit::G);
+    assert_eq!(
+        world.register_dynamic(other),
+        Err(EcsError::LayoutMismatch(Body::NAME.into()))
+    );
 }

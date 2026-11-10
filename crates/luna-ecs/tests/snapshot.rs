@@ -4,7 +4,7 @@ use luna_ecs::{
 };
 
 component! {
-    pub struct Pos { pub x: f32, pub y: f32 }
+    pub struct Pos { #[unit(m)] pub x: f32, pub y: f32 }
 }
 
 component! {
@@ -13,7 +13,7 @@ component! {
 
 component! {
     /// Three bytes of padding after `on`.
-    pub struct Flags { pub on: bool, pub n: u32 }
+    pub struct Flags { pub on: bool, #[values(one = 1, two = 2)] pub n: u32 }
 }
 
 component! {
@@ -54,6 +54,17 @@ fn a_snapshot_restored_into_a_new_world_saves_the_same_bytes_and_keeps_ids() {
     assert_eq!(restored.get::<Pos>(a), Some(&Pos { x: 1.0, y: 2.0 }));
     assert_eq!(restored.get::<Target>(b).unwrap().entity, Some(a));
     assert_eq!(restored.get::<Flags>(b), Some(&Flags { on: true, n: 2 }));
+    for (name, desc) in [
+        (Pos::NAME, Pos::descriptor()),
+        (Flags::NAME, Flags::descriptor()),
+    ] {
+        let id = restored.component_id_by_name(name).unwrap();
+        assert_eq!(
+            restored.component_desc(id),
+            Some(&desc),
+            "field hints are saved"
+        );
+    }
     assert_eq!(
         restored.get::<Cache>(a),
         None,
@@ -131,6 +142,7 @@ fn field(name: &str, offset: u32, kind: ScalarKind) -> FieldDesc {
         offset,
         kind,
         count: 1,
+        hint: Default::default(),
     }
 }
 
