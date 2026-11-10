@@ -103,7 +103,7 @@ A line's value may span lines only inside brackets or a text block.
 | Word | `static`, `linear_cast`, `combat.damageable`, `luna.physics` | an enum value, a symbol, a module or entry name: whatever the field's type takes |
 | String | `"Luna demo"`, `"a \"b\"\n"` | escapes `\"`, `\\`, `\n`, `\t`, `\u{1f600}` |
 | Text block | see below | a multi-line string |
-| Colour | `#d93326`, `#d9332680` | three or four channels, each `n / 255` (no colour-space conversion; the field documents its space) |
+| Colour | `#d93326`, `#d9332680` | three or four sRGB-encoded channels, as in every paint tool; a `color(linear)` field receives them decoded to linear, a `color(srgb)` field as `n / 255`; alpha is always `n / 255` (§3.1) |
 | Tuple | `(0, 1.5, -2)`, `(0, 90deg, 0)` | a fixed-size numeric array |
 | List | `[&red, &green]`, `[repeat]`, `["fonts/**"]` | a sequence: entity arrays, flag sets, schema lists |
 | Map | `{kind = box, half_extents = (2, 1, 2)}` | named values: a codec's blob value, schema records |
@@ -153,7 +153,7 @@ Every save, by an agent, a tool or a future editor, goes through one writer, so 
 - **Comments.** Comment lines stay attached to the section or line after them, and a trailing comment stays on its line. Comments after a file's last line stay at its end. Editing the World and saving keeps every comment whose section or line still exists.
 - **Entity sections.** The root first, then entities in pre-order of the hierarchy, so siblings keep their order. In a section, components come in order of their full names, then blobs by full name. Fields come in descriptor order. A component with every field at its default is a bare `Component` line.
 - **What is left out.** A field equal to the component's default, or for an instance's part equal to the prefab's value (§6). Outputs, transient and managed components, `Hierarchy`, `Name` (it is the section's name) and `PrefabInstance` (it is `from=`).
-- **Values.** Floats in their shortest round-trip form. An enum as its name and flags as a list of names (bits without a name as a number in the list). A colour field as `#rrggbb` (or `#rrggbbaa` when alpha is not 1) when every channel is exactly `n / 255`, else as a tuple. A field with a unit gets the declared unit's suffix (`5000kg`), except in tuples. Short component and blob names are used where the name is unique among the descriptors the project knows, otherwise full names. Asset references always carry both path and id, and the path is the asset's current path.
+- **Values.** Floats in their shortest round-trip form. An enum as its name and flags as a list of names (bits without a name as a number in the list). A colour field as `#rrggbb` (or `#rrggbbaa` when alpha is not 1) when the value is exactly what some `#hex` reads as for that field (after the sRGB decode for a linear field), else as a tuple. A field with a unit gets the declared unit's suffix (`5000kg`), except in tuples. Short component and blob names are used where the name is unique among the descriptors the project knows, otherwise full names. Asset references always carry both path and id, and the path is the asset's current path.
 - **Names.** An entity keeps its `Name`. An entity without one gets the lower-cased short name of its first component and a counter (`camera_1`; `entity_1` for an entity without components), unique in the file.
 - **Schema kinds.** Fields come in the schema's order, then sections in file order.
 
@@ -174,12 +174,12 @@ A field's scalar kind and count are not enough to read `static` or `5kg`. `luna-
 | `unit(<u>)` | floats (and integers, rounded) | a number, with or without a unit of the same dimension | the number with `<u>` |
 | `values(name = n, …)` | integers | a name or a number | the name; a number without a name |
 | `flags(name = bit, …)` | integers | a list of names and numbers, or a number | a list of names |
-| `color` | 3 or 4 floats | `#hex` or a tuple | `#hex` when exact, else a tuple |
+| `color(linear)`, `color(srgb)` | 3 or 4 floats | `#hex` (sRGB-encoded, decoded for a linear field) or a tuple (stored as written) | `#hex` when exact, else a tuple |
 | `symbol` | `u32` | a word or string (interned) | the symbol's name as a word or string |
 
 The `component!` macro takes them as field attributes (`#[unit(kg)] pub mass: f32`, `#[values(static = 0, kinematic = 1, dynamic = 2)] pub motion_type: u32`). JSON descriptors (C, hot modules, scripts) take a `hint` object per field, and `ecs.component.list` shows them. A doc entry's field `unit` must agree with the hint, which `check_docs` checks. `symbol` replaces the "fields holding symbols are `u32`" gap of paradigm §5.2, and reflection shows such fields to agents as strings.
 
-The engine components the examples use get these hints (slice A3): `RigidBody` (`mass` kg, `motion_type`, `motion_quality` values, `allowed_dofs`, `events` flags), `Velocity` (`linear` m/s, `angular` rad/s), `Transform` (`translation` m), `Material` (`base_color`, `emissive` color), `PointLight` (`color` color, `range` m), `DirectionalLight` (`color` color), `Camera` (`fov_y` rad, `near` m), `luna-logic::Timer` (`flags`: `repeat`, `paused`, `steps`, `done`), `luna-scene::Name` (`name` symbol), and each importer's settings component (§8).
+The engine components the examples use get these hints (slice A3): `RigidBody` (`mass` kg, `motion_type`, `motion_quality` values, `allowed_dofs`, `events` flags), `Velocity` (`linear` m/s, `angular` rad/s), `Transform` (`translation` m), `Material` (`base_color`, `emissive` color(linear)), `PointLight` (`color` color(linear), `range` m), `DirectionalLight` (`color` color(linear)); UI colours are `color(srgb)`, since the UI blends in sRGB-encoded space (ADR 0008), `Camera` (`fov_y` rad, `near` m), `luna-logic::Timer` (`flags`: `repeat`, `paused`, `steps`, `done`), `luna-scene::Name` (`name` symbol), and each importer's settings component (§8).
 
 ### 3.2 Resolving names
 

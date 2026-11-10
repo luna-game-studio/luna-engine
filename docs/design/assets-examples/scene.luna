@@ -559,7 +559,7 @@ PointLight.range = 6m
 Transform.translation = (-1.5, 2, -1.5)
 
 [entity lamp_green]
-PointLight.color = #33ff66
+PointLight.color = (0.2, 1, 0.4)
 PointLight.intensity = 6
 PointLight.range = 6m
 Transform.translation = (1.5, 2, -1.5)
@@ -571,7 +571,7 @@ PointLight.range = 6m
 Transform.translation = (-1.5, 2, 1.5)
 
 [entity lamp_amber]
-PointLight.color = #ffcc66
+PointLight.color = (1, 0.8, 0.4)
 PointLight.intensity = 6
 PointLight.range = 6m
 Transform.translation = (1.5, 2, 1.5)
