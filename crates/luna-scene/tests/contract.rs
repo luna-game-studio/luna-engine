@@ -1,0 +1,246 @@
+//! Contract files: `luna.assets` writes each loaded module's data contract below its root, and
+//! files are checked against it while the module is not loaded.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{ComponentDesc, FieldDesc, FieldHint, ScalarKind, Unit};
+use luna_scene::{
+    AssetsModule, CodecName, Codecs, ImporterName, KindName, SceneModule, assets_api, codec_api,
+    importer_api, read_scene,
+};
+use serde_json::json;
+
+/// `current` (kg, default 100), `state` (`alive` or `dead`) and `source` (an entity).
+fn health(name: &str) -> ComponentDesc {
+    let field = |name: &str, offset, kind, hint| FieldDesc {
+        name: name.into(),
+        offset,
+        kind,
+        count: 1,
+        hint,
+    };
+    let mut default = 100f32.to_ne_bytes().to_vec();
+    default.resize(16, 0);
+    ComponentDesc {
+        name: name.into(),
+        size: 16,
+        align: 8,
+        fields: vec![
+            field("current", 0, ScalarKind::F32, FieldHint::Unit(Unit::Kg)),
+            field(
+                "state",
+                4,
+                ScalarKind::U32,
+                FieldHint::Values(vec![("alive".into(), 0), ("dead".into(), 1)]),
+            ),
+            field("source", 8, ScalarKind::Entity, FieldHint::None),
+        ],
+        default,
+        ..ComponentDesc::default()
+    }
+}
+
+/// Module `game.combat`: component `game::Health`, the data kind `zone` whose root holds it,
+/// blob `game::shape` with a codec and `game::note` without, and an importer of `.wav` files.
+struct Combat;
+
+impl Module for Combat {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.combat", "0.1.0")
+            .provides_api("game.combat.codec.v1", 0)
+            .provides_api("game.sound.v1", 0)
+            .uses_api(codec_api::NAME, 0)
+            .uses_api(assets_api::NAME, 0)
+            .uses_api(importer_api::NAME, 0)
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let failed = |s| ModuleError::Failed(format!("register failed: {s}"));
+        let (codecs, assets, importers) = (
+            ctx.api(codec_api::NAME)?,
+            ctx.api(assets_api::NAME)?,
+            ctx.api(importer_api::NAME)?,
+        );
+        let w = ctx.world();
+        w.register_dynamic(health("game::Health")).unwrap();
+        w.register_blob("game::shape");
+        w.register_blob("game::note");
+        let codec = CodecName {
+            blob: w.intern("game::shape").0,
+            codec: w.intern("game.combat.codec.v1").0,
+        };
+        codec_api::register(&codecs, &mut *w, &codec).map_err(failed)?;
+        let kind = KindName {
+            kind: w.intern("zone").0,
+            component: w.intern("game::Health").0,
+        };
+        assets_api::register_kind(&assets, &mut *w, &kind).map_err(failed)?;
+        let importer = ImporterName {
+            extension: w.intern("wav").0,
+            importer: w.intern("game.sound.v1").0,
+            version: 3,
+        };
+        importer_api::register(&importers, w, &importer).map_err(failed)?;
+        Ok(())
+    }
+}
+
+/// Module `game.medic`: component `medic::Health { hp: f32 }`.
+struct Medic;
+
+impl Module for Medic {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.medic", "0.1.0")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut desc = ComponentDesc::opaque("medic::Health", 4, 4);
+        desc.fields.push(FieldDesc {
+            name: "hp".into(),
+            offset: 0,
+            kind: ScalarKind::F32,
+            count: 1,
+            hint: FieldHint::None,
+        });
+        ctx.world().register_dynamic(desc).unwrap();
+        Ok(())
+    }
+}
+
+/// A fresh project root named after `test`.
+fn root(test: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("contract-{test}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// `luna.scene` and `luna.assets` rooted at `root`, then `modules`.
+fn app(root: &Path, modules: Vec<Box<dyn Module>>) -> App {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let mut plugin = luna_app::Plugin::new("test");
+    plugin.modules = modules;
+    app.add_plugin(plugin).unwrap();
+    app
+}
+
+fn contract_path(root: &Path, module: &str) -> PathBuf {
+    root.join(format!(".luna-cache/contracts/{module}.luna"))
+}
+
+/// The errors of reading `text` as an entity file against `app`'s World, one per line.
+fn check(app: &App, text: &str) -> Result<(), String> {
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    read_scene(&app.world, &doc, &Codecs::new())
+        .map(|_| ())
+        .map_err(|errors| {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            lines.join("\n")
+        })
+}
+
+const COMBAT: &str = "\
+[contract game.combat]
+blobs = [game::note, game::shape]
+codecs = [game::shape]
+
+[component game::Health size=16 align=8]
+fields = [
+    {name = current, kind = f32, count = 1, offset = 0, default = 100kg, hint = {unit = kg}},
+    {name = state, kind = u32, count = 1, offset = 4, default = alive, hint = {values = {alive = 0, dead = 1}}},
+    {name = source, kind = entity, count = 1, offset = 8, default = none},
+]
+
+[kind zone component=game::Health]
+
+[importer game.sound.v1 version=3 extensions=[wav]]
+";
+
+#[test]
+fn loading_a_module_writes_its_contract_file() {
+    let root = root("writes");
+    app(&root, vec![Box::new(Combat)]);
+    let written = std::fs::read_to_string(contract_path(&root, "game.combat")).unwrap();
+    assert_eq!(written, COMBAT);
+    assert!(
+        contract_path(&root, "luna.scene").exists(),
+        "modules loaded before luna.assets get one too"
+    );
+}
+
+#[test]
+fn an_unchanged_contract_is_not_rewritten() {
+    let root = root("unchanged");
+    app(&root, vec![Box::new(Combat)]);
+    let path = contract_path(&root, "game.combat");
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    app(&root, vec![Box::new(Combat)]);
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+
+    std::fs::write(&path, "[contract game.combat]\n").unwrap();
+    app(&root, vec![Box::new(Combat)]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), COMBAT);
+}
+
+#[test]
+fn a_file_is_checked_against_the_contract_of_a_module_that_is_not_loaded() {
+    let root = root("offline");
+    let zone = "[zone]\nHealth.current = 5kg\nHealth.state = dead\n";
+    let err = check(&app(&root, vec![]), zone).unwrap_err();
+    assert!(err.contains("no file kind is named \"zone\""), "{err}");
+
+    app(&root, vec![Box::new(Combat)]);
+    let offline = app(&root, vec![]);
+    assert!(offline.world.component_id_by_name("game::Health").is_none());
+    check(&offline, zone).unwrap();
+    let err = check(&offline, "[scene]\nHealth.curent = 5\n").unwrap_err();
+    assert!(
+        err.starts_with("2:8:") && err.contains("did you mean \"current\""),
+        "{err}"
+    );
+    let err = check(&offline, "[scene]\nHealth.state = undead\n").unwrap_err();
+    assert!(err.contains("no value is named \"undead\""), "{err}");
+    let err = check(&offline, "[zone]\nTransform\n").unwrap_err();
+    assert!(err.contains("holds `game::Health`"), "{err}");
+}
+
+#[test]
+fn a_short_name_shared_with_a_contract_file_is_ambiguous() {
+    let root = root("ambiguous");
+    app(&root, vec![Box::new(Combat)]);
+    let mut medic = app(&root, vec![Box::new(Medic)]);
+    let err = check(&medic, "[scene]\nHealth.hp = 1\n").unwrap_err();
+    assert!(
+        err.contains("\"Health\" names several components: game::Health, medic::Health"),
+        "{err}"
+    );
+    let text = "[scene]\nmedic::Health.hp = 1\n";
+    let root = medic
+        .invoke("scene.load", json!({ "scene": text }))
+        .unwrap();
+    let saved = medic.invoke("scene.save", root).unwrap();
+    assert_eq!(
+        saved.as_str().unwrap(),
+        text,
+        "the writer writes the full name"
+    );
+}
+
+#[test]
+fn a_codec_blob_of_an_unloaded_module_is_checked_for_syntax_only() {
+    let root = root("codec");
+    app(&root, vec![Box::new(Combat)]);
+    let offline = app(&root, vec![]);
+    check(&offline, "[scene]\nshape = {anything = (1, 2)}\n").unwrap();
+    check(&offline, "[scene]\nnote = \"hello\"\n").unwrap();
+    let err = check(&offline, "[scene]\nnote = {a = 1}\n").unwrap_err();
+    assert!(err.contains("has no codec"), "{err}");
+}

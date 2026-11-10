@@ -10,6 +10,7 @@ use luna_ecs::{
 };
 use luna_format::{Document, Error, Line, Op, Section, Span, Value};
 
+use crate::contract::Contracts;
 use crate::scene::{
     ASSET_REFS_BLOB, AssetId, AssetRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
     read_refs, root_of, run_codec, save, write_refs,
@@ -136,6 +137,7 @@ fn error(span: Span, col: u32, message: impl Into<String>) -> Error {
 pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<u8>, Vec<Error>> {
     let mut r = Reader {
         world,
+        contracts: Contracts::of(world),
         codecs,
         w: World::new(),
         comps: Vec::new(),
@@ -152,6 +154,8 @@ pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<
 
 struct Reader<'a> {
     world: &'a World,
+    /// What the contract files of modules list, for names the World does not know.
+    contracts: Contracts<'a>,
     codecs: &'a Codecs,
     /// The scratch World the tree is built in.
     w: World,
@@ -240,7 +244,9 @@ impl Reader<'_> {
         if header.kind == "scene" {
             return None;
         }
-        let kinds = kinds(self.world);
+        let mut kinds = kinds(self.world);
+        let offline = self.contracts.kinds().map(|(k, c)| (k.into(), c.into()));
+        kinds.extend(offline);
         match kinds.iter().find(|k| k.0 == header.kind) {
             Some(k) => Some(k.clone()),
             None => {
@@ -294,14 +300,19 @@ impl Reader<'_> {
         if let Some(&i) = self.resolved.get(name) {
             return Ok(i);
         }
-        let world = self.world;
-        let all = || world.components().map(|(_, d)| d.name.as_str());
+        let (world, contracts) = (self.world, &self.contracts);
+        let all = || {
+            let loaded = world.components().map(|(_, d)| d.name.as_str());
+            loaded.chain(contracts.components())
+        };
         let full = resolve(name, "component", all)?;
         let i = match self.comps.iter().position(|(_, d)| d.name == full) {
             Some(i) => i,
             None => {
-                let id = self.world.component_id_by_name(full).unwrap();
-                let desc = self.world.component_desc(id).unwrap().clone();
+                let desc = match self.world.component_id_by_name(full) {
+                    Some(id) => self.world.component_desc(id).unwrap().clone(),
+                    None => self.contracts.descriptor(full, &mut self.w)?,
+                };
                 if desc.flags.contains(ComponentFlags::MANAGED) {
                     return Err(format!("`{full}` is managed by the engine and not written"));
                 }
@@ -386,14 +397,19 @@ impl Reader<'_> {
     }
 
     fn blob(&mut self, name: &str, v: &Value, e: Entity) -> Result<(), String> {
-        let (world, codecs) = (self.world, self.codecs);
+        let (world, codecs, contracts) = (self.world, self.codecs, &self.contracts);
         let all = || {
             let codecs = codecs.keys().map(String::as_str);
-            world.blob_names().map(|(_, n)| n).chain(codecs)
+            let loaded = world.blob_names().map(|(_, n)| n).chain(codecs);
+            loaded.chain(contracts.blobs())
         };
         let full = resolve(name, "blob", all)?.to_string();
         let bytes = match (self.codecs.get(&full), v) {
             (_, Value::Bytes(b)) => b.clone(),
+            // The codec's module is not loaded: the value was only checked for syntax.
+            (None, _) if world.blob_id(&full).is_none() && contracts.has_codec(&full) => {
+                return Ok(());
+            }
             (Some(codec), v) => {
                 let scratch = self.w.spawn_empty();
                 let value = self.w.register_blob(VALUE_BLOB);
@@ -424,7 +440,7 @@ impl Reader<'_> {
 }
 
 /// Writes field `f` of a component row from `v`; symbols are interned in `w`.
-fn read_field(
+pub(crate) fn read_field(
     w: &mut World,
     desc: &ComponentDesc,
     f: &FieldDesc,
@@ -662,7 +678,7 @@ fn float64(x: f64) -> Value {
     Value::Float { text, value: x }
 }
 
-fn is_word(s: &str) -> bool {
+pub(crate) fn is_word(s: &str) -> bool {
     matches!(Value::parse_one(s), Ok(Value::Word(w)) if w == s && !w.contains('/'))
 }
 
@@ -686,8 +702,12 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
     let root = root_of(&w, &loaded).map_err(|e| e.to_string())?;
     let w = &w;
     let tree: Vec<Entity> = std::iter::once(root).chain(w.descendants(root)).collect();
-    let components = Names::new(world.components().map(|(_, d)| d.name.clone()));
-    let blob_names = Names::new(world.blob_names().map(|(_, n)| n.to_string()));
+    // Short names must be unique among the contract files' names too.
+    let contracts = Contracts::of(world);
+    let components = world.components().map(|(_, d)| d.name.as_str());
+    let components = Names::new(components.chain(contracts.components()).map(String::from));
+    let blob_names = world.blob_names().map(|(_, n)| n).chain(contracts.blobs());
+    let blob_names = Names::new(blob_names.map(String::from));
     let left_out = [
         w.component_id::<Name>(),
         w.component_id::<AssetId>(),
@@ -850,7 +870,7 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
 }
 
 /// The text value of a field's bytes.
-fn field_value(
+pub(crate) fn field_value(
     w: &World,
     f: &FieldDesc,
     bytes: &[u8],

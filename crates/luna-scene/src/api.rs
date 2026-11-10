@@ -1,16 +1,15 @@
 //! The `luna.scene` API tables and capabilities over scenes and prefabs.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
-
 use luna_abi::status;
 use luna_app::{
     ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
-    api_facade,
+    api_facade, set_state_blob,
 };
 use luna_ecs::{Entity, Symbol, component};
 use serde_json::{Value, json};
 
+use crate::SCENE;
+use crate::contract::{self, CODECS_BLOB};
 use crate::scene::{self, AssetId, Codecs, Name, PrefabInstance, VALUE_BLOB};
 use crate::text::{read_scene, write_scene};
 
@@ -69,9 +68,6 @@ api_facade! {
     }
 }
 
-/// Blob name to the name of its codec's API table.
-type Registry = Arc<Mutex<HashMap<String, String>>>;
-
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let world = ctx.world();
     world.register::<AssetId>();
@@ -79,14 +75,13 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register::<PrefabInstance>();
     world.register_blob(SCENE_BLOB);
     world.register_blob(VALUE_BLOB);
+    world.register_blob(CODECS_BLOB);
     ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
-    let registry = Registry::default();
-    let r = registry.clone();
     ctx.provide_api(
         include_str!("../api/luna.scene.codec.v2.luna"),
-        move |call| register_codec(&r, call),
+        register_codec,
     )?;
-    capabilities(ctx, registry)
+    capabilities(ctx)
 }
 
 fn scene_entry(call: &mut ApiCall) -> i32 {
@@ -120,27 +115,37 @@ fn scene_entry(call: &mut ApiCall) -> i32 {
     }
 }
 
-fn register_codec(registry: &Registry, call: &mut ApiCall) -> i32 {
+/// Adds a codec to blob [`CODECS_BLOB`] of the module's singleton, replacing one for the same
+/// blob.
+fn register_codec(call: &mut ApiCall) -> i32 {
     let Ok(n) = call.input::<CodecName>() else {
         return status::INVALID;
     };
-    let w = call.world.read();
+    let Some(w) = call.world.write() else {
+        return status::WRONG_PHASE;
+    };
     let (Some(blob), Some(codec)) = (
         w.symbol_name(Symbol(n.blob)),
         w.symbol_name(Symbol(n.codec)),
     ) else {
         return status::NOT_FOUND;
     };
-    let mut r = registry.lock().unwrap_or_else(PoisonError::into_inner);
-    r.insert(blob.to_string(), codec.to_string());
+    let line = format!("{blob} {codec}");
+    let mut lines: Vec<String> = contract::codecs(w)
+        .into_iter()
+        .filter(|c| c.0 != blob)
+        .map(|(b, c)| format!("{b} {c}"))
+        .collect();
+    lines.push(line);
+    set_state_blob(w, SCENE, CODECS_BLOB, lines.join("\n").into_bytes());
     status::OK
 }
 
 /// The registered codecs whose tables are provided now.
-fn codecs(app: &App, registry: &Registry) -> Codecs {
-    let r = registry.lock().unwrap_or_else(PoisonError::into_inner);
-    r.iter()
-        .filter_map(|(blob, api)| Some((blob.clone(), app.api(api)?)))
+fn codecs(app: &App) -> Codecs {
+    contract::codecs(&app.world)
+        .into_iter()
+        .filter_map(|(blob, api)| Some((blob, app.api(&api)?)))
         .collect()
 }
 
@@ -163,9 +168,8 @@ fn required(args: &Value, key: &str) -> Result<Entity, CapError> {
 const EXAMPLE_SCENE: &str =
     "[scene]\nTransform.translation = (0, 1, 0)\n\n[entity lid]\nVisibility\n";
 
-fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), ModuleError> {
+fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let entity_prop = json!({ "type": "integer", "minimum": 1 });
-    let r = registry.clone();
     ctx.capability(
         CapabilityDesc {
             title: "Load scene".into(),
@@ -220,7 +224,7 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                 Value::String(text) => {
                     let doc = luna_format::parse(text)
                         .map_err(|e| CapError::InvalidArgs(e.to_string()))?;
-                    read_scene(&app.world, &doc, &codecs(app, &r)).map_err(|errors| {
+                    read_scene(&app.world, &doc, &codecs(app)).map_err(|errors| {
                         let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
                         CapError::InvalidArgs(lines.join("\n"))
                     })?
@@ -270,8 +274,7 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
             if !app.world.contains(root) {
                 return Err(luna_ecs::EcsError::DeadEntity(root).into());
             }
-            let doc =
-                write_scene(&app.world, root, &codecs(app, &registry)).map_err(CapError::Failed)?;
+            let doc = write_scene(&app.world, root, &codecs(app)).map_err(CapError::Failed)?;
             Ok(json!(luna_format::write(&doc)))
         },
     )

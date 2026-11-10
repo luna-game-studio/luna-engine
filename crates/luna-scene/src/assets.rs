@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::SCENE;
 use crate::api::Empty;
+use crate::contract::{self, CONTRACTS_BLOB};
 use crate::scene::AssetId;
 use crate::text::{KINDS_BLOB, kinds};
 
@@ -112,7 +113,7 @@ impl Module for AssetsModule {
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
             .contract_components(&[Asset::NAME])
-            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB])
+            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB, CONTRACTS_BLOB])
             .provides_api(assets_api::NAME, 0)
             .provides_api(importer_api::NAME, 0)
     }
@@ -129,8 +130,10 @@ impl Module for AssetsModule {
         world.register::<Asset>();
         world.register_blob(SOURCE_BLOB);
         world.register_blob(KINDS_BLOB);
+        world.register_blob(CONTRACTS_BLOB);
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), register_kind)?;
         let registry = Registry::default();
+        follow_contracts(ctx, &self.root, &registry);
         let r = registry.clone();
         ctx.provide_api(
             include_str!("../api/luna.assets.importer.v1.luna"),
@@ -236,6 +239,49 @@ impl Module for AssetsModule {
             },
         )
     }
+}
+
+/// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`], then, as each module is
+/// enabled, writes its contract file (natively) and lists it in place of the old one.
+fn follow_contracts(ctx: &mut ModuleContext, root: &str, registry: &Registry) {
+    // The browser has no files, and loads the modules whose data its scenes hold.
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let found = contract::files::read_all(root);
+    let lines: Vec<String> = found.into_iter().flat_map(|(_, l)| l).collect();
+    set_state_blob(
+        ctx.world(),
+        ASSETS,
+        CONTRACTS_BLOB,
+        lines.join("\n").into_bytes(),
+    );
+    let (root, registry) = (root.to_string(), registry.clone());
+    ctx.on_module_enabled(move |world, exports| {
+        let importers: Vec<(String, String, u32)> = {
+            let r = registry.lock().unwrap_or_else(PoisonError::into_inner);
+            r.iter()
+                .map(|(ext, (table, version))| (ext.clone(), table.clone(), *version))
+                .collect()
+        };
+        let doc = contract::contract(world, exports, &importers);
+        let module = &exports.manifest.name;
+        if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
+            eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
+        }
+        let Ok((_, mine)) = contract::index(&doc) else {
+            return;
+        };
+        let held = luna_app::state_blob(world, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
+        let prefix = format!("{module} ");
+        let mut lines: Vec<String> = String::from_utf8_lossy(held)
+            .lines()
+            .filter(|l| !l.starts_with(&prefix))
+            .map(String::from)
+            .collect();
+        lines.extend(mine);
+        set_state_blob(world, ASSETS, CONTRACTS_BLOB, lines.join("\n").into_bytes());
+    });
 }
 
 fn register_importer(registry: &Registry, call: &mut ApiCall) -> i32 {

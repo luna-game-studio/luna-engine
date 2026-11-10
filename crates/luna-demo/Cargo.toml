@@ -33,5 +33,6 @@ luna-vgeo = { path = "../luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]
 luna-vgeo = { path = "../luna-vgeo" }
+luna-example-gameplay = { path = "../luna-example-gameplay" }
 luna-format = { path = "../luna-format" }
 rayon.workspace = true
