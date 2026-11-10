@@ -131,7 +131,9 @@ fn text_to_binary_to_text_gives_the_same_text() {
     let mut app = engine();
     app.add_module(luna_example_gameplay::CombatModule).unwrap();
     let root = app.invoke("scene.load", json!({ "scene": ZONE })).unwrap();
-    let saved = app.invoke("scene.save", json!({ "root": root["root"] })).unwrap();
+    let saved = app
+        .invoke("scene.save", json!({ "root": root["root"] }))
+        .unwrap();
     // A save from the World has no comments to keep.
     let uncommented: String = ZONE
         .lines()

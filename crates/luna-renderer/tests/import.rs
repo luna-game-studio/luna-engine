@@ -152,7 +152,11 @@ fn a_scene_references_an_imported_mesh_by_id() {
     let saved = app
         .invoke("scene.save", json!({ "root": instance.to_bits() }))
         .unwrap();
-    assert_eq!(saved, json!(scene), "the reference keeps the mesh's path and id");
+    assert_eq!(
+        saved,
+        json!(scene),
+        "the reference keeps the mesh's path and id"
+    );
 }
 
 #[test]
