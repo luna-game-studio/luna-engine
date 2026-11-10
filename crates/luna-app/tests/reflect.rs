@@ -21,7 +21,7 @@ fn reads_component_bytes_as_a_json_object_of_fields() {
         target,
         big: u64::MAX,
     };
-    let got = reflect::read(&Sample::descriptor(), &bytes_of(&v)).unwrap();
+    let got = reflect::read(&world, &Sample::descriptor(), &bytes_of(&v)).unwrap();
     assert_eq!(
         got,
         json!({ "pos": [1.5, -2.0], "hp": -7, "alive": true, "target": target.to_bits(), "big": u64::MAX })
@@ -48,9 +48,11 @@ fn describes_a_component_descriptor_as_json() {
 
 #[test]
 fn writes_only_the_given_fields_into_component_bytes() {
+    let mut world = World::new();
     let desc = Sample::descriptor();
     let mut bytes = vec![0u8; desc.size as usize];
     reflect::write(
+        &mut world,
         &desc,
         &json!({ "pos": [3.0, 4.5], "alive": true, "big": 42 }),
         &mut bytes,
@@ -61,15 +63,22 @@ fn writes_only_the_given_fields_into_component_bytes() {
     assert_eq!(v.hp, 0);
     assert!(v.alive);
     assert_eq!(v.big, 42);
-    assert_eq!(reflect::read(&desc, &bytes).unwrap()["target"], json!(0));
+    assert_eq!(
+        reflect::read(&world, &desc, &bytes).unwrap()["target"],
+        json!(0)
+    );
 }
 
 #[test]
 fn write_rejects_values_that_do_not_fit_the_descriptor() {
+    let mut world = World::new();
     let desc = Sample::descriptor();
     let bytes = vec![0u8; desc.size as usize];
-    let rejects =
-        |v: serde_json::Value| reflect::write(&desc, &v, &mut bytes.clone()).unwrap_err().0;
+    let mut rejects = |v: serde_json::Value| {
+        reflect::write(&mut world, &desc, &v, &mut bytes.clone())
+            .unwrap_err()
+            .0
+    };
     assert!(rejects(json!({ "nope": 1 })).contains("nope"));
     assert!(rejects(json!({ "hp": 40000 })).contains("hp"));
     assert!(rejects(json!({ "hp": 1.5 })).contains("hp"));
@@ -77,7 +86,8 @@ fn write_rejects_values_that_do_not_fit_the_descriptor() {
     assert!(rejects(json!({ "pos": [1.0] })).contains("pos"));
     assert!(rejects(json!({ "pos": 1.0 })).contains("pos"));
     assert!(rejects(json!([1, 2])).contains("object"));
-    assert!(reflect::write(&desc, &json!({}), &mut bytes.clone()).is_ok());
+    let mut world = World::new();
+    assert!(reflect::write(&mut world, &desc, &json!({}), &mut bytes.clone()).is_ok());
 }
 
 #[test]
@@ -135,4 +145,105 @@ fn a_descriptor_with_an_unknown_flag_is_rejected() {
 fn a_descriptor_with_an_unknown_field_kind_is_rejected() {
     let v = json!({ "name": "x::X", "size": 4, "align": 4, "fields": [{ "name": "a", "offset": 0, "kind": "u128" }] });
     assert!(reflect::parse_descriptor(&v).is_err());
+}
+
+component! {
+    pub struct Hinted {
+        #[unit(m/s)] pub speed: f32,
+        #[values(static = 0, kinematic = 1, dynamic = 2)] pub motion: u32,
+        #[flags(contacts = 1, no_triggers = 2)] pub events: u32,
+        #[color(linear)] pub tint: [f32; 3],
+        #[color(srgb)] pub paint: [f32; 4],
+        #[symbol] pub name: u32,
+    }
+}
+
+#[test]
+fn a_descriptor_describes_its_field_hints_and_parses_them_back() {
+    let v = reflect::describe(&Hinted::descriptor());
+    let fields = v["fields"].as_array().unwrap();
+    let hints: Vec<_> = fields.iter().map(|f| f["hint"].clone()).collect();
+    assert_eq!(
+        hints,
+        [
+            json!({ "unit": "m/s" }),
+            json!({ "values": { "static": 0, "kinematic": 1, "dynamic": 2 } }),
+            json!({ "flags": { "contacts": 1, "no_triggers": 2 } }),
+            json!({ "color": "linear" }),
+            json!({ "color": "srgb" }),
+            json!({ "symbol": true }),
+        ]
+    );
+    assert_eq!(reflect::parse_descriptor(&v).unwrap(), Hinted::descriptor());
+    assert!(
+        reflect::describe(&Small::descriptor())["fields"][0]
+            .get("hint")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_descriptor_with_an_unknown_hint_is_rejected_naming_it() {
+    for (hint, named) in [
+        (json!({ "unit": "furlong" }), "furlong"),
+        (json!({ "colour": "linear" }), "colour"),
+        (json!({ "color": "cmyk" }), "cmyk"),
+        (json!({ "values": { "a": -1 } }), "values"),
+    ] {
+        let v = json!({ "name": "x::X", "size": 4, "align": 4,
+            "fields": [{ "name": "a", "offset": 0, "kind": "u32", "hint": hint }] });
+        let e = reflect::parse_descriptor(&v).unwrap_err().0;
+        assert!(e.contains(named), "{e}");
+    }
+}
+
+#[test]
+fn reflection_shows_symbol_fields_as_strings_and_takes_them_back() {
+    let mut world = World::new();
+    let desc = Hinted::descriptor();
+    let mut bytes = desc.default_bytes();
+    let name = |w: &World, b: &[u8]| reflect::read(w, &desc, b).unwrap()["name"].clone();
+    reflect::write(&mut world, &desc, &json!({ "name": "crate_2" }), &mut bytes).unwrap();
+    let crate_2 = world.symbol("crate_2").unwrap().0;
+    assert_eq!(bytes[40..44], crate_2.to_ne_bytes());
+    assert_eq!(name(&world, &bytes), json!("crate_2"));
+
+    let lid = world.intern("lid").0;
+    reflect::write(&mut world, &desc, &json!({ "name": lid }), &mut bytes).unwrap();
+    assert_eq!(
+        name(&world, &bytes),
+        json!("lid"),
+        "numbers are still taken"
+    );
+    reflect::write(&mut world, &desc, &json!({ "name": 9999 }), &mut bytes).unwrap();
+    assert_eq!(
+        name(&world, &bytes),
+        json!(9999),
+        "an unknown symbol reads as its number"
+    );
+}
+
+#[test]
+fn enum_fields_read_as_names_and_accept_numbers() {
+    let mut world = World::new();
+    let desc = Hinted::descriptor();
+    let mut bytes = desc.default_bytes();
+    let mut motion = |v: serde_json::Value| {
+        reflect::write(&mut world, &desc, &json!({ "motion": v }), &mut bytes)?;
+        Ok::<_, reflect::ReflectError>(
+            reflect::read(&world, &desc, &bytes).unwrap()["motion"].clone(),
+        )
+    };
+    assert_eq!(motion(json!("kinematic")).unwrap(), json!("kinematic"));
+    assert_eq!(motion(json!(2)).unwrap(), json!("dynamic"));
+    assert_eq!(
+        motion(json!(7)).unwrap(),
+        json!(7),
+        "a number without a name reads as itself"
+    );
+    let e = motion(json!("flying")).unwrap_err().0;
+    assert!(
+        e.contains("flying") && e.contains("static, kinematic, dynamic"),
+        "{e}"
+    );
 }

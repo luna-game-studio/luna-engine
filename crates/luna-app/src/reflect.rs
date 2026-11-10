@@ -1,9 +1,14 @@
 //! Component bytes <-> JSON through a component descriptor's field list.
 //!
 //! A component is a JSON object with one entry per field. Fields with `count > 1` are arrays.
-//! Entity fields are their 64-bit id (`0` is no entity). Bytes are in native byte order.
+//! Entity fields are their 64-bit id (`0` is no entity). Bytes are in native byte order. A
+//! `symbol` field reads as its symbol's name and a `values` field as its value's name; both
+//! take the name or the number.
 
-use luna_ecs::{ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, ScalarKind};
+use luna_ecs::{
+    ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, FieldHint, ScalarKind, Symbol, Unit,
+    World,
+};
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,8 +36,16 @@ fn check_len(desc: &ComponentDesc, len: usize) -> Result<(), ReflectError> {
     Ok(())
 }
 
-/// Reads a component's bytes as a JSON object of its fields.
-pub fn read(desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
+/// Reads a component's bytes as a JSON object of its fields, symbols named from `world`.
+pub fn read(world: &World, desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
+    read_in(Some(world), desc, bytes)
+}
+
+fn read_in(
+    world: Option<&World>,
+    desc: &ComponentDesc,
+    bytes: &[u8],
+) -> Result<Value, ReflectError> {
     check_len(desc, bytes.len())?;
     let mut out = Map::new();
     for f in &desc.fields {
@@ -40,7 +53,7 @@ pub fn read(desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
         let scalars: Vec<Value> = (0..f.count as usize)
             .map(|i| {
                 let at = f.offset as usize + i * size;
-                read_scalar(f.kind, &bytes[at..at + size])
+                named(world, f, read_scalar(f.kind, &bytes[at..at + size]))
             })
             .collect();
         let v = if f.count == 1 {
@@ -53,8 +66,34 @@ pub fn read(desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
     Ok(Value::Object(out))
 }
 
-/// Writes the fields present in `value` (a JSON object) into `bytes`; other fields keep their bytes.
-pub fn write(desc: &ComponentDesc, value: &Value, bytes: &mut [u8]) -> Result<(), ReflectError> {
+/// The name a `values` or `symbol` field's number has, else the number.
+fn named(world: Option<&World>, f: &FieldDesc, v: Value) -> Value {
+    let Some(n) = v.as_u64() else { return v };
+    let name = match &f.hint {
+        FieldHint::Values(names) => names.iter().find(|(_, x)| *x == n).map(|(s, _)| s.as_str()),
+        FieldHint::Symbol => world.and_then(|w| w.symbol_name(Symbol(n as u32))),
+        _ => None,
+    };
+    name.map_or(v, |s| json!(s))
+}
+
+/// Writes the fields present in `value` (a JSON object) into `bytes`; other fields keep their
+/// bytes. Symbol names are interned in `world`.
+pub fn write(
+    world: &mut World,
+    desc: &ComponentDesc,
+    value: &Value,
+    bytes: &mut [u8],
+) -> Result<(), ReflectError> {
+    write_in(Some(world), desc, value, bytes)
+}
+
+fn write_in(
+    mut world: Option<&mut World>,
+    desc: &ComponentDesc,
+    value: &Value,
+    bytes: &mut [u8],
+) -> Result<(), ReflectError> {
     check_len(desc, bytes.len())?;
     let Some(obj) = value.as_object() else {
         return err(format!(
@@ -85,6 +124,7 @@ pub fn write(desc: &ComponentDesc, value: &Value, bytes: &mut [u8]) -> Result<()
         let size = f.kind.size() as usize;
         for (i, s) in scalars.into_iter().enumerate() {
             let at = f.offset as usize + i * size;
+            let s = &number(world.as_deref_mut(), desc, f, s)?;
             write_scalar(f.kind, s, &mut bytes[at..at + size]).ok_or_else(|| {
                 ReflectError(format!(
                     "field `{name}` of `{}` expects {}, got {s}",
@@ -97,18 +137,60 @@ pub fn write(desc: &ComponentDesc, value: &Value, bytes: &mut [u8]) -> Result<()
     Ok(())
 }
 
-/// The descriptor as `{name, size, align, fields: [{name, offset, kind, count}]}`, plus
-/// `default` (field values) when it has one and `flags` (names) when it has any.
+/// The number a name given for a `values` or `symbol` field stands for; other values as given.
+fn number(
+    world: Option<&mut World>,
+    desc: &ComponentDesc,
+    f: &FieldDesc,
+    v: &Value,
+) -> Result<Value, ReflectError> {
+    let Some(name) = v.as_str() else {
+        return Ok(v.clone());
+    };
+    match &f.hint {
+        FieldHint::Values(names) => match names.iter().find(|(n, _)| n == name) {
+            Some((_, n)) => Ok(json!(n)),
+            None => {
+                let known: Vec<_> = names.iter().map(|(n, _)| n.as_str()).collect();
+                err(format!(
+                    "field `{}` of `{}` has no value `{name}` (values: {})",
+                    f.name,
+                    desc.name,
+                    known.join(", ")
+                ))
+            }
+        },
+        FieldHint::Symbol => match world {
+            Some(w) => Ok(json!(w.intern(name).0)),
+            None => err(format!(
+                "field `{}` of `{}`: a default names no symbols; use 0",
+                f.name, desc.name
+            )),
+        },
+        _ => Ok(v.clone()),
+    }
+}
+
+/// The descriptor as `{name, size, align, fields: [{name, offset, kind, count, hint?}]}`, plus
+/// `default` (field values) when it has one and `flags` (names) when it has any. A hint is
+/// `{unit: "kg"}`, `{values: {name: n}}`, `{flags: {name: bit}}`, `{color: "linear" | "srgb"}`
+/// or `{symbol: true}`.
 pub fn describe(desc: &ComponentDesc) -> Value {
     let fields: Vec<Value> = desc
         .fields
         .iter()
-        .map(|f| json!({ "name": f.name, "offset": f.offset, "kind": kind_name(f.kind), "count": f.count }))
+        .map(|f| {
+            let mut v = json!({ "name": f.name, "offset": f.offset, "kind": kind_name(f.kind), "count": f.count });
+            if f.hint != FieldHint::None {
+                v["hint"] = describe_hint(&f.hint);
+            }
+            v
+        })
         .collect();
     let mut v =
         json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields });
     if !desc.default.is_empty()
-        && let Ok(default) = read(desc, &desc.default)
+        && let Ok(default) = read_in(None, desc, &desc.default)
     {
         v["default"] = default;
     }
@@ -121,6 +203,51 @@ pub fn describe(desc: &ComponentDesc) -> Value {
         v["flags"] = json!(flags);
     }
     v
+}
+
+fn describe_hint(h: &FieldHint) -> Value {
+    let map = |pairs: &[(String, u64)]| pairs.iter().map(|(n, v)| (n.clone(), json!(v))).collect();
+    match h {
+        FieldHint::None => Value::Null,
+        FieldHint::Unit(u) => json!({ "unit": u.name() }),
+        FieldHint::Values(v) => json!({ "values": Value::Object(map(v)) }),
+        FieldHint::Flags(v) => json!({ "flags": Value::Object(map(v)) }),
+        FieldHint::Color { linear } => json!({ "color": if *linear { "linear" } else { "srgb" } }),
+        FieldHint::Symbol => json!({ "symbol": true }),
+    }
+}
+
+/// A hint in the shape [`describe_hint`] produces; names are put in ascending value order.
+fn parse_hint(v: &Value) -> Result<FieldHint, String> {
+    let pairs = |v: &Value| -> Option<Vec<(String, u64)>> {
+        let mut out: Vec<(String, u64)> = v
+            .as_object()?
+            .iter()
+            .map(|(n, v)| Some((n.clone(), v.as_u64()?)))
+            .collect::<Option<_>>()?;
+        out.sort_by_key(|p| p.1);
+        Some(out)
+    };
+    let one = v.as_object().filter(|o| o.len() == 1);
+    let hint =
+        one.and_then(|o| o.iter().next())
+            .and_then(|(key, value)| match (key.as_str(), value) {
+                ("unit", Value::String(u)) => Unit::from_name(u).map(FieldHint::Unit),
+                ("values", v) => pairs(v).map(FieldHint::Values),
+                ("flags", v) => pairs(v).map(FieldHint::Flags),
+                ("color", v) if v == "linear" => Some(FieldHint::Color { linear: true }),
+                ("color", v) if v == "srgb" => Some(FieldHint::Color { linear: false }),
+                ("symbol", Value::Bool(true)) => Some(FieldHint::Symbol),
+                _ => None,
+            });
+    hint.ok_or_else(|| {
+        let units: Vec<_> = Unit::ALL.iter().map(|(_, n)| *n).collect();
+        format!(
+            "has hint {v}; give {{unit: {}}}, {{values: {{name: n}}}}, {{flags: {{name: bit}}}}, \
+             {{color: \"linear\" | \"srgb\"}} or {{symbol: true}}",
+            units.join(" | ")
+        )
+    })
 }
 
 /// Parses a descriptor in the shape [`describe`] produces. `count` defaults to 1; fields
@@ -168,11 +295,19 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
                 None => return bad("has a `count` that is not an integer".into()),
             },
         };
+        let hint = match f.get("hint") {
+            None => FieldHint::None,
+            Some(h) => match parse_hint(h) {
+                Ok(h) => h,
+                Err(e) => return bad(e),
+            },
+        };
         fields.push(FieldDesc {
             name: field.to_string(),
             offset,
             kind,
             count,
+            hint,
         });
     }
     let mut flags = ComponentFlags::NONE;
@@ -207,7 +342,8 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
         {
             return err(format!("component `{name}` has a field outside its size"));
         }
-        write(&desc, default, &mut bytes).map_err(|e| ReflectError(format!("default: {}", e.0)))?;
+        write_in(None, &desc, default, &mut bytes)
+            .map_err(|e| ReflectError(format!("default: {}", e.0)))?;
         desc.default = bytes;
     }
     Ok(desc)

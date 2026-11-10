@@ -72,7 +72,7 @@ fn events(app: &mut App, channel: &str) -> Vec<(u64, Value)> {
         // A channel that dropped its oldest events moves the cursor to the oldest it kept.
         if let Ok(events) = w.read_events(&mut cursor) {
             break events
-                .map(|e| (e.step, luna_app::reflect::read(desc, e.record).unwrap()))
+                .map(|e| (e.step, luna_app::reflect::read(w, desc, e.record).unwrap()))
                 .collect();
         }
     }

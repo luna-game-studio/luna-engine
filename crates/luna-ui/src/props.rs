@@ -80,7 +80,7 @@ pub fn set_props(world: &mut World, e: Entity, props: &Value) -> Result<(), Stri
         // SAFETY: the entity has the component and its column holds `size` bytes per row; the
         // World stays borrowed mutably while the bytes are written.
         let bytes = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-        reflect::write(&desc, fields, bytes).map_err(|e| e.0)?;
+        reflect::write(world, &desc, fields, bytes).map_err(|e| e.0)?;
     }
     Ok(())
 }

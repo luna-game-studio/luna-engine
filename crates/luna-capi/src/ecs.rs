@@ -609,7 +609,8 @@ pub unsafe extern "C" fn luna_entity_get_json(
     guard(|| {
         let world = &self::app(app)?.world;
         let b = get_bytes(world, entity, component)?;
-        let v = reflect::read(desc(world, component)?, b).or_else(|e| err(LUNA_ERR_FAILED, e.0))?;
+        let v = reflect::read(world, desc(world, component)?, b)
+            .or_else(|e| err(LUNA_ERR_FAILED, e.0))?;
         put_json(out, &v)
     })
 }
@@ -631,13 +632,13 @@ pub unsafe extern "C" fn luna_entity_set_json(
         let world = &mut self::app(app)?.world;
         let value = json_arg(json, len, "json")?;
         let e = live(world, entity)?;
-        let d = desc(world, component)?;
+        let d = desc(world, component)?.clone();
         check_write(world, ComponentId(component))?;
         let mut b = match get_bytes(world, entity, component) {
             Ok(b) => b.to_vec(),
             Err(_) => vec![0; d.size as usize],
         };
-        reflect::write(d, &value, &mut b).or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
+        reflect::write(world, &d, &value, &mut b).or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
         world.insert_raw(e, &[(ComponentId(component), &b)])?;
         Ok(())
     })
