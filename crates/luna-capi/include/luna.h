@@ -402,10 +402,12 @@ LunaStatus luna_app_destroy(struct LunaApp *app);
 LunaStatus luna_app_update(struct LunaApp *app);
 
 // Adds and enables a module linked into the library by its name, or enables it again if it
-// was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding
-// `luna.scene` first), `luna.physics_hair`, `luna.ui`, `luna.script` (the script host, with
-// `script.eval` off until `luna-script::ScriptSettings.eval` is 1) or `luna.agent_link` (default
-// port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
+// was disabled: the engine's static modules of `luna::modules` (`luna.scene`, `luna.assets`,
+// `luna.logic`, `luna.platform`, `luna.renderer`, `luna.render_import`, `luna.physics`
+// (adding `luna.scene` first), `luna.physics_hair`, `luna.ui`, `luna.ui_import`, `luna.video`,
+// `luna.script` (the script host, with `script.eval` off until
+// `luna-script::ScriptSettings.eval` is 1) and `luna.agent_link` (default port)), the table a
+// project file's `modules` names them from. `LUNA_ERR_NOT_FOUND` for another name.
 //
 // # Safety
 // `app` must be a live App; `name` must point to `name_len` bytes.

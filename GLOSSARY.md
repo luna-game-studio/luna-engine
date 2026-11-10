@@ -256,7 +256,11 @@ What a Component Descriptor says about a field beyond its kind: a unit, enum or 
 A generated Luna File holding a Module's Component Descriptors, so files are checked while the Module is not loaded.
 
 **Feature Tag**:
-A name (`web`, `release`, a custom one) whose `[when]` Sections apply only while it is active.
+A name (`web`, `release`, a custom one) whose `[when]` Sections apply only while it is active; an App's active set is the built-in ones plus those its Project adds.
+
+**Project**:
+The Luna File `project.luna` describing a game: its Modules, its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
+_Avoid_: Game config, manifest (for this)
 
 **Package**:
 A Luna File describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
