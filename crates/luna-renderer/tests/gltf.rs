@@ -363,3 +363,92 @@ fn a_broken_gltf_fails_its_import() {
         .unwrap_err();
     assert!(err.to_string().contains("ship.bin"), "{err}");
 }
+
+/// What the GPU draws of a frame; written as `<LUNA_SHOTS>/<name>.png` when that is set.
+fn shot(app: &mut App, name: &str) -> Image {
+    app.update();
+    let handle = luna_renderer::renderer_handle(&app.world).unwrap();
+    let image = handle.with(|r| r.read_frame()).unwrap().unwrap();
+    if let Some(dir) = std::env::var_os("LUNA_SHOTS") {
+        std::fs::create_dir_all(&dir).unwrap();
+        image
+            .write_png(&Path::new(&dir).join(format!("{name}.png")))
+            .unwrap();
+    }
+    image
+}
+
+#[test]
+fn the_imported_ship_and_svg_render_on_the_gpu() {
+    let (_, root) = app("gpu");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/assets/halves.svg"),
+        root.join("halves.svg"),
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 320,
+            height: 240,
+        },
+        backend: Backend::WebGpu,
+        ..RendererConfig::default()
+    };
+    if let Err(e) = app.add_module(RendererModule::new(config)) {
+        println!("skipping: {e}");
+        return;
+    }
+    app.add_module(RenderImportModule).unwrap();
+    let out = import(&mut app, "models/ship.gltf");
+    let (ship, id) = (
+        entity(&out["asset"]),
+        out["id"].as_str().unwrap().to_string(),
+    );
+    let text = format!("[scene]\n\n[entity ship from=@models/ship.gltf#{id}:scene]\n");
+    app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    // Lit from the front, where the model's quads face.
+    app.world.spawn((DirectionalLight {
+        direction: [0.3, -0.3, -1.0],
+        color: [1.0; 3],
+        illuminance: 3.0,
+    },));
+    let camera = app.world.spawn((
+        Transform::from_translation([1.0, 2.5, 6.0]),
+        Camera::default(),
+    ));
+    let image = shot(&mut app, "ship");
+    let sky = image.pixel(0, 0);
+    let drawn = (0..image.width * image.height)
+        .filter(|i| image.pixel(i % image.width, i / image.width) != sky)
+        .count();
+    assert!(drawn > 1000, "the ship covers {drawn} pixels");
+
+    // The SVG on the model's unit quad, filling the view.
+    let svg = entity(&import(&mut app, "halves.svg")["asset"]);
+    let material = app.world.spawn((Material {
+        base_color: [1.0; 4],
+        base_color_tex: Some(svg),
+        ..Material::default()
+    },));
+    let quad = Some(part(&app, ship, "meshes/mast"));
+    app.world.spawn((
+        Transform::from_translation([20.0, 0.0, 0.0]),
+        MeshInstance {
+            mesh: quad,
+            material: Some(material),
+        },
+    ));
+    *app.world.get_mut::<Transform>(camera).unwrap() =
+        Transform::from_translation([20.5, 0.5, 0.9]);
+    let image = shot(&mut app, "svg");
+    let (left, right) = (image.pixel(100, 120), image.pixel(220, 120));
+    assert!(left[0] > 2 * left[2].max(10), "red on the left: {left:?}");
+    assert!(
+        right[2] > 2 * right[0].max(10),
+        "blue on the right: {right:?}"
+    );
+}
