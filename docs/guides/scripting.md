@@ -137,7 +137,7 @@ A system that runs once per fixed step, on the one row of the `luna-ecs::FixedTi
   system({
     name: "game.combat.track", stage: "fixed", after: ["luna.physics.events"],
     query: { read: [FixedTime] },
-    reads: [Tags, Inside], writes: [Inside], readsEvents: [TriggerEvent],
+    reads: [Tags, DamageZone, Inside], writes: [Inside], readsEvents: [TriggerEvent],
     run(chunk: Chunk) {
       const ev = chunk.events(TriggerEvent, triggers);
       triggers = ev.next;
