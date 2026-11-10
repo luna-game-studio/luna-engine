@@ -2,18 +2,42 @@
 //! `root`), `[entity name parent=…]` sections are the rest, and lines set component fields and
 //! blobs, checked against the component descriptors of a World.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use luna_ecs::{
-    ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint, ScalarKind, Symbol,
-    World,
+    Component, ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint,
+    ScalarKind, Symbol, World,
 };
 use luna_format::{Document, Error, Line, Op, Section, Span, Value};
 
 use crate::scene::{
     ASSET_REFS_BLOB, AssetId, AssetRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
-    read_refs, root_of, run_codec, save, write_refs,
+    entity_slots, name_of, part_of, read_refs, root_of, run_codec, save, unmark_copy, write_refs,
 };
+
+/// The asset `v` references, for attribute `key`; component and field are left empty.
+fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
+    match v {
+        Value::Asset {
+            path,
+            id: Some(id),
+            part,
+        } => Ok(AssetRef {
+            component: String::new(),
+            field: String::new(),
+            element: 0,
+            id: luna_format::AssetId::parse(id)
+                .map_err(|e| e.message)?
+                .bits(),
+            path: path.clone(),
+            part: part.clone().unwrap_or_default(),
+        }),
+        _ => Err(format!(
+            "`{key}=` takes an asset with its id (`@path#id`), not `{}`",
+            v.to_text()
+        )),
+    }
+}
 
 /// Blob on the `luna.assets` singleton listing the data kinds: one `kind component` per line.
 pub const KINDS_BLOB: &str = "luna-scene::kinds";
@@ -132,14 +156,30 @@ fn error(span: Span, col: u32, message: impl Into<String>) -> Error {
 /// bytes or their codec in `codecs`, `&name` references to the file's entities and `@path#id`
 /// references kept by id ([`ASSET_REFS_BLOB`]). Every entity gets [`Name`], the root `root`, and
 /// the header's `id=` becomes the root's [`AssetId`]. A data kind's root must hold the component
-/// its kind names. Returns every error found, each at its line and column.
-pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<u8>, Vec<Error>> {
+/// its kind names.
+///
+/// Composition is expanded: `from=@path#id` on a section (or on the header, for a variant) copies
+/// the asset `find` gives for the id, or the part of it the reference names, as an instance with
+/// [`PrefabInstance`] pointing at it, and the section's lines write to the copy's root.
+/// `[entity inst/path]` writes to the copied entity at that `Name` path, `-key` removes a
+/// component or blob from a copied entity, `[remove inst/path]` drops a copied subtree, and
+/// `use=@…` on a part section drops the part and points every reference to it at that asset.
+/// Returns every error found, each at its line and column.
+pub fn read_scene(
+    world: &World,
+    doc: &Document,
+    codecs: &Codecs,
+    find: &dyn Fn(u64) -> Option<Entity>,
+) -> Result<Vec<u8>, Vec<Error>> {
     let mut r = Reader {
         world,
         codecs,
+        find,
         w: World::new(),
         comps: Vec::new(),
         resolved: BTreeMap::new(),
+        copied: HashSet::new(),
+        used: Vec::new(),
         errors: Vec::new(),
     };
     let root = r.read(doc);
@@ -153,13 +193,28 @@ pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<
 struct Reader<'a> {
     world: &'a World,
     codecs: &'a Codecs,
+    find: &'a dyn Fn(u64) -> Option<Entity>,
     /// The scratch World the tree is built in.
     w: World,
     /// The components lines name: their ids in `w` and descriptors.
     comps: Vec<(ComponentId, ComponentDesc)>,
     /// Component names as written, to their place in `comps`.
     resolved: BTreeMap<String, usize>,
+    /// Entities copied from prefabs, which `-key` may remove from.
+    copied: HashSet<Entity>,
+    /// Parts replaced by `use=`, with the asset that replaces each.
+    used: Vec<(Entity, AssetRef)>,
     errors: Vec<Error>,
+}
+
+/// What a section of an entity file writes to.
+#[derive(Clone, Copy)]
+enum Target {
+    /// The root or an entity of the file's own.
+    New(Entity),
+    /// An entity inside an instance.
+    Part(Entity),
+    Remove(Entity),
 }
 
 impl Reader<'_> {
@@ -173,51 +228,54 @@ impl Reader<'_> {
             return None;
         };
         let kind = self.kind(header);
-        let root = self.w.spawn_empty();
-        let mut names = BTreeMap::from([("root".to_string(), root)]);
-        let mut entities = vec![root];
+        let mut names = BTreeMap::new();
+        let root = self.entity(header, "root", &mut names);
+        let mut targets = vec![Target::New(root)];
         for s in &doc.sections[1..] {
-            let e = self.w.spawn_empty();
-            entities.push(e);
-            if s.kind != "entity" {
-                self.errors.push(error(
-                    s.span,
-                    0,
-                    format!("a scene file holds `[entity]` sections, not `[{}]`", s.kind),
-                ));
-            }
-            match s.name.as_deref() {
-                Some(n) if n.contains('/') => self.errors.push(error(
-                    s.span,
-                    0,
-                    format!("`{n}` addresses a part of an instance; scene files hold no instances"),
-                )),
-                Some(n) => {
-                    if names.insert(n.to_string(), e).is_some() {
-                        self.errors.push(error(
-                            s.span,
-                            0,
-                            format!("the local name `{n}` is used twice"),
-                        ));
+            let target = match (s.kind.as_str(), s.name.as_deref()) {
+                ("entity" | "remove", Some(n)) if n.contains('/') => {
+                    match names.get(n).filter(|e| self.copied.contains(e)) {
+                        Some(&e) if s.kind == "remove" => Ok(Target::Remove(e)),
+                        Some(&e) => Ok(Target::Part(e)),
+                        None => Err(format!("`{n}` names no entity inside an instance")),
                     }
                 }
-                None => self
+                ("entity", Some(n)) if names.contains_key(n) => {
+                    Err(format!("the local name `{n}` is used twice"))
+                }
+                ("entity", Some(n)) => Ok(Target::New(self.entity(s, n, &mut names))),
+                ("entity", None) => Err("an `[entity]` section needs a name".into()),
+                ("remove", _) => Err("`[remove]` names an entity inside an instance".into()),
+                (k, _) => Err(format!(
+                    "a scene file holds `[entity]` and `[remove]` sections, not `[{k}]`"
+                )),
+            };
+            targets.push(target.unwrap_or_else(|m| {
+                self.errors.push(error(s.span, 0, m));
+                // Its lines are still checked.
+                Target::New(self.w.spawn_empty())
+            }));
+        }
+        for (s, &t) in doc.sections.iter().zip(&targets) {
+            match t {
+                Target::New(e) => self.attrs(s, e, root, false, &names),
+                Target::Part(e) => self.attrs(s, e, root, true, &names),
+                Target::Remove(_) if !s.attrs.is_empty() || !s.lines.is_empty() => self
                     .errors
-                    .push(error(s.span, 0, "an `[entity]` section needs a name")),
+                    .push(error(s.span, 0, "a `[remove]` section holds nothing")),
+                Target::Remove(_) => {}
             }
         }
-        for (s, &e) in doc.sections.iter().zip(&entities) {
-            let local = if e == root {
-                "root"
-            } else {
-                s.name.as_deref().unwrap_or("")
-            };
-            let name = self.w.intern(local).0;
-            self.w.insert(e, (Name { name },));
-            self.attrs(s, e, root, &names);
+        for (s, &t) in doc.sections.iter().zip(&targets) {
+            if let Target::New(e) | Target::Part(e) = t {
+                self.lines(s, e, &names);
+            }
         }
-        for (s, &e) in doc.sections.iter().zip(&entities) {
-            self.lines(s, e, &names);
+        self.replace_used(root);
+        for t in targets {
+            if let Target::Remove(e) = t {
+                self.w.despawn(e);
+            }
         }
         if let Some((kind, component)) = kind {
             let held = self
@@ -233,6 +291,132 @@ impl Reader<'_> {
             }
         }
         Some(root)
+    }
+
+    /// The entity of a section with local name `local`: a copy of the prefab its `from=` names,
+    /// whose entities `names` gets by their paths below `local`, or a new one.
+    fn entity(&mut self, s: &Section, local: &str, names: &mut BTreeMap<String, Entity>) -> Entity {
+        let from = s.attrs.iter().find(|a| a.0 == "from");
+        let e = match from.map(|(_, v)| self.instance(v)) {
+            Some(Ok(e)) => e,
+            Some(Err(m)) => {
+                self.errors.push(error(s.span, 0, m));
+                self.w.spawn_empty()
+            }
+            None => self.w.spawn_empty(),
+        };
+        let name = self.w.intern(local).0;
+        self.w.insert(e, (Name { name },));
+        names.insert(local.to_string(), e);
+        let mut paths = HashMap::from([(e, local.to_string())]);
+        let parts: Vec<Entity> = self.w.descendants(e).collect();
+        for p in parts {
+            let (Some(parent), Some(n)) = (
+                self.w.parent(p).and_then(|q| paths.get(&q)),
+                name_of(&self.w, p),
+            ) else {
+                continue;
+            };
+            let path = format!("{parent}/{n}");
+            names.entry(path.clone()).or_insert(p);
+            paths.insert(p, path);
+        }
+        e
+    }
+
+    /// A copy in `w` of the prefab `from` names, with [`PrefabInstance`] pointing at it.
+    fn instance(&mut self, from: &Value) -> Result<Entity, String> {
+        let r = asset_ref(from, "from")?;
+        let prefab = (self.find)(r.id)
+            .and_then(|a| part_of(self.world, a, &r.part))
+            .ok_or_else(|| format!("no asset or part is `{}`", from.to_text()))?;
+        let bytes = save(self.world, prefab).map_err(|e| e.to_string())?;
+        let pairs = self.w.load_remapped(&bytes).map_err(|e| e.to_string())?;
+        let copies: Vec<Entity> = pairs.into_iter().map(|p| p.1).collect();
+        let root = root_of(&self.w, &copies).map_err(|e| e.to_string())?;
+        for &c in &copies {
+            self.w.remove::<luna_ecs::Prefab>(c);
+            self.copied.insert(c);
+        }
+        unmark_copy(&mut self.w, root);
+        self.w.register::<PrefabInstance>();
+        self.w.insert(root, (PrefabInstance { prefab: None },));
+        let mut refs = self.refs(root);
+        refs.retain(|r| r.component != PrefabInstance::NAME);
+        refs.push(AssetRef {
+            component: PrefabInstance::NAME.into(),
+            field: "prefab".into(),
+            ..r
+        });
+        self.set_refs(root, refs);
+        Ok(root)
+    }
+
+    /// The asset references `e` holds in `w`.
+    fn refs(&self, e: Entity) -> Vec<AssetRef> {
+        let blob = self.w.blob_id(ASSET_REFS_BLOB);
+        blob.and_then(|b| self.w.blob(e, b))
+            .and_then(read_refs)
+            .unwrap_or_default()
+    }
+
+    fn set_refs(&mut self, e: Entity, refs: Vec<AssetRef>) {
+        let blob = self.w.register_blob(ASSET_REFS_BLOB);
+        if refs.is_empty() {
+            self.w.remove_blob(e, blob);
+        } else {
+            self.w.set_blob(e, blob, write_refs(&refs));
+        }
+    }
+
+    /// Points every entity field of the tree that holds a part replaced by `use=` at the
+    /// replacing asset, and drops the parts.
+    fn replace_used(&mut self, root: Entity) {
+        if self.used.is_empty() {
+            return;
+        }
+        let tree: Vec<Entity> = std::iter::once(root)
+            .chain(self.w.descendants(root))
+            .collect();
+        let with_entities: Vec<(ComponentId, ComponentDesc)> = (self.w.components())
+            .filter(|(_, d)| !d.flags.contains(ComponentFlags::MANAGED))
+            .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
+            .map(|(id, d)| (id, d.clone()))
+            .collect();
+        for e in tree {
+            let mut refs = Vec::new();
+            for (id, desc) in &with_entities {
+                let Some(p) = self.w.get_raw_mut(e, *id) else {
+                    continue;
+                };
+                // SAFETY: the row holds `desc.size` bytes of this component.
+                let row = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
+                let mut cleared = Vec::new();
+                for (field, k, target) in entity_slots(desc, row) {
+                    if let Some((_, to)) = self.used.iter().find(|u| Some(u.0) == target) {
+                        refs.push(AssetRef {
+                            component: desc.name.clone(),
+                            field: field.into(),
+                            element: k,
+                            ..to.clone()
+                        });
+                        let f = desc.fields.iter().find(|f| f.name == field).unwrap();
+                        cleared.push((f.offset + 8 * k) as usize);
+                    }
+                }
+                for at in cleared {
+                    row[at..at + 8].fill(0);
+                }
+            }
+            if !refs.is_empty() {
+                let mut all = self.refs(e);
+                all.extend(refs);
+                self.set_refs(e, all);
+            }
+        }
+        for (part, _) in std::mem::take(&mut self.used) {
+            self.w.despawn(part);
+        }
     }
 
     /// The data kind of the header and its component; none for `scene`.
@@ -259,8 +443,17 @@ impl Reader<'_> {
         }
     }
 
-    fn attrs(&mut self, s: &Section, e: Entity, root: Entity, names: &BTreeMap<String, Entity>) {
-        let mut parent = (e != root).then_some(root);
+    /// Applies the header attributes of `s`; `part` for a section that writes to an entity
+    /// inside an instance.
+    fn attrs(
+        &mut self,
+        s: &Section,
+        e: Entity,
+        root: Entity,
+        part: bool,
+        names: &BTreeMap<String, Entity>,
+    ) {
+        let mut parent = (e != root && !part).then_some(root);
         for (key, value) in &s.attrs {
             let result = match (key.as_str(), value) {
                 ("id", Value::Word(id)) if e == root => luna_format::AssetId::parse(id)
@@ -269,7 +462,9 @@ impl Reader<'_> {
                     })
                     .map_err(|err| err.message),
                 ("format", _) if e == root => Ok(()),
-                ("parent", Value::Word(p)) if e != root => match names.get(p) {
+                ("from", _) if !part => Ok(()),
+                ("use", v) if part => asset_ref(v, "use").map(|r| self.used.push((e, r))),
+                ("parent", Value::Word(p)) if e != root && !part => match names.get(p) {
                     Some(&p) => {
                         parent = Some(p);
                         Ok(())
@@ -317,10 +512,15 @@ impl Reader<'_> {
         Ok(i)
     }
 
+    /// Applies the lines of `s` to `e`: fields over the row `e` holds (a copied part's) or the
+    /// default, blobs, and for a copied entity removals.
     fn lines(&mut self, s: &Section, e: Entity, names: &BTreeMap<String, Entity>) {
         let mut rows: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
         let mut refs = Vec::new();
         let mut blobs = Vec::new();
+        // Entity fields the lines set and components they remove, whose old references go.
+        let mut replaced: Vec<(String, String)> = Vec::new();
+        let mut dropped: Vec<String> = Vec::new();
         for line in &s.lines {
             // `luna-scene::Transform.scale`: the component ends at the first `.` after `::`.
             let after = line.key.find("::").map_or(0, |i| i + 2);
@@ -329,8 +529,11 @@ impl Reader<'_> {
                 None => (line.key.as_str(), None),
             };
             let result = match (&line.op, field) {
+                (Op::Remove, None) if self.copied.contains(&e) => {
+                    self.remove(e, name, &mut rows, &mut dropped)
+                }
                 (Op::Remove, _) => Err(format!(
-                    "`-{}` removes from an instance's part; scene files hold no instances",
+                    "`-{}` removes from an entity inside an instance, and this is none",
                     line.key
                 )),
                 (Op::Set(v), None) => {
@@ -342,8 +545,15 @@ impl Reader<'_> {
                     line.key
                 )),
                 (op, field) => self.component(name).and_then(|i| {
-                    let desc = &self.comps[i].1;
-                    let row = rows.entry(i).or_insert_with(|| desc.default_bytes());
+                    let (id, desc) = &self.comps[i];
+                    let row = rows
+                        .entry(i)
+                        .or_insert_with(|| match self.w.get_raw(e, *id) {
+                            // SAFETY: the row holds `desc.size` bytes of this component.
+                            Some(p) => unsafe { std::slice::from_raw_parts(p, desc.size as usize) }
+                                .to_vec(),
+                            None => desc.default_bytes(),
+                        });
                     match (op, field) {
                         (Op::Set(v), Some(field)) => {
                             let Some(f) = desc.fields.iter().find(|f| f.name == field) else {
@@ -359,6 +569,9 @@ impl Reader<'_> {
                                 ));
                                 return Ok(());
                             };
+                            if f.kind == ScalarKind::Entity {
+                                replaced.push((desc.name.clone(), f.name.clone()));
+                            }
                             read_field(&mut self.w, desc, f, v, row, names, &mut refs)
                         }
                         _ => Ok(()),
@@ -374,7 +587,17 @@ impl Reader<'_> {
                 self.errors.push(error(s.span, 0, err.to_string()));
             }
         }
-        if !refs.is_empty() {
+        if !replaced.is_empty() || !dropped.is_empty() {
+            let mut old = self.refs(e);
+            old.retain(|r| {
+                !dropped.contains(&r.component)
+                    && !replaced
+                        .iter()
+                        .any(|(c, f)| *c == r.component && *f == r.field)
+            });
+            refs.splice(0..0, old);
+            self.set_refs(e, refs);
+        } else if !refs.is_empty() {
             let blob = self.w.register_blob(ASSET_REFS_BLOB);
             self.w.set_blob(e, blob, write_refs(&refs));
         }
@@ -382,6 +605,38 @@ impl Reader<'_> {
             if let Err(m) = self.blob(&line.key, v, e) {
                 self.errors.push(error(line.span, 0, m));
             }
+        }
+    }
+
+    /// `-name`: removes the component or blob `name` from `e`, which must hold it.
+    fn remove(
+        &mut self,
+        e: Entity,
+        name: &str,
+        rows: &mut BTreeMap<usize, Vec<u8>>,
+        dropped: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let world = self.world;
+        let component = resolve(name, "component", || {
+            world.components().map(|(_, d)| d.name.as_str())
+        });
+        let found = match component {
+            Ok(full) => {
+                let id = self.w.component_id_by_name(full);
+                rows.retain(|&i, _| self.comps[i].1.name != full);
+                dropped.push(full.to_string());
+                id.is_some_and(|id| self.w.remove_raw(e, id))
+            }
+            Err(m) => {
+                let all = || world.blob_names().map(|(_, n)| n);
+                let full = resolve(name, "blob", all).map_err(|_| m)?;
+                let id = self.w.blob_id(full);
+                id.is_some_and(|id| self.w.remove_blob(e, id))
+            }
+        };
+        match found {
+            true => Ok(()),
+            false => Err(format!("`-{name}`: the entity holds no `{name}`")),
         }
     }
 
@@ -671,11 +926,21 @@ fn is_word(s: &str) -> bool {
 /// as `id=`), then the other entities in pre-order with their [`Name`]s or generated unique
 /// names (`camera_1`, `entity_1`); components by full name and fields in descriptor order, short
 /// names where unique, fields at their default left out; outputs, transient and managed
-/// components, `Name`, `AssetId`, `PrefabInstance` and `Prefab` below the root left out;
+/// components, `Name`, `AssetId`, `Asset`, `PrefabInstance` and `Prefab` below the root left out;
 /// references outside the tree as `@path#id`; blobs through their codec in `codecs`, else as
 /// strings or `base64` bytes.
+///
+/// An entity whose [`PrefabInstance`] points at an asset or a part of one is written as an
+/// instance: `from=` and what differs from the prefab. Its parts are matched with the prefab's
+/// entities by `Name` path; a part that differs gets an `[entity inst/path]` section, a missing
+/// one `[remove inst/path]` after the instance, a component or blob the prefab's entity holds
+/// and the part does not `-name`, and an entity without a counterpart is written as an entity
+/// of the file with `parent=`. The root as an instance makes the file a variant.
 pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Document, String> {
     let scene = save(world, root).map_err(|e| e.to_string())?;
+    let originals: Vec<Entity> = std::iter::once(root)
+        .chain(world.descendants(root))
+        .collect();
     let mut w = World::new();
     let loaded: Vec<Entity> = w
         .load_remapped(&scene)
@@ -684,17 +949,83 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         .map(|p| p.1)
         .collect();
     let root = root_of(&w, &loaded).map_err(|e| e.to_string())?;
-    let w = &w;
     let tree: Vec<Entity> = std::iter::once(root).chain(w.descendants(root)).collect();
+    let asset_refs = w.blob_id(ASSET_REFS_BLOB);
+    let refs_of = |w: &World, e: Entity| -> Result<Vec<AssetRef>, String> {
+        match asset_refs.and_then(|b| w.blob(e, b)) {
+            Some(bytes) => read_refs(bytes).ok_or_else(|| "bad asset references".into()),
+            None => Ok(Vec::new()),
+        }
+    };
+
+    // Instances: each copies its prefab into `w`, and its entities are matched with the copy's.
+    let mut base: HashMap<Entity, Entity> = HashMap::new();
+    let mut counterpart: HashMap<Entity, Entity> = HashMap::new();
+    // Each part's instance root and path below it.
+    let mut parts: HashMap<Entity, (Entity, String)> = HashMap::new();
+    // Per instance: its root, where it was copied from, and the paths of its missing parts.
+    let mut instances: Vec<(usize, AssetRef, Vec<String>)> = Vec::new();
+    for (i, &e) in tree.iter().enumerate() {
+        if base.contains_key(&e) {
+            continue;
+        }
+        let prefab = world
+            .get::<PrefabInstance>(originals[i])
+            .and_then(|p| p.prefab);
+        let from = refs_of(&w, e)?
+            .into_iter()
+            .find(|r| r.component == PrefabInstance::NAME && r.field == "prefab");
+        let (Some(prefab), Some(from)) = (prefab.filter(|&p| world.contains(p)), from) else {
+            continue;
+        };
+        let bytes = save(world, prefab).map_err(|e| e.to_string())?;
+        let copies: Vec<Entity> = w
+            .load_remapped(&bytes)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|p| p.1)
+            .collect();
+        let copy = root_of(&w, &copies).map_err(|e| e.to_string())?;
+        base.insert(e, copy);
+        counterpart.insert(copy, e);
+        let mut paths = HashMap::from([(copy, String::new())]);
+        let mut missing = Vec::new();
+        for c in w.descendants(copy) {
+            let (Some(parent), Some(n)) = (w.parent(c), name_of(&w, c)) else {
+                continue;
+            };
+            let Some(path) = paths.get(&parent) else {
+                continue;
+            };
+            let path = match path.as_str() {
+                "" => n.to_string(),
+                p => format!("{p}/{n}"),
+            };
+            let found = counterpart
+                .get(&parent)
+                .and_then(|&p| w.children(p).find(|&x| name_of(&w, x) == Some(n)));
+            match found {
+                Some(x) => {
+                    base.insert(x, c);
+                    counterpart.insert(c, x);
+                    parts.insert(x, (e, path.clone()));
+                    paths.insert(c, path);
+                }
+                None => missing.push(path),
+            }
+        }
+        instances.push((i, from, missing));
+    }
+
     let components = Names::new(world.components().map(|(_, d)| d.name.clone()));
     let blob_names = Names::new(world.blob_names().map(|(_, n)| n.to_string()));
     let left_out = [
         w.component_id::<Name>(),
         w.component_id::<AssetId>(),
+        w.component_id::<crate::Asset>(),
         w.component_id::<PrefabInstance>(),
     ];
     let prefab = w.component_id::<luna_ecs::Prefab>();
-    let asset_refs = w.blob_id(ASSET_REFS_BLOB);
     let mut written: Vec<(ComponentId, ComponentDesc)> = w
         .components()
         .filter(|(id, d)| {
@@ -706,13 +1037,14 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         .map(|(id, d)| (id, d.clone()))
         .collect();
     written.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-    let held = |e: Entity| {
-        written.iter().filter(move |(id, _)| {
-            w.get_raw(e, *id).is_some() && (e == root || Some(*id) != prefab)
-        })
+    let w = &w;
+    // `Prefab` is written on the root alone, and never compared with a prefab's.
+    let holds = |e: Entity, id: ComponentId, compared: bool| {
+        w.has(e, id) && ((e == root && !compared) || Some(id) != prefab)
     };
 
-    // Local names: kept where they are unique words, generated for the rest.
+    // Local names: kept where they are unique words, generated for the rest; a part's is its
+    // instance's name and its path, and a prefab's entity is named as its counterpart.
     let mut local: BTreeMap<Entity, String> = BTreeMap::from([(root, "root".to_string())]);
     let mut taken: BTreeSet<String> = BTreeSet::from(["root".to_string()]);
     let name_of = |e: Entity| {
@@ -720,21 +1052,21 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
             .and_then(|n| w.symbol_name(Symbol(n.name)))
             .filter(|n| is_word(n))
     };
-    for &e in &tree[1..] {
+    let own = || tree[1..].iter().filter(|e| !parts.contains_key(e));
+    for &e in own() {
         if let Some(n) = name_of(e).filter(|n| !taken.contains(*n)) {
             taken.insert(n.to_string());
             local.insert(e, n.to_string());
         }
     }
-    for &e in &tree[1..] {
+    for &e in own() {
         if local.contains_key(&e) {
             continue;
         }
         let base = name_of(e).map_or_else(
             || {
-                held(e)
-                    .next()
-                    .map_or("entity".into(), |(_, d)| short(&d.name).to_lowercase())
+                let first = written.iter().find(|(id, _)| holds(e, *id, false));
+                first.map_or("entity".into(), |(_, d)| short(&d.name).to_lowercase())
             },
             str::to_string,
         );
@@ -745,6 +1077,14 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         taken.insert(n.clone());
         local.insert(e, n);
     }
+    for &e in &tree {
+        if let Some((inst, path)) = parts.get(&e) {
+            local.insert(e, format!("{}/{path}", local[inst]));
+        }
+    }
+    for (&c, e) in &counterpart {
+        local.insert(c, local[e].clone());
+    }
 
     let kinds = kinds(world);
     let kind = kinds
@@ -754,11 +1094,62 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
                 .is_some_and(|id| w.get_raw(root, id).is_some())
         })
         .map_or("scene", |k| k.0.as_str());
+    // Removals follow the last entity of their instance's subtree, inner instances first.
+    let mut closing: BTreeMap<usize, Vec<Section>> = BTreeMap::new();
+    for (i, _, missing) in &instances {
+        let e = tree[*i];
+        let last = i + w.descendants(e).count();
+        let removals = missing.iter().map(|path| Section {
+            kind: "remove".into(),
+            name: Some(format!("{}/{path}", local[&e])),
+            ..Section::default()
+        });
+        closing.entry(last).or_default().splice(0..0, removals);
+    }
     // Codecs run in a World of their own.
     let mut cw = World::new();
     let scratch = cw.spawn_empty();
+    let mut blob_value = |full: &str, bytes: Vec<u8>| -> Result<Value, String> {
+        let Some(codec) = codecs.get(full) else {
+            return Ok(match String::from_utf8(bytes) {
+                Ok(s) if s.chars().all(|c| !c.is_control() || c == '\n' || c == '\t') => {
+                    if s.ends_with('\n') && s.len() > 1 {
+                        Value::Text(s)
+                    } else {
+                        Value::Str(s)
+                    }
+                }
+                Ok(s) => Value::Bytes(s.into_bytes()),
+                Err(e) => Value::Bytes(e.into_bytes()),
+            });
+        };
+        let id = cw.register_blob(full);
+        cw.set_blob(scratch, id, bytes);
+        run_codec(codec, ENCODE, &mut cw, scratch, full)?;
+        let value = cw.register_blob(VALUE_BLOB);
+        let text = cw
+            .blob(scratch, value)
+            .and_then(|t| std::str::from_utf8(t).ok())
+            .ok_or_else(|| format!("the codec of blob `{full}` wrote no text"))?;
+        Value::parse_one(text).map_err(|e| {
+            format!("the codec of blob `{full}` wrote `{text}`, which is no value: {e}")
+        })
+    };
+    let blobs = |e: Entity| -> BTreeMap<String, Vec<u8>> {
+        w.blobs_of(e)
+            .filter(|(id, _)| Some(*id) != asset_refs)
+            .map(|(id, b)| (w.blob_name(id).unwrap().to_string(), b.to_vec()))
+            .collect()
+    };
+    let removal = |key: &str| Line {
+        op: Op::Remove,
+        ..Line::set(key, Value::None)
+    };
+
     let mut sections = Vec::new();
-    for &e in &tree {
+    for (i, &e) in tree.iter().enumerate() {
+        let b = base.get(&e).copied();
+        let part = parts.contains_key(&e);
         let mut s = Section {
             kind: if e == root {
                 kind.into()
@@ -773,80 +1164,94 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         {
             s.attrs.push(("id".into(), Value::Word(id.to_string())));
         }
-        if let Some(p) = w.parent(e).filter(|&p| p != root) {
+        if let Some((_, from, _)) = instances.iter().find(|x| x.0 == i) {
+            s.attrs.push(("from".into(), asset_value(from)));
+        }
+        if let Some(p) = w.parent(e).filter(|&p| p != root && !part) {
             s.attrs
                 .push(("parent".into(), Value::Word(local[&p].clone())));
         }
-        let refs = match asset_refs.and_then(|b| w.blob(e, b)) {
-            Some(bytes) => read_refs(bytes).ok_or("bad asset references")?,
+        let refs = refs_of(w, e)?;
+        let base_refs = match b {
+            Some(b) => refs_of(w, b)?,
             None => Vec::new(),
         };
-        for (id, desc) in held(e) {
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let row = unsafe {
-                std::slice::from_raw_parts(w.get_raw(e, *id).unwrap(), desc.size as usize)
+        for (id, desc) in &written {
+            let theirs = b.filter(|&b| holds(b, *id, true));
+            if !holds(e, *id, b.is_some()) {
+                if theirs.is_some() {
+                    s.lines.push(removal(components.display(&desc.name)));
+                }
+                continue;
+            }
+            let row = |e: Entity| {
+                // SAFETY: the row holds `desc.size` bytes of this component.
+                unsafe {
+                    std::slice::from_raw_parts(w.get_raw(e, *id).unwrap(), desc.size as usize)
+                }
             };
             let default = desc.default_bytes();
             let name = components.display(&desc.name);
             let mut any = false;
             for f in &desc.fields {
                 let span = f.offset as usize..(f.offset + f.kind.size() * f.count) as usize;
-                let referenced: Vec<&AssetRef> = refs
-                    .iter()
-                    .filter(|r| r.component == desc.name && r.field == f.name)
-                    .collect();
-                if row[span.clone()] == default[span.clone()] && referenced.is_empty() {
+                let on = |refs: &'_ [AssetRef]| -> Vec<AssetRef> {
+                    let mine = refs
+                        .iter()
+                        .filter(|r| r.component == desc.name && r.field == f.name);
+                    mine.cloned().collect()
+                };
+                let mine = on(&refs);
+                let v = || field_value(w, f, &row(e)[span.clone()], &local, &mine);
+                let same = match theirs {
+                    Some(t) if f.kind != ScalarKind::Entity => {
+                        row(e)[span.clone()] == row(t)[span.clone()]
+                    }
+                    Some(t) => {
+                        let old = field_value(w, f, &row(t)[span.clone()], &local, &on(&base_refs));
+                        v().to_text() == old.to_text()
+                    }
+                    None => row(e)[span.clone()] == default[span.clone()] && mine.is_empty(),
+                };
+                if same {
                     continue;
                 }
                 any = true;
-                let v = field_value(w, f, &row[span], &local, &referenced);
-                s.lines.push(Line::set(format!("{name}.{}", f.name), v));
+                s.lines.push(Line::set(format!("{name}.{}", f.name), v()));
             }
-            if !any {
+            if !any && theirs.is_none() {
                 s.lines.push(Line {
                     op: Op::Add,
                     ..Line::set(name, Value::None)
                 });
             }
         }
-        let mut blobs: Vec<(String, Vec<u8>)> = w
-            .blobs_of(e)
-            .filter(|(id, _)| Some(*id) != asset_refs)
-            .map(|(id, b)| (w.blob_name(id).unwrap().to_string(), b.to_vec()))
-            .collect();
-        blobs.sort();
-        for (full, bytes) in blobs {
-            let v = match codecs.get(&full) {
-                Some(codec) => {
-                    let id = cw.register_blob(&full);
-                    cw.set_blob(scratch, id, bytes);
-                    run_codec(codec, ENCODE, &mut cw, scratch, &full)?;
-                    let value = cw.register_blob(VALUE_BLOB);
-                    let text = cw
-                        .blob(scratch, value)
-                        .and_then(|t| std::str::from_utf8(t).ok())
-                        .ok_or_else(|| format!("the codec of blob `{full}` wrote no text"))?;
-                    Value::parse_one(text).map_err(|e| {
-                        format!("the codec of blob `{full}` wrote `{text}`, which is no value: {e}")
-                    })?
-                }
-                None => match String::from_utf8(bytes) {
-                    Ok(s) if s.chars().all(|c| !c.is_control() || c == '\n' || c == '\t') => {
-                        if s.ends_with('\n') && s.len() > 1 {
-                            Value::Text(s)
-                        } else {
-                            Value::Str(s)
-                        }
-                    }
-                    Ok(s) => Value::Bytes(s.into_bytes()),
-                    Err(e) => Value::Bytes(e.into_bytes()),
-                },
-            };
-            s.lines.push(Line::set(blob_names.display(&full), v));
+        let mine = blobs(e);
+        let theirs = b.map(blobs).unwrap_or_default();
+        let all: BTreeSet<&String> = mine.keys().chain(theirs.keys()).collect();
+        for full in all {
+            let key = blob_names.display(full);
+            match (mine.get(full), theirs.get(full)) {
+                (Some(a), Some(t)) if a == t => {}
+                (Some(a), _) => s.lines.push(Line::set(key, blob_value(full, a.clone())?)),
+                (None, _) => s.lines.push(removal(key)),
+            }
         }
-        sections.push(s);
+        if !(part && s.lines.is_empty()) {
+            sections.push(s);
+        }
+        sections.extend(closing.remove(&i).unwrap_or_default());
     }
     Ok(Document { sections })
+}
+
+/// `@path#id` or `@path#id:part`.
+fn asset_value(r: &AssetRef) -> Value {
+    Value::Asset {
+        path: r.path.clone(),
+        id: Some(AssetId { id: r.id }.to_string()),
+        part: (!r.part.is_empty()).then(|| r.part.clone()),
+    }
 }
 
 /// The text value of a field's bytes.
@@ -855,7 +1260,7 @@ fn field_value(
     f: &FieldDesc,
     bytes: &[u8],
     local: &BTreeMap<Entity, String>,
-    refs: &[&AssetRef],
+    refs: &[AssetRef],
 ) -> Value {
     let size = f.kind.size() as usize;
     let scalar = |k: usize| &bytes[k * size..(k + 1) * size];
@@ -890,11 +1295,7 @@ fn field_value(
             }
             Entity => {
                 if let Some(r) = refs.iter().find(|r| r.element == k as u32) {
-                    return Value::Asset {
-                        path: r.path.clone(),
-                        id: Some(AssetId { id: r.id }.to_string()),
-                        part: (!r.part.is_empty()).then(|| r.part.clone()),
-                    };
+                    return asset_value(r);
                 }
                 let target = luna_ecs::Entity::from_bits(u64::from_ne_bytes(b.try_into().unwrap()));
                 return target

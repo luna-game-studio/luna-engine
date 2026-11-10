@@ -116,7 +116,7 @@ fn registered() -> World {
 fn a_loaded_prefab_scene_tags_every_entity_and_copies_with_remapped_references() {
     let mut w = registered();
     let doc = luna_format::parse(DOOR).unwrap();
-    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new()).unwrap();
+    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new(), &|_| None).unwrap();
     let prefab = luna_scene::load(&mut w, &binary, None).unwrap();
     let parts: Vec<Entity> = w.children(prefab).collect();
     for e in [prefab, parts[0], parts[1]] {

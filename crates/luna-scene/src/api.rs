@@ -220,7 +220,9 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                 Value::String(text) => {
                     let doc = luna_format::parse(text)
                         .map_err(|e| CapError::InvalidArgs(e.to_string()))?;
-                    read_scene(&app.world, &doc, &codecs(app, &r)).map_err(|errors| {
+                    let assets = scene::assets_by_id(&mut app.world);
+                    let find = |id| assets.get(&id).copied();
+                    read_scene(&app.world, &doc, &codecs(app, &r), &find).map_err(|errors| {
                         let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
                         CapError::InvalidArgs(lines.join("\n"))
                     })?
