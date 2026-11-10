@@ -228,3 +228,21 @@ fn accessor_calls_of_a_view_whose_layout_is_in_the_file_become_indexing() {
         assert!(!out.code.contains(call), "{call} in:\n{}", out.code);
     }
 }
+
+#[test]
+fn accessor_calls_of_hinted_fields_become_indexing_too() {
+    let code = r#"
+import { array, component, f32, hint, system } from "luna";
+const B = component("t.hinted::B", { mass: hint(f32, { unit: "kg" }), v: hint(array(f32, 3), { unit: "m/s" }) });
+export function load() {
+  system({ name: "t.hinted.run", query: { write: [B] }, run(chunk) {
+    const b = chunk.write(B);
+    for (let i = 0; i < chunk.len; i++) b.setMass(i, b.v(i, 0) + b.mass(i));
+  }});
+}
+"#;
+    let out = luna_script::transform("main.js", code).unwrap();
+    for call in ["b.mass(", "b.setMass(", "b.v("] {
+        assert!(!out.code.contains(call), "{call} in:\n{}", out.code);
+    }
+}

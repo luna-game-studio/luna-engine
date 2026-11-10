@@ -64,6 +64,21 @@ export declare const u64: FieldType<"u64", 1>;
 export declare const i64: FieldType<"i64", 1>;
 export declare const entity: FieldType<"entity", 1>;
 
+/** What a field's values mean: the text format and agents read and write them by it. */
+export type FieldHint =
+  | { unit: "mm" | "cm" | "m" | "km" | "g" | "kg" | "ms" | "s" | "min" | "rad" | "deg" | "turn"
+      | "px" | "m/s" | "rad/s" | "deg/s" | "%" }
+  | { values: Record<string, number> }
+  | { flags: Record<string, number> }
+  | { color: "linear" | "srgb" }
+  | { symbol: true };
+
+/** `t` with a hint saying what its values mean. */
+export declare function hint<K extends string, N extends number>(
+  t: FieldType<K, N>,
+  hint: FieldHint,
+): FieldType<K, N>;
+
 /** `count` values of `t` in one field. */
 export declare function array<K extends string, N extends number>(
   t: FieldType<K, 1>,

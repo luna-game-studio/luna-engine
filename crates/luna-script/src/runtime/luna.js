@@ -81,6 +81,15 @@ export function array(t, count) {
   return Object.freeze({ kind: t.kind, size: t.size, count });
 }
 
+/** `t` with a hint saying what its values mean: `{unit: "kg"}`, `{values: {name: n}}`,
+ *  `{flags: {name: bit}}`, `{color: "linear" | "srgb"}` or `{symbol: true}`. */
+export function hint(t, h) {
+  if (!t || typeof t.kind !== "string" || !h || typeof h !== "object") {
+    throw new Status("INVALID", "hint(type, { unit | values | flags | color | symbol })");
+  }
+  return Object.freeze({ ...t, hint: h });
+}
+
 /** Lays `fields` out in declaration order with C alignment. */
 function layout(name, fields, opts) {
   if (typeof name !== "string") throw new Status("INVALID", "a component or channel needs a string name");
@@ -93,7 +102,9 @@ function layout(name, fields, opts) {
     }
     offset = Math.ceil(offset / t.size) * t.size;
     align = Math.max(align, t.size);
-    out.push({ name: field, offset, kind: t.kind, count: t.count });
+    const f = { name: field, offset, kind: t.kind, count: t.count };
+    if (t.hint) f.hint = t.hint;
+    out.push(f);
     offset += t.size * t.count;
   }
   const desc = { name, size: Math.ceil(offset / align) * align, align, fields: out };

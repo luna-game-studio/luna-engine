@@ -305,7 +305,14 @@ impl<'a> Inline<'a, '_> {
             if p.computed || p.method || !ascii || clash {
                 return None;
             }
-            let (t, count) = match &p.value {
+            // `hint(type, …)` keeps the type's layout.
+            let value = match &p.value {
+                Expression::CallExpression(c) if self.luna(&c.callee) == Some("hint") => {
+                    c.arguments.first()?.as_expression()?
+                }
+                v => v,
+            };
+            let (t, count) = match value {
                 Expression::CallExpression(c) if self.luna(&c.callee) == Some("array") => {
                     let [Argument::Identifier(t), Argument::NumericLiteral(n)] = &c.arguments[..]
                     else {
