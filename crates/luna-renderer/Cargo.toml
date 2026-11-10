@@ -38,6 +38,8 @@ resvg = { version = "0.49.0", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 luna-vgeo = { path = "../luna-vgeo", features = ["builder"] }
+# glTF models; native only, since their meshes are built into virtual geometry.
+gltf = { version = "1.4.1", default-features = false, features = ["names", "utils", "KHR_lights_punctual"] }
 pollster = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

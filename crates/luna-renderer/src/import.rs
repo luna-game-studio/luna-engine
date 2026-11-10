@@ -1,9 +1,19 @@
 //! The `luna.render_import` module: the `luna.assets` importers of renderer assets, OBJ meshes
 //! built into virtual geometry, cooked LVGM meshes taken as they are, PNG and JPEG images
-//! decoded to RGBA8 textures and SVG images rasterized into them, with the settings components
-//! of the OBJ, image and SVG importers.
+//! decoded to RGBA8 textures, SVG images rasterized into them and glTF models as meshes,
+//! materials, textures and a node tree, with the settings components of the importers.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod gltf;
 mod svg;
+
+/// The browser has no mesh builder, so glTF models do not import there.
+#[cfg(target_arch = "wasm32")]
+mod gltf {
+    pub(super) fn import_gltf(_: &mut luna_app::ApiCall) -> i32 {
+        luna_abi::status::FAILED
+    }
+}
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -22,11 +32,14 @@ pub const LVGM_IMPORTER: &str = "luna.render_import.lvgm.v2";
 pub const IMAGE_IMPORTER: &str = "luna.render_import.image.v2";
 /// The `.svg` importer's table.
 pub const SVG_IMPORTER: &str = "luna.render_import.svg.v1";
+/// The `.gltf` and `.glb` importer's table.
+pub const GLTF_IMPORTER: &str = "luna.render_import.gltf.v1";
 /// Raising an importer's version makes the assets it imported import again.
 pub const MESH_IMPORTER_VERSION: u32 = 1;
 pub const IMAGE_IMPORTER_VERSION: u32 = 2;
 pub const LVGM_IMPORTER_VERSION: u32 = 1;
 pub const SVG_IMPORTER_VERSION: u32 = 1;
+pub const GLTF_IMPORTER_VERSION: u32 = 1;
 
 component! {
     /// The image importer's settings: `max_size` (0 for no limit) scales the image down, keeping
@@ -64,6 +77,31 @@ impl Default for MeshImport {
     }
 }
 
+component! {
+    /// The glTF importer's settings: `scale` multiplies positions, translations and light
+    /// ranges (0.01 for a file exported in centimetres); `cameras` and `lights` keep the
+    /// file's cameras and `KHR_lights_punctual` lights; `max_texture_size` (0 for no limit)
+    /// scales embedded images down as `ImageImport.max_size` does.
+    pub struct GltfImport {
+        pub scale: f32,
+        pub cameras: bool,
+        pub lights: bool,
+        #[unit(px)]
+        pub max_texture_size: u32,
+    }
+}
+
+impl Default for GltfImport {
+    fn default() -> Self {
+        GltfImport {
+            scale: 1.0,
+            cameras: true,
+            lights: true,
+            max_texture_size: 0,
+        }
+    }
+}
+
 /// The `luna.render_import` static module.
 pub struct RenderImportModule;
 
@@ -74,11 +112,17 @@ impl Module for RenderImportModule {
             .docs_dir("crates/luna-renderer/docs")
             // The renderer owns the mesh and texture components the importers write.
             .requires(RENDERER, "*")
-            .contract_components(&[ImageImport::NAME, MeshImport::NAME, SvgImport::NAME])
+            .contract_components(&[
+                ImageImport::NAME,
+                MeshImport::NAME,
+                SvgImport::NAME,
+                GltfImport::NAME,
+            ])
             .provides_api(MESH_IMPORTER, 0)
             .provides_api(IMAGE_IMPORTER, 0)
             .provides_api(LVGM_IMPORTER, 0)
             .provides_api(SVG_IMPORTER, 0)
+            .provides_api(GLTF_IMPORTER, 0)
             .uses_api(importer_api::NAME, 0)
     }
 
@@ -106,12 +150,18 @@ impl Module for RenderImportModule {
             include_str!("../api/luna.render_import.svg.v1.luna"),
             svg::import_svg,
         )?;
+        ctx.provide_api(
+            include_str!("../api/luna.render_import.gltf.v1.luna"),
+            gltf::import_gltf,
+        )?;
         let registry = ctx.api(importer_api::NAME)?;
         let world = ctx.world();
         world.register::<ImageImport>();
         world.register::<MeshImport>();
         world.register::<SvgImport>();
+        world.register::<GltfImport>();
         let image = Some(ImageImport::NAME);
+        let gltf = Some(GltfImport::NAME);
         for (extension, table, version, settings) in [
             (
                 "obj",
@@ -129,6 +179,8 @@ impl Module for RenderImportModule {
                 SVG_IMPORTER_VERSION,
                 Some(SvgImport::NAME),
             ),
+            ("gltf", GLTF_IMPORTER, GLTF_IMPORTER_VERSION, gltf),
+            ("glb", GLTF_IMPORTER, GLTF_IMPORTER_VERSION, gltf),
         ] {
             let name = ImporterName {
                 extension: world.intern(extension).0,

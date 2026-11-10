@@ -138,12 +138,9 @@ component! {
 pub const MESH_BLOB: &str = "luna-renderer::mesh";
 /// Blob of a [`Texture`] entity: its RGBA8 texels, rows top to bottom.
 pub const PIXELS_BLOB: &str = "luna-renderer::pixels";
-/// Optional blob of a [`Material`] entity: the material entities of cluster slots 1, 2, ... as
-/// little-endian entity bits.
-pub const SLOTS_BLOB: &str = "luna-renderer::slots";
 
 /// Every blob name the renderer owns.
-const BLOBS: [&str; 23] = [
+const BLOBS: [&str; 22] = [
     LINES_BLOB,
     TRIANGLES_BLOB,
     TEXT_BLOB,
@@ -154,7 +151,6 @@ const BLOBS: [&str; 23] = [
     DYNAMIC_INDICES_BLOB,
     MESH_BLOB,
     PIXELS_BLOB,
-    SLOTS_BLOB,
     DATA_BLOB,
     WGSL_BLOB,
     BINDINGS_BLOB,
@@ -180,8 +176,8 @@ component! {
     /// [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots draw into,
     /// sampled as drawn this frame), sampled with the mesh's texture coordinates; none, or an
     /// entity that is no texture, counts as none.
-    /// Cluster slot 0 draws this material and slot `s` the `s`-th entity of its [`SLOTS_BLOB`];
-    /// a slot past that list draws whichever material the renderer placed after it.
+    /// Every cluster slot of a mesh drawn with it draws this material; [`MaterialSlots`] gives
+    /// each slot its own.
     /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
     /// tangent-space normal map, `metal_rough_tex` roughness in green and metalness in blue,
     /// multiplied into `roughness` and `metallic`.
@@ -209,6 +205,21 @@ impl Default for Material {
             normal_tex: None,
             metal_rough_tex: None,
         }
+    }
+}
+
+/// How many cluster slots a [`MaterialSlots`] list names.
+pub const MAX_MATERIAL_SLOTS: usize = 16;
+
+component! {
+    /// A list of materials for meshes whose clusters use several material slots: an instance
+    /// whose `MeshInstance.material` is this entity draws cluster slot `s` with `materials[s]`
+    /// (none: the default material). An entity holding it is a list even when it also holds a
+    /// [`Material`]; a slot past the last material draws whichever material the renderer placed
+    /// after it.
+    #[derive(Default)]
+    pub struct MaterialSlots {
+        pub materials: [Option<Entity>; MAX_MATERIAL_SLOTS],
     }
 }
 
@@ -243,16 +254,6 @@ pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) 
     let e = world.spawn((Texture { width, height },));
     world.set_blob(e, blob, rgba);
     e
-}
-
-/// Gives material entity `material` the materials of cluster slots 1, 2, ... ([`SLOTS_BLOB`]).
-pub fn set_material_slots(world: &mut World, material: Entity, slots: &[Entity]) {
-    let blob = world.register_blob(SLOTS_BLOB);
-    let bytes: Vec<u8> = slots
-        .iter()
-        .flat_map(|e| e.to_bits().to_le_bytes())
-        .collect();
-    world.set_blob(material, blob, bytes);
 }
 
 /// What the final pass shows.
@@ -745,6 +746,7 @@ impl Module for RendererModule {
                 "PointLight",
                 "Mesh",
                 "Material",
+                "MaterialSlots",
                 "Texture",
                 "RenderSettings",
                 "GpuBuffer",
@@ -782,6 +784,7 @@ impl Module for RendererModule {
         world.register::<PointLight>();
         world.register::<Mesh>();
         world.register::<Material>();
+        world.register::<MaterialSlots>();
         world.register::<Texture>();
         world.register::<RenderSettings>();
         world.register::<GpuBuffer>();

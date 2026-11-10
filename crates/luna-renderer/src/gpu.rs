@@ -28,8 +28,8 @@ use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{LightGpu, SceneLights};
 use crate::{
-    Camera, GpuTexture, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, RENDERER,
-    RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
+    Camera, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance, PIXELS_BLOB,
+    RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -978,12 +978,13 @@ pub(crate) struct Gpu {
     /// What the materials buffer holds (the default material first, at index 0); empty before
     /// the first upload.
     materials: Vec<MaterialGpu>,
-    /// Index of each `Material` entity's slot 0 in the materials buffer.
+    /// Index of each `Material` or `MaterialSlots` entity's slot 0 in the materials buffer.
     material_index: HashMap<Entity, u32>,
-    /// Ranges of the materials buffer: each material entity with its slot materials.
+    /// Ranges of the materials buffer: one entry for a material, one per slot for a list.
     material_ranges: RangeAlloc,
-    /// Each material entity's slot list, and the material entities listing each entity.
-    material_slots: HashMap<Entity, Vec<Entity>>,
+    /// Each `MaterialSlots` entity's slots up to its last material, and the lists naming each
+    /// material entity.
+    material_slots: HashMap<Entity, Vec<Option<Entity>>>,
     material_users: HashMap<Entity, Vec<Entity>>,
     material_logs: Logs,
     /// `Texture` entities by texture index.
@@ -1594,17 +1595,17 @@ impl Gpu {
         Ok(())
     }
 
-    /// Follows the logs of `Material` and the slot lists: each changed material entity (and
-    /// each one listing it as a slot) gets its default-material-first range of the materials
-    /// buffer rewritten, and only entries that differ are uploaded. A material that changes its
-    /// slot count moves, and every instance is resolved again.
+    /// Follows the logs of `Material` and `MaterialSlots`: each changed material or list (and
+    /// each list naming a changed material) gets its range of the materials buffer rewritten,
+    /// and only entries that differ are uploaded. A list that changes its length moves, and
+    /// every instance is resolved again.
     fn sync_materials(&mut self, world: &mut World, textures_changed: bool) -> Result<()> {
-        let (material, blob) = (
+        let (material, lists) = (
             world.register::<Material>(),
-            world.register_blob(SLOTS_BLOB),
+            world.register::<MaterialSlots>(),
         );
         let logged = self.material_logs.changed(world, |w| {
-            vec![w.track_changes(material), w.track_blob_changes(blob)]
+            vec![w.track_changes(material), w.track_changes(lists)]
         });
         let first = self.materials.is_empty();
         if first {
@@ -1620,6 +1621,9 @@ impl Gpu {
                 let mut all: Vec<Entity> = self.material_index.keys().copied().collect();
                 world
                     .query::<(Entity, &Material)>()
+                    .for_each(world, |(e, _)| all.push(e));
+                world
+                    .query::<(Entity, &MaterialSlots)>()
                     .for_each(world, |(e, _)| all.push(e));
                 all
             }
@@ -1652,40 +1656,36 @@ impl Gpu {
         }
         let mut moved = false;
         for e in changed {
-            let m = world.get::<Material>(e).copied();
-            let list: Vec<Entity> = match m {
-                Some(_) => world
-                    .blob(e, blob)
-                    .unwrap_or_default()
-                    .as_chunks::<8>()
-                    .0
+            let list: Option<Vec<Option<Entity>>> = world.get::<MaterialSlots>(e).map(|l| {
+                let n = l
+                    .materials
                     .iter()
-                    .filter_map(|b| Entity::from_bits(u64::from_le_bytes(*b)))
-                    .collect(),
-                None => vec![],
-            };
-            let old_list = self.material_slots.remove(&e).unwrap_or_default();
-            for s in &old_list {
+                    .rposition(Option::is_some)
+                    .map_or(1, |i| i + 1);
+                l.materials[..n].to_vec()
+            });
+            let old_list = self.material_slots.remove(&e);
+            let old_len = old_list.as_ref().map_or(1, Vec::len) as u32;
+            for s in old_list.iter().flatten().flatten() {
                 if let Some(u) = self.material_users.get_mut(s) {
                     u.retain(|&x| x != e);
                 }
             }
-            for &s in &list {
+            for &s in list.iter().flatten().flatten() {
                 self.material_users.entry(s).or_default().push(e);
             }
-            let entries: Option<Vec<MaterialGpu>> = m.map(|m| {
-                let slot = |&s: &Entity| world.get::<Material>(s).copied().unwrap_or_default();
-                std::iter::once(gpu_of(&m))
-                    .chain(list.iter().map(|s| gpu_of(&slot(s))))
-                    .collect()
-            });
-            if !list.is_empty() {
+            let slot = |s: &Option<Entity>| {
+                let m = s.and_then(|s| world.get::<Material>(s).copied());
+                gpu_of(&m.unwrap_or_default())
+            };
+            let entries: Option<Vec<MaterialGpu>> = match &list {
+                Some(list) => Some(list.iter().map(slot).collect()),
+                None => world.get::<Material>(e).map(|m| vec![gpu_of(m)]),
+            };
+            if let Some(list) = list {
                 self.material_slots.insert(e, list);
             }
-            let old = self
-                .material_index
-                .get(&e)
-                .map(|&i| (i, old_list.len() as u32 + 1));
+            let old = self.material_index.get(&e).map(|&i| (i, old_len));
             let start = match (old, &entries) {
                 (Some((i, n)), Some(new)) if n == new.len() as u32 => i,
                 _ => {

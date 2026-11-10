@@ -1,0 +1,353 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "luna test assets"
+ },
+ "extensionsUsed": [
+  "KHR_lights_punctual"
+ ],
+ "extensions": {
+  "KHR_lights_punctual": {
+   "lights": [
+    {
+     "name": "sun",
+     "type": "directional",
+     "color": [
+      1,
+      0.9,
+      0.8
+     ],
+     "intensity": 3
+    },
+    {
+     "name": "lamp",
+     "type": "point",
+     "color": [
+      1,
+      0.5,
+      0.25
+     ],
+     "intensity": 20,
+     "range": 5
+    }
+   ]
+  }
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    3,
+    5,
+    6,
+    7
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "hull",
+   "mesh": 0,
+   "translation": [
+    0,
+    1,
+    0
+   ],
+   "children": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "mast",
+   "mesh": 1,
+   "translation": [
+    0,
+    2,
+    0
+   ]
+  },
+  {
+   "name": "mast",
+   "mesh": 1,
+   "translation": [
+    1,
+    2,
+    0
+   ]
+  },
+  {
+   "name": "rigging_helpers",
+   "translation": [
+    0,
+    5,
+    0
+   ],
+   "children": [
+    4
+   ]
+  },
+  {
+   "translation": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "name": "camera",
+   "camera": 0,
+   "translation": [
+    0,
+    2,
+    10
+   ]
+  },
+  {
+   "name": "sun",
+   "rotation": [
+    -0.70710677,
+    0,
+    0,
+    0.70710677
+   ],
+   "extensions": {
+    "KHR_lights_punctual": {
+     "light": 0
+    }
+   }
+  },
+  {
+   "name": "lamp",
+   "translation": [
+    2,
+    3,
+    0
+   ],
+   "extensions": {
+    "KHR_lights_punctual": {
+     "light": 1
+    }
+   }
+  }
+ ],
+ "cameras": [
+  {
+   "type": "perspective",
+   "perspective": {
+    "yfov": 0.8,
+    "znear": 0.05,
+    "zfar": 100,
+    "aspectRatio": 1.5
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "hull",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 2,
+      "TEXCOORD_0": 3
+     },
+     "indices": 4,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 1,
+      "NORMAL": 2,
+      "TEXCOORD_0": 3
+     },
+     "indices": 4,
+     "material": 1
+    }
+   ]
+  },
+  {
+   "name": "mast",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 2,
+      "TEXCOORD_0": 3
+     },
+     "indices": 4,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "hull_paint",
+   "emissiveFactor": [
+    0,
+    0,
+    0
+   ],
+   "normalTexture": {
+    "index": 1
+   },
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.25,
+     0.5,
+     0.75,
+     1
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.1,
+    "roughnessFactor": 0.35
+   }
+  },
+  {
+   "name": "flag",
+   "emissiveFactor": [
+    0.5,
+    0,
+    0
+   ],
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 2
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.8
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  }
+ ],
+ "images": [
+  {
+   "name": "hull_albedo",
+   "bufferView": 5,
+   "mimeType": "image/png"
+  },
+  {
+   "name": "hull_normal",
+   "bufferView": 6,
+   "mimeType": "image/png"
+  },
+  {
+   "name": "flag",
+   "uri": "flag.png"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 48,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 96,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 144,
+   "byteLength": 32,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 176,
+   "byteLength": 12,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 188,
+   "byteLength": 77
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 268,
+   "byteLength": 79
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    0,
+    0,
+    0
+   ],
+   "max": [
+    1,
+    1,
+    0
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    1,
+    0,
+    0
+   ],
+   "max": [
+    2,
+    1,
+    0
+   ]
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5123,
+   "count": 6,
+   "type": "SCALAR"
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "ship.bin",
+   "byteLength": 347
+  }
+ ]
+}

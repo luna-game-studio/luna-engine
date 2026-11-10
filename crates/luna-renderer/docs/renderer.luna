@@ -113,6 +113,11 @@ code = """
     return { material: m, fields: luna.world.get(m, Material) };
     """
 
+[entry luna-renderer::MaterialSlots kind=component]
+summary = "A list of materials for a mesh whose clusters use several material slots: cluster slot `s` draws `materials[s]`."
+details = "An instance whose `luna-renderer::MeshInstance.material` names an entity holding `MaterialSlots` draws each cluster of its mesh with the material of the cluster's slot: slot `s` with `materials[s]`, none with the default material. Up to 16 slots; a slot past the last material draws whichever material the renderer placed after it. The glTF importer puts one on each mesh whose primitives use several materials."
+fields = [{name = materials, type = "entity[16]"}]
+
 [entry luna-renderer::Texture kind=component]
 summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
 details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its mips."
