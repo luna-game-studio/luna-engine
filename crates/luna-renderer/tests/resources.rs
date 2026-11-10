@@ -125,10 +125,7 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
     // 1 MiB of VRAM, no idle eviction: only the budget can evict.
     let singleton = app.registry.find_singleton(RESOURCE).unwrap();
     {
-        let settings = app
-            .registry
-            .get_mut::<ResourceSettings>(singleton)
-            .unwrap();
+        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
         settings.idle_ms = 0;
         settings.vram_budget_mb = 1;
     }
