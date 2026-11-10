@@ -1,0 +1,387 @@
+//! The project file, `project.luna`: the modules a game runs, the directories its native and
+//! script modules are found in, its first scene, and the settings `luna.assets` applies (module
+//! singletons, importer defaults). [`run_project`] builds the App from it and runs it.
+
+use std::path::{Path, PathBuf};
+
+use luna_app::{App, LinkedModule, Module, ModuleError, ModuleManifest};
+use serde::Deserialize;
+
+/// Adds a module or plugin linked into the binary, or enables it again if it was disabled.
+pub type AddModule = fn(&mut App) -> Result<(), ModuleError>;
+
+/// A game's own static modules and plugins by name, how a project's `modules` names them; they
+/// come before the engine's [`modules`], so a game may also replace one of those.
+pub type Linked<'a> = [(&'a str, &'a dyn Fn(&mut App) -> Result<(), ModuleError>)];
+
+fn add_or_enable<M: Module>(app: &mut App, make: impl FnOnce() -> M) -> Result<(), ModuleError> {
+    let module = make();
+    let name = module.manifest().name;
+    match app.module(&name) {
+        Some(_) => app.enable_module(&name),
+        None => app.add_module(module),
+    }
+}
+
+/// The engine's static modules, by name: `luna.physics` adds `luna.scene` first when it is
+/// missing; `luna.assets` has the project root `assets`, `luna.renderer` the default config
+/// (the main window), `luna.agent_link` the default port. [`run_project`] and the C API's
+/// `luna_app_add_module` add modules from this table.
+pub fn modules() -> &'static [(&'static str, AddModule)] {
+    use luna_physics_module::{PhysicsModule, hair::PhysicsHairModule};
+    &[
+        ("luna.scene", |app| {
+            add_or_enable(app, || luna_scene::SceneModule)
+        }),
+        ("luna.assets", |app| {
+            add_or_enable(app, luna_scene::AssetsModule::default)
+        }),
+        ("luna.logic", |app| {
+            add_or_enable(app, || luna_logic::LogicModule)
+        }),
+        ("luna.platform", |app| {
+            add_or_enable(app, || luna_platform_module::PlatformModule)
+        }),
+        ("luna.renderer", |app| {
+            add_or_enable(app, || {
+                luna_renderer::RendererModule::new(luna_renderer::RendererConfig::default())
+            })
+        }),
+        ("luna.render_import", |app| {
+            add_or_enable(app, || luna_renderer::RenderImportModule)
+        }),
+        ("luna.physics", |app| {
+            if app.module(luna_scene::SCENE).is_none() {
+                app.add_module(luna_scene::SceneModule)?;
+            }
+            add_or_enable(app, PhysicsModule::default)
+        }),
+        ("luna.physics_hair", |app| {
+            add_or_enable(app, PhysicsHairModule::default)
+        }),
+        ("luna.ui", |app| {
+            add_or_enable(app, luna_ui::UiModule::default)
+        }),
+        ("luna.ui_import", |app| {
+            add_or_enable(app, || luna_ui::UiImportModule)
+        }),
+        ("luna.video", |app| {
+            add_or_enable(app, || luna_video::VideoModule)
+        }),
+        ("luna.script", |app| {
+            add_or_enable(app, || luna_script::ScriptHost)
+        }),
+        ("luna.agent_link", |app| {
+            add_or_enable(app, luna_agent_link::AgentLink::default)
+        }),
+    ]
+}
+
+/// A project file (`project.luna`, kind `project`). Its directory is the project root, which
+/// every asset path is relative to.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    /// The scene loaded at start: `@path#id`.
+    #[serde(default)]
+    pub main_scene: Option<String>,
+    /// Static modules and plugins linked into the binary, by name, in load order.
+    #[serde(default)]
+    pub modules: Vec<String>,
+    /// Directories, relative to the root, below which native and script module manifests are
+    /// found and loaded.
+    #[serde(default)]
+    pub module_dirs: Vec<String>,
+    /// Feature tags added to the built-in ones.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The project root.
+    #[serde(skip)]
+    pub root: PathBuf,
+    /// Files of the project the binary carries, by path relative to the root, read instead of
+    /// the root's files when there are any: for the browser, which has no files to read.
+    #[serde(skip)]
+    pub files: Vec<(&'static str, &'static str)>,
+    /// The file's text: `luna.assets` applies its `[singleton]` and `[importer]` sections.
+    #[serde(skip)]
+    text: String,
+}
+
+impl Project {
+    /// Reads a project file's text, `[when]` sections applied for `tags` and the project's own
+    /// `tags`. Its root is the current directory until set. Errors start with their
+    /// `line:col`.
+    pub fn from_text(text: &str, tags: &[&str]) -> Result<Project, String> {
+        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+        let Some(head) = doc.sections.first().filter(|s| s.kind == "project") else {
+            return Err("a project file starts with `[project]`".into());
+        };
+        let header = |doc: &luna_format::Document| -> Result<Project, String> {
+            let only = luna_format::Document {
+                sections: doc.sections[..1].to_vec(),
+            };
+            luna_format::from_document(&only).map_err(|e| e.to_string())
+        };
+        let own = header(&luna_format::Document {
+            sections: vec![head.clone()],
+        })?;
+        let all: Vec<&str> = tags
+            .iter()
+            .copied()
+            .chain(own.tags.iter().map(String::as_str))
+            .collect();
+        let doc = doc.resolve(&all);
+        for s in &doc.sections[1..] {
+            if !matches!(s.kind.as_str(), "singleton" | "importer") || s.name.is_none() {
+                let e = luna_format::Error {
+                    line: s.span.line,
+                    col: s.span.col,
+                    message: format!(
+                        "`[{}]` is not a section of a project; it has `[singleton <module>]` \
+                         and `[importer <importer>]`",
+                        s.kind
+                    ),
+                };
+                return Err(e.to_string());
+            }
+        }
+        let mut project = header(&doc)?;
+        project.tags = own.tags;
+        project.text = text.to_string();
+        Ok(project)
+    }
+
+    /// Reads the project file at `path` for the build's built-in feature tags; its directory is
+    /// the root.
+    pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let mut project = Project::from_text(&text, &luna_app::builtin_tags())
+            .map_err(|e| format!("{}:{e}", path.display()))?;
+        project.root = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        Ok(project)
+    }
+
+    /// Builds the App: adds the project's tags, `luna.scene` and `luna.assets` over the root
+    /// (first, whatever their place in `modules`: other modules register data kinds with
+    /// `luna.assets` as they load), each of `modules` from `linked` or else the engine's
+    /// [`modules`], the native and script modules below `module_dirs`, and loads
+    /// `main_scene`. `luna.assets` writes the `[singleton]` sections to each module's
+    /// singleton as it loads and takes the `[importer]` sections as import defaults.
+    pub fn app(&self, linked: &Linked) -> Result<App, String> {
+        let engine = modules();
+        let find = |name: &str| {
+            let game = linked.iter().find(|(n, _)| *n == name).map(|(_, f)| *f);
+            game.or_else(|| {
+                let f = engine.iter().find(|(n, _)| *n == name)?;
+                Some(&f.1 as &dyn Fn(&mut App) -> Result<(), ModuleError>)
+            })
+        };
+        if let Some(name) = self.modules.iter().find(|n| find(n).is_none()) {
+            let mut names: Vec<&str> = linked.iter().map(|(n, _)| *n).collect();
+            for (n, _) in engine {
+                if !names.contains(n) {
+                    names.push(n);
+                }
+            }
+            return Err(format!(
+                "no module `{name}` is linked into this binary; these are: {}",
+                names.join(", ")
+            ));
+        }
+        let mut app = App::new();
+        let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
+        app.add_tags(&tags);
+        let root = self.root.to_string_lossy();
+        let assets = luna_scene::AssetsModule::new(root).with_project(self.text.clone());
+        let added = app
+            .add_module(luna_scene::SceneModule)
+            .and_then(|()| app.add_module(assets));
+        added.map_err(|e| format!("adding luna.scene and luna.assets: {e}"))?;
+        for name in &self.modules {
+            if app.module(name).is_none() {
+                find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
+            }
+        }
+        self.load_module_dirs(&mut app)?;
+        self.load_main_scene(&mut app)?;
+        Ok(app)
+    }
+
+    /// Builds the App ([`Project::app`]), adds `natives` (the module crates a web build links
+    /// in instead of loading libraries, dependencies first), the agent link (natively on
+    /// `LUNA_MCP_PORT` when set) and natively the docs server unless the environment turns it
+    /// off, and runs it on the platform loop ([`run`](crate::run)).
+    pub fn run(&self, linked: &Linked, natives: &[LinkedModule]) -> Result<(), String> {
+        let mut app = self.app(linked)?;
+        app.add_linked_modules(natives)
+            .map_err(|e| format!("adding the linked modules: {e}"))?;
+        app.add_module(agent_link())
+            .map_err(|e| format!("adding the agent link: {e}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(docs) = luna_docs_http::DocsHttp::from_env() {
+            app.add_module(docs)
+                .map_err(|e| format!("adding the docs server: {e}"))?;
+        }
+        crate::run(app).map_err(|e| e.to_string())
+    }
+
+    /// The text of the project file `path`: from [`Project::files`] when it has any, else read
+    /// below the root.
+    fn read(&self, path: &str) -> Option<String> {
+        if !self.files.is_empty() {
+            let found = self.files.iter().find(|f| f.0 == path);
+            return found.map(|f| f.1.to_string());
+        }
+        std::fs::read_to_string(self.root.join(path)).ok()
+    }
+
+    /// The `.luna` files below `dir`: from [`Project::files`] when it has any, else found
+    /// below the root.
+    fn luna_files(&self, dir: &str) -> Vec<String> {
+        let dir = dir.trim_end_matches('/');
+        if !self.files.is_empty() {
+            let below = |p: &&str| p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+            let found = self.files.iter().map(|f| f.0).filter(below);
+            return found.map(str::to_string).collect();
+        }
+        fn walk(root: &Path, dir: &str, out: &mut Vec<String>) {
+            for item in std::fs::read_dir(root.join(dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = format!("{dir}/{}", item.file_name().to_string_lossy());
+                if item.file_type().is_ok_and(|t| t.is_dir()) {
+                    walk(root, &path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root, dir, &mut out);
+        out
+    }
+
+    /// Loads the module manifests below `module_dirs`: a script module (`<stem>.ts` or `.js`
+    /// beside it) through `luna.script`, a native one from its library beside it. Manifests are
+    /// tried again while some load, so one may need another found after it.
+    fn load_module_dirs(&self, app: &mut App) -> Result<(), String> {
+        let mut pending: Vec<(String, String)> = Vec::new();
+        for dir in &self.module_dirs {
+            for path in self.luna_files(dir) {
+                let Some(text) = path.ends_with(".luna").then(|| self.read(&path)).flatten() else {
+                    continue;
+                };
+                let kind = luna_format::parse(&text).ok().and_then(|d| {
+                    let first = d.sections.into_iter().next()?;
+                    Some(first.kind)
+                });
+                if kind.as_deref() == Some("module") {
+                    pending.push((path, text));
+                }
+            }
+        }
+        pending.sort();
+        while !pending.is_empty() {
+            let mut failed = Vec::new();
+            let before = pending.len();
+            for (path, text) in pending {
+                if let Err(e) = self.load_module(app, &path, &text) {
+                    failed.push((path, text, e));
+                }
+            }
+            if failed.len() == before {
+                let (path, _, e) = &failed[0];
+                return Err(format!("loading the module `{path}`: {e}"));
+            }
+            pending = failed.into_iter().map(|(p, t, _)| (p, t)).collect();
+        }
+        Ok(())
+    }
+
+    fn load_module(&self, app: &mut App, path: &str, text: &str) -> Result<String, ModuleError> {
+        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let stem = file.strip_suffix(".luna").unwrap_or(file);
+        let script = [".ts", ".js"]
+            .map(|ext| format!("{stem}{ext}"))
+            .into_iter()
+            .find(|entry| self.read(&format!("{dir}/{entry}")).is_some());
+        if let Some(entry) = script {
+            if self.files.is_empty() {
+                return luna_script::load(app, self.root.join(path));
+            }
+            let prefix = format!("{dir}/");
+            let files = self
+                .files
+                .iter()
+                .filter_map(|(p, t)| Some((p.strip_prefix(&prefix)?, *t)));
+            return luna_script::load_files(app, text, &entry, files);
+        }
+        let (prefix, ext) = (
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_EXTENSION,
+        );
+        let library = [format!("{prefix}{stem}.{ext}"), format!("{stem}.{ext}")]
+            .into_iter()
+            .map(|f| self.root.join(dir).join(f))
+            .find(|f| self.files.is_empty() && f.is_file());
+        match library {
+            Some(library) => app.load_hot_module(library),
+            None => Err(ModuleError::Failed(format!(
+                "no library `{prefix}{stem}.{ext}` and no script `{stem}.ts` beside it; \
+                 its manifest names module `{}`",
+                ModuleManifest::from_text(text, &app.tags()).map_or("?".into(), |m| m.name)
+            ))),
+        }
+    }
+
+    /// Loads `main_scene`, when there is one, as a new live tree: the file the project's index
+    /// holds for its id, or else its path.
+    pub fn load_main_scene(&self, app: &mut App) -> Result<(), String> {
+        let Some(scene) = &self.main_scene else {
+            return Ok(());
+        };
+        let bad = || format!("`main_scene` takes a scene file, `@path#id`, not `{scene}`");
+        let (path, id) = match luna_format::Value::parse_one(scene) {
+            Ok(luna_format::Value::Asset {
+                path,
+                id: Some(id),
+                part: None,
+            }) => (path, id),
+            _ => return Err(bad()),
+        };
+        let id = luna_format::AssetId::parse(&id).map_err(|_| bad())?.bits();
+        let path = luna_scene::asset_path(&app.world, id).unwrap_or(path);
+        let args = match self.files.iter().find(|f| f.0 == path) {
+            Some((_, text)) => serde_json::json!({ "scene": text }),
+            None => serde_json::json!({ "path": path }),
+        };
+        app.invoke("scene.load", args)
+            .map(drop)
+            .map_err(|e| format!("loading the main scene `{path}`: {e}"))
+    }
+}
+
+/// Natively the port comes from `LUNA_MCP_PORT`; in the browser from the page's `?luna_mcp=`.
+fn agent_link() -> luna_agent_link::AgentLink {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(port) = std::env::var("LUNA_MCP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
+        return luna_agent_link::AgentLink { port };
+    }
+    luna_agent_link::AgentLink::default()
+}
+
+/// Reads the project file at `path` and runs it ([`Project::run`]) with the game's own
+/// modules `linked`.
+pub fn run_project(path: impl AsRef<Path>, linked: &Linked) -> Result<(), String> {
+    Project::open(path)?.run(linked, &[])
+}
