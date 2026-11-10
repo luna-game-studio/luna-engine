@@ -199,7 +199,10 @@ fn neighbor(registry: &Registry, this: Entity, side: usize, count: u32) -> Optio
     if count >= MAX_NEIGHBOR_SEARCH {
         return None;
     }
-    if let Some(n) = registry.get::<UiFocus>(this).and_then(|f| f.neighbors[side]) {
+    if let Some(n) = registry
+        .get::<UiFocus>(this)
+        .and_then(|f| f.neighbors[side])
+    {
         if !registry.contains(n) {
             return None;
         }

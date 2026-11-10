@@ -399,7 +399,10 @@ pub(crate) fn drawing(registry: &Registry, f: Entity) -> Vec<u8> {
     let (Some(fr), Some(_)) = (registry.get::<UiGraphFrame>(f), registry.get::<UiNode>(f)) else {
         return vec![];
     };
-    let el = registry.get::<UiGraphElement>(f).copied().unwrap_or_default();
+    let el = registry
+        .get::<UiGraphElement>(f)
+        .copied()
+        .unwrap_or_default();
     let size = registry.get::<UiRect>(f).map_or([0.0; 2], |r| r.size);
     let th = title_height(registry, f);
     let pick = |plain: &str, selected: &str| {

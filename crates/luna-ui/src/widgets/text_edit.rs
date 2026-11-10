@@ -567,7 +567,11 @@ pub(crate) fn with_area<R>(
 }
 
 /// Reads text edit `e`'s state; `None` if it has none yet.
-pub(crate) fn state<R>(registry: &Registry, e: Entity, f: impl FnOnce(&AreaState) -> R) -> Option<R> {
+pub(crate) fn state<R>(
+    registry: &Registry,
+    e: Entity,
+    f: impl FnOnce(&AreaState) -> R,
+) -> Option<R> {
     let areas = AREAS.read(registry)?;
     areas.areas.get(&e).map(|a| f(&a.state))
 }
@@ -594,7 +598,10 @@ pub(crate) fn area_mut<R>(
 
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
 fn load(registry: &mut Registry, e: Entity) -> Option<Area> {
-    let (&te, &ta) = (registry.get::<UiTextEdit>(e)?, registry.get::<UiTextArea>(e)?);
+    let (&te, &ta) = (
+        registry.get::<UiTextEdit>(e)?,
+        registry.get::<UiTextArea>(e)?,
+    );
     let mut areas = AREAS.take(registry).unwrap_or_default();
     let mut area = areas.areas.remove(&e).unwrap_or_else(|| Area {
         deselect_on_focus_loss: te.deselect_on_focus_loss,
@@ -880,7 +887,8 @@ fn position_of(text: &str, mut i: usize) -> (i64, i64) {
 /// Text edit `e`'s main caret for a screen reader: its selection origin and its position, as
 /// char indices in the whole text.
 pub(crate) fn a11y_selection(registry: &Registry, e: Entity) -> Option<(usize, usize)> {
-    let text = String::from_utf8_lossy(registry.blob(e, registry.blob_id(TEXT_BLOB)?)?).into_owned();
+    let text =
+        String::from_utf8_lossy(registry.blob(e, registry.blob_id(TEXT_BLOB)?)?).into_owned();
     let carets = carets_from(registry.blob(e, registry.blob_id(CARETS_BLOB)?)?);
     let &[line, column, origin_line, origin_column, selected] = carets.first()?;
     let at = |l: i64, c: i64| char_index(&text, l as usize, c as usize);
@@ -918,7 +926,9 @@ pub(crate) fn a11y_action(
             });
         }
         "replace_selected_text" if te.editable => {
-            edit_caused(registry, e, cause, |t, _| t.insert_text_at_caret(value, None));
+            edit_caused(registry, e, cause, |t, _| {
+                t.insert_text_at_caret(value, None)
+            });
         }
         "set_text_selection" => {
             let text = text::text(registry, e);

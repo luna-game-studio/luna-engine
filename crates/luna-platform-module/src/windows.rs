@@ -39,7 +39,10 @@ pub(crate) fn register(registry: &mut Registry) {
 
 /// `luna.platform.windows` (`Last`): hands the asked windows to the platform services, which
 /// open, move, resize and close OS windows after the frame.
-pub(crate) fn request(registry: &mut Registry, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
+pub(crate) fn request(
+    registry: &mut Registry,
+    q: &mut QueryState<(Entity, &'static NativeWindow)>,
+) {
     let mut asked = BTreeMap::new();
     q.for_each(registry, |(e, w)| {
         let r = WindowRequest {

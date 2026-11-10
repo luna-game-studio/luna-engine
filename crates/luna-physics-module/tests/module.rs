@@ -78,7 +78,10 @@ fn a_falling_body_global_transform_follows_its_transform_in_the_same_frame() {
     app.add_module(PhysicsModule::default()).unwrap();
     let ball = ball(&mut app, [0.0, 3.0, 0.0]);
     run(&mut app, 5);
-    let global = app.registry.get::<luna_scene::GlobalTransform>(ball).unwrap();
+    let global = app
+        .registry
+        .get::<luna_scene::GlobalTransform>(ball)
+        .unwrap();
     assert!(y(&app, ball) < 3.0);
     assert_eq!(
         global.translation,
@@ -354,7 +357,7 @@ fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
     let id = luna_physics_module::luna_physics::body::BodyId::new(bits as u32, (bits >> 32) as u32);
     f(luna_physics_module::physics_of(&app.registry)
         .unwrap()
-        .registry
+        .world
         .body(id)
         .unwrap())
 }
@@ -640,7 +643,7 @@ fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
 }
 
 #[test]
-fn a_registry_built_with_room_for_two_bodies_gives_the_third_none() {
+fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), 2).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
@@ -756,7 +759,10 @@ fn a_move_the_change_log_dropped_is_still_applied() {
     app.update();
     app.registry.get_mut::<Transform>(b).unwrap().translation = [4.0, 5.0, 0.0];
     for _ in 0..10_000 {
-        app.registry.get_mut::<Transform>(other).unwrap().translation[0] += 1.0;
+        app.registry
+            .get_mut::<Transform>(other)
+            .unwrap()
+            .translation[0] += 1.0;
     }
     app.update();
     let t = app.registry.get::<Transform>(b).unwrap().translation;

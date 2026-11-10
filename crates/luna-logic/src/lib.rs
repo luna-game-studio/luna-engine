@@ -29,8 +29,8 @@ pub use timer::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    CORE, ChannelDesc, Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage, SystemDesc,
-    Registry,
+    CORE, ChannelDesc, Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Registry, Stage,
+    SystemDesc,
 };
 
 /// Name of the logic module and of its singleton.

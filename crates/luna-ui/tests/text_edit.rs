@@ -168,8 +168,11 @@ fn losing_the_focus_deselects_unless_turned_off() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
     text_edit(ui.registry(), e, |t| t.set_text("test")).unwrap();
-    let selected =
-        |ui: &mut UiTestApp| text_edit_buffer(ui.registry(), e).unwrap().has_selection(None);
+    let selected = |ui: &mut UiTestApp| {
+        text_edit_buffer(ui.registry(), e)
+            .unwrap()
+            .has_selection(None)
+    };
 
     grab_focus(ui.registry(), e).unwrap();
     text_edit(ui.registry(), e, |t| t.select_all()).unwrap();

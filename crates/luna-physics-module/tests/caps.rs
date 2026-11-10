@@ -106,7 +106,13 @@ fn spawn_body_rejects_bad_shapes_and_layers_and_spawns_nothing() {
         (sphere(1.0), bad_layer),
         (sphere(1.0), dynamic_on_the_static_layer),
     ] {
-        let made = spawn_body(&mut app.registry, shape, rb, at([0.0; 3]), Default::default());
+        let made = spawn_body(
+            &mut app.registry,
+            shape,
+            rb,
+            at([0.0; 3]),
+            Default::default(),
+        );
         assert!(made.is_err(), "{shape:?} {rb:?}");
     }
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 0);

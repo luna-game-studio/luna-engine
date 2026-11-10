@@ -1,4 +1,4 @@
-use luna_ecs::{Entity, Prefab, Symbol, Registry, component};
+use luna_ecs::{Entity, Prefab, Registry, Symbol, component};
 use luna_scene::{AssetId, Codecs, Name, PrefabInstance, Transform};
 
 component! {

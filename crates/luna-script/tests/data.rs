@@ -109,7 +109,9 @@ fn a_chunk_reads_events_since_its_cursor() {
     let reader = spawn(&mut app, &[("t.ev::Reader", &[0; 32])]);
     let ch = app.registry.channel_id("t.ev::Ping").unwrap();
     let mut send = |v: u32, payload: &[u8]| {
-        app.registry.send_event(ch, &v.to_ne_bytes(), payload).unwrap();
+        app.registry
+            .send_event(ch, &v.to_ne_bytes(), payload)
+            .unwrap();
     };
     send(1, b"ab");
     send(2, b"");
@@ -132,8 +134,12 @@ fn a_chunk_reads_events_since_its_cursor() {
     app.update();
     assert_eq!(fields(&app), (3.0, 6, 3, 2.0, 3, 0));
 
-    app.registry.send_event(ch, &10u32.to_ne_bytes(), &[]).unwrap();
-    app.registry.send_event(ch, &20u32.to_ne_bytes(), &[]).unwrap();
+    app.registry
+        .send_event(ch, &10u32.to_ne_bytes(), &[])
+        .unwrap();
+    app.registry
+        .send_event(ch, &20u32.to_ne_bytes(), &[])
+        .unwrap();
     app.update();
     assert_eq!(fields(&app), (5.0, 36, 5, 4.0, 3, 0));
 }

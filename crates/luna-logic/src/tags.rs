@@ -1,4 +1,4 @@
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 
 /// How many tags an entity holds inline, in [`Tags`].
 pub const TAGS_MAX: usize = 15;
@@ -178,7 +178,9 @@ pub fn remove_tag(registry: &mut Registry, e: Entity, tag: Symbol) -> bool {
 /// The tags of `e`, inline then spilled.
 fn held(registry: &Registry, e: Entity) -> impl Iterator<Item = u32> + Clone + '_ {
     let inline = registry.get::<Tags>(e).map_or(&[][..], Tags::held);
-    let blob = registry.blob_id(TAGS_BLOB).and_then(|b| registry.blob(e, b));
+    let blob = registry
+        .blob_id(TAGS_BLOB)
+        .and_then(|b| registry.blob(e, b));
     let (more, _) = blob.unwrap_or_default().as_chunks::<4>();
     inline
         .iter()
@@ -207,8 +209,9 @@ fn subtree(registry: &Registry, name: &str) -> Vec<u32> {
         return Vec::new();
     };
     // A dotted name is interned after its parent, so the subtree starts at `root`.
-    let below =
-        |s: Symbol| std::iter::successors(Some(s), |&x| registry.symbol_parent(x)).any(|x| x == root);
+    let below = |s: Symbol| {
+        std::iter::successors(Some(s), |&x| registry.symbol_parent(x)).any(|x| x == root)
+    };
     registry
         .symbols()
         .skip(root.0 as usize)

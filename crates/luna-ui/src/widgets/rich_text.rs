@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use luna_ecs::{Entity, EventCursor, Symbol, Registry, component};
+use luna_ecs::{Entity, EventCursor, Registry, Symbol, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_PRESSED, INPUT_WHEEL, InputEvent};
 use luna_text::rich::{
     Align, BbcodeEnv, FontResolver, ImageResolver, ItemKind, LayoutEnv, ParagraphItem, RichDoc,
@@ -357,7 +357,10 @@ fn rich_of(registry: &Registry, e: Entity) -> Result<UiRichText, String> {
 }
 
 fn state(registry: &Registry, e: Entity) -> UiRichTextState {
-    registry.get::<UiRichTextState>(e).copied().unwrap_or_default()
+    registry
+        .get::<UiRichTextState>(e)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The `normal` style box: minimum size, offset and bottom margin.
@@ -487,7 +490,13 @@ fn is_rtl(registry: &Registry, e: Entity) -> bool {
 }
 
 /// What layout of node `e` reads from its theme and settings.
-fn layout_env(registry: &Registry, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDoc) -> LayoutEnv {
+fn layout_env(
+    registry: &Registry,
+    t: &UiText,
+    e: Entity,
+    r: &UiRichText,
+    doc: &RichDoc,
+) -> LayoutEnv {
     let fonts = FONTS.map(|n| t.face(value(registry, e, DATA_FONT, n).entity()));
     let sizes = SIZES.map(|n| match value(registry, e, DATA_FONT_SIZE, n).int() {
         s if s > 0 => s as f32,
@@ -798,7 +807,13 @@ fn measure(registry: &Registry, e: Entity, width: f32) -> [f32; 2] {
         let Some(node) = nodes.get_mut(&e) else {
             return [iw, ih];
         };
-        lay_out(registry, e, &r, node, wrap_width(registry, e, &r, width - iw, iw));
+        lay_out(
+            registry,
+            e,
+            &r,
+            node,
+            wrap_width(registry, e, &r, width - iw, iw),
+        );
         if r.fit_content {
             if !wrap_max {
                 min[0] = node.layout.content_width();
@@ -977,7 +992,11 @@ fn scroll_bar_to(registry: &mut Registry, e: Entity, v: f64) -> Result<(), Strin
 
 /// Scrolls rich text label `e` to wrapped line `line` (Godot's `scroll_to_line`): 0 and below
 /// to the top, past the last line to the end.
-pub fn rich_text_scroll_to_line(registry: &mut Registry, e: Entity, line: i32) -> Result<(), String> {
+pub fn rich_text_scroll_to_line(
+    registry: &mut Registry,
+    e: Entity,
+    line: i32,
+) -> Result<(), String> {
     let to = rich_text_read(registry, e, |_, l| {
         let lines = l.line_count() as i32;
         match line {
@@ -1105,7 +1124,11 @@ pub(crate) fn key(
 
 /// What a screen reader gets of rich text label `e`: static text whose value is the text
 /// without tags, scrolled as its scroll bar.
-pub(crate) fn describe(registry: &Registry, e: Entity, n: &mut luna_platform::accesskit::Node) -> bool {
+pub(crate) fn describe(
+    registry: &Registry,
+    e: Entity,
+    n: &mut luna_platform::accesskit::Node,
+) -> bool {
     if !draws(registry, e) {
         return false;
     }

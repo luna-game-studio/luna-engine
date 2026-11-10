@@ -9,7 +9,7 @@
 //! hints, focus) and the content part's (row and cell boxes, guides, check boxes, icons, cell
 //! buttons, cursor, fold arrows).
 
-use luna_ecs::{Entity, Symbol, Registry};
+use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
     INPUT_PRESSED, INPUT_WHEEL, InputEvent, MOD_ALT, MOD_CTRL, MOD_META, MOD_SHIFT,
@@ -164,7 +164,8 @@ fn icon_of(registry: &Registry, c: &UiTreeCell) -> [f32; 2] {
 }
 
 fn has_icon(registry: &Registry, c: &UiTreeCell) -> bool {
-    c.icon.is_some_and(|t| registry.get::<UiTexture>(t).is_some())
+    c.icon
+        .is_some_and(|t| registry.get::<UiTexture>(t).is_some())
 }
 
 fn button_texture(registry: &Registry, b: &UiTreeButton) -> [f32; 2] {
@@ -953,7 +954,13 @@ pub(crate) fn find_parts(registry: &Registry, t: Entity) -> Option<[Entity; 3]> 
     ])
 }
 
-fn spawn_part(registry: &mut Registry, parent: Entity, owner: Entity, kind: &str, name: &str) -> Entity {
+fn spawn_part(
+    registry: &mut Registry,
+    parent: Entity,
+    owner: Entity,
+    kind: &str,
+    name: &str,
+) -> Entity {
     let sym = registry.intern(name).0;
     let p = spawn(registry, kind, Some(parent)).expect("a tree is a node");
     registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
@@ -1031,7 +1038,13 @@ pub fn tree_scroll(registry: &Registry, t: Entity) -> [f32; 2] {
 
 /// The label parts named `name` under `parent`, as many as `n`: missing ones are spawned,
 /// extra ones hidden.
-fn labels(registry: &mut Registry, parent: Entity, owner: Entity, name: &str, n: usize) -> Vec<Entity> {
+fn labels(
+    registry: &mut Registry,
+    parent: Entity,
+    owner: Entity,
+    name: &str,
+    n: usize,
+) -> Vec<Entity> {
     let mut have = part_named(registry, parent, owner, name);
     while have.len() < n {
         let p = spawn_part(registry, parent, owner, "label", name);
@@ -1356,7 +1369,10 @@ fn refresh(registry: &mut Registry, t: Entity, settle: bool) -> bool {
     );
     changed |= update_bars(registry, t, &model, [v, h]);
     // A scroll since the last pass (not one the tree applies below) closes the editor.
-    let moved = View::of(registry, t, &model, [v, h]).offset.map(|o| o as i32) != c.scroll;
+    let moved = View::of(registry, t, &model, [v, h])
+        .offset
+        .map(|o| o as i32)
+        != c.scroll;
     let hidden = registry
         .get::<UiGlobal>(t)
         .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE == 0);
@@ -1620,7 +1636,12 @@ pub fn tree_button_id_at_position(registry: &Registry, t: Entity, p: [f32; 2]) -
 
 /// The rect of item `e` in its tree's rect space (Godot's `get_item_area_rect`): its whole
 /// row with `col` -1, else the column's cell, or with `button` that button of the cell.
-pub fn tree_item_rect(registry: &Registry, e: Entity, col: i32, button: i32) -> Result<[f32; 4], String> {
+pub fn tree_item_rect(
+    registry: &Registry,
+    e: Entity,
+    col: i32,
+    button: i32,
+) -> Result<[f32; 4], String> {
     let t = item_tree(registry, e).ok_or("the entity is no item of a tree")?;
     let (model, view, _) = snapshot(registry, t).ok_or("the tree is not laid out")?;
     let n = model.cols.len() as i32;
@@ -2164,7 +2185,15 @@ fn press(
         return;
     }
     if !handled && item_under(model, view, p).is_none() && !shift && !command {
-        emit(registry, t, "nothing_selected", cause, None, [0; 2], [0.0; 2]);
+        emit(
+            registry,
+            t,
+            "nothing_selected",
+            cause,
+            None,
+            [0; 2],
+            [0.0; 2],
+        );
     }
     if activated {
         cursor_event(registry, t, "item_activated", cause);
@@ -2245,11 +2274,27 @@ fn row_press(
             let command = command_held(registry);
             let mouse = |registry: &mut Registry| {
                 let i = [col as i64, button];
-                emit(registry, t, "item_mouse_selected", cause, Some(r.item), i, p);
+                emit(
+                    registry,
+                    t,
+                    "item_mouse_selected",
+                    cause,
+                    Some(r.item),
+                    i,
+                    p,
+                );
             };
             let multi_ev = |registry: &mut Registry, on: i64| {
                 let i = [col as i64, on];
-                emit(registry, t, "multi_selected", cause, Some(r.item), i, [0.0; 2]);
+                emit(
+                    registry,
+                    t,
+                    "multi_selected",
+                    cause,
+                    Some(r.item),
+                    i,
+                    [0.0; 2],
+                );
             };
             if multi && command {
                 if cell.selected && button == 1 {
@@ -2533,7 +2578,15 @@ fn release(
                 len += view.width(c);
                 if pos[0] < len {
                     let i = [c as i64, button];
-                    emit(registry, t, "column_title_clicked", cause, None, i, [0.0; 2]);
+                    emit(
+                        registry,
+                        t,
+                        "column_title_clicked",
+                        cause,
+                        None,
+                        i,
+                        [0.0; 2],
+                    );
                     break;
                 }
             }
@@ -3083,7 +3136,10 @@ fn search(registry: &mut Registry, t: Entity, cfg: &UiTree, ch: char, cause: u32
             ..s
         },
     );
-    let Some(from) = tree_cursor(registry, t).map(|c| c.0).or(tree_root(registry, t)) else {
+    let Some(from) = tree_cursor(registry, t)
+        .map(|c| c.0)
+        .or(tree_root(registry, t))
+    else {
         return;
     };
     let find = text.to_lowercase();
@@ -3285,7 +3341,9 @@ fn content_drawing(registry: &Registry, t: Entity, model: &Model, view: &View) -
             }
             let ct = content(registry, t, model, view, r, &cb, &hover);
             if let (Some(art), Some(cr)) = (cell.custom_draw, ct.custom) {
-                let blob = registry.blob_id(DRAW_BLOB).and_then(|id| registry.blob(art, id));
+                let blob = registry
+                    .blob_id(DRAW_BLOB)
+                    .and_then(|id| registry.blob(art, id));
                 if let Some(bytes) = blob {
                     let at = to_part(cr);
                     d.append_moved(bytes, [at[0], at[1]]);

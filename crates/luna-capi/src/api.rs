@@ -44,7 +44,12 @@ pub unsafe extern "C" fn luna_api_call(
                 format!("no module provides API `{name}`"),
             );
         };
-        match handle.call_raw(entry, ApiRegistry::Exclusive(&mut app.registry), input, output) {
+        match handle.call_raw(
+            entry,
+            ApiRegistry::Exclusive(&mut app.registry),
+            input,
+            output,
+        ) {
             s if s < 0 => err(s, format!("API `{name}` entry {entry} failed")),
             _ => Ok(()),
         }

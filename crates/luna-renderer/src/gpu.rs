@@ -1176,7 +1176,10 @@ impl Gpu {
 
     /// Returns whether a mesh slot was filled or freed.
     fn sync_meshes(&mut self, registry: &mut Registry) -> Result<bool> {
-        let (tag, blob) = (registry.register::<Mesh>(), registry.register_blob(MESH_BLOB));
+        let (tag, blob) = (
+            registry.register::<Mesh>(),
+            registry.register_blob(MESH_BLOB),
+        );
         let logged = self.mesh_logs.changed(registry, |w| {
             vec![w.track_changes(tag), w.track_blob_changes(blob)]
         });
@@ -1543,7 +1546,11 @@ impl Gpu {
 
     /// The portable path's array texture: one `LAYER_SIZE` layer per texture index (a freed
     /// index's layer is left blank), or one white texel without textures.
-    fn rebuild_material_array(&mut self, registry: &Registry, blob: luna_ecs::BlobId) -> Result<()> {
+    fn rebuild_material_array(
+        &mut self,
+        registry: &Registry,
+        blob: luna_ecs::BlobId,
+    ) -> Result<()> {
         let d = &mut self.device;
         if let Some(old) = self.material_array.take() {
             d.destroy(old.view)?;
@@ -1894,7 +1901,11 @@ type NativeTarget = (SurfaceFrame, Render, (u32, u32), SlotTexture, SurfaceHandl
 
 impl Gpu {
     /// Gathers the scene from the Registry, uploads it and renders one frame.
-    pub fn render(&mut self, registry: &mut luna_ecs::Registry, config: &RendererConfig) -> Result<()> {
+    pub fn render(
+        &mut self,
+        registry: &mut luna_ecs::Registry,
+        config: &RendererConfig,
+    ) -> Result<()> {
         let start = luna_platform::Instant::now();
         let window = match config.target {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
@@ -1976,7 +1987,9 @@ impl Gpu {
         let sun = sun.map(|l| Vec3::from_slice(&l.position[..3]));
 
         // Without line sets the overlay adds no pass and uploads nothing.
-        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(registry));
+        let scene = self
+            .scene
+            .get_or_insert_with(|| SceneQueries::new(registry));
         let sets = sorted(registry, &mut scene.line_sets);
         let d = match sets.is_empty() {
             true => DebugDraw::default(),

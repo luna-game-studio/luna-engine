@@ -53,7 +53,9 @@ fn total(ui: &mut UiTestApp, e: Entity) -> f32 {
 fn gutters_are_added_anywhere_removed_and_sized() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
-    text_edit(ui.registry(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
+    text_edit(ui.registry(), e, |t| {
+        t.set_text("test1\ntest2\ntest3\ntest4")
+    });
     let added = |ui: &mut UiTestApp| events(ui, e, &["gutter_added"]).len();
     let removed = |ui: &mut UiTestApp| events(ui, e, &["gutter_removed"]).len();
     ui.events();
@@ -236,7 +238,9 @@ fn the_pointer_hovers_and_clicks_gutters() {
     let mut ui = UiTestApp::new();
     let e = text_edit_node(&mut ui);
     ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
-    text_edit(ui.registry(), e, |t| t.set_text("test1\ntest2\ntest3\ntest4"));
+    text_edit(ui.registry(), e, |t| {
+        t.set_text("test1\ntest2\ntest3\ntest4")
+    });
     input::grab_focus(ui.registry(), e).unwrap();
     for (n, clickable) in [
         ("test_gutter", true),

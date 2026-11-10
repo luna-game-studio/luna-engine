@@ -11,8 +11,8 @@ use luna_app::{
     SystemAccess, WRITE,
 };
 use luna_ecs::{
-    BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Symbol,
-    Time, Registry,
+    BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Registry,
+    Symbol, Time,
 };
 use serde_json::{Value as Json, json};
 
@@ -225,7 +225,9 @@ impl Scope<'_, '_> {
             d.map_or(format!("component {id}"), |d| format!("`{}`", d.name))
         };
         match self {
-            Scope::Chunk { access, registry, .. } => access.component(id, WRITE).map_err(|s| {
+            Scope::Chunk {
+                access, registry, ..
+            } => access.component(id, WRITE).map_err(|s| {
                 // SAFETY: see `Scope::Chunk::registry`.
                 let registry = unsafe { &**registry };
                 (

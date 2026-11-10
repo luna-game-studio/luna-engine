@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use luna_abi::status;
 use luna_ecs::{
     Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, Symbol, SystemDesc, Registry,
+    RawChunk, Registry, Stage, Symbol, SystemDesc,
 };
 use serde_json::Value;
 
@@ -612,7 +612,10 @@ impl Scope<'_, '_> {
                 registry,
                 busy: false,
                 ..
-            } => (code.apis(), ApiRegistry::Exclusive(unsafe { &mut **registry })),
+            } => (
+                code.apis(),
+                ApiRegistry::Exclusive(unsafe { &mut **registry }),
+            ),
             _ => return status::WRONG_PHASE,
         };
         match apis.get(api as usize) {
@@ -663,10 +666,14 @@ impl Scope<'_, '_> {
     fn reader(&self) -> Result<&Registry, i32> {
         match self {
             // SAFETY: see `Scope::Chunk::registry`.
-            Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => Ok(unsafe { &**registry }),
+            Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => {
+                Ok(unsafe { &**registry })
+            }
             // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
-                registry, busy: false, ..
+                registry,
+                busy: false,
+                ..
             } => Ok(unsafe { &**registry }),
             _ => Err(status::WRONG_PHASE),
         }
@@ -796,7 +803,9 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => ctx.registry(),
             // SAFETY: as in `get`.
             Scope::Invoke {
-                registry, busy: false, ..
+                registry,
+                busy: false,
+                ..
             } => unsafe { &**registry },
             _ => return Err(status::WRONG_PHASE),
         };
@@ -812,7 +821,9 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => Ok(ctx.registry()),
             // SAFETY: the invoke owns the Registry exclusively while no query runs.
             Scope::Invoke {
-                registry, busy: false, ..
+                registry,
+                busy: false,
+                ..
             } => Ok(unsafe { &mut **registry }),
             _ => Err(status::WRONG_PHASE),
         }
@@ -1033,7 +1044,10 @@ impl Scope<'_, '_> {
             Access::Write(id) | Access::WriteMarked(id) => Some(id),
             _ => None,
         });
-        if let Some(why) = written.clone().find_map(|id| code.write_denied(registry, id)) {
+        if let Some(why) = written
+            .clone()
+            .find_map(|id| code.write_denied(registry, id))
+        {
             *error = Some(format!("query writes {why}"));
             return status::DENIED;
         }

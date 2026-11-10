@@ -240,7 +240,11 @@ fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
             ("node_selected", g)
         ]
     );
-    assert_eq!(graph_elements(ui.registry(), g)[1], b, "raised in front of a");
+    assert_eq!(
+        graph_elements(ui.registry(), g)[1],
+        b,
+        "raised in front of a"
+    );
 
     hold_ctrl(&mut ui, true);
     ui.click([20.0, 130.0]);

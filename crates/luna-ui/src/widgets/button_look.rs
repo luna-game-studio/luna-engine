@@ -84,7 +84,9 @@ pub(crate) fn open_link(registry: &Registry, e: Entity) {
     if registry.get::<UiLink>(e).is_none() {
         return;
     }
-    let uri = registry.blob_id(URI_BLOB).and_then(|id| registry.blob(e, id));
+    let uri = registry
+        .blob_id(URI_BLOB)
+        .and_then(|id| registry.blob(e, id));
     let uri = String::from_utf8_lossy(uri.unwrap_or_default());
     if uri.is_empty() {
         return;
@@ -194,7 +196,10 @@ pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u
         return Some(LINK_ITEMS);
     }
     registry.get::<UiButton>(e)?;
-    if registry.get::<super::menu_button::UiOptionButton>(e).is_some() {
+    if registry
+        .get::<super::menu_button::UiOptionButton>(e)
+        .is_some()
+    {
         return Some(OPTION_ITEMS);
     }
     Some(match registry.get::<UiCheck>(e).map(|c| c.style) {
@@ -261,7 +266,8 @@ fn largest(registry: &Registry, e: Entity) -> ([f32; 4], [f32; 2]) {
     names.extend(["pressed", "hover", "disabled"]);
     let (mut m, mut size) = ([0.0f32; 4], [0.0f32; 2]);
     for n in names {
-        let Some(b) = named_box(registry, e, n, rtl).and_then(|b| StyleBox::get(registry, b)) else {
+        let Some(b) = named_box(registry, e, n, rtl).and_then(|b| StyleBox::get(registry, b))
+        else {
             continue;
         };
         let min = b.min_size();
@@ -287,7 +293,9 @@ fn margins(registry: &Registry, e: Entity) -> ([f32; 4], [f32; 2]) {
 }
 
 fn separation(registry: &Registry, e: Entity) -> f32 {
-    value(registry, e, DATA_CONSTANT, "h_separation").int().max(0) as f32
+    value(registry, e, DATA_CONSTANT, "h_separation")
+        .int()
+        .max(0) as f32
 }
 
 /// `size` scaled down to the theme's `icon_max_width`, keeping its aspect.
@@ -610,7 +618,9 @@ fn option_min(registry: &Registry, e: Entity, mut min: [f32; 2]) -> [f32; 2] {
         ];
     }
     if let Some((_, a)) = super::menu_button::option_arrow(registry, e) {
-        let sep = value(registry, e, DATA_CONSTANT, "h_separation").int().max(0) as f32;
+        let sep = value(registry, e, DATA_CONSTANT, "h_separation")
+            .int()
+            .max(0) as f32;
         let c = [min[0] - pad[0] + a[0] + sep, (min[1] - pad[1]).max(a[1])];
         min = [c[0] + pad[0], c[1] + pad[1]];
     }
@@ -797,7 +807,11 @@ fn underline(registry: &Registry, e: Entity, size: [f32; 2], l: &mut DrawList) {
     let y = (line.ascent as i32 + spacing + metrics.underline_position as i32) as f32;
     let thickness = (metrics.underline_thickness as i32).max(1) as f32;
     let width = line.text.width.trunc();
-    let x = if rtl(registry, e) { size[0] - width } else { 0.0 };
+    let x = if rtl(registry, e) {
+        size[0] - width
+    } else {
+        0.0
+    };
     let color = text_color(registry, e).unwrap_or([1.0; 4]);
     l.line([x, y], [x + width, y], color, thickness, false);
 }

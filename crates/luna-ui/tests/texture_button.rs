@@ -207,7 +207,10 @@ fn each_state_draws_its_texture_falling_back_to_normal() {
     let mut app = drawing_app();
     let root = screen_root(&mut app.registry).unwrap();
     let b = spawn(&mut app.registry, "texture_button", Some(root)).unwrap();
-    let (n, d) = (texture(&mut app.registry, 8, 8), texture(&mut app.registry, 6, 6));
+    let (n, d) = (
+        texture(&mut app.registry, 8, 8),
+        texture(&mut app.registry, 6, 6),
+    );
     edit(&mut app.registry, b).normal = Some(n);
     app.update();
     let ps = prims(&mut app);

@@ -5,7 +5,7 @@
 //! what their parts reported: a submitted line commits, a popup that closed other than by a
 //! cancel commits, the slider writes the line, a picked option sets the value.
 
-use luna_ecs::{Entity, EventCursor, Symbol, Registry, component};
+use luna_ecs::{Entity, EventCursor, Registry, Symbol, component};
 
 use super::tree::*;
 use super::{line_edit, menu, spin_box};
@@ -394,7 +394,10 @@ pub(crate) fn react(registry: &mut Registry) {
         let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
         };
-        let kind = registry.symbol_name(Symbol(ev.kind)).unwrap_or("").to_string();
+        let kind = registry
+            .symbol_name(Symbol(ev.kind))
+            .unwrap_or("")
+            .to_string();
         let part_of = |_: &Registry, f: fn(&UiTreeEditor) -> Option<Entity>| {
             eds.iter().find(|(_, ed)| f(ed) == Some(src)).map(|x| x.0)
         };
@@ -405,7 +408,9 @@ pub(crate) fn react(registry: &mut Registry) {
                 }
             }
             // A popup shown again since is a new edit.
-            "popup_hidden" if registry.get::<UiTreeEditor>(src).is_some() && !is_shown(registry, src) => {
+            "popup_hidden"
+                if registry.get::<UiTreeEditor>(src).is_some() && !is_shown(registry, src) =>
+            {
                 let reason = window_state(registry, src).hide_reason;
                 if !menu::is_menu(registry, src) && reason != HIDE_REASON_CANCELED {
                     commit(registry, src, ev.cause);

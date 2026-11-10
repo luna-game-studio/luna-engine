@@ -5,7 +5,7 @@
 //! results as events: `panned` (`f0`, `f1` the move) and `zoomed` (`f0` the factor, `f1`, `f2`
 //! the fixed point), in the node's rect space; what it consumes is handled.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform::{Binding, InputEvent as Device, MouseButton, TouchPhase};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
@@ -428,7 +428,13 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
 
 /// A key record `ev` delivered to focus owner `e`: the pan key goes to its panner, which uses
 /// it up.
-pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+pub(crate) fn key(
+    registry: &mut Registry,
+    e: Entity,
+    r: &InputEvent,
+    ev: &Device,
+    apple: bool,
+) -> bool {
     let Some(p) = registry.get::<UiViewPanner>(e) else {
         return false;
     };

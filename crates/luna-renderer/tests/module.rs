@@ -685,7 +685,10 @@ fn a_gpu_buffer_reads_back_what_it_holds_and_other_entities_do_not() {
     );
     let other = app.registry.spawn_empty();
     assert!(read_gpu_buffer(&app.registry, other).is_err());
-    assert_eq!(gpu_backend(&app.registry), Some(luna_rhi::BackendKind::Null));
+    assert_eq!(
+        gpu_backend(&app.registry),
+        Some(luna_rhi::BackendKind::Null)
+    );
 }
 
 /// A dynamic mesh of `n` triangles in a row, each with its own three vertices.
@@ -817,7 +820,11 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
     // A batch draw casts too; without sets the frame is the plain frame again.
-    let batch = spawn_debug_batch(&mut app.registry, &[DebugDrawVertex::default(); 3], &[0, 1, 2]);
+    let batch = spawn_debug_batch(
+        &mut app.registry,
+        &[DebugDrawVertex::default(); 3],
+        &[0, 1, 2],
+    );
     let mut d = DebugDraw::default();
     let m = glam::Mat4::IDENTITY;
     d.draw_batch_casting_shadow(batch, m, [255; 4], DebugCull::None, true, true);
@@ -883,7 +890,10 @@ fn the_procedural_table_makes_a_sphere_mesh_and_a_checker_texture() {
         })
     );
     let pixels = app.registry.blob_id(PIXELS_BLOB).unwrap();
-    assert_eq!(&app.registry.blob(t, pixels).unwrap()[..4], [255, 0, 0, 255]);
+    assert_eq!(
+        &app.registry.blob(t, pixels).unwrap()[..4],
+        [255, 0, 0, 255]
+    );
     let grey = procedural_api::checker(&api, &mut app.registry, &CheckerTexture::default());
     let grey = grey.unwrap().texture.unwrap();
     assert_eq!(app.registry.get::<Texture>(grey).unwrap().width, 256);

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use luna_ecs::{Entity, Symbol, Registry};
+use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform::winit::keyboard::NativeKey;
 use luna_platform::{
     Binding, InputEvent as Device, Key, KeyInput, Modifiers, parse_key, parse_key_code,
@@ -135,7 +135,9 @@ pub(crate) fn action_matches(
     let Some(e) = luna_platform_module::action(registry, name) else {
         return false;
     };
-    let set = registry.parent(e).and_then(|p| registry.get::<ActionSet>(p));
+    let set = registry
+        .parent(e)
+        .and_then(|p| registry.get::<ActionSet>(p));
     if set.is_some_and(|s| s.enabled == 0) {
         return false;
     }
@@ -188,19 +190,28 @@ fn deliver(
     if is_press(r) && widgets::split::key(registry, owner, &mut matches) {
         return true;
     }
-    if registry.get::<widgets::button::UiPressable>(owner).is_some() {
+    if registry
+        .get::<widgets::button::UiPressable>(owner)
+        .is_some()
+    {
         let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
         if widgets::button::key(registry, owner, r, accept) {
             return true;
         }
     }
-    if registry.get::<widgets::foldable::UiFoldable>(owner).is_some() {
+    if registry
+        .get::<widgets::foldable::UiFoldable>(owner)
+        .is_some()
+    {
         let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
         if widgets::foldable::key(registry, owner, r, accept) {
             return true;
         }
     }
-    if registry.get::<widgets::item_list::UiItemList>(owner).is_some() {
+    if registry
+        .get::<widgets::item_list::UiItemList>(owner)
+        .is_some()
+    {
         let mut is = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
         if widgets::item_list::key(registry, owner, r, &mut is) {
             return true;
@@ -224,7 +235,8 @@ fn deliver(
         return true;
     }
     let blob = registry.register_blob(CONSUMES);
-    let names = String::from_utf8_lossy(registry.blob(owner, blob).unwrap_or_default()).into_owned();
+    let names =
+        String::from_utf8_lossy(registry.blob(owner, blob).unwrap_or_default()).into_owned();
     names
         .lines()
         .any(|n| action_matches(registry, n.trim(), ev, false, keys.apple))

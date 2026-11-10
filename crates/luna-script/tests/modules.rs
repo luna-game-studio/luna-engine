@@ -111,7 +111,10 @@ fn the_example_counter_counts_scales_and_sends() {
     assert_eq!(u32_of(&app, e, "example.counter_js::Scaled"), Some(9));
     let gain = app.invoke("counter_js.gain.get", json!({})).unwrap();
     assert_eq!(gain, json!({ "gain": 3 }));
-    let ch = app.registry.channel_id("example.counter_js::Stepped").unwrap();
+    let ch = app
+        .registry
+        .channel_id("example.counter_js::Stepped")
+        .unwrap();
     let mut cursor = luna_ecs::EventCursor {
         channel: ch,
         next: 0,

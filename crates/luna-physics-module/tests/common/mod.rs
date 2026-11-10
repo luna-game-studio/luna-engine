@@ -161,7 +161,10 @@ pub fn entity(bits: u64) -> Entity {
 /// `PhysicsDebugSettings::with_json`); returns them as JSON.
 pub fn debug_draw(app: &mut App, args: serde_json::Value) -> serde_json::Value {
     let single = app.registry.singleton(PHYSICS);
-    let s = app.registry.get_mut::<PhysicsDebugSettings>(single).unwrap();
+    let s = app
+        .registry
+        .get_mut::<PhysicsDebugSettings>(single)
+        .unwrap();
     *s = s.with_json(&args).unwrap();
     s.to_json()
 }

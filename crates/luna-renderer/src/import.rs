@@ -154,7 +154,7 @@ impl Module for RenderImportModule {
             include_str!("../api/luna.render_import.gltf.v1.luna"),
             gltf::import_gltf,
         )?;
-        let registry = ctx.api(importer_api::NAME)?;
+        let importers = ctx.api(importer_api::NAME)?;
         let registry = ctx.registry();
         registry.register::<ImageImport>();
         registry.register::<MeshImport>();
@@ -188,7 +188,7 @@ impl Module for RenderImportModule {
                 version,
                 settings: settings.map_or(u32::MAX, |s| registry.intern(s).0),
             };
-            importer_api::register(&registry, &mut *registry, &name).map_err(|s| {
+            importer_api::register(&importers, &mut *registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }

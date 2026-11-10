@@ -3,7 +3,7 @@
 //! and what a chunk may touch. Hot and script modules use them; static modules are not checked.
 
 use luna_abi::status;
-use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, SystemDesc, Registry};
+use luna_ecs::{Access, ChannelId, ComponentFlags, ComponentId, Registry, SystemDesc};
 
 use crate::module::Foreign;
 use crate::{App, Grants, ModuleContext, ModuleError};
@@ -90,7 +90,11 @@ impl ModuleContext<'_> {
         let registry = &*self.registry;
         let mut writes = query_writes.chain(desc.writes.iter().copied());
         let write = writes.find_map(|id| b.write_denied(registry, id));
-        let send = || desc.sends.iter().find_map(|&ch| b.send_denied(registry, ch));
+        let send = || {
+            desc.sends
+                .iter()
+                .find_map(|&ch| b.send_denied(registry, ch))
+        };
         let why = write
             .map(|why| format!("writes {why}"))
             .or_else(|| send().map(|why| format!("sends to {why}")));

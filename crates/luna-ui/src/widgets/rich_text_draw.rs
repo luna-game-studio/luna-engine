@@ -102,12 +102,18 @@ impl Look {
 }
 
 /// What node `e` shows: its layout drawn in its current view.
-pub(super) fn drawn(registry: &Registry, e: Entity, node: &mut Node, r: &UiRichText) -> (RichDraw, View) {
+pub(super) fn drawn(
+    registry: &Registry,
+    e: Entity,
+    node: &mut Node,
+    r: &UiRichText,
+) -> (RichDraw, View) {
     let st = state(registry, e);
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     lay_out(registry, e, r, node, st.wrap);
     let (inset, offset, bottom) = inset(registry, e);
-    let bar_w = find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
+    let bar_w =
+        find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
     let view = View {
         size,
         offset,
@@ -209,7 +215,8 @@ fn loading_bar(
     if (now(registry) - node.loading_since) * 1000.0 < r.progress_bar_delay as f64 {
         return;
     }
-    let sb_w = find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
+    let sb_w =
+        find_bar(registry, e).map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[0]);
     let x = v.offset[0];
     let y = v.size[1] - v.offset[1] - sb_w;
     let w = v.size[0] - (v.offset[0] + sb_w) * 2.0;

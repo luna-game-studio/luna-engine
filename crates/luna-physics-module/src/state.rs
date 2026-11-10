@@ -163,7 +163,7 @@ pub(crate) fn save(physics: &Physics) -> Vec<u8> {
     physics.contacts.save_open(out);
     let mut recorder = StateRecorder::new();
     physics
-        .registry
+        .world
         .save_state(&mut recorder, StateRecorderState::ALL, None);
     character::save_states(physics, &mut recorder);
     data.extend(recorder.into_data());
@@ -291,7 +291,7 @@ fn apply(registry: &mut Registry, saved: &Saved) -> Result<(), String> {
     physics.steps = saved.steps;
     physics.kinematic_targets.clear();
     let entities: Vec<Entity> = physics
-        .registry
+        .world
         .bodies()
         .iter()
         .filter_map(|b| Entity::from_bits(b.user_data()))
@@ -407,14 +407,14 @@ pub(crate) fn rebuild(registry: &mut Registry) {
         });
     match (&saved, &old) {
         (Some(s), _) => {
-            fresh.registry.set_settings(s.settings);
-            fresh.registry.set_gravity(s.gravity);
+            fresh.world.set_settings(s.settings);
+            fresh.world.set_gravity(s.gravity);
             (fresh.collision_steps, fresh.paused, fresh.steps) =
                 (s.collision_steps, s.paused, s.steps);
         }
         (None, Some(o)) => {
-            fresh.registry.set_settings(*o.world.settings());
-            fresh.registry.set_gravity(o.world.gravity());
+            fresh.world.set_settings(*o.world.settings());
+            fresh.world.set_gravity(o.world.gravity());
             (fresh.collision_steps, fresh.paused, fresh.steps) =
                 (o.collision_steps, o.paused, o.steps);
         }

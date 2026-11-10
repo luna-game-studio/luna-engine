@@ -114,7 +114,10 @@ fn edits_that_would_break_the_tree_are_refused_and_change_nothing() {
         registry.attach(dead, root, None),
         Err(EcsError::DeadEntity(dead))
     );
-    assert_eq!(registry.attach(b, dead, None), Err(EcsError::DeadEntity(dead)));
+    assert_eq!(
+        registry.attach(b, dead, None),
+        Err(EcsError::DeadEntity(dead))
+    );
     assert_eq!(registry.detach(dead), Err(EcsError::DeadEntity(dead)));
     assert_eq!(
         registry.descendants(root).collect::<Vec<_>>(),
@@ -177,7 +180,10 @@ fn a_query_cannot_write_the_hierarchy() {
         terms: vec![Access::Entity, Access::Read(id)],
         ..Default::default()
     };
-    assert_eq!(registry.query_dynamic(read).unwrap().count(&mut registry), 6);
+    assert_eq!(
+        registry.query_dynamic(read).unwrap().count(&mut registry),
+        6
+    );
 }
 
 #[test]

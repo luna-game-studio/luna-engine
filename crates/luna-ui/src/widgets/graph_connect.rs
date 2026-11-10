@@ -162,7 +162,10 @@ pub(crate) fn register(registry: &mut Registry) {
 }
 
 pub(crate) fn gesture(registry: &Registry, g: Entity) -> UiGraphGesture {
-    registry.get::<UiGraphGesture>(g).copied().unwrap_or_default()
+    registry
+        .get::<UiGraphGesture>(g)
+        .copied()
+        .unwrap_or_default()
 }
 
 pub(crate) fn gesture_put(registry: &mut Registry, g: Entity, f: impl FnOnce(&mut UiGraphGesture)) {
@@ -529,7 +532,11 @@ pub(crate) fn screen_rect(registry: &Registry, e: Entity, zoom: f32) -> [f32; 4]
 
 /// A connection's ends in graph space and their port colours, when both nodes are graph
 /// nodes of `g` with those ports.
-fn ends(registry: &Registry, g: Entity, c: &GraphConnection) -> Option<(V2, V2, [f32; 4], [f32; 4])> {
+fn ends(
+    registry: &Registry,
+    g: Entity,
+    c: &GraphConnection,
+) -> Option<(V2, V2, [f32; 4], [f32; 4])> {
     let port = |n: Entity, i: i32, out: bool| -> Option<(V2, [f32; 4])> {
         if registry.get::<UiGraphNode>(n).is_none() || graph_of(registry, n) != Some(g) {
             return None;
@@ -544,7 +551,12 @@ fn ends(registry: &Registry, g: Entity, c: &GraphConnection) -> Option<(V2, V2, 
 }
 
 /// The line of connection `c` in the graph edit's rect space.
-fn line_of(registry: &Registry, g: Entity, s: &UiGraphEdit, c: &GraphConnection) -> Option<Vec<V2>> {
+fn line_of(
+    registry: &Registry,
+    g: Entity,
+    s: &UiGraphEdit,
+    c: &GraphConnection,
+) -> Option<Vec<V2>> {
     let (from, to, _, _) = ends(registry, g, c)?;
     let z = |p: V2| [p[0] * s.zoom, p[1] * s.zoom];
     let line = graph_connection_line(s.connection_lines_curvature, z(from), z(to));
@@ -581,7 +593,11 @@ pub fn closest_graph_connection(
 
 /// The connections of graph edit `g` whose lines meet `rect` (x, y, width, height in its rect
 /// space; Godot's `get_connections_intersecting_with_rect`).
-pub fn graph_connections_in_rect(registry: &Registry, g: Entity, rect: [f32; 4]) -> Vec<GraphConnection> {
+pub fn graph_connections_in_rect(
+    registry: &Registry,
+    g: Entity,
+    rect: [f32; 4],
+) -> Vec<GraphConnection> {
     let Some(s) = registry.get::<UiGraphEdit>(g) else {
         return vec![];
     };
@@ -934,7 +950,13 @@ fn finish(registry: &mut Registry, g: Entity, at: V2, cause: u32) {
 /// type fits, under the pointer once it left the port by 20 graph units); the release
 /// requests the connection, or with little movement selects the node it started from.
 /// Returns whether it took the event.
-pub(crate) fn pointer(registry: &mut Registry, g: Entity, r: &InputEvent, at: V2, cause: u32) -> bool {
+pub(crate) fn pointer(
+    registry: &mut Registry,
+    g: Entity,
+    r: &InputEvent,
+    at: V2,
+    cause: u32,
+) -> bool {
     let s = *registry.get::<UiGraphEdit>(g).unwrap();
     let st = gesture(registry, g);
     match left(registry, r) {
@@ -1097,7 +1119,8 @@ pub(crate) fn connection_target(
         } else {
             (c.to, c.to_port, c.from)
         };
-        (at == n && at_port == port && registry.get::<UiGraphNode>(other).is_some()).then_some(other)
+        (at == n && at_port == port && registry.get::<UiGraphNode>(other).is_some())
+            .then_some(other)
     })
 }
 
@@ -1113,7 +1136,8 @@ pub(crate) fn hover(registry: &mut Registry, g: Entity, at: V2) {
 /// connections).
 pub(crate) fn sync(registry: &mut Registry, g: Entity) {
     let t = table(registry, g);
-    let alive = |n: Entity| registry.get::<UiGraphNode>(n).is_some() && graph_of(registry, n) == Some(g);
+    let alive =
+        |n: Entity| registry.get::<UiGraphNode>(n).is_some() && graph_of(registry, n) == Some(g);
     let kept: Vec<_> = t
         .iter()
         .copied()
@@ -1241,7 +1265,13 @@ pub(crate) fn draw_top(registry: &mut Registry, g: Entity) -> DrawList {
             && let Some(t) = st.connecting_target.filter(|&t| registry.contains(t))
             && let Some(tp) = port_of(registry, t, st.target_port, !st.from_output)
         {
-            let tint = value(registry, g, DATA_COLOR, "connection_valid_target_tint_color").color();
+            let tint = value(
+                registry,
+                g,
+                DATA_COLOR,
+                "connection_valid_target_tint_color",
+            )
+            .color();
             bc = blend(tp.color, tint);
             ac = blend(ac, tint);
         }

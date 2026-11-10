@@ -2,7 +2,7 @@
 //! (Godot's per-control accessibility updates). A widget adds itself with one line in
 //! [`WIDGETS`].
 
-use luna_ecs::{Entity, Symbol, Registry};
+use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform::accesskit::{
     Action, CustomAction, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
 };
@@ -251,7 +251,9 @@ pub(crate) fn focused_item(registry: &Registry, e: Entity) -> Option<Entity> {
     }
     if registry.get::<UiMenu>(e).is_some() {
         let items = widgets::menu::menu_items(registry, e);
-        return items.get(widgets::menu::focused_item(registry, e)?).copied();
+        return items
+            .get(widgets::menu::focused_item(registry, e)?)
+            .copied();
     }
     None
 }
@@ -455,7 +457,10 @@ fn numbers(n: &mut Node, r: &UiRange) {
 }
 
 fn spin(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let (Some(_), Some(r)) = (registry.get::<spin_box::UiSpinBox>(e), registry.get::<UiRange>(e)) else {
+    let (Some(_), Some(r)) = (
+        registry.get::<spin_box::UiSpinBox>(e),
+        registry.get::<UiRange>(e),
+    ) else {
         return false;
     };
     n.set_role(Role::SpinButton);
@@ -500,7 +505,9 @@ fn range(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     } else if let Some(b) = registry.get::<UiScrollBar>(e) {
         n.set_role(Role::ScrollBar);
         Some(b.vertical)
-    } else if registry.get::<UiProgress>(e).is_some() || registry.get::<UiTextureProgress>(e).is_some() {
+    } else if registry.get::<UiProgress>(e).is_some()
+        || registry.get::<UiTextureProgress>(e).is_some()
+    {
         n.set_role(Role::ProgressIndicator);
         leaf(n);
         None

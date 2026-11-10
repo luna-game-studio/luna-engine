@@ -3,7 +3,7 @@
 //! words and lines that grow with drags, gutter clicks, the minimap, the middle button pasting
 //! the primary selection, the right button's context menu, and dragging the selection as text.
 
-use luna_ecs::{Entity, EventCursor, Symbol, Registry};
+use luna_ecs::{Entity, EventCursor, Registry, Symbol};
 use luna_platform::Services;
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, InputEvent,
@@ -82,7 +82,11 @@ fn set_primary(registry: &Registry, text: &str) {
     }
 }
 
-fn mouse_state<R>(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut MouseState) -> R) -> Option<R> {
+fn mouse_state<R>(
+    registry: &mut Registry,
+    e: Entity,
+    f: impl FnOnce(&mut MouseState) -> R,
+) -> Option<R> {
     super::with_area(registry, e, |_, _, s| f(&mut s.mouse))
 }
 
@@ -150,7 +154,11 @@ pub fn text_edit_is_dragging_cursor(registry: &Registry, e: Entity) -> bool {
 /// The line and gutter under the pointer on text edit `e` (Godot's `get_hovered_gutter`).
 pub fn text_edit_hovered_gutter(registry: &mut Registry, e: Entity) -> Option<(usize, usize)> {
     let (inside, p) = super::state(registry, e, |s| (s.mouse.inside, s.mouse.at))?;
-    if inside { gutter_at(registry, e, p) } else { None }
+    if inside {
+        gutter_at(registry, e, p)
+    } else {
+        None
+    }
 }
 
 /// The gutter under `p` (node units) of text edit `e` and its row's line (Godot's
@@ -190,7 +198,9 @@ fn left_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
     if p[0] < f.margins[0].ceil() + f.gutters {
         return;
     }
-    if registry.get::<UiTextArea>(e).is_some_and(|t| t.minimap_draw)
+    if registry
+        .get::<UiTextArea>(e)
+        .is_some_and(|t| t.minimap_draw)
         && view::minimap_press(registry, e, p)
     {
         return;
@@ -378,7 +388,11 @@ fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool, cause: u3
         .find_singleton(UI)
         .and_then(|s| registry.get::<UiDrag>(s))
         .is_some_and(|d| d.dragging && d.target == Some(e));
-    let drop = if dnd && target { at(registry, e, p) } else { None };
+    let drop = if dnd && target {
+        at(registry, e, p)
+    } else {
+        None
+    };
     if drop.is_some() {
         super::keys::apply_ime(registry, e);
     }
@@ -459,7 +473,13 @@ fn paste_primary(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
     let _ = input::focus_grab(registry, e, false, cause);
 }
 
-fn right_press(registry: &mut Registry, e: Entity, p: [f32; 2], screen: [f32; 2], cause: u32) -> bool {
+fn right_press(
+    registry: &mut Registry,
+    e: Entity,
+    p: [f32; 2],
+    screen: [f32; 2],
+    cause: u32,
+) -> bool {
     let te = *registry.get::<UiTextEdit>(e).unwrap();
     let ta = *registry.get::<UiTextArea>(e).unwrap();
     if !(te.context_menu || ta.caret_move_on_right_click) {
@@ -570,7 +590,8 @@ pub(crate) fn react(registry: &mut Registry, cursor: &mut Option<EventCursor>) {
     let mut c = cursor.take().unwrap_or_else(|| events::cursor(registry));
     let read = events::read(registry, &mut c).unwrap_or_default();
     *cursor = Some(c);
-    let name = |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
+    let name =
+        |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
     for (ev, payload) in read {
         let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
@@ -622,7 +643,14 @@ pub(crate) fn react(registry: &mut Registry, cursor: &mut Option<EventCursor>) {
 }
 
 /// Godot's `drop_data` on text edit `e` at `p` (node units; infinite: at the carets).
-fn drop_text(registry: &mut Registry, e: Entity, from: Option<Entity>, s: &str, p: [f32; 2], cause: u32) {
+fn drop_text(
+    registry: &mut Registry,
+    e: Entity,
+    from: Option<Entity>,
+    s: &str,
+    p: [f32; 2],
+    cause: u32,
+) {
     if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
@@ -704,8 +732,8 @@ fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
 fn open_menu(registry: &mut Registry, e: Entity, at: [f32; 2]) {
     let Some(m) = menu(registry, e) else { return };
     let te = *registry.get::<UiTextEdit>(e).unwrap();
-    let (undo, redo) =
-        super::text_edit_buffer(registry, e).map_or((false, false), |b| (b.has_undo(), b.has_redo()));
+    let (undo, redo) = super::text_edit_buffer(registry, e)
+        .map_or((false, false), |b| (b.has_undo(), b.has_redo()));
     for i in widgets::menu::menu_items(registry, m) {
         let Some(it) = registry.get_mut::<widgets::menu::UiMenuItem>(i) else {
             continue;
@@ -731,7 +759,10 @@ fn open_menu(registry: &mut Registry, e: Entity, at: [f32; 2]) {
 
 /// `ui_menu` on text edit `e`: its context menu opens at the main caret.
 pub(crate) fn open_menu_at_caret(registry: &mut Registry, e: Entity) {
-    if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.context_menu) {
+    if !registry
+        .get::<UiTextEdit>(e)
+        .is_some_and(|t| t.context_menu)
+    {
         return;
     }
     view::adjust_viewport_to_caret(registry, e, 0);

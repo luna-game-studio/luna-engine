@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use luna_ecs::{BlobId, Entity, QueryState, Symbol, Registry, component};
+use luna_ecs::{BlobId, Entity, QueryState, Registry, Symbol, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
@@ -487,7 +487,11 @@ impl Slots {
         let query = self.passes.get_or_insert_with(|| registry.query());
         let mut passes = vec![];
         query.for_each(registry, |(e, p)| passes.push((e, *p)));
-        let slot_of = |p: &RenderPass| registry.symbol_name(Symbol(p.slot)).and_then(Slot::from_name);
+        let slot_of = |p: &RenderPass| {
+            registry
+                .symbol_name(Symbol(p.slot))
+                .and_then(Slot::from_name)
+        };
         passes.sort_by_key(|(e, p)| (slot_of(p), p.order, *e));
         let mut frame = SlotFrame::default();
         let mut errors = vec![];
@@ -579,7 +583,12 @@ impl Slots {
         (b.usage & GpuBuffer::STORAGE != 0).then_some((b.handle, b.desc.size))
     }
 
-    fn sync_buffers(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
+    fn sync_buffers(
+        &mut self,
+        device: &mut Device,
+        registry: &mut Registry,
+        b: Blobs,
+    ) -> Result<()> {
         let id = registry.register::<GpuBuffer>();
         let logged = self.buffer_logs.changed(registry, |w| {
             vec![w.track_changes(id), w.track_blob_changes(b.data)]
@@ -629,7 +638,8 @@ impl Slots {
                     },
                 );
             }
-            let (Some(buffer), Some(data)) = (self.buffers.get(&e), registry.blob(e, b.data)) else {
+            let (Some(buffer), Some(data)) = (self.buffers.get(&e), registry.blob(e, b.data))
+            else {
                 continue;
             };
             let len = data.len().min(buffer.desc.size as usize) & !3;
@@ -640,7 +650,12 @@ impl Slots {
         Ok(())
     }
 
-    fn sync_textures(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
+    fn sync_textures(
+        &mut self,
+        device: &mut Device,
+        registry: &mut Registry,
+        b: Blobs,
+    ) -> Result<()> {
         let id = registry.register::<GpuTexture>();
         let logged = self.texture_logs.changed(registry, |w| {
             vec![w.track_changes(id), w.track_blob_changes(b.pixels)]
@@ -734,7 +749,12 @@ impl Slots {
     }
 
     /// Drops the programs of shader entities whose WGSL was set or that were despawned.
-    fn sync_shaders(&mut self, device: &mut Device, registry: &mut Registry, b: Blobs) -> Result<()> {
+    fn sync_shaders(
+        &mut self,
+        device: &mut Device,
+        registry: &mut Registry,
+        b: Blobs,
+    ) -> Result<()> {
         let logged = self
             .shader_logs
             .changed(registry, |w| vec![w.track_blob_changes(b.wgsl)]);

@@ -150,7 +150,10 @@ fn a_theme_change_repaints_only_the_nodes_it_restyles() {
     app.update();
     assert_eq!(painted(&app), 1, "only the panel under the theme");
 
-    app.registry.get_mut::<UiStyleBoxFlat>(red).unwrap().bg_color = [0.0, 1.0, 0.0, 1.0];
+    app.registry
+        .get_mut::<UiStyleBoxFlat>(red)
+        .unwrap()
+        .bg_color = [0.0, 1.0, 0.0, 1.0];
     app.update();
     assert_eq!(painted(&app), 1, "only the panel drawing the box");
 }

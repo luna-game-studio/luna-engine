@@ -266,7 +266,12 @@ fn line_count(registry: &mut Registry, e: Entity) -> usize {
 
 /// What line `line` shows in gutter `gutter` of text edit `e` (empty when either is out of
 /// range).
-pub fn text_edit_line_gutter(registry: &Registry, e: Entity, line: usize, gutter: usize) -> GutterCell {
+pub fn text_edit_line_gutter(
+    registry: &Registry,
+    e: Entity,
+    line: usize,
+    gutter: usize,
+) -> GutterCell {
     let bytes = registry
         .blob_id(LINE_GUTTERS_BLOB)
         .and_then(|id| registry.blob(e, id));

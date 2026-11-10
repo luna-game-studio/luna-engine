@@ -92,7 +92,11 @@ fn the_selection_and_the_caret_draw_while_focused_and_the_caret_blinks() {
     let shown = of(&mut app, PrimKind::Box).len();
     assert_eq!(shown, before + 3);
     // Half a blink later the caret is hidden, then back.
-    let interval = app.registry.get::<UiTextArea>(e).unwrap().caret_blink_interval as f64;
+    let interval = app
+        .registry
+        .get::<UiTextArea>(e)
+        .unwrap()
+        .caret_blink_interval as f64;
     let mut time = luna_platform::Time::new(luna_platform::Instant::now());
     let mut wait = |app: &mut App, secs: f64| {
         time.elapsed += std::time::Duration::from_secs_f64(secs);

@@ -2,7 +2,7 @@
 //! callbacks). Every action is also an `action` event on the node, so a game handles the ones
 //! its widgets do not.
 
-use luna_ecs::{Entity, Symbol, Registry};
+use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform_module::{INPUT_CAUSE_AGENT, InputEvent};
 
 use super::entity_of;
@@ -31,10 +31,14 @@ pub(crate) fn route(registry: &mut Registry, r: &InputEvent, payload: &[u8]) -> 
     } else {
         CAUSE_ACCESSIBILITY
     };
-    let action = registry.symbol_name(Symbol(r.code)).unwrap_or("").to_owned();
+    let action = registry
+        .symbol_name(Symbol(r.code))
+        .unwrap_or("")
+        .to_owned();
     let value = String::from_utf8_lossy(payload).into_owned();
     // A tree row's or completion option's action comes from its tree or code edit, about it.
-    let tree = widgets::tree::item_tree(registry, e).filter(|_| registry.get::<UiNode>(e).is_none());
+    let tree =
+        widgets::tree::item_tree(registry, e).filter(|_| registry.get::<UiNode>(e).is_none());
     let popup = code_edit_assist::option_owner(registry, e);
     match (tree, popup) {
         (Some(_), _) => widgets::tree_a11y::act(registry, e, &action, cause),
@@ -115,7 +119,8 @@ fn act(registry: &mut Registry, e: Entity, action: &str, value: &str, xy: [f32; 
             }
         }
         "set_value" => {
-            if let (Some(d), Some(v)) = (registry.get::<split::UiSplitDragger>(e).copied(), number) {
+            if let (Some(d), Some(v)) = (registry.get::<split::UiSplitDragger>(e).copied(), number)
+            {
                 if let Some(s) = parent {
                     let _ = split::set_split_offset(registry, s, d.index as usize, v as i32);
                 }

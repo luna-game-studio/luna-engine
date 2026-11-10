@@ -279,7 +279,9 @@ fn allows_folding_all(registry: &Registry, g: Entity) -> bool {
 /// emits the group's `expanded` first; folding the group's expanded container does nothing
 /// unless the group allows folding all.
 fn apply(registry: &mut Registry, e: Entity, folded: bool, cause: u32) {
-    let Ok(f) = foldable_of(registry, e) else { return };
+    let Ok(f) = foldable_of(registry, e) else {
+        return;
+    };
     if f.folded == folded {
         return;
     }
@@ -297,7 +299,9 @@ fn apply(registry: &mut Registry, e: Entity, folded: bool, cause: u32) {
             let mut ev = events::event(registry, "expanded", cause, g);
             ev.item = Some(e);
             events::emit(registry, ev, &[]);
-        } else if foldable_group_expanded(registry, g) == Some(e) && !allows_folding_all(registry, g) {
+        } else if foldable_group_expanded(registry, g) == Some(e)
+            && !allows_folding_all(registry, g)
+        {
             return;
         }
     }
@@ -365,7 +369,11 @@ pub fn set_foldable_group(
 
 /// Sets whether group `g` may have every member folded; disallowing it with every member folded
 /// expands the first member (with the group's `expanded`).
-pub fn set_allow_folding_all(registry: &mut Registry, g: Entity, allow: bool) -> Result<(), String> {
+pub fn set_allow_folding_all(
+    registry: &mut Registry,
+    g: Entity,
+    allow: bool,
+) -> Result<(), String> {
     if registry.get::<UiFoldableGroup>(g).is_none() {
         return Err(format!("entity {} is no foldable group", g.to_bits()));
     }
@@ -415,7 +423,11 @@ pub fn title_label(registry: &Registry, e: Entity) -> Option<Entity> {
 
 /// Moves `control` into the title bar of foldable container `e`, after its other title-bar
 /// controls (Godot's `add_title_bar_control`).
-pub fn add_title_bar_control(registry: &mut Registry, e: Entity, control: Entity) -> Result<(), String> {
+pub fn add_title_bar_control(
+    registry: &mut Registry,
+    e: Entity,
+    control: Entity,
+) -> Result<(), String> {
     foldable_of(registry, e)?;
     tree::node(registry, control)?;
     if std::iter::successors(Some(e), |&x| registry.parent(x)).any(|a| a == control) {
@@ -490,7 +502,12 @@ fn style_box(registry: &Registry, e: Entity, name: &str) -> (Option<Entity>, [f3
 }
 
 /// The title box drawn now: the hover variant while the pointer is over the title bar.
-fn title_box(registry: &Registry, e: Entity, f: &UiFoldable, hover: bool) -> (Option<Entity>, [f32; 4]) {
+fn title_box(
+    registry: &Registry,
+    e: Entity,
+    f: &UiFoldable,
+    hover: bool,
+) -> (Option<Entity>, [f32; 4]) {
     let name = match (f.folded, hover && f.hovered) {
         (false, false) => "title_panel",
         (false, true) => "title_hover_panel",
@@ -538,7 +555,9 @@ impl Foldable {
         let (_, shown) = title_box(registry, e, f, true);
         let ts = [metric[0] + metric[2], metric[1] + metric[3]];
         let icon = texture_size(registry, arrow(registry, e, f, rtl)).map(|v| v as f32);
-        let sep = value(registry, e, DATA_CONSTANT, "h_separation").int().max(0) as f32;
+        let sep = value(registry, e, DATA_CONSTANT, "h_separation")
+            .int()
+            .max(0) as f32;
         let text = title_label(registry, e)
             .and_then(|l| registry.get::<UiMeasure>(l))
             .map_or([0.0; 2], |m| m.min);
@@ -727,7 +746,10 @@ pub(crate) fn sync(registry: &mut Registry) {
             if n & (NODE_PART | NODE_TOP_LEVEL) != 0 {
                 continue;
             }
-            if let Some(&c) = registry.get::<UiCanvas>(k).filter(|c| c.visible == f.folded) {
+            if let Some(&c) = registry
+                .get::<UiCanvas>(k)
+                .filter(|c| c.visible == f.folded)
+            {
                 registry.insert(
                     k,
                     (UiCanvas {

@@ -203,7 +203,13 @@ fn reflection_shows_symbol_fields_as_strings_and_takes_them_back() {
     let desc = Hinted::descriptor();
     let mut bytes = desc.default_bytes();
     let name = |w: &Registry, b: &[u8]| reflect::read(w, &desc, b).unwrap()["name"].clone();
-    reflect::write(&mut registry, &desc, &json!({ "name": "crate_2" }), &mut bytes).unwrap();
+    reflect::write(
+        &mut registry,
+        &desc,
+        &json!({ "name": "crate_2" }),
+        &mut bytes,
+    )
+    .unwrap();
     let crate_2 = registry.symbol("crate_2").unwrap().0;
     assert_eq!(bytes[40..44], crate_2.to_ne_bytes());
     assert_eq!(name(&registry, &bytes), json!("crate_2"));

@@ -71,7 +71,10 @@ pub fn is_window(registry: &Registry, e: Entity) -> bool {
 }
 
 pub(crate) fn window_state(registry: &Registry, w: Entity) -> UiWindowState {
-    registry.get::<UiWindowState>(w).copied().unwrap_or_default()
+    registry
+        .get::<UiWindowState>(w)
+        .copied()
+        .unwrap_or_default()
 }
 
 pub(crate) fn set_window_state(registry: &mut Registry, w: Entity, s: UiWindowState) {
@@ -241,7 +244,9 @@ fn focus_entered(registry: &mut Registry, root: Entity, cause: u32) {
     crate::widgets::dialog::parent_focused(registry, root, cause);
     for p in stack(registry) {
         let s = window_state(registry, p);
-        if !s.popped_up || registry.get::<UiPopup>(p).is_none() || flags(registry, p) & WINDOW_POPUP == 0
+        if !s.popped_up
+            || registry.get::<UiPopup>(p).is_none()
+            || flags(registry, p) & WINDOW_POPUP == 0
         {
             continue;
         }

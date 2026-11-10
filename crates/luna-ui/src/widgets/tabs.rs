@@ -11,7 +11,7 @@
 //! labels and, after layout, keeps the offset in range, shows the drawn tabs and paints its
 //! `draw` blob (tab boxes, icons, buttons, offset arrows, drop mark).
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent,
@@ -200,8 +200,9 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{FAILED, INVALID, NOT_FOUND, OK, WRONG_PHASE};
-    let tabs =
-        |w: &mut Registry, e: Option<Entity>| e.filter(|&e| w.contains(e)).and_then(|e| bar_of(w, e));
+    let tabs = |w: &mut Registry, e: Option<Entity>| {
+        e.filter(|&e| w.contains(e)).and_then(|e| bar_of(w, e))
+    };
     let done = match call.entry {
         0 | 3 => {
             let Ok(i) = call.input::<TabSelect>() else {
@@ -338,7 +339,10 @@ pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u
 pub(crate) fn get(registry: &Registry, bar: Entity) -> (UiTabBar, UiTabBarState) {
     (
         registry.get::<UiTabBar>(bar).copied().unwrap_or_default(),
-        registry.get::<UiTabBarState>(bar).copied().unwrap_or_default(),
+        registry
+            .get::<UiTabBarState>(bar)
+            .copied()
+            .unwrap_or_default(),
     )
 }
 
@@ -552,7 +556,8 @@ pub fn set_current_tab(registry: &mut Registry, e: Entity, i: i32) -> Result<(),
 }
 
 fn bar_checked(registry: &mut Registry, e: Entity) -> Result<Entity, String> {
-    bar_of(registry, e).ok_or_else(|| format!("entity {} is no tab bar or tab container", e.to_bits()))
+    bar_of(registry, e)
+        .ok_or_else(|| format!("entity {} is no tab bar or tab container", e.to_bits()))
 }
 
 /// The current tab of tab bar or tab container `e` (-1 none).
@@ -601,7 +606,11 @@ fn step(registry: &mut Registry, e: Entity, forward: bool, cause: u32) -> bool {
 
 /// Sets whether the tabs of `e` may all be deselected; disabling it with no current tab selects
 /// the first available one (with events).
-pub fn set_deselect_enabled(registry: &mut Registry, e: Entity, enabled: bool) -> Result<(), String> {
+pub fn set_deselect_enabled(
+    registry: &mut Registry,
+    e: Entity,
+    enabled: bool,
+) -> Result<(), String> {
     let bar = bar_checked(registry, e)?;
     sync_bar(registry, bar);
     let (mut b, s) = get(registry, bar);
@@ -923,7 +932,12 @@ pub(crate) fn place_at(
 }
 
 /// Sets the title of tab `i` of tab bar or tab container `e`.
-pub fn set_tab_title(registry: &mut Registry, e: Entity, i: i32, title: &str) -> Result<(), String> {
+pub fn set_tab_title(
+    registry: &mut Registry,
+    e: Entity,
+    i: i32,
+    title: &str,
+) -> Result<(), String> {
     let t = tab_at(registry, e, i)?;
     text::set_text(registry, t, title);
     Ok(())
@@ -2196,7 +2210,14 @@ fn available_disabled(registry: &Registry, bar: Entity, i: i32) -> bool {
 
 /// Godot's `_move_tab_from`: tab `from` of bar `src` moves to index `to` of bar `dst`, which
 /// selects it when it is enabled.
-fn move_tab_from(registry: &mut Registry, src: Entity, from: i32, dst: Entity, to: i32, cause: u32) {
+fn move_tab_from(
+    registry: &mut Registry,
+    src: Entity,
+    from: i32,
+    dst: Entity,
+    to: i32,
+    cause: u32,
+) {
     let list = tab_list(registry, src);
     let Some(&tab) = list.get(from as usize) else {
         return;

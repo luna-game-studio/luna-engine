@@ -29,7 +29,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform::accesskit::{Action, Node, Role};
 use luna_platform::{InputEvent as Device, KeyInput};
 use luna_platform_module::{
@@ -344,7 +344,9 @@ pub(crate) fn describe_option(registry: &Registry, e: Entity, n: &mut Node) -> b
     n.set_label(text_blob(registry, e, crate::text::TEXT_BLOB));
     n.set_selected(o.selected);
     n.set_position_in_set(o.index as usize + 1);
-    let count = registry.parent(e).map_or(0, |p| options_of(registry, p).len());
+    let count = registry
+        .parent(e)
+        .map_or(0, |p| options_of(registry, p).len());
     n.set_size_of_set(count);
     n.add_action(Action::Click);
     n.add_action(Action::Focus);
@@ -360,7 +362,10 @@ pub(crate) fn option_owner(registry: &Registry, e: Entity) -> Option<Entity> {
 /// A reader's `action` on completion option `o` of code edit `e`: `focus` selects it,
 /// `click` selects and accepts it.
 pub(crate) fn act(registry: &mut Registry, e: Entity, o: Entity, action: &str, cause: u32) {
-    let Some(i) = registry.get::<UiCompletionOption>(o).map(|o| o.index as usize) else {
+    let Some(i) = registry
+        .get::<UiCompletionOption>(o)
+        .map(|o| o.index as usize)
+    else {
         return;
     };
     if matches!(action, "focus" | "click") && select(registry, e, i) && action == "click" {
@@ -763,7 +768,12 @@ fn popup(registry: &Registry, e: Entity) -> Option<Popup> {
 
 /// Pointer input on code edit `e` before its text edit sees it (Godot's CodeEdit
 /// `gui_input` for the mouse): `Some` when the code edit decided, `None` to go on.
-pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32; 2]) -> Option<bool> {
+pub(crate) fn pointer(
+    registry: &mut Registry,
+    e: Entity,
+    r: &InputEvent,
+    at: [f32; 2],
+) -> Option<bool> {
     let ce = code(registry, e)?;
     let p = input::local_point(registry, e, at)?;
     let cause = if r.cause == luna_platform_module::INPUT_CAUSE_AGENT {
@@ -777,8 +787,12 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
     let pop = popup(registry, e);
     let in_rect = pop.as_ref().is_some_and(|q| contains(q.rect, p));
     let in_scroll = pop.as_ref().is_some_and(|q| contains(q.scroll, p));
-    let (drag, scroll_pressed) = read(registry, e, |a| (a.drag, a.scroll_pressed)).unwrap_or_default();
-    let button = registry.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
+    let (drag, scroll_pressed) =
+        read(registry, e, |a| (a.drag, a.scroll_pressed)).unwrap_or_default();
+    let button = registry
+        .symbol_name(Symbol(r.code))
+        .unwrap_or("")
+        .to_string();
     let pressed = r.flags & INPUT_PRESSED != 0;
     if r.kind == INPUT_WHEEL || r.kind == INPUT_MOUSE_BUTTON {
         let wheel = r.kind == INPUT_WHEEL;
@@ -834,7 +848,9 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
         if let (true, Some(q)) = (in_scroll, &pop) {
             if !wheel && button == "Left" && pressed {
                 scroll_to(registry, e, q, p[1]);
-                assist(registry, e, |_, a| (a.drag, a.scroll_pressed) = (true, true));
+                assist(registry, e, |_, a| {
+                    (a.drag, a.scroll_pressed) = (true, true)
+                });
                 publish(registry, e);
             }
             return Some(true);
@@ -844,7 +860,8 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
         if !wheel && button == "Left" && !pressed && command_held(registry) {
             let word = text_blob(registry, e, LOOKUP_WORD_BLOB);
             if !word.is_empty()
-                && let Some((line, col)) = view::text_edit_line_column_at(registry, e, p, false, false)
+                && let Some((line, col)) =
+                    view::text_edit_line_column_at(registry, e, p, false, false)
             {
                 let mut ev = event(registry, "symbol_lookup", cause, e);
                 ev.i = [line as i64, col as i64];
@@ -971,7 +988,9 @@ fn part(registry: &mut Registry, e: Entity) -> Entity {
             .and_then(|i| kids.get(i + 1).copied())
     });
     if next != Some(p) {
-        registry.attach(p, e, next).expect("the popup part attaches");
+        registry
+            .attach(p, e, next)
+            .expect("the popup part attaches");
     }
     registry.get_mut::<UiCanvas>(p).unwrap().clip_contents = true;
     registry.get_mut::<UiMouse>(p).unwrap().filter = MOUSE_IGNORE;
@@ -1182,7 +1201,8 @@ pub(crate) fn text_draws(
     if let Some((hint, rect)) = hint_box(registry, te) {
         let offset = cascade_box(registry, te, "panel", "TooltipPanel")
             .map_or([0.0; 2], |b| box_offset(registry, b));
-        let c = crate::style::resolve(registry, te, DATA_COLOR, "font_color", "TooltipLabel").color();
+        let c =
+            crate::style::resolve(registry, te, DATA_COLOR, "font_color", "TooltipLabel").color();
         let font_h = text::string_size(registry, te, "").map_or(0.0, |s| s[1]);
         let spacing = constant(registry, te, "line_spacing");
         let mut yofs = 0.0;
@@ -1202,8 +1222,8 @@ pub(crate) fn text_draws(
         let (options, looks) = read(registry, te, |a| {
             (a.completion.options.clone(), a.looks.clone())
         })?;
-        let sep = crate::style::resolve(registry, te, DATA_CONSTANT, "h_separation", "ItemList").int()
-            as f32;
+        let sep = crate::style::resolve(registry, te, DATA_CONSTANT, "h_separation", "ItemList")
+            .int() as f32;
         let [x, y, w, _] = q.rect;
         let end = x + w;
         for i in 0..q.lines {

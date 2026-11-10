@@ -122,7 +122,10 @@ fn clip_children_draws_the_children_into_a_layer_shown_through_the_parent() {
         let parent = node(&mut app, root, [0.125, 0.0, 0.0, 1.0]);
         node(&mut app, parent, [0.25, 0.0, 0.0, 1.0]);
         node(&mut app, root, [0.375, 0.0, 0.0, 1.0]);
-        app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = mode;
+        app.registry
+            .get_mut::<UiCanvas>(parent)
+            .unwrap()
+            .clip_children = mode;
         app.update();
         assert_eq!(
             batches(&app, root),
@@ -143,7 +146,10 @@ fn a_child_with_another_z_index_escapes_the_layer_and_a_parent_drawing_nothing_c
     let parent = node(&mut app, root, [0.125, 0.0, 0.0, 1.0]);
     node(&mut app, parent, [0.25, 0.0, 0.0, 1.0]);
     let above = node(&mut app, parent, [0.375, 0.0, 0.0, 1.0]);
-    app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+    app.registry
+        .get_mut::<UiCanvas>(parent)
+        .unwrap()
+        .clip_children = CLIP_CHILDREN_ONLY;
     app.registry.get_mut::<UiCanvas>(above).unwrap().z_index = 1;
     app.update();
     assert_eq!(
@@ -154,7 +160,10 @@ fn a_child_with_another_z_index_escapes_the_layer_and_a_parent_drawing_nothing_c
     // Godot makes no canvas group for an item without drawing.
     let empty = spawn(&mut app.registry, "control", Some(root)).unwrap();
     node(&mut app, empty, [0.5, 0.0, 0.0, 1.0]);
-    app.registry.get_mut::<UiCanvas>(empty).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+    app.registry
+        .get_mut::<UiCanvas>(empty)
+        .unwrap()
+        .clip_children = CLIP_CHILDREN_ONLY;
     app.update();
     assert_eq!(
         batches(&app, root),

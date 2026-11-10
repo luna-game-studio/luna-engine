@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use common::*;
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Entity, EventCursor, Stage, Registry};
+use luna_ecs::{Entity, EventCursor, Registry, Stage};
 use luna_physics_module::{
     MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, spawn_body, sync_in,
 };

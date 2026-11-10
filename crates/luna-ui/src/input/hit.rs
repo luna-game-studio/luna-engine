@@ -134,7 +134,10 @@ impl Hits {
             registry.register::<UiNode>(),
             registry.register::<luna_ecs::Hierarchy>(),
         ];
-        let logs = ids.into_iter().map(|id| registry.track_changes(id)).collect();
+        let logs = ids
+            .into_iter()
+            .map(|id| registry.track_changes(id))
+            .collect();
         Hits {
             logs,
             bounds: HashMap::new(),

@@ -601,7 +601,11 @@ pub(crate) fn element_of(registry: &Registry, e: Entity) -> Result<UiGraphElemen
 }
 
 /// Writes `v` unless `e` holds it already; returns whether it wrote.
-pub(crate) fn put<T: luna_ecs::Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) -> bool {
+pub(crate) fn put<T: luna_ecs::Component + PartialEq>(
+    registry: &mut Registry,
+    e: Entity,
+    v: T,
+) -> bool {
     let differs = registry.get::<T>(e) != Some(&v);
     if differs {
         registry.insert(e, (v,));
@@ -683,7 +687,13 @@ pub fn set_graph_scroll_offset(
 
 fn scrolled(registry: &mut Registry, g: Entity, cause: u32) {
     let s = *registry.get::<UiGraphEdit>(g).unwrap();
-    emit_f(registry, "scroll_offset_changed", cause, g, &s.scroll_offset);
+    emit_f(
+        registry,
+        "scroll_offset_changed",
+        cause,
+        g,
+        &s.scroll_offset,
+    );
 }
 
 /// Zooms graph edit `g` to `zoom` about its centre (Godot's `set_zoom`).
@@ -781,7 +791,11 @@ pub fn set_graph_zoom_step(registry: &mut Registry, g: Entity, step: f32) -> Res
 
 /// Sets the grid spacing of graph edit `g`; an error outside 2..100 (Godot's
 /// `set_snapping_distance`).
-pub fn set_snapping_distance(registry: &mut Registry, g: Entity, distance: i32) -> Result<(), String> {
+pub fn set_snapping_distance(
+    registry: &mut Registry,
+    g: Entity,
+    distance: i32,
+) -> Result<(), String> {
     let s = edit_of(registry, g)?;
     if !(SNAPPING_DISTANCE_MIN..=SNAPPING_DISTANCE_MAX).contains(&distance) {
         return Err(format!(
@@ -821,8 +835,15 @@ pub fn set_graph_position_offset(
     Ok(())
 }
 
-pub(crate) fn set_position_offset_by(registry: &mut Registry, e: Entity, offset: [f32; 2], cause: u32) {
-    let Ok(el) = element_of(registry, e) else { return };
+pub(crate) fn set_position_offset_by(
+    registry: &mut Registry,
+    e: Entity,
+    offset: [f32; 2],
+    cause: u32,
+) {
+    let Ok(el) = element_of(registry, e) else {
+        return;
+    };
     if el.position_offset == offset {
         return;
     }
@@ -852,7 +873,9 @@ pub fn set_graph_element_selected(
 }
 
 pub(crate) fn select_by(registry: &mut Registry, e: Entity, selected: bool, cause: u32) {
-    let Ok(el) = element_of(registry, e) else { return };
+    let Ok(el) = element_of(registry, e) else {
+        return;
+    };
     if !el.selectable || el.selected == selected {
         return;
     }
@@ -883,7 +906,12 @@ pub fn select_only_graph_element(
     Ok(())
 }
 
-pub(crate) fn select_only_by(registry: &mut Registry, g: Entity, element: Option<Entity>, cause: u32) {
+pub(crate) fn select_only_by(
+    registry: &mut Registry,
+    g: Entity,
+    element: Option<Entity>,
+    cause: u32,
+) {
     for e in graph_elements(registry, g).into_iter().rev() {
         select_by(registry, e, Some(e) == element, cause);
     }
@@ -1067,7 +1095,11 @@ pub(crate) fn frame_depth(registry: &Registry, e: Entity) -> usize {
 /// connections layer, the other children, the parts.
 fn order(registry: &mut Registry, g: Entity, layer: Entity, parts: &[Entity; 5]) {
     let kids = tree::children(registry, g);
-    let is_frame = |k: &Entity| registry.get::<super::graph_frame::UiGraphFrame>(*k).is_some();
+    let is_frame = |k: &Entity| {
+        registry
+            .get::<super::graph_frame::UiGraphFrame>(*k)
+            .is_some()
+    };
     let rest = |k: &Entity| *k != layer && !parts.contains(k);
     let mut frames: Vec<Entity> = kids
         .iter()
@@ -1095,7 +1127,9 @@ fn order(registry: &mut Registry, g: Entity, layer: Entity, parts: &[Entity; 5])
 /// Moves element `e` in front of the other children, behind the parts (Godot's
 /// `move_to_front` of a raised node).
 fn raise(registry: &mut Registry, e: Entity) {
-    let Some(g) = graph_of(registry, e) else { return };
+    let Some(g) = graph_of(registry, e) else {
+        return;
+    };
     let kids = tree::children(registry, g);
     let last = kids.iter().rposition(|&k| !is_part(registry, k));
     if last.map(|i| kids[i]) == Some(e) {
@@ -1138,7 +1172,11 @@ pub(crate) fn sync(registry: &mut Registry) {
             );
             // A selected element that is hidden is deselected.
             let shown = registry.get::<UiCanvas>(e).is_none_or(|c| c.visible);
-            if !shown && registry.get::<UiGraphElement>(e).is_some_and(|el| el.selected) {
+            if !shown
+                && registry
+                    .get::<UiGraphElement>(e)
+                    .is_some_and(|el| el.selected)
+            {
                 select_by(registry, e, false, events::CAUSE_API);
             }
         }
@@ -1159,7 +1197,9 @@ fn sync_toolbar(registry: &mut Registry, g: Entity, s: &UiGraphEdit) {
         set_visible(registry, l, s.show_zoom_label);
     }
     for (name, _, _, icon, _) in TOOLBAR {
-        let Some(c) = part(registry, name) else { continue };
+        let Some(c) = part(registry, name) else {
+            continue;
+        };
         let shown = match name {
             ZOOM_OUT_PART | ZOOM_RESET_PART | ZOOM_IN_PART => s.show_zoom_buttons,
             GRID_TOGGLE_PART | SNAPPING_TOGGLE_PART | SNAPPING_DISTANCE_PART => s.show_grid_buttons,
@@ -1311,7 +1351,10 @@ pub(crate) fn pressed(registry: &mut Registry, b: Entity, cause: u32) {
     let Some(p) = registry.get::<UiPart>(b).copied() else {
         return;
     };
-    let Some(g) = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some()) else {
+    let Some(g) = p
+        .owner
+        .filter(|&g| registry.get::<UiGraphEdit>(g).is_some())
+    else {
         return;
     };
     let s = *registry.get::<UiGraphEdit>(g).unwrap();
@@ -1355,7 +1398,10 @@ pub(crate) fn value_changed(registry: &mut Registry, r: Entity, cause: u32) {
     let Some(p) = registry.get::<UiPart>(r).copied() else {
         return;
     };
-    let Some(g) = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some()) else {
+    let Some(g) = p
+        .owner
+        .filter(|&g| registry.get::<UiGraphEdit>(g).is_some())
+    else {
         return;
     };
     let s = *registry.get::<UiGraphEdit>(g).unwrap();
@@ -1768,7 +1814,10 @@ fn box_select(
             continue;
         }
         let r = super::graph_connect::screen_rect(registry, e, zoom);
-        let hit = if registry.get::<super::graph_frame::UiGraphFrame>(e).is_some() {
+        let hit = if registry
+            .get::<super::graph_frame::UiGraphFrame>(e)
+            .is_some()
+        {
             r[0] >= b[0] && r[1] >= b[1] && r[0] + r[2] <= b[0] + b[2] && r[1] + r[3] <= b[1] + b[3]
         } else {
             r[0] < b[0] + b[2] && r[0] + r[2] > b[0] && r[1] < b[1] + b[3] && r[1] + r[3] > b[1]
@@ -1794,12 +1843,19 @@ fn drop_on_frame(registry: &mut Registry, g: Entity, p: [f32; 2], cause: u32) {
         })
         .collect();
     let frame = elements.iter().rev().copied().find(|&f| {
-        let is_frame = registry.get::<super::graph_frame::UiGraphFrame>(f).is_some();
-        let resizing = registry.get::<UiGraphElement>(f).is_some_and(|el| el.resizing);
+        let is_frame = registry
+            .get::<super::graph_frame::UiGraphFrame>(f)
+            .is_some();
+        let resizing = registry
+            .get::<UiGraphElement>(f)
+            .is_some_and(|el| el.resizing);
         is_frame
             && !resizing
             && !dragged.contains(&f)
-            && super::graph_connect::contains(super::graph_connect::screen_rect(registry, f, zoom), p)
+            && super::graph_connect::contains(
+                super::graph_connect::screen_rect(registry, f, zoom),
+                p,
+            )
     });
     let Some(frame) = frame else { return };
     let free: Vec<Entity> = dragged

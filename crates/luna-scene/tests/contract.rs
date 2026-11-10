@@ -200,7 +200,12 @@ fn a_file_is_checked_against_the_contract_of_a_module_that_is_not_loaded() {
 
     app(&root, vec![Box::new(Combat)]);
     let offline = app(&root, vec![]);
-    assert!(offline.registry.component_id_by_name("game::Health").is_none());
+    assert!(
+        offline
+            .registry
+            .component_id_by_name("game::Health")
+            .is_none()
+    );
     check(&offline, zone).unwrap();
     let err = check(&offline, "[scene]\nHealth.curent = 5\n").unwrap_err();
     assert!(

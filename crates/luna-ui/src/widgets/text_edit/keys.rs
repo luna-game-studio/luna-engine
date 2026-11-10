@@ -100,7 +100,8 @@ pub(crate) fn key(
     ev: Option<&Device>,
     apple: bool,
 ) -> bool {
-    let (Some(&te), Some(&ta)) = (registry.get::<UiTextEdit>(e), registry.get::<UiTextArea>(e)) else {
+    let (Some(&te), Some(&ta)) = (registry.get::<UiTextEdit>(e), registry.get::<UiTextArea>(e))
+    else {
         return false;
     };
     let text = String::from_utf8_lossy(payload).into_owned();
@@ -177,7 +178,9 @@ pub(crate) fn key(
         return false;
     }
     mouse::cancel_text_drag(registry, e);
-    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, ev, true, apple);
+    let is = |registry: &mut Registry, name: &str| {
+        input::action_matches(registry, name, ev, true, apple)
+    };
 
     if let Some(f) = crate::widgets::code_edit::key_edit(registry, e, &is) {
         act(registry, e, cause, f);
@@ -281,7 +284,9 @@ pub(crate) fn key(
 
     let shift = k.modifiers.shift;
     let bare = without_shift(ev);
-    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, &bare, true, apple);
+    let is = |registry: &mut Registry, name: &str| {
+        input::action_matches(registry, name, &bare, true, apple)
+    };
     let moves: [(&str, Move); 10] = [
         ("ui_text_caret_word_left", |t, s| t.move_caret_left(s, true)),
         ("ui_text_caret_left", |t, s| t.move_caret_left(s, false)),
@@ -404,7 +409,9 @@ pub(crate) fn cut(registry: &mut Registry, e: Entity, cause: u32) {
 }
 
 pub(crate) fn paste(registry: &mut Registry, e: Entity, cause: u32) {
-    let Some(svc) = services(registry) else { return };
+    let Some(svc) = services(registry) else {
+        return;
+    };
     svc.refresh_clipboard();
     let clipboard = svc.clipboard();
     edit_caused(registry, e, cause, |t, s| {
@@ -457,7 +464,9 @@ pub(crate) fn apply_ime(registry: &mut Registry, e: Entity) {
         return;
     }
     set_ime(registry, e, String::new(), [0, 0], CAUSE_TEXT);
-    act(registry, e, CAUSE_TEXT, |t| t.insert_text_at_caret(&ime, None));
+    act(registry, e, CAUSE_TEXT, |t| {
+        t.insert_text_at_caret(&ime, None)
+    });
 }
 
 /// Where text edit `e`'s main caret shows, in physical pixels, for the IME window.

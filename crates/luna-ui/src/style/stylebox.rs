@@ -173,7 +173,9 @@ impl StyleBox {
         } else if let Some(b) = registry.get::<UiStyleBoxLine>(e) {
             Some(StyleBox::Line(*b))
         } else {
-            registry.get::<UiStyleBoxEmpty>(e).map(|b| StyleBox::Empty(*b))
+            registry
+                .get::<UiStyleBoxEmpty>(e)
+                .map(|b| StyleBox::Empty(*b))
         }
     }
 

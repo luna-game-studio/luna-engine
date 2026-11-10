@@ -382,9 +382,12 @@ fn read_hits(w: &mut Registry, q: &mut QueryState) {
                 channel: hit,
                 next: s[1] as u64,
             };
-            let sum: f64 = registry.read_events(&mut cursor).unwrap().fold(0.0, |sum, e| {
-                sum + f64::from(f32::from_ne_bytes(e.record[8..12].try_into().unwrap()))
-            });
+            let sum: f64 = registry
+                .read_events(&mut cursor)
+                .unwrap()
+                .fold(0.0, |sum, e| {
+                    sum + f64::from(f32::from_ne_bytes(e.record[8..12].try_into().unwrap()))
+                });
             s[0] += sum;
             s[1] = cursor.next as f64;
         }

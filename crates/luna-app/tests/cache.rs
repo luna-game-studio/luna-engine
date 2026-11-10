@@ -30,7 +30,10 @@ fn a_slot_is_read_written_taken_and_put_back_while_its_owner_lives() {
     SLOT.write(&registry).unwrap().push(2);
     assert_eq!(*SLOT.read(&registry).unwrap(), [1, 2]);
     let taken = SLOT.take(&registry).unwrap();
-    assert!(SLOT.read(&registry).is_none(), "a taken slot reads as empty");
+    assert!(
+        SLOT.read(&registry).is_none(),
+        "a taken slot reads as empty"
+    );
     assert!(SLOT.put(&registry, taken));
     assert_eq!(SLOT.read(&registry).unwrap().len(), 2);
     drop(owner);

@@ -72,7 +72,9 @@ pub(crate) fn check_invoke(app: &App, eval: &Eval, id: &str) -> Result<(), Fail>
 /// [`EVAL_GRANTS`], else writes to every module's inputs, sends to every channel and invokes of
 /// every area but `module` (read-only capabilities only, since `*` names no area).
 fn policy(registry: &Registry) -> Result<Grants, CapError> {
-    let host = registry.find_singleton(MODULE).zip(registry.blob_id(EVAL_GRANTS));
+    let host = registry
+        .find_singleton(MODULE)
+        .zip(registry.blob_id(EVAL_GRANTS));
     let Some(text) = host.and_then(|(e, b)| registry.blob(e, b)) else {
         let all = vec!["*".to_string()];
         return Ok(Grants {

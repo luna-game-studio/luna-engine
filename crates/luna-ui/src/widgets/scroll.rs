@@ -769,7 +769,10 @@ fn tick(registry: &mut Registry, e: Entity, h: Entity, v: Entity, dt: f32) {
     let mut off = [false; 2];
     let mut pos = [0.0f32; 2];
     for i in 0..2 {
-        let r = registry.get::<UiRange>(bars[i]).copied().unwrap_or_default();
+        let r = registry
+            .get::<UiRange>(bars[i])
+            .copied()
+            .unwrap_or_default();
         pos[i] = r.value as f32 + s.drag_speed[i] * dt;
         let end = (r.max - r.page) as f32;
         if pos[i] < 0.0 {

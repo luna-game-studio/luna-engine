@@ -157,7 +157,8 @@ fn scene_in(
             target: None,
         },
     ));
-    app.registry.spawn((instance, MeshInstance { mesh, material }));
+    app.registry
+        .spawn((instance, MeshInstance { mesh, material }));
     app.registry.spawn((DirectionalLight {
         direction: light,
         color: [1.0; 3],
@@ -534,8 +535,10 @@ fn occlusion_culling_never_changes_the_image_while_the_camera_and_a_ball_move() 
                 (&mut on, camera_on, ball_on),
                 (&mut off, camera_off, ball_off),
             ] {
-                app.registry.get_mut::<Transform>(camera).unwrap().translation =
-                    [-4.0 + 8.0 * t, 1.0 - 2.0 * t, 6.0];
+                app.registry
+                    .get_mut::<Transform>(camera)
+                    .unwrap()
+                    .translation = [-4.0 + 8.0 * t, 1.0 - 2.0 * t, 6.0];
                 app.registry.get_mut::<Transform>(ball).unwrap().translation =
                     [-6.75 + 9.0 * t, -6.75 + 6.0 * t, -3.0];
                 app.update();
@@ -1735,7 +1738,10 @@ fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same(
             .for_each(&mut app.registry, |(e, m)| instance = Some((e, *m)));
         let (instance, first) = instance.unwrap();
         // A larger mesh grows every pool (a copy on the GPU) ...
-        spawn_mesh(&mut app.registry, &builder::build(&builder::cube_sphere(48)));
+        spawn_mesh(
+            &mut app.registry,
+            &builder::build(&builder::cube_sphere(48)),
+        );
         app.update();
         // ... then the sphere is replaced: a small mesh takes the start of its freed ranges,
         // so the new sphere lands after the larger mesh, growing the pools again.

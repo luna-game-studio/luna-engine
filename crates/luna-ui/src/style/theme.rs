@@ -367,7 +367,13 @@ pub fn items(registry: &Registry, theme: Entity) -> Vec<(String, String, ThemeVa
 }
 
 /// The stored value of an item, placeholders included.
-pub fn item(registry: &Registry, theme: Entity, dt: u8, name: &str, ty: &str) -> Option<ThemeValue> {
+pub fn item(
+    registry: &Registry,
+    theme: Entity,
+    dt: u8,
+    name: &str,
+    ty: &str,
+) -> Option<ThemeValue> {
     let (ty, name) = (id(registry, ty)?, id(registry, name)?);
     find(blob_bytes(registry, theme, ITEMS_BLOB), ty, name, dt)
 }
@@ -508,7 +514,12 @@ pub fn add_type(registry: &mut Registry, theme: Entity, ty: &str) -> Result<(), 
 }
 
 /// As [`add_type`], for one data type.
-pub fn add_item_type(registry: &mut Registry, theme: Entity, _dt: u8, ty: &str) -> Result<(), String> {
+pub fn add_item_type(
+    registry: &mut Registry,
+    theme: Entity,
+    _dt: u8,
+    ty: &str,
+) -> Result<(), String> {
     add_type(registry, theme, ty)
 }
 
@@ -562,7 +573,9 @@ pub fn type_variation_base(registry: &Registry, theme: Entity, variation: &str) 
 }
 
 pub(crate) fn variation_base(registry: &Registry, theme: Entity, variation: u32) -> Option<u32> {
-    let pairs = blob_bytes(registry, theme, VARIATIONS_BLOB).as_chunks::<8>().0;
+    let pairs = blob_bytes(registry, theme, VARIATIONS_BLOB)
+        .as_chunks::<8>()
+        .0;
     let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
     let pair = pairs.iter().find(|p| word(&p[..4]) == variation);
     pair.map(|p| word(&p[4..]))
@@ -651,7 +664,12 @@ pub fn set_overrides<'a>(
 }
 
 /// Removes node `e`'s own item `name`.
-pub fn clear_override(registry: &mut Registry, e: Entity, dt: u8, name: &str) -> Result<(), String> {
+pub fn clear_override(
+    registry: &mut Registry,
+    e: Entity,
+    dt: u8,
+    name: &str,
+) -> Result<(), String> {
     tree::node(registry, e)?;
     let Some(name) = id(registry, name) else {
         return Ok(());

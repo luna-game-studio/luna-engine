@@ -385,7 +385,9 @@ pub fn set_step(registry: &mut Registry, e: Entity, step: f64) -> Result<(), Str
 /// Sets the page of range `e` (within the range); emits `value_changed` when the value moved,
 /// then `changed`.
 pub fn set_page(registry: &mut Registry, e: Entity, page: f64) -> Result<(), String> {
-    configure(registry, e, true, |r| r.page = clamp(page, 0.0, r.max - r.min))
+    configure(registry, e, true, |r| {
+        r.page = clamp(page, 0.0, r.max - r.min)
+    })
 }
 
 /// Takes `e` out of its group: ranges that followed `e` follow the next one instead.
@@ -511,7 +513,10 @@ pub(crate) fn sync(registry: &mut Registry) {
             list.dedup();
             list
         }
-        _ => all::<UiSlider>(registry).into_iter().map(|(e, _)| e).collect(),
+        _ => all::<UiSlider>(registry)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect(),
     };
     slider::sync(registry, &sliders, &mut f.dragging);
     f.started = true;
@@ -641,7 +646,9 @@ fn is_rtl(registry: &Registry, e: Entity) -> bool {
 }
 
 fn state(registry: &Registry, e: Entity, flag: u32) -> bool {
-    registry.get::<UiState>(e).is_some_and(|s| s.flags & flag != 0)
+    registry
+        .get::<UiState>(e)
+        .is_some_and(|s| s.flags & flag != 0)
 }
 
 fn visible(registry: &Registry, e: Entity) -> bool {

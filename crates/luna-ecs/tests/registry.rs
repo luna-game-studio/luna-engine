@@ -15,8 +15,14 @@ fn spawned_entity_has_its_components() {
     let mut registry = Registry::new();
     let e = registry.spawn((Position { x: 1.0, y: 2.0 }, Velocity { x: 3.0, y: 4.0 }));
     assert!(registry.contains(e));
-    assert_eq!(registry.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
-    assert_eq!(registry.get::<Velocity>(e), Some(&Velocity { x: 3.0, y: 4.0 }));
+    assert_eq!(
+        registry.get::<Position>(e),
+        Some(&Position { x: 1.0, y: 2.0 })
+    );
+    assert_eq!(
+        registry.get::<Velocity>(e),
+        Some(&Velocity { x: 3.0, y: 4.0 })
+    );
     assert_eq!(registry.get::<Player>(e), None);
 }
 
@@ -33,7 +39,10 @@ fn despawned_entity_is_gone_and_its_index_is_reused_with_new_generation() {
     assert_eq!(b.index(), a.index());
     assert_ne!(b.generation(), a.generation());
     assert!(!registry.contains(a));
-    assert_eq!(registry.get::<Position>(b), Some(&Position { x: 2.0, y: 2.0 }));
+    assert_eq!(
+        registry.get::<Position>(b),
+        Some(&Position { x: 2.0, y: 2.0 })
+    );
 }
 
 #[test]
@@ -62,15 +71,27 @@ fn insert_and_remove_move_the_entity_between_tables() {
     let mut registry = Registry::new();
     let e = registry.spawn((Position { x: 1.0, y: 2.0 },));
     registry.insert(e, (Velocity { x: 5.0, y: 6.0 },));
-    assert_eq!(registry.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
-    assert_eq!(registry.get::<Velocity>(e), Some(&Velocity { x: 5.0, y: 6.0 }));
+    assert_eq!(
+        registry.get::<Position>(e),
+        Some(&Position { x: 1.0, y: 2.0 })
+    );
+    assert_eq!(
+        registry.get::<Velocity>(e),
+        Some(&Velocity { x: 5.0, y: 6.0 })
+    );
 
     registry.insert(e, (Velocity { x: 7.0, y: 8.0 },));
-    assert_eq!(registry.get::<Velocity>(e), Some(&Velocity { x: 7.0, y: 8.0 }));
+    assert_eq!(
+        registry.get::<Velocity>(e),
+        Some(&Velocity { x: 7.0, y: 8.0 })
+    );
 
     assert!(registry.remove::<Velocity>(e));
     assert_eq!(registry.get::<Velocity>(e), None);
-    assert_eq!(registry.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
+    assert_eq!(
+        registry.get::<Position>(e),
+        Some(&Position { x: 1.0, y: 2.0 })
+    );
     assert!(!registry.remove::<Velocity>(e));
 }
 
@@ -136,5 +157,8 @@ fn an_entity_lists_the_components_it_has_in_id_order() {
     both.sort();
     assert_eq!(registry.component_ids(e), &both[..]);
     registry.despawn(e);
-    assert!(registry.component_ids(e).is_empty(), "a dead entity has none");
+    assert!(
+        registry.component_ids(e).is_empty(),
+        "a dead entity has none"
+    );
 }

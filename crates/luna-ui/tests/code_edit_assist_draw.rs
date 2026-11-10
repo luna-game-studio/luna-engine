@@ -35,7 +35,10 @@ fn app() -> (App, Entity) {
     let root = screen_root(&mut app.registry);
     let e = spawn(&mut app.registry, "code_edit", root).unwrap();
     app.registry.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 300.0, 200.0];
-    app.registry.get_mut::<UiCodeEdit>(e).unwrap().code_completion = true;
+    app.registry
+        .get_mut::<UiCodeEdit>(e)
+        .unwrap()
+        .code_completion = true;
     text_edit(&mut app.registry, e, |t| t.insert_text_at_caret("i", None)).unwrap();
     app.update();
     input::grab_focus(&mut app.registry, e).unwrap();

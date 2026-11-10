@@ -77,7 +77,9 @@ fn moved(backend: Backend, threads: usize) -> (u64, usize) {
             script(&mut app, "t.par", "", MOVE).unwrap();
             let gain = app.registry.find_singleton("t.par.gain").unwrap();
             let g = id(&app, "t.par::G");
-            app.registry.insert_raw(gain, &[(g, &f32s(&[2.0]))]).unwrap();
+            app.registry
+                .insert_raw(gain, &[(g, &f32s(&[2.0]))])
+                .unwrap();
             for i in 0..ROWS {
                 let v = f32s(&[(i % 97) as f32 / 10.0, (i % 13) as f32]);
                 let parts: [(&str, &[u8]); 4] = [

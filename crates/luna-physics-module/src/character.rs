@@ -488,7 +488,8 @@ fn sync_character(registry: &mut Registry, physics: &mut Physics, e: Entity) {
             CharacterState::LIVE
         }
         Err(error) => {
-            if registry.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID) {
+            if registry.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID)
+            {
                 log::warn!("luna.physics: character {e:?} cannot be made: {error}");
             }
             CharacterState::INVALID
@@ -675,7 +676,10 @@ pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
             contacts,
             status: CharacterState::LIVE,
         };
-        if registry.get::<CharacterState>(e).is_some_and(|old| *old != s) {
+        if registry
+            .get::<CharacterState>(e)
+            .is_some_and(|old| *old != s)
+        {
             *registry.get_mut::<CharacterState>(e).unwrap() = s;
         }
     }

@@ -1,5 +1,5 @@
 use luna_app::App;
-use luna_ecs::{CORE, Entity, QueryState, Stage, SystemDesc, Time, Registry};
+use luna_ecs::{CORE, Entity, QueryState, Registry, Stage, SystemDesc, Time};
 use luna_scene::{
     GlobalTransform, InheritedVisibility, Interpolated, RenderTransform, SceneModule, Transform,
     Visibility,
@@ -43,7 +43,10 @@ fn moving_a_parent_moves_its_childs_global_transform() {
     app.update();
     assert_eq!(global_translation(&app, child), [1.0, 2.0, 0.0]);
 
-    app.registry.get_mut::<Transform>(parent).unwrap().translation = [5.0, 0.0, 0.0];
+    app.registry
+        .get_mut::<Transform>(parent)
+        .unwrap()
+        .translation = [5.0, 0.0, 0.0];
     app.update();
     assert_eq!(global_translation(&app, child), [5.0, 2.0, 0.0]);
 }

@@ -298,7 +298,7 @@ fn forces_torques_and_impulses_push_dynamic_bodies() {
     let (mut app, api) = app();
     luna_physics_module::physics_of_mut(&app.registry)
         .unwrap()
-        .registry
+        .world
         .set_gravity(Default::default());
     let mut rb = RigidBody::new(None, MotionType::Dynamic);
     rb.mass = 1.0;

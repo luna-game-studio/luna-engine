@@ -152,20 +152,20 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
     // The ball lands on the floor: its contact constraint is drawn while it is made.
     let lines: usize = (0..20).map(|_| frame(&mut app).0).sum();
     assert!(lines > 0);
-    let registry = |app: &App| {
+    let world = |app: &App| {
         luna_physics_module::physics_of(&app.registry)
             .unwrap()
-            .registry
+            .world
             .step_draw_settings()
     };
-    assert!(registry(&app).contact_manifolds);
+    assert!(world(&app).contact_manifolds);
     debug_draw(&mut app, json!({"enabled": false}));
     assert_eq!(frame(&mut app), (0, 0, 0));
-    assert!(!registry(&app).any());
+    assert!(!world(&app).any());
 }
 
 #[test]
-fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_registry_and_the_bodies() {
+fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
     let mut app = app();
     let names = [
         "mesh_triangle_groups",
@@ -181,7 +181,7 @@ fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_registry_and_the_bod
     frame(&mut app);
     let step = luna_physics_module::physics_of(&app.registry)
         .unwrap()
-        .registry
+        .world
         .step_draw_settings();
     assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
     assert!(debug_settings(&mut app).mesh_triangle_groups);

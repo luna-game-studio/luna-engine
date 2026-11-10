@@ -284,7 +284,8 @@ pub unsafe extern "C" fn luna_physics_remove_body(app: *mut LunaApp, entity: u64
     guard(|| {
         let app = self::app(app)?;
         query(app)?;
-        remove_body(&mut app.registry, self::entity(entity)?).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))
+        remove_body(&mut app.registry, self::entity(entity)?)
+            .or_else(|e| err(LUNA_ERR_NOT_FOUND, e))
     })
 }
 
@@ -543,10 +544,10 @@ pub unsafe extern "C" fn luna_physics_save_state(
         let app = self::app(app)?;
         non_null(out, "out")?;
         query(app)?;
-        let registry = save_state(&app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let world = save_state(&app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
         let hair = save_hair_bytes(&mut app.registry).or_else(|e| err(LUNA_ERR_FAILED, e))?;
-        let mut data = (registry.len() as u64).to_le_bytes().to_vec();
-        data.extend(registry);
+        let mut data = (world.len() as u64).to_le_bytes().to_vec();
+        data.extend(world);
         data.extend(hair);
         put_buf(out, data)
     })
@@ -572,8 +573,8 @@ pub unsafe extern "C" fn luna_physics_restore_state(
         let cut = || Error(LUNA_ERR_INVALID, "the state is cut off".into());
         let (len, rest) = data.split_first_chunk::<8>().ok_or_else(cut)?;
         let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| cut())?;
-        let (registry, hair) = rest.split_at_checked(len).ok_or_else(cut)?;
-        restore_state(&mut app.registry, registry).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        let (world, hair) = rest.split_at_checked(len).ok_or_else(cut)?;
+        restore_state(&mut app.registry, world).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         restore_hair_bytes(&mut app.registry, hair).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }

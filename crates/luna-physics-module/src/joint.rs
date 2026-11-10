@@ -1155,8 +1155,10 @@ pub(crate) struct JointSync {
 fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
     let mut ids = vec![registry.register::<PhysicsJoint>()];
     ids.extend(JointDesc::register(registry));
-    let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> = ids
+        .into_iter()
+        .map(|id| registry.track_changes(id))
+        .collect();
     let path = registry.register_blob(PATH_BLOB);
     cursors.push(registry.track_blob_changes(path));
     cursors
@@ -1164,7 +1166,10 @@ fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
 
 /// The entities the logs name since the cursors, and those of the path blob log; `None` when a
 /// log dropped entries.
-fn read_logs(registry: &Registry, cursors: &mut [ChangeCursor]) -> Option<(Vec<Entity>, Vec<Entity>)> {
+fn read_logs(
+    registry: &Registry,
+    cursors: &mut [ChangeCursor],
+) -> Option<(Vec<Entity>, Vec<Entity>)> {
     let (last, rest) = cursors.split_last_mut().unwrap();
     let mut changed = Vec::new();
     let mut lost = false;
@@ -1234,8 +1239,9 @@ pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     let couples = |registry: &Registry, e: Entity| {
         registry.get::<GearJoint>(e).is_some() || registry.get::<RackAndPinionJoint>(e).is_some()
     };
-    let (couplers, first): (Vec<Entity>, Vec<Entity>) =
-        sorted(dirty).into_iter().partition(|&e| couples(registry, e));
+    let (couplers, first): (Vec<Entity>, Vec<Entity>) = sorted(dirty)
+        .into_iter()
+        .partition(|&e| couples(registry, e));
     let mut remade = Vec::new();
     for e in first {
         if sync_joint(
@@ -1359,7 +1365,7 @@ fn body_of(registry: &Registry, physics: &Physics, e: Option<Entity>) -> Result<
     };
     let id = entity_body(registry, e)?;
     physics
-        .registry
+        .world
         .body(id)
         .map(|_| id)
         .ok_or_else(|| format!("entity {} has no physics body", e.to_bits()))
@@ -1460,7 +1466,9 @@ fn not_a_joint(e: Entity) -> String {
 
 /// The components of joint `e`.
 fn joint_of(registry: &Registry, e: Entity) -> Result<(PhysicsJoint, JointDesc), String> {
-    let pj = *registry.get::<PhysicsJoint>(e).ok_or_else(|| not_a_joint(e))?;
+    let pj = *registry
+        .get::<PhysicsJoint>(e)
+        .ok_or_else(|| not_a_joint(e))?;
     let desc = JointDesc::of(registry, e)?.ok_or_else(|| not_a_joint(e))?;
     Ok((pj, desc))
 }
@@ -1518,7 +1526,11 @@ pub fn remove_joint(registry: &mut Registry, entity: Entity) -> Result<(), Strin
 }
 
 /// Turns a joint on or off through its `PhysicsJoint`, waking its bodies.
-pub fn set_joint_enabled(registry: &mut Registry, entity: Entity, enabled: bool) -> Result<(), String> {
+pub fn set_joint_enabled(
+    registry: &mut Registry,
+    entity: Entity,
+    enabled: bool,
+) -> Result<(), String> {
     running(registry)?;
     joint_of(registry, entity)?;
     registry.get_mut::<PhysicsJoint>(entity).unwrap().enabled = enabled;
@@ -1535,7 +1547,11 @@ fn state_of(f: &Fields, key: &str, default: MotorState) -> Result<MotorState, St
 /// six DOF `states` by axis; the component's `target_*` fields) into its component and applies
 /// them. Returns the
 /// motor as it is now.
-pub fn set_joint_motor(registry: &mut Registry, entity: Entity, args: &Value) -> Result<Value, String> {
+pub fn set_joint_motor(
+    registry: &mut Registry,
+    entity: Entity,
+    args: &Value,
+) -> Result<Value, String> {
     running(registry)?;
     let (_, mut desc) = joint_of(registry, entity)?;
     let f = Fields::new(Some(args), "")?;

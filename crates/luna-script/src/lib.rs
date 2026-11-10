@@ -359,7 +359,8 @@ fn add(
 
 /// Keeps `status` as module `module`'s entry in the `luna.script` singleton's blob.
 pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
-    let (Some(host), Some(blob)) = (registry.find_singleton(MODULE), registry.blob_id(SCRIPTS)) else {
+    let (Some(host), Some(blob)) = (registry.find_singleton(MODULE), registry.blob_id(SCRIPTS))
+    else {
         return;
     };
     let old = registry

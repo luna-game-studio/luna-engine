@@ -355,7 +355,12 @@ fn resized_boxes(bytes: &[u8], size: [f32; 2]) -> Vec<u8> {
 }
 
 /// Node `e` drawn from `r` at its current size; none when that takes painting it.
-fn relocate(registry: &Registry, e: Entity, r: &Reloc, textures: &atlas::Textures) -> Option<Relocated> {
+fn relocate(
+    registry: &Registry,
+    e: Entity,
+    r: &Reloc,
+    textures: &atlas::Textures,
+) -> Option<Relocated> {
     let geometry = glyphs::geometry(registry, e);
     if geometry.1 != r.geometry.1 {
         return None;
@@ -540,7 +545,8 @@ impl Draw {
             }
         };
         // Gathered hashed, then sorted once for painting.
-        let mut drawn: luna_ecs::EntitySet = read(registry, &mut self.draw_log).into_iter().collect();
+        let mut drawn: luna_ecs::EntitySet =
+            read(registry, &mut self.draw_log).into_iter().collect();
         drawn.extend(read(registry, &mut self.style_log));
         let mut textures: BTreeSet<Entity> =
             read(registry, &mut self.pixels_log).into_iter().collect();
@@ -791,7 +797,9 @@ impl Draw {
     /// parallel; the nodes this cannot draw go to `drawn` to be painted.
     fn relocate(&mut self, registry: &Registry, nodes: Vec<Entity>, drawn: &mut BTreeSet<Entity>) {
         let (relocs, textures) = (&self.relocs, &self.textures);
-        let moved = layout::par_map(registry, &nodes, |e| relocate(registry, e, &relocs[&e], textures));
+        let moved = layout::par_map(registry, &nodes, |e| {
+            relocate(registry, e, &relocs[&e], textures)
+        });
         for (e, m) in nodes.into_iter().zip(moved) {
             let (Some(m), Some(run)) = (m, self.runs.get(&e)) else {
                 drawn.insert(e);
@@ -834,7 +842,13 @@ impl Draw {
     }
 
     fn place_texture(&mut self, registry: &Registry, t: Entity) {
-        place_texture(registry, t, self.pixels, &mut self.textures, &mut self.images);
+        place_texture(
+            registry,
+            t,
+            self.pixels,
+            &mut self.textures,
+            &mut self.images,
+        );
     }
 
     /// Paints `nodes`, working out their drawings in parallel when there are many.
@@ -865,8 +879,9 @@ impl Draw {
                 self.place_texture(registry, t);
             }
             let (glyphs, textures, ds) = (&self.glyphs, &self.textures, &drawings);
-            let built =
-                layout::par_map(registry, &again, |k| ready(registry, &ds[k].0, glyphs, textures));
+            let built = layout::par_map(registry, &again, |k| {
+                ready(registry, &ds[k].0, glyphs, textures)
+            });
             for (k, r) in again.into_iter().zip(built) {
                 drawings[k].1 = r;
             }
@@ -900,9 +915,13 @@ impl Draw {
             }
             None => {
                 let ids = &mut self.textures;
-                let (text, bitmaps) =
-                    self.glyphs
-                        .paint(registry, e, shown.as_ref(), &mut || ids.id(), &mut self.images);
+                let (text, bitmaps) = self.glyphs.paint(
+                    registry,
+                    e,
+                    shown.as_ref(),
+                    &mut || ids.id(),
+                    &mut self.images,
+                );
                 let pixels = self.pixels;
                 let (textures, images) = (&mut self.textures, &mut self.images);
                 let mut place = |t: Entity| {
@@ -1425,7 +1444,9 @@ fn target_size(registry: &Registry, t: Entity) -> Option<[u32; 2]> {
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.
 fn image(registry: &Registry, t: Entity, pixels: BlobId) -> Option<UiImage> {
     let tex = registry.get::<UiTexture>(t)?;
-    let svg = registry.blob_id(SVG_BLOB).and_then(|id| registry.blob(t, id));
+    let svg = registry
+        .blob_id(SVG_BLOB)
+        .and_then(|id| registry.blob(t, id));
     if let (None, Some(svg)) = (registry.blob(t, pixels), svg) {
         return svg::rasterize(svg, tex.width, tex.height);
     }
@@ -1540,7 +1561,9 @@ impl Walk<'_> {
             },
             clip: inherit.clip,
         };
-        let clip_text = registry.get::<text::UiLabel>(e).is_some_and(|l| l.clip_text);
+        let clip_text = registry
+            .get::<text::UiLabel>(e)
+            .is_some_and(|l| l.clip_text);
         if canvas.clip_contents || clip_text {
             let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
             match self.clip(g.xform, size, inherit.clip) {
@@ -1874,8 +1897,12 @@ impl Draw {
                     return Move::Walk;
                 }
                 // A label that starts or stops clipping its text.
-                let clip_text = registry.get::<text::UiLabel>(s.e).is_some_and(|l| l.clip_text);
-                let clip_contents = registry.get::<UiCanvas>(s.e).is_some_and(|c| c.clip_contents);
+                let clip_text = registry
+                    .get::<text::UiLabel>(s.e)
+                    .is_some_and(|l| l.clip_text);
+                let clip_contents = registry
+                    .get::<UiCanvas>(s.e)
+                    .is_some_and(|c| c.clip_contents);
                 if (clip_text || clip_contents) != (s.own_clip != NO_CLIP) {
                     return Move::Walk;
                 }

@@ -174,7 +174,10 @@ fn a_referenced_data_asset_loads_once_and_is_shared() {
     let b = load(&mut app, &text).unwrap();
     let red = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
     assert_eq!(app.registry.get::<Draw>(b).unwrap().mesh, Some(red));
-    assert_eq!(app.registry.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
+    assert_eq!(
+        app.registry.get::<Paint>(red).unwrap().tint,
+        [1.0, 0.0, 0.0]
+    );
     assert!(
         app.registry.get::<Prefab>(red).is_none(),
         "a data asset is live"
@@ -234,7 +237,10 @@ fn references_survive_moving_and_renaming_the_target_file() {
         .unwrap();
     let level = entity(&out["root"]);
     let red = app.registry.get::<Draw>(level).unwrap().mesh.unwrap();
-    assert_eq!(app.registry.get::<Paint>(red).unwrap().tint, [1.0, 0.0, 0.0]);
+    assert_eq!(
+        app.registry.get::<Paint>(red).unwrap().tint,
+        [1.0, 0.0, 0.0]
+    );
     assert!(
         save(&mut app, level).contains(&format!("@colors/crimson.luna#{RED}")),
         "the writer writes where the asset is now"
@@ -569,7 +575,7 @@ impl luna_app::Module for Texts {
                 { "name": "settings", "offset": 16, "kind": "entity" } ] },
               "output": { "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] } } ] }"#;
         ctx.provide_api(desc, |_| status::OK)?;
-        let registry = ctx.api(luna_scene::importer_api::NAME)?;
+        let importers = ctx.api(luna_scene::importer_api::NAME)?;
         let w = ctx.registry();
         let name = luna_scene::ImporterName {
             extension: w.intern("txt").0,
@@ -577,7 +583,7 @@ impl luna_app::Module for Texts {
             settings: u32::MAX,
             version: 1,
         };
-        luna_scene::importer_api::register(&registry, w, &name).unwrap();
+        luna_scene::importer_api::register(&importers, w, &name).unwrap();
         Ok(())
     }
 }

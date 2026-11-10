@@ -150,7 +150,10 @@ fn image_settings_flip_and_shrink_the_texture() {
         height: 1,
     };
     assert_eq!(app.registry.get::<Texture>(shrunk), Some(&one));
-    assert_eq!(app.registry.blob(shrunk, blob), Some(&[128, 0, 128, 255][..]));
+    assert_eq!(
+        app.registry.blob(shrunk, blob),
+        Some(&[128, 0, 128, 255][..])
+    );
 }
 
 /// A `width` x `height` RGB PNG whose texel at (x, y) is `texel(x, y)`.

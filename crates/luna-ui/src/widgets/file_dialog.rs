@@ -19,7 +19,7 @@
 use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use luna_ecs::{Entity, EventCursor, Symbol, Registry, component};
+use luna_ecs::{Entity, EventCursor, Registry, Symbol, component};
 use luna_platform::{FileDialogRequest, fs};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, InputEvent};
 
@@ -728,7 +728,12 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
     let lower = node(registry, "hbox", files_box);
     let files_label = label(registry, lower, "Directories & Files:", true);
     expand(registry, files_label, 0);
-    let hidden = tool(registry, lower, "Toggle the visibility of hidden files.", true);
+    let hidden = tool(
+        registry,
+        lower,
+        "Toggle the visibility of hidden files.",
+        true,
+    );
     node(registry, "vseparator", lower);
     let group = registry.spawn((UiButtonGroup::default(),));
     let thumbnails = tool(registry, lower, "View items as a grid of thumbnails.", true);
@@ -755,7 +760,10 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
 
     let files = list(registry, files_box);
     labelled(registry, files, files_label);
-    registry.get_mut::<UiItemList>(files).unwrap().allow_rmb_select = true;
+    registry
+        .get_mut::<UiItemList>(files)
+        .unwrap()
+        .allow_rmb_select = true;
     let message = node(registry, "label", files);
     registry.get_mut::<UiNode>(message).unwrap().flags |= NODE_PART;
     let part = registry.intern("message").0;
@@ -1174,7 +1182,9 @@ fn update_file_list(registry: &mut Registry, d: Entity, fd: &UiFileDialog, p: &U
     for e in dirs {
         add_entry(registry, files, &e.name, true, folder, folder_color, false);
     }
-    let filename = p.filename.map_or(String::new(), |f| text::text(registry, f));
+    let filename = p
+        .filename
+        .map_or(String::new(), |f| text::text(registry, f));
     for (e, matched) in found {
         let disabled = fd.file_mode == FILE_MODE_OPEN_DIR;
         let it = add_entry(registry, files, &e.name, false, file, file_color, disabled);
@@ -1530,7 +1540,10 @@ fn react(registry: &mut Registry) {
         let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
         };
-        let kind = registry.symbol_name(Symbol(ev.kind)).unwrap_or("").to_string();
+        let kind = registry
+            .symbol_name(Symbol(ev.kind))
+            .unwrap_or("")
+            .to_string();
         let text = String::from_utf8_lossy(&payload).into_owned();
         let sort_menu = |w: &Registry, p: &UiFileDialogParts| {
             p.sort
@@ -1817,7 +1830,11 @@ fn keep(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
     set_toggle(registry, p.favorite, favs.contains(&fav_dir));
     set_toggle(registry, p.hidden, fd.show_hidden);
     set_toggle(registry, p.find, fd.show_filename_filter);
-    set_toggle(registry, p.thumbnails, fd.display_mode == DISPLAY_THUMBNAILS);
+    set_toggle(
+        registry,
+        p.thumbnails,
+        fd.display_mode == DISPLAY_THUMBNAILS,
+    );
     set_toggle(registry, p.list, fd.display_mode == DISPLAY_LIST);
     if let Some(m) = p
         .sort

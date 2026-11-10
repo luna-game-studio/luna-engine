@@ -283,7 +283,10 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     if let Some(c) = registry.get::<UiColorRect>(e) {
         l.rect(full, c.color, true, -1.0, false);
     }
-    if let Some(r) = registry.get::<UiReferenceRect>(e).filter(|r| !r.editor_only) {
+    if let Some(r) = registry
+        .get::<UiReferenceRect>(e)
+        .filter(|r| !r.editor_only)
+    {
         l.rect(full, r.border_color, false, r.border_width.max(0.0), false);
     }
     if let Some(s) = registry.get::<UiSeparator>(e)

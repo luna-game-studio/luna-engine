@@ -249,7 +249,8 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
     let name = ui.registry().register_blob(a11y::A11Y_NAME);
     let desc = ui.registry().register_blob(a11y::A11Y_DESCRIPTION);
     ui.registry().set_blob(b, name, b"Close".to_vec());
-    ui.registry().set_blob(b, desc, b"Closes the window".to_vec());
+    ui.registry()
+        .set_blob(b, desc, b"Closes the window".to_vec());
     let region = ui.registry().intern("region").0;
     ui.registry().insert(
         b,

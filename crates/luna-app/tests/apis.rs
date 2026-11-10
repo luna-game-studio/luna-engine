@@ -5,7 +5,7 @@ use luna_abi::status;
 use luna_app::{
     ApiCall, ApiRegistry, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{Stage, Registry};
+use luna_ecs::{Registry, Stage};
 
 luna_ecs::component! {
     #[derive(Default)]
@@ -106,7 +106,10 @@ fn an_exclusive_entry_called_with_a_shared_registry_is_a_wrong_phase() {
     app.add_module(Math("game.math")).unwrap();
     let api = app.api("game.math.v1").unwrap();
     let one = Number { value: 1 };
-    assert_eq!(math::add(&api, &app.registry, &one), Err(status::WRONG_PHASE));
+    assert_eq!(
+        math::add(&api, &app.registry, &one),
+        Err(status::WRONG_PHASE)
+    );
     assert_eq!(
         math::add(&api, &mut app.registry, &one),
         Ok(Number { value: 1 })

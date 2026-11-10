@@ -35,7 +35,7 @@ mod views;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, Stage, Registry, component};
+use luna_ecs::{Entity, Registry, Stage, component};
 use luna_platform::log;
 use luna_rhi::{BackendKind, Device};
 use luna_vgeo::VgMesh;
@@ -558,7 +558,9 @@ impl Renderer {
             }
         }
         let Some(gpu) = &mut self.gpu else { return };
-        let result = gpu.render(registry, &self.config).map_err(|e| e.to_string());
+        let result = gpu
+            .render(registry, &self.config)
+            .map_err(|e| e.to_string());
         self.report(result);
     }
 
@@ -776,8 +778,12 @@ impl Module for RendererModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let singleton = ctx.singleton();
         let registry = ctx.registry();
-        luna_scene::register_kind(registry, "material", <Material as luna_ecs::Component>::NAME)
-            .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
+        luna_scene::register_kind(
+            registry,
+            "material",
+            <Material as luna_ecs::Component>::NAME,
+        )
+        .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
         registry.register::<Camera>();
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();

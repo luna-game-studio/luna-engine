@@ -9,8 +9,8 @@ use std::thread::ThreadId;
 use luna_abi::status;
 use luna_app::{Api, ApiCall, ApiRegistry, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
-    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage, SystemDesc, Time,
-    Registry,
+    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Registry, Stage,
+    SystemDesc, Time,
 };
 use serde_json::Value as Json;
 

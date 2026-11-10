@@ -44,7 +44,8 @@ fn a_registry_snapshot_from_c_restores_exactly_or_as_new_entities() {
     let bytes = app.snapshot();
     assert_eq!(unsafe { luna_entity_despawn(app.0, rules) }, LUNA_OK);
 
-    let restore = |remap| unsafe { luna_registry_restore(app.0, bytes.as_ptr(), bytes.len(), remap) };
+    let restore =
+        |remap| unsafe { luna_registry_restore(app.0, bytes.as_ptr(), bytes.len(), remap) };
     assert_eq!(restore(false), LUNA_OK);
     assert_eq!(app.snapshot(), bytes);
     assert_eq!(app.singleton("game.rules"), rules);

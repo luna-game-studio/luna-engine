@@ -11,7 +11,7 @@
 //! after it `after_layout` sets the bars from the content, scrolls the current item into view
 //! when asked, and writes each item's `look` (hovered, cursor, focus, guide line) for drawing.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
     INPUT_PRESSED, INPUT_REPEAT, INPUT_WHEEL, InputEvent, KeyboardState, MOD_ALT, MOD_CTRL,
@@ -331,7 +331,10 @@ fn list_of(registry: &Registry, e: Entity) -> Result<UiItemList, String> {
 }
 
 fn state(registry: &Registry, e: Entity) -> UiItemListState {
-    registry.get::<UiItemListState>(e).copied().unwrap_or_default()
+    registry
+        .get::<UiItemListState>(e)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Writes `v` unless `e` holds it already; returns whether it wrote.
@@ -374,7 +377,12 @@ fn index_in(registry: &Registry, l: Entity, it: Entity) -> Result<usize, String>
 /// Selects item `it` of item list `l` (Godot's `select`): with `single` or in single mode it
 /// becomes the only selected item and the current one (unless it cannot be selected); else
 /// it is added to the selection. Emits nothing.
-pub fn select_item(registry: &mut Registry, l: Entity, it: Entity, single: bool) -> Result<(), String> {
+pub fn select_item(
+    registry: &mut Registry,
+    l: Entity,
+    it: Entity,
+    single: bool,
+) -> Result<(), String> {
     let list = list_of(registry, l)?;
     index_in(registry, l, it)?;
     select(
@@ -574,7 +582,8 @@ fn text_size(registry: &Registry, it: Entity, width: f32) -> [f32; 2] {
 /// Godot's item minimum: icon, icon margin and text, the fixed column width, plus the
 /// separations.
 pub(crate) fn item_min(registry: &Registry, it: Entity, _width: f32) -> [f32; 2] {
-    let Some(l) = tree::parent(registry, it).filter(|&l| registry.get::<UiItemList>(l).is_some()) else {
+    let Some(l) = tree::parent(registry, it).filter(|&l| registry.get::<UiItemList>(l).is_some())
+    else {
         return [0.0; 2];
     };
     let list = *registry.get::<UiItemList>(l).unwrap();
@@ -1361,7 +1370,15 @@ fn press(
                 deselect(registry, e, it, mode);
             }
             set_current_raw(registry, e, Some(it));
-            emit_item(registry, e, "multi_selected", cause, it, on as i64, [0.0; 2]);
+            emit_item(
+                registry,
+                e,
+                "multi_selected",
+                cause,
+                it,
+                on as i64,
+                [0.0; 2],
+            );
         }
     } else if i.selectable && (!i.selected || l.allow_reselect) {
         select(registry, e, it, mode == LIST_SELECT_SINGLE || !command);
@@ -1509,9 +1526,9 @@ pub(crate) fn key(
     let search = search_text(registry, e);
     let searching = !search.is_empty() && now(registry) - s.search_time < SEARCH_INTERVAL * 2.0;
     let type_ahead = |registry: &mut Registry, range: Vec<i64>| {
-        let hit = range
-            .into_iter()
-            .find(|&i| ok(registry, i) && item_text(registry, items[i as usize]).starts_with(&search));
+        let hit = range.into_iter().find(|&i| {
+            ok(registry, i) && item_text(registry, items[i as usize]).starts_with(&search)
+        });
         if let Some(i) = hit {
             go(registry, i);
         }
@@ -1599,7 +1616,14 @@ pub(crate) fn key(
         return false;
     }
     if multi && shift && is(registry, "ui_right", false) {
-        shift_range(registry, e, &items, current, (current + 1).min(n - 1), cause);
+        shift_range(
+            registry,
+            e,
+            &items,
+            current,
+            (current + 1).min(n - 1),
+            cause,
+        );
         return true;
     }
     if is(registry, "ui_right", true) {
@@ -1660,7 +1684,14 @@ pub(crate) fn key(
 
 /// Godot's `_shift_range_select`: selects every item between the anchor and `to`, deselects
 /// the selected ones outside, in index order, and makes `to` current.
-fn shift_range(registry: &mut Registry, e: Entity, items: &[Entity], from: i64, to: i64, cause: u32) {
+fn shift_range(
+    registry: &mut Registry,
+    e: Entity,
+    items: &[Entity],
+    from: i64,
+    to: i64,
+    cause: u32,
+) {
     if from < 0 || to < 0 {
         return;
     }
@@ -1800,7 +1831,13 @@ struct ItemLook {
     text: [f32; 3],
 }
 
-fn item_look(registry: &Registry, it: Entity, l: Entity, list: &UiItemList, size: [f32; 2]) -> ItemLook {
+fn item_look(
+    registry: &Registry,
+    it: Entity,
+    l: Entity,
+    list: &UiItemList,
+    size: [f32; 2],
+) -> ItemLook {
     let i = item(registry, it);
     let hsep = int(registry, l, "h_separation").max(0.0);
     let vsep = int(registry, l, "v_separation").max(0.0);
@@ -1861,7 +1898,11 @@ pub(crate) fn text_draws(
         h
     };
     let (style, mut glyphs) = draws_with(registry, e, [w, area_h], Inset::default())?;
-    let x = if is_rtl(registry, e) { size[0] - x - w } else { x };
+    let x = if is_rtl(registry, e) {
+        size[0] - x - w
+    } else {
+        x
+    };
     for g in &mut glyphs {
         g.at = [g.at[0] + x, g.at[1] + y];
     }
@@ -1999,7 +2040,9 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     {
         let v = range(0);
         let below = v.value < v.max - v.page - 1.0;
-        let th = registry.get::<UiTexture>(t).map_or(0.0, |t| t.height as f32);
+        let th = registry
+            .get::<UiTexture>(t)
+            .map_or(0.0, |t| t.height as f32);
         let color = value(registry, e, DATA_COLOR, "scroll_hint_color").color();
         let mode = l.scroll_hint_mode;
         if matches!(mode, LIST_HINT_BOTH | LIST_HINT_TOP) && v.value > 1.0 {

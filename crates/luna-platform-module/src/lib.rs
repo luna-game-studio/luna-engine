@@ -12,7 +12,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleCache, ModuleContext,
     ModuleError, ModuleManifest,
 };
-use luna_ecs::{Component, Entity, FIXED_ANCHOR, Stage, SystemDesc, Registry};
+use luna_ecs::{Component, Entity, FIXED_ANCHOR, Registry, Stage, SystemDesc};
 use luna_platform::{
     Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
     InputEvent as Event, RgbaImage, Services, TextPurpose, Time,

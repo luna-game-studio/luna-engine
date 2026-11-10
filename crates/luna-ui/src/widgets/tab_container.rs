@@ -158,7 +158,10 @@ pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u
 }
 
 fn tc(registry: &Registry, c: Entity) -> UiTabContainer {
-    registry.get::<UiTabContainer>(c).copied().unwrap_or_default()
+    registry
+        .get::<UiTabContainer>(c)
+        .copied()
+        .unwrap_or_default()
 }
 
 fn put_tc(registry: &mut Registry, c: Entity, v: UiTabContainer) {
@@ -238,7 +241,11 @@ pub fn tab_control(registry: &mut Registry, c: Entity, i: i32) -> Option<Entity>
 }
 
 /// The tab index of page `page` of tab container `c` (Godot's `get_tab_idx_from_control`).
-pub fn tab_idx_from_control(registry: &mut Registry, c: Entity, page: Entity) -> Result<i32, String> {
+pub fn tab_idx_from_control(
+    registry: &mut Registry,
+    c: Entity,
+    page: Entity,
+) -> Result<i32, String> {
     if tree::parent(registry, page) != Some(c) {
         return Err(format!(
             "entity {} is no child of the tab container",
@@ -347,7 +354,12 @@ fn apply_current(registry: &mut Registry, c: Entity, i: i32) -> Result<(), Strin
 }
 
 /// Moves page `from` of tab container `c` to index `to` among its pages; its tab follows.
-pub(crate) fn move_page(registry: &mut Registry, c: Entity, from: i32, to: i32) -> Result<(), String> {
+pub(crate) fn move_page(
+    registry: &mut Registry,
+    c: Entity,
+    from: i32,
+    to: i32,
+) -> Result<(), String> {
     sync_container(registry, c);
     if from == to {
         return Ok(());
@@ -571,7 +583,9 @@ fn follow_visibility(registry: &mut Registry, c: Entity, bar: Entity) -> bool {
                 let _ = apply_current(registry, c, -1);
             } else if count == 1 {
                 set_visible(registry, p, true);
-            } else if !select_next_available(registry, bar) && !select_previous_available(registry, bar) {
+            } else if !select_next_available(registry, bar)
+                && !select_previous_available(registry, bar)
+            {
                 let _ = apply_current(registry, c, -1);
             }
         } else if shown && current != i {

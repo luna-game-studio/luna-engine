@@ -3,7 +3,7 @@
 //! back in the compact form.
 
 use luna_app::{App, CapError};
-use luna_ecs::{Entity, Prefab, Symbol, Registry, component};
+use luna_ecs::{Entity, Prefab, Registry, Symbol, component};
 use luna_scene::{Asset, AssetId, AssetsModule, Name, PrefabInstance, SceneModule, Transform};
 use serde_json::json;
 

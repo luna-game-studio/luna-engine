@@ -233,7 +233,11 @@ fn kid_maxes(registry: &Registry, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
         None => [-1.0; 2],
     };
     for k in tree::children(registry, e) {
-        let m = if is_top(registry, k) { [-1.0; 2] } else { inner };
+        let m = if is_top(registry, k) {
+            [-1.0; 2]
+        } else {
+            inner
+        };
         out.entry(k).or_insert(m);
     }
     out
@@ -907,7 +911,10 @@ fn measure(registry: &Registry, e: Entity, added: &Measures) -> ([f32; 2], UiMea
         desired = d;
     }
     if let Some(a) = Arranger::of(registry, e) {
-        let kids: Vec<_> = arranged(registry, e).iter().map(|&k| kid(registry, k)).collect();
+        let kids: Vec<_> = arranged(registry, e)
+            .iter()
+            .map(|&k| kid(registry, k))
+            .collect();
         let (m, d) = a.measure(size, &kids);
         content = std::array::from_fn(|i| content[i].max(m[i]));
         desired = d;
@@ -1020,16 +1027,22 @@ fn arrange(
                 out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
             }
             if let Arranger::Split(s) = &a {
-                out.extend(widgets::split::drag_areas(registry, e, s, rect.size, rtl, &ks));
+                out.extend(widgets::split::drag_areas(
+                    registry, e, s, rect.size, rtl, &ks,
+                ));
             }
             if let Arranger::Foldable(fo) = &a {
-                out.extend(widgets::foldable::place_parts(registry, e, fo, rect.size, rtl));
+                out.extend(widgets::foldable::place_parts(
+                    registry, e, fo, rect.size, rtl,
+                ));
             }
             if let Arranger::GraphNode(gn) = &a {
                 out.extend(widgets::graph_node::place_parts(registry, e, gn, rect.size));
             }
             if let Arranger::GraphFrame(gf) = &a {
-                out.extend(widgets::graph_frame::place_parts(registry, e, gf, rect.size));
+                out.extend(widgets::graph_frame::place_parts(
+                    registry, e, gf, rect.size,
+                ));
             }
             if let Arranger::Dialog(dl) = &a {
                 out.extend(widgets::dialog::place_parts(registry, e, dl, rect.size));
@@ -1103,7 +1116,11 @@ impl Env {
         let found = ids
             .iter()
             .any(|id| self.arrangers.binary_search(id).is_ok());
-        let a = if found { Arranger::of(registry, e) } else { None };
+        let a = if found {
+            Arranger::of(registry, e)
+        } else {
+            None
+        };
         debug_assert!(found || Arranger::of(registry, e).is_none());
         a
     }

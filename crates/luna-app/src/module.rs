@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use luna_ecs::{
-    ChannelId, ComponentId, EcsError, Entity, QueryData, QueryState, Schedule, Stage, SystemDesc,
-    SystemId, Registry,
+    ChannelId, ComponentId, EcsError, Entity, QueryData, QueryState, Registry, Schedule, Stage,
+    SystemDesc, SystemId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -361,7 +361,12 @@ pub fn set_tags<T: AsRef<str>>(registry: &mut Registry, tags: &[T]) {
             set.push(t);
         }
     }
-    set_state_blob(registry, crate::CORE, TAGS_BLOB, set.join("\n").into_bytes());
+    set_state_blob(
+        registry,
+        crate::CORE,
+        TAGS_BLOB,
+        set.join("\n").into_bytes(),
+    );
 }
 
 /// The state blob `blob` that module `module` left on its singleton, if any.
@@ -371,7 +376,12 @@ pub fn state_blob<'w>(registry: &'w Registry, module: &str, blob: &str) -> Optio
 
 /// Leaves `bytes` as state blob `blob` on module `module`'s singleton, so its next `load` can
 /// continue exactly where it stopped. It is Registry data: snapshots and agents see it.
-pub fn set_state_blob(registry: &mut Registry, module: &str, blob: &str, bytes: impl Into<Box<[u8]>>) {
+pub fn set_state_blob(
+    registry: &mut Registry,
+    module: &str,
+    blob: &str,
+    bytes: impl Into<Box<[u8]>>,
+) {
     let (e, id) = (registry.singleton(module), registry.register_blob(blob));
     registry.set_blob(e, id, bytes);
 }
@@ -456,7 +466,9 @@ impl ModuleContext<'_> {
         run: impl FnMut(&mut Registry, &mut QueryState<Q>) + Send + 'static,
     ) -> Result<SystemId, ModuleError> {
         let name = desc.name.clone();
-        let id = self.schedule.add_ranked(self.rank, self.registry, desc, run)?;
+        let id = self
+            .schedule
+            .add_ranked(self.rank, self.registry, desc, run)?;
         self.systems.push((id, name));
         Ok(id)
     }

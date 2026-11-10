@@ -18,9 +18,9 @@ mod physics;
 mod physics_objects;
 mod platform;
 mod platform_legacy;
+mod registry;
 mod symbol;
 mod ui;
-mod registry;
 
 pub use agent_link::*;
 pub use api::*;
@@ -32,9 +32,9 @@ pub use physics::*;
 pub use physics_objects::*;
 pub use platform::*;
 pub use platform_legacy::*;
+pub use registry::*;
 pub use symbol::*;
 pub use ui::*;
-pub use registry::*;
 
 /// `0` is success, negative values are errors; `luna_last_error` has the message. The same
 /// table as hot modules' host functions and agents' capability errors.

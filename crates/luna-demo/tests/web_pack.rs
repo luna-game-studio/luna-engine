@@ -119,9 +119,9 @@ fn the_demo_runs_from_its_web_pack_alone() {
     let w = &mut app.registry;
     w.query::<&Asset>()
         .for_each(w, |a| kinds.push((a.kind, a.state)));
-    let imports = kinds
-        .iter()
-        .filter(|(k, s)| app.registry.symbol_name(Symbol(*k)) == Some("import") && *s == Asset::READY);
+    let imports = kinds.iter().filter(|(k, s)| {
+        app.registry.symbol_name(Symbol(*k)) == Some("import") && *s == Asset::READY
+    });
     assert!(
         imports.count() >= 3,
         "the meshes and the texture: {kinds:?}"

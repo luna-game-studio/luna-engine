@@ -253,7 +253,9 @@ pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
 
 /// Godot's minimum: none when stretched, else the size of what the host shows.
 fn measure(registry: &Registry, e: Entity, _width: f32) -> [f32; 2] {
-    let stretch = registry.get::<UiSubViewportHost>(e).is_some_and(|h| h.stretch);
+    let stretch = registry
+        .get::<UiSubViewportHost>(e)
+        .is_some_and(|h| h.stretch);
     if stretch {
         return [0.0; 2];
     }
@@ -318,7 +320,8 @@ pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
 
 /// The texture of what the host shows: over the whole node when stretched, else at its size.
 pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
-    let (Some(h), Some((texture, size))) = (registry.get::<UiSubViewportHost>(e), shown(registry, e))
+    let (Some(h), Some((texture, size))) =
+        (registry.get::<UiSubViewportHost>(e), shown(registry, e))
     else {
         return vec![];
     };

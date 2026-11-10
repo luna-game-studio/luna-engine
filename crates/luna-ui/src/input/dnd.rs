@@ -361,7 +361,12 @@ pub(crate) fn over(
 
 /// Ends the drag with a drop on `on` at `at` (root units; `None` for a keyboard drop), or
 /// without one when `on` is `None` or nothing there takes the payload.
-pub(crate) fn drop_on(registry: &mut Registry, on: Option<Entity>, at: Option<[f32; 2]>, cause: u32) {
+pub(crate) fn drop_on(
+    registry: &mut Registry,
+    on: Option<Entity>,
+    at: Option<[f32; 2]>,
+    cause: u32,
+) {
     let Some(d) = state(registry).filter(|d| d.dragging) else {
         return;
     };

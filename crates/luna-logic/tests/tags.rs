@@ -11,11 +11,13 @@ fn tagged(registry: &mut Registry, names: &[&str]) -> Entity {
 
 fn matching(registry: &mut Registry, q: &TagQuery) -> Vec<Entity> {
     let mut out = Vec::new();
-    registry.query::<(Entity, &Tags)>().for_each(registry, |(e, t)| {
-        if q.matches(t) {
-            out.push(e)
-        }
-    });
+    registry
+        .query::<(Entity, &Tags)>()
+        .for_each(registry, |(e, t)| {
+            if q.matches(t) {
+                out.push(e)
+            }
+        });
     out
 }
 

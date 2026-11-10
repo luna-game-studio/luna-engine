@@ -56,7 +56,10 @@ fn the_demo_assets_have_the_ids_of_their_descriptions() {
         ("fonts/Inter_Regular.woff2", "dft8zxpkbx"),
     ] {
         let asset = luna::luna_scene::find_path(&app.registry, path).unwrap();
-        let held = app.registry.get::<luna::luna_scene::AssetId>(asset).unwrap();
+        let held = app
+            .registry
+            .get::<luna::luna_scene::AssetId>(asset)
+            .unwrap();
         assert_eq!(held.to_string(), id, "{path}");
     }
 }

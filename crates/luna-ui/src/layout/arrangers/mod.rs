@@ -155,7 +155,10 @@ impl Arranger {
             let f = crate::widgets::foldable::Foldable::of(registry, e, f);
             return Some(Arranger::Foldable(f));
         }
-        if registry.get::<crate::widgets::dialog::UiDialog>(e).is_some() {
+        if registry
+            .get::<crate::widgets::dialog::UiDialog>(e)
+            .is_some()
+        {
             return Some(Arranger::Dialog(crate::widgets::dialog::Dialog::of(
                 registry, e,
             )));

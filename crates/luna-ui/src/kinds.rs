@@ -148,7 +148,11 @@ pub fn find(registry: &mut Registry, name: u32) -> Option<Entity> {
             .read_changes(&mut d.log)
             .is_some_and(<[Entity]>::is_empty);
         // A definition that was despawned is not logged.
-        let alive = |e: &Entity| registry.get::<UiKindDef>(*e).is_some_and(|k| k.name == name);
+        let alive = |e: &Entity| {
+            registry
+                .get::<UiKindDef>(*e)
+                .is_some_and(|k| k.name == name)
+        };
         same && d.by_name.get(&name).is_none_or(alive)
     });
     let defs = match defs {
@@ -391,7 +395,11 @@ pub(crate) fn bytes_of<C: Component>(registry: &mut Registry, c: C) -> (Componen
 }
 
 /// Spawns a node of `kind` with the kind's defaults, attached last under `parent`.
-pub fn spawn(registry: &mut Registry, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
+pub fn spawn(
+    registry: &mut Registry,
+    kind: &str,
+    parent: Option<Entity>,
+) -> Result<Entity, String> {
     let def = def_of(registry, kind)?;
     if let Some(p) = parent {
         tree::node(registry, p)?;
@@ -425,8 +433,15 @@ fn complete(registry: &mut Registry, e: Entity, def: Entity) {
 
 /// What makes an entity a node of the kind `def` defines: `UiKind`, a copy of each of the
 /// kind's defaults, then `UiBase` and the outputs, leaving out what `e` has.
-fn defaults(registry: &mut Registry, e: Option<Entity>, def: Entity) -> Vec<(ComponentId, Vec<u8>)> {
-    let skip = [registry.register::<UiKindDef>(), registry.register::<Hierarchy>()];
+fn defaults(
+    registry: &mut Registry,
+    e: Option<Entity>,
+    def: Entity,
+) -> Vec<(ComponentId, Vec<u8>)> {
+    let skip = [
+        registry.register::<UiKindDef>(),
+        registry.register::<Hierarchy>(),
+    ];
     let mut copies: Vec<(ComponentId, Vec<u8>)> = Vec::new();
     for &id in registry.component_ids(def) {
         if skip.contains(&id) || e.is_some_and(|e| registry.has(e, id)) {
@@ -477,7 +492,10 @@ pub(crate) fn complete_requested(registry: &mut Registry, cursor: &mut Option<Ch
     };
     let candidates = logged.unwrap_or_else(|| {
         *cursor = Some(registry.track_changes(id));
-        all::<UiKind>(registry).into_iter().map(|(e, _)| e).collect()
+        all::<UiKind>(registry)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect()
     });
     for e in candidates {
         let Some(kind) = registry.get::<UiKind>(e).copied() else {

@@ -52,7 +52,8 @@ impl Assets {
                 mirror(registry, e);
             }
             out.push(Changed {
-                path: (registry.get::<AssetId>(e)).and_then(|a| luna_scene::asset_path(registry, a.id)),
+                path: (registry.get::<AssetId>(e))
+                    .and_then(|a| luna_scene::asset_path(registry, a.id)),
                 image: e.to_bits(),
                 size: registry
                     .get::<UiTexture>(e)

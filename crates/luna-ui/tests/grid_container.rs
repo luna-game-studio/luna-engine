@@ -11,8 +11,20 @@ fn grid(columns: i32, sep: [i32; 2], mins: &[[f32; 2]]) -> (UiTestApp, Entity, V
     let mut ui = UiTestApp::new();
     let g = ui.spawn("grid", ui.root);
     ui.get_mut::<UiGrid>(g).columns = columns;
-    set_override(ui.registry(), g, "h_separation", ThemeValue::Constant(sep[0])).unwrap();
-    set_override(ui.registry(), g, "v_separation", ThemeValue::Constant(sep[1])).unwrap();
+    set_override(
+        ui.registry(),
+        g,
+        "h_separation",
+        ThemeValue::Constant(sep[0]),
+    )
+    .unwrap();
+    set_override(
+        ui.registry(),
+        g,
+        "v_separation",
+        ThemeValue::Constant(sep[1]),
+    )
+    .unwrap();
     let kids = mins
         .iter()
         .map(|&m| {

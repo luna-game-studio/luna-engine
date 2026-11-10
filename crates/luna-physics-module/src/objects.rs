@@ -87,7 +87,7 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
     }
     let set: BTreeSet<BodyId> = ids.iter().copied().collect();
     let doomed: Vec<ConstraintId> = physics
-        .registry
+        .world
         .constraints()
         .iter()
         .filter(|(_, c)| set.contains(&c.body1()) || set.contains(&c.body2()))

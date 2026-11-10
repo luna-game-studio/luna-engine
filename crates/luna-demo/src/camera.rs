@@ -6,7 +6,7 @@ use luna::luna_platform_module::{Action, PLATFORM, PointerState};
 use luna::luna_renderer::Camera;
 use luna::luna_scene::Transform;
 use luna::{Module, ModuleContext, ModuleError, ModuleManifest, QueryState};
-use luna::{Stage, SystemDesc, Registry};
+use luna::{Registry, Stage, SystemDesc};
 
 /// Fly speed in meters per second.
 const SPEED: f32 = 8.0;
@@ -80,7 +80,11 @@ impl Module for CameraModule {
 /// The move actions fly along the view, the look actions and dragging with the left or right
 /// button turn it, the wheel moves along it. Yaw and pitch are read back from the camera's
 /// rotation each frame, so whoever else sets the camera (an agent, a script) is not overridden.
-fn fly_camera(registry: &mut Registry, cameras: &mut QueryState<(&mut Transform, &Camera)>, axes: Axes) {
+fn fly_camera(
+    registry: &mut Registry,
+    cameras: &mut QueryState<(&mut Transform, &Camera)>,
+    axes: Axes,
+) {
     let pointer = registry
         .find_singleton(PLATFORM)
         .and_then(|p| registry.get::<PointerState>(p).copied());

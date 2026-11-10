@@ -429,7 +429,10 @@ fn shared_settings(
 /// The inverse mass of every vertex of soft body `e`: `created` (the settings') with the pins of
 /// its [`SOFT_PINS_BLOB`], if it has one.
 fn vertex_masses(registry: &Registry, e: Entity, created: &[f32]) -> Vec<f32> {
-    let Some(pins) = registry.blob_id(SOFT_PINS_BLOB).and_then(|b| registry.blob(e, b)) else {
+    let Some(pins) = registry
+        .blob_id(SOFT_PINS_BLOB)
+        .and_then(|b| registry.blob(e, b))
+    else {
         return created.to_vec();
     };
     let mut masses: Vec<f32> = created
@@ -452,7 +455,11 @@ fn make(
     e: Entity,
     sb: &SoftBody,
 ) -> Result<SoftObject, String> {
-    let shared = shared_settings(registry, &mut physics.objects.soft_sync.settings, sb.settings)?;
+    let shared = shared_settings(
+        registry,
+        &mut physics.objects.soft_sync.settings,
+        sb.settings,
+    )?;
     if !physics.layers().allows(sb.layer, MotionType::Dynamic) {
         return Err(format!("layer {} takes no moving bodies", sb.layer));
     }
@@ -487,12 +494,12 @@ fn make(
     c.faces_double_sided = sb.faces_double_sided;
     crate::state::plan(physics, e);
     let id = physics
-        .registry
+        .world
         .create_soft_body(&c)
         .ok_or("the physics world is full")?;
     physics.world.add_body(id, Activation::Activate);
     physics
-        .registry
+        .world
         .body_mut(id)
         .unwrap()
         .set_user_data(e.to_bits());
@@ -868,7 +875,11 @@ pub fn soft_body_edges(registry: &Registry, entity: Entity) -> Result<Vec<[u32; 
 
 /// A soft body as JSON: counts, bounds, lowest point, volume and pinned vertices (every vertex
 /// with `vertices`).
-pub fn soft_body_info(registry: &Registry, entity: Entity, vertices: bool) -> Result<Value, String> {
+pub fn soft_body_info(
+    registry: &Registry,
+    entity: Entity,
+    vertices: bool,
+) -> Result<Value, String> {
     let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let s = object(&physics, entity)?;
     let body = physics.world.body(s.id).ok_or("the soft body is gone")?;

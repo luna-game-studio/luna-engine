@@ -23,5 +23,6 @@ pub fn parent(registry: &Registry, e: Entity) -> Option<Entity> {
 /// The UI node children of `e` in order.
 pub fn children(registry: &Registry, e: Entity) -> Vec<Entity> {
     let kids = registry.children(e);
-    kids.filter(|&c| registry.get::<UiNode>(c).is_some()).collect()
+    kids.filter(|&c| registry.get::<UiNode>(c).is_some())
+        .collect()
 }

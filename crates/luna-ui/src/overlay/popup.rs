@@ -57,7 +57,11 @@ pub fn popup_centered_clamped(
 
 /// Shows tooltip window `w` at the pointer `at` plus `UiSettings::tooltip_offset`, flipped to the
 /// other side of the pointer where it would leave the screen.
-pub(crate) fn popup_tooltip(registry: &mut Registry, w: Entity, at: [f32; 2]) -> Result<(), String> {
+pub(crate) fn popup_tooltip(
+    registry: &mut Registry,
+    w: Entity,
+    at: [f32; 2],
+) -> Result<(), String> {
     open(registry, w, PLACE_TOOLTIP, [at[0], at[1], 0.0, 0.0])
 }
 
@@ -78,7 +82,11 @@ fn open(registry: &mut Registry, w: Entity, place: u8, request: [f32; 4]) -> Res
 
 /// Sets the popup safe rect of shown window `w` (Godot's `subwindow_set_popup_safe_rect`); it
 /// reads empty again once the window hides.
-pub fn set_popup_safe_rect(registry: &mut Registry, w: Entity, rect: [f32; 4]) -> Result<(), String> {
+pub fn set_popup_safe_rect(
+    registry: &mut Registry,
+    w: Entity,
+    rect: [f32; 4],
+) -> Result<(), String> {
     if !registry.contains(w) || !is_window(registry, w) || !is_shown(registry, w) {
         return Err(format!("entity {} is not a shown window", w.to_bits()));
     }

@@ -86,7 +86,10 @@ fn a_paused_timer_does_not_tick_and_a_one_shot_timer_fires_once() {
     }
     assert_eq!(fired(&app.registry, &mut cursor), [(once, 1, 2)]);
     assert_eq!(app.registry.get::<Timer>(paused).unwrap().fired, 0);
-    assert_ne!(app.registry.get::<Timer>(once).unwrap().flags & TIMER_DONE, 0);
+    assert_ne!(
+        app.registry.get::<Timer>(once).unwrap().flags & TIMER_DONE,
+        0
+    );
 }
 
 #[test]

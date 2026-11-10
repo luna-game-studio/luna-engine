@@ -109,7 +109,11 @@ fn write_offsets(registry: &mut Registry, e: Entity, offsets: &[i32]) {
 }
 
 /// Sets every bar offset of split `e`, unclamped; emits nothing.
-pub fn set_split_offsets(registry: &mut Registry, e: Entity, offsets: &[i32]) -> Result<(), String> {
+pub fn set_split_offsets(
+    registry: &mut Registry,
+    e: Entity,
+    offsets: &[i32],
+) -> Result<(), String> {
     split_of(registry, e)?;
     write_offsets(registry, e, offsets);
     Ok(())
@@ -134,7 +138,11 @@ pub fn set_split_offset(
 
 /// Rewrites every offset of split `e` to the position its bar reaches as last laid out, bar
 /// `priority` placed first (Godot's `clamp_split_offset`); emits nothing.
-pub fn clamp_split_offset(registry: &mut Registry, e: Entity, priority: usize) -> Result<(), String> {
+pub fn clamp_split_offset(
+    registry: &mut Registry,
+    e: Entity,
+    priority: usize,
+) -> Result<(), String> {
     split_of(registry, e)?;
     let n = split_offsets(registry, e).len();
     if priority >= n {
@@ -246,7 +254,10 @@ fn is_rtl(registry: &Registry, e: Entity) -> bool {
 
 /// Split `e` as last laid out: its arranger, panes and size.
 fn laid_out(registry: &Registry, e: Entity, s: &UiSplit) -> (Split, Vec<Kid>, [f32; 2]) {
-    let kids = arranged(registry, e).iter().map(|&k| kid(registry, k)).collect();
+    let kids = arranged(registry, e)
+        .iter()
+        .map(|&k| kid(registry, k))
+        .collect();
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     (Split::of(registry, e, s), kids, size)
 }

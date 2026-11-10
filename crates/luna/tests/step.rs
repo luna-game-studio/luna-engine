@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use luna::{
-    App, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame, PlatformModule, Stage,
-    Time, Registry, step,
+    App, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame, PlatformModule,
+    Registry, Stage, Time, step,
 };
 use luna_platform::Instant;
 

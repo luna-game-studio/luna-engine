@@ -209,7 +209,12 @@ fn anchors_for(r: &UiRect, offsets: [f32; 4], ps: [f32; 2], rtl: bool) -> Option
 
 /// Moves the node to `rect`: with `keep_offsets` by changing its anchors (unless the parent
 /// has no area), else by changing its offsets.
-fn move_to(registry: &mut Registry, e: Entity, rect: UiRect, keep_offsets: bool) -> Result<(), String> {
+fn move_to(
+    registry: &mut Registry,
+    e: Entity,
+    rect: UiRect,
+    keep_offsets: bool,
+) -> Result<(), String> {
     let (me, parent) = current(registry, e)?;
     let (ps, rtl) = (parent.rect.size, me.g.flags & GLOBAL_RTL != 0);
     edit(registry, e, |p| {
@@ -380,7 +385,12 @@ fn edit_size_flags(
 
 /// Sets the size flags of one axis (0 horizontal, 1 vertical); a change emits
 /// `size_flags_changed`.
-pub fn set_size_flags(registry: &mut Registry, e: Entity, axis: usize, flags: u8) -> Result<(), String> {
+pub fn set_size_flags(
+    registry: &mut Registry,
+    e: Entity,
+    axis: usize,
+    flags: u8,
+) -> Result<(), String> {
     if axis > 1 {
         return Err(format!("axis {axis} is not 0 or 1"));
     }

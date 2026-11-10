@@ -42,7 +42,9 @@ fn run(app: &mut App, frames: u32) {
 }
 
 fn character(app: &mut App, args: Value) -> u64 {
-    create_character(&mut app.registry, &args).unwrap().to_bits()
+    create_character(&mut app.registry, &args)
+        .unwrap()
+        .to_bits()
 }
 
 fn get(app: &mut App, e: u64) -> Value {

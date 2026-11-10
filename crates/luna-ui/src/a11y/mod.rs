@@ -496,7 +496,8 @@ impl A11y {
     /// Without a reader: a new announcement, and the role and name of a new focus, go to the
     /// platform's live region.
     fn speak(&mut self, registry: &mut Registry, services: &Services, announced: bool) {
-        if announced && let Some((text, live)) = announcement(registry).filter(|a| !a.0.is_empty()) {
+        if announced && let Some((text, live)) = announcement(registry).filter(|a| !a.0.is_empty())
+        {
             services.announce(&text, live == LIVE_ASSERTIVE);
         }
         let focus = focus_target(registry, None);
@@ -530,7 +531,12 @@ impl Reader {
 
     /// The update for a reader at request `requests`: the whole tree after a new request, else
     /// what changed (`announced`: the announcement may have).
-    fn step(&mut self, registry: &mut Registry, requests: u32, announced: bool) -> Option<TreeUpdate> {
+    fn step(
+        &mut self,
+        registry: &mut Registry,
+        requests: u32,
+        announced: bool,
+    ) -> Option<TreeUpdate> {
         if self.request != Some(requests) {
             self.request = Some(requests);
             self.watch = watch(registry);
@@ -654,12 +660,18 @@ fn watch(registry: &mut Registry) -> Vec<ChangeCursor> {
         registry.register::<UiWindowFocus>(),
     ];
     for (names, _) in roles::WIDGETS {
-        ids.extend(names.iter().filter_map(|n| registry.component_id_by_name(n)));
+        ids.extend(
+            names
+                .iter()
+                .filter_map(|n| registry.component_id_by_name(n)),
+        );
     }
     ids.sort();
     ids.dedup();
-    let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> = ids
+        .into_iter()
+        .map(|id| registry.track_changes(id))
+        .collect();
     let blobs = [
         TEXT_BLOB,
         input::TOOLTIP_BLOB,

@@ -4,7 +4,7 @@
 //! click a word, a triple click a paragraph), `ui_copy` and the context menu copy, and
 //! `ui_text_select_all` selects everything.
 
-use luna_ecs::{Entity, Symbol, Registry};
+use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform::Services;
 use luna_platform_module::{INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, InputEvent};
 use luna_text::rich::{ItemKind, RichDraw};
@@ -319,7 +319,8 @@ fn press(registry: &mut Registry, e: Entity, rt: &UiRichText, p: [f32; 2]) {
 /// Extends the selection from the pressed character to the one at `p`, whole words after a
 /// double click and whole paragraphs after a triple click.
 fn drag_select(registry: &mut Registry, e: Entity, p: [f32; 2]) {
-    let Some((Some(anchor), mode)) = edit_node(registry, e, |n| (n.click.anchor, n.click.mode)) else {
+    let Some((Some(anchor), mode)) = edit_node(registry, e, |n| (n.click.anchor, n.click.mode))
+    else {
         return;
     };
     // Dragging above or below the label scrolls it, faster the farther out (Godot's
@@ -468,7 +469,11 @@ pub(super) fn menu_pressed(registry: &mut Registry, menu: Entity, option: u32) {
 /// Runs context menu option `option` on rich text label `e` (Godot's `menu_option`): Copy copies
 /// the selection, or all the text without tags when nothing is selected; Select All selects
 /// everything.
-pub fn rich_text_menu_option(registry: &mut Registry, e: Entity, option: u32) -> Result<(), String> {
+pub fn rich_text_menu_option(
+    registry: &mut Registry,
+    e: Entity,
+    option: u32,
+) -> Result<(), String> {
     rich_of(registry, e)?;
     match option {
         RICH_MENU_COPY => {
@@ -522,5 +527,7 @@ pub fn rich_text_selected_text(registry: &mut Registry, e: Entity) -> Result<Str
     if !r.selection_enabled || s[0] < 0 {
         return Ok(String::new());
     }
-    rich_text_read(registry, e, |d, _| d.text_range(s[0] as u32, s[1] as u32 + 1))
+    rich_text_read(registry, e, |d, _| {
+        d.text_range(s[0] as u32, s[1] as u32 + 1)
+    })
 }

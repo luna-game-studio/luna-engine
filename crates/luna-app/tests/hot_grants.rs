@@ -29,7 +29,11 @@ fn a_hot_module_reads_its_luna_sidecar() {
         "{err}"
     );
     assert_eq!(app.module_state("game.counter"), None);
-    assert!(app.registry.component_id_by_name("counter::Counter").is_none());
+    assert!(
+        app.registry
+            .component_id_by_name("counter::Counter")
+            .is_none()
+    );
 
     app.add_module(Rules).unwrap();
     assert_eq!(app.load_hot_module(&path).unwrap(), "game.counter");
@@ -130,8 +134,14 @@ fn a_hot_system_writing_another_modules_component_needs_a_registry_write_grant()
     let mut app = App::new();
     app.add_module(owner()).unwrap();
     app.load_hot_module(&path).unwrap();
-    let id = app.registry.component_id_by_name("counter::Counter").unwrap();
-    let e = app.registry.spawn_raw(&[(id, &1u32.to_ne_bytes())]).unwrap();
+    let id = app
+        .registry
+        .component_id_by_name("counter::Counter")
+        .unwrap();
+    let e = app
+        .registry
+        .spawn_raw(&[(id, &1u32.to_ne_bytes())])
+        .unwrap();
     app.update();
     // SAFETY: the counter is a single u32.
     let v = unsafe { (app.registry.get_raw(e, id).unwrap() as *const u32).read_unaligned() };
@@ -140,7 +150,12 @@ fn a_hot_system_writing_another_modules_component_needs_a_registry_write_grant()
     // A chunk-class API entry reads only the provider's own components.
     let api = app.api("counter.v1").unwrap();
     let mut out = [0u8; 4];
-    let s = api.call_raw(0, (&app.registry).into(), &e.to_bits().to_ne_bytes(), &mut out);
+    let s = api.call_raw(
+        0,
+        (&app.registry).into(),
+        &e.to_bits().to_ne_bytes(),
+        &mut out,
+    );
     assert_eq!(s, status::DENIED);
 }
 

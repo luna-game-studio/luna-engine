@@ -136,7 +136,11 @@ fn texture_progress(registry: &mut Registry, e: Entity) -> Result<UiTextureProgr
 
 /// Sets where a texture progress bar's radial fill starts, in degrees clockwise from the top;
 /// angles outside 0–360 wrap into it. A non-finite angle is an error and changes nothing.
-pub fn set_radial_initial_angle(registry: &mut Registry, e: Entity, angle: f32) -> Result<(), String> {
+pub fn set_radial_initial_angle(
+    registry: &mut Registry,
+    e: Entity,
+    angle: f32,
+) -> Result<(), String> {
     let t = texture_progress(registry, e)?;
     if !angle.is_finite() {
         return Err(format!("radial initial angle {angle} is not finite"));
@@ -200,7 +204,10 @@ fn percentage(registry: &mut Registry, e: Entity) -> Option<Entity> {
 /// plus a line of text while it shows the percentage, else at least 1 × 1.
 pub(super) fn minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
     let p = registry.get::<UiProgress>(e).unwrap();
-    let (bg, fill) = (box_min(registry, e, "background"), box_min(registry, e, "fill"));
+    let (bg, fill) = (
+        box_min(registry, e, "background"),
+        box_min(registry, e, "fill"),
+    );
     let mut m = [bg[0].max(fill[0]), bg[1].max(fill[1])];
     if p.show_percentage {
         // The label's minimum height is a line of the theme's font, as Godot's "100%" line.

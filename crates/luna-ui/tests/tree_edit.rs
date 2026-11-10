@@ -315,7 +315,10 @@ fn an_option_range_cell_picks_its_value_from_a_menu_below_it() {
     let m = tree_option_menu(ui.registry(), t).expect("the press opens the menu");
     assert!(shown(&mut ui, m));
     let items = widgets::menu::menu_items(ui.registry(), m);
-    let labels: Vec<String> = items.iter().map(|&i| text::text(ui.registry(), i)).collect();
+    let labels: Vec<String> = items
+        .iter()
+        .map(|&i| text::text(ui.registry(), i))
+        .collect();
     assert_eq!(labels, ["Low", "Mid", "High"]);
     let ids: Vec<i64> = items
         .iter()
@@ -560,7 +563,8 @@ fn at(ui: &mut UiTestApp, e: Entity, fx: f32, fy: f32) -> [f32; 2] {
 fn drop_sections_follow_the_drop_mode_and_the_pointer_in_the_row() {
     let mut ui = UiTestApp::new();
     let (t, [root, a, a1, b]) = drop_tree(&mut ui);
-    let section = |ui: &mut UiTestApp, p: [f32; 2]| tree_drop_section_at_position(ui.registry(), t, p);
+    let section =
+        |ui: &mut UiTestApp, p: [f32; 2]| tree_drop_section_at_position(ui.registry(), t, p);
     let mid = at(&mut ui, a, 0.5, 0.5);
     assert_eq!(section(&mut ui, mid), -100, "no drop mode, no section");
     ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM;
@@ -593,7 +597,10 @@ fn drop_sections_follow_the_drop_mode_and_the_pointer_in_the_row() {
     // Left of a nested row, in its parent's indentation: below the parent.
     let r = tree_item_rect(ui.registry(), a1, -1, -1).unwrap();
     let p = [4.0 + 8.0, r[1] + r[3] / 2.0];
-    assert_eq!(tree_drop_target_at_position(ui.registry(), t, p), Some((a, 1)));
+    assert_eq!(
+        tree_drop_target_at_position(ui.registry(), t, p),
+        Some((a, 1))
+    );
     // Dragging the tree's own selection: no target inside a selected item.
     select_cell(ui.registry(), a, 0).unwrap();
     let kind = ui.registry().intern("tree_items").0;

@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use luna_ecs::{ChangeCursor, Entity, EventCursor, Symbol, Registry, component};
+use luna_ecs::{ChangeCursor, Entity, EventCursor, Registry, Symbol, component};
 use luna_platform::{
     ImeArea, ImeRequest, ImeSurrounding, InputEvent as Device, KeyInput, Services, TextPurpose,
 };
@@ -681,7 +681,9 @@ pub fn unedit(registry: &mut Registry, e: Entity) {
         return;
     };
     edit_te(registry, e, |t| t.editing = false);
-    let drag = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    let drag = registry
+        .get::<UiLineEdit>(e)
+        .is_some_and(|l| l.drag_attempt);
     with(registry, e, |registry, b| {
         insert_ime(registry, e, b, CAUSE_API);
         if te.deselect_on_focus_loss && !drag {
@@ -725,7 +727,8 @@ pub(crate) fn focus_entered(registry: &mut Registry, e: Entity, cause: u32) {
 
 /// Focus left line edit `e`: edit mode ends with `editing_toggled`, or the selection drops.
 pub(crate) fn focus_exited(registry: &mut Registry, e: Entity, cause: u32) {
-    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e)) else {
+    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e))
+    else {
         return;
     };
     if te.editing {
@@ -810,7 +813,13 @@ pub fn ime_text(registry: &mut Registry, e: Entity) -> (String, [u32; 2]) {
 /// A screen reader's action on field `e`: `set_value` replaces the text and
 /// `replace_selected_text` types over the selection (each one undo step with `text_changed`),
 /// `show_context_menu` opens the menu at the caret.
-pub(crate) fn a11y_action(registry: &mut Registry, e: Entity, action: &str, value: &str, cause: u32) {
+pub(crate) fn a11y_action(
+    registry: &mut Registry,
+    e: Entity,
+    action: &str,
+    value: &str,
+    cause: u32,
+) {
     let Some(&te) = registry.get::<UiTextEdit>(e) else {
         return;
     };
@@ -891,7 +900,9 @@ fn paste(registry: &mut Registry, e: Entity, cause: u32) {
     if !registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable) {
         return;
     }
-    let Some(svc) = services(registry) else { return };
+    let Some(svc) = services(registry) else {
+        return;
+    };
     svc.refresh_clipboard();
     let text = stripped(&svc.clipboard());
     if text.is_empty() {
@@ -930,10 +941,11 @@ fn part(registry: &Registry, e: Entity, name: &str) -> Option<Entity> {
     };
     // The text part sits inside the clip part.
     let kids = tree::children(registry, e);
-    kids.iter()
-        .copied()
-        .find(is)
-        .or_else(|| kids.iter().flat_map(|&k| tree::children(registry, k)).find(is))
+    kids.iter().copied().find(is).or_else(|| {
+        kids.iter()
+            .flat_map(|&k| tree::children(registry, k))
+            .find(is)
+    })
 }
 
 fn is_rtl(registry: &Registry, e: Entity) -> bool {
@@ -1198,7 +1210,13 @@ pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
 
 // Parts.
 
-fn spawn_part(registry: &mut Registry, e: Entity, parent: Entity, kind: &str, name: &str) -> Entity {
+fn spawn_part(
+    registry: &mut Registry,
+    e: Entity,
+    parent: Entity,
+    kind: &str,
+    name: &str,
+) -> Entity {
     let p = spawn(registry, kind, Some(parent)).expect("a line edit is a node");
     registry.get_mut::<UiNode>(p).unwrap().flags |= NODE_PART;
     let sym = registry.intern(name).0;
@@ -1230,7 +1248,10 @@ fn spawn_parts(registry: &mut Registry, fields: &[Entity]) {
             owner: None,
             part: registry.intern(name).0,
         };
-        let extra = vec![kinds::bytes_of(registry, mouse), kinds::bytes_of(registry, part)];
+        let extra = vec![
+            kinds::bytes_of(registry, mouse),
+            kinds::bytes_of(registry, part),
+        ];
         let parts = kinds::spawn_batch_with(registry, kind, parents, extra);
         let parts = parts.expect("a line edit is a node");
         for (&p, &e) in parts.iter().zip(fields) {
@@ -1244,7 +1265,9 @@ fn spawn_parts(registry: &mut Registry, fields: &[Entity]) {
         registry.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
         let first = tree::children(registry, e).into_iter().next();
         if first != Some(c) {
-            registry.attach(c, e, first).expect("the clip part attaches");
+            registry
+                .attach(c, e, first)
+                .expect("the clip part attaches");
         }
     }
     for l in batch(registry, "label", &clips, TEXT_PART) {
@@ -1254,7 +1277,11 @@ fn spawn_parts(registry: &mut Registry, fields: &[Entity]) {
 
 /// The theme values field `e` gives its text part: its font, its size, its outline and the
 /// colour of an empty, editable or read-only field.
-fn text_items(registry: &Registry, e: Entity, empty: bool) -> [(&'static str, style::ThemeValue); 5] {
+fn text_items(
+    registry: &Registry,
+    e: Entity,
+    empty: bool,
+) -> [(&'static str, style::ThemeValue); 5] {
     let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
     let colour = if empty {
         "font_placeholder_color"
@@ -1316,7 +1343,9 @@ fn parts(registry: &mut Registry, e: Entity) -> (Entity, Entity) {
             registry.get_mut::<UiCanvas>(c).unwrap().clip_contents = true;
             let first = tree::children(registry, e).into_iter().next();
             if first != Some(c) {
-                registry.attach(c, e, first).expect("the clip part attaches");
+                registry
+                    .attach(c, e, first)
+                    .expect("the clip part attaches");
             }
             c
         }
@@ -1424,7 +1453,9 @@ pub(crate) fn sync(registry: &mut Registry) {
             offer(registry, e, &te, &b);
         }
         store(registry, e, b);
-        let dragging = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt)
+        let dragging = registry
+            .get::<UiLineEdit>(e)
+            .is_some_and(|l| l.drag_attempt)
             || registry.get::<UiDragSource>(e).is_some();
         if te.editing || dragging {
             follow.live.insert(e);
@@ -1445,7 +1476,12 @@ struct Placement {
 
 /// Field `e` placed for its rect: its scroll (started over when its width is not `fitted`, as
 /// Godot does on a resize, then fitted to its caret) and where its parts sit.
-fn placement(registry: &Registry, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> Option<Placement> {
+fn placement(
+    registry: &Registry,
+    e: Entity,
+    b: &TextBuffer,
+    fitted: Option<f32>,
+) -> Option<Placement> {
     registry.get::<UiNode>(e)?;
     let mut le = *registry.get::<UiLineEdit>(e)?;
     let (clip, label) = (part(registry, e, CLIP_PART)?, part(registry, e, TEXT_PART)?);
@@ -1484,7 +1520,10 @@ fn kept_placement(registry: &Registry, e: Entity, was: [f32; 2]) -> Option<Place
         return None;
     }
     let (clip, label) = (part(registry, e, CLIP_PART)?, part(registry, e, TEXT_PART)?);
-    let (at, text) = (*registry.get::<UiPlace>(clip)?, *registry.get::<UiPlace>(label)?);
+    let (at, text) = (
+        *registry.get::<UiPlace>(clip)?,
+        *registry.get::<UiPlace>(label)?,
+    );
     let name = if te.editable { "normal" } else { "read_only" };
     let sb = value(registry, e, DATA_STYLEBOX, name).entity();
     let sb = sb.and_then(|b| StyleBox::get(registry, b));
@@ -1525,7 +1564,9 @@ fn drag_and_drop(registry: &mut Registry, e: Entity, te: &UiTextEdit, b: &TextBu
     } else if registry.get::<UiDropTarget>(e).is_some() {
         registry.remove::<UiDropTarget>(e);
     }
-    let attempt = registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    let attempt = registry
+        .get::<UiLineEdit>(e)
+        .is_some_and(|l| l.drag_attempt);
     if attempt && b.selection().is_some() {
         put(
             registry,
@@ -1605,7 +1646,8 @@ fn react(registry: &mut Registry) {
     let read = events::read(registry, &mut cursor).unwrap_or_default();
     fields.events = Some(cursor);
     FIELDS.put(registry, fields);
-    let name = |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
+    let name =
+        |registry: &Registry, k: u32| registry.symbol_name(Symbol(k)).unwrap_or("").to_string();
     for (ev, payload) in read {
         let Some(src) = ev.source.filter(|&s| registry.contains(s)) else {
             continue;
@@ -1671,7 +1713,10 @@ fn drop_text(
         .is_finite()
         .then(|| column_at(registry, e, at[0]))
         .flatten();
-    let own = from == Some(e) && registry.get::<UiLineEdit>(e).is_some_and(|l| l.drag_attempt);
+    let own = from == Some(e)
+        && registry
+            .get::<UiLineEdit>(e)
+            .is_some_and(|l| l.drag_attempt);
     let ctrl = command_held(registry);
     let mut focus = false;
     with(registry, e, |registry, b| {
@@ -1867,7 +1912,9 @@ fn left_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
     let triple = !double && t - le.last_double < TRIPLE_CLICK && near(p, le.double_at);
     // A double click starts over, so the next press is a triple click, not another double.
     let last_click = if double { f64::NEG_INFINITY } else { t };
-    edit_le(registry, e, |l| (l.last_click, l.click_at) = (last_click, p));
+    edit_le(registry, e, |l| {
+        (l.last_click, l.click_at) = (last_click, p)
+    });
     let shift = mods(registry) & MOD_SHIFT != 0;
     let column = column_at(registry, e, p[0]);
     let mut primary = None;
@@ -2031,7 +2078,8 @@ pub(crate) fn key(
     ev: Option<&Device>,
     apple: bool,
 ) -> bool {
-    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e)) else {
+    let (Some(&te), Some(&le)) = (registry.get::<UiTextEdit>(e), registry.get::<UiLineEdit>(e))
+    else {
         return false;
     };
     let text = String::from_utf8_lossy(payload).into_owned();
@@ -2097,7 +2145,9 @@ pub(crate) fn key(
     let cause = key_cause(r);
     let pressed = r.flags & INPUT_PRESSED != 0;
     let repeat = r.flags & INPUT_REPEAT != 0;
-    let is = |registry: &mut Registry, name: &str| input::action_matches(registry, name, ev, true, apple);
+    let is = |registry: &mut Registry, name: &str| {
+        input::action_matches(registry, name, ev, true, apple)
+    };
     if te.editable && !te.editing && pressed && !repeat && is(registry, "ui_text_submit") {
         edit_reported(registry, e, cause);
         return true;
@@ -2373,7 +2423,9 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     if !shown {
         return out.to_bytes();
     }
-    let caret_w = value(registry, e, DATA_CONSTANT, "caret_width").int().max(1) as f32;
+    let caret_w = value(registry, e, DATA_CONSTANT, "caret_width")
+        .int()
+        .max(1) as f32;
     let colour = value(registry, e, DATA_COLOR, "caret_color").color();
     let fields = FIELDS.read(registry);
     let (ime, [at, sel]) =

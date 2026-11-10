@@ -6,8 +6,8 @@ use luna::luna_ecs::ChangeKind;
 use luna::luna_renderer::{DynamicMesh, MeshInstance, set_dynamic_mesh};
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
-    Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, QueryState, Stage,
-    SystemDesc, Registry, component,
+    Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, QueryState, Registry,
+    Stage, SystemDesc, component,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
@@ -124,7 +124,8 @@ fn draw_bodies(registry: &mut Registry, logs: &mut Logs) {
         return;
     }
     let mut found = None;
-    logs.looks.for_each(registry, |l| found = found.or(Some(*l)));
+    logs.looks
+        .for_each(registry, |l| found = found.or(Some(*l)));
     let Some(looks) = found else {
         return;
     };

@@ -130,7 +130,12 @@ fn add(registry: &mut Registry, kind: &str, parent: Entity) -> Result<Entity, St
 }
 
 /// Spawns `kind` under `parent` showing `text`.
-fn add_text(registry: &mut Registry, kind: &str, parent: Entity, s: &str) -> Result<Entity, String> {
+fn add_text(
+    registry: &mut Registry,
+    kind: &str,
+    parent: Entity,
+    s: &str,
+) -> Result<Entity, String> {
     let e = add(registry, kind, parent)?;
     text::set_text(registry, e, s);
     Ok(e)
@@ -229,7 +234,12 @@ fn panel(registry: &mut Registry) -> Result<DemoUi, String> {
     Ok(ui)
 }
 
-fn controls(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity) -> Result<(), String> {
+fn controls(
+    registry: &mut Registry,
+    ui: &mut DemoUi,
+    page: Entity,
+    tex: Entity,
+) -> Result<(), String> {
     let s = section(registry, page, "Buttons")?;
     ui.buttons = Some(s);
     ui.button = Some(add_text(registry, "button", s, "Press me")?);
@@ -259,7 +269,10 @@ fn controls(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity)
     let progress = add(registry, "progress_bar", s)?;
     registry.get_mut::<UiRange>(progress).unwrap().share = Some(slider);
     let waiting = add(registry, "progress_bar", s)?;
-    registry.get_mut::<UiProgress>(waiting).unwrap().indeterminate = true;
+    registry
+        .get_mut::<UiProgress>(waiting)
+        .unwrap()
+        .indeterminate = true;
     let bar = add(registry, "hscroll_bar", s)?;
     let r = registry.get_mut::<UiRange>(bar).unwrap();
     (r.page, r.value) = (25.0, 30.0);
@@ -328,7 +341,12 @@ fn controls(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity)
     Ok(())
 }
 
-fn statics(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity) -> Result<(), String> {
+fn statics(
+    registry: &mut Registry,
+    ui: &mut DemoUi,
+    page: Entity,
+    tex: Entity,
+) -> Result<(), String> {
     let s = section(registry, page, "Static widgets")?;
     ui.visuals = Some(s);
     let row = add(registry, "hbox", s)?;
@@ -458,7 +476,12 @@ fn layout(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), 
     Ok(())
 }
 
-fn lists(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity) -> Result<(), String> {
+fn lists(
+    registry: &mut Registry,
+    ui: &mut DemoUi,
+    page: Entity,
+    tex: Entity,
+) -> Result<(), String> {
     let s = section(registry, page, "Item list")?;
     let item_list = add(registry, "item_list", s)?;
     min_size(registry, item_list, [0.0, 120.0]);
@@ -476,18 +499,22 @@ fn lists(registry: &mut Registry, ui: &mut DemoUi, page: Entity, tex: Entity) ->
     let tree = add(registry, "tree", s)?;
     min_size(registry, tree, [0.0, 250.0]);
     set_tree_columns(registry, tree, 2)?;
-    registry.get_mut::<UiTree>(tree).unwrap().column_titles_visible = true;
+    registry
+        .get_mut::<UiTree>(tree)
+        .unwrap()
+        .column_titles_visible = true;
     set_column_title(registry, tree, 0, "Node")?;
     set_column_title(registry, tree, 1, "Visible")?;
     // Every name can be renamed in place.
-    let item = |registry: &mut Registry, parent: Option<Entity>, name: &str| -> Result<Entity, String> {
-        let it = create_tree_item(registry, tree, parent, -1)?;
-        set_item_text(registry, it, 0, name)?;
-        let mut cell = item_cell(registry, it, 0)?;
-        cell.editable = true;
-        set_item_cell(registry, it, 0, cell)?;
-        Ok(it)
-    };
+    let item =
+        |registry: &mut Registry, parent: Option<Entity>, name: &str| -> Result<Entity, String> {
+            let it = create_tree_item(registry, tree, parent, -1)?;
+            set_item_text(registry, it, 0, name)?;
+            let mut cell = item_cell(registry, it, 0)?;
+            cell.editable = true;
+            set_item_cell(registry, it, 0, cell)?;
+            Ok(it)
+        };
     let scene = item(registry, None, "Scene")?;
     for (group, kids) in [
         ("Bodies", ["Ground", "Pyramid"]),
@@ -580,8 +607,10 @@ fn graph(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
     let mut nodes = vec![];
     for (i, title) in ["Input", "Mix", "Output"].into_iter().enumerate() {
         let n = add_text(registry, "graph_node", graph, title)?;
-        registry.get_mut::<UiGraphElement>(n).unwrap().position_offset =
-            [30.0 + 150.0 * i as f32, 60.0 + 50.0 * (i % 2) as f32];
+        registry
+            .get_mut::<UiGraphElement>(n)
+            .unwrap()
+            .position_offset = [30.0 + 150.0 * i as f32, 60.0 + 50.0 * (i % 2) as f32];
         add_text(registry, "label", n, &format!("{title} port"))?;
         let slot = GraphSlot {
             enable_left: i > 0,

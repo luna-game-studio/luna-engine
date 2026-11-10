@@ -108,7 +108,7 @@ fn settings_survive_disable_and_enable_and_a_registry_snapshot() {
     assert_eq!(settings(&mut app).num_velocity_steps, 17);
     let applied = physics_of(&app.registry)
         .unwrap()
-        .registry
+        .world
         .settings()
         .num_velocity_steps;
     assert_eq!(applied, 17);
@@ -117,7 +117,11 @@ fn settings_survive_disable_and_enable_and_a_registry_snapshot() {
     app.update();
     app.invoke("ecs.snapshot.restore", snapshot).unwrap();
     app.update();
-    let g = physics_of(&app.registry).unwrap().registry.gravity().to_array();
+    let g = physics_of(&app.registry)
+        .unwrap()
+        .world
+        .gravity()
+        .to_array();
     assert_eq!(g, [0.0, -3.0, 0.0]);
 }
 
@@ -247,7 +251,10 @@ fn debug_drawing_turned_on_through_the_singleton_draws_and_off_clears() {
     app.update();
     assert_eq!(line_sets(&mut app), 0);
     let single = app.registry.singleton(PHYSICS);
-    let s = app.registry.get_mut::<PhysicsDebugSettings>(single).unwrap();
+    let s = app
+        .registry
+        .get_mut::<PhysicsDebugSettings>(single)
+        .unwrap();
     assert!(!s.enabled && s.wireframe && s.depth_test);
     s.enabled = true;
     app.update();

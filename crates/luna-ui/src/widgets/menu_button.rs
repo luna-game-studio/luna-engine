@@ -241,7 +241,9 @@ pub(crate) fn popup_hidden(registry: &mut Registry, m: Entity) {
 /// Item `x` of menu `m` was activated: an option button owning `m` selects it and emits
 /// `item_selected`.
 pub(crate) fn item_pressed(registry: &mut Registry, m: Entity, x: usize, cause: u32) {
-    if let Some(b) = owner_button(registry, m).filter(|&b| registry.get::<UiOptionButton>(b).is_some()) {
+    if let Some(b) =
+        owner_button(registry, m).filter(|&b| registry.get::<UiOptionButton>(b).is_some())
+    {
         select(registry, b, x as i32, Some(cause));
     }
 }
@@ -249,7 +251,8 @@ pub(crate) fn item_pressed(registry: &mut Registry, m: Entity, x: usize, cause: 
 /// Item `x` of menu `m` was highlighted from the keyboard: an option button owning `m` emits
 /// `item_focused` with the index of the first item of the same id.
 pub(crate) fn item_focused(registry: &mut Registry, m: Entity, x: usize, cause: u32) {
-    let Some(b) = owner_button(registry, m).filter(|&b| registry.get::<UiOptionButton>(b).is_some())
+    let Some(b) =
+        owner_button(registry, m).filter(|&b| registry.get::<UiOptionButton>(b).is_some())
     else {
         return;
     };
@@ -277,7 +280,9 @@ fn option_of(registry: &Registry, b: Entity) -> Result<UiOptionButton, String> {
 /// icon (Godot's `_select`). Re-selecting does nothing unless `allow_reselect`. With `emit`
 /// (its cause) the button emits `item_selected`.
 fn select(registry: &mut Registry, b: Entity, x: i32, emit_cause: Option<u32>) {
-    let Ok(o) = option_of(registry, b) else { return };
+    let Ok(o) = option_of(registry, b) else {
+        return;
+    };
     if x == o.selected && !o.allow_reselect {
         return;
     }
@@ -305,7 +310,9 @@ fn select(registry: &mut Registry, b: Entity, x: i32, emit_cause: Option<u32>) {
 
 /// Option button `b` shows its selected item's text and icon (none: empty).
 fn show_selected(registry: &mut Registry, b: Entity) {
-    let Ok(o) = option_of(registry, b) else { return };
+    let Ok(o) = option_of(registry, b) else {
+        return;
+    };
     let item = o.popup.and_then(|p| {
         let items = menu::menu_items(registry, p);
         items
@@ -361,7 +368,11 @@ pub fn option_add_item(
 }
 
 /// Adds a separator (labelled by `text` when not empty) to option button `b`.
-pub fn option_add_separator(registry: &mut Registry, b: Entity, text: &str) -> Result<Entity, String> {
+pub fn option_add_separator(
+    registry: &mut Registry,
+    b: Entity,
+    text: &str,
+) -> Result<Entity, String> {
     option_of(registry, b)?;
     let p = button_popup(registry, b)?;
     menu::add_separator(registry, p, text, -1)
@@ -443,7 +454,11 @@ pub fn option_has_selectable_items(registry: &Registry, b: Entity) -> bool {
 
 /// Adds a menu titled `title` to menu bar `bar`: a menu button themed as `MenuBar`, after the
 /// bar's other menus. Returns the button; its menu is `button_popup`.
-pub fn menu_bar_add_menu(registry: &mut Registry, bar: Entity, title: &str) -> Result<Entity, String> {
+pub fn menu_bar_add_menu(
+    registry: &mut Registry,
+    bar: Entity,
+    title: &str,
+) -> Result<Entity, String> {
     if registry.get::<UiMenuBar>(bar).is_none() {
         return Err(format!("entity {} is no menu bar", bar.to_bits()));
     }

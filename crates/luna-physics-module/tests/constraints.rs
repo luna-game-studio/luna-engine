@@ -63,7 +63,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 #[test]
-fn a_hinge_to_the_registry_swings_a_ball_on_a_circle() {
+fn a_hinge_to_the_world_swings_a_ball_on_a_circle() {
     let mut app = app();
     let b = ball(&mut app, [1.0, 3.0, 0.0]);
     let j = joint(
@@ -200,7 +200,10 @@ fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
         json!({"point1": [0.0, 3.0, 0.0], "point2": [1.0, 3.0, 0.0]}),
     );
     remove_body(&mut app.registry, entity(a)).unwrap();
-    assert!(app.registry.contains(luna_ecs::Entity::from_bits(j).unwrap()));
+    assert!(
+        app.registry
+            .contains(luna_ecs::Entity::from_bits(j).unwrap())
+    );
     assert_eq!(status(&mut app, j), 2);
     let list = list(&mut app);
     assert_eq!(list[0]["status"], "detached", "{list:?}");
@@ -223,7 +226,8 @@ fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
         c,
         json!({"point1": [2.0, 3.0, 0.0]}),
     );
-    app.registry.despawn(luna_ecs::Entity::from_bits(j).unwrap());
+    app.registry
+        .despawn(luna_ecs::Entity::from_bits(j).unwrap());
     run(&mut app, 30);
     assert!(position(&app, c)[1] < 2.9, "still held");
 }
@@ -320,7 +324,8 @@ fn every_joint_type_can_be_created_from_json() {
         ),
         ("gear", json!({"hinge1": hinge_a}), "both joints"),
     ] {
-        let e = create_joint(&mut app.registry, kind, None, entity(b), Some(&settings)).unwrap_err();
+        let e =
+            create_joint(&mut app.registry, kind, None, entity(b), Some(&settings)).unwrap_err();
         assert!(e.contains(what), "{kind}: {e}");
     }
     let e = motor(&mut app, hinge_a, json!({"state": "on"})).unwrap_err();

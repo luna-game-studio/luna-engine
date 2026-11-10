@@ -303,7 +303,10 @@ fn set_enabled(registry: &Registry, e: Entity) -> bool {
 pub fn press_action(registry: &mut Registry, e: Entity, strength: f32, owner: Option<Entity>) {
     let strength = strength.clamp(0.0, 1.0);
     registry.insert(e, (ActionHold { owner, strength },));
-    let Some(&a) = registry.get::<Action>(e).filter(|_| set_enabled(registry, e)) else {
+    let Some(&a) = registry
+        .get::<Action>(e)
+        .filter(|_| set_enabled(registry, e))
+    else {
         return;
     };
     let new = (a.pressed == 0) as u32;
@@ -325,7 +328,10 @@ pub fn press_action(registry: &mut Registry, e: Entity, strength: f32, owner: Op
 /// at once. Holds of other owners stay. A binding that is still held presses it again at the
 /// next frame.
 pub fn release_action(registry: &mut Registry, e: Entity, owner: Option<Entity>) {
-    if registry.get::<ActionHold>(e).is_none_or(|h| h.owner != owner) {
+    if registry
+        .get::<ActionHold>(e)
+        .is_none_or(|h| h.owner != owner)
+    {
         return;
     }
     registry.remove::<ActionHold>(e);
@@ -356,7 +362,12 @@ const GAMEPLAY: &[(&str, &[&str])] = &[
 ];
 
 /// Spawns an action under `set`.
-pub(crate) fn spawn_action(registry: &mut Registry, set: Entity, name: &str, a: &luna_platform::Action) {
+pub(crate) fn spawn_action(
+    registry: &mut Registry,
+    set: Entity,
+    name: &str,
+    a: &luna_platform::Action,
+) {
     let action = Action {
         name: registry.intern(name).0,
         deadzone: a.deadzone,
@@ -364,7 +375,9 @@ pub(crate) fn spawn_action(registry: &mut Registry, set: Entity, name: &str, a: 
     };
     let e = registry.spawn((action,));
     write_bindings(registry, e, a);
-    registry.attach(e, set, None).expect("a new action attaches");
+    registry
+        .attach(e, set, None)
+        .expect("a new action attaches");
 }
 
 pub(crate) fn write_bindings(registry: &mut Registry, e: Entity, a: &luna_platform::Action) {
@@ -454,7 +467,12 @@ impl Cache {
     }
 
     /// Replays the frame's events, applies queued and simulated ones and publishes the result.
-    pub fn ingest(&mut self, registry: &mut Registry, events: Vec<PlatformEvent>, services: &Services) {
+    pub fn ingest(
+        &mut self,
+        registry: &mut Registry,
+        events: Vec<PlatformEvent>,
+        services: &Services,
+    ) {
         self.input.end_frame();
         for e in events {
             self.input.record(e);
@@ -477,7 +495,9 @@ impl Cache {
 
     fn show_cursor(&mut self, registry: &mut Registry, services: &Services) {
         let platform = registry.singleton(PLATFORM);
-        let shape = registry.get::<PointerCursor>(platform).map_or(0, |c| c.shape);
+        let shape = registry
+            .get::<PointerCursor>(platform)
+            .map_or(0, |c| c.shape);
         let Some(&s) = luna_platform::CursorShape::ALL.get(shape as usize) else {
             return;
         };
@@ -578,7 +598,8 @@ impl Cache {
             if i >= agent {
                 record.cause = INPUT_CAUSE_AGENT;
             }
-            if let Err(err) = registry.send_event(self.channel, record.bytes(), payload.as_bytes()) {
+            if let Err(err) = registry.send_event(self.channel, record.bytes(), payload.as_bytes())
+            {
                 log::warn!("input event not sent: {err}");
             }
         }
@@ -749,7 +770,9 @@ fn record(registry: &mut Registry, e: &PlatformEvent) -> (InputEvent, String) {
     match e {
         PlatformEvent::Key(k) => {
             r.kind = INPUT_KEY;
-            r.code = k.code.map_or(NONE, |c| registry.intern(&format!("{c:?}")).0);
+            r.code = k
+                .code
+                .map_or(NONE, |c| registry.intern(&format!("{c:?}")).0);
             r.key = registry.intern(&key_name(&k.key)).0;
             r.flags = modifier_bits(k.modifiers) | pressed(k.pressed) | bit(k.repeat, INPUT_REPEAT);
             payload = k.text.clone().unwrap_or_default();

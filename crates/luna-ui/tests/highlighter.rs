@@ -116,7 +116,8 @@ fn a_text_edit_with_a_code_highlighter_is_coloured_from_its_rules() {
     };
     ui.registry().insert(e, (colors,));
     let id = ui.registry().register_blob(HIGHLIGHT_RULES_BLOB);
-    ui.registry().set_blob(e, id, b"keyword 1 0 0 1 if".to_vec());
+    ui.registry()
+        .set_blob(e, id, b"keyword 1 0 0 1 if".to_vec());
     text_edit(ui.registry(), e, |t| t.set_text("if 1")).unwrap();
     ui.step();
     let words = |ui: &mut UiTestApp| -> Vec<u32> {

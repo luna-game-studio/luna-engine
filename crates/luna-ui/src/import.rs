@@ -42,7 +42,7 @@ impl Module for UiImportModule {
             include_str!("../api/luna.ui_import.font.v2.luna"),
             import_font,
         )?;
-        let registry = ctx.api(importer_api::NAME)?;
+        let importers = ctx.api(importer_api::NAME)?;
         let registry = ctx.registry();
         for extension in ["ttf", "otf", "ttc", "otc", "woff", "woff2"] {
             let name = ImporterName {
@@ -51,7 +51,7 @@ impl Module for UiImportModule {
                 version: FONT_IMPORTER_VERSION,
                 settings: u32::MAX,
             };
-            importer_api::register(&registry, &mut *registry, &name).map_err(|s| {
+            importer_api::register(&importers, &mut *registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }

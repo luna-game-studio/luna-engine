@@ -1,6 +1,6 @@
 use luna_ecs::{
-    ChannelDesc, Component, ComponentDesc, EcsError, Entity, EventCursor, FieldDesc, ScalarKind,
-    Registry, component,
+    ChannelDesc, Component, ComponentDesc, EcsError, Entity, EventCursor, FieldDesc, Registry,
+    ScalarKind, component,
 };
 
 component! {

@@ -41,7 +41,12 @@ component! {
 }
 
 /// Gives entity `e` the vertices and indices of a [`DynamicMesh`].
-pub fn set_dynamic_mesh(registry: &mut Registry, e: Entity, vertices: &[DynamicVertex], indices: &[u32]) {
+pub fn set_dynamic_mesh(
+    registry: &mut Registry,
+    e: Entity,
+    vertices: &[DynamicVertex],
+    indices: &[u32],
+) {
     let (v, i) = (
         registry.register_blob(DYNAMIC_VERTICES_BLOB),
         registry.register_blob(DYNAMIC_INDICES_BLOB),

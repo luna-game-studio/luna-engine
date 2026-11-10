@@ -505,7 +505,11 @@ fn a_root_keeps_the_dialog_inside_it() {
     assert_eq!(text_of(&mut ui, p.path.unwrap()), "deep");
     press(&mut ui, p.up);
     press(&mut ui, p.up);
-    assert_eq!(current_dir(ui.registry(), d), path(&dir, "inside"), "up stops");
+    assert_eq!(
+        current_dir(ui.registry(), d),
+        path(&dir, "inside"),
+        "up stops"
+    );
     assert!(set_current_dir(ui.registry(), d, &dir).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

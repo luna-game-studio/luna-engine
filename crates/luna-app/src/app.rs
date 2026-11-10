@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use luna_ecs::{ChannelId, Component, EventCursor, Schedule, SystemId, Registry};
+use luna_ecs::{ChannelId, Component, EventCursor, Registry, Schedule, SystemId};
 use serde_json::Value;
 
 use crate::api::ApiBroker;

@@ -300,7 +300,12 @@ fn slot_updated(registry: &mut Registry, n: Entity, i: i32) {
 /// Sets slot `i` of graph node `n` and emits `slot_updated` (`i0` the index); a blank slot
 /// (both ports off, types 0, white, no icons) is erased instead, without the event (Godot's
 /// `set_slot`). An error for a negative index or a node that is no graph node.
-pub fn set_graph_slot(registry: &mut Registry, n: Entity, i: i32, slot: GraphSlot) -> Result<(), String> {
+pub fn set_graph_slot(
+    registry: &mut Registry,
+    n: Entity,
+    i: i32,
+    slot: GraphSlot,
+) -> Result<(), String> {
     node_of(registry, n)?;
     let at = usize::try_from(i).map_err(|_| format!("slot index {i} is negative"))?;
     if slot.is_blank() {
@@ -589,7 +594,9 @@ fn spawn_titlebar(registry: &mut Registry, n: Entity) -> Entity {
             part,
         },),
     );
-    let frame = registry.get::<super::graph_frame::UiGraphFrame>(n).is_some();
+    let frame = registry
+        .get::<super::graph_frame::UiGraphFrame>(n)
+        .is_some();
     let variation = if frame {
         "GraphFrameTitleLabel"
     } else {
@@ -609,7 +616,9 @@ pub(crate) fn sync(registry: &mut Registry) {
     let text = registry.register_blob(TEXT_BLOB);
     for (n, _) in all::<super::graph::UiGraphElement>(registry) {
         let titled = registry.get::<UiGraphNode>(n).is_some()
-            || registry.get::<super::graph_frame::UiGraphFrame>(n).is_some();
+            || registry
+                .get::<super::graph_frame::UiGraphFrame>(n)
+                .is_some();
         if registry.get::<UiNode>(n).is_none() || !titled {
             continue;
         }
@@ -871,7 +880,10 @@ pub(crate) fn drawing(registry: &Registry, n: Entity) -> Vec<u8> {
     let (Some(_), Some(_)) = (registry.get::<UiGraphNode>(n), registry.get::<UiNode>(n)) else {
         return vec![];
     };
-    let el = registry.get::<UiGraphElement>(n).copied().unwrap_or_default();
+    let el = registry
+        .get::<UiGraphElement>(n)
+        .copied()
+        .unwrap_or_default();
     let size = registry.get::<UiRect>(n).map_or([0.0; 2], |r| r.size);
     let g = GraphNode::of(registry, n);
     let mut l = DrawList::new();
@@ -902,7 +914,9 @@ pub(crate) fn drawing(registry: &Registry, n: Entity) -> Vec<u8> {
     let theme_port = value(registry, n, DATA_ICON, "port").entity();
     let slot_box = value(registry, n, DATA_STYLEBOX, "slot").entity();
     let slot_selected = value(registry, n, DATA_STYLEBOX, "slot_selected").entity();
-    let selected_slot = registry.get::<UiGraphNode>(n).map_or(-1, |g| g.selected_slot);
+    let selected_slot = registry
+        .get::<UiGraphNode>(n)
+        .map_or(-1, |g| g.selected_slot);
     let width = size[0] - min_of(g.panel)[0];
     let port = |l: &mut DrawList, icon: Option<Entity>, x: i32, y: i32, color| {
         let Some(icon) = icon.or(theme_port) else {

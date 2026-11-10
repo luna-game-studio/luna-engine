@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use luna_ecs::{
-    Component, ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint,
-    ScalarKind, Symbol, Registry,
+    Component, ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint, Registry,
+    ScalarKind, Symbol,
 };
 use luna_format::{Document, Error, Line, Op, Section, Span, Value};
 
@@ -831,7 +831,11 @@ pub(crate) fn read_field(
 /// Writes the fields `lines` set (`Component.field = value`, components by full or short name)
 /// over the rows `e` holds, or the defaults of components it lacks. Nothing is written when a
 /// line is wrong; every wrong line is returned.
-pub(crate) fn write_lines(registry: &mut Registry, e: Entity, lines: &[Line]) -> Result<(), Vec<Error>> {
+pub(crate) fn write_lines(
+    registry: &mut Registry,
+    e: Entity,
+    lines: &[Line],
+) -> Result<(), Vec<Error>> {
     let mut rows: BTreeMap<ComponentId, Vec<u8>> = BTreeMap::new();
     let mut errors = Vec::new();
     for line in lines {
@@ -862,7 +866,15 @@ pub(crate) fn write_lines(registry: &mut Registry, e: Entity, lines: &[Line]) ->
                     nearest(field, fields())
                 ));
             };
-            read_field(registry, &desc, f, v, row, &BTreeMap::new(), &mut Vec::new())
+            read_field(
+                registry,
+                &desc,
+                f,
+                v,
+                row,
+                &BTreeMap::new(),
+                &mut Vec::new(),
+            )
         });
         if let Err(m) = result {
             errors.push(error(line.span, 0, m));
@@ -1140,7 +1152,10 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
     let contracts = Contracts::of(registry);
     let components = registry.components().map(|(_, d)| d.name.as_str());
     let components = Names::new(components.chain(contracts.components()).map(String::from));
-    let blob_names = registry.blob_names().map(|(_, n)| n).chain(contracts.blobs());
+    let blob_names = registry
+        .blob_names()
+        .map(|(_, n)| n)
+        .chain(contracts.blobs());
     let blob_names = Names::new(blob_names.map(String::from));
     let left_out = [
         w.component_id::<Name>(),

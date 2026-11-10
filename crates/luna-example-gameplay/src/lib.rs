@@ -18,7 +18,7 @@
 
 use luna_app::{DocFile, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    ChannelDesc, Component, Entity, EventCursor, QueryState, Stage, SystemDesc, Registry, component,
+    ChannelDesc, Component, Entity, EventCursor, QueryState, Registry, Stage, SystemDesc, component,
 };
 use luna_logic::{Tags, TimerFired};
 use luna_physics_module::TriggerEvent;

@@ -52,7 +52,11 @@ fn titled(ui: &mut UiTestApp, b: Entity, titles: &[&str]) {
 
 fn state(ui: &mut UiTestApp, b: Entity) -> (usize, i32, i32) {
     let n = tab_entities(ui.registry(), b).len();
-    (n, current_tab(ui.registry(), b), previous_tab(ui.registry(), b))
+    (
+        n,
+        current_tab(ui.registry(), b),
+        previous_tab(ui.registry(), b),
+    )
 }
 
 fn tab_mut(ui: &mut UiTestApp, b: Entity, i: i32) -> &mut UiTab {
@@ -562,7 +566,13 @@ fn ensure_tab_visible_scrolls_the_offset_only_as_far_as_needed() {
     ui.get_mut::<UiTabBar>(b).scroll_to_selected = false;
     ui.get_mut::<UiTabBar>(b).clip_tabs = true;
     let arrows = icon_width(&mut ui, b, "decrement") + icon_width(&mut ui, b, "increment");
-    set_size(ui.registry(), b, [r[2][2] + r[1][2] + arrows, all[1]], false).unwrap();
+    set_size(
+        ui.registry(),
+        b,
+        [r[2][2] + r[1][2] + arrows, all[1]],
+        false,
+    )
+    .unwrap();
     ui.step();
     assert_eq!(ui.get::<UiTabBar>(b).offset, 0);
     assert!(offset_buttons_visible(ui.registry(), b));

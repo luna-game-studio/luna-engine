@@ -373,7 +373,8 @@ fn overlap_shape(registry: &Registry, q: &ShapeQuery) -> Result<Overlaps, i32> {
 }
 
 fn contacts_of(registry: &Registry, entity: Option<Entity>) -> Result<Contacts, i32> {
-    let id = entity_body(registry, entity.ok_or(status::NOT_FOUND)?).map_err(|_| status::NOT_FOUND)?;
+    let id =
+        entity_body(registry, entity.ok_or(status::NOT_FOUND)?).map_err(|_| status::NOT_FOUND)?;
     let physics = physics(registry)?;
     let mut found = Vec::new();
     // A sleeping body was not solved; the constraints of the last step may be older than it.

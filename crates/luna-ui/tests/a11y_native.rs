@@ -154,7 +154,10 @@ fn each_tree_has_the_focus_of_its_own_window() {
     grab_focus(ui.registry(), inside).unwrap();
     ui.step();
     assert_eq!(overlay::focused_window(ui.registry()), Some(window));
-    assert_eq!(a11y::window_tree(ui.registry(), window).focus, node_id(inside));
+    assert_eq!(
+        a11y::window_tree(ui.registry(), window).focus,
+        node_id(inside)
+    );
     assert_eq!(ui.a11y_tree().focus, node_id(main));
 
     let id = window.to_bits();
@@ -262,5 +265,8 @@ fn a_native_popup_that_never_takes_the_focus_is_read_in_its_owners_tree() {
     assert!(ui.a11y_tree().get(q).is_none());
     grab_focus(ui.registry(), inner).unwrap();
     ui.step();
-    assert_eq!(a11y::window_tree(ui.registry(), window).focus, node_id(inner));
+    assert_eq!(
+        a11y::window_tree(ui.registry(), window).focus,
+        node_id(inner)
+    );
 }

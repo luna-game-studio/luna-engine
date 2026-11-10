@@ -76,7 +76,7 @@ fn dense_write(registry: &mut Registry) {
         .query::<(&PhysicsBody, &mut Transform, &mut Velocity)>()
         .for_each(registry, |(pb, mut t, mut v)| {
             let body = physics
-                .registry
+                .world
                 .body(BodyId::new(pb.id as u32, (pb.id >> 32) as u32))
                 .unwrap();
             t.translation = to_vec3a(body.position()).to_array();

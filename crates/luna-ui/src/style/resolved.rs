@@ -97,7 +97,8 @@ pub fn value(registry: &Registry, e: Entity, dt: u8, name: &str) -> ThemeValue {
 
 /// [`value`] of `item`, found by index.
 pub(crate) fn item_value(registry: &Registry, e: Entity, item: &Item) -> ThemeValue {
-    let kept = resolved(registry, e).and_then(|(list, values)| at(values, item.dt, item.index(list)?));
+    let kept =
+        resolved(registry, e).and_then(|(list, values)| at(values, item.dt, item.index(list)?));
     kept.unwrap_or_else(|| cascade::resolve(registry, e, item.dt, item.name, ""))
 }
 
@@ -266,8 +267,14 @@ pub(crate) fn sync(registry: &mut Registry, st: &mut Styles, pending: &mut event
         }
     }
     if everything {
-        nodes = all::<UiNode>(registry).into_iter().map(|(e, _)| e).collect();
-        st.parents = nodes.iter().map(|&e| (e, tree::parent(registry, e))).collect();
+        nodes = all::<UiNode>(registry)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        st.parents = nodes
+            .iter()
+            .map(|&e| (e, tree::parent(registry, e)))
+            .collect();
     } else {
         while let Some(e) = subtrees.pop() {
             if nodes.insert(e) {

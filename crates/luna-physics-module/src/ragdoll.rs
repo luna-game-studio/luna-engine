@@ -635,7 +635,11 @@ fn sync_ragdoll(registry: &mut Registry, physics: &mut Physics, root: Entity, wr
 }
 
 /// The target pose in the [`RAGDOLL_POSE_BLOB`] of `root`, if it holds one for every joint.
-fn target_pose(registry: &Registry, root: Entity, skeleton: &Arc<Skeleton>) -> Option<SkeletonPose> {
+fn target_pose(
+    registry: &Registry,
+    root: Entity,
+    skeleton: &Arc<Skeleton>,
+) -> Option<SkeletonPose> {
     let bytes = registry.blob(root, registry.blob_id(RAGDOLL_POSE_BLOB)?)?;
     if bytes.len() != skeleton.joint_count() * 28 {
         return None;
@@ -760,8 +764,10 @@ fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
         registry.register::<Hierarchy>(),
         registry.register::<RagdollInput>(),
     ];
-    let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> = ids
+        .into_iter()
+        .map(|id| registry.track_changes(id))
+        .collect();
     for name in [RAGDOLL_SETTINGS_BLOB, RAGDOLL_POSE_BLOB] {
         let blob = registry.register_blob(name);
         cursors.push(registry.track_blob_changes(blob));

@@ -16,7 +16,7 @@ pub use luna_app::{
     ModuleManifest, Plugin,
 };
 pub use luna_ecs::{
-    Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, Registry, component,
+    Commands, Component, Entity, QueryState, Registry, Schedule, Stage, SystemDesc, component,
 };
 pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
 pub use luna_platform_module::{PlatformFrame, PlatformHost, PlatformModule};

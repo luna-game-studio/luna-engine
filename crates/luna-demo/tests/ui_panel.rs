@@ -18,8 +18,13 @@ fn demo() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
-    let settings = app.registry.get_mut::<luna::luna_script::ScriptSettings>(host);
+    let host = app
+        .registry
+        .find_singleton(luna::luna_script::MODULE)
+        .unwrap();
+    let settings = app
+        .registry
+        .get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
     set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
     for _ in 0..3 {

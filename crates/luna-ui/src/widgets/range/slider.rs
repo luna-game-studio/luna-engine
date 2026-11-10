@@ -1,7 +1,7 @@
 //! Sliders (`hslider`, `vslider`; Godot's Slider): a grabber over a track, dragged with the
 //! pointer, stepped by the wheel and by the arrow keys of the focused slider.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent,
@@ -197,7 +197,8 @@ pub(super) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
     let left = registry.symbol_name(Symbol(r.code)) == Some("Left");
     match r.kind {
         INPUT_MOUSE_BUTTON if left && r.flags & INPUT_PRESSED != 0 => {
-            let highlighted = state(registry, e, STATE_HOVERED) || state(registry, e, STATE_FOCUSED);
+            let highlighted =
+                state(registry, e, STATE_HOVERED) || state(registry, e, STATE_FOCUSED);
             let name = if highlighted {
                 "grabber_highlight"
             } else {

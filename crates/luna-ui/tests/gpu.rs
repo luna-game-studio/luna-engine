@@ -776,7 +776,10 @@ fn a_rotated_clip_clips_exactly_not_to_its_bounding_box() {
         let root = screen_root(&mut app.registry).unwrap();
         let clip = spawn(&mut app.registry, "control", Some(root)).unwrap();
         app.registry.get_mut::<UiPlace>(clip).unwrap().offsets = [22.0, 22.0, 42.0, 42.0];
-        app.registry.get_mut::<UiCanvas>(clip).unwrap().clip_contents = true;
+        app.registry
+            .get_mut::<UiCanvas>(clip)
+            .unwrap()
+            .clip_contents = true;
         app.registry.insert(
             clip,
             (UiTransform {
@@ -1478,7 +1481,10 @@ fn a_bitmap_font_label_draws_its_page_texture_tinted() {
         set_font_pages(&mut app.registry, font, &[page]);
         let e = text_label(app, "AB", Some(font), 16.0);
         let s = app.registry.get::<UiLabel>(e).unwrap().settings.unwrap();
-        app.registry.get_mut::<UiLabelSettings>(s).unwrap().font_color = RED;
+        app.registry
+            .get_mut::<UiLabelSettings>(s)
+            .unwrap()
+            .font_color = RED;
     }) {
         // A: 9 x 12 at (0, 3) from the line top; B starts at 10 - 2 kerning + 1.
         near(image.pixel(4, 8), [255, 0, 0], 0, &format!("{b:?}: A"));
@@ -1515,7 +1521,10 @@ fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
     use luna_ui::widgets::visuals::*;
     for (b, image) in scene("visuals", |app| {
         let root = screen_root(&mut app.registry).unwrap();
-        app.registry.get_mut::<UiCanvas>(root).unwrap().texture_filter = FILTER_NEAREST;
+        app.registry
+            .get_mut::<UiCanvas>(root)
+            .unwrap()
+            .texture_filter = FILTER_NEAREST;
         let t = quadrants(app);
         let c = visual(app, "color_rect", [0.0, 0.0, 16.0, 16.0]);
         app.registry.get_mut::<UiColorRect>(c).unwrap().color = GREEN;

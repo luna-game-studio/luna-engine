@@ -134,15 +134,14 @@ fn commands_from_parallel_chunks_apply_in_row_order_whatever_the_thread_count() 
                 registry.spawn((Pos { x: i as f32 },));
             }
             let step = n(20_000) / 20;
-            registry.query::<(Entity, &Pos)>().par_for_each_with_commands(
-                &mut registry,
-                |cmds, (e, p)| {
+            registry
+                .query::<(Entity, &Pos)>()
+                .par_for_each_with_commands(&mut registry, |cmds, (e, p)| {
                     if (p.x as u32).is_multiple_of(step) {
                         cmds.spawn((Spawned { from: p.x as u32 },));
                         cmds.despawn(e);
                     }
-                },
-            );
+                });
             // Rows of the Spawned table are in command application order.
             let mut order = Vec::new();
             registry
@@ -425,7 +424,10 @@ fn serial_and_parallel_runs_of_a_query_write_and_log_the_same() {
             } else {
                 q.for_each(&mut registry, f);
             }
-            let xs: Vec<f32> = es.iter().map(|&e| registry.get::<Pos>(e).unwrap().x).collect();
+            let xs: Vec<f32> = es
+                .iter()
+                .map(|&e| registry.get::<Pos>(e).unwrap().x)
+                .collect();
             (xs, registry.read_changes(&mut cursor).unwrap().to_vec())
         })
     };

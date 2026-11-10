@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use glam::Mat4;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{BlobId, CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, Registry, component};
+use luna_ecs::{
+    BlobId, CORE, Entity, FixedTime, QueryState, Registry, Stage, SystemDesc, component,
+};
 use luna_physics::debug::DebugRenderer;
 use luna_physics::math::{Quat, Vec3, to_rvec3, unit_sphere};
 use luna_physics::shape::{ConvexHullShapeSettings, ShapeSettings};
@@ -743,7 +745,10 @@ fn passes(registry: &mut Registry) {
                 offset: 0,
                 size: size as u32,
             };
-            let e = *g.readbacks.entry(b).or_insert_with(|| registry.spawn((read,)));
+            let e = *g
+                .readbacks
+                .entry(b)
+                .or_insert_with(|| registry.spawn((read,)));
             if registry.get::<GpuReadback>(e) != Some(&read) {
                 registry.insert(e, (read,));
             }

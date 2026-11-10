@@ -1,5 +1,5 @@
 use luna_app::App;
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_scene::{ASSET_REFS_BLOB, AssetId, Name, SceneModule};
 use serde_json::json;
 
@@ -73,7 +73,11 @@ fn a_saved_tree_keeps_references_to_assets_outside_it_by_id() {
         None,
         "a reference to an entity without an id is cleared"
     );
-    assert_eq!(b.registry.blobs_of(loaded).count(), 0, "no trace of the ids");
+    assert_eq!(
+        b.registry.blobs_of(loaded).count(),
+        0,
+        "no trace of the ids"
+    );
 
     let mut c = App::new();
     c.add_module(SceneModule).unwrap();

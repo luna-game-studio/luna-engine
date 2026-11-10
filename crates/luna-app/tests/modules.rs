@@ -499,7 +499,12 @@ impl Module for Resumable {
     }
     fn unload(&mut self, registry: &mut luna_ecs::Registry) {
         let n = std::mem::take(&mut *self.count.lock().unwrap());
-        luna_app::set_state_blob(registry, "game.resume", "game.resume::count", n.to_le_bytes());
+        luna_app::set_state_blob(
+            registry,
+            "game.resume",
+            "game.resume::count",
+            n.to_le_bytes(),
+        );
     }
 }
 

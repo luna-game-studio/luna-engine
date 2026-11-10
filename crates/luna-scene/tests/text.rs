@@ -4,7 +4,7 @@
 use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    ComponentDesc, Entity, FieldDesc, FieldHint, Prefab, ScalarKind, Symbol, Registry, component,
+    ComponentDesc, Entity, FieldDesc, FieldHint, Prefab, Registry, ScalarKind, Symbol, component,
 };
 use luna_scene::{
     Asset, AssetId, AssetsModule, BlobRef, CodecName, KindName, Name, SceneModule, Transform,
@@ -185,8 +185,12 @@ fn sized(name: &str) -> ComponentDesc {
 #[test]
 fn short_component_names_resolve_and_an_ambiguous_one_is_an_error_naming_both() {
     let mut app = app();
-    app.registry.register_dynamic(sized("game.a::Shape")).unwrap();
-    app.registry.register_dynamic(sized("game.b::Shape")).unwrap();
+    app.registry
+        .register_dynamic(sized("game.a::Shape"))
+        .unwrap();
+    app.registry
+        .register_dynamic(sized("game.b::Shape"))
+        .unwrap();
 
     let text = "\
 [scene]
@@ -256,7 +260,11 @@ Body.shape = &root
     assert_eq!(draw.mesh, Some(rock));
     assert_eq!(draw.parts, [Some(part), Some(lid)]);
     assert_eq!(app.registry.get::<Body>(part).unwrap().shape, Some(root));
-    assert_eq!(app.registry.blobs_of(root).count(), 0, "no trace of the ids");
+    assert_eq!(
+        app.registry.blobs_of(root).count(),
+        0,
+        "no trace of the ids"
+    );
     assert_eq!(save(&mut app, root), text);
 
     let err = error(&mut app, "[scene]\nDraw.mesh = &nobody\n");
@@ -353,13 +361,13 @@ impl Module for Shapes {
         ctx.registry().register_blob(SHAPE);
         ctx.registry().register_blob("game::note");
         ctx.registry().register_blob("game::sound");
-        let registry = ctx.api(codec_api::NAME)?;
+        let codecs = ctx.api(codec_api::NAME)?;
         let registry = ctx.registry();
         let name = CodecName {
             blob: registry.intern(SHAPE).0,
             codec: registry.intern("game.shapes.codec.v1").0,
         };
-        codec_api::register(&registry, registry, &name)
+        codec_api::register(&codecs, registry, &name)
             .map_err(|s| ModuleError::Failed(format!("register failed: {s}")))?;
         Ok(())
     }

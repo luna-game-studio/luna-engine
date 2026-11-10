@@ -96,7 +96,10 @@ pub(crate) fn measure(registry: &Registry, e: Entity, _: f32) -> [f32; 2] {
     let size = [t.normal, t.pressed, t.hover]
         .into_iter()
         .find(|t| t.is_some())
-        .map_or_else(|| mask_size(registry, t.click_mask), |t| size_of(registry, t));
+        .map_or_else(
+            || mask_size(registry, t.click_mask),
+            |t| size_of(registry, t),
+        );
     size.unwrap_or_default().map(f32::abs)
 }
 
@@ -220,7 +223,9 @@ pub(crate) fn mask_hit(registry: &Registry, e: Entity, local: [f32; 2]) -> Optio
     if !inside(bounds, p) {
         return Some(false);
     }
-    let bits = registry.blob_id(BITS_BLOB).and_then(|id| registry.blob(m, id));
+    let bits = registry
+        .blob_id(BITS_BLOB)
+        .and_then(|id| registry.blob(m, id));
     let i = p[1] as usize * ms[0] as usize + p[0] as usize;
     Some(bits.and_then(|b| b.get(i)).is_some_and(|&b| b != 0))
 }

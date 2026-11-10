@@ -168,7 +168,10 @@ fn select_all_needs_selecting_on_and_focus_loss_deselects() {
     ui.step();
     rich_text_select_all(ui.registry(), e);
     assert_eq!(selection(&ui, e), [0, 6]);
-    assert_eq!(rich_text_selected_text(ui.registry(), e).unwrap(), "one\ntwo");
+    assert_eq!(
+        rich_text_selected_text(ui.registry(), e).unwrap(),
+        "one\ntwo"
+    );
     input::grab_focus(ui.registry(), e).unwrap();
     ui.step();
     ui.action("ui_text_select_all");

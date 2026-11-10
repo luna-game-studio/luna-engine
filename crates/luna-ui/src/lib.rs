@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, Registry};
+use luna_ecs::{Component, Entity, QueryState, Registry, Stage, Symbol};
 use luna_platform_module::Window;
 
 pub use components::*;
@@ -288,7 +288,9 @@ pub fn init(registry: &mut Registry) {
     style::register(registry);
     text::register(registry);
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
-    let root = screen_root(registry).is_none().then(|| registry.spawn_empty());
+    let root = screen_root(registry)
+        .is_none()
+        .then(|| registry.spawn_empty());
     kinds::init(registry);
     if let Some(e) = root {
         kinds::make_root(registry, e, ROOT_SCREEN, [0.0; 2]);

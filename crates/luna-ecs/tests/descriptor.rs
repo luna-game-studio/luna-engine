@@ -1,5 +1,5 @@
 use luna_ecs::{
-    Component, ComponentDesc, EcsError, FieldDesc, FieldHint, ScalarKind, Unit, Registry, component,
+    Component, ComponentDesc, EcsError, FieldDesc, FieldHint, Registry, ScalarKind, Unit, component,
 };
 
 component! {
@@ -116,7 +116,10 @@ fn raw_spawn_and_insert_check_sizes() {
         .register_dynamic(ComponentDesc::opaque("script::Score", 4, 4))
         .unwrap();
     let e = registry.spawn_raw(&[(id, &7u32.to_ne_bytes())]).unwrap();
-    assert_eq!(unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) }, 7);
+    assert_eq!(
+        unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) },
+        7
+    );
     assert!(matches!(
         registry.insert_raw(e, &[(id, &[1, 2])]),
         Err(EcsError::SizeMismatch {
@@ -125,8 +128,14 @@ fn raw_spawn_and_insert_check_sizes() {
             ..
         })
     ));
-    assert_eq!(registry.insert_raw(e, &[(id, &9u32.to_ne_bytes())]), Ok(true));
-    assert_eq!(unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) }, 9);
+    assert_eq!(
+        registry.insert_raw(e, &[(id, &9u32.to_ne_bytes())]),
+        Ok(true)
+    );
+    assert_eq!(
+        unsafe { *(registry.get_raw(e, id).unwrap() as *const u32) },
+        9
+    );
     assert!(registry.remove_raw(e, id));
     assert!(!registry.has(e, id));
 }

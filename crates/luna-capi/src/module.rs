@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use luna_app::{
     App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{ComponentId, QueryState, SystemDesc, SystemId, Registry};
+use luna_ecs::{ComponentId, QueryState, Registry, SystemDesc, SystemId};
 use serde_json::{Value, json};
 
 use crate::ecs::{ChunkFn, run_chunks};

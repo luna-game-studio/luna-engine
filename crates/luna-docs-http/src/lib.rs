@@ -24,7 +24,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext,
     ModuleError, ModuleManifest, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, EventCursor, Stage, Registry};
+use luna_ecs::{Component, EventCursor, Registry, Stage};
 use serde_json::{Value, json};
 
 pub const MODULE: &str = "luna.docs_http";

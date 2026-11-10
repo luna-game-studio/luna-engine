@@ -259,7 +259,14 @@ fn under_text(registry: &Registry, e: Entity) -> Vec<u8> {
         if line_bg[3] > 0.0 {
             out.rect([beg, r.y, end - beg, rh], line_bg, true, -1.0, false);
         }
-        code_edit::draw_line_background(registry, e, b, r.line, [beg, r.y, end - beg, rh], &mut out);
+        code_edit::draw_line_background(
+            registry,
+            e,
+            b,
+            r.line,
+            [beg, r.y, end - beg, rh],
+            &mut out,
+        );
         if ta.highlight_current_line && carets_rows.contains(&(r.line, r.wrap)) {
             out.rect([0.0, r.y, end, rh], current, true, -1.0, false);
         }
@@ -634,7 +641,10 @@ pub(crate) fn text_draws(
 /// Whether text edit `te`'s carets show now: focused (and editable, or drawn while not),
 /// and not in the off half of a blink.
 fn carets_shown(registry: &Registry, te: Entity, s: &Shown) -> bool {
-    let (Some(t), Some(ta)) = (registry.get::<UiTextEdit>(te), registry.get::<UiTextArea>(te)) else {
+    let (Some(t), Some(ta)) = (
+        registry.get::<UiTextEdit>(te),
+        registry.get::<UiTextArea>(te),
+    ) else {
         return false;
     };
     if t.caret_force_displayed {
@@ -645,7 +655,8 @@ fn carets_shown(registry: &Registry, te: Entity, s: &Shown) -> bool {
         .is_some_and(|s| s.flags & STATE_FOCUSED != 0);
     let draw = focused && (t.editable || ta.caret_draw_when_editable_disabled);
     let interval = ta.caret_blink_interval.max(0.01) as f64;
-    let on = !ta.caret_blink || ((now(registry) - s.blink_reset) / interval).floor() as i64 % 2 == 0;
+    let on =
+        !ta.caret_blink || ((now(registry) - s.blink_reset) / interval).floor() as i64 % 2 == 0;
     draw && on
 }
 
@@ -677,7 +688,9 @@ pub(crate) fn over(registry: &Registry, e: Entity) -> Vec<u8> {
         marks(registry, te, &f, &s, ta, base, ime_w, &mut out);
     }
     crate::widgets::code_edit_assist::draw_lookup(registry, te, &f, &s.rows, b, &mut out);
-    let caret_w = value(registry, te, DATA_CONSTANT, "caret_width").int().max(1) as f32;
+    let caret_w = value(registry, te, DATA_CONSTANT, "caret_width")
+        .int()
+        .max(1) as f32;
     let caret_color = color(registry, te, "caret_color");
     let font_h = text::string_size(registry, te, "").map_or(f.line_height, |s| s[1]);
     let shown_now = carets_shown(registry, te, &s);

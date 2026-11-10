@@ -479,7 +479,11 @@ fn part(ui: &mut UiTestApp, sc: Entity, name: &str) -> Entity {
     let kids = tree::children(ui.registry(), sc);
     *kids
         .iter()
-        .find(|&&k| ui.registry().get::<UiPart>(k).is_some_and(|p| p.part == sym))
+        .find(|&&k| {
+            ui.registry()
+                .get::<UiPart>(k)
+                .is_some_and(|p| p.part == sym)
+        })
         .unwrap()
 }
 

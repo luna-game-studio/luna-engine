@@ -374,7 +374,10 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
         .into_iter()
         .filter(|&i| !ui.get::<widgets::menu::UiMenuItem>(i).separator)
         .collect();
-    let names: Vec<String> = items.iter().map(|&b| text::text(ui.registry(), b)).collect();
+    let names: Vec<String> = items
+        .iter()
+        .map(|&b| text::text(ui.registry(), b))
+        .collect();
     assert_eq!(
         names,
         [

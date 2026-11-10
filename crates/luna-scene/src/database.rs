@@ -272,7 +272,9 @@ pub(crate) fn held(registry: &mut Registry, id: u64) -> Option<Entity> {
     let mut found = None;
     registry
         .query::<(Entity, &AssetId)>()
-        .for_each(registry, |(e, a)| found = found.or((a.id == id).then_some(e)));
+        .for_each(registry, |(e, a)| {
+            found = found.or((a.id == id).then_some(e))
+        });
     registry
         .query::<(Entity, &AssetId, &Prefab)>()
         .for_each(registry, |(e, a, _)| {
@@ -418,7 +420,10 @@ pub(crate) fn load_file(
         }
         None => {
             let loaded = spawn_tree(registry, &scene).map_err(|e| e.to_string())?;
-            (root_of(registry, &loaded).map_err(|e| e.to_string())?, loaded)
+            (
+                root_of(registry, &loaded).map_err(|e| e.to_string())?,
+                loaded,
+            )
         }
     };
     let despawn = |registry: &mut Registry| {
@@ -492,7 +497,9 @@ fn load_mounted(
         }
     }
     lock(db).loaded.insert(id, root);
-    let resolved = resolve_refs(registry, &loaded, &mut |w, id, hint| load_asset(w, id, hint));
+    let resolved = resolve_refs(registry, &loaded, &mut |w, id, hint| {
+        load_asset(w, id, hint)
+    });
     if let Err(e) = resolved {
         lock(db).loaded.remove(&id);
         for &e in &loaded {

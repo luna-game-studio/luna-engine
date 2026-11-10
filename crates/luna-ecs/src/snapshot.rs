@@ -7,11 +7,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::entity::MAX_GENERATION;
-use crate::table::{Column, Table};
 use crate::registry::validate;
+use crate::table::{Column, Table};
 use crate::{
     BlobId, ChangeKind, ChannelDesc, ChannelId, ComponentDesc, ComponentFlags, ComponentId,
-    EcsError, Entity, EventCursor, FieldDesc, FieldHint, ScalarKind, Symbol, Unit, Registry,
+    EcsError, Entity, EventCursor, FieldDesc, FieldHint, Registry, ScalarKind, Symbol, Unit,
 };
 
 const MAGIC: &[u8; 8] = b"LUNASNAP";

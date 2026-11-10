@@ -2,7 +2,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, InvokeResult, Module, ModuleContext, ModuleError,
     ModuleManifest, ModuleState, catalog_async, catalog_version, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, Stage, Registry};
+use luna_ecs::{Component, Registry, Stage};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 

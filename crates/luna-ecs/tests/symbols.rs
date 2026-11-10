@@ -1,4 +1,4 @@
-use luna_ecs::{Symbol, Registry};
+use luna_ecs::{Registry, Symbol};
 
 #[test]
 fn symbols_are_numbered_in_first_interned_order_and_interning_again_returns_the_same_id() {

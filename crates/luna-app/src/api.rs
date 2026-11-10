@@ -277,7 +277,13 @@ impl Api {
     /// output size (`INVALID`); an `exclusive` entry needs an exclusive Registry (`WRONG_PHASE`).
     /// A panicking provider returns `PANIC` and faults its module; until the App unloads it
     /// (after the current system or invoke), its entries return `FAILED`.
-    pub fn call_raw(&self, entry: u32, registry: ApiRegistry, input: &[u8], output: &mut [u8]) -> i32 {
+    pub fn call_raw(
+        &self,
+        entry: u32,
+        registry: ApiRegistry,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> i32 {
         let Some(e) = self.0.desc.entries.get(entry as usize) else {
             return status::NOT_FOUND;
         };

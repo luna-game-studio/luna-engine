@@ -360,7 +360,9 @@ fn add(
         add_spacer(registry, row, false)?
     } else {
         let first = tree::children(registry, row)[0];
-        registry.move_before(b, first).map_err(|err| err.to_string())?;
+        registry
+            .move_before(b, first)
+            .map_err(|err| err.to_string())?;
         add_spacer(registry, row, true)?
     };
     let action = if action.is_empty() {
@@ -419,7 +421,11 @@ pub fn add_dialog_cancel_button(
 
 /// Takes `button` out of the row of dialog `d`, leaving it without a parent, and despawns its
 /// spacer. Fails for the OK button and for a button of another dialog. Godot's `remove_button`.
-pub fn remove_dialog_button(registry: &mut Registry, d: Entity, button: Entity) -> Result<(), String> {
+pub fn remove_dialog_button(
+    registry: &mut Registry,
+    d: Entity,
+    button: Entity,
+) -> Result<(), String> {
     dialog_of(registry, d)?;
     let b = registry
         .get::<UiDialogButton>(button)
@@ -474,7 +480,10 @@ pub(crate) fn sync(registry: &mut Registry) {
             int(registry, "buttons_min_height"),
         ];
         for b in dialog_buttons(registry, d) {
-            if registry.get::<UiPlace>(b).is_some_and(|p| p.min_size != min) {
+            if registry
+                .get::<UiPlace>(b)
+                .is_some_and(|p| p.min_size != min)
+            {
                 registry.get_mut::<UiPlace>(b).unwrap().min_size = min;
             }
             let shown = registry.get::<UiCanvas>(b).is_none_or(|c| c.visible);
@@ -602,7 +611,10 @@ pub(crate) fn pressed(registry: &mut Registry, b: Entity, cause: u32) -> bool {
     let Some(x) = registry.get::<UiDialogButton>(b).copied() else {
         return false;
     };
-    let Some((d, dl)) = x.dialog.and_then(|d| Some((d, dialog_of(registry, d).ok()?))) else {
+    let Some((d, dl)) = x
+        .dialog
+        .and_then(|d| Some((d, dialog_of(registry, d).ok()?)))
+    else {
         return false;
     };
     match x.role {
@@ -633,7 +645,9 @@ pub(crate) fn pressed(registry: &mut Registry, b: Entity, cause: u32) -> bool {
 /// `ui_close_dialog` pressed while window `w` holds the window focus: a dialog that closes on
 /// escape cancels. Returns whether it did (the key is then handled).
 pub(crate) fn escape(registry: &mut Registry, w: Entity, cause: u32) -> bool {
-    let close = registry.get::<UiDialog>(w).is_some_and(|d| d.close_on_escape);
+    let close = registry
+        .get::<UiDialog>(w)
+        .is_some_and(|d| d.close_on_escape);
     if close {
         cancel(registry, w, cause);
     }
@@ -663,7 +677,10 @@ pub(crate) fn shown(registry: &mut Registry, w: Entity) {
 /// is cancel (Godot's `_parent_focused`).
 pub(crate) fn parent_focused(registry: &mut Registry, root: Entity, cause: u32) {
     for (d, _) in all::<UiDialog>(registry) {
-        let s = registry.get::<UiWindowState>(d).copied().unwrap_or_default();
+        let s = registry
+            .get::<UiWindowState>(d)
+            .copied()
+            .unwrap_or_default();
         let popup = registry
             .get::<UiWindow>(d)
             .is_some_and(|w| !w.exclusive && w.flags & WINDOW_POPUP != 0);

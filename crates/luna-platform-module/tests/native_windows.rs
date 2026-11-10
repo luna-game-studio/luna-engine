@@ -154,7 +154,10 @@ fn a_native_windows_screen_reader_shows_on_its_entity() {
         flags: 0,
     },));
     frame(&mut app, vec![]);
-    assert!(app.registry.get::<ScreenReader>(e).is_none(), "no reader yet");
+    assert!(
+        app.registry.get::<ScreenReader>(e).is_none(),
+        "no reader yet"
+    );
     services(&app).activate_a11y_in(e.to_bits());
     frame(&mut app, vec![]);
     let r = *app.registry.get::<ScreenReader>(e).unwrap();

@@ -59,7 +59,11 @@ const NONE: (Vec<i64>, Vec<i64>) = (vec![], vec![]);
 
 fn state(ui: &mut UiTestApp, c: Entity) -> (usize, i32, i32) {
     let n = tab_entities(ui.registry(), c).len();
-    (n, current_tab(ui.registry(), c), previous_tab(ui.registry(), c))
+    (
+        n,
+        current_tab(ui.registry(), c),
+        previous_tab(ui.registry(), c),
+    )
 }
 
 fn shown(ui: &mut UiTestApp, pages: &[Entity]) -> Vec<bool> {
@@ -510,7 +514,13 @@ fn the_container_forwards_its_tab_theme_items_to_its_bar() {
         style::ThemeValue::Constant(17),
     )
     .unwrap();
-    style::set_override(ui.registry(), c, "font_size", style::ThemeValue::FontSize(30)).unwrap();
+    style::set_override(
+        ui.registry(),
+        c,
+        "font_size",
+        style::ThemeValue::FontSize(30),
+    )
+    .unwrap();
     ui.step();
     let v = |ui: &mut UiTestApp, dt, n| style::value(ui.registry(), bar, dt, n);
     assert_eq!(v(&mut ui, style::DATA_CONSTANT, "h_separation").int(), 17);

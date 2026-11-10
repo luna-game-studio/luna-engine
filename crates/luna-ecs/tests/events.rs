@@ -1,6 +1,6 @@
 use luna_ecs::{
-    ChannelDesc, ChannelId, Component, ComponentDesc, EcsError, Entity, EventCursor, Missed, Registry,
-    component,
+    ChannelDesc, ChannelId, Component, ComponentDesc, EcsError, Entity, EventCursor, Missed,
+    Registry, component,
 };
 
 component! { pub struct Pos { pub x: f32 } }
@@ -171,9 +171,9 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
             for i in 0..n(20_000) {
                 registry.spawn((Pos { x: i as f32 },));
             }
-            registry.query::<(Entity, &Pos)>().par_for_each_with_commands(
-                &mut registry,
-                |cmds, (e, p)| {
+            registry
+                .query::<(Entity, &Pos)>()
+                .par_for_each_with_commands(&mut registry, |cmds, (e, p)| {
                     if (p.x as u32).is_multiple_of(3) {
                         let h = Hit {
                             target: e,
@@ -182,8 +182,7 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
                         };
                         cmds.send_event(ch, &bytes(&h), p.x.to_string().as_bytes());
                     }
-                },
-            );
+                });
             let mut cursor = EventCursor {
                 channel: ch,
                 next: 0,

@@ -594,7 +594,11 @@ fn resting_on_a_node_shows_its_tooltip_at_the_pointer() {
     let win = ui.get::<UiWindow>(w);
     assert_eq!(win.position, [120.0, 120.0]);
     assert!(win.size[0] > 1.0 && win.size[1] > 1.0, "sized to its label");
-    assert_eq!(focused_window(ui.registry()), None, "a tooltip takes no focus");
+    assert_eq!(
+        focused_window(ui.registry()),
+        None,
+        "a tooltip takes no focus"
+    );
     let panel = ui.registry().intern("TooltipPanel").0;
     assert_eq!(ui.get::<UiStyle>(w).variation, panel);
 }
@@ -677,7 +681,10 @@ fn a_decorated_window_draws_its_border_and_close_button() {
     let blob = ui.registry().register_blob(draw::DRAW_BLOB);
     let decor = ui.registry().blob(w, blob).map(<[u8]>::to_vec);
     assert!(decor.is_some_and(|b| !b.is_empty()));
-    assert!(ui.registry().blob(p, blob).is_none(), "popups are borderless");
+    assert!(
+        ui.registry().blob(p, blob).is_none(),
+        "popups are borderless"
+    );
 }
 
 #[test]

@@ -11,7 +11,7 @@
 //!   0.075 s), a right press jumps to the end, a vertical drag from a press adjusts the value,
 //!   the wheel steps while the field is being edited.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL,
     InputEvent, PLATFORM, PointerState,
@@ -196,7 +196,9 @@ fn field_of(registry: &Registry, e: Entity) -> Option<Entity> {
 /// The spin box whose line edit is `field`.
 fn owner_of(registry: &Registry, field: Entity) -> Option<Entity> {
     let p = registry.get::<UiPart>(field)?;
-    let owner = p.owner.filter(|&o| registry.get::<UiSpinBox>(o).is_some())?;
+    let owner = p
+        .owner
+        .filter(|&o| registry.get::<UiSpinBox>(o).is_some())?;
     (registry.symbol_name(Symbol(p.part)) == Some(LINE_EDIT_PART)).then_some(owner)
 }
 
@@ -502,7 +504,10 @@ fn submit(registry: &mut Registry, e: Entity, p_string: &str, cause: u32) {
             return;
         }
     }
-    let (prefix, suffix) = (blob(registry, e, PREFIX_BLOB), blob(registry, e, SUFFIX_BLOB));
+    let (prefix, suffix) = (
+        blob(registry, e, PREFIX_BLOB),
+        blob(registry, e, SUFFIX_BLOB),
+    );
     let trim = |t: &str| -> String {
         let t = t.strip_prefix(&format!("{prefix} ")).unwrap_or(t);
         t.strip_suffix(&format!(" {suffix}"))
@@ -803,7 +808,10 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
     let step = registry.get::<UiRange>(e).map_or(1.0, |r| r.step);
     let value = registry.get::<UiRange>(e).map_or(0.0, |r| r.value);
     let pressed = r.flags & INPUT_PRESSED != 0;
-    let button = registry.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
+    let button = registry
+        .symbol_name(Symbol(r.code))
+        .unwrap_or("")
+        .to_string();
     match r.kind {
         INPUT_MOUSE_BUTTON if pressed && button == "Left" => {
             registry.get_mut::<UiSpinBox>(e).unwrap().accepted = true;

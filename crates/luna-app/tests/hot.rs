@@ -9,12 +9,16 @@ use luna_ecs::{ComponentDesc, ComponentFlags, ComponentId, Entity, Stage};
 use serde_json::json;
 
 fn counter_id(app: &App) -> ComponentId {
-    app.registry.component_id_by_name("counter::Counter").unwrap()
+    app.registry
+        .component_id_by_name("counter::Counter")
+        .unwrap()
 }
 
 fn spawn_counter(app: &mut App, value: u32) -> Entity {
     let id = counter_id(app);
-    app.registry.spawn_raw(&[(id, &value.to_ne_bytes())]).unwrap()
+    app.registry
+        .spawn_raw(&[(id, &value.to_ne_bytes())])
+        .unwrap()
 }
 
 fn counter(app: &App, e: Entity) -> u32 {
@@ -416,7 +420,10 @@ fn mirror_of(source: Entity) -> Mirror {
 }
 
 fn spawn_mirror(app: &mut App, m: Mirror) -> Entity {
-    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
+    let id = app
+        .registry
+        .component_id_by_name("counter::Mirror")
+        .unwrap();
     // SAFETY: `Mirror` has no padding.
     let bytes = unsafe {
         std::slice::from_raw_parts(&m as *const Mirror as *const u8, size_of::<Mirror>())
@@ -425,7 +432,10 @@ fn spawn_mirror(app: &mut App, m: Mirror) -> Entity {
 }
 
 fn mirror(app: &App, e: Entity) -> Mirror {
-    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
+    let id = app
+        .registry
+        .component_id_by_name("counter::Mirror")
+        .unwrap();
     let p = app.registry.get_raw(e, id).unwrap();
     // SAFETY: the component is laid out as `Mirror`.
     unsafe { (p as *const Mirror).read_unaligned() }
@@ -523,7 +533,10 @@ fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_seria
         .collect();
     app.update();
     app.update();
-    let id = app.registry.component_id_by_name("counter::Mirror").unwrap();
+    let id = app
+        .registry
+        .component_id_by_name("counter::Mirror")
+        .unwrap();
     let mut log = app.registry.track_changes(id);
     app.update();
     for (i, &m) in mirrors.iter().enumerate() {
@@ -541,7 +554,10 @@ fn a_hot_system_declaring_a_write_to_an_output_or_managed_component_it_does_not_
     let path = install("protected_writes", "");
     let mut owner = App::new();
     owner.load_hot_module(&path).unwrap();
-    let id = owner.registry.component_id_by_name("counter::Mirror").unwrap();
+    let id = owner
+        .registry
+        .component_id_by_name("counter::Mirror")
+        .unwrap();
     let desc = owner.registry.component_desc(id).unwrap().clone();
     for flags in [ComponentFlags::OUTPUT, ComponentFlags::MANAGED] {
         let mut app = App::new();
@@ -634,7 +650,10 @@ fn migrates_from_wide(form: Form) {
         .clone();
     let mut app = App::new();
     let id = app.registry.register_dynamic(desc).unwrap();
-    let e = app.registry.spawn_raw(&[(id, &7u64.to_ne_bytes())]).unwrap();
+    let e = app
+        .registry
+        .spawn_raw(&[(id, &7u64.to_ne_bytes())])
+        .unwrap();
     add_counter(&mut app, form).unwrap();
     let desc = app.registry.component_desc(counter_id(&app)).unwrap();
     assert_eq!(desc.size, 4);

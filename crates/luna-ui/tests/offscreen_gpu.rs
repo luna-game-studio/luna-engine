@@ -275,7 +275,10 @@ fn clip_children_shows_the_children_only_inside_the_parents_drawing() {
         let mut circle = DrawList::new();
         circle.circle([24.0, 24.0], 24.0, WHITE, true, -1.0, true);
         let parent = node(app, root, Some([8.0, 8.0, 48.0, 48.0]), &circle);
-        app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+        app.registry
+            .get_mut::<UiCanvas>(parent)
+            .unwrap()
+            .clip_children = CLIP_CHILDREN_ONLY;
         node(app, parent, None, &rect([0.0, 0.0, 24.0, 48.0], RED));
         node(app, parent, None, &rect([24.0, 0.0, 24.0, 48.0], BLUE));
     }) {
@@ -291,7 +294,10 @@ fn clip_children_shows_the_children_only_inside_the_parents_drawing() {
         let mut circle = DrawList::new();
         circle.circle([24.0, 24.0], 24.0, WHITE, true, -1.0, true);
         let parent = node(app, root, Some([8.0, 8.0, 48.0, 48.0]), &circle);
-        app.registry.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_AND_DRAW;
+        app.registry
+            .get_mut::<UiCanvas>(parent)
+            .unwrap()
+            .clip_children = CLIP_CHILDREN_AND_DRAW;
         node(app, parent, None, &rect([0.0, 0.0, 24.0, 48.0], GREEN));
     }) {
         let sky = image.pixel(0, 0);

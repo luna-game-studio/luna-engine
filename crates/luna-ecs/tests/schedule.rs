@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_ecs::{
     CORE, ChannelDesc, Component, EcsError, Entity, EventCursor, FIXED_ANCHOR, FixedTime,
-    QueryState, Schedule, Stage, SystemDesc, Time, Registry, component,
+    QueryState, Registry, Schedule, Stage, SystemDesc, Time, component,
 };
 
 type Log = Arc<Mutex<Vec<&'static str>>>;
@@ -101,10 +101,12 @@ fn ties_run_in_rank_then_registration_order() {
     let mut registry = Registry::new();
     let mut s = Schedule::new();
     let update = |name: &str| SystemDesc::new(name, Stage::Update);
-    s.add_ranked(1, &mut registry, update("late.a"), noop).unwrap();
+    s.add_ranked(1, &mut registry, update("late.a"), noop)
+        .unwrap();
     s.add_ranked(0, &mut registry, update("early.a"), noop)
         .unwrap();
-    s.add_ranked(1, &mut registry, update("late.b"), noop).unwrap();
+    s.add_ranked(1, &mut registry, update("late.b"), noop)
+        .unwrap();
     s.add_ranked(0, &mut registry, update("early.b"), noop)
         .unwrap();
     assert_eq!(names(&s), ["early.a", "early.b", "late.a", "late.b"]);

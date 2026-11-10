@@ -466,7 +466,12 @@ impl Router {
 
     /// Keys for a window: none reach a window (or the screen) with a shown exclusive child; a
     /// focused popup closes on `ui_cancel`; `ui_cancel` hides a tooltip and is handled then.
-    fn window_keys(&mut self, registry: &mut Registry, root: Entity, r: &InputEvent) -> Option<bool> {
+    fn window_keys(
+        &mut self,
+        registry: &mut Registry,
+        root: Entity,
+        r: &InputEvent,
+    ) -> Option<bool> {
         let focused = self.native(registry).or_else(|| focused_window(registry));
         if blocked(registry, focused.unwrap_or(root)) {
             return Some(true);
@@ -482,8 +487,9 @@ impl Router {
             return Some(true);
         }
         let cancel = r.flags & INPUT_PRESSED != 0
-            && device_event(registry, r)
-                .is_some_and(|ev| action_matches(registry, "ui_cancel", &ev, true, self.keys.apple));
+            && device_event(registry, r).is_some_and(|ev| {
+                action_matches(registry, "ui_cancel", &ev, true, self.keys.apple)
+            });
         if !cancel {
             return None;
         }
@@ -500,7 +506,12 @@ impl Router {
 
     /// Follows the window whose content the pointer is over: entering one emits its
     /// `window_mouse_entered`, leaving it `window_mouse_exited`.
-    pub(super) fn track_window(&mut self, registry: &mut Registry, over: Option<Entity>, cause: u32) {
+    pub(super) fn track_window(
+        &mut self,
+        registry: &mut Registry,
+        over: Option<Entity>,
+        cause: u32,
+    ) {
         if self.wm.over == over {
             return;
         }

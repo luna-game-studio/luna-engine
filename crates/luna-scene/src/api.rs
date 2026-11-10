@@ -5,7 +5,7 @@ use luna_app::{
     ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
     api_facade, set_state_blob,
 };
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use serde_json::{Value, json};
 
 use crate::SCENE;
@@ -338,8 +338,8 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             if !app.registry.contains(root) {
                 return Err(luna_ecs::EcsError::DeadEntity(root).into());
             }
-            let doc =
-                write_scene(&app.registry, root, &codecs(&app.registry)).map_err(CapError::Failed)?;
+            let doc = write_scene(&app.registry, root, &codecs(&app.registry))
+                .map_err(CapError::Failed)?;
             match &args["path"] {
                 Value::String(path) => {
                     let db = project(app)?;

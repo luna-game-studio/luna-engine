@@ -42,7 +42,8 @@ fn text_at(registry: &mut Registry, e: Entity) -> (String, Entity) {
     loop {
         let own = String::from_utf8_lossy(registry.blob(x, id).unwrap_or_default());
         // What the pointer is over in a rich text label goes before its own tooltip.
-        let text = crate::widgets::rich_text::tooltip(registry, x).unwrap_or(own.trim().to_string());
+        let text =
+            crate::widgets::rich_text::tooltip(registry, x).unwrap_or(own.trim().to_string());
         if !text.is_empty() || filter(registry, x) == MOUSE_STOP || is_top(registry, x) {
             return (text, x);
         }
@@ -72,7 +73,12 @@ fn spawn_tooltip(registry: &mut Registry, owner: Entity, text: &str) -> Option<E
 impl Router {
     /// Pointer motion over `over` with no button held: re-checks a shown tooltip's text and
     /// starts the timer for a new node or a move of more than 5 units.
-    pub(super) fn tooltip_motion(&mut self, registry: &mut Registry, over: Option<Entity>, at: [f32; 2]) {
+    pub(super) fn tooltip_motion(
+        &mut self,
+        registry: &mut Registry,
+        over: Option<Entity>,
+        at: [f32; 2],
+    ) {
         let Some(over) = over.filter(|_| self.mask == 0) else {
             return;
         };

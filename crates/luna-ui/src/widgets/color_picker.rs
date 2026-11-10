@@ -432,7 +432,10 @@ fn flat_toggle(registry: &mut Registry, parent: Entity, text: &str) -> Entity {
     let b = child(registry, parent, "button");
     text::set_text(registry, b, text);
     registry.get_mut::<button::UiButton>(b).unwrap().flat = true;
-    registry.get_mut::<button::UiPressable>(b).unwrap().toggle_mode = true;
+    registry
+        .get_mut::<button::UiPressable>(b)
+        .unwrap()
+        .toggle_mode = true;
     registry.get_mut::<UiLabel>(b).unwrap().h_align = text::ALIGN_LEFT;
     b
 }
@@ -589,7 +592,10 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
     set_visible(registry, Some(grid), false);
     let add = child(registry, grid, "button");
     registry.get_mut::<button::UiButton>(add).unwrap().icon = icon(registry, p, "add_preset", "");
-    registry.get_mut::<button::UiButton>(add).unwrap().icon_align = text::ALIGN_H_CENTER;
+    registry
+        .get_mut::<button::UiButton>(add)
+        .unwrap()
+        .icon_align = text::ALIGN_H_CENTER;
     let recent = flat_toggle(registry, sw, "Recent Colors");
     let recents = child(registry, sw, "hbox");
     registry.get_mut::<UiPlace>(recents).unwrap().size_flags[1] = SIZE_SHRINK_BEGIN_FLAG;
@@ -695,7 +701,10 @@ fn set_state(registry: &mut Registry, p: Entity, st: UiColorPickerState) {
 }
 
 fn picker(registry: &Registry, p: Entity) -> UiColorPicker {
-    registry.get::<UiColorPicker>(p).copied().unwrap_or_default()
+    registry
+        .get::<UiColorPicker>(p)
+        .copied()
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -907,7 +916,9 @@ fn update_text(registry: &mut Registry, p: Entity) {
     set_label(registry, x.hex_label, if hex { "Hex" } else { "Expr" });
     set_label(registry, x.hex_type, if hex { "#" } else { "" });
     if let Some(t) = x.hex_type {
-        let script = (!hex).then(|| icon(registry, p, "color_script", "")).flatten();
+        let script = (!hex)
+            .then(|| icon(registry, p, "color_script", ""))
+            .flatten();
         let b = registry.get_mut::<button::UiButton>(t).unwrap();
         if b.icon != script {
             b.icon = script;
@@ -1053,7 +1064,13 @@ pub fn erase_recent_preset(registry: &mut Registry, p: Entity, c: Rgba) -> Resul
 }
 
 /// Keeps the swatch buttons of `container` the colours of `list` (recent ones newest first).
-fn sync_swatches(registry: &mut Registry, p: Entity, container: Entity, list: &[Rgba], recent: bool) {
+fn sync_swatches(
+    registry: &mut Registry,
+    p: Entity,
+    container: Entity,
+    list: &[Rgba],
+    recent: bool,
+) {
     let kids = tree::children(registry, container);
     let have: Vec<(Entity, Rgba)> = kids
         .iter()
@@ -1197,7 +1214,10 @@ fn sync_picker(registry: &mut Registry, p: Entity) {
         edit::<UiFocus>(registry, a, |f| f.mode = mode);
     }
     let open = |w: &Registry, e: Option<Entity>| e.is_some_and(|e| button::is_pressed(w, e));
-    let (po, ro) = (open(registry, x.presets_toggle), open(registry, x.recent_toggle));
+    let (po, ro) = (
+        open(registry, x.presets_toggle),
+        open(registry, x.recent_toggle),
+    );
     set_visible(registry, x.presets, po);
     set_visible(registry, x.recents, ro);
     for (t, on) in [(x.presets_toggle, po), (x.recent_toggle, ro)] {
@@ -1589,7 +1609,13 @@ fn is_action(registry: &mut Registry, r: &InputEvent, name: &str, exact: bool) -
     input::action_matches(registry, name, &dev, exact, apple)
 }
 
-fn swatch_input(registry: &mut Registry, p: Entity, s: Entity, ev: &events::UiEvent, payload: &[u8]) {
+fn swatch_input(
+    registry: &mut Registry,
+    p: Entity,
+    s: Entity,
+    ev: &events::UiEvent,
+    payload: &[u8],
+) {
     let Some(r) = record(payload) else {
         return;
     };
@@ -1777,7 +1803,9 @@ fn shape_key(registry: &mut Registry, p: Entity, which: u8, r: &InputEvent, caus
     }
     let mut st = state(registry, p);
     let cp = picker(registry, p);
-    if is_action(registry, r, "ui_accept", true) && r.flags & luna_platform_module::INPUT_REPEAT == 0 {
+    if is_action(registry, r, "ui_accept", true)
+        && r.flags & luna_platform_module::INPUT_REPEAT == 0
+    {
         st.cursor_editing = !st.cursor_editing;
         return set_state(registry, p, st);
     }
@@ -1964,7 +1992,13 @@ pub fn eyedropper_sample(registry: &Registry, e: Entity, at: [f32; 2]) -> Option
     Some([c[0], c[1], c[2], c[3]].map(|b| b as f32 / 255.0))
 }
 
-fn eyedropper_input(registry: &mut Registry, p: Entity, e: Entity, ev: &events::UiEvent, payload: &[u8]) {
+fn eyedropper_input(
+    registry: &mut Registry,
+    p: Entity,
+    e: Entity,
+    ev: &events::UiEvent,
+    payload: &[u8],
+) {
     let Some(r) = record(payload) else {
         return;
     };
@@ -2341,7 +2375,14 @@ fn draw_picker(registry: &mut Registry, p: Entity) {
             if let Some(t) = hue_texture {
                 bar.texture_rect(t, [0.0, 0.0, bs[0], bs[1]], false, [1.0; 4], true);
             }
-            focus(registry, p, x.bar, &mut bar, [0.0, 0.0, bs[0], bs[1]], false);
+            focus(
+                registry,
+                p,
+                x.bar,
+                &mut bar,
+                [0.0, 0.0, bs[0], bs[1]],
+                false,
+            );
             line(
                 &mut bar,
                 h * bs[1],
@@ -2446,7 +2487,14 @@ fn draw_picker(registry: &mut Registry, p: Entity) {
                     }
                 }
             }
-            focus(registry, p, x.main, &mut main, [0.0, 0.0, ms[0], ms[1]], true);
+            focus(
+                registry,
+                p,
+                x.main,
+                &mut main,
+                [0.0, 0.0, ms[0], ms[1]],
+                true,
+            );
             let (ch, cs) = if ok { (oh, os) } else { (h, s) };
             let a = ch * std::f32::consts::TAU;
             cursor(
@@ -2778,8 +2826,14 @@ fn draw_swatch(registry: &mut Registry, p: Entity, s: Entity) {
         false,
     );
     if focus_visible(registry, Some(s))
-        && let Some(f) =
-            resolve(registry, p, DATA_STYLEBOX, "preset_focus", "ColorPresetButton").entity()
+        && let Some(f) = resolve(
+            registry,
+            p,
+            DATA_STYLEBOX,
+            "preset_focus",
+            "ColorPresetButton",
+        )
+        .entity()
     {
         l.style_box(f, r);
     }

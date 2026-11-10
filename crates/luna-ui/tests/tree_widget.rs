@@ -390,7 +390,10 @@ fn moving_items_keeps_godots_rules() {
         move_item_before(ui.registry(), a, a1).is_err(),
         "into its own subtree"
     );
-    assert!(move_item_before(ui.registry(), root, a).is_err(), "the root");
+    assert!(
+        move_item_before(ui.registry(), root, a).is_err(),
+        "the root"
+    );
     assert!(create_tree_item(ui.registry(), t, Some(t), -1).is_err());
 }
 
@@ -512,7 +515,10 @@ fn rows_stack_inside_the_panel_indented_by_depth() {
         tree_item_at_position(ui.registry(), t, [50.0, 5.0 + 4.0 * h]),
         None
     );
-    assert_eq!(tree_column_at_position(ui.registry(), t, [50.0, 5.0 + h]), 0);
+    assert_eq!(
+        tree_column_at_position(ui.registry(), t, [50.0, 5.0 + h]),
+        0
+    );
     // A hidden root takes no row; its children start a level up.
     ui.get_mut::<UiTree>(t).hide_root = true;
     ui.step();
@@ -669,7 +675,10 @@ fn hiding_an_item_hides_its_subtree_and_deselects_it() {
     assert_eq!(tree_cursor(ui.registry(), t), None);
     assert!(!item_visible_in_tree(ui.registry(), g));
     ui.step();
-    assert_eq!(tree_item_rect(ui.registry(), b, -1, -1).unwrap()[1], 4.0 + h);
+    assert_eq!(
+        tree_item_rect(ui.registry(), b, -1, -1).unwrap()[1],
+        4.0 + h
+    );
     assert_eq!(
         next_visible_item(ui.registry(), b, true),
         tree_root(ui.registry(), t)

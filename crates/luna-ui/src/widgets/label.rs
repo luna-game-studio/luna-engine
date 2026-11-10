@@ -453,7 +453,12 @@ pub(crate) fn draws_with(
     size: [f32; 2],
     inset: Inset,
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    draws_lines(registry, e, size, Lines::with_inset(registry, e, size[0], inset)?)
+    draws_lines(
+        registry,
+        e,
+        size,
+        Lines::with_inset(registry, e, size[0], inset)?,
+    )
 }
 
 /// What `e`'s text draws in a box of `size` from its lines `l`, broken at that width.

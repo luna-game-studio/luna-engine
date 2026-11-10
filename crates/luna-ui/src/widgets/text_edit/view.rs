@@ -203,8 +203,9 @@ pub(crate) fn frame(registry: &Registry, e: Entity) -> Option<Frame> {
         .map_or(0.0, |s| s[1])
         .trunc();
     let room = |b: Option<Entity>, axis: usize| {
-        b.filter(|&b| shown(registry, b))
-            .map_or(0.0, |b| layout::arrangers::kid(registry, b).bound_min()[axis])
+        b.filter(|&b| shown(registry, b)).map_or(0.0, |b| {
+            layout::arrangers::kid(registry, b).bound_min()[axis]
+        })
     };
     let bars = bars(registry, e);
     let range_of = |b: Option<Entity>| {
@@ -463,7 +464,12 @@ fn stop_scrolling(s: &mut ViewState) {
 
 /// Shows row `wrap` of `line` first in text edit `e` (Godot's `set_line_as_first_visible`);
 /// a row that is not there changes nothing.
-pub fn set_text_edit_line_as_first_visible(registry: &mut Registry, e: Entity, line: usize, wrap: usize) {
+pub fn set_text_edit_line_as_first_visible(
+    registry: &mut Registry,
+    e: Entity,
+    line: usize,
+    wrap: usize,
+) {
     let to = model(registry, e, |t, s| {
         let valid = line < t.line_count() && wrap <= t.line_wrap_count(line);
         valid.then(|| {
@@ -508,7 +514,12 @@ pub fn set_text_edit_line_as_center_visible(
 
 /// Shows row `wrap` of `line` last in text edit `e` (Godot's `set_line_as_last_visible`; the
 /// row below it shows in part).
-pub fn set_text_edit_line_as_last_visible(registry: &mut Registry, e: Entity, line: usize, wrap: usize) {
+pub fn set_text_edit_line_as_last_visible(
+    registry: &mut Registry,
+    e: Entity,
+    line: usize,
+    wrap: usize,
+) {
     let Some(f) = frame(registry, e) else {
         return;
     };
@@ -825,7 +836,9 @@ pub(crate) fn tick(registry: &mut Registry, e: Entity) {
     }) else {
         return;
     };
-    let speed = registry.get::<UiTextArea>(e).map_or(1.0, |t| t.v_scroll_speed) as f64;
+    let speed = registry
+        .get::<UiTextArea>(e)
+        .map_or(1.0, |t| t.v_scroll_speed) as f64;
     let v = text_edit_v_scroll(registry, e);
     let dist = (target - v).abs();
     let vel = sign(target - v) * if fast { MINIMAP_SPEED } else { speed } * delta(registry);
@@ -917,7 +930,12 @@ fn scroll_lines(registry: &mut Registry, e: Entity, down: bool, cause: u32) {
     let Some(f) = frame(registry, e) else {
         return;
     };
-    set_v(registry, e, f.v_scroll + if down { 1.0 } else { -1.0 }, cause);
+    set_v(
+        registry,
+        e,
+        f.v_scroll + if down { 1.0 } else { -1.0 },
+        cause,
+    );
     let Some(f) = frame(registry, e) else {
         return;
     };
@@ -1125,7 +1143,9 @@ pub fn text_edit_minimap_line_at(registry: &mut Registry, e: Entity, pos: [f32; 
     let Some(f) = frame(registry, e) else {
         return 0;
     };
-    let smooth = registry.get::<UiTextArea>(e).is_some_and(|t| t.scroll_smooth);
+    let smooth = registry
+        .get::<UiTextArea>(e)
+        .is_some_and(|t| t.scroll_smooth);
     model(registry, e, |t, _| minimap_line(t, &f, smooth, pos[1])).unwrap_or(0)
 }
 
@@ -1218,7 +1238,12 @@ pub(crate) fn minimap_press(registry: &mut Registry, e: Entity, p: [f32; 2]) -> 
 
 /// The pointer moved to `p` (left button held: `dragging`) over text edit `e` (Godot's
 /// `_update_minimap_drag` and `_update_minimap_hover`); returns whether a minimap drag took it.
-pub(crate) fn minimap_motion(registry: &mut Registry, e: Entity, p: [f32; 2], dragging: bool) -> bool {
+pub(crate) fn minimap_motion(
+    registry: &mut Registry,
+    e: Entity,
+    p: [f32; 2],
+    dragging: bool,
+) -> bool {
     let Some(&ta) = registry.get::<UiTextArea>(e) else {
         return false;
     };
@@ -1288,7 +1313,9 @@ pub(crate) fn parts(registry: &mut Registry, e: Entity) -> [Entity; 3] {
         let l = spawn_part(registry, e, "label", TEXT_EDIT_TEXT_PART);
         let first = tree::children(registry, e).into_iter().next();
         if first != Some(l) {
-            registry.attach(l, e, first).expect("the text part attaches");
+            registry
+                .attach(l, e, first)
+                .expect("the text part attaches");
         }
         registry.get_mut::<UiCanvas>(l).unwrap().clip_contents = true;
         registry.get_mut::<UiMouse>(l).unwrap().filter = MOUSE_IGNORE;

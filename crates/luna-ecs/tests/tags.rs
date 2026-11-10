@@ -2,7 +2,10 @@ use luna_ecs::{Disabled, Entity, Prefab, Registry, component};
 
 component! { pub struct Pos { pub x: f32 } }
 
-fn matched(registry: &mut Registry, mut q: luna_ecs::QueryState<(Entity, &'static Pos)>) -> Vec<Entity> {
+fn matched(
+    registry: &mut Registry,
+    mut q: luna_ecs::QueryState<(Entity, &'static Pos)>,
+) -> Vec<Entity> {
     let mut out = Vec::new();
     q.for_each(registry, |(e, _)| out.push(e));
     out

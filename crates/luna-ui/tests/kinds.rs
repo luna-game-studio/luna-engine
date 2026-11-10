@@ -1,7 +1,7 @@
 //! Names, kinds and settings are Registry data: symbols, `UiKindDef` entities and the `luna.ui`
 //! singleton.
 
-use luna_ecs::{Symbol, Registry};
+use luna_ecs::{Registry, Symbol};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
@@ -113,7 +113,10 @@ fn a_batch_gives_each_parent_a_node_of_the_kind_attached_last() {
     let first = ui.spawn("label", boxes[0]);
     let badges = spawn_batch(ui.registry(), "game.badge", &boxes).unwrap();
     ui.step();
-    assert_eq!(tree::children(ui.registry(), boxes[0]), vec![first, badges[0]]);
+    assert_eq!(
+        tree::children(ui.registry(), boxes[0]),
+        vec![first, badges[0]]
+    );
     assert_eq!(tree::children(ui.registry(), boxes[1]), vec![badges[1]]);
     for b in badges {
         assert_eq!(ui.get::<UiMouse>(b).filter, MOUSE_IGNORE);

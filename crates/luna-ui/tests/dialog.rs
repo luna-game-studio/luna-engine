@@ -147,7 +147,10 @@ fn added_buttons_go_first_or_last_and_cancel_buttons_left_of_ok() {
     let x = add_dialog_cancel_button(w, d, "").unwrap();
     show(&mut ui, d);
     assert_eq!(texts(&mut ui, d), ["Cancel", "C", "A", "OK", "B"]);
-    assert_eq!(dialog_buttons(ui.registry(), d), [x, c, a, ok(&mut ui, d), b]);
+    assert_eq!(
+        dialog_buttons(ui.registry(), d),
+        [x, c, a, ok(&mut ui, d), b]
+    );
     assert_eq!(dialog_cancel_button(ui.registry(), d), Some(x));
 }
 

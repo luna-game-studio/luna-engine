@@ -206,7 +206,10 @@ fn the_ui_and_gameplay_action_sets_are_entities_with_their_actions_as_children()
     assert_eq!(app.registry.parent(jump), Some(sets[1].0));
     let accept = action(&mut app.registry, "ui_accept").unwrap();
     assert_eq!(app.registry.parent(accept), Some(sets[0].0));
-    let blob = app.registry.blob_id(luna_platform_module::BINDINGS).unwrap();
+    let blob = app
+        .registry
+        .blob_id(luna_platform_module::BINDINGS)
+        .unwrap();
     assert_eq!(
         app.registry.blob(jump, blob).unwrap(),
         b"code:Space\npad:south"
@@ -224,7 +227,10 @@ fn actions_count_presses_and_releases_and_follow_their_bindings_blob() {
     assert_eq!((jump.pressed, jump.just_released, jump.releases), (0, 1, 1));
 
     let e = action(&mut app.registry, "jump").unwrap();
-    let blob = app.registry.blob_id(luna_platform_module::BINDINGS).unwrap();
+    let blob = app
+        .registry
+        .blob_id(luna_platform_module::BINDINGS)
+        .unwrap();
     app.registry.set_blob(e, blob, &b"code:KeyJ"[..]);
     frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
     assert_eq!(

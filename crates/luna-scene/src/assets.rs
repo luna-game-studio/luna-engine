@@ -12,7 +12,7 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
-use luna_ecs::{Component, Entity, Stage, Symbol, Registry, component};
+use luna_ecs::{Component, Entity, Registry, Stage, Symbol, component};
 use luna_format::{Document, Span};
 use serde_json::{Value, json};
 
@@ -197,7 +197,11 @@ impl AssetsModule {
 
 /// The sections of the project file of kind `kind` named `name`, `[when]` sections applied for
 /// the App's feature tags.
-pub(crate) fn project_sections(registry: &Registry, kind: &str, name: &str) -> Vec<luna_format::Section> {
+pub(crate) fn project_sections(
+    registry: &Registry,
+    kind: &str,
+    name: &str,
+) -> Vec<luna_format::Section> {
     let Some(text) = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB) else {
         return Vec::new();
     };
@@ -302,7 +306,8 @@ impl Module for AssetsModule {
         lock(&db).mounts.clone_from(&self.packs);
         database::publish(registry, &db);
         let singleton = ctx.singleton();
-        ctx.registry().insert(singleton, (AssetSettings::default(),));
+        ctx.registry()
+            .insert(singleton, (AssetSettings::default(),));
         let registry = ctx.registry();
         registry.register_blob(PROJECT_BLOB);
         if !self.project.is_empty() {
@@ -313,7 +318,9 @@ impl Module for AssetsModule {
                 self.project.clone().into_bytes(),
             );
         }
-        ctx.on_module_enabled(|registry, exports| write_singleton(registry, &exports.manifest.name));
+        ctx.on_module_enabled(|registry, exports| {
+            write_singleton(registry, &exports.manifest.name)
+        });
         follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {

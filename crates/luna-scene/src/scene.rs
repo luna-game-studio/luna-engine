@@ -8,7 +8,7 @@ use luna_abi::status;
 use luna_app::{Api, ApiRegistry};
 use luna_ecs::{
     BlobId, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab,
-    ScalarKind, Symbol, Registry, component,
+    Registry, ScalarKind, Symbol, component,
 };
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
@@ -134,7 +134,11 @@ component! {
 
 /// Spawns the entities of a binary scene as new ones and attaches its root under `parent`.
 /// When the root is a prefab, every loaded entity is tagged [`Prefab`]. Returns the root.
-pub fn load(registry: &mut Registry, scene: &[u8], parent: Option<Entity>) -> Result<Entity, EcsError> {
+pub fn load(
+    registry: &mut Registry,
+    scene: &[u8],
+    parent: Option<Entity>,
+) -> Result<Entity, EcsError> {
     check_alive(registry, parent)?;
     let loaded = spawn(registry, scene)?;
     let root = root_of(registry, &loaded)?;

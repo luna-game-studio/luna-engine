@@ -26,7 +26,7 @@ use luna_app::{
     CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext, ModuleError,
     ModuleManifest, catalog_async, catalog_version, invoke_async, invoke_result,
 };
-use luna_ecs::{Component, EventCursor, Stage, Registry};
+use luna_ecs::{Component, EventCursor, Registry, Stage};
 use serde_json::{Value, json};
 
 use protocol::Request;

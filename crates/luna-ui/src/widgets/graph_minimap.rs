@@ -57,10 +57,13 @@ pub(crate) fn sync(registry: &mut Registry, m: Entity, s: &UiGraphEdit) {
         },
     );
     let color = [1.0, 1.0, 1.0, s.minimap_opacity];
-    let md = registry.get::<UiModulate>(m).copied().unwrap_or(UiModulate {
-        color,
-        self_color: [1.0; 4],
-    });
+    let md = registry
+        .get::<UiModulate>(m)
+        .copied()
+        .unwrap_or(UiModulate {
+            color,
+            self_color: [1.0; 4],
+        });
     put(registry, m, UiModulate { color, ..md });
 }
 
@@ -128,7 +131,13 @@ impl Map {
 }
 
 /// `box`'s flat look recoloured with `bg` over `rect`, or `box` as it is.
-fn recoloured(registry: &Registry, l: &mut DrawList, b: Entity, bg: Option<[f32; 4]>, rect: [f32; 4]) {
+fn recoloured(
+    registry: &Registry,
+    l: &mut DrawList,
+    b: Entity,
+    bg: Option<[f32; 4]>,
+    rect: [f32; 4],
+) {
     match (registry.get::<UiStyleBoxFlat>(b), bg) {
         (Some(sb), Some(bg)) => {
             l.rounded_box(
@@ -257,7 +266,9 @@ pub(crate) fn draw(registry: &mut Registry, g: Entity) -> DrawList {
 /// The graph edit whose minimap `n` is.
 fn owner(registry: &Registry, n: Entity) -> Option<Entity> {
     let p = registry.get::<UiPart>(n)?;
-    let g = p.owner.filter(|&g| registry.get::<UiGraphEdit>(g).is_some())?;
+    let g = p
+        .owner
+        .filter(|&g| registry.get::<UiGraphEdit>(g).is_some())?;
     (registry.symbol_name(luna_ecs::Symbol(p.part)) == Some(MINIMAP_PART)).then_some(g)
 }
 

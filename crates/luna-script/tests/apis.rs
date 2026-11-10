@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use common::*;
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Stage, Registry};
+use luna_ecs::{Registry, Stage};
 use serde_json::json;
 
 luna_ecs::component! {

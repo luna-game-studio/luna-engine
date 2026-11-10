@@ -25,7 +25,7 @@ pub fn set_layers(registry: &mut Registry, layers: PhysicsLayerTable) -> Result<
     sync_in(registry);
     let physics = crate::physics_of(registry).unwrap();
     if let Some(b) = physics
-        .registry
+        .world
         .bodies()
         .iter()
         .find(|b| !layers.allows(b.object_layer() as u32, b.motion_type()))
@@ -42,7 +42,7 @@ pub fn set_layers(registry: &mut Registry, layers: PhysicsLayerTable) -> Result<
     let mut rebuilt = WorldCopy::save(physics).restore()?;
     // What held a sleeping body up may no longer collide with it.
     let ids: Vec<_> = rebuilt
-        .registry
+        .world
         .bodies()
         .iter()
         .filter(|b| !b.is_static())
@@ -62,7 +62,8 @@ pub fn set_layers(registry: &mut Registry, layers: PhysicsLayerTable) -> Result<
 /// on the first look). A table that cannot be applied is logged and overwritten with the running
 /// layers; a removed one is put back.
 pub(crate) fn sync(registry: &mut Registry) {
-    let Some(mut cursor) = crate::physics_of_mut(registry).map(|mut p| p.layer_cursor.take()) else {
+    let Some(mut cursor) = crate::physics_of_mut(registry).map(|mut p| p.layer_cursor.take())
+    else {
         return;
     };
     let look = match &mut cursor {
@@ -284,7 +285,10 @@ pub(crate) fn sync_group_filters(registry: &mut Registry) {
         None => {
             let id = registry.register::<PhysicsGroupFilter>();
             let blob = registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
-            cursors = Some([registry.track_changes(id), registry.track_blob_changes(blob)]);
+            cursors = Some([
+                registry.track_changes(id),
+                registry.track_blob_changes(blob),
+            ]);
             true
         }
     };

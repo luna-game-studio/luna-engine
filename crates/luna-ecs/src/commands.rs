@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::entity::Allocator;
 use crate::{
-    BlobId, Bundle, ChannelId, Component, ComponentId, EcsError, Entity, FieldDesc, ScalarKind,
-    Registry,
+    BlobId, Bundle, ChannelId, Component, ComponentId, EcsError, Entity, FieldDesc, Registry,
+    ScalarKind,
 };
 
 /// Reads a bundle from its recorded bytes, remaps its entity fields and inserts it.
@@ -220,7 +220,11 @@ impl Commands {
         });
         self.bytes.clear();
         self.parts.clear();
-        if self.alloc.as_ref().is_some_and(|a| registry.owns_allocator(a)) {
+        if self
+            .alloc
+            .as_ref()
+            .is_some_and(|a| registry.owns_allocator(a))
+        {
             registry.keep_spare_commands(self);
         }
     }
@@ -239,7 +243,9 @@ impl Commands {
 
     /// Spawns the entity behind each provisional id, in the order they were handed out.
     fn resolve(&self, registry: &mut Registry) -> Vec<Entity> {
-        (0..self.provisional).map(|_| registry.spawn_empty()).collect()
+        (0..self.provisional)
+            .map(|_| registry.spawn_empty())
+            .collect()
     }
 
     /// Applies and drains the ops.

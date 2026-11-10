@@ -362,7 +362,13 @@ enum Source {
 
 /// A press or release of `source` on button `e` (Godot's `on_action_event`). Returns whether a
 /// dialog took the press.
-fn on_action(registry: &mut Registry, e: Entity, pressed: bool, source: Source, cause: u32) -> bool {
+fn on_action(
+    registry: &mut Registry,
+    e: Entity,
+    pressed: bool,
+    source: Source,
+    cause: u32,
+) -> bool {
     let Some(p) = pressable(registry, e) else {
         return false;
     };

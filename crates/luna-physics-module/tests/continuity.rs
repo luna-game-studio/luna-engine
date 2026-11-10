@@ -251,7 +251,10 @@ fn named_states_are_children_of_the_singleton_and_restore_after_reenabling() {
     invoke(&mut app, "physics.state.save", json!({"name": "mid"}));
     let before = observe(&mut app, cloth, &chars);
     let single = app.registry.find_singleton("luna.physics").unwrap();
-    let blob = app.registry.blob_id(luna_physics_module::STATE_BLOB).unwrap();
+    let blob = app
+        .registry
+        .blob_id(luna_physics_module::STATE_BLOB)
+        .unwrap();
     let slots: Vec<Entity> = app
         .registry
         .children(single)

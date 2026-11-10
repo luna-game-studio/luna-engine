@@ -94,7 +94,10 @@ fn with_eval() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let host = app.registry.find_singleton(luna::luna_script::MODULE).unwrap();
+    let host = app
+        .registry
+        .find_singleton(luna::luna_script::MODULE)
+        .unwrap();
     let settings = app.registry.get::<luna::luna_script::ScriptSettings>(host);
     assert_eq!(settings.unwrap().eval, 1);
     app

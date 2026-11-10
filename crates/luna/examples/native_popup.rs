@@ -13,7 +13,7 @@ use luna::luna_platform::{InputEvent, MouseButton, Services};
 use luna::luna_platform_module::{NativeWindow, PLATFORM, Window};
 use luna::luna_renderer::{RendererConfig, RendererModule};
 use luna::luna_ui::{self as ui, UiModule, UiWindow, events};
-use luna::{App, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Stage, Registry};
+use luna::{App, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, Stage};
 
 /// 0 running, 1 passed, 2 failed.
 static RESULT: AtomicU8 = AtomicU8::new(0);

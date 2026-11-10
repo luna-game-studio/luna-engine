@@ -16,7 +16,7 @@ pub const CODEC: &str = "luna.physics.codec.v2";
 /// Provides the codec table and registers it for both blobs.
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.provide_api(include_str!("../api/luna.physics.codec.v2.luna"), codec)?;
-    let registry = ctx.api(codec_api::NAME)?;
+    let codecs = ctx.api(codec_api::NAME)?;
     let registry = ctx.registry();
     let codec = registry.intern(CODEC).0;
     for blob in [SHAPE_BLOB, PATH_BLOB] {
@@ -24,7 +24,7 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             blob: registry.intern(blob).0,
             codec,
         };
-        codec_api::register(&registry, &mut *registry, &name).map_err(|s| {
+        codec_api::register(&codecs, &mut *registry, &name).map_err(|s| {
             ModuleError::Failed(format!("registering the codec of {blob} failed with {s}"))
         })?;
     }

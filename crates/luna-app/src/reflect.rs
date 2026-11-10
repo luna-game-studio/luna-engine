@@ -6,8 +6,8 @@
 //! take the name or the number.
 
 use luna_ecs::{
-    ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, FieldHint, ScalarKind, Symbol, Unit,
-    Registry,
+    ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, FieldHint, Registry, ScalarKind, Symbol,
+    Unit,
 };
 use serde_json::{Map, Value, json};
 
@@ -37,7 +37,11 @@ fn check_len(desc: &ComponentDesc, len: usize) -> Result<(), ReflectError> {
 }
 
 /// Reads a component's bytes as a JSON object of its fields, symbols named from `registry`.
-pub fn read(registry: &Registry, desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
+pub fn read(
+    registry: &Registry,
+    desc: &ComponentDesc,
+    bytes: &[u8],
+) -> Result<Value, ReflectError> {
     read_in(Some(registry), desc, bytes)
 }
 

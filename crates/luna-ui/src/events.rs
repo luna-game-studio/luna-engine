@@ -8,7 +8,9 @@
 //! by the layout pass in tree order, before the coalesced flush. Raw component writes never emit
 //! immediate events; the `luna_ui` setters emit what the same change in Godot emits.
 
-use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Missed, Registry};
+use luna_ecs::{
+    ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Missed, Registry,
+};
 
 use crate::*;
 

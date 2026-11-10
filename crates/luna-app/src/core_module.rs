@@ -1,6 +1,6 @@
 //! The core module: module management and generic ECS access by component name.
 
-use luna_ecs::{Access, ComponentId, Stage, Registry};
+use luna_ecs::{Access, ComponentId, Registry, Stage};
 use serde_json::{Value, json};
 
 use crate::reflect;

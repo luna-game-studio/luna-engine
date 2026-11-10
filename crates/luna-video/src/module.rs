@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, Entity, QueryState, Stage, SystemDesc, Registry, component};
+use luna_ecs::{ChangeCursor, Entity, QueryState, Registry, Stage, SystemDesc, component};
 use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
 use luna_ui::draw::{PIXELS_BLOB, UiTexture, spawn_texture};
 use luna_ui::{UI, UiVideo, UiVideoStream};
@@ -80,14 +80,14 @@ impl Module for VideoModule {
         let players = Arc::new(Mutex::new(Players::new(ctx.registry())));
         // Without `luna.assets` there is nothing to import into, so it is no dependency.
         let registry = ctx.registry();
-        if let Some(registry) = luna_app::provided_api(registry, importer_api::NAME) {
+        if let Some(importers) = luna_app::provided_api(registry, importer_api::NAME) {
             let name = ImporterName {
                 extension: registry.intern("ogv").0,
                 importer: registry.intern(OGV_IMPORTER).0,
                 version: OGV_IMPORTER_VERSION,
                 settings: u32::MAX,
             };
-            importer_api::register(&registry, registry, &name).map_err(|s| {
+            importer_api::register(&importers, registry, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.ogv` importer: {s}"))
             })?;
         }
@@ -357,7 +357,10 @@ impl Players {
 fn drop_player(registry: &mut Registry, p: Entity, old: Player) {
     if let Some(t) = old.texture {
         registry.despawn(t);
-        if let Some(v) = registry.get_mut::<UiVideo>(p).filter(|v| v.texture == Some(t)) {
+        if let Some(v) = registry
+            .get_mut::<UiVideo>(p)
+            .filter(|v| v.texture == Some(t))
+        {
             v.texture = None;
         }
     }

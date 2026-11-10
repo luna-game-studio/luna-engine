@@ -236,7 +236,10 @@ pub fn flow_lines(registry: &Registry, e: Entity) -> Option<(usize, usize)> {
     let Some(Arranger::Flow(f)) = Arranger::of(registry, e) else {
         return None;
     };
-    let kids: Vec<Kid> = arranged(registry, e).iter().map(|&k| kid(registry, k)).collect();
+    let kids: Vec<Kid> = arranged(registry, e)
+        .iter()
+        .map(|&k| kid(registry, k))
+        .collect();
     let len = registry.get::<UiRect>(e).map_or(0.0, |r| r.size[f.axis()]);
     let (lines, _) = f.lines(len as i32, &Flow::mins(&kids), &kids);
     Some((lines.len(), lines[0].count))

@@ -20,7 +20,11 @@ fn a_change_reader_sees_inserts_writes_removals_and_despawns_of_its_component_on
     let pos = registry.register::<Pos>();
     let early = registry.spawn((Pos { x: 0.0 },));
     let mut cursor = registry.track_changes(pos);
-    assert_eq!(read(&registry, &mut cursor), vec![], "starts at the log's end");
+    assert_eq!(
+        read(&registry, &mut cursor),
+        vec![],
+        "starts at the log's end"
+    );
 
     let a = registry.spawn((Pos { x: 1.0 }, Vel { x: 1.0 }));
     let b = registry.spawn((Vel { x: 2.0 },));
@@ -51,7 +55,9 @@ fn a_change_reader_sees_rows_handed_out_by_writing_queries_but_not_by_reading_on
         .collect();
     let mut cursor = registry.track_changes(pos);
 
-    registry.query::<(&Pos, &Vel)>().for_each(&mut registry, |_| {});
+    registry
+        .query::<(&Pos, &Vel)>()
+        .for_each(&mut registry, |_| {});
     assert_eq!(read(&registry, &mut cursor), vec![]);
 
     registry

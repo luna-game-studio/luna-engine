@@ -49,8 +49,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    CORE, ChangeCursor, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, QueryState, Stage,
-    SystemDesc, Registry, component,
+    CORE, ChangeCursor, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, QueryState,
+    Registry, Stage, SystemDesc, component,
 };
 
 /// Name of the scene module.
@@ -299,7 +299,10 @@ impl Module for SceneModule {
         ctx.system(
             propagate_desc(Stage::PostUpdate, &[]),
             move |registry, _: &mut QueryState<()>| {
-                propagate(registry, &mut s.lock().unwrap_or_else(PoisonError::into_inner));
+                propagate(
+                    registry,
+                    &mut s.lock().unwrap_or_else(PoisonError::into_inner),
+                );
             },
         )?;
 

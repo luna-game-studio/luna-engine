@@ -46,8 +46,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, SlotOwner};
 use luna_ecs::{
-    CORE, ChangeCursor, Disabled, Entity, FIXED_ANCHOR, FixedTime, Prefab, QueryState, Stage,
-    SystemDesc, Registry, component,
+    CORE, ChangeCursor, Disabled, Entity, FIXED_ANCHOR, FixedTime, Prefab, QueryState, Registry,
+    Stage, SystemDesc, component,
 };
 use luna_physics::body::{
     Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
@@ -374,7 +374,11 @@ pub fn spawn_shape(registry: &mut Registry, shape: &ShapeRef) -> Entity {
 
 /// Spawns a shape entity holding `shape` as the last child of `owner`, so despawning the owner
 /// frees it.
-pub(crate) fn spawn_owned_shape(registry: &mut Registry, shape: &ShapeRef, owner: Entity) -> Entity {
+pub(crate) fn spawn_owned_shape(
+    registry: &mut Registry,
+    shape: &ShapeRef,
+    owner: Entity,
+) -> Entity {
     let e = spawn_shape(registry, shape);
     registry
         .attach(e, owner, None)
@@ -607,10 +611,10 @@ impl Physics {
         }
         let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
         let contacts = Arc::new(events::Contacts::new(max_bodies));
-        let mut registry = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
-        registry.set_contact_listener(Some(contacts.clone()));
+        let mut world = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
+        world.set_contact_listener(Some(contacts.clone()));
         Ok(Physics {
-            registry,
+            world,
             collision_steps: 1,
             paused: false,
             settings: None,
@@ -1065,7 +1069,7 @@ pub fn body_info(registry: &Registry, entity: Entity) -> Result<BodyInfo, String
     let id = entity_body(registry, entity)?;
     let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let b = physics
-        .registry
+        .world
         .body(id)
         .ok_or_else(|| format!("entity {} has no physics body", entity.to_bits()))?;
     let mp = b.motion_properties();
@@ -1481,7 +1485,9 @@ pub fn sync_in(registry: &mut Registry) {
     };
     let edited = edited_shapes(registry, &mut physics);
     let mut changed = std::mem::take(&mut physics.pending);
-    if read_logs(registry, &mut physics, |_, log| changed.extend_from_slice(log)) {
+    if read_logs(registry, &mut physics, |_, log| {
+        changed.extend_from_slice(log)
+    }) {
         changed.sort_unstable_by_key(|e| e.to_bits());
         changed.dedup();
         sync_entities(registry, &mut physics, &changed);
@@ -1566,7 +1572,11 @@ fn track_logs(registry: &mut Registry) -> [ChangeCursor; 6] {
 /// Hands each log's entities since its cursor to `read` with the log's index (`Transform`,
 /// `RigidBody`, `Velocity`, `PhysicsBody`, `Prefab`, `Disabled`), moving the cursors to the logs' ends. False when there
 /// are no cursors or a log dropped entries they had not read.
-fn read_logs(registry: &Registry, physics: &mut Physics, mut read: impl FnMut(usize, &[Entity])) -> bool {
+fn read_logs(
+    registry: &Registry,
+    physics: &mut Physics,
+    mut read: impl FnMut(usize, &[Entity]),
+) -> bool {
     let Some(cursors) = &mut physics.cursors else {
         return false;
     };
@@ -1749,7 +1759,7 @@ fn create_bodies(registry: &mut Registry, physics: &mut Physics, mut new: Vec<En
     physics.objects.joint_sync.bodies_added |= !created.is_empty();
     let state = physics.world.add_bodies_prepare(&created);
     physics
-        .registry
+        .world
         .add_bodies_finalize(state, Activation::Activate);
 }
 
@@ -1841,7 +1851,7 @@ fn apply_changes(registry: &mut Registry, physics: &mut Physics, changes: Vec<Ch
                 physics.synced[c.id.index() as usize].1 = (lin.to_array(), ang.to_array());
             }
             physics
-                .registry
+                .world
                 .set_linear_and_angular_velocity(c.id, lin, ang);
         }
         let Some(pose) = c.pose else {
@@ -1855,7 +1865,7 @@ fn apply_changes(registry: &mut Registry, physics: &mut Physics, changes: Vec<Ch
             Quat::from_array(pose.1).normalize(),
         );
         let kinematic = physics
-            .registry
+            .world
             .body(c.id)
             .is_some_and(|b| b.motion_type() == MotionType::Kinematic);
         if kinematic {
@@ -1863,7 +1873,7 @@ fn apply_changes(registry: &mut Registry, physics: &mut Physics, changes: Vec<Ch
             physics.kinematic_targets.push((c.id, position, rotation));
         } else {
             physics
-                .registry
+                .world
                 .set_position_and_rotation(c.id, position, rotation, Activation::Activate);
         }
     }

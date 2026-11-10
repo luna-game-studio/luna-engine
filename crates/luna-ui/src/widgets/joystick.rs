@@ -8,7 +8,7 @@
 //! the finger goes past the clamp zone inside the control. The state is `UiJoystickState`,
 //! written by `luna.ui`; the base rests at `initial_offset_ratio` of the size.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_TOUCH, InputEvent};
 
 use crate::draw::DrawList;
@@ -168,7 +168,13 @@ fn signal(registry: &mut Registry, kind: &str, e: Entity, cause: u32, f: Option<
 }
 
 /// Moves the tip toward `p` (Godot's `_update_joystick`).
-fn update(registry: &mut Registry, e: Entity, j: &UiJoystick, s: &mut UiJoystickState, p: [f32; 2]) {
+fn update(
+    registry: &mut Registry,
+    e: Entity,
+    j: &UiJoystick,
+    s: &mut UiJoystickState,
+    p: [f32; 2],
+) {
     let mut offset = [p[0] - s.base[0], p[1] - s.base[1]];
     let mut length = offset[0].hypot(offset[1]);
     let dir = if length > 0.0 {
@@ -205,8 +211,10 @@ pub(crate) fn touch(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f32
     if r.kind != INPUT_TOUCH {
         return false;
     }
-    let (Some(&j), Some(&state)) = (registry.get::<UiJoystick>(e), registry.get::<UiJoystickState>(e))
-    else {
+    let (Some(&j), Some(&state)) = (
+        registry.get::<UiJoystick>(e),
+        registry.get::<UiJoystickState>(e),
+    ) else {
         return false;
     };
     let Some(p) = input::local_point(registry, e, at) else {
@@ -310,10 +318,14 @@ pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
 /// The base's and the tip's style boxes, under the node's own drawing; nothing while
 /// `VISIBILITY_WHEN_TOUCHED` and not pressed.
 pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
-    let (Some(j), Some(s)) = (registry.get::<UiJoystick>(e), registry.get::<UiJoystickState>(e)) else {
+    let (Some(j), Some(s)) = (
+        registry.get::<UiJoystick>(e),
+        registry.get::<UiJoystickState>(e),
+    ) else {
         return vec![];
     };
-    if registry.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed {
+    if registry.get::<UiNode>(e).is_none() || j.visibility == VISIBILITY_WHEN_TOUCHED && !s.pressed
+    {
         return vec![];
     }
     let mut l = DrawList::new();

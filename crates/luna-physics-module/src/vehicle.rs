@@ -483,7 +483,10 @@ pub fn curves_from_bytes(bytes: &[u8]) -> Result<Vec<LinearCurve>, String> {
 }
 
 fn curves_of(registry: &Registry, e: Entity) -> Result<Vec<LinearCurve>, String> {
-    match registry.blob_id(CURVES_BLOB).and_then(|b| registry.blob(e, b)) {
+    match registry
+        .blob_id(CURVES_BLOB)
+        .and_then(|b| registry.blob(e, b))
+    {
         Some(bytes) => {
             curves_from_bytes(bytes).map_err(|err| format!("entity {}: {err}", e.to_bits()))
         }
@@ -714,8 +717,10 @@ fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
         registry.register::<VehicleWheel>(),
         registry.register::<Hierarchy>(),
     ];
-    let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> = ids
+        .into_iter()
+        .map(|id| registry.track_changes(id))
+        .collect();
     let curves = registry.register_blob(CURVES_BLOB);
     cursors.push(registry.track_blob_changes(curves));
     cursors
@@ -1068,7 +1073,7 @@ pub(crate) fn prune(physics: &mut Physics) {
 
 fn vehicle_mut(physics: &mut Physics, id: ConstraintId) -> &mut VehicleConstraint {
     physics
-        .registry
+        .world
         .constraint_as_mut::<VehicleConstraint>(id)
         .expect("vehicles stay in the world")
 }
@@ -1352,7 +1357,11 @@ fn object(registry: &Registry, entity: Entity) -> Result<luna_app::SlotRef<Physi
 }
 
 /// Sets the driver input (see `VehicleInput`); takes effect at once.
-pub fn drive_vehicle(registry: &mut Registry, entity: Entity, input: VehicleInput) -> Result<(), String> {
+pub fn drive_vehicle(
+    registry: &mut Registry,
+    entity: Entity,
+    input: VehicleInput,
+) -> Result<(), String> {
     object(registry, entity)?;
     let ok = |x: f32, lo: f32| x.is_finite() && (lo..=1.0).contains(&x);
     if !(ok(input.forward, -1.0)
@@ -1383,11 +1392,11 @@ pub fn vehicle_wheels(registry: &Registry, entity: Entity) -> Result<Vec<WheelPo
     let physics = object(registry, entity)?;
     let o = &physics.objects.vehicles[&entity];
     let v = physics
-        .registry
+        .world
         .constraint_as::<VehicleConstraint>(o.id)
         .unwrap();
     let body = physics
-        .registry
+        .world
         .body(v.vehicle_body())
         .ok_or("the vehicle has no body")?;
     Ok((0..v.wheels().len())
@@ -1412,7 +1421,7 @@ pub fn vehicle_info(registry: &Registry, entity: Entity) -> Result<Value, String
     let o = &physics.objects.vehicles[&entity];
     let s = state(&physics.world, o.id);
     let v = physics
-        .registry
+        .world
         .constraint_as::<VehicleConstraint>(o.id)
         .unwrap();
     let body: BodyId = v.vehicle_body();

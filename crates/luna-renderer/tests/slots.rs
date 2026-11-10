@@ -67,7 +67,13 @@ fn buffer(registry: &mut Registry, size: u32, usage: u32) -> Entity {
     registry.spawn((GpuBuffer { size, usage },))
 }
 
-fn pass(registry: &mut Registry, slot: Slot, kind: u32, wgsl: &str, bindings: &[Binding]) -> Entity {
+fn pass(
+    registry: &mut Registry,
+    slot: Slot,
+    kind: u32,
+    wgsl: &str,
+    bindings: &[Binding],
+) -> Entity {
     let shader = spawn_shader(registry, wgsl);
     let slot = slot.symbol(registry);
     let pass = registry.spawn((RenderPass {

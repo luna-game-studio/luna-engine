@@ -14,7 +14,7 @@
 
 use std::sync::OnceLock;
 
-use luna_ecs::{Component, ComponentDesc, Entity, ScalarKind, Registry, component};
+use luna_ecs::{Component, ComponentDesc, Entity, Registry, ScalarKind, component};
 
 use crate::*;
 
@@ -630,7 +630,10 @@ pub(crate) fn row(registry: &Registry, e: Entity) -> UiTreeItem {
 
 /// The child items of item `e` in order (Godot's `get_children`).
 pub fn item_children(registry: &Registry, e: Entity) -> Vec<Entity> {
-    registry.children(e).filter(|&c| is_item(registry, c)).collect()
+    registry
+        .children(e)
+        .filter(|&c| is_item(registry, c))
+        .collect()
 }
 
 /// The parent item of item `e`; `None` for a root item (Godot's `get_parent`).
@@ -709,19 +712,29 @@ pub fn create_item_child(registry: &mut Registry, e: Entity, index: i32) -> Resu
 
 /// Appends item `child`, which must have no parent, to the children of item `parent` (Godot's
 /// `add_child`).
-pub fn add_item_child(registry: &mut Registry, parent: Entity, child: Entity) -> Result<(), String> {
+pub fn add_item_child(
+    registry: &mut Registry,
+    parent: Entity,
+    child: Entity,
+) -> Result<(), String> {
     if !is_item(registry, parent) || !is_item(registry, child) {
         return Err("both entities must be tree items".into());
     }
     if registry.parent(child).is_some() {
         return Err(format!("item {} has a parent already", child.to_bits()));
     }
-    registry.attach(child, parent, None).map_err(|e| e.to_string())
+    registry
+        .attach(child, parent, None)
+        .map_err(|e| e.to_string())
 }
 
 /// Takes item `child` and its subtree out of item `parent`'s children without despawning
 /// them (Godot's `remove_child`); the tree forgets any reference to them.
-pub fn remove_item_child(registry: &mut Registry, parent: Entity, child: Entity) -> Result<(), String> {
+pub fn remove_item_child(
+    registry: &mut Registry,
+    parent: Entity,
+    child: Entity,
+) -> Result<(), String> {
     if item_parent(registry, child) != Some(parent) {
         return Err(format!(
             "item {} is no child of {}",
@@ -1026,7 +1039,11 @@ pub(crate) fn emit(
 
 /// Collapses or expands item `e` (Godot's `set_collapsed`): a cursor inside its subtree moves
 /// to it (selecting it outside multi mode), then the tree emits `item_collapsed`.
-pub fn set_item_collapsed(registry: &mut Registry, e: Entity, collapsed: bool) -> Result<(), String> {
+pub fn set_item_collapsed(
+    registry: &mut Registry,
+    e: Entity,
+    collapsed: bool,
+) -> Result<(), String> {
     collapse(registry, e, collapsed, events::CAUSE_API)
 }
 
@@ -1211,7 +1228,12 @@ pub fn item_text(registry: &Registry, e: Entity, col: i32) -> Result<String, Str
 /// Sets the text of cell `col` of item `e` (Godot's `set_text`): a range cell's text lists
 /// its options (`label[:id],...`), which set its `min` and `max` to the ids' range and its
 /// step to 0.
-pub fn set_item_text(registry: &mut Registry, e: Entity, col: i32, text: &str) -> Result<(), String> {
+pub fn set_item_text(
+    registry: &mut Registry,
+    e: Entity,
+    col: i32,
+    text: &str,
+) -> Result<(), String> {
     let c = column_index(registry, e, col)?;
     let mut all = strings(registry, e, CELL_TEXT_BLOB, c + 1);
     if all[c] == text {
@@ -1352,7 +1374,12 @@ pub fn set_item_indeterminate(
 /// again when none is checked, else checked when any is. With `report` the tree emits
 /// `check_propagated_to_item` for `e`, then each item below it in pre-order, then each item
 /// above it from the nearest.
-pub fn propagate_check(registry: &mut Registry, e: Entity, col: i32, report: bool) -> Result<(), String> {
+pub fn propagate_check(
+    registry: &mut Registry,
+    e: Entity,
+    col: i32,
+    report: bool,
+) -> Result<(), String> {
     let (t, _) = tree_of(registry, e)?;
     let checked = item_cell(registry, e, col)?.checked;
     let note = |registry: &mut Registry, x: Entity| {
@@ -1413,7 +1440,12 @@ pub fn propagate_check(registry: &mut Registry, e: Entity, col: i32, report: boo
 
 /// Sets the value of range cell `col` of item `e`, snapped to its step (when above 0) and
 /// clamped to its range (Godot's `set_range`).
-pub fn set_item_range(registry: &mut Registry, e: Entity, col: i32, value: f64) -> Result<(), String> {
+pub fn set_item_range(
+    registry: &mut Registry,
+    e: Entity,
+    col: i32,
+    value: f64,
+) -> Result<(), String> {
     edit_cell(registry, e, col, |c| {
         let mut v = value;
         if c.step > 0.0 {
@@ -1595,7 +1627,12 @@ pub fn set_tree_column(
 }
 
 /// Sets the title of column `col` of tree `t`.
-pub fn set_column_title(registry: &mut Registry, t: Entity, col: i32, title: &str) -> Result<(), String> {
+pub fn set_column_title(
+    registry: &mut Registry,
+    t: Entity,
+    col: i32,
+    title: &str,
+) -> Result<(), String> {
     let c = tree_column_index(registry, t, col)?;
     let mut all = strings(registry, t, COLUMN_TITLES_BLOB, c + 1);
     all[c] = title.to_string();

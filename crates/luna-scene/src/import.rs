@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use luna_app::{ApiRegistry, CapError};
-use luna_ecs::{Entity, SNAPSHOT_FORMAT, Registry};
+use luna_ecs::{Entity, Registry, SNAPSHOT_FORMAT};
 use luna_format::{Document, Line, Op, Section, Value};
 
 use crate::assets::{ASSETS, Asset, AssetSettings, DEPS_BLOB, Import, SOURCE_BLOB};
@@ -237,7 +237,10 @@ fn settings(
         }
         return Ok((None, preset));
     };
-    Ok((Some(read_settings(registry, component, &lines, file)?), preset))
+    Ok((
+        Some(read_settings(registry, component, &lines, file)?),
+        preset,
+    ))
 }
 
 /// The `[importer <name>]` sections that give an importer's defaults, `[when]` sections applied
@@ -626,7 +629,8 @@ fn import_one(
                         source: Some(source),
                         settings: scratch.settings,
                     };
-                    let ran = api.call::<Import, Empty>(0, ApiRegistry::Exclusive(registry), &input);
+                    let ran =
+                        api.call::<Import, Empty>(0, ApiRegistry::Exclusive(registry), &input);
                     let output = match ran {
                         Ok(_) => save(registry, fresh).map_err(|e| CapError::Failed(e.to_string())),
                         Err(s) => Err(CapError::from_status(

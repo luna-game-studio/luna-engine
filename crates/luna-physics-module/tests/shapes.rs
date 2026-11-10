@@ -32,7 +32,7 @@ fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
     let id = BodyId::new(bits as u32, (bits >> 32) as u32);
     f(luna_physics_module::physics_of(&app.registry)
         .unwrap()
-        .registry
+        .world
         .body(id)
         .unwrap())
 }

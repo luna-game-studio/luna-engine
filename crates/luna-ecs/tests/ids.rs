@@ -3,7 +3,7 @@
 
 use luna_ecs::{
     Access, ChannelDesc, Component, ComponentDesc, Entity, EventCursor, FieldDesc, QueryDesc,
-    ScalarKind, Registry, component,
+    Registry, ScalarKind, component,
 };
 
 /// Entity counts shrink under Miri but still span several chunks per table.
@@ -77,7 +77,9 @@ fn linked_spawns(threads: usize) -> Vec<(Entity, u32, Entity)> {
         let mut links = Vec::new();
         registry
             .query::<(Entity, &Link)>()
-            .for_each(&mut registry, |(e, l)| links.push((e, l.row, l.to.unwrap())));
+            .for_each(&mut registry, |(e, l)| {
+                links.push((e, l.row, l.to.unwrap()))
+            });
         for &(e, row, to) in &links {
             let back = registry
                 .get::<Link>(to)

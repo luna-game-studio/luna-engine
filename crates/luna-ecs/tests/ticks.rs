@@ -1,5 +1,5 @@
 use luna_ecs::{
-    Access, ChangeCursor, ChangeKind, ComponentDesc, Entity, QueryDesc, Schedule, Stage, Registry,
+    Access, ChangeCursor, ChangeKind, ComponentDesc, Entity, QueryDesc, Registry, Schedule, Stage,
     component,
 };
 
@@ -108,7 +108,8 @@ fn change_logs_record_the_kind_of_each_change() {
     registry.remove::<Pos>(a);
     let b = registry.spawn((Pos { x: 0.0 },));
     registry.despawn(b);
-    let kinds: Vec<(Entity, ChangeKind)> = registry.read_change_kinds(&mut cursor).unwrap().collect();
+    let kinds: Vec<(Entity, ChangeKind)> =
+        registry.read_change_kinds(&mut cursor).unwrap().collect();
     assert_eq!(
         kinds,
         vec![

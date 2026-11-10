@@ -1,6 +1,6 @@
 use luna_ecs::{
     BlobId, ChangeCursor, ChannelId, Component, Entity, EventCursor, Hierarchy, QueryState,
-    ScalarKind, Symbol, Registry, component,
+    Registry, ScalarKind, Symbol, component,
 };
 
 use crate::TimerFired;
@@ -354,8 +354,9 @@ impl Seen<'_> {
 
 /// Whether `e` holds a tag in `root`'s subtree, spilled tags included.
 fn tagged(registry: &Registry, e: Entity, root: u32) -> bool {
-    crate::tags_of(registry, e)
-        .any(|t| std::iter::successors(Some(t), |&s| registry.symbol_parent(s)).any(|s| s.0 == root))
+    crate::tags_of(registry, e).any(|t| {
+        std::iter::successors(Some(t), |&s| registry.symbol_parent(s)).any(|s| s.0 == root)
+    })
 }
 
 /// Whether the field compare of `t` holds on `e`.
@@ -577,7 +578,8 @@ impl Watch {
             .iter()
             .find(|f| f.kind == ScalarKind::Entity)
             .map(|f| f.offset as usize);
-        self.channels.push((symbol, registry.channel_cursor(id), at));
+        self.channels
+            .push((symbol, registry.channel_cursor(id), at));
     }
 }
 

@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_text::{
     CodeOptions, DelimiterKind, MultilineBuffer, MultilineEdit, SelectionMode, TextEvent,
 };

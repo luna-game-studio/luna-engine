@@ -30,7 +30,9 @@ mod windows;
 
 use std::collections::HashMap;
 
-use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Symbol, Registry};
+use luna_ecs::{
+    ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Registry, Symbol,
+};
 use luna_platform_module::{
     INPUT_ACCESSIBILITY, INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS,
     INPUT_GAMEPAD_BUTTON, INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY,
@@ -271,7 +273,10 @@ fn deliver(registry: &mut Registry, _commands: &mut Commands, target: Entity, ev
         }
         // Gestures are not pointer events: a stopping node never consumes them.
         let gesture = matches!(ev.record.kind, INPUT_PAN | INPUT_MAGNIFY);
-        let force_pass = scroll && registry.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
+        let force_pass = scroll
+            && registry
+                .get::<UiMouse>(n)
+                .is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !gesture && !force_pass {
             return true;
         }
@@ -318,8 +323,9 @@ impl Router {
 
     /// The native window the records come from; none for the main window.
     fn native(&self, registry: &Registry) -> Option<Entity> {
-        Entity::from_bits(self.source)
-            .filter(|&w| self.source != 0 && registry.contains(w) && overlay::is_native(registry, w))
+        Entity::from_bits(self.source).filter(|&w| {
+            self.source != 0 && registry.contains(w) && overlay::is_native(registry, w)
+        })
     }
 
     /// The node under `at` (screen units): in the native window the records come from, else
@@ -375,24 +381,28 @@ impl Router {
         let handled = handled::read(registry, &mut self.handled);
         // Each frame's records start in the main window.
         self.source = 0;
-        events::dispatch(registry, inputs, |registry, commands, (seq, record, payload)| {
-            let mut routed = record;
-            if record.kind == INPUT_WINDOW {
-                self.source = record.id;
-            } else if let Some(w) = self.native(registry) {
-                overlay::to_screen(registry, w, &mut routed);
-            }
-            if self.source != 0 && self.native(registry).is_none() {
-                // A window that closed since: its records reach no node.
-                let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
-                sent.expect("UnhandledInput records fit their channel");
-            } else if handled.contains(&seq) {
-                self.skip(registry, root, &routed);
-            } else if !self.route(registry, commands, root, seq, &routed, &payload) {
-                let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
-                sent.expect("UnhandledInput records fit their channel");
-            }
-        });
+        events::dispatch(
+            registry,
+            inputs,
+            |registry, commands, (seq, record, payload)| {
+                let mut routed = record;
+                if record.kind == INPUT_WINDOW {
+                    self.source = record.id;
+                } else if let Some(w) = self.native(registry) {
+                    overlay::to_screen(registry, w, &mut routed);
+                }
+                if self.source != 0 && self.native(registry).is_none() {
+                    // A window that closed since: its records reach no node.
+                    let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
+                    sent.expect("UnhandledInput records fit their channel");
+                } else if handled.contains(&seq) {
+                    self.skip(registry, root, &routed);
+                } else if !self.route(registry, commands, root, seq, &routed, &payload) {
+                    let sent = registry.send_event(self.unhandled, record_bytes(&record), &payload);
+                    sent.expect("UnhandledInput records fit their channel");
+                }
+            },
+        );
         self.drag.seen = dnd::dragging(registry);
         self.tooltip_tick(registry);
         widgets::spin_box::tick(registry);
@@ -546,7 +556,8 @@ impl Router {
                 let to = self
                     .native(registry)
                     .or_else(|| overlay::focused_window(registry));
-                self.keys.route(registry, to.unwrap_or(root), seq, r, payload)
+                self.keys
+                    .route(registry, to.unwrap_or(root), seq, r, payload)
             }
             _ => false,
         }
@@ -574,7 +585,12 @@ impl Router {
     }
 
     /// Hovers the node under the pointer and returns it.
-    fn update_hover(&mut self, registry: &mut Registry, root: Entity, cause: u32) -> Option<Entity> {
+    fn update_hover(
+        &mut self,
+        registry: &mut Registry,
+        root: Entity,
+        cause: u32,
+    ) -> Option<Entity> {
         let at = self.at(registry, root);
         let window = match self.native(registry) {
             Some(w) => Some((w, windows::in_content(registry, w, at))),
@@ -678,7 +694,8 @@ impl Router {
             } else {
                 ARROW
             };
-            if shape != ARROW || hit::filter(registry, c) == MOUSE_STOP || hit::is_top(registry, c) {
+            if shape != ARROW || hit::filter(registry, c) == MOUSE_STOP || hit::is_top(registry, c)
+            {
                 return shape;
             }
             match tree::parent(registry, c) {

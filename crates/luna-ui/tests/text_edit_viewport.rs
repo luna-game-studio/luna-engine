@@ -51,7 +51,10 @@ fn v(ui: &mut UiTestApp, e: Entity) -> f64 {
 }
 
 fn caret(ui: &mut UiTestApp, e: Entity) -> (usize, usize) {
-    text_edit(ui.registry(), e, |t| (t.caret_line(0), t.caret_wrap_index(0))).unwrap()
+    text_edit(ui.registry(), e, |t| {
+        (t.caret_line(0), t.caret_wrap_index(0))
+    })
+    .unwrap()
 }
 
 /// Moves the main caret to `line`, keeping its x on row `wrap` (Godot's `set_caret_line`

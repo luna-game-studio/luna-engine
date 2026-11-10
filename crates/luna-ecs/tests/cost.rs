@@ -8,7 +8,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use luna_ecs::{Component, Entity, Schedule, Stage, Registry, component};
+use luna_ecs::{Component, Entity, Registry, Schedule, Stage, component};
 
 component! { pub struct Pos { pub x: f32 } }
 component! { pub struct Vel { pub x: f32 } }

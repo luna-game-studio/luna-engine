@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use luna_app::reflect;
 use luna_ecs::{
     Access, Commands, ComponentDesc, ComponentFlags, ComponentId, Entity, QueryDesc, QueryState,
-    RawChunk, Stage, SystemDesc, Registry,
+    RawChunk, Registry, Stage, SystemDesc,
 };
 
 use crate::module::{
@@ -435,7 +435,12 @@ pub unsafe extern "C" fn luna_component_describe(
     id: u32,
     out: *mut LunaBuf,
 ) -> LunaStatus {
-    guard(|| put_json(out, &reflect::describe(desc(&self::app(app)?.registry, id)?)))
+    guard(|| {
+        put_json(
+            out,
+            &reflect::describe(desc(&self::app(app)?.registry, id)?),
+        )
+    })
 }
 
 /// Spawns an entity with `count` components; `data` holds their bytes back to back in `ids`
@@ -826,8 +831,8 @@ pub unsafe extern "C" fn luna_system_register(
     guard(|| {
         let app = self::app(app)?;
         let json = json_arg(desc, desc_len, "desc")?;
-        let desc =
-            luna_app::parse_system(&mut app.registry, &json).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        let desc = luna_app::parse_system(&mut app.registry, &json)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         for id in declared_writes(&desc) {
             if let Some(why) = write_denied(&app.registry, id) {
                 return err(

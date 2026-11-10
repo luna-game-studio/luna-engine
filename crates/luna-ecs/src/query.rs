@@ -2,8 +2,8 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
 use crate::hierarchy::{DISABLED, PREFAB};
-use crate::schedule::Need;
 use crate::registry::MAX_TICK_AGE;
+use crate::schedule::Need;
 use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, Registry};
 
 /// One term of a query: what a row hands to the caller.
@@ -609,12 +609,14 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     pub fn without<T: Component>(mut self) -> Self {
-        self.pending.push((Filter::Without, Registry::register::<T>));
+        self.pending
+            .push((Filter::Without, Registry::register::<T>));
         self
     }
 
     pub fn changed<T: Component>(mut self) -> Self {
-        self.pending.push((Filter::Changed, Registry::register::<T>));
+        self.pending
+            .push((Filter::Changed, Registry::register::<T>));
         self
     }
 
@@ -786,7 +788,11 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// Hands each run of consecutive matching rows to `f` as slices, one per term. Every row
     /// handed out in a `&mut [T]` slice counts as written.
-    pub fn for_each_chunk(&mut self, registry: &mut Registry, mut f: impl for<'a> FnMut(Q::Slice<'a>)) {
+    pub fn for_each_chunk(
+        &mut self,
+        registry: &mut Registry,
+        mut f: impl for<'a> FnMut(Q::Slice<'a>),
+    ) {
         self.serial(registry, &mut |p, terms, run, access, _| {
             let fetch = Q::fetch(&mut terms.iter());
             // SAFETY: single-threaded, spans in bounds, access validated at construction.

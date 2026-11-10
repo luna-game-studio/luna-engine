@@ -155,7 +155,10 @@ fn the_step_capability_runs_whole_fixed_steps_through_the_schedule() {
     // Still paused afterwards.
     let y = app.registry.get::<Transform>(ball).unwrap().translation[1];
     app.update();
-    assert_eq!(app.registry.get::<Transform>(ball).unwrap().translation[1], y);
+    assert_eq!(
+        app.registry.get::<Transform>(ball).unwrap().translation[1],
+        y
+    );
 }
 
 #[test]

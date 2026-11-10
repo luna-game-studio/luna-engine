@@ -14,7 +14,7 @@
 //! submenu, `ui_left` closes one, `ui_accept` and a button release activate an item, typed
 //! characters search item texts, and pointer motion highlights the item under it.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform::InputEvent as Device;
 use luna_platform_module::{
     INPUT_GAMEPAD_AXIS, INPUT_GAMEPAD_BUTTON, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED,
@@ -345,7 +345,9 @@ fn item_of(registry: &Registry, i: Entity) -> UiMenuItem {
 
 /// Whether `m` is a popup menu window.
 pub fn is_menu(registry: &Registry, m: Entity) -> bool {
-    registry.contains(m) && registry.get::<UiMenu>(m).is_some() && registry.get::<UiNode>(m).is_some()
+    registry.contains(m)
+        && registry.get::<UiMenu>(m).is_some()
+        && registry.get::<UiNode>(m).is_some()
 }
 
 /// The items of popup menu `m`, in order (Godot's item indices).
@@ -438,7 +440,12 @@ pub fn add_check_item(
 }
 
 /// Adds a separator, labelled by `text` when not empty; its id stays `id` (Godot keeps -1).
-pub fn add_separator(registry: &mut Registry, m: Entity, text: &str, id: i64) -> Result<Entity, String> {
+pub fn add_separator(
+    registry: &mut Registry,
+    m: Entity,
+    text: &str,
+    id: i64,
+) -> Result<Entity, String> {
     menu_of(registry, m)?;
     let i = spawn(registry, "menu_item", Some(m))?;
     let it = registry.get_mut::<UiMenuItem>(i).unwrap();
@@ -474,7 +481,9 @@ pub fn remove_item(registry: &mut Registry, m: Entity, index: usize) -> Result<(
     let i = *items
         .get(index)
         .ok_or_else(|| format!("menu {} has no item {index}", m.to_bits()))?;
-    if let Some(s) = item_of(registry, i).submenu.filter(|&s| registry.contains(s))
+    if let Some(s) = item_of(registry, i)
+        .submenu
+        .filter(|&s| registry.contains(s))
         && let Some(w) = registry.get_mut::<UiWindow>(s)
         && w.owner == Some(i)
     {
@@ -503,7 +512,11 @@ pub fn item_index(registry: &Registry, m: Entity, id: i64) -> Option<usize> {
 
 /// Highlights item `index` of `m` (`None` clears), emitting nothing (Godot's
 /// `set_focused_item`).
-pub fn set_focused_item(registry: &mut Registry, m: Entity, index: Option<usize>) -> Result<(), String> {
+pub fn set_focused_item(
+    registry: &mut Registry,
+    m: Entity,
+    index: Option<usize>,
+) -> Result<(), String> {
     menu_of(registry, m)?;
     let n = menu_items(registry, m).len();
     let focused = match index {
@@ -691,7 +704,8 @@ fn item_min(registry: &Registry, i: Entity, _width: f32) -> [f32; 2] {
         return [0.0; 2];
     };
     let g = Gutters::of(registry, m, &[i]);
-    let w = g.start + g.width() + body_width(registry, m, i, &g) + accel_width(registry, i, &g) + g.end;
+    let w =
+        g.start + g.width() + body_width(registry, m, i, &g) + accel_width(registry, i, &g) + g.end;
     [w, item_height(registry, m, i) + g.v_sep as f32]
 }
 
@@ -826,7 +840,8 @@ fn binding_text(binding: &str) -> String {
 fn accel_text(registry: &mut Registry, it: &UiMenuItem) -> String {
     if let Some(s) = it.shortcut.filter(|&s| registry.contains(s)) {
         let blob = registry.register_blob(input::SHORTCUT_EVENTS);
-        let events = String::from_utf8_lossy(registry.blob(s, blob).unwrap_or_default()).into_owned();
+        let events =
+            String::from_utf8_lossy(registry.blob(s, blob).unwrap_or_default()).into_owned();
         return events
             .lines()
             .map(str::trim)
@@ -851,13 +866,20 @@ fn highlighted(s: &UiMenuState, x: usize) -> bool {
 }
 
 /// Keeps item `i`'s label parts: their text, colour and place in the row.
-fn sync_item(registry: &mut Registry, m: Entity, i: Entity, x: usize, g: &Gutters, s: &UiMenuState) {
+fn sync_item(
+    registry: &mut Registry,
+    m: Entity,
+    i: Entity,
+    x: usize,
+    g: &Gutters,
+    s: &UiMenuState,
+) {
     let it = item_of(registry, i);
     let text_id = registry.register_blob(TEXT_BLOB);
-    let label =
-        part(registry, i, ITEM_TEXT_PART).unwrap_or_else(|| spawn_part(registry, i, ITEM_TEXT_PART));
-    let accel =
-        part(registry, i, ITEM_ACCEL_PART).unwrap_or_else(|| spawn_part(registry, i, ITEM_ACCEL_PART));
+    let label = part(registry, i, ITEM_TEXT_PART)
+        .unwrap_or_else(|| spawn_part(registry, i, ITEM_TEXT_PART));
+    let accel = part(registry, i, ITEM_ACCEL_PART)
+        .unwrap_or_else(|| spawn_part(registry, i, ITEM_ACCEL_PART));
     let title = registry.blob(i, text_id).unwrap_or_default().to_vec();
     if registry.blob(label, text_id) != Some(&title[..]) {
         registry.set_blob(label, text_id, title.clone());
@@ -992,7 +1014,9 @@ pub(crate) fn sync(registry: &mut Registry) {
         let s = state(registry, m);
         for (x, &i) in items.iter().enumerate() {
             sync_item(registry, m, i, x, &g, &s);
-            if let Some(sub) = item_of(registry, i).submenu.filter(|&s| is_menu(registry, s))
+            if let Some(sub) = item_of(registry, i)
+                .submenu
+                .filter(|&s| is_menu(registry, s))
                 && registry
                     .get::<UiWindow>(sub)
                     .is_some_and(|w| w.owner != Some(i))
@@ -1111,7 +1135,11 @@ pub(crate) fn track(registry: &mut Registry) {
 
 /// Pops menu `m` up at its position, shrunk to its content (Godot's `_pre_popup`); `width` sets
 /// its width first (still at least its minimum).
-pub(crate) fn open_menu(registry: &mut Registry, m: Entity, width: Option<f32>) -> Result<(), String> {
+pub(crate) fn open_menu(
+    registry: &mut Registry,
+    m: Entity,
+    width: Option<f32>,
+) -> Result<(), String> {
     menu_of(registry, m)?;
     let u = *registry.get::<UiMenu>(m).unwrap();
     let w = registry.get_mut::<UiWindow>(m).unwrap();
@@ -1174,7 +1202,10 @@ fn has(r: [f32; 4], p: [f32; 2]) -> bool {
 fn activate_submenu(registry: &mut Registry, m: Entity, x: usize, by_keyboard: bool) {
     let items = menu_items(registry, m);
     let Some(&i) = items.get(x) else { return };
-    let Some(sub) = item_of(registry, i).submenu.filter(|&s| is_menu(registry, s)) else {
+    let Some(sub) = item_of(registry, i)
+        .submenu
+        .filter(|&s| is_menu(registry, s))
+    else {
         return;
     };
     if shown(registry, sub) {
@@ -1254,7 +1285,12 @@ fn hides_on(u: &UiMenu, it: &UiMenuItem) -> bool {
 /// first that keeps open for such items, then `m` unless it keeps open, then emits `id_pressed`
 /// (`item` the item, `i0` its id, `i1` its index). Check state is left alone. An option button
 /// owning `m` selects the item.
-pub fn activate_item(registry: &mut Registry, m: Entity, x: usize, cause: u32) -> Result<(), String> {
+pub fn activate_item(
+    registry: &mut Registry,
+    m: Entity,
+    x: usize,
+    cause: u32,
+) -> Result<(), String> {
     menu_of(registry, m)?;
     let items = menu_items(registry, m);
     let i = *items
@@ -1648,7 +1684,9 @@ fn motion(registry: &mut Registry, m: Entity, at: [f32; 2]) {
         }
     }
     if state(registry, m).focused == -1 && !has(area, at) {
-        let holder = parent_menu(registry, m).filter(|_| s.index >= 0).unwrap_or(m);
+        let holder = parent_menu(registry, m)
+            .filter(|_| s.index >= 0)
+            .unwrap_or(m);
         edit_state(registry, holder, |s| s.last_submenu_at = at);
         return;
     }

@@ -155,7 +155,8 @@ impl Glyphs {
             .collect();
         let mut seen = std::collections::HashSet::new();
         todo.retain(|&k| seen.insert(k));
-        let images = crate::layout::par_map_from(registry, 2, &todo, |k| luna_text::rasterize(db, &k));
+        let images =
+            crate::layout::par_map_from(registry, 2, &todo, |k| luna_text::rasterize(db, &k));
         let mut images: HashMap<GlyphKey, Option<luna_text::GlyphImage>> =
             todo.into_iter().zip(images).collect();
         for &key in keys {
@@ -374,7 +375,8 @@ impl Recipe {
 
 /// Node `e`'s glyphs when it shows text.
 pub(crate) fn text(registry: &Registry, e: Entity) -> Option<Text> {
-    let text = registry.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(registry, e);
+    let text =
+        registry.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(registry, e);
     if !text || crate::text::read(registry).is_none() {
         return None;
     }

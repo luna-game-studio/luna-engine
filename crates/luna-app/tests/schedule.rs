@@ -1,5 +1,5 @@
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{QueryState, Stage, SystemDesc, Registry, component};
+use luna_ecs::{QueryState, Registry, Stage, SystemDesc, component};
 use serde_json::{Value, json};
 
 thread_local! {
@@ -244,5 +244,8 @@ fn the_fixed_stages_run_once_per_update_in_a_headless_app() {
     assert_eq!(frame(&mut app), ["tick"]);
     assert_eq!(frame(&mut app), ["tick"]);
     let core = app.registry.find_singleton("luna.core").unwrap();
-    assert_eq!(app.registry.get::<luna_ecs::FixedTime>(core).unwrap().step, 2);
+    assert_eq!(
+        app.registry.get::<luna_ecs::FixedTime>(core).unwrap().step,
+        2
+    );
 }

@@ -65,7 +65,10 @@ pub(crate) fn set_state(registry: &mut Registry, e: Entity, bits: u32, on: bool)
 pub(crate) fn mode(registry: &Registry, e: Entity) -> u8 {
     let mut x = e;
     loop {
-        match registry.get::<UiFocus>(x).map_or(0, |f| f.behavior_recursive) {
+        match registry
+            .get::<UiFocus>(x)
+            .map_or(0, |f| f.behavior_recursive)
+        {
             FOCUS_BEHAVIOR_DISABLED => return FOCUS_NONE,
             FOCUS_BEHAVIOR_ENABLED => break,
             _ => match tree::parent(registry, x) {
@@ -109,9 +112,14 @@ pub fn release_focus(registry: &mut Registry, e: Entity) {
 }
 
 /// Takes the focus of `e`'s root for `e`; `hide` asks for a hidden focus style (a click).
-pub(crate) fn grab(registry: &mut Registry, e: Entity, hide: bool, cause: u32) -> Result<(), String> {
-    let root =
-        root_of(registry, e).ok_or_else(|| format!("entity {} is not in a UI tree", e.to_bits()))?;
+pub(crate) fn grab(
+    registry: &mut Registry,
+    e: Entity,
+    hide: bool,
+    cause: u32,
+) -> Result<(), String> {
+    let root = root_of(registry, e)
+        .ok_or_else(|| format!("entity {} is not in a UI tree", e.to_bits()))?;
     let hidden = hide && can_hide(registry);
     let old = registry
         .get::<UiWindowFocus>(root)
@@ -190,7 +198,8 @@ fn release(registry: &mut Registry, root: Entity, owner: Entity, cause: u32) {
 pub(crate) fn click(registry: &mut Registry, pressed: Entity, hovered: &[Entity], cause: u32) {
     let mut x = pressed;
     loop {
-        if matches!(mode(registry, x), FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(registry, x) {
+        if matches!(mode(registry, x), FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(registry, x)
+        {
             if hovered.contains(&x) {
                 let _ = grab(registry, x, true, cause);
             }

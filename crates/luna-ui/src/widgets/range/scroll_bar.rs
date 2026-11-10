@@ -1,7 +1,7 @@
 //! Scroll bars (`hscroll_bar`, `vscroll_bar`; Godot's ScrollBar): a grabber as long as the
 //! page over a track between two step buttons; dragged, paged, stepped and wheeled.
 
-use luna_ecs::{Entity, Symbol, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_platform_module::{
     INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL, InputEvent,
 };
@@ -321,7 +321,9 @@ pub(super) fn pointer(registry: &mut Registry, e: Entity, rec: &InputEvent, at: 
     let Some(&s) = registry.get::<UiScrollBar>(e) else {
         return false;
     };
-    let Ok(r) = model(registry, e) else { return false };
+    let Ok(r) = model(registry, e) else {
+        return false;
+    };
     let bar = Bar::of(registry, e, s.vertical);
     let ofs = input::local_point(registry, e, at).unwrap_or_default()[bar.axis] as f64;
     let cause = cause_of(rec);

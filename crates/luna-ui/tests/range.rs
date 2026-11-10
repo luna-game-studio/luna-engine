@@ -455,7 +455,11 @@ fn percentage_label(ui: &mut UiTestApp, p: Entity) -> Entity {
     let part = ui.registry().intern(PERCENTAGE_PART).0;
     tree::children(ui.registry(), p)
         .into_iter()
-        .find(|&c| ui.registry().get::<UiPart>(c).is_some_and(|x| x.part == part))
+        .find(|&c| {
+            ui.registry()
+                .get::<UiPart>(c)
+                .is_some_and(|x| x.part == part)
+        })
         .expect("a percentage label")
 }
 

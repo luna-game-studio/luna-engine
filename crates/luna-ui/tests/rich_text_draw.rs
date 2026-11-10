@@ -4,7 +4,7 @@
 //! layout in the background.
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, QueryState, Stage, SystemDesc, Registry};
+use luna_ecs::{Entity, QueryState, Registry, Stage, SystemDesc};
 use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, unpack_color,
 };

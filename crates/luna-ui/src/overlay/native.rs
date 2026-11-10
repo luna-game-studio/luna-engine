@@ -75,7 +75,9 @@ fn native_flags(w: &UiWindow) -> u32 {
 /// embedded (OS windows cannot be opened without the focus on every platform).
 fn wants(registry: &Registry, w: Entity, embed: bool) -> bool {
     registry.get::<UiWindow>(w).is_some_and(|x| {
-        is_shown(registry, w) && (x.force_native || !embed) && x.flags & WINDOW_MOUSE_PASSTHROUGH == 0
+        is_shown(registry, w)
+            && (x.force_native || !embed)
+            && x.flags & WINDOW_MOUSE_PASSTHROUGH == 0
     })
 }
 
@@ -102,7 +104,10 @@ pub(crate) fn sync(registry: &mut Registry) {
                 format: GpuTexture::RGBA8,
                 usage: GpuTexture::SAMPLED | GpuTexture::RENDER_TARGET,
             };
-            let present = match had.and_then(|n| n.present).filter(|&t| registry.contains(t)) {
+            let present = match had
+                .and_then(|n| n.present)
+                .filter(|&t| registry.contains(t))
+            {
                 Some(t) => {
                     set(registry, t, texture);
                     t
@@ -162,12 +167,15 @@ impl OsSizes {
     pub fn run(&mut self, registry: &mut Registry) {
         let changed = registry.read_changes(&mut self.0).map(<[Entity]>::to_vec);
         for e in changed.unwrap_or_default() {
-            let (Some(&n), Some(&os)) = (registry.get::<NativeWindow>(e), registry.get::<Window>(e))
+            let (Some(&n), Some(&os)) =
+                (registry.get::<NativeWindow>(e), registry.get::<Window>(e))
             else {
                 continue;
             };
             let size = [os.width, os.height];
-            let asked = registry.get::<UiWindow>(e).is_some_and(|w| w.size == n.size);
+            let asked = registry
+                .get::<UiWindow>(e)
+                .is_some_and(|w| w.size == n.size);
             if size != n.size && asked {
                 registry.get_mut::<UiWindow>(e).unwrap().size = size;
             }

@@ -238,7 +238,11 @@ fn keys_open_and_close_submenus_and_activation_closes_the_chain() {
     assert_eq!(focused_item(ui.registry(), m), Some(1));
     ui.action("ui_right");
     assert!(is_shown(ui.registry(), sub));
-    assert_eq!(focused_item(ui.registry(), sub), Some(0), "opened by keyboard");
+    assert_eq!(
+        focused_item(ui.registry(), sub),
+        Some(0),
+        "opened by keyboard"
+    );
     assert_eq!(focused_window(ui.registry()), Some(sub));
     ui.action("ui_left");
     ui.step();

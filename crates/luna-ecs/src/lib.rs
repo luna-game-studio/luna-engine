@@ -7,11 +7,11 @@ mod entity;
 mod event;
 mod hierarchy;
 mod query;
+mod registry;
 mod schedule;
 mod snapshot;
 mod symbol;
 mod table;
-mod registry;
 
 pub use commands::Commands;
 #[doc(hidden)]
@@ -26,10 +26,10 @@ pub use hierarchy::{Disabled, Hierarchy, Prefab};
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
+pub use registry::{BlobId, Bundle, ChangeCursor, ChangeKind, Registry};
 pub use schedule::{CORE, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
 pub use snapshot::SNAPSHOT_FORMAT;
 pub use symbol::Symbol;
-pub use registry::{BlobId, Bundle, ChangeCursor, ChangeKind, Registry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EcsError {

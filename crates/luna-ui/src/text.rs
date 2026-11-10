@@ -405,7 +405,11 @@ impl Default for StackedShadow {
 }
 
 /// Sets label settings `e`'s stacked outlines, innermost first.
-pub fn set_stacked_outlines(registry: &mut Registry, e: Entity, outlines: &[StackedOutline]) -> bool {
+pub fn set_stacked_outlines(
+    registry: &mut Registry,
+    e: Entity,
+    outlines: &[StackedOutline],
+) -> bool {
     let id = registry.register_blob(STACKED_OUTLINES_BLOB);
     let values = outlines
         .iter()
@@ -704,11 +708,12 @@ pub fn sync(registry: &mut Registry) {
         None => UiText::new(registry),
     };
     let mut missed = false;
-    let mut read =
-        |registry: &Registry, c: &mut ChangeCursor, out: &mut Vec<Entity>| match registry.read_changes(c) {
-            Some(v) => out.extend_from_slice(v),
-            None => missed = true,
-        };
+    let mut read = |registry: &Registry, c: &mut ChangeCursor, out: &mut Vec<Entity>| match registry
+        .read_changes(c)
+    {
+        Some(v) => out.extend_from_slice(v),
+        None => missed = true,
+    };
     let (mut fonts, mut data) = (Vec::new(), Vec::new());
     for c in &mut t.font_logs {
         read(registry, c, &mut fonts);
@@ -882,7 +887,14 @@ fn apply(s: &mut FontSettings, f: &UiFont, registry: &Registry, e: Entity, b: Bl
     };
     s.force_autohinter = f.force_autohinter;
     s.embedded_bitmaps = f.embedded_bitmaps;
-    let records = |id: BlobId| registry.blob(e, id).unwrap_or(&[]).as_chunks::<8>().0.to_vec();
+    let records = |id: BlobId| {
+        registry
+            .blob(e, id)
+            .unwrap_or(&[])
+            .as_chunks::<8>()
+            .0
+            .to_vec()
+    };
     let tag = |r: &[u8; 8]| [r[0], r[1], r[2], r[3]];
     let word = |r: &[u8; 8]| [r[4], r[5], r[6], r[7]];
     if registry.blob(e, b.variations).is_some() {
