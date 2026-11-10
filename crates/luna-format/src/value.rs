@@ -179,11 +179,8 @@ pub(crate) fn is_bare_asset_path(s: &str) -> bool {
         .all(|seg| !seg.is_empty() && seg.bytes().all(word_byte))
 }
 
-/// Crockford's base 32 in lower case: an asset id is 10 of these.
 pub(crate) fn is_id(s: &str) -> bool {
-    s.len() == 10
-        && s.bytes()
-            .all(|c| c.is_ascii_digit() || (c.is_ascii_lowercase() && !b"ilou".contains(&c)))
+    crate::AssetId::parse(s).is_ok()
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
