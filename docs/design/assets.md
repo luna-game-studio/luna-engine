@@ -1,6 +1,6 @@
 # Assets: the luna text format, asset ids and the import pipeline
 
-Resolves the design ticket #191 of map #190 (requirement R13). Evidence: [capability inventory](../research/assets.md) (INV, items G1–G44 for Godot, U/E/B/O/F for the other engines), the prototype in `research/asset-text/`, and the example files in [`assets-examples/`](assets-examples/), which follow this document line for line. Builds on paradigm §3–§6, §10, §11, §13.1 and §15, and on ADR 0006, 0011, 0012 and 0021. Decision record: ADR 0025.
+Resolves the design ticket #191 of map #190 (requirement R13). Evidence: [capability inventory](../research/assets.md) (INV, items G1–G44 for Godot, U/E/B/O/F for the other engines), the prototype that became `crates/luna-format` (slice A1), and the example files in [`assets-examples/`](assets-examples/), which follow this document line for line. Builds on paradigm §3–§6, §10, §11, §13.1 and §15, and on ADR 0006, 0011, 0012 and 0021. Decision record: ADR 0025.
 
 Before packaging, every file of a luna game is written in one text format: scenes and prefabs, data assets such as materials, the import descriptions of external source files, presets, the project, packages, module manifests, module docs and API descriptions. The first section header of a file names its kind. Sources (images, models, fonts, video) are converted by importers into entities. The source and its import description are authoritative, and the converted entities are a cache that any checkout rebuilds. Packaging compiles the text into binary scenes in a pack, where the runtime finds each asset by its id.
 
@@ -157,11 +157,23 @@ Every save, by an agent, a tool or a future editor, goes through one writer, so 
 - **Names.** An entity keeps its `Name`. An entity without one gets the lower-cased short name of its first component and a counter (`camera_1`; `entity_1` for an entity without components), unique in the file.
 - **Schema kinds.** Fields come in the schema's order, then sections in file order.
 
-The prototype's writer (`research/asset-text`) implements the layout and comment rules. Its tests check that every example file is already in canonical form.
+`luna-format`'s writer implements the layout and comment rules. Its tests check that every example file is already in canonical form.
 
 ### 2.7 Diagnostics
 
 Errors carry the file, line and column of the token at fault (`scenes/warehouse.luna:14:21: RigidBody has no field "mas"; did you mean "mass"?`). An unknown component, field, enum value or kind lists the nearest names. Agents get the same as a list of `{path, line, col, message}` (§11).
+
+**As built (A1).** `crates/luna-format` (dependency: `serde` only; native and wasm32) holds §2 and §3.5:
+
+- **API.** `parse(text) -> Result<Document, Error>`, `write(&Document) -> String`, `Value::parse_one` and `Value::to_text` for one value (the codecs' currency), `Value::float(f32)`, `Value::number(f32, unit)`, `Value::number_in(unit)`, `Document::resolve(&tags)`, `from_document::<T>`, `to_document(&T, kind)`. `Error { line, col, message }` prints as `line:col: message`.
+- **One error per parse.** The parser stops at the first error rather than collecting a list; checks against descriptors (A4) may collect several.
+- **Lines.** `Line { comments, key, op, comment, span }` with `Op::Set(Value)`, `Op::Add` (a bare key) and `Op::Remove` (`-key`), so a value exists exactly when the line sets one. Spans are the 1-based line and column (in characters) where the header or line starts.
+- **Ids are words.** An asset id is `Value::Word` (a 10-character id that starts with a letter is a word anyway). The `id=` attribute is always read as an id, so an id such as `0x12345678` or one of ten digits is never a number. A reference's id is the 10-character string; A2 adds the id type.
+- **`[when a b]`.** Only `when` sections take several names; `Section::name` holds them joined by single spaces. `resolve` applies an active `[when]` to the last section before it that is not a `[when]`: each line replaces the line with its key, or is added.
+- **Scalars as written.** Floats keep their text, so a file reads back unchanged and an `f32` field parses the text itself (`from_document` does) instead of rounding twice through `f64`. Integers are written in decimal (`0xff` becomes `255`), numbers with units from their `f64` (`1e3kg` becomes `1000kg`), colours in lower case.
+- **Float form.** `Value::float` writes the shortest digits that read back to the same `f32`: plain between 1e-5 and 1e16 and with an exponent outside (`1e-7`, `3.4028235e38`), whole numbers without `.0` (`1`, `5000`), and `-0.0`, `inf`, `-inf`, `nan`. The shortest length alone would write `5000` as `5e3`.
+- **Units.** `number_in(unit)` converts into the unit it is given, the one the field declares (`0.5s` in `ms` is 500), as §2.3 and §3.1 say; a number without a unit is taken as already in that unit. A unit of another dimension is an error naming both dimensions.
+- **Measured** pinned on the build machine (release, best of 20): the demo scene parses in 74 µs and writes in 11 µs; a 10,000-entity scene (1.6 MB) parses in 8.4 ms and writes in 1.3 ms (gate: 100 µs and 10 ms, `tests/speed.rs`).
 
 ## 3. Types
 
@@ -211,6 +223,10 @@ These files are generated and never edited. Names resolve against loaded descrip
 - an `[example]` section belongs to the last `[entry]` before it, and a `[when]` section to the last section before it.
 
 Settings kinds (`import`, `preset`, `[importer]`, `[singleton]`) are World data and are checked against descriptors (§3.1).
+
+**As built (A1).** `from_document` reads a section as a record: the name fills `name` (or `id` when the type has no `name`), attributes and lines fill the other fields, and the lines `a.b = …` make the nested record `a`. A section whose kind is a list field's name, or that name without a final `s`, adds an element, and the sections after it whose kinds are no field of the record belong to that element. That one rule puts `[example]` under `[entry]`. Unknown fields, unknown section kinds, wrong types and missing fields are errors at the line or section where they occur. Resolve `[when]` sections first: an unresolved one is an unknown section.
+
+`to_document` writes fields in their order as lines (nested records as dotted keys, `None` left out), a `name` or `id` field holding a name path as the section's name, and a string ending in a newline as a text block. Whether a list of records is written as sections or inline as a list of maps is decided by the element type: a type whose serde name is a lower-case word (`#[serde(rename = "requires")]`) is a section kind, and its list becomes sections of that kind after the record's own lines. Serde names never reach JSON, so the same types still serialize there unchanged. Still open for A10, which converts the engine's schema files: the writer puts every other field on a line of its own and writes every string as a string. Which fields belong in the header (`[requires luna.physics version="^0.1"]`) and which strings are words (`contract.components = [luna-example-gameplay::Health]`) needs marking on the schema types, for example newtypes that the writer recognizes by their serde name and that JSON sees through. The reader already accepts both forms.
 
 ## 4. Kinds
 

@@ -292,7 +292,7 @@
 打包前的所有文件都用一种分节式文本格式 `.luna`；资产 ID 是 10 个字符（50 位随机数，Crockford base32）；源文件加导入描述是权威数据，导入结果是 `.luna-cache/` 下可再生的缓存；打包把文本编译成按 ID 索引的 `.lpk`（ADR 0025）。设计见 `docs/design/assets.md`，示例文件见 `docs/design/assets-examples/`，切片草稿见 `docs/design/assets-slices/`。
 
 - [x] 设计：资产文本格式、资产 ID、转换管线、ADR 0025、切片 A1–A12 — #191
-- [ ] A1 `luna-format`：解析器、文档模型、规范写出器、诊断、serde 桥接 — #192
+- [x] A1 `luna-format`：解析器、文档模型、规范写出器、诊断、serde 桥接 — #192
 - [ ] A2 资产 ID 与本地名：ID 类型、`AssetId` 与 `Name` 组件，替换 `Guid` — #193
 - [ ] A3 组件描述符的字段提示（单位、枚举与标志名、颜色、符号），引擎组件补上提示 — #194
 - [ ] A4 场景文件：按描述符读写实体节、编解码器 v2、`scene.load`/`save` 改用文本，JSON 场景全部迁移 — #195

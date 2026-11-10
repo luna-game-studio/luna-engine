@@ -4,15 +4,17 @@
 //! (numbers with units, colours, words, references, …); what they mean comes from the field they
 //! are written to, which this crate does not know. Schema types map to documents through serde.
 
+mod de;
 mod parse;
-
+mod ser;
 mod value;
 mod write;
 
 use std::fmt;
 
+pub use de::from_document;
 pub use parse::parse;
-
+pub use ser::to_document;
 pub use value::Value;
 pub use write::write;
 
@@ -146,3 +148,15 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl serde::de::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Error::new(Span::default(), msg.to_string())
+    }
+}
+
+impl serde::ser::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Error::new(Span::default(), msg.to_string())
+    }
+}

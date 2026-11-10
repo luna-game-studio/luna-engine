@@ -132,7 +132,7 @@ Notes: researched 2026-11-09 against Godot 4.7 ("stable" docs), Unity 6, Unreal 
 
 ### 4.1 Size and parse speed
 
-The prototype in `research/asset-text/` parses the format into a document of sections and lines and writes it back in canonical layout. Its tests check that every file in `docs/design/assets-examples/` parses and is already canonical. `tests/speed.rs` compares it with serde_json parsing today's demo scene into a `Value`, which is where `luna_scene::from_json` starts. Neither measurement applies descriptors. The runs are release builds on the build machine (`cargo test --release --test speed -- --ignored`), best of 20.
+The prototype in `research/asset-text/` (since replaced by `crates/luna-format`) parses the format into a document of sections and lines and writes it back in canonical layout. Its tests check that every file in `docs/design/assets-examples/` parses and is already canonical. `tests/speed.rs` compares it with serde_json parsing today's demo scene into a `Value`, which is where `luna_scene::from_json` starts. Neither measurement applies descriptors. The runs are release builds on the build machine (`cargo test --release --test speed -- --ignored`), best of 20.
 
 | Scene | Text | JSON | Text parse | JSON parse | Text write |
 |---|---|---|---|---|---|
