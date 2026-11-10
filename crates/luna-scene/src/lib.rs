@@ -49,6 +49,7 @@ component! {
     /// Position, orientation (quaternion xyzw) and scale of an entity relative to its parent, or
     /// to the world for a root.
     pub struct Transform {
+        #[unit(m)]
         pub translation: [f32; 3],
         pub rotation: [f32; 4],
         pub scale: [f32; 3],

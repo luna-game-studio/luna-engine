@@ -83,7 +83,9 @@ component! {
     /// format `RGBA8` and usage `RENDER_TARGET`, it renders a view of its own into that texture
     /// every frame, sized to it.
     pub struct Camera {
+        #[unit(rad)]
         pub fov_y: f32,
+        #[unit(m)]
         pub near: f32,
         pub active: u32,
         pub target: Option<Entity>,
@@ -115,6 +117,7 @@ component! {
     /// Light arriving from infinitely far along `direction` (the way it travels).
     pub struct DirectionalLight {
         pub direction: [f32; 3],
+        #[color(linear)]
         pub color: [f32; 3],
         pub illuminance: f32,
     }
@@ -123,8 +126,10 @@ component! {
 component! {
     /// Light emitted from the entity's `GlobalTransform` position, fading out at `range`.
     pub struct PointLight {
+        #[color(linear)]
         pub color: [f32; 3],
         pub intensity: f32,
+        #[unit(m)]
         pub range: f32,
     }
 }
@@ -181,9 +186,11 @@ component! {
     /// tangent-space normal map, `metal_rough_tex` roughness in green and metalness in blue,
     /// multiplied into `roughness` and `metallic`.
     pub struct Material {
+        #[color(linear)]
         pub base_color: [f32; 4],
         pub metallic: f32,
         pub roughness: f32,
+        #[color(linear)]
         pub emissive: [f32; 3],
         pub base_color_tex: Option<Entity>,
         pub normal_tex: Option<Entity>,

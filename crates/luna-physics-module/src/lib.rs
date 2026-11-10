@@ -121,9 +121,12 @@ component! {
     /// cannot take is logged and ignored); removing `PhysicsBody` rebuilds the body from scratch.
     pub struct RigidBody {
         pub shape: Option<Entity>,
+        #[values(static = 0, kinematic = 1, dynamic = 2)]
         pub motion_type: u32,
+        #[values(discrete = 0, linear_cast = 1)]
         pub motion_quality: u32,
         pub layer: u32,
+        #[unit(kg)]
         pub mass: f32,
         pub friction: f32,
         pub restitution: f32,
@@ -132,12 +135,21 @@ component! {
         pub gravity_factor: f32,
         pub sensor: bool,
         pub allow_sleeping: bool,
+        #[flags(
+            translation_x = 1,
+            translation_y = 2,
+            translation_z = 4,
+            rotation_x = 8,
+            rotation_y = 16,
+            rotation_z = 32,
+        )]
         pub allowed_dofs: u32,
         pub group_filter: u32,
         pub group_id: u32,
         pub sub_group_id: u32,
         pub num_velocity_steps_override: u32,
         pub num_position_steps_override: u32,
+        #[flags(contacts = RigidBody::CONTACTS, no_triggers = RigidBody::NO_TRIGGERS)]
         pub events: u32,
     }
 }
@@ -207,7 +219,9 @@ component! {
     /// Linear (m/s) and angular (rad/s) velocity of a body. Written by the module every frame the
     /// body is awake; a value set by a game or agent is applied to the body.
     pub struct Velocity {
+        #[unit(m/s)]
         pub linear: [f32; 3],
+        #[unit(rad/s)]
         pub angular: [f32; 3],
     }
 }

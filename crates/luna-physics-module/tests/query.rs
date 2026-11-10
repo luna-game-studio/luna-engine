@@ -58,11 +58,15 @@ fn down(from: [f32; 3]) -> RayQuery {
     }
 }
 
+/// `T`'s layout as a table describes it: hints say what values mean, not where bytes are.
 fn layout<T: Component>() -> Value {
     let mut v = describe(&T::descriptor());
     let o = v.as_object_mut().unwrap();
     o.remove("default");
     o.remove("flags");
+    for f in o["fields"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("hint");
+    }
     v
 }
 

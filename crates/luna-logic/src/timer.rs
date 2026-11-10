@@ -18,6 +18,12 @@ component! {
     pub struct Timer {
         pub remaining: f32,
         pub period: f32,
+        #[flags(
+            repeat = TIMER_REPEAT,
+            paused = TIMER_PAUSED,
+            steps = TIMER_STEPS,
+            done = TIMER_DONE,
+        )]
         pub flags: u32,
         pub fired: u32,
     }

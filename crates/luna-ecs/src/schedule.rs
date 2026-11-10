@@ -55,8 +55,8 @@ impl Stage {
 crate::component! {
     /// The frame clock, written by the runner on the `luna.core` singleton. Seconds.
     pub struct Time {
-        pub delta: f64,
-        pub elapsed: f64,
+        #[unit(s)] pub delta: f64,
+        #[unit(s)] pub elapsed: f64,
         pub frame: u64,
     }
 }
@@ -80,9 +80,9 @@ crate::component! {
     /// after the `Fixed` stage ran, `resimulating` is set while a rollback re-runs steps (events
     /// sent meanwhile carry it) and `paused` stops steps and accumulation.
     pub struct FixedTime {
-        pub dt: f64,
+        #[unit(s)] pub dt: f64,
         pub step: u64,
-        pub accumulator: f64,
+        #[unit(s)] pub accumulator: f64,
         pub alpha: f64,
         pub max_steps_per_frame: u32,
         pub dropped: u64,
