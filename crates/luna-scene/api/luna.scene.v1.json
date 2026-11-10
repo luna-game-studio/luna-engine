@@ -26,7 +26,7 @@
         ]
       },
       "status": ["OK", "NOT_FOUND", "INVALID"],
-      "doc": "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
+      "doc": "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies and the others at the same entities as before; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
     },
     {
       "name": "load",

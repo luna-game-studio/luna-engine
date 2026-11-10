@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use luna_abi::status;
 use luna_app::{Api, ApiWorld, reflect};
 use luna_ecs::{
-    ComponentDesc, ComponentFlags, EcsError, Entity, Hierarchy, Prefab, ScalarKind, World,
-    component,
+    ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Hierarchy, Prefab, ScalarKind,
+    Symbol, World, component,
 };
 use serde_json::{Map, Value, json};
 
@@ -30,44 +30,97 @@ component! {
 }
 
 component! {
-    /// Identity of an entity that stays the same across files and sessions. Scene files name it
-    /// as 32 hex digits, `value[0]` first.
-    pub struct Guid { pub value: [u32; 4] }
+    /// The id of an asset entity, the same across files and sessions: 50 bits, which files
+    /// write as 10 characters (`luna_format::AssetId`).
+    pub struct AssetId { pub id: u64 }
 }
 
-impl Guid {
-    /// Parses 32 hex digits.
-    pub fn from_hex(s: &str) -> Option<Guid> {
-        if s.len() != 32 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
+/// The 10 characters; an id of 2^50 or above, which no tool makes, as its number.
+impl std::fmt::Display for AssetId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match luna_format::AssetId::from_bits(self.id) {
+            Some(id) => id.fmt(f),
+            None => self.id.fmt(f),
         }
-        Some(Guid::from_u128(u128::from_str_radix(s, 16).ok()?))
-    }
-
-    pub fn to_hex(&self) -> String {
-        format!("{:032x}", self.to_u128())
-    }
-
-    pub fn from_u128(v: u128) -> Guid {
-        Guid {
-            value: [
-                (v >> 96) as u32,
-                (v >> 64) as u32,
-                (v >> 32) as u32,
-                v as u32,
-            ],
-        }
-    }
-
-    pub fn to_u128(&self) -> u128 {
-        self.value.iter().fold(0, |acc, &w| acc << 32 | w as u128)
     }
 }
 
-/// Blob of a binary scene's entity whose entity fields point outside the scene at entities with
-/// a [`Guid`]: JSON text `{component: {field: guid}}`, an array field holding a GUID or null per
-/// element. Loading points the fields at those entities and drops the blob.
-pub const GUID_REFS_BLOB: &str = "luna-scene::guid_refs";
+component! {
+    /// An entity's local name: unique among its siblings, so a path of names finds a part of an
+    /// asset or an instance.
+    pub struct Name { #[symbol] pub name: u32 }
+}
+
+/// Blob of a binary scene's entity whose entity fields point outside the scene at an asset (an
+/// entity with an [`AssetId`]) or at a part below one (by its [`Name`] path from the asset):
+/// records of the component and field names, the array element, the id and the part path.
+/// Loading points the fields at those entities and drops the blob.
+pub const ASSET_REFS_BLOB: &str = "luna-scene::asset_refs";
+
+/// One record of [`ASSET_REFS_BLOB`].
+struct AssetRef {
+    component: String,
+    field: String,
+    element: u32,
+    id: u64,
+    /// `Name`s from the asset down to the entity, joined by `/`; empty for the asset itself.
+    part: String,
+}
+
+impl AssetRef {
+    /// `id` or `id:part`, as a JSON scene writes it.
+    fn text(&self) -> String {
+        let id = AssetId { id: self.id }.to_string();
+        match self.part.as_str() {
+            "" => id,
+            part => format!("{id}:{part}"),
+        }
+    }
+}
+
+/// Records as bytes (little-endian): a count, then per record the component and field names,
+/// the element (u32), the id (u64) and the part, each name a u32 length and UTF-8.
+fn write_refs(refs: &[AssetRef]) -> Vec<u8> {
+    let mut o = Vec::new();
+    let text = |o: &mut Vec<u8>, s: &str| {
+        o.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        o.extend_from_slice(s.as_bytes());
+    };
+    o.extend_from_slice(&(refs.len() as u32).to_le_bytes());
+    for r in refs {
+        text(&mut o, &r.component);
+        text(&mut o, &r.field);
+        o.extend_from_slice(&r.element.to_le_bytes());
+        o.extend_from_slice(&r.id.to_le_bytes());
+        text(&mut o, &r.part);
+    }
+    o
+}
+
+fn read_refs(mut b: &[u8]) -> Option<Vec<AssetRef>> {
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (a, rest) = b.split_at_checked(n)?;
+        *b = rest;
+        Some(a)
+    }
+    let u32_ = |b: &mut &[u8]| Some(u32::from_le_bytes(take(b, 4)?.try_into().ok()?));
+    let text = |b: &mut &[u8]| {
+        let n = u32_(b)? as usize;
+        String::from_utf8(take(b, n)?.to_vec()).ok()
+    };
+    let refs: Option<Vec<AssetRef>> = (0..u32_(&mut b)?)
+        .map(|_| {
+            Some(AssetRef {
+                component: text(&mut b)?,
+                field: text(&mut b)?,
+                element: u32_(&mut b)?,
+                id: u64::from_le_bytes(take(&mut b, 8)?.try_into().ok()?),
+                part: text(&mut b)?,
+            })
+        })
+        .collect();
+    refs.filter(|_| b.is_empty())
+}
 
 component! {
     /// On the root of a prefab's copy: the prefab it was copied from.
@@ -92,16 +145,25 @@ pub fn load(world: &mut World, scene: &[u8], parent: Option<Entity>) -> Result<E
 }
 
 /// Copies the tree of `prefab` with its blobs, entity fields that point inside the tree pointing
-/// at the copies, drops the [`Prefab`] tag from the copies, records [`PrefabInstance`] on the
-/// copy's root and attaches it under `parent`. Returns the copy's root.
+/// at the copies and the others at the same entities, drops the [`Prefab`] tag from the copies,
+/// records [`PrefabInstance`] on the copy's root and attaches it under `parent`. Returns the
+/// copy's root.
 pub fn instantiate(
     world: &mut World,
     prefab: Entity,
     parent: Option<Entity>,
 ) -> Result<Entity, EcsError> {
     check_alive(world, parent)?;
-    let scene = save(world, prefab)?;
-    let copies = spawn(world, &scene)?;
+    let tree: Vec<Entity> = std::iter::once(prefab)
+        .chain(world.descendants(prefab))
+        .collect();
+    let scene = world.snapshot_tree(prefab)?;
+    let pairs = world.load_remapped(&scene)?;
+    // The snapshot numbers the tree in pre-order and clears references that leave it.
+    for &(saved, copy) in &pairs {
+        keep_outside_references(world, tree[saved.index() as usize], copy);
+    }
+    let copies: Vec<Entity> = pairs.into_iter().map(|p| p.1).collect();
     let root = root_of(world, &copies)?;
     for &e in &copies {
         world.remove::<Prefab>(e);
@@ -119,27 +181,19 @@ pub fn instantiate(
 }
 
 /// The binary form of the tree of `root` ([`World::snapshot_tree`]). Entity fields that point
-/// outside the tree at an entity with a [`Guid`] keep pointing at it by GUID
-/// ([`GUID_REFS_BLOB`]); other references outside the tree are cleared.
+/// outside the tree at an asset, or at a part of one, keep pointing at it by id
+/// ([`ASSET_REFS_BLOB`]); other references outside the tree are cleared.
 pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
     let scene = world.snapshot_tree(root)?;
     let tree: Vec<Entity> = std::iter::once(root)
         .chain(world.descendants(root))
         .collect();
     let inside: HashSet<Entity> = tree.iter().copied().collect();
-    let guid = |v: &Value| {
-        let target = v.as_u64().and_then(Entity::from_bits)?;
-        let g = world
-            .get::<Guid>(target)
-            .filter(|_| !inside.contains(&target))?;
-        Some(json!(g.to_hex()))
-    };
-    let mut refs = Vec::new();
+    let mut held = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
-        let mut held = Map::new();
+        let mut refs = Vec::new();
         for (id, desc) in world.components() {
-            let fields = desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity);
-            if desc.flags.contains(ComponentFlags::TRANSIENT) || fields.clone().next().is_none() {
+            if desc.flags.contains(ComponentFlags::TRANSIENT) {
                 continue;
             }
             let Some(p) = world.get_raw(e, id) else {
@@ -147,31 +201,27 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
             };
             // SAFETY: the row holds `desc.size` bytes of this component.
             let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-            let value =
-                reflect::read(world, desc, bytes).map_err(|e| EcsError::InvalidSnapshot(e.0))?;
-            let mut guids = Map::new();
-            for f in fields {
-                let g = match &value[&f.name] {
-                    Value::Array(items) => {
-                        let g: Vec<Value> =
-                            items.iter().map(|v| guid(v).unwrap_or_default()).collect();
-                        g.iter().any(|v| !v.is_null()).then_some(Value::Array(g))
-                    }
-                    v => guid(v),
+            for (field, element, target) in entity_slots(desc, bytes) {
+                let Some((id, part)) = target
+                    .filter(|t| !inside.contains(t))
+                    .and_then(|t| asset_of(world, t))
+                else {
+                    continue;
                 };
-                if let Some(g) = g {
-                    guids.insert(f.name.clone(), g);
-                }
-            }
-            if !guids.is_empty() {
-                held.insert(desc.name.clone(), Value::Object(guids));
+                refs.push(AssetRef {
+                    component: desc.name.clone(),
+                    field: field.to_string(),
+                    element,
+                    id,
+                    part,
+                });
             }
         }
-        if !held.is_empty() {
-            refs.push((i as u32, Value::Object(held)));
+        if !refs.is_empty() {
+            held.push((i as u32, refs));
         }
     }
-    if refs.is_empty() {
+    if held.is_empty() {
         return Ok(scene);
     }
     // The snapshot numbers the tree in pre-order; its copy in a scratch World carries the blobs.
@@ -181,22 +231,85 @@ pub fn save(world: &World, root: Entity) -> Result<Vec<u8>, EcsError> {
         .into_iter()
         .map(|(old, new)| (old.index(), new))
         .collect();
-    let blob = w.register_blob(GUID_REFS_BLOB);
-    for (i, held) in refs {
-        w.set_blob(copies[&i], blob, held.to_string().into_bytes());
+    let blob = w.register_blob(ASSET_REFS_BLOB);
+    for (i, refs) in held {
+        w.set_blob(copies[&i], blob, write_refs(&refs));
     }
     w.snapshot_tree(copies[&0])
 }
 
-/// Spawns a binary scene as new entities and points the fields it names by GUID at the entities
-/// with those GUIDs. Spawns nothing when a GUID matches no entity.
+/// Each element of each entity field of a component's row: field name, element, entity.
+fn entity_slots<'a>(
+    desc: &'a ComponentDesc,
+    bytes: &'a [u8],
+) -> impl Iterator<Item = (&'a str, u32, Option<Entity>)> + 'a {
+    let fields = desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity);
+    fields.flat_map(move |f| {
+        (0..f.count).map(move |k| {
+            let at = (f.offset + 8 * k) as usize;
+            let bits = u64::from_ne_bytes(bytes[at..at + 8].try_into().unwrap());
+            (f.name.as_str(), k, Entity::from_bits(bits))
+        })
+    })
+}
+
+/// The id of the asset `e` is or is a part of, and the [`Name`] path from the asset to `e`.
+fn asset_of(world: &World, mut e: Entity) -> Option<(u64, String)> {
+    let mut path = Vec::new();
+    loop {
+        if let Some(id) = world.get::<AssetId>(e) {
+            path.reverse();
+            return Some((id.id, path.join("/")));
+        }
+        path.push(name_of(world, e)?);
+        e = world.parent(e)?;
+    }
+}
+
+fn name_of(world: &World, e: Entity) -> Option<&str> {
+    world.symbol_name(Symbol(world.get::<Name>(e)?.name))
+}
+
+/// Points the entity fields of `copy` that its snapshot cleared at what `from`'s point at.
+fn keep_outside_references(world: &mut World, from: Entity, copy: Entity) {
+    let ids: Vec<ComponentId> = world
+        .components()
+        .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        let size = world.component_desc(id).unwrap().size as usize;
+        let Some(p) = world.get_raw(from, id) else {
+            continue;
+        };
+        // SAFETY: the row holds `size` bytes of this component.
+        let original = unsafe { std::slice::from_raw_parts(p, size) }.to_vec();
+        let desc = world.component_desc(id).unwrap().clone();
+        let Some(p) = world.get_raw_mut(copy, id) else {
+            continue;
+        };
+        // SAFETY: as above, in the copy's row.
+        let row = unsafe { std::slice::from_raw_parts_mut(p, size) };
+        for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
+            for k in 0..f.count {
+                let at = (f.offset + 8 * k) as usize;
+                if row[at..at + 8] == [0; 8] {
+                    row[at..at + 8].copy_from_slice(&original[at..at + 8]);
+                }
+            }
+        }
+    }
+}
+
+/// Spawns a binary scene as new entities and points the fields it names by asset id at those
+/// assets. Spawns nothing when an id or part matches no entity.
 fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
     let loaded: Vec<Entity> = world
         .load_remapped(scene)?
         .into_iter()
         .map(|p| p.1)
         .collect();
-    if let Err(e) = resolve_guids(world, &loaded) {
+    if let Err(e) = resolve_refs(world, &loaded) {
         for &e in &loaded {
             world.despawn(e);
         }
@@ -205,94 +318,93 @@ fn spawn(world: &mut World, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
     Ok(loaded)
 }
 
-fn resolve_guids(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
-    let Some(blob) = world.blob_id(GUID_REFS_BLOB) else {
+fn resolve_refs(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
+    let Some(blob) = world.blob_id(ASSET_REFS_BLOB) else {
         return Ok(());
     };
     let bad = EcsError::InvalidSnapshot;
-    let mut by_guid: Option<BTreeMap<u128, Entity>> = None;
+    let mut by_id: Option<HashMap<u64, Entity>> = None;
     for &e in loaded {
-        let Some(text) = world.blob(e, blob) else {
+        let Some(bytes) = world.blob(e, blob) else {
             continue;
         };
-        let refs: Map<String, Value> =
-            serde_json::from_slice(text).map_err(|e| bad(format!("bad GUID references: {e}")))?;
+        let refs = read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
         world.remove_blob(e, blob);
-        let by_guid = by_guid.get_or_insert_with(|| {
-            let mut all = BTreeMap::new();
-            world.query::<(Entity, &Guid)>().for_each(world, |(e, g)| {
-                all.insert(g.to_u128(), e);
-            });
+        let by_id = by_id.get_or_insert_with(|| {
+            let mut all = HashMap::new();
+            world
+                .query::<(Entity, &AssetId)>()
+                .for_each(world, |(e, a)| {
+                    all.insert(a.id, e);
+                });
             all
         });
-        let resolve = |g: &Value| -> Result<Value, EcsError> {
-            Guid::from_hex(g.as_str().unwrap_or_default())
-                .and_then(|g| by_guid.get(&g.to_u128()))
-                .map(|e| json!(e.to_bits()))
-                .ok_or_else(|| bad(format!("no entity has the GUID {g}")))
-        };
-        for (name, guids) in refs {
-            let id = world
-                .component_id_by_name(&name)
-                .ok_or_else(|| bad(format!("component `{name}` is not registered")))?;
-            let desc = world.component_desc(id).unwrap().clone();
+        for r in refs {
+            let target = by_id.get(&r.id).and_then(|&a| {
+                r.part
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .try_fold(a, |at, name| {
+                        world
+                            .children(at)
+                            .find(|&c| name_of(world, c) == Some(name))
+                    })
+            });
+            let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
+            let at = world
+                .component_id_by_name(&r.component)
+                .and_then(|id| Some((id, world.component_desc(id)?)))
+                .and_then(|(id, d)| {
+                    let f = d.fields.iter().find(|f| f.name == r.field)?;
+                    (f.kind == ScalarKind::Entity && r.element < f.count)
+                        .then_some((id, (f.offset + 8 * r.element) as usize))
+                });
+            let (id, at) =
+                at.ok_or_else(|| bad(format!("`{}.{}` is no entity field", r.component, r.field)))?;
             let p = world.get_raw_mut(e, id).ok_or_else(|| {
                 bad(format!(
-                    "GUID references into `{name}`, which the entity lacks"
+                    "asset references into `{}`, which the entity lacks",
+                    r.component
                 ))
             })?;
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let bytes = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-            let current = reflect::read(world, &desc, bytes).map_err(|e| bad(e.0))?;
-            let mut patch = Map::new();
-            for (field, g) in guids.as_object().into_iter().flatten() {
-                let value = match g {
-                    Value::Array(items) => {
-                        let mut out = current[field].as_array().cloned().unwrap_or_default();
-                        for (slot, g) in out.iter_mut().zip(items) {
-                            if !g.is_null() {
-                                *slot = resolve(g)?;
-                            }
-                        }
-                        Value::Array(out)
-                    }
-                    g => resolve(g)?,
-                };
-                patch.insert(field.clone(), value);
-            }
-            reflect::write(world, &desc, &Value::Object(patch), bytes).map_err(|e| bad(e.0))?;
+            // SAFETY: the row holds the field's 8 bytes at `at`.
+            unsafe {
+                p.add(at)
+                    .cast::<[u8; 8]>()
+                    .write_unaligned(target.to_bits().to_ne_bytes())
+            };
         }
     }
     Ok(())
 }
 
-/// Moves the GUID strings out of a component's entity fields, leaving null, and returns them as
-/// `{field: guid}` (an array field: a GUID or null per element).
-fn take_guids(desc: &ComponentDesc, value: &mut Value) -> Result<Map<String, Value>, String> {
-    let take = |v: &mut Value| match v.take() {
-        Value::String(s) => match Guid::from_hex(&s) {
-            Some(_) => Ok(Value::String(s)),
-            None => Err(format!(
-                "`{s}` is neither a scene-local id nor a GUID of 32 hex digits"
-            )),
-        },
-        other => {
-            *v = other;
-            Ok(Value::Null)
-        }
-    };
-    let mut out = Map::new();
+/// Moves the asset references (`id` or `id:part`) out of a component's entity fields, leaving
+/// null, and returns them as records.
+fn take_refs(desc: &ComponentDesc, value: &mut Value) -> Result<Vec<AssetRef>, String> {
+    let mut out = Vec::new();
     for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-        let g = match value.get_mut(&f.name) {
-            Some(Value::Array(items)) => {
-                let g = items.iter_mut().map(take).collect::<Result<Vec<_>, _>>()?;
-                g.iter().any(|v| !v.is_null()).then_some(Value::Array(g))
-            }
-            Some(v) => Some(take(v)?).filter(|g| !g.is_null()),
-            None => None,
+        let slots: Vec<&mut Value> = match value.get_mut(&f.name) {
+            Some(Value::Array(items)) => items.iter_mut().collect(),
+            Some(v) => vec![v],
+            None => vec![],
         };
-        if let Some(g) = g {
-            out.insert(f.name.clone(), g);
+        for (element, v) in (0..).zip(slots) {
+            let Value::String(s) = &*v else {
+                continue;
+            };
+            let s = s.clone();
+            *v = Value::Null;
+            let (id, part) = s.split_once(':').unwrap_or((&s, ""));
+            let id = luna_format::AssetId::parse(id).map_err(|_| {
+                format!("`{s}` is neither a scene-local id nor an asset id (`7n6g68cgg2`, or `7n6g68cgg2:part/path`)")
+            })?;
+            out.push(AssetRef {
+                component: desc.name.clone(),
+                field: f.name.clone(),
+                element,
+                id: id.bits(),
+                part: part.to_string(),
+            });
         }
     }
     Ok(out)
@@ -365,7 +477,8 @@ fn map_entities(
 
 /// Builds a binary scene from its JSON form: `{entities: [{id, parent?, components?, blobs?}]}`
 /// with scene-local ids (positive integers), components and fields by name (entity fields hold a
-/// scene-local id or null), and blobs as a byte array, a string (its UTF-8 bytes) or a JSON value
+/// scene-local id, an asset id `7n6g68cgg2` or a part of one `7n6g68cgg2:part/path`, or null),
+/// and blobs as a byte array, a string (its UTF-8 bytes) or a JSON value
 /// the blob's codec in `codecs` decodes. Components are laid out as `world` registered them;
 /// exactly one entity has no parent, and siblings keep the order of `entities`.
 pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8>, String> {
@@ -398,7 +511,7 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
     let mut roots = Vec::new();
     for item in items {
         let e = ids[&item["id"].as_u64().unwrap()];
-        let mut refs = Map::new();
+        let mut refs = Vec::new();
         for (name, value) in item["components"].as_object().into_iter().flatten() {
             let desc = world
                 .component_id_by_name(name)
@@ -413,10 +526,7 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
                 .register_dynamic(desc.clone())
                 .map_err(|e| e.to_string())?;
             let mut value = value.clone();
-            let guids = take_guids(desc, &mut value)?;
-            if !guids.is_empty() {
-                refs.insert(name.clone(), Value::Object(guids));
-            }
+            refs.extend(take_refs(desc, &mut value)?);
             map_entities(desc, &mut value, &mut |v| {
                 Ok(json!(local(v)?.map_or(0, Entity::to_bits)))
             })?;
@@ -426,8 +536,8 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
                 .map_err(|e| e.to_string())?;
         }
         if !refs.is_empty() {
-            let blob = w.register_blob(GUID_REFS_BLOB);
-            w.set_blob(e, blob, Value::Object(refs).to_string().into_bytes());
+            let blob = w.register_blob(ASSET_REFS_BLOB);
+            w.set_blob(e, blob, write_refs(&refs));
         }
         match local(&item["parent"])? {
             Some(p) => w.attach(e, p, None).map_err(|e| e.to_string())?,
@@ -489,13 +599,13 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
     let prefab = w
         .component_id::<Prefab>()
         .filter(|_| w.get::<Prefab>(root).is_some());
-    let guid_refs = w.blob_id(GUID_REFS_BLOB);
+    let asset_refs = w.blob_id(ASSET_REFS_BLOB);
     let scratch = w.spawn_empty();
     let mut items = Vec::new();
     for &e in &tree {
-        let refs: Map<String, Value> = match guid_refs.and_then(|b| w.blob(e, b)) {
-            Some(text) => serde_json::from_slice(text).map_err(|e| e.to_string())?,
-            None => Map::new(),
+        let refs = match asset_refs.and_then(|b| w.blob(e, b)) {
+            Some(bytes) => read_refs(bytes).ok_or("bad asset references")?,
+            None => Vec::new(),
         };
         let mut item = Map::new();
         item.insert("id".into(), json!(local[&e]));
@@ -518,17 +628,13 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
                     .and_then(|t| local.get(&t))
                     .map_or(Value::Null, |id| json!(id)))
             })?;
-            let guids = refs.get(&desc.name).and_then(Value::as_object);
-            for (field, g) in guids.into_iter().flatten() {
-                match (g, &mut value[field]) {
-                    (Value::Array(gs), Value::Array(vs)) => {
-                        for (v, g) in vs.iter_mut().zip(gs) {
-                            if !g.is_null() {
-                                *v = g.clone();
-                            }
-                        }
-                    }
-                    (g, v) => *v = g.clone(),
+            for r in refs.iter().filter(|r| r.component == desc.name) {
+                let slot = match &mut value[&r.field] {
+                    Value::Array(vs) => vs.get_mut(r.element as usize),
+                    v => Some(v),
+                };
+                if let Some(v) = slot {
+                    *v = json!(r.text());
                 }
             }
             components.insert(desc.name.clone(), value);
@@ -536,7 +642,7 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
         item.insert("components".into(), Value::Object(components));
         let held: Vec<(String, Vec<u8>)> = w
             .blobs_of(e)
-            .filter(|(id, _)| Some(*id) != guid_refs)
+            .filter(|(id, _)| Some(*id) != asset_refs)
             .map(|(id, b)| (w.blob_name(id).unwrap().to_string(), b.to_vec()))
             .collect();
         let mut blobs = Map::new();

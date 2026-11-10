@@ -19,7 +19,10 @@ fn ids_print_as_ten_crockford_characters_and_parse_back() {
         assert_eq!(AssetId::parse(text), Ok(id));
         assert_eq!(id.bits(), bits);
     }
-    assert_eq!(AssetId::parse("7n6g68cgg2").unwrap().to_string(), "7n6g68cgg2");
+    assert_eq!(
+        AssetId::parse("7n6g68cgg2").unwrap().to_string(),
+        "7n6g68cgg2"
+    );
     assert_eq!(AssetId::from_bits(1 << 50), None, "above 50 bits");
     for bad in [
         "000000000",

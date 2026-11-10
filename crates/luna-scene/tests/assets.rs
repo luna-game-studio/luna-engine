@@ -2,7 +2,8 @@ use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{BlobId, Entity};
 use luna_scene::{
-    ASSETS, Asset, AssetsModule, Guid, Import, ImporterName, SOURCE_BLOB, SceneModule, importer_api,
+    ASSETS, Asset, AssetId, AssetsModule, Import, ImporterName, SOURCE_BLOB, SceneModule,
+    importer_api,
 };
 use serde_json::{Value, json};
 
@@ -122,15 +123,16 @@ fn importing_a_file_twice_runs_its_importer_once() {
     assert_eq!(text(&app, asset), b"HELLO");
     let a = *app.world.get::<Asset>(asset).unwrap();
     assert_eq!((a.version, a.state), (1, Asset::READY));
-    let guid = app.world.get::<Guid>(asset).unwrap().to_hex();
-    assert_eq!(first["guid"], guid);
+    // The top 50 bits of the FNV-1a 128 hash of `hello.txt`.
+    let id = AssetId {
+        id: 830338306630679,
+    };
+    assert_eq!(app.world.get::<AssetId>(asset), Some(&id));
+    assert_eq!(first["id"], "qk60swys0q");
 
+    assert_eq!(luna_scene::path_asset_id("./hello.txt"), Some(id));
     assert_eq!(
-        luna_scene::asset_guid("./hello.txt").unwrap().to_hex(),
-        guid
-    );
-    assert_eq!(
-        luna_scene::asset_guid("../hello.txt"),
+        luna_scene::path_asset_id("../hello.txt"),
         None,
         "outside the root"
     );

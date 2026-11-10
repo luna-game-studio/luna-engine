@@ -363,7 +363,11 @@ fn a_saved_tree_keeps_the_names_of_its_symbol_fields_in_another_world() {
     let tags = *other.get::<Tags>(pairs[0].1).unwrap();
     let names = [tags.name, tags.more[0]].map(|s| other.symbol_name(luna_ecs::Symbol(s)));
     assert_eq!(names, [Some("crate.lid"), Some("hinge")]);
-    assert_eq!(tags.more[1], u32::MAX, "an id without a name loads as no symbol");
+    assert_eq!(
+        tags.more[1],
+        u32::MAX,
+        "an id without a name loads as no symbol"
+    );
     assert_eq!(
         other.snapshot_tree(pairs[0].1).unwrap(),
         w.snapshot_tree(root).unwrap(),
