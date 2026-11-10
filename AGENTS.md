@@ -16,6 +16,23 @@ All coding tasks follow TDD.
 
 @docs/conventions.md
 
+## Build and test
+
+Builds and tests run on the build machine, never on this one: it has the GPU and the cores.
+
+    host  192.168.50.202, user loki
+    tree  ~/luna-build/luna-engine
+
+`tools/remote.sh` copies the code there, uncommitted changes included, and runs one command:
+
+    tools/remote.sh cargo test --workspace
+    tools/remote.sh cargo clippy --workspace --all-targets
+    tools/remote.sh                    # a shell on the build machine
+
+Login is by SSH key, so no password is kept in this repository. The copy goes one way only:
+`target/` is excluded and stays on the build machine, never copied back. Settings that belong
+to that machine's drivers live in `~/luna-build/env.sh` there, sourced before every command.
+
 ## Agent skills
 
 ### Issue tracker
