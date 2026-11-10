@@ -2,7 +2,7 @@
 //! `root`), `[entity name parent=…]` sections are the rest, and lines set component fields and
 //! blobs, checked against the component descriptors of a World.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use luna_ecs::{
     ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint, ScalarKind, Symbol,
@@ -70,7 +70,7 @@ fn short(name: &str) -> &str {
 /// Names that resolve full or short: a short name is known when exactly one full name has it.
 struct Names {
     full: Vec<String>,
-    by_short: HashMap<String, Vec<String>>,
+    by_short: BTreeMap<String, Vec<String>>,
 }
 
 impl Names {
@@ -78,7 +78,7 @@ impl Names {
         let mut full: Vec<String> = full.into_iter().collect();
         full.sort();
         full.dedup();
-        let mut by_short: HashMap<String, Vec<String>> = HashMap::new();
+        let mut by_short: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in &full {
             by_short.entry(short(f).into()).or_default().push(f.clone());
         }
@@ -137,7 +137,7 @@ pub fn read_scene(world: &World, doc: &Document, codecs: &Codecs) -> Result<Vec<
                 .chain(codecs.keys().cloned()),
         ),
         w: World::new(),
-        ids: HashMap::new(),
+        ids: BTreeMap::new(),
         errors: Vec::new(),
     };
     let root = r.read(doc);
@@ -156,7 +156,7 @@ struct Reader<'a> {
     /// The scratch World the tree is built in.
     w: World,
     /// Components of `world` by name, registered in `w`.
-    ids: HashMap<String, ComponentId>,
+    ids: BTreeMap<String, ComponentId>,
     errors: Vec<Error>,
 }
 
@@ -175,7 +175,7 @@ impl Reader<'_> {
         };
         let kind = self.kind(header);
         let root = self.w.spawn_empty();
-        let mut names = HashMap::from([("root".to_string(), root)]);
+        let mut names = BTreeMap::from([("root".to_string(), root)]);
         let mut entities = vec![root];
         for s in &doc.sections[1..] {
             let e = self.w.spawn_empty();
@@ -260,7 +260,7 @@ impl Reader<'_> {
         }
     }
 
-    fn attrs(&mut self, s: &Section, e: Entity, root: Entity, names: &HashMap<String, Entity>) {
+    fn attrs(&mut self, s: &Section, e: Entity, root: Entity, names: &BTreeMap<String, Entity>) {
         let mut parent = (e != root).then_some(root);
         for (key, value) in &s.attrs {
             let result = match (key.as_str(), value) {
@@ -316,7 +316,7 @@ impl Reader<'_> {
         Ok((id, desc))
     }
 
-    fn lines(&mut self, s: &Section, e: Entity, names: &HashMap<String, Entity>) {
+    fn lines(&mut self, s: &Section, e: Entity, names: &BTreeMap<String, Entity>) {
         let mut rows: BTreeMap<String, Row> = BTreeMap::new();
         let mut refs = Vec::new();
         let mut blobs = Vec::new();
@@ -424,7 +424,7 @@ impl Reader<'_> {
         f: &FieldDesc,
         v: &Value,
         row: &mut [u8],
-        names: &HashMap<String, Entity>,
+        names: &BTreeMap<String, Entity>,
         refs: &mut Vec<AssetRef>,
     ) -> Result<(), String> {
         let size = f.kind.size() as usize;
@@ -709,8 +709,8 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
     };
 
     // Local names: kept where they are unique words, generated for the rest.
-    let mut local: HashMap<Entity, String> = HashMap::from([(root, "root".to_string())]);
-    let mut taken: HashSet<String> = HashSet::from(["root".to_string()]);
+    let mut local: BTreeMap<Entity, String> = BTreeMap::from([(root, "root".to_string())]);
+    let mut taken: BTreeSet<String> = BTreeSet::from(["root".to_string()]);
     let name_of = |e: Entity| {
         w.get::<Name>(e)
             .and_then(|n| w.symbol_name(Symbol(n.name)))
@@ -850,7 +850,7 @@ fn field_value(
     w: &World,
     f: &FieldDesc,
     bytes: &[u8],
-    local: &HashMap<Entity, String>,
+    local: &BTreeMap<Entity, String>,
     refs: &[&AssetRef],
 ) -> Value {
     let size = f.kind.size() as usize;

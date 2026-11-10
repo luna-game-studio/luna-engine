@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 const ZONE: &str = include_str!("../damage_zone.luna");
-const HEALTH: &str = "luna-example-gameplay::Health";
 
 /// A body floating at `x` on the ground plane with 100 health, tagged with `tags`.
 fn creature(x: f32, tags: &[u32]) -> String {
