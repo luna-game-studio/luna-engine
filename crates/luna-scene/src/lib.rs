@@ -20,6 +20,7 @@ mod contract;
 mod database;
 mod import;
 mod index;
+mod pack;
 mod scene;
 mod text;
 
@@ -32,6 +33,7 @@ pub use assets::{
     register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
+pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use database::{asset_path, find, find_path, load_asset, load_path};
 pub use scene::{
     ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
