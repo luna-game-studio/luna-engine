@@ -4,7 +4,7 @@
 //! agent link open. The same App runs natively (`main.rs`) and in the browser (the wasm32 `start`
 //! entry in `web.rs`, which also links in the example modules listed there).
 //!
-//! The scene is data: `assets/scene.json`, loaded with `scene.load`, whose meshes and texture are
+//! The scene is data: `assets/scene.luna`, loaded with `scene.load`, whose meshes and texture are
 //! assets imported with `asset.import`. Behaviour is the `demo` plugin: `demo.camera` flies the
 //! camera on the gameplay actions, `demo.bodies` draws physics objects that come without a mesh.
 
@@ -43,7 +43,7 @@ const ASSETS: [(&str, &[u8]); 4] = [
     (FONT, include_bytes!("../assets/fonts/Inter_Regular.woff2")),
 ];
 /// The scene, its meshes and texture referenced by asset id.
-const SCENE: &str = include_str!("../assets/scene.json");
+const SCENE: &str = include_str!("../assets/scene.luna");
 
 /// The demo App: the engine modules, the `demo` plugin and the scene.
 pub fn app(renderer: RendererConfig) -> App {
@@ -90,8 +90,7 @@ fn load_scene(app: &mut App) {
         app.world.despawn(source);
         imported.unwrap_or_else(|e| panic!("importing {path}: {e}"));
     }
-    let scene: serde_json::Value = serde_json::from_str(SCENE).expect("the scene is JSON");
-    app.invoke("scene.load", json!({ "scene": scene }))
+    app.invoke("scene.load", json!({ "scene": SCENE }))
         .unwrap_or_else(|e| panic!("loading the scene: {e}"));
 }
 
