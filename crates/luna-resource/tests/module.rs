@@ -141,4 +141,5 @@ fn unloading_the_module_forgets_the_cache() {
     cache.lock().unwrap().insert(1, vec![0; 4], 4, 0);
     app.disable_module(RESOURCE).unwrap();
     assert!(ram(&app.registry).is_none());
+    assert_eq!(cache.lock().unwrap().bytes(), 0);
 }

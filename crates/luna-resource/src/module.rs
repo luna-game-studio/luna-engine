@@ -165,5 +165,7 @@ impl Module for ResourceModule {
 
     fn unload(&mut self, registry: &mut Registry) {
         CACHES.clear(registry);
+        // The module's bytes are its own; a Registry that disables it does not keep them.
+        self.cache.lock().unwrap().clear();
     }
 }
