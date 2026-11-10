@@ -298,7 +298,7 @@ pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
         .map_err(|e| ModuleError::Failed(format!("cannot read {}: {e}", path.display())))?;
-    let mut manifest = ModuleManifest::from_text(&text)
+    let mut manifest = ModuleManifest::from_text(&text, &app.tags())
         .map_err(|e| ModuleError::Failed(format!("{}: {e}", path.display())))?;
     let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     if let Some(docs) = &manifest.docs {
@@ -323,7 +323,8 @@ pub fn load_files<'a>(
     entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<String, ModuleError> {
-    let mut manifest = ModuleManifest::from_text(manifest).map_err(ModuleError::Failed)?;
+    let mut manifest =
+        ModuleManifest::from_text(manifest, &app.tags()).map_err(ModuleError::Failed)?;
     manifest.docs = None;
     let files: BTreeMap<String, String> = files
         .into_iter()

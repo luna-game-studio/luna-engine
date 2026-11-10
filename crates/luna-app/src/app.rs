@@ -237,7 +237,7 @@ impl App {
         let stem = stem.strip_prefix("lib").unwrap_or(&stem);
         let sidecar = path.with_file_name(format!("{stem}.luna"));
         let mut manifest = match std::fs::read_to_string(&sidecar) {
-            Ok(text) => ModuleManifest::from_text(&text)
+            Ok(text) => ModuleManifest::from_text(&text, &self.tags())
                 .map_err(|e| ModuleError::Failed(format!("{}: {e}", sidecar.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ModuleManifest::new(stem, "0.0.0")
@@ -264,7 +264,7 @@ impl App {
         &mut self,
         linked: crate::LinkedModule,
     ) -> Result<String, ModuleError> {
-        let mut manifest = ModuleManifest::from_text(linked.manifest)
+        let mut manifest = ModuleManifest::from_text(linked.manifest, &self.tags())
             .map_err(|e| ModuleError::Failed(format!("a linked module's manifest: {e}")))?;
         manifest.build = Build::Linked;
         self.add_hot(manifest, Source::Linked(linked))
@@ -577,6 +577,25 @@ impl App {
             }
             self.modules[k].hooks = hooks;
         }
+    }
+
+    /// The active feature tags: the built-in ones, then those added with [`App::add_tags`].
+    /// Manifests, import descriptions, presets and the project's sections follow them.
+    pub fn tags(&self) -> Vec<String> {
+        crate::tags(&self.world)
+    }
+
+    /// Adds feature tags (a project's `tags`) to the active ones, for files read from now on.
+    pub fn add_tags(&mut self, tags: &[&str]) {
+        let builtin = crate::builtin_tags();
+        let mut added = self.tags().split_off(builtin.len());
+        for t in tags {
+            if !builtin.contains(t) && !added.iter().any(|a| a == t) {
+                added.push(t.to_string());
+            }
+        }
+        let added = added.join("\n").into_bytes();
+        crate::set_state_blob(&mut self.world, CORE, crate::TAGS_BLOB, added);
     }
 
     /// Reads static modules' doc files from `root` (their paths are relative to it) instead of

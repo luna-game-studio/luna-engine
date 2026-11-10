@@ -41,9 +41,9 @@ fn invalid(file: &str, line: u32, col: u32, message: impl Into<String>) -> CapEr
     CapError::InvalidArgs(format!("{file}:{e}"))
 }
 
-fn description(file: &str, text: &str) -> Result<Description, CapError> {
+fn description(file: &str, text: &str, tags: &[String]) -> Result<Description, CapError> {
     let doc = luna_format::parse(text).map_err(|e| invalid(file, e.line, e.col, e.message))?;
-    let doc = doc.resolve(&luna_app::builtin_tags());
+    let doc = doc.resolve(tags);
     let Some(header) = doc.sections.first().filter(|h| h.kind == "import") else {
         return Err(invalid(
             file,
@@ -148,9 +148,57 @@ enum Outcome {
     Made(Option<Entity>, Asset, Result<Vec<u8>, CapError>, bool),
 }
 
-/// The resolved settings of an import: the settings component's default, then the preset's
-/// lines, then the description's (`[when]` sections applied to each), on a scratch entity, with
-/// their bytes; none for an importer without settings. Also the preset's path.
+/// The lines of the preset with id `id` (found by `hint` when the index lacks it) for
+/// `importer`, read alone first so its errors name its file, and its path. `file` names the
+/// file whose `preset=` names it.
+fn preset_lines(
+    world: &mut World,
+    db: &Shared,
+    importer: &Importer,
+    (id, hint): (u64, String),
+    file: &str,
+) -> Result<(Vec<Line>, String), CapError> {
+    let path = lock(db).path_of(id).map_or(hint, str::to_string);
+    let root = lock(db).root.clone();
+    let bytes = read(&root, &path)?;
+    let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
+        .map_err(|e| invalid(&path, e.line, e.col, e.message))?
+        .resolve(&luna_app::tags(world));
+    let Some(head) = doc.sections.first().filter(|h| h.kind == "preset") else {
+        return Err(CapError::InvalidArgs(format!(
+            "{file}: `preset=` names `{path}`, which is no preset"
+        )));
+    };
+    let of = head.attrs.iter().find(|a| a.0 == "importer").map(|a| &a.1);
+    if of != Some(&Value::Word(importer.name().into())) {
+        return Err(CapError::InvalidArgs(format!(
+            "{file}: `{path}` is no preset of the importer `{}`",
+            importer.name()
+        )));
+    }
+    check_alone(world, importer, &head.lines, &path)?;
+    Ok((head.lines.clone(), path))
+}
+
+/// Reads `lines` of `file` as the importer's settings alone, so their errors name `file`.
+fn check_alone(
+    world: &mut World,
+    importer: &Importer,
+    lines: &[Line],
+    file: &str,
+) -> Result<(), CapError> {
+    if let Some(component) = &importer.settings {
+        let (e, _) = read_settings(world, component, lines, file)?;
+        world.despawn(e);
+    }
+    Ok(())
+}
+
+/// The resolved settings of an import: the settings component's default, then the project's
+/// `[importer]` section for the importer (its preset's lines, then its own), then the
+/// description's preset's lines, then the description's (`[when]` sections applied to each), on
+/// a scratch entity, with their bytes; none for an importer without settings. Also the
+/// description's preset's path.
 fn settings(
     world: &mut World,
     db: &Shared,
@@ -158,33 +206,26 @@ fn settings(
     desc: Option<&Description>,
     file: &str,
 ) -> Result<(Settings, Option<String>), CapError> {
+    const PROJECT: &str = "project.luna";
     let mut lines = Vec::new();
+    for s in crate::assets::project_sections(world, "importer", importer.name()) {
+        for (key, v) in &s.attrs {
+            let (line, col) = (s.span.line, s.span.col);
+            if key != "preset" {
+                let m = format!("`{key}=` is not an attribute of an `[importer]` section");
+                return Err(invalid(PROJECT, line, col, m));
+            }
+            let r =
+                crate::text::asset_ref(v, "preset").map_err(|m| invalid(PROJECT, line, col, m))?;
+            lines.extend(preset_lines(world, db, importer, (r.id, r.path), PROJECT)?.0);
+        }
+        check_alone(world, importer, &s.lines, PROJECT)?;
+        lines.extend(s.lines);
+    }
     let mut preset = None;
-    if let Some((id, hint)) = desc.and_then(|d| d.preset.clone()) {
-        let path = lock(db).path_of(id).map_or(hint, str::to_string);
-        let root = lock(db).root.clone();
-        let bytes = read(&root, &path)?;
-        let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
-            .map_err(|e| invalid(&path, e.line, e.col, e.message))?
-            .resolve(&luna_app::builtin_tags());
-        let Some(head) = doc.sections.first().filter(|h| h.kind == "preset") else {
-            return Err(CapError::InvalidArgs(format!(
-                "{file}: `preset=` names `{path}`, which is no preset"
-            )));
-        };
-        let of = head.attrs.iter().find(|a| a.0 == "importer").map(|a| &a.1);
-        if of != Some(&Value::Word(importer.name().into())) {
-            return Err(CapError::InvalidArgs(format!(
-                "{file}: `{path}` is no preset of the importer `{}`",
-                importer.name()
-            )));
-        }
-        if let Some(component) = &importer.settings {
-            // Read alone first, so its errors name its file.
-            let (e, _) = read_settings(world, component, &head.lines, &path)?;
-            world.despawn(e);
-        }
-        lines.extend(head.lines.iter().cloned());
+    if let Some(p) = desc.and_then(|d| d.preset.clone()) {
+        let (found, path) = preset_lines(world, db, importer, p, file)?;
+        lines.extend(found);
         preset = Some(path);
     }
     if let Some(d) = desc {
@@ -368,7 +409,11 @@ pub(crate) fn import(
         (d.root.clone(), d.has_files())
     };
     let desc = match read(&root, &file) {
-        Ok(b) => Some(description(&file, &String::from_utf8_lossy(&b))?),
+        Ok(b) => Some(description(
+            &file,
+            &String::from_utf8_lossy(&b),
+            &luna_app::tags(world),
+        )?),
         Err(_) => None,
     };
     let importer = {

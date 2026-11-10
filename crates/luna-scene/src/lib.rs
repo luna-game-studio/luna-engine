@@ -28,7 +28,8 @@ pub use api::{
 };
 pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetSettings, AssetsModule, DEPS_BLOB,
-    Import, ImporterName, KindName, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
+    Import, ImporterName, KindName, PROJECT_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api,
+    register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use database::{asset_path, find, find_path, load_asset, load_path};
