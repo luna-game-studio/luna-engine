@@ -1,0 +1,743 @@
+# Assets: the luna text format, asset ids and the import pipeline
+
+Resolves the design ticket #191 of map #190 (requirement R13). Evidence: [capability inventory](../research/assets.md) (INV, items G1–G44 for Godot, U/E/B/O/F for the other engines), the prototype in `research/asset-text/`, and the example files in [`assets-examples/`](assets-examples/), which follow this document line for line. Builds on paradigm §3–§6, §10, §11, §13.1 and §15, and on ADR 0006, 0011, 0012 and 0021. Decision record: ADR 0025.
+
+Before packaging, every file of a luna game is written in one text format: scenes and prefabs, data assets such as materials, the import descriptions of external source files, presets, the project, packages, module manifests, module docs and API descriptions. The first section header of a file names its kind. Sources (images, models, fonts, video) are converted by importers into entities. The source and its import description are authoritative, and the converted entities are a cache that any checkout rebuilds. Packaging compiles the text into binary scenes in a pack, where the runtime finds each asset by its id.
+
+**Example files.** Each shows one part of the design, and together they form one project rooted at `assets-examples/`:
+
+| File | Shows |
+|---|---|
+| `project.luna` | the demo's project: modules, main scene, a singleton setting, importer defaults with `[when web]` |
+| `scene.luna` | today's demo scene (`crates/luna-demo/assets/scene.json`, 48 KB) translated: 15 KB, defaults left out, enums, units, colours, local and asset references, blobs through the physics codec |
+| `sphere.lvgm.luna`, `cube.lvgm.luna`, `checker.png.luna` | import descriptions with nothing but an id and an importer |
+| `textures/crate_albedo.png.luna`, `presets/props.luna` | a PNG description with a preset and a setting; a preset with a `[when web]` override |
+| `models/ship.gltf.luna`, `models/ship_hull_paint.luna` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
+| `materials/red.luna`, `materials/red_glossy.luna` | a material asset and its variant |
+| `prefabs/crate.luna`, `prefabs/crate_heavy.luna` | a prefab and a variant that overrides a part |
+| `scenes/warehouse.luna` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
+| `modules/combat/combat.luna`, `modules/combat/docs/combat.luna` | the gameplay example's module manifest and docs, translated from TOML |
+| `modules/combat/damage_zone.luna` | the gameplay example's damage zone, translated from JSON |
+| `packages/web.luna` | the demo's web build |
+
+## 0. The design in twelve points
+
+1. **One format, `.luna` files, sectioned.** A `[kind name key=value]` header line starts a section and `key = value` lines follow it. The first section's kind is the file's kind. Comments are `//` (§2).
+2. **Values are typed by descriptors, not by constructors.** A number may carry a unit (`5kg`, `90deg`). Fixed arrays are tuples `(0, 1, 0)`, colours `#d93326`, enum and flag values names, symbols words, references `@file` and `&entity`, bytes `base64"…"`. A value's meaning comes from the field it is written to (§2.3, §3).
+3. **World data is checked against component descriptors**, which gain field hints: units, enum and flag names, colour, symbol. A module that is not loaded is checked through its generated contract file. Every other kind has a schema the engine declares (§3).
+4. **A scene file is a tree of entities.** The header section is the root, `[entity name parent=…]` sections are the rest, lines are component fields and blobs, and fields equal to their default are left out. Materials, input maps and themes are the same kind of file with a root component their module names (§4.1).
+5. **Ids are 10 characters**: 50 random bits in lower-case Crockford base 32 (`7n6g68cgg2`). They fit a JavaScript number, like every id agents see. The odds of any collision among 100,000 assets are 4.4 × 10⁻⁶, and duplicates are detected and repaired (§5.1, §5.5).
+6. **A reference carries both the id and a path hint**, `@textures/crate.png#2jcsb9g1a3`. The id wins, so moving or renaming a file breaks nothing, and the writer refreshes stale hints. `&name` names an entity of the same file and `:part` names a part of another file's asset (§5.2).
+7. **Composition is expanded at load.** `from=` makes an entity an instance of another file. `[entity inst/part]` overrides a part, `-Component` and `[remove …]` take things away, and `from=` on the header makes a variant. The World holds plain copied rows, so the runtime never sees an override (§6).
+8. **An import description is an instance of the importer's output.** It holds the importer's settings (a component the importer registers), a preset, and part sections with the composition syntax. `use=` extracts a part into a hand-maintained file (§4.2, §6.4, §7).
+9. **The import cache is regenerable.** `.luna-cache/imports/<id>.scene` is the binary scene of an import, keyed by the source hash, importer and version, resolved settings and dependencies. It is never committed (§7.4).
+10. **Settings resolve in one fixed order:** component default, then the project's or the package's `[importer]` defaults, then the preset, then the description. At each step, `[when tag]` sections apply for the active feature tags (§4.9, §7.2).
+11. **Packaging cooks binary scenes into one `.lpk` pack per package**, indexed by id and path. The runtime mounts packs, and in development it reads text directly: the demo scene parses in 84 µs, against 142 µs for today's JSON (§9, §13).
+12. **Agents read and write assets through capabilities**, because files and formats are the invoke boundary's work. They load assets through the `luna.assets.v1` API table and edit the loaded World data with `script.eval`. There is no new C surface (§11).
+
+## 1. Format concepts are luna concepts
+
+| In a file | In luna |
+|---|---|
+| A scene or data-asset file | a tree of entities (ADR 0021): the root and its descendants, with components, blobs and hierarchy |
+| A line `Material.roughness = 0.6` | a field of a component, checked against the component's descriptor |
+| A line `shape = {…}` | a blob, through the blob owner's codec (paradigm §11 "Blob codecs") |
+| `&name` | an entity field pointing at an entity of the same file |
+| `@path#id` | an entity field pointing at the asset entity with that id (`luna-scene::AssetId`) |
+| `@path#id:part/name` | an entity below that asset, found by its `luna-scene::Name` path |
+| A section's name | the entity's `luna-scene::Name` (a symbol) |
+| `from=` | `luna_scene::instantiate` of the referenced file's prefab, then the section's lines as writes |
+| An import description | settings (a component on a scratch entity), and an importer (an API entry) |
+| An import's parts | entities below the asset entity, named by `Name` |
+| A data-asset kind (`material`) | a root component a module registers for the kind |
+| `[singleton luna.physics]` | the module's singleton entity (paradigm §5.1) |
+| A module manifest, docs, an API description | `luna_app::ModuleManifest`, `DocEntry`, an API table description: schemas the engine owns |
+| A pack entry | a binary scene: `World::snapshot_tree` of the asset's root (paradigm §13.1) |
+| A feature tag | a symbol in the active tag set of the App or package |
+
+## 2. The format
+
+### 2.1 Lexical rules
+
+- UTF-8. A leading byte-order mark is dropped on read and never written. Lines end with LF; CRLF is read as LF.
+- **Comments** run from `//` to the end of the line. They may stand on their own line or follow a header or a line. They are not allowed inside a bracketed value that spans lines. The writer keeps every comment (§2.6).
+- **Blank lines** separate sections; they carry no meaning.
+- **Indentation** carries no meaning, except inside text blocks (§2.3).
+- **Words** start with a letter or `_` and continue with letters, digits, `_`, `-`, `.` and `::` (`Transform`, `luna-scene::Transform`, `luna.physics`, `combat.damageable`). `true`, `false`, `none`, `inf` and `nan` are reserved.
+- **Name paths** are words joined by `/` (`crate_2/lid`, `root/scene/hull`).
+
+### 2.2 Sections and lines
+
+A **section** starts with a header line and holds the lines up to the next header:
+
+```
+[kind name key=value key=value]
+```
+
+- `kind` is a lower-case word, decided by the file's kind (§4).
+- `name` is optional: a word or a name path. What it names depends on the section kind: an entity's local name, a module, a docs entry id, a required module, a feature tag set.
+- **Attributes** are `key=value` with no spaces around `=`. The value is any value of §2.3 that has no spaces outside quotes and brackets.
+- The first section of a file is its **header section**. Its kind is the file's kind.
+
+A **line** is one of:
+
+| Form | Meaning |
+|---|---|
+| `key = value` | set a field |
+| `key` | in an entity section: add the component `key` with its default fields (`Inside`, `Transform`, `Camera`) |
+| `-key` | in an entity section: remove the component or blob `key` from an instanced part (§6.2) |
+
+**Keys** are dotted paths. In entity sections the key is `Component.field` (`RigidBody.mass`), with nested fields of array elements not addressable: an array field is written whole. A key without a dot is a blob (`shape`). In schema kinds the path follows the schema's nested records (`contract.components`, `grants.world_write`). A component name with a crate prefix keeps its dots before `::`: `example.counter_js::Counter.value` is the field `value` of `example.counter_js::Counter`.
+
+A line's value may span lines only inside brackets or a text block.
+
+### 2.3 Values
+
+| Form | Example | Meaning |
+|---|---|---|
+| Boolean | `true`, `false` | |
+| Integer | `42`, `-3`, `0xff`, `0b101`, `1_000_000` | |
+| Float | `0.5`, `-1e-3`, `inf`, `-inf`, `nan` | written in the shortest form that reads back to the same `f32` or `f64` |
+| Number with unit | `5kg`, `90deg`, `0.5s`, `16px`, `12m/s` | converted into the unit the field declares (§3.1) |
+| None | `none` | entity 0, the empty reference |
+| Word | `static`, `linear_cast`, `combat.damageable`, `luna.physics` | an enum value, a symbol, a module or entry name: whatever the field's type takes |
+| String | `"Luna demo"`, `"a \"b\"\n"` | escapes `\"`, `\\`, `\n`, `\t`, `\u{1f600}` |
+| Text block | see below | a multi-line string |
+| Colour | `#d93326`, `#d9332680` | three or four channels, each `n / 255` (no colour-space conversion; the field documents its space) |
+| Tuple | `(0, 1.5, -2)`, `(0, 90deg, 0)` | a fixed-size numeric array |
+| List | `[&red, &green]`, `[repeat]`, `["fonts/**"]` | a sequence: entity arrays, flag sets, schema lists |
+| Map | `{kind = box, half_extents = (2, 1, 2)}` | named values: a codec's blob value, schema records |
+| Local reference | `&red`, `&crate_2/lid` | an entity of this file by local name or name path |
+| Asset reference | `@materials/red.luna#e4k62kd2pa`, `@models/ship.gltf#w84e430t70:textures/hull_albedo`, `@"my dir/a.png"#2jcsb9g1a3` | an asset by id with a path hint, optionally a part of it (§5.2) |
+| Asset id | `7n6g68cgg2` | the `id=` of a header (§5.1) |
+| Bytes | `base64"AAECAw=="` | a blob's raw bytes, for the few that have no codec and no source file |
+
+**Text blocks** hold multi-line text: docs details, example code, WGSL, binding tables. `"""` ends the line that opens one. The lines up to a line holding only `"""` are the text, and every line loses the indentation of that closing line. The text ends with a newline.
+
+```
+code = """
+    luna.invoke("physics.step", { steps: 60 });
+    """
+```
+
+**Words or strings.** A schema field that takes a name (a module, an entry id, a field type) accepts a word or a string, and the writer writes a word when the text is one. A field that takes prose (a summary, a keyword, a path) is always a string.
+
+**Units.** Length `mm`, `cm`, `m`, `km`; mass `g`, `kg`; time `ms`, `s`, `min`; angle `rad`, `deg`, `turn`; screen `px`; velocities `m/s`, `rad/s`, `deg/s`; ratio `%` (1% = 0.01). A unit may be written only on a field that declares a unit of the same dimension. A tuple's elements may carry units one by one.
+
+### 2.4 Kinds
+
+| Kind | File | Id | Header name and attributes | Body | Schema |
+|---|---|---|---|---|---|
+| `scene` | any `*.luna` | yes | `id`, `from` | entity sections (§4.1) | descriptors |
+| data kinds: `material`, `input`, `theme`, and kinds modules register | any `*.luna` | yes | `id`, `from` | entity sections; the root holds the kind's component | descriptors |
+| `import` | `<source file name>.luna` beside the source | yes | `id`, `importer`, `preset` | settings lines, part sections (§4.2) | settings descriptor |
+| `preset` | any `*.luna` | yes | `id`, `importer` | settings lines (§4.3) | settings descriptor |
+| `project` | `project.luna` at the project root | no | | fields, `[singleton]`, `[importer]` (§4.4) | engine |
+| `package` | any `*.luna`, conventionally `packages/<name>.luna` | no | name | fields, `[importer]`, `[singleton]` (§4.8) | engine |
+| `module` | `<stem>.luna` beside a native library or a script's entry file | no | module name | manifest fields, `[requires]` (§4.5) | engine (`ModuleManifest`) |
+| `docs` | `docs/*.luna` of a module | no | | `[entry]`, `[example]` (§4.6) | engine (`DocEntry`) |
+| `api` | `api/<table>.luna` and `<table>.lock.luna` | no | table name, `minor` | `[function]` (§4.7) | engine |
+| `contract`, `index` | generated under `.luna-cache/` | no | | (§3.4, §7.4) | engine |
+
+`[when tags]` sections may follow a section of the project, package, import, preset and module kinds (§4.9). Entity files and docs have none.
+
+### 2.5 Format version
+
+A file is format version 1 unless its header section carries `format=<n>`. The writer writes `format=` only for versions above 1, so every file today has none. A reader rejects a version it does not know, with a message naming it. Component layouts need no version: fields are matched by name, and missing ones take their default (paradigm §10.7).
+
+### 2.6 The canonical writer
+
+Every save, by an agent, a tool or a future editor, goes through one writer, so two saves of the same data produce the same bytes and a change shows as a small diff:
+
+- **Layout.** One blank line between sections, none inside one. `key = value` has single spaces around `=`, and attributes `key=value` have none. Files end with one newline. A line longer than 100 characters whose value is a non-empty tuple, list or map is written with one element per line, indented four spaces, each followed by a comma, and the closing bracket on its own line. Strings are never broken. A text block's lines are indented four spaces.
+- **Comments.** Comment lines stay attached to the section or line after them, and a trailing comment stays on its line. Comments after a file's last line stay at its end. Editing the World and saving keeps every comment whose section or line still exists.
+- **Entity sections.** The root first, then entities in pre-order of the hierarchy, so siblings keep their order. In a section, components come in order of their full names, then blobs by full name. Fields come in descriptor order. A component with every field at its default is a bare `Component` line.
+- **What is left out.** A field equal to the component's default, or for an instance's part equal to the prefab's value (§6). Outputs, transient and managed components, `Hierarchy`, `Name` (it is the section's name) and `PrefabInstance` (it is `from=`).
+- **Values.** Floats in their shortest round-trip form. An enum as its name and flags as a list of names (bits without a name as a number in the list). A colour field as `#rrggbb` (or `#rrggbbaa` when alpha is not 1) when every channel is exactly `n / 255`, else as a tuple. A field with a unit gets the declared unit's suffix (`5000kg`), except in tuples. Short component and blob names are used where the name is unique among the descriptors the project knows, otherwise full names. Asset references always carry both path and id, and the path is the asset's current path.
+- **Names.** An entity keeps its `Name`. An entity without one gets the lower-cased short name of its first component and a counter (`camera_1`; `entity_1` for an entity without components), unique in the file.
+- **Schema kinds.** Fields come in the schema's order, then sections in file order.
+
+The prototype's writer (`research/asset-text`) implements the layout and comment rules. Its tests check that every example file is already in canonical form.
+
+### 2.7 Diagnostics
+
+Errors carry the file, line and column of the token at fault (`scenes/warehouse.luna:14:21: RigidBody has no field "mas"; did you mean "mass"?`). An unknown component, field, enum value or kind lists the nearest names. Agents get the same as a list of `{path, line, col, message}` (§11).
+
+## 3. Types
+
+### 3.1 Field hints on component descriptors
+
+A field's scalar kind and count are not enough to read `static` or `5kg`. `luna-ecs::FieldDesc` gains a `hint`:
+
+| Hint | Field kinds | Text accepts | Writer writes |
+|---|---|---|---|
+| `unit(<u>)` | floats (and integers, rounded) | a number, with or without a unit of the same dimension | the number with `<u>` |
+| `values(name = n, …)` | integers | a name or a number | the name; a number without a name |
+| `flags(name = bit, …)` | integers | a list of names and numbers, or a number | a list of names |
+| `color` | 3 or 4 floats | `#hex` or a tuple | `#hex` when exact, else a tuple |
+| `symbol` | `u32` | a word or string (interned) | the symbol's name as a word or string |
+
+The `component!` macro takes them as field attributes (`#[unit(kg)] pub mass: f32`, `#[values(static = 0, kinematic = 1, dynamic = 2)] pub motion_type: u32`). JSON descriptors (C, hot modules, scripts) take a `hint` object per field, and `ecs.component.list` shows them. A doc entry's field `unit` must agree with the hint, which `check_docs` checks. `symbol` replaces the "fields holding symbols are `u32`" gap of paradigm §5.2, and reflection shows such fields to agents as strings.
+
+The engine components the examples use get these hints (slice A3): `RigidBody` (`mass` kg, `motion_type`, `motion_quality` values, `allowed_dofs`, `events` flags), `Velocity` (`linear` m/s, `angular` rad/s), `Transform` (`translation` m), `Material` (`base_color`, `emissive` color), `PointLight` (`color` color, `range` m), `DirectionalLight` (`color` color), `Camera` (`fov_y` rad, `near` m), `luna-logic::Timer` (`flags`: `repeat`, `paused`, `steps`, `done`), `luna-scene::Name` (`name` symbol), and each importer's settings component (§8).
+
+### 3.2 Resolving names
+
+- A component is named by its full name (`luna-scene::Transform`) or by the part after `::` when exactly one known component has it. Blob names work the same way (`shape` for `luna-physics-module::shape`).
+- "Known" means registered in the World, or listed in a contract file of a module of the project (§3.4). A short name that becomes ambiguous because a module was added is an error naming the candidates. `asset.check` with `fix` rewrites such names to full ones.
+- An unknown component, field, enum value or blob is an error, never ignored. A field removed from a component therefore breaks the files that set it, until they are fixed. The engine is in development, so there is no compatibility rule for it.
+
+### 3.3 Defaults
+
+A component's missing fields take the descriptor's default (paradigm §10.7), the same rule `ecs.spawn` follows. `from_json` today zero-fills them, which is why `damage_zone.json` spells out `allowed_dofs` and `group_filter`. A bare `Component` line adds the default value.
+
+### 3.4 Contract files
+
+To check a file whose components belong to a module that is not loaded (a native module not built for this machine, a script module whose host is off, an offline `asset.check`), `luna.assets` writes each module's data contract to `.luna-cache/contracts/<module>.luna` whenever the module loads. The file has kind `contract` and holds:
+
+- one `[component <full name>]` section per component, giving size, alignment, flags, and fields as `{name, kind, count, offset, default, hint}` maps;
+- the module's blob names and which of them have a codec;
+- the data kinds and importers it registers, with their settings components.
+
+These files are generated and never edited. Names resolve against loaded descriptors first, then against contract files. A blob whose codec's module is not loaded can be checked for syntax only. Loading a scene still needs the modules whose components it holds, as today.
+
+### 3.5 Schema kinds
+
+`project`, `package`, `module`, `docs`, `api`, `contract` and `index` have schemas the engine owns, written as Rust types with serde derives (`ModuleManifest`, `DocEntry` and the rest, which keep `deny_unknown_fields`). `luna-format` provides a serde deserializer and serializer over a document:
+
+- a header section's lines are the record's fields;
+- a section kind adds one element to the list field of that name or its plural (`[requires]` to `requires`, `[entry]` to `entry`, `[function]` to `functions`);
+- the section's name fills the element's `name` (or `id`) field, and its attributes and lines fill the other fields;
+- an `[example]` section belongs to the last `[entry]` before it, and a `[when]` section to the last section before it.
+
+Settings kinds (`import`, `preset`, `[importer]`, `[singleton]`) are World data and are checked against descriptors (§3.1).
+
+## 4. Kinds
+
+### 4.1 Entity files: scenes and data assets
+
+```
+[scene id=q5p7tre7gk]
+RigidBody.shape = &crate_shape
+RigidBody.mass = 20kg
+MeshInstance.mesh = @cube.lvgm#14xjzccnr6
+MeshInstance.material = &wood
+Transform.scale = (0.5, 0.5, 0.5)
+
+[entity crate_shape]
+shape = {kind = box, half_extents = (0.5, 0.5, 0.5)}
+```
+
+- The header section is the **root entity**, whose local name is `root`. Every other entity is an `[entity <name>]` section, a child of `root` unless `parent=<name or name path>` says otherwise. A parent's section comes before its children's.
+- Local names are words, unique in the file. Loading gives each entity `luna-scene::Name`.
+- `[entity <instance>/<part>]` addresses an entity inside an instance, and `[remove …]` removes one (§6).
+- A **data kind** is an entity file whose root must hold a component a module names for it. The modules of this map register `material` (`luna-renderer::Material`, by `luna.renderer`), `input` (`luna-platform-module::ActionSet`, by `luna.platform`) and `theme` (`luna-ui::UiTheme`, by `luna.ui`). A game registers its own the same way, through `luna.assets.v1` `register_kind { kind, component }`, for loot tables, dialogue and the like. A kind adds a check and a name for tools; loading is the same for every entity file.
+
+**How an entity file loads** depends on how it is reached:
+
+| Reached by | Becomes |
+|---|---|
+| `scene.load` of its text or path | a new tree of live entities each time, attached under the given parent |
+| a reference `@file#id` in an entity field | the **asset entity**, loaded once per id and shared. A data kind's tree is live (a material renders). A `scene`'s tree is tagged `Prefab`, so queries skip it and spawners instantiate it (paradigm §11.2) |
+| `from=@file#id` | an instance: the file is loaded as a prefab (as above) and copied (§6) |
+
+A scene may hold its materials as entities of its own tree, as the demo does (`[entity red]`). Every load of the scene then makes its own materials. Such a material moves to a file of its own (kind `material`) when several scenes share it (§6.4).
+
+### 4.2 Import descriptions
+
+An import description sits beside its source as `<source file name>.luna` (`checker.png.luna`) and has kind `import`:
+
+```
+[import id=w84e430t70 importer=luna.render_import.gltf]
+GltfImport.scale = 0.01 // exported in centimetres
+GltfImport.cameras = false
+
+[when web]
+GltfImport.max_texture_size = 1024px
+
+[entity root/materials/hull_paint use=@models/ship_hull_paint.luna#shjzn0f7en]
+
+[entity root/scene/hull]
+RigidBody.shape = &hull_shape
+RigidBody.motion_type = static
+RigidBody.layer = 0
+
+[entity hull_shape parent=root/scene/hull]
+shape = {kind = box, half_extents = (4, 1.5, 12)}
+
+[remove root/scene/rigging_helpers]
+```
+
+- `id` is the asset's id (§5.1). `importer` names the importer (§7.1), and is always written, so registering another importer for the extension never silently changes an asset. `preset=@…` names a preset (§4.3).
+- **Header lines** set fields of the importer's settings component (§7.2).
+- **Part sections** treat the import's output as an instance whose root is `root` (§7.3), with the composition syntax of §6. `[entity root/<part>]` overrides component fields of a part after every import. `use=@…` replaces a part with an asset (§6.4). `[entity name parent=root/<part>]` adds an entity. `[remove root/<part>]` drops a part.
+- The description holds only what a person decided. Hashes, output lists and importer versions live in the cache (§7.4), so the committed file changes only when someone changes a setting.
+
+A source file without a description gets one when it is first imported natively, with a new id, the extension's default importer and no settings. A file whose extension has no importer and no description is not an asset: a package can still ship it raw by `include_paths` (§4.8).
+
+### 4.3 Presets
+
+```
+[preset id=6x7v05xdyj importer=luna.render_import.image]
+ImageImport.max_size = 1024px
+
+[when web]
+ImageImport.max_size = 512px
+```
+
+A preset holds settings lines for one importer. Descriptions name it with `preset=@…`. It is an asset with an id, so it can be moved and renamed like any file.
+
+### 4.4 The project
+
+`project.luna` marks the **project root**, the directory every asset path is relative to. It replaces the Rust code that assembles an App today (`luna-demo/src/lib.rs` `app`).
+
+| Field | Meaning |
+|---|---|
+| `name`, `version` | strings |
+| `main_scene` | the scene loaded at start |
+| `modules` | static modules and plugins linked into the binary, by name, in load order |
+| `module_dirs` | directories below which native and script module manifests (`kind module`) are found and loaded |
+| `tags` | feature tags active in development, in addition to the built-in ones |
+
+| Section | Meaning |
+|---|---|
+| `[singleton <module>]` | component lines written to that module's singleton entity when the module loads (`ScriptSettings.eval = 1`). Module settings are World data (paradigm §3.4), so project settings are singleton components. |
+| `[importer <importer> preset=@…]` | the project's default settings for an importer (§7.2) |
+| `[when <tags>]` | overrides for the section before it (§4.9) |
+
+`luna::run_project(path)` builds the App from the project: it adds the listed modules, loads the module manifests below `module_dirs`, mounts the asset root (or the packs of a packaged build), applies the singleton sections, and loads `main_scene`.
+
+### 4.5 Module manifests
+
+```
+[module game.combat]
+version = "0.1.0"
+abi = "2.5"
+contract.components = [
+    luna-example-gameplay::Health,
+    luna-example-gameplay::DamageZone,
+    luna-example-gameplay::Inside,
+]
+contract.channels = [luna-example-gameplay::HitEvent]
+docs = "docs"
+
+[requires luna.physics version="^0.1"]
+
+[requires luna.logic version="^0.1"]
+```
+
+The fields are those of `ModuleManifest` (paradigm §10.1), with the same names and in its order: `version`, `abi`, `build`, `determinism`, `provides.labels`, `provides.apis` and `uses.apis` (lists of `{name, minor}` maps), `contract.*`, `grants.*`, `limits.*`, `docs`. Each `[requires <module> version=…]` section is one entry of `requires`. A native module's manifest is `<stem>.luna` beside its library, and a script module's is `<stem>.luna` beside its entry file. Static modules return their manifest from `Module::manifest` and have no file. `[when]` sections select per-platform values (grants a platform build needs, limits), as Godot's `.gdextension` selects libraries by feature tags (INV G37). The library itself is still found by its stem beside the manifest.
+
+### 4.6 Module docs
+
+```
+[docs]
+
+[entry luna-example-gameplay::Health kind=component]
+summary = "Health of a damageable entity; never below zero."
+fields = [{name = current, type = f32}, {name = max, type = f32}]
+
+[entry op.combat.damage_zone kind=operation]
+summary = "Place a damage zone that hurts damageable entities standing in it each time its timer fires."
+goal = "…"
+steps = [
+    "…",
+]
+
+[example lang=eval title="A 4 x 2 x 4 zone dealing 5 damage every half second"]
+code = """
+    luna.invoke("physics.step", { steps: 60 });
+    """
+```
+
+The structured docs of paradigm §15.1 move from `docs/*.toml` to `docs/*.luna`, with the fields of `DocEntry`. An `[entry <id> kind=…]` section is one entry, and the `[example]` sections after it are its examples, with `code` in a text block. `check_docs`, `docs.search`, `docs.get`, `luna.docs_http` and `luna-mcp` read the parsed entries as today. Examples that load scenes use the text form, preferably in `lang=eval` examples (R12.4), where a TypeScript template literal holds it.
+
+### 4.7 API descriptions
+
+`crates/*/api/<table>.json` and its `.lock.json` become `api/<table>.luna` and `<table>.lock.luna`:
+
+- the header is `[api <table> minor=<n>]`;
+- each entry is a `[function <name> since=<n> thread=<class>]` section with `doc`, `status`, `input` and `output` (layouts as maps of fields).
+
+The append-only check (`crates/luna-abi/tests/abi_append_only.rs`) compares the parsed descriptions as before. `crates/luna-abi/abi.json`, the host ABI, stays JSON. It belongs to the core, which has no manifest (paradigm §2.1). It is the input of code generators and the C header check, and no game ships it.
+
+### 4.8 Packages
+
+A package describes one build, Godot's export preset (INV G38):
+
+| Field | Meaning |
+|---|---|
+| header name | the package name (`web`) |
+| `platform` | `linux`, `windows`, `macos` or `web`; adds the tags `native` or `web` and the platform's tag |
+| `profile` | `debug` or `release`; adds that tag |
+| `tags` | custom tags |
+| `include` | references to roots beyond `main_scene` |
+| `include_paths` | globs of files to ship: assets with their references, or raw files (fonts named by path from code, script sources) |
+| `exclude_paths` | globs never shipped |
+| `docs` | ship module docs (agents in a packaged build) |
+| `output` | the pack's path, relative to the package file |
+
+`[importer]` sections replace the project's importer defaults for this build (§7.2). `[singleton]` sections add to the project's.
+
+### 4.9 Feature tags and `[when]`
+
+A `[when <tag> <tag> …]` section overrides the section right before it when all its tags are active. Several may follow one section, and later ones win.
+
+- **Built-in tags:** `native` or `web`; `linux`, `windows` or `macos`; `debug` or `release`.
+- **Custom tags** come from the project's `tags` (development) and the package's `tags` (a build).
+
+Tags are resolved when a file is read: at load in development, or when cooking. The World only ever holds resolved values. Entity files have no `[when]`, because a save from the World could not write the overrides back. A platform-specific scene is a separate file, chosen by a project or package field.
+
+### 4.10 Generated kinds
+
+`contract` (§3.4) and `index` (§7.4) are written by `luna.assets` under `.luna-cache/`, in the same format so people and agents can read them. They are never edited by hand.
+
+## 5. Ids and references
+
+### 5.1 Asset ids
+
+- **Shape.** 50 random bits, written as 10 characters of lower-case Crockford base 32 (`0123456789abcdefghjkmnpqrstvwxyz`, no `i l o u`), most significant first: `7n6g68cgg2`. In the World, `luna-scene::AssetId { id: u64 }` holds the value (below 2^50), so agents and `JSON.parse` read it exactly, as they do entity ids (paradigm §4).
+- **Where it lives.** In the header of every asset file (`scene`, data kinds, `preset`) and of every import description. The project, packages, module files and generated files have none, since nothing references them by id, and neither does text handed straight to `scene.load`.
+- **Creation.** Only tools create ids (a new description, `asset.save` of a new file, `asset.create`, `luna-asset id`), from the operating system's random source. They redraw while the id is in the project's index, and never draw 0, which marks "no id" in packs. Simulation never creates ids, so determinism is untouched.
+- **Odds.** 4.4 × 10⁻⁸ for any collision among 10,000 independently drawn ids, 4.4 × 10⁻⁶ among 100,000. Merging 10,000 assets into a project of 100,000 has a collision chance of 8.9 × 10⁻⁷ (INV §4.2).
+- **Why 50 bits.** 64 bits (13 characters) would not fit a JavaScript number. 40 bits (8 characters) gives a 1 in 220 chance of a collision among 100,000 independently drawn ids. Base 32 rather than 58 or 62 because ids name cache files, which must not differ only by case.
+
+### 5.2 References
+
+| Written | Resolves to |
+|---|---|
+| `&name` | the entity of this file with that local name |
+| `&inst/part/…` | an entity inside instance `inst` of this file, by its prefab's names (`&root/…` in variants and import descriptions) |
+| `@path#id` | the asset entity with that id |
+| `@path#id:part/…` | the entity below that asset whose `Name` path from the asset's root is `part/…`: an import's part (`:textures/hull_albedo`), a prefab's entity (`:lid`) |
+| `@path` (no id) | the asset at that path, accepted from people and agents; the writer adds the id |
+| `none` | entity 0 |
+
+**Resolution.** The id is looked up in the project's index (development) or the mounted packs (a build). A known id wins whatever the path hint says. An unknown id falls back to the hint, with a warning, and the writer then writes the found asset's id. A path is relative to the project root, uses `/`, and is quoted when it holds characters outside words (`@"my dir/a.png"#…`).
+
+**Where references go.** References are values of entity fields. A blob holds bytes, so a reference inside a blob is out of scope: a material's `luna-renderer::slots` blob is written by importers, not by hand. Entity fields are not typed by what they point at. A material reference in a mesh field is a valid entity that the renderer treats as no mesh (paradigm §16.1 rules).
+
+**Binary form.** In a binary scene (the import cache, a pack), an entity field pointing outside the tree at an asset is stored in the blob `luna-scene::asset_refs` as `(component, field, element, id, part)` records. This replaces today's `luna-scene::guid_refs`. Loading points each field at the asset entity, loading it first if needed.
+
+### 5.3 Local names
+
+Entity names exist for references and for diffs. `luna-scene::Name { name: symbol }` keeps them in the World, so a scene saved after a load keeps the names it was loaded with, and an instance's parts can be found by path. Names are unique among siblings below an instance root and unique in a file. They need not be unique in the World.
+
+### 5.4 Moves, renames and repair
+
+- An entity file carries its id inside, so moving it moves the id. A source and its description move together, and tools (`asset.move`, a future editor) always move both.
+- A move done outside the tools is repaired by the native **scan** (§7.4). A `.luna` file found at a new path keeps its id, and the index records the new path. A source that lost its description is matched with an orphaned description by its content hash, recorded in the index, and the description is moved beside it. A source with no match gets a new description and id.
+- References keep working through the id. Their path hints are stale until the file holding them is saved again or `asset.check { fix: true }` rewrites them. Unreal's redirector files are not needed (INV E2).
+
+### 5.5 Collisions
+
+A scan that finds two files claiming one id keeps the id for the file whose path sorts first by bytes. It gives the other file a new id and rewrites every reference to the old id whose path hint names that other file. It reports both files and every rewrite. A reference whose hint names neither file stays with the first, and is reported.
+
+## 6. Composition
+
+All composition is expanded when a file loads. The World holds plain rows and blobs, with `PrefabInstance { prefab }` on instance roots and `Name` on every entity, so `scene.save` can write the compact form back.
+
+### 6.1 Instances and overrides
+
+```
+[entity crate_2 from=@prefabs/crate.luna#q5p7tre7gk]
+Transform.translation = (0, 0.5, 0)
+
+[entity crate_2/lid]
+MeshInstance.material = @materials/red_glossy.luna#34ymbsdj8c
+```
+
+- `from=` on an entity section makes the entity an instance: the referenced file is loaded as a prefab (§4.1) and copied with `instantiate`. The copy's root takes the section's name, and its other entities keep their prefab names.
+- The section's lines are writes to the instance root.
+- `[entity <inst>/<part path>]` sections write to entities inside the instance. A section name with `/` always addresses an existing entity, and a typo is an error, never a new entity.
+- `[entity <name> parent=<inst>/<part>]` adds an entity inside an instance.
+- `from=` may name a part of another asset (`@models/ship.gltf#w84e430t70:scene`).
+- Instances nest. A prefab holding instances is flattened when it is loaded, and its instances' parts are addressed by longer paths (`crate_1/bolt/head`).
+- `instantiate` keeps references that point outside the copied tree pointing at the same entities, since the copy lives in the same World. Today's GUID detour, which clears references to entities without a GUID, goes away.
+
+### 6.2 Removal
+
+- `-Component` in an instance's section removes that component from the copy; `-blob` removes a blob.
+- `[remove <inst>/<part>]` despawns that part and its subtree.
+- Godot cannot express either (INV G8). Unity can (INV U6).
+
+### 6.3 Variants
+
+`from=` on a file's header section makes the whole file a variant:
+
+```
+[scene id=8fmkxebgn4 from=@prefabs/crate.luna#q5p7tre7gk]
+RigidBody.mass = 80kg
+
+[entity root/lid]
+MeshInstance.material = &iron
+```
+
+The root is an instance of the base, named `root`. Its parts are addressed as `root/<part>`, and the file's own entities are added as usual. A data asset's variant works the same way (`[material id=34ymbsdj8c from=@materials/red.luna#e4k62kd2pa]`). A variant is flattened when it loads. Its asset entity is an ordinary tree, and a change to the base reaches the variant at its next load. Edits do not propagate into instances already in a running World (ADR 0021).
+
+### 6.4 Embedded, external and extracted
+
+- An entity of a file's tree is **embedded**: every load or instance copies it.
+- An entity in a file of its own is **external**: references share one asset entity.
+- **Extraction** moves an entity into its own file. `asset.create { entity, path }` writes the entity's subtree as a new data-asset file with a new id, and rewrites the references to it in the file being edited as `@path#id`.
+- For an import's part, extraction also adds `[entity root/<part> use=@path#id]` to the description.
+- `use=` on an entity section replaces that part: the part is dropped, and every reference to it, inside the file or from other files through `:part`, reaches the named asset instead. Importing again does not touch the extracted file, and that is the point: it is now hand-maintained (INV G27).
+
+### 6.5 What is not here
+
+No templates, macros, includes or named constants. Nothing in the inventory needs them, prefabs and variants cover reuse, and a value taken from a constant could not be written back by a save from the World, which only knows the value.
+
+## 7. The import pipeline
+
+### 7.1 Importers
+
+An importer is an API table of any module, Rust, native or script, registered with `luna.assets.importer.v2` `register { extension, importer, version, settings }`:
+
+- `extension` and `importer` (the table name) are symbols, as in v1.
+- `settings` names the importer's settings component (a symbol, 0 for none).
+- `version` invalidates cached imports when it is raised.
+
+The importer table has two entries:
+
+- **0 `import { asset, source, settings }`** (exclusive). The source bytes are in blob `luna-scene::source` of `source`, and the source's dependencies are children of `source` (§7.7). The resolved settings component is on `settings`. The importer writes the imported form onto `asset` and spawns parts below it.
+- **1 `scan { source }`** (optional, exclusive). It writes into blob `luna-scene::deps` of `source` the files and assets the import needs, one per line: `file <path>` or `asset <path>`, relative to the source.
+
+The importer's name in files is its table name without the `.v<n>` suffix (`luna.render_import.image`). v1 and its `register` entry are deleted. Several extensions may share one importer. When two modules register one extension, the later registration is the default for new descriptions; existing descriptions name their importer.
+
+### 7.2 Settings and presets
+
+An import's settings are one component value, the importer's settings component, resolved in this order. Each step overrides fields the earlier ones set:
+
+1. the component's default;
+2. the `[importer <name>]` section of the package being cooked, or the project's when no package is;
+3. the description's preset;
+4. the description's header lines.
+
+At steps 2–4, `[when]` sections follow their section and apply for the active tags. The importer receives the result on a scratch entity. Two imports with the same resolved value share a cache entry. A per-build budget (a smaller web texture) is a `[when web]` in the project's or a preset's section, or a package `[importer]` default. It is not a cap over per-file values, since a description that chose a size chose it on purpose.
+
+### 7.3 Parts
+
+An importer that produces more than one entity spawns them below the asset entity, with `luna-scene::Name`, grouped by what they are:
+
+- `scene`: the node tree, which the importer tags `Prefab`, since it exists to be instanced;
+- `meshes/<name>`, `materials/<name>`, `textures/<name>`.
+
+The glTF importer (§8) makes all four. A single-entity import (a PNG, an LVGM mesh) writes onto the asset entity itself and has no parts.
+
+After every import, and when the import comes from the cache, `luna.assets` applies the description's part sections in file order: overrides, `use=` replacements, added entities, removals. Overrides on parts are World data checked against descriptors. They can add components the importer knows nothing about (a `RigidBody` on a glTF node), which is how per-node physics, collision shapes and similar post-processing are expressed without scripts (INV G28).
+
+### 7.4 The cache and the index
+
+```
+<project root>/
+  project.luna
+  .luna-cache/                    never committed; any checkout rebuilds it
+    index.luna                    kind index: id → path, kind, content hash, mtime, size
+    imports/<id>.scene            the import's binary scene, its key in the header
+    contracts/<module>.luna       kind contract (§3.4)
+```
+
+- **Key.** The FNV-1a 128 hash of: the source's hash, the importer name and version, the resolved settings value (bytes), and the keys or content hashes of every dependency (§7.7). The snapshot format number is part of it too. A cache file whose key differs from the computed one is imported again into the same asset entity, so every reference to it survives, as today (paradigm §11.3).
+- **Writes.** A cache file is written to a temporary name and renamed, so a crash never leaves half an entry (INV B3).
+- **Index.** A scan of the project root reads the header line of every `.luna` file and records each source's size, mtime and content hash. It skips `.luna-cache/`, `target/` and dot-directories. A warm scan only stats files and rehashes those whose size or mtime changed. Natively the scan runs when `luna.assets` loads and on `asset.check`.
+- **The World side.** The asset entity holds `luna-scene::AssetId`, `Name` and `luna-scene::Asset { kind, importer, version, key: [u32; 4], state }`. `kind` is a symbol (`import`, `scene`, `material`, …), `importer` is 0 for `.luna` files, and `state` is `READY` or `FAILED`. `Guid` and the path hash are gone.
+
+### 7.5 Loading
+
+Natively, platform reads finish at once (`AssetRequest::poll`), so loading runs where it is called: in a capability, an exclusive API entry, or an exclusive system. `luna.assets.v1` `load { id }`:
+
+1. returns the asset entity if one with that `AssetId` exists;
+2. otherwise reads the file (an entity file: parse, check, load as §4.1 describes; an import: description, settings, key, cache or importer, parts);
+3. resolves the file's references recursively.
+
+The asset entity is created before its references are resolved, so reference cycles between files terminate.
+
+### 7.6 Reimport and hot reload
+
+- `asset.import { path, force? }` re-imports one asset; `force` ignores the cache.
+- Natively, with `luna-scene::AssetSettings.watch_ms` above 0 on the `luna.assets` singleton (500 in debug builds, 0 in release), the system `luna.assets.watch` (`Last`) stats the files behind loaded assets every `watch_ms`: sources, descriptions, presets, dependencies, `.luna` files.
+- A changed import is imported again into the same entities. A changed data asset or prefab is read again into the same root: rows are replaced, entities of the old tree without a counterpart are despawned, and new ones are spawned.
+- Instances already copied from a prefab do not change (ADR 0021). The cost is one `stat` per loaded file per interval, and no other work while nothing changes.
+
+### 7.7 Dependencies
+
+An importer whose source names other files (glTF's `.bin` buffers and images) lists them in its `scan` entry:
+
+- `file <path>`: the pipeline reads the file and hands it to `import` as a child of `source` with `Name` = the path and blob `luna-scene::source`.
+- `asset <path>`: the pipeline loads that asset (an image that is its own asset) and hands its entity as the child instead, so the import references a shared texture rather than embedding a copy.
+
+Dependencies' hashes or keys enter the import's key. An asset dependency is imported first (INV G30).
+
+### 7.8 Batch import and the `luna-asset` tool
+
+`luna-asset` (a binary of the `luna` crate) builds a headless App from `project.luna` (the null renderer backend, no window) and runs:
+
+| Command | What it does |
+|---|---|
+| `check [fix]` | parse and check every file; with `fix`, rewrite path hints, ambiguous short names and non-canonical layout |
+| `import` | import every asset whose cache entry is stale |
+| `pack <package>` | cook a package (§9) |
+| `id` | print a new id |
+
+CI runs `luna-asset check` and `luna-asset pack`. Agents get the same operations as capabilities (§11).
+
+### 7.9 In the browser
+
+The browser has no file system to scan and some importers do not build there (the OBJ builder). A web build therefore loads **packs**: `luna.assets` fetches the package's pack at startup, before the main scene loads, and every load after that reads from memory.
+
+Text is still accepted where it is handed over directly: `scene.load` of text, `asset.save` in memory, and agents' `script.eval`. In development, the web loop is "save, `luna-asset pack web`, reload the page"; cache hits make re-cooking a scene a matter of milliseconds. Browser hot reload of text files is out of scope.
+
+## 8. Source formats in this map
+
+| Source | Importer | Settings component | State |
+|---|---|---|---|
+| `.png` | `luna.render_import.image` | `luna-renderer::ImageImport { max_size: u32 #[unit(px)], flip_y: bool }` (0 = no limit) | built; settings added |
+| `.jpg`, `.jpeg` | `luna.render_import.image` | same | new: the `image` crate's JPEG decoder (`zune-jpeg`, already in `Cargo.lock`) |
+| `.svg` | `luna.render_import.svg` | `luna-renderer::SvgImport { width, height: u32 #[unit(px)] }` (0 = the document's size) | new: rasterized with resvg (already used by `luna-ui`) |
+| `.obj` | `luna.render_import.mesh` | `luna-renderer::MeshImport { scale: f32 }` | built (native only); settings added |
+| `.lvgm` | `luna.render_import.lvgm` | none | built |
+| `.gltf`, `.glb` | `luna.render_import.gltf` | `luna-renderer::GltfImport { scale: f32, cameras: bool, lights: bool, max_texture_size: u32 #[unit(px)] }` | new: meshes (built into virtual geometry, native only, like OBJ), metallic-roughness materials, images, the node tree as the `scene` part with `Transform`, `MeshInstance`, `Camera` and lights. Uses the `gltf` crate (a new dependency) |
+| `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, `.woff2` | `luna.ui_import.font` | none | built |
+| `.ogv` | `luna.video.ogv` | none | new: `VideoStream` and its Ogg blob, as `luna.video` builds them today |
+
+Deferred, with reasons:
+
+- **Audio** has no module yet.
+- **Animation and skins** from glTF: luna has no animation.
+- **KTX2 and Basis** textures: the renderer takes RGBA8 only.
+- **WGSL shader files**: shaders are blobs written by code today, and a `.wgsl` importer is a few lines once a render pass is authored as a file.
+- **FBX and `.blend`**: proprietary or unstable formats; convert to glTF.
+
+## 9. Packaging
+
+### 9.1 Cooking
+
+`luna-asset pack <package>` cooks one package:
+
+1. It builds the headless App with the package's tags active.
+2. It starts from the roots: the project's `main_scene`, the package's `include`, and the assets matched by `include_paths`.
+3. It loads each root as §7.5 does and follows references, collecting every asset reached.
+4. For each asset it writes one **entry**: the binary scene of the asset's root (`luna_scene::save`, with `asset_refs` for references to other assets).
+5. Raw files from `include_paths` (script sources, files read by path) become entries keyed by path.
+6. It writes the project file in canonical text, the module manifests of native and script modules, and their docs when `docs = true`, as text entries.
+
+Sources, import descriptions, presets and settings never ship.
+
+### 9.2 The pack
+
+```
+offset 0   "LUNAPACK", u32 format (1), u32 flags
+           entry data, each entry 8-byte aligned
+index      u32 count, then per entry, sorted by (id, path):
+             u64 id (0 for raw and text entries), u32 kind (string), u32 path (string),
+             u64 offset, u64 size, u32 flags (bit 0 reserved for compression)
+           u32 entry numbers sorted by path
+strings    the string table
+trailer    u64 index offset
+```
+
+The index sits at the end, so cooking streams entries out first. Entries are stored uncompressed in format 1: the web server compresses transfers, and native packs are memory-read once. Compression is a flag a later format can use.
+
+### 9.3 At runtime
+
+- `luna.assets.v1` `mount { source }` adds a pack (the bytes in blob `luna-scene::source` of `source`, which the platform read or fetched). Later mounts win for the same id or path, so a patch or mod pack overrides the base (INV G40).
+- `find { id }` looks the id up by binary search in each mount, newest first, then loads the entry with `World::load_remapped` and resolves its `asset_refs`.
+- `find_path { path }` uses the path column, so code that names assets by path (rich text fonts) works in packaged builds too.
+
+### 9.4 Per platform
+
+Cooking runs every importer with the package's tags, so `[when web]` settings take effect and importers may write a platform's form (smaller textures today, compressed formats later). The import cache is shared: an asset whose resolved settings are the same on two platforms is imported once.
+
+## 10. The World side
+
+| Item | Kind | Owner |
+|---|---|---|
+| `luna-scene::AssetId { id: u64 }` | component (replaces `Guid`) | `luna.scene` |
+| `luna-scene::Name { name: u32 #[symbol] }` | component | `luna.scene` |
+| `luna-scene::PrefabInstance { prefab }` | component (kept) | `luna.scene` |
+| `luna-scene::Asset { kind, importer, version, key: [u32; 4], state }` | component (changed) | `luna.assets` |
+| `luna-scene::AssetSettings { watch_ms: u32 #[unit(ms)] }` | singleton component | `luna.assets` |
+| `luna-scene::asset_refs` | blob (replaces `guid_refs`) | `luna.scene` |
+| `luna-scene::value` | blob: one value in the text form, exchanged with codecs (replaces `luna-scene::json`) | `luna.scene` |
+| `luna-scene::deps` | blob: an importer's scan output | `luna.assets` |
+| `luna.scene.codec.v2` | API: `register { blob, codec }`; codec entries 0 decode the value text into the blob, 1 encode it | `luna.scene` |
+| `luna.assets.importer.v2` | API: `register { extension, importer, version, settings }` | `luna.assets` |
+| `luna.assets.v1` | API: `find { id } → entity` (chunk), `find_path { path: symbol } → entity` (chunk), `load { id } → entity`, `load_path { path } → entity`, `mount { source }`, `register_kind { kind, component }` (exclusive) | `luna.assets` |
+
+Blob codecs exchange the value text of §2.3 rather than JSON, so a codec writes `{kind = box, half_extents = (2, 1, 2)}` with its fields in the order it chooses, and scenes contain no JSON. `luna-physics-module` moves its shape and path codecs to v2.
+
+`scene.load { scene: text | bytes | path, parent? }` and `scene.save { root, path?, binary? }` work on text. Saving without a path returns the text (or the binary scene with `binary`), and with a path writes the file, keeping its id. The path forms need the asset database (A6). The binary `scene` blob entries of `luna.scene.v1` are unchanged.
+
+## 11. Agents and C
+
+Assets are files and formats, which paradigm §15.1 assigns to capabilities. The data they become is World data, which agents reach with `script.eval` (R6.1).
+
+| Capability | Does |
+|---|---|
+| `asset.list { kind?, under? }` | ids, paths, kinds and states from the index or packs |
+| `asset.get { id \| path }` | the file's canonical text, its kind, its references and what references it |
+| `asset.save { path, text }` | parse, check, write in canonical form; a new file gets an id; errors as `{path, line, col, message}` lists (`INVALID`) |
+| `asset.check { path?, text?, fix? }` | diagnostics without writing (with `fix`, rewrite hints, names and layout) |
+| `asset.move { from, to }` | move a file with its description; rewrite path hints in the project |
+| `asset.remove { path }` | delete a file and its description; report references left dangling |
+| `asset.import { path, force? }` | import now (kept, now through descriptions) |
+| `asset.create { entity, path }` | extraction (§6.4) |
+| `asset.pack { package }` | cook (native only) |
+
+`check` and `pack` join the verb list (paradigm §15.2): nothing else says "validate without effect" or "cook into a pack". Each capability has a doc entry with an `eval` example such as `luna.invoke("asset.save", { path: "materials/blue.luna", text })`.
+
+In eval, `luna.api("luna.assets.v1")` loads and finds assets by id, so scripts and agents get the asset entity and edit its components like any other data. In the browser, `asset.save`, `move`, `remove` and `pack` return `FAILED` ("no project files in the browser").
+
+C gets no new functions: `luna_api_call` reaches `luna.assets.v1`, and capabilities are invoked as today.
+
+## 12. Migration
+
+No compatibility layer: each old form is converted once and its code deleted (the engine is in development).
+
+| Today | Becomes | Slice |
+|---|---|---|
+| `luna_scene::from_json`, `to_json`, `scene.load {scene: json}` | the text reader and writer, `scene.load {scene: text}` | A4 |
+| `crates/luna-demo/assets/scene.json` | `scene.luna` (as in `assets-examples/scene.luna`), and `sphere.lvgm.luna`, `cube.lvgm.luna`, `checker.png.luna`, `fonts/Inter_Regular.woff2.luna`, `video/clip.ogv.luna` | A4, A7 |
+| `crates/luna-example-gameplay/damage_zone.json` | `damage_zone.luna` | A4 |
+| JSON scenes inside tests, docs examples, `combat.test.ts`, `browser_smoke.py`, `luna-mcp` tests, C tests | the text form | A4 |
+| `luna-scene::Guid`, path-hash ids, `guid_refs`, `asset_guid` (also in `luna-ui` rich text) | `AssetId` and descriptions, `asset_refs`, `luna.assets.v1` `find_path` | A2, A6 |
+| `luna-scene::json` blob, `luna.scene.codec.v1` | `luna-scene::value`, `codec.v2` | A4 |
+| `luna.assets.importer.v1` | `importer.v2` | A7 |
+| `ModuleManifest::from_toml`, `<stem>.toml` sidecars (hot and script modules, examples) | `from_text`, `<stem>.luna` | A10 |
+| `crates/*/docs/*.toml` and hot modules' `docs/*.toml` (45 files) | `docs/*.luna` | A10 |
+| `crates/*/api/*.json` and locks (58 files) | `api/*.luna` | A10 |
+| the `toml` dependency | removed | A10 |
+| the demo's `app()` assembling modules in Rust | `project.luna` and `luna::run_project` | A9 |
+| the web demo importing in the browser | the demo's `web` pack | A12 |
+
+## 13. Measurements
+
+From INV §4. The prototype parses the demo scene (15.4 KB of text, 48 KB as JSON) in 84 µs, against serde_json's 142 µs, and a 9,901-entity scene in 8.3 ms against 15.7 ms. The writer takes 46 µs and 4.5 ms. That is fast enough to load text directly in development and to save on every edit. The binary pack is for shipping, not for speed in development.
+
+## 14. What this design does not do
+
+- No editor (map #190's scope); the format is shaped so one can be built (canonical writer, kept comments, names).
+- No signal connections, metadata, templates or constants; no post-import scripts (INV §3).
+- No references inside blobs; no typed entity references.
+- No streaming or partial loading of packs; no compression or encryption.
+- No text loading or hot reload in the browser (§7.9).
+- No localization remaps.
+
+## 15. Slices
+
+Drafts in [`assets-slices/`](assets-slices/). The parser, the writer and the id scheme come first.
+
+| Slice | Contents | Depends on |
+|---|---|---|
+| A1 | `luna-format`: parser, document, values, canonical writer, diagnostics, serde bridge | — |
+| A2 | Asset ids and names: the id type, `AssetId` and `Name`, `Guid` replaced | A1 |
+| A3 | Field hints on component descriptors, and on the engine components the format uses | — |
+| A4 | Scene files: entity sections against descriptors, codecs v2, `scene.load`/`save` on text, JSON scenes migrated | A1, A2, A3 |
+| A5 | Composition: instances, part overrides, removal, variants, `use=`, the writer's diff against prefabs | A4 |
+| A6 | The asset database: project root, scan and index, shared data assets, kinds, moves and collisions, `luna.assets.v1`, asset capabilities | A4 |
+| A7 | The import pipeline: descriptions, `importer.v2` with settings, presets, cache, parts, dependencies, hot reload, existing importers moved | A5, A6 |
+| A8 | New source formats: glTF and GLB, JPEG, SVG, OGV | A7 |
+| A9 | The project file, feature tags and `[when]`, `luna::run_project`, the demo run from its project | A6, A7 |
+| A10 | Module files in the format: manifests, docs, API descriptions; `toml` removed | A1 |
+| A11 | Contract files and offline checking | A4 |
+| A12 | Packaging: packages, cooking, the pack, mounting, the `luna-asset` tool, the web demo on a pack | A7, A9 |

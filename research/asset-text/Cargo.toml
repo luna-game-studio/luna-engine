@@ -1,0 +1,14 @@
+# Prototype of the luna asset text format: a parser into a document of sections and lines, and
+# the canonical writer. It checks that the design's example files follow the format and measures
+# parsing against today's JSON scene. Standalone: not part of the engine workspace; build output
+# goes to the repo's `target/` (`.cargo/config.toml`).
+[workspace]
+
+[package]
+name = "asset-text"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,4 @@
+// The crate's colour texture. Its size budget comes from the props preset; the file only adds
+// a flip, since the paint tool that exported it writes rows bottom to top.
+[import id=2jcsb9g1a3 importer=luna.render_import.image preset=@presets/props.luna#6x7v05xdyj]
+ImageImport.flip_y = true

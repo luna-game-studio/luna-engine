@@ -1,0 +1,5 @@
+// red.luna with a clear coat. Fields not set here come from red.luna when this file loads, so
+// a change to red's colour reaches the glossy paint too.
+[material id=34ymbsdj8c from=@materials/red.luna#e4k62kd2pa]
+Material.metallic = 0.25
+Material.roughness = 0.15

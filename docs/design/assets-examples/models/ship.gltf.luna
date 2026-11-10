@@ -1,0 +1,29 @@
+// ship.gltf's import description. The importer makes the parts `scene` (the node tree, which
+// scenes place with `from=`), `meshes/<name>`, `materials/<name>` and `textures/<name>` below
+// the asset's root. The sections after the settings change those parts after every import, the
+// way a scene changes the parts of an instance, so a re-exported ship keeps them.
+[import id=w84e430t70 importer=luna.render_import.gltf]
+GltfImport.scale = 0.01 // exported in centimetres
+GltfImport.cameras = false
+
+[when web]
+GltfImport.max_texture_size = 1024px
+
+// Tuned by hand since it was extracted: the importer's material is replaced by the file's
+// entity, and references to `materials/hull_paint` reach that entity.
+[entity root/materials/hull_paint use=@models/ship_hull_paint.luna#shjzn0f7en]
+
+// The flag uses the project's red paint instead of the material in the file.
+[entity root/materials/flag use=@materials/red.luna#e4k62kd2pa]
+
+// The hull gets a static body around the deck.
+[entity root/scene/hull]
+RigidBody.shape = &hull_shape
+RigidBody.motion_type = static
+RigidBody.layer = 0
+
+[entity hull_shape parent=root/scene/hull]
+shape = {kind = box, half_extents = (4, 1.5, 12)}
+
+// Helpers the artist left in the file.
+[remove root/scene/rigging_helpers]

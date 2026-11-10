@@ -1,0 +1,68 @@
+// game.combat: damage zones built from a physics sensor, a timer and tags.
+[docs]
+
+[entry op.combat.damage_zone kind=operation]
+summary = "Place a damage zone that hurts damageable entities standing in it each time its timer fires."
+keywords = ["damage", "zone", "hazard", "health", "trap", "伤害区域"]
+goal = "Entities tagged `combat.damageable` with a `Health` lose health while they stand inside an area, and each hit is recorded."
+steps = [
+    "Load a scene whose root is a sensor `RigidBody` with a `DamageZone` (damage per hit), an empty `Inside` and a repeating `luna-logic::Timer` (its period is the hit interval), and a child with the zone's shape blob.",
+    "Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags` (the symbol `luna.world.symbol(\"combat.damageable\")` returns in `script.eval`).",
+    "Step the simulation: targets inside lose `damage` health each time the timer fires, and `luna-example-gameplay::HitEvent` records each hit (read it with `luna.world.events(HitEvent, since)` in `script.eval`).",
+]
+refs = [
+    luna-example-gameplay::DamageZone,
+    luna-example-gameplay::Inside,
+    luna-example-gameplay::Health,
+    luna-example-gameplay::HitEvent,
+    luna-logic::Timer,
+    luna-logic::Tags,
+    scene.load,
+    physics.step,
+]
+
+[example lang=eval title="A 4 x 2 x 4 zone dealing 5 damage every half second"]
+code = """
+    luna.invoke("scene.load", { scene: `
+    [scene]
+    DamageZone.damage = 5
+    Inside
+    Timer.remaining = 0.5
+    Timer.period = 0.5
+    Timer.flags = [repeat]
+    RigidBody.shape = &zone_shape
+    RigidBody.motion_type = static
+    RigidBody.layer = 0
+    RigidBody.sensor = true
+    Transform
+
+    [entity zone_shape]
+    shape = {kind = box, half_extents = (2, 1, 2)}
+    ` });
+    luna.invoke("physics.step", { steps: 60 });
+    """
+
+[entry luna-example-gameplay::Health kind=component]
+summary = "Health of a damageable entity; never below zero."
+fields = [{name = current, type = f32}, {name = max, type = f32}]
+
+[entry luna-example-gameplay::DamageZone kind=component]
+summary = "Makes a sensor a damage zone: `damage` per firing of the zone's timer."
+fields = [{name = damage, type = f32}]
+
+[entry luna-example-gameplay::Inside kind=component]
+summary = "The damageable entities inside a zone, the first `count` of `entities`; `missed` counts those that entered while it was full and are not tracked."
+fields = [
+    {name = count, type = u32},
+    {name = missed, type = u32},
+    {name = entities, type = "entity[8]"},
+]
+
+[entry luna-example-gameplay::HitEvent kind=channel]
+summary = "A zone hit `target` for `amount`, leaving it `health`."
+fields = [
+    {name = target, type = entity},
+    {name = source, type = entity},
+    {name = amount, type = f32},
+    {name = health, type = f32},
+]

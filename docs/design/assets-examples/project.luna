@@ -1,0 +1,33 @@
+// The luna demo's project: the modules it runs, its first scene and the settings it starts with.
+// The directory holding this file is the project root; asset paths are relative to it.
+[project]
+name = "Luna demo"
+version = "0.1.0"
+main_scene = @scene.luna#4nqfxpn5nv
+modules = [
+    luna.platform,
+    luna.scene,
+    luna.assets,
+    luna.renderer,
+    luna.render_import,
+    luna.physics,
+    luna.physics_hair,
+    luna.ui,
+    luna.ui_import,
+    luna.video,
+    luna.script,
+    demo,
+]
+// Native and script modules: each module's manifest is found below these directories.
+module_dirs = ["modules"]
+
+[singleton luna.script]
+// Agents drive the demo, so they may run code in it.
+ScriptSettings.eval = 1
+
+// Default import settings for every image in the project.
+[importer luna.render_import.image]
+ImageImport.max_size = 4096px
+
+[when web]
+ImageImport.max_size = 2048px

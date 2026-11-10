@@ -1,0 +1,50 @@
+// A warehouse floor with crates and the ship: prefab instances, overrides on their parts,
+// removed parts and components, and an entity added inside an instance.
+[scene id=sjmvgtf2de]
+Transform
+
+[entity floor]
+RigidBody.shape = &floor_shape
+RigidBody.motion_type = static
+RigidBody.layer = 0
+MeshInstance.mesh = @cube.lvgm#14xjzccnr6
+MeshInstance.material = &concrete
+Transform.translation = (0, -0.5, 0)
+Transform.scale = (20, 0.5, 30)
+
+[entity floor_shape]
+shape = {kind = box, half_extents = (20, 0.5, 30)}
+
+[entity concrete]
+Material.base_color = (0.5, 0.5, 0.48, 1)
+Material.roughness = 0.95
+
+[entity crate_1 from=@prefabs/crate.luna#q5p7tre7gk]
+Transform.translation = (-2, 0.5, 0)
+
+// A label added under the first crate's lid.
+[entity label parent=crate_1/lid]
+MeshInstance.mesh = @cube.lvgm#14xjzccnr6
+MeshInstance.material = @materials/red.luna#e4k62kd2pa
+Transform.translation = (0, 0.6, 0)
+Transform.scale = (0.3, 0.05, 0.3)
+
+// Only the lid of this one is painted.
+[entity crate_2 from=@prefabs/crate.luna#q5p7tre7gk]
+Transform.translation = (0, 0.5, 0)
+
+[entity crate_2/lid]
+MeshInstance.material = @materials/red_glossy.luna#34ymbsdj8c
+
+// A prop: no body, and no lid.
+[entity crate_3 from=@prefabs/crate.luna#q5p7tre7gk]
+-RigidBody
+Transform.translation = (2, 0.5, 0)
+
+[remove crate_3/lid]
+
+[entity heavy from=@prefabs/crate_heavy.luna#8fmkxebgn4]
+Transform.translation = (0, 0.5, 3)
+
+[entity ship from=@models/ship.gltf#w84e430t70:scene]
+Transform.translation = (0, 0, -20)

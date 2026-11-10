@@ -1,0 +1,12 @@
+// A variant of the crate: four times the mass and an iron lid. Loading it loads crate.luna,
+// copies it and applies these lines, so the World holds a plain tree.
+[scene id=8fmkxebgn4 from=@prefabs/crate.luna#q5p7tre7gk]
+RigidBody.mass = 80kg
+
+[entity root/lid]
+MeshInstance.material = &iron
+
+[entity iron]
+Material.base_color = #5a5f66
+Material.metallic = 0.9
+Material.roughness = 0.4

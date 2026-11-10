@@ -1,0 +1,21 @@
+// A wooden crate: a dynamic box with a lid on top. Scenes place copies of it with `from=`;
+// each copy gets its own shape and material entities, since they are part of its tree.
+[scene id=q5p7tre7gk]
+RigidBody.shape = &crate_shape
+RigidBody.mass = 20kg
+MeshInstance.mesh = @cube.lvgm#14xjzccnr6
+MeshInstance.material = &wood
+Transform.scale = (0.5, 0.5, 0.5)
+
+[entity crate_shape]
+shape = {kind = box, half_extents = (0.5, 0.5, 0.5)}
+
+[entity wood]
+Material.roughness = 0.8
+Material.base_color_tex = @textures/crate_albedo.png#2jcsb9g1a3
+
+[entity lid]
+MeshInstance.mesh = @cube.lvgm#14xjzccnr6
+MeshInstance.material = &wood
+Transform.translation = (0, 1.1, 0)
+Transform.scale = (1.05, 0.1, 1.05)

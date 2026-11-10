@@ -187,20 +187,80 @@ _Avoid_: Unit test (for these)
 ## Scenes and gameplay
 
 **Scene**:
-A set of Entities with Components, Blobs and Hierarchy stored as data (JSON to author, a Snapshot to load), holding no code.
+A set of Entities with Components, Blobs and Hierarchy stored as data (a Luna File to author, a Snapshot to load and ship), holding no code.
 _Avoid_: Level, map (for the data format)
 
 **Prefab**:
-A Scene kept in the World with the `Prefab` tag, copied with its internal references remapped each time it is instantiated.
+A Scene kept in the World with the `Prefab` tag, copied with its internal references remapped each time it is instantiated; what a scene file becomes when another file references or instances it.
 _Avoid_: Template, blueprint, archetype
 
 **Asset**:
-An Entity holding imported data (a mesh, a texture, a shape) in Blobs, identified across files by a GUID.
+An Entity loaded from a file of the project, an imported source or a data file, shared by everything that references it and identified across files and sessions by its Asset Id.
 _Avoid_: Resource (for an asset), asset handle
 
 **Importer**:
-A function registered for file extensions and a version that turns a source file into an Asset's Blobs.
+An API table registered for file extensions, a version and a settings Component, whose entry turns a source file into an Asset's Components, Blobs and Asset Parts.
 _Avoid_: Loader, asset processor
+
+**Luna File**:
+A `.luna` text file in the one format every pre-packaging file uses: Sections of `key = value` lines, the first Section's kind naming the file's kind.
+_Avoid_: Resource file, config file, TOML/JSON (for these files)
+
+**Section**:
+A `[kind name key=value]` header line and the lines after it, up to the next header.
+_Avoid_: Block, table, node (for this)
+
+**Asset Id**:
+The 10-character, 50-bit random id an Asset's file carries in its header, which references use so that moving or renaming the file breaks nothing.
+_Avoid_: GUID, UID, uuid
+
+**Asset Reference**:
+`@path#id` in a Luna File, optionally `:part` after it: the id decides, the path is a hint the writer keeps current.
+
+**Local Name**:
+The name an Entity has in its Luna File (`&red`), kept at runtime as its `Name` Component.
+
+**Import Description**:
+The Luna File beside a source file (`checker.png.luna`) holding the Asset Id, the Importer, a Preset, settings and Asset Part overrides; with the source it is the authoritative Asset.
+_Avoid_: Meta file, import file
+
+**Import Cache**:
+The binary Scenes of imported Assets under `.luna-cache/`, keyed by source, Importer version, settings and dependencies, and rebuilt by any checkout.
+_Avoid_: Library, imported assets (for the cache)
+
+**Asset Part**:
+An Entity below an Asset's root (one an Importer made, or one of a Prefab's), addressed by its Local Name path (`materials/hull_paint`, `crate_2/lid`).
+_Avoid_: Sub-asset, sub-resource
+
+**Extraction**:
+Moving an Entity, or an import's Asset Part, into a Luna File of its own, after which references reach that file's Asset and reimports leave it alone.
+
+**Preset**:
+A Luna File of Importer settings that Import Descriptions name.
+
+**Prefab Instance**:
+An Entity made by copying a Prefab (`from=` in a file), whose Asset Parts the file can override, remove or add to.
+
+**Variant**:
+A Luna File whose root is an Instance of another file plus overrides, flattened when it loads.
+_Avoid_: Inherited scene, subclass
+
+**Field Hint**:
+What a Component Descriptor says about a field beyond its kind: a unit, enum or flag names, a colour, a Symbol.
+
+**Contract File**:
+A generated Luna File holding a Module's Component Descriptors, so files are checked while the Module is not loaded.
+
+**Feature Tag**:
+A name (`web`, `release`, a custom one) whose `[when]` Sections apply only while it is active.
+
+**Package**:
+A Luna File describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
+_Avoid_: Export preset
+
+**Pack**:
+The `.lpk` file a Package cooks: binary Scenes and raw files indexed by Asset Id and path, which the runtime mounts.
+_Avoid_: Bundle, archive
 
 **Tag**:
 A Symbol with a dotted name attached to an Entity through its tag set, for frequently changing gameplay labels.
