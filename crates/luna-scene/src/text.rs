@@ -2,7 +2,7 @@
 //! `root`), `[entity name parent=…]` sections are the rest, and lines set component fields and
 //! blobs, checked against the component descriptors of a World.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use luna_ecs::{
     Component, ComponentDesc, ComponentFlags, ComponentId, Entity, FieldDesc, FieldHint,
@@ -178,7 +178,7 @@ pub fn read_scene(
         w: World::new(),
         comps: Vec::new(),
         resolved: BTreeMap::new(),
-        copied: HashSet::new(),
+        copied: BTreeSet::new(),
         used: Vec::new(),
         errors: Vec::new(),
     };
@@ -201,7 +201,7 @@ struct Reader<'a> {
     /// Component names as written, to their place in `comps`.
     resolved: BTreeMap<String, usize>,
     /// Entities copied from prefabs, which `-key` may remove from.
-    copied: HashSet<Entity>,
+    copied: BTreeSet<Entity>,
     /// Parts replaced by `use=`, with the asset that replaces each.
     used: Vec<(Entity, AssetRef)>,
     errors: Vec<Error>,
@@ -278,10 +278,8 @@ impl Reader<'_> {
             }
         }
         if let Some((kind, component)) = kind {
-            let held = self
-                .comps
-                .iter()
-                .any(|(id, d)| d.name == component && self.w.get_raw(root, *id).is_some());
+            let held =
+                (self.w.component_id_by_name(&component)).is_some_and(|id| self.w.has(root, id));
             if !held {
                 self.errors.push(error(
                     header.span,
@@ -308,7 +306,7 @@ impl Reader<'_> {
         let name = self.w.intern(local).0;
         self.w.insert(e, (Name { name },));
         names.insert(local.to_string(), e);
-        let mut paths = HashMap::from([(e, local.to_string())]);
+        let mut paths = BTreeMap::from([(e, local.to_string())]);
         let parts: Vec<Entity> = self.w.descendants(e).collect();
         for p in parts {
             let (Some(parent), Some(n)) = (
@@ -959,10 +957,10 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
     };
 
     // Instances: each copies its prefab into `w`, and its entities are matched with the copy's.
-    let mut base: HashMap<Entity, Entity> = HashMap::new();
-    let mut counterpart: HashMap<Entity, Entity> = HashMap::new();
+    let mut base: BTreeMap<Entity, Entity> = BTreeMap::new();
+    let mut counterpart: BTreeMap<Entity, Entity> = BTreeMap::new();
     // Each part's instance root and path below it.
-    let mut parts: HashMap<Entity, (Entity, String)> = HashMap::new();
+    let mut parts: BTreeMap<Entity, (Entity, String)> = BTreeMap::new();
     // Per instance: its root, where it was copied from, and the paths of its missing parts.
     let mut instances: Vec<(usize, AssetRef, Vec<String>)> = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
@@ -988,7 +986,7 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         let copy = root_of(&w, &copies).map_err(|e| e.to_string())?;
         base.insert(e, copy);
         counterpart.insert(copy, e);
-        let mut paths = HashMap::from([(copy, String::new())]);
+        let mut paths = BTreeMap::from([(copy, String::new())]);
         let mut missing = Vec::new();
         for c in w.descendants(copy) {
             let (Some(parent), Some(n)) = (w.parent(c), name_of(&w, c)) else {
@@ -1038,7 +1036,7 @@ pub fn write_scene(world: &World, root: Entity, codecs: &Codecs) -> Result<Docum
         .collect();
     written.sort_by(|a, b| a.1.name.cmp(&b.1.name));
     let w = &w;
-    // `Prefab` is written on the root alone, and never compared with a prefab's.
+    // `Prefab` is written on the root alone, unless the root is an instance: copies drop it.
     let holds = |e: Entity, id: ComponentId, compared: bool| {
         w.has(e, id) && ((e == root && !compared) || Some(id) != prefab)
     };

@@ -1,5 +1,5 @@
-use luna_ecs::{Entity, Prefab, World, component};
-use luna_scene::{Codecs, PrefabInstance, Transform};
+use luna_ecs::{Entity, Prefab, Symbol, World, component};
+use luna_scene::{AssetId, Codecs, Name, PrefabInstance, Transform};
 
 component! {
     /// Joins two bodies, as a physics joint does.
@@ -135,4 +135,30 @@ fn a_loaded_prefab_scene_tags_every_entity_and_copies_with_remapped_references()
         }
     );
     assert_eq!(w.blob(kids[0], sound), Some(&[1u8, 2, 3][..]));
+}
+
+#[test]
+fn instantiate_copies_names_but_not_the_asset_id() {
+    let mut w = registered();
+    w.register::<Name>();
+    w.register::<AssetId>();
+    let text = DOOR.replacen("[scene]", "[scene id=q5p7tre7gk]", 1);
+    let doc = luna_format::parse(&text).unwrap();
+    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new(), &|_| None).unwrap();
+    let prefab = luna_scene::load(&mut w, &binary, None).unwrap();
+    assert!(w.get::<AssetId>(prefab).is_some());
+
+    let copy = luna_scene::instantiate(&mut w, prefab, None).unwrap();
+    assert!(
+        w.get::<AssetId>(copy).is_none(),
+        "the copy is not the asset"
+    );
+    let names: Vec<&str> = std::iter::once(copy)
+        .chain(w.children(copy))
+        .map(|e| {
+            w.symbol_name(Symbol(w.get::<Name>(e).unwrap().name))
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["root", "panel", "hinge"]);
 }

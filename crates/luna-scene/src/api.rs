@@ -181,6 +181,15 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                           entity of the file, `&root` for the root), `@path#id` or \
                           `@path#id:part/path` (an asset already in the World by its \
                           `luna-scene::AssetId`), or `none`. Every entity gets `luna-scene::Name`. \
+                          `[entity name from=@path#id]` (or `@path#id:part`) copies that asset, \
+                          which must be in the World, as an instance with \
+                          `luna-scene::PrefabInstance`, and the section's lines write to the \
+                          copy; `[entity name/part/path]` writes to a copied entity by its names \
+                          (`&name/part` references one), `-Component` or `-blob` removes from a \
+                          copied entity, `[remove name/part]` drops one with its subtree, \
+                          `use=@path#id` on a part's section replaces the part by that asset, and \
+                          `from=` on the header makes the file a variant whose parts are \
+                          `root/part`. \
                           Or `scene` is a binary scene as a byte array. The root is attached under \
                           `parent` when given. When the root carries `luna-ecs::Prefab`, every \
                           loaded entity does, so queries skip them until `luna.scene.v1` \
@@ -246,7 +255,10 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
                           `luna-scene::Name`s or generated unique names, fields at their default, \
                           outputs, `Hierarchy` and `Name` left out, references outside the tree \
                           as `@path#id` when they point at an asset or a named part of one, else \
-                          left out. With `binary`, the binary form as a byte array, which also \
+                          left out. An instance of an asset is written as `from=` and what \
+                          differs from the asset: part sections, `-Component`, `[remove]` for \
+                          missing parts and `parent=` for added entities. With `binary`, the \
+                          binary form as a byte array, which also \
                           keeps outputs. NOT_FOUND for a missing entity."
                 .into(),
             keywords: ["scene", "prefab", "save", "export", "text", "luna"]
