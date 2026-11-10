@@ -297,7 +297,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 | Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` | `gpu` |
 | Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `world_write = ["luna.physics"]` to configure |
 | UI | spawn a `UiKindDef` entity for a new widget kind; draw through the `draw` blob; `UiMaterial` WGSL; react to `luna-ui::UiEvent` | `send = ["luna-ui::UiEvent"]` to emit UI events |
-| Assets | provide `luna.assets.importer.v1` entries for file extensions with a version | `io_read` |
+| Assets | register an importer table with `luna.assets.importer.v2` for file extensions, with a version, a settings component and an optional dependency `scan` | `io_read` |
 | Input | spawn `ActionSet` and `Action` entities | — |
 
 ## 9. Lifecycle, reload and faults
