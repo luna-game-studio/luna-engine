@@ -100,11 +100,15 @@ pub fn write_pack(mut entries: Vec<PackEntry>) -> Vec<u8> {
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 fn u64_at(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
+    Some(u64::from_le_bytes(
+        b.get(at..at.checked_add(8)?)?.try_into().ok()?,
+    ))
 }
 
 impl std::fmt::Debug for Pack {
@@ -125,7 +129,9 @@ impl Pack {
         }
         let format = u32_at(b, 8).unwrap();
         if format != FORMAT {
-            return Err(format!("pack format {format} is not known; this build reads 1"));
+            return Err(format!(
+                "pack format {format} is not known; this build reads 1"
+            ));
         }
         let bad = |what: &str| format!("a damaged pack: {what}");
         let end = b.len() - 8;

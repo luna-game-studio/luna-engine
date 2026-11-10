@@ -387,7 +387,9 @@ pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
     for e in loaded {
         if let Some(bytes) = w.blob(e, blob) {
             let refs = read_refs(bytes);
-            out.extend(refs.ok_or_else(|| EcsError::InvalidSnapshot("bad asset references".into()))?);
+            out.extend(
+                refs.ok_or_else(|| EcsError::InvalidSnapshot("bad asset references".into()))?,
+            );
         }
     }
     Ok(out)

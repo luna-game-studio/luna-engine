@@ -75,7 +75,10 @@ impl Package {
             e.to_string()
         };
         if !["linux", "windows", "macos", "web"].contains(&own.platform.as_str()) {
-            let m = format!("`platform` is linux, windows, macos or web, not `{}`", own.platform);
+            let m = format!(
+                "`platform` is linux, windows, macos or web, not `{}`",
+                own.platform
+            );
             return Err(at(head, m));
         }
         if !["debug", "release"].contains(&own.profile.as_str()) {
@@ -275,7 +278,13 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
         let header = project_doc.sections.iter().skip(1);
         let header = header.take_while(|s| s.kind == "when").cloned();
         let mut doc = Document {
-            sections: project_doc.sections.iter().take(1).cloned().chain(header).collect(),
+            sections: project_doc
+                .sections
+                .iter()
+                .take(1)
+                .cloned()
+                .chain(header)
+                .collect(),
         };
         doc.sections.extend(sections_of(&project_doc, "singleton"));
         let package_doc = luna_format::parse(&package.text).unwrap_or_default();
@@ -293,8 +302,10 @@ fn cook_in(world: &mut World, db: &Shared, package: &Package) -> Result<Cooked, 
         _ => Vec::new(),
     };
     let in_dirs = |p: &str| {
-        dirs.iter()
-            .any(|d| p.strip_prefix(d.as_str()).is_some_and(|r| r.starts_with('/')))
+        dirs.iter().any(|d| {
+            p.strip_prefix(d.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+        })
     };
     for (path, e) in files.iter().filter(|(p, _)| in_dirs(p) && !excluded(p)) {
         let ships = match e.kind.as_str() {

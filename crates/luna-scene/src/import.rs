@@ -215,8 +215,7 @@ fn settings(
                 let m = format!("`{key}=` is not an attribute of an `[importer]` section");
                 return Err(invalid(from, line, col, m));
             }
-            let r =
-                crate::text::asset_ref(v, "preset").map_err(|m| invalid(from, line, col, m))?;
+            let r = crate::text::asset_ref(v, "preset").map_err(|m| invalid(from, line, col, m))?;
             lines.extend(preset_lines(world, db, importer, (r.id, r.path), from)?.0);
         }
         check_alone(world, importer, &s.lines, from)?;
@@ -425,7 +424,11 @@ pub(crate) fn import(
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
 /// import cache's entry when it holds the key), its part sections applied, without touching
 /// its asset entity; and whether an importer ran.
-pub(crate) fn cook(world: &mut World, db: &Shared, path: &str) -> Result<(Vec<u8>, bool), CapError> {
+pub(crate) fn cook(
+    world: &mut World,
+    db: &Shared,
+    path: &str,
+) -> Result<(Vec<u8>, bool), CapError> {
     match run(world, db, path, None, None, false, true)? {
         Done::Cooked(scene, ran) => Ok((scene, ran)),
         Done::Loaded(..) => unreachable!("an import that cooks"),

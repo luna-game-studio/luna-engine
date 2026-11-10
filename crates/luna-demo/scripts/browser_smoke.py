@@ -8,6 +8,8 @@ hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter,
 over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box and follows it down with raycasts (`script.eval` spawning a
 `RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`,
+checks the page runs from its web pack (`asset.list`: the main scene and its assets are the
+pack's and loaded),
 searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
@@ -711,6 +713,31 @@ def check_eval(bridge):
     return {"entity": body, "position": position}
 
 
+def check_pack(bridge):
+    """The page runs from its web pack (`web/pkg/demo.lpk`): the browser reads no project files
+    and imports nothing, so the main scene and the assets it shows are the pack's, and the
+    meshes, the texture and the clip are loaded. Returns the pack's assets by path."""
+    err, body = bridge.invoke("asset.list")
+    if err:
+        raise RuntimeError(f"asset.list: {body}")
+    assets = {a["path"]: a for a in (json.loads(body) if isinstance(body, str) else body)}
+    expected = {
+        "scene.luna": "scene",
+        "sphere.lvgm": "import",
+        "cube.lvgm": "import",
+        "checker.png": "import",
+        "fonts/Inter_Regular.woff2": "import",
+        "video/clip.ogv": "import",
+    }
+    for path, kind in expected.items():
+        if assets.get(path, {}).get("kind") != kind:
+            raise RuntimeError(f"the pack has no {kind} `{path}`: {assets}")
+    for path in ("sphere.lvgm", "cube.lvgm", "checker.png", "video/clip.ogv"):
+        if assets[path]["state"] != "ready":
+            raise RuntimeError(f"`{path}` did not load from the pack: {assets[path]}")
+    return {p: assets[p]["state"] for p in expected}
+
+
 def counter_js(bridge, entity):
     code = 'import { Counter, Scaled } from "example.counter_js";\nconst e = %d;\nreturn { counter: luna.world.get(e, Counter).value, scaled: luna.world.get(e, Scaled).value };'
     return run_eval(bridge, code % entity)
@@ -796,6 +823,8 @@ def main():
         report["physics"] = physics
         if err or physics.get("bodies", 0) != 57 or physics.get("steps", 0) == 0:
             raise RuntimeError(f"physics.stats: {physics}")
+
+        report["pack"] = check_pack(bridge)
 
         # The page's engine answers doc questions itself: luna_search runs its docs.search.
         found = bridge.request(

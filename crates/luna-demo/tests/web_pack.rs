@@ -43,8 +43,16 @@ fn cook() -> Vec<u8> {
     let root = dir.join("assets");
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), &root);
     let mut app = luna_demo::app_in(renderer(), root.to_str().unwrap());
-    let out = app.invoke("asset.pack", json!({ "package": "web" })).unwrap();
-    assert!(out["output"].as_str().unwrap().ends_with("web/pkg/demo.lpk"), "{out}");
+    let out = app
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap();
+    assert!(
+        out["output"]
+            .as_str()
+            .unwrap()
+            .ends_with("web/pkg/demo.lpk"),
+        "{out}"
+    );
     std::fs::read(dir.join("web/pkg/demo.lpk")).unwrap()
 }
 
@@ -74,9 +82,15 @@ fn the_demo_runs_from_its_web_pack_alone() {
         ("modules/counter/counter.ts", "raw"),
         ("modules/counter/docs/counter.luna", "docs"),
     ] {
-        assert!(paths.contains(&(path, kind)), "{path} ({kind}) in {paths:?}");
+        assert!(
+            paths.contains(&(path, kind)),
+            "{path} ({kind}) in {paths:?}"
+        );
     }
-    assert!(!paths.iter().any(|p| p.0.ends_with(".png.luna")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|p| p.0.ends_with(".png.luna")),
+        "{paths:?}"
+    );
 
     // The browser's App: the project and everything else from the pack, the demo's modules
     // without the sources the native binary imports.
@@ -88,19 +102,30 @@ fn the_demo_runs_from_its_web_pack_alone() {
     let renderer = |app: &mut App| app.add_module(RendererModule::new(renderer()));
     let linked: [(&str, AddLinked); 2] = [("demo", &demo), ("luna.renderer", &renderer)];
     let mut app = project.app(&linked).unwrap();
-    assert!(app.module("example.counter_js").is_some(), "the script module from the pack");
+    assert!(
+        app.module("example.counter_js").is_some(),
+        "the script module from the pack"
+    );
     let mut names = vec![];
     let w = &mut app.world;
     w.query::<&Name>().for_each(w, |n| names.push(n.name));
-    let named = |n: &str| names.iter().any(|&s| app.world.symbol_name(Symbol(s)) == Some(n));
+    let named = |n: &str| {
+        names
+            .iter()
+            .any(|&s| app.world.symbol_name(Symbol(s)) == Some(n))
+    };
     assert!(named("ground_paint"), "the main scene is loaded");
     let mut kinds = vec![];
     let w = &mut app.world;
-    w.query::<&Asset>().for_each(w, |a| kinds.push((a.kind, a.state)));
+    w.query::<&Asset>()
+        .for_each(w, |a| kinds.push((a.kind, a.state)));
     let imports = kinds
         .iter()
         .filter(|(k, s)| app.world.symbol_name(Symbol(*k)) == Some("import") && *s == Asset::READY);
-    assert!(imports.count() >= 3, "the meshes and the texture: {kinds:?}");
+    assert!(
+        imports.count() >= 3,
+        "the meshes and the texture: {kinds:?}"
+    );
     for _ in 0..3 {
         app.update();
     }

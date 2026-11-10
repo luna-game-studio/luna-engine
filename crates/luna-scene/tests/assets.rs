@@ -894,7 +894,10 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ("b.txt.luna", "[import id=3k4m5n6p7q importer=game.text]\n"),
             ("lines/one.luna", "[line id=5k6m7n8p9q]\nLine.number = 1\n"),
             ("lines/two.luna", "[line id=8r9s0t1v2w]\nLine.number = 2\n"),
-            ("lines/hidden.luna", "[line id=9x0y1z2a3b]\nLine.number = 3\n"),
+            (
+                "lines/hidden.luna",
+                "[line id=9x0y1z2a3b]\nLine.number = 3\n",
+            ),
             ("docs/readme.md", "read me"),
             ("docs/hidden.md", "hidden"),
             ("modules/m/m.luna", "[module m]\nversion = \"0.1.0\"\n"),
@@ -915,7 +918,9 @@ const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"
 /// Cooks package `web` of the project at `root` through `asset.pack`: the pack and the sources
 /// whose importer ran.
 fn cook(app: &mut App, root: &Path) -> (luna_scene::Pack, Vec<String>) {
-    let out = app.invoke("asset.pack", json!({ "package": "web" })).unwrap();
+    let out = app
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap();
     let bytes = std::fs::read(root.join("out/web.lpk")).unwrap();
     let pack = luna_scene::Pack::read(bytes).unwrap();
     assert_eq!(out["entries"], pack.entries().count());
@@ -948,11 +953,17 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
     assert_eq!(pack.get(id("2jcsb9g1a3")).unwrap().path, "a.txt");
     assert_eq!(imported, ["a.txt"]);
     let project = std::str::from_utf8(pack.get_path("project.luna").unwrap().data).unwrap();
-    assert!(project.starts_with("[project]\nname = \"cook\"\n"), "{project}");
+    assert!(
+        project.starts_with("[project]\nname = \"cook\"\n"),
+        "{project}"
+    );
 
     let mut again = app_with_project(&root, COOKING, &[]);
     let (_, imported) = cook(&mut again, &root);
-    assert!(imported.is_empty(), "an unchanged project imports nothing: {imported:?}");
+    assert!(
+        imported.is_empty(),
+        "an unchanged project imports nothing: {imported:?}"
+    );
 }
 
 #[test]
@@ -1017,7 +1028,11 @@ fn package_tags_select_when_sections_and_importer_defaults() {
     let before = app.tags();
     let (pack, _) = cook(&mut app, &root);
     assert_eq!(app.tags(), before, "the App's tags come back");
-    assert_eq!(text(&app, dev), "HELLO\nWORD".repeat(2), "the loaded asset is untouched");
+    assert_eq!(
+        text(&app, dev),
+        "HELLO\nWORD".repeat(2),
+        "the loaded asset is untouched"
+    );
 
     let mut packed = packed_app(pack);
     let a = luna_scene::load_asset(&mut packed.world, id("2jcsb9g1a3"), "").unwrap();

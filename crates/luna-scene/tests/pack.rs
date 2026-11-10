@@ -23,7 +23,10 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
     assert_eq!(&bytes[..8], b"LUNAPACK");
     let pack = Pack::read(bytes).unwrap();
     let main = pack.get(7).unwrap();
-    assert_eq!((main.kind, main.path, main.data), ("scene", "scenes/main.luna", &b"main scene"[..]));
+    assert_eq!(
+        (main.kind, main.path, main.data),
+        ("scene", "scenes/main.luna", &b"main scene"[..])
+    );
     assert_eq!(pack.get(3).unwrap().data, b"pixels");
     assert!(pack.get(5).is_none());
     assert_eq!(pack.get_path("a.png").unwrap().id, 3);
@@ -137,11 +140,17 @@ mod mounts {
         let path = luna_scene::asset_path(&app.world, id);
         assert_eq!(path.as_deref(), Some("a.luna"));
         let asset = luna_scene::load_path(&mut app.world, "a.luna").unwrap();
-        assert_eq!(luna_scene::load_asset(&mut app.world, id, "").unwrap(), asset);
+        assert_eq!(
+            luna_scene::load_asset(&mut app.world, id, "").unwrap(),
+            asset
+        );
         assert_eq!(luna_scene::find_path(&app.world, "a.luna"), Some(asset));
         let t = app.world.get::<Transform>(asset).unwrap();
         assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
-        assert!(app.world.get::<Prefab>(asset).is_some(), "a scene asset is a prefab");
+        assert!(
+            app.world.get::<Prefab>(asset).is_some(),
+            "a scene asset is a prefab"
+        );
     }
 
     #[test]

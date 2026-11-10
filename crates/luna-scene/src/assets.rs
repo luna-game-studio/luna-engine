@@ -335,7 +335,10 @@ impl Module for AssetsModule {
 fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
     let entry = call.entry;
     if entry == 5 {
-        let Ok(Mount { source: Some(source) }) = call.input::<Mount>() else {
+        let Ok(Mount {
+            source: Some(source),
+        }) = call.input::<Mount>()
+        else {
             return status::INVALID;
         };
         let Some(w) = call.world.write() else {
@@ -1166,7 +1169,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "properties": { "package": { "type": "string" } },
                 "required": ["package"],
             }),
-            examples: vec![Example::new(json!({ "package": "web" }), "cook the web build")],
+            examples: vec![Example::new(
+                json!({ "package": "web" }),
+                "cook the web build",
+            )],
             ..CapabilityDesc::new("asset.pack", Effects::Mutating)
         },
         move |app, args| {
@@ -1186,7 +1192,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let mut found = None;
             for p in &packages {
                 let text = String::from_utf8_lossy(&database::read(&root, p)?).into_owned();
-                let head = luna_format::parse(&text).ok().and_then(|d| d.sections.into_iter().next());
+                let head = luna_format::parse(&text)
+                    .ok()
+                    .and_then(|d| d.sections.into_iter().next());
                 if head.and_then(|h| h.name).as_deref() == Some(name) {
                     found = Some((p.clone(), text));
                 }

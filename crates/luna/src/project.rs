@@ -271,7 +271,12 @@ impl Project {
         if !self.packs.is_empty() {
             let below = |p: &&str| p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
             let mut found: Vec<String> = (self.packs.iter())
-                .flat_map(|p| p.entries().map(|e| e.path).filter(below).map(str::to_string))
+                .flat_map(|p| {
+                    p.entries()
+                        .map(|e| e.path)
+                        .filter(below)
+                        .map(str::to_string)
+                })
                 .collect();
             found.sort();
             found.dedup();

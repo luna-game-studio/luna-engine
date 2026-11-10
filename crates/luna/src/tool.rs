@@ -33,7 +33,10 @@ pub fn asset_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode 
         args.drain(i..i + 2);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if !matches!(args[..], ["check"] | ["check", "fix"] | ["import"] | ["pack", _] | ["id"]) {
+    if !matches!(
+        args[..],
+        ["check"] | ["check", "fix"] | ["import"] | ["pack", _] | ["id"]
+    ) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     }
@@ -88,7 +91,13 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
             let errors = out["errors"].as_array().cloned().unwrap_or_default();
             for e in &errors {
                 let text = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-                eprintln!("{}:{}:{}: {}", text("path"), e["line"], e["col"], text("message"));
+                eprintln!(
+                    "{}:{}:{}: {}",
+                    text("path"),
+                    e["line"],
+                    e["col"],
+                    text("message")
+                );
             }
             Ok(errors.is_empty())
         }
@@ -126,7 +135,9 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
                 .filter_map(|a| a["id"].as_str())
                 .collect();
             let id = luna_format::AssetId::new_random(|b| {
-                taken.iter().any(|t| luna_format::AssetId::parse(t).is_ok_and(|i| i.bits() == b))
+                taken
+                    .iter()
+                    .any(|t| luna_format::AssetId::parse(t).is_ok_and(|i| i.bits() == b))
             });
             println!("{id}");
             Ok(true)
