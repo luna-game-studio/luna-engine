@@ -2941,9 +2941,12 @@ version = "0.1.0"
 dependencies = [
  "lewton",
  "log",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-scene",
  "luna-ui",
+ "serde_json",
  "wasm-bindgen-test",
 ]
 

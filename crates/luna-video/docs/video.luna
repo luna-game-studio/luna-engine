@@ -6,7 +6,7 @@ summary = "Play an Ogg Theora (.ogv) file in a `video_player`: put the file on a
 keywords = ["video", "ogv", "theora", "vorbis", "movie", "cutscene", "VideoStreamPlayer", "视频"]
 goal = "A video player shows the file's frame at its position, frame-exact, natively and in the browser."
 steps = [
-    "Spawn a stream entity with `luna-ui::UiVideoStream` and give it the file's bytes as blob `luna-video::ogg`.",
+    "Import the file with `asset.import` (`luna.video.ogv`, when `luna.assets` loads before `luna.video`) and use the asset entity as the stream; or spawn a stream entity with `luna-ui::UiVideoStream` and give it the file's bytes as blob `luna-video::ogg`.",
     "`luna.video` reads it: it writes `UiVideoStream.length` and `fps` and `luna-video::VideoStream` (picture size, frames, audio format, or `failed`).",
     "Set the player's `luna-ui::UiVideo.stream` to the stream entity; `luna.video` gives the player a texture of the picture's size and keeps the frame at `position` (`floor(position * fps)`) in it.",
     "Play, pause, seek, loop and change `speed_scale` through `UiVideo` as for any stream.",
@@ -34,3 +34,13 @@ fields = [
     {name = sample_rate, type = u32},
     {name = channels, type = u32},
 ]
+
+[entry luna.video.ogv.v1.import kind=api]
+summary = "Imports the Ogg file in blob `luna-scene::source` of `source` as the video stream `asset`."
+details = "The `.ogv` importer of `luna.assets`, registered when `luna.assets` is loaded before `luna.video`. Gives `asset` the file as blob `luna-video::ogg`, its `luna-video::VideoStream` and its `luna-ui::UiVideoStream`, as `luna.video` writes them for any stream, so a `video_player` whose `UiVideo.stream` is the asset plays it. It has no settings. `INVALID` for bytes that are not an Ogg file with a Theora or Vorbis track."
+params = [
+    {name = asset, type = entity},
+    {name = source, type = entity},
+    {name = settings, type = entity},
+]
+returns = "luna-scene::Empty"

@@ -1,13 +1,16 @@
 //! The `luna.video` module: Ogg streams as video player streams. A stream entity holds the file
 //! in blob [`OGG_BLOB`]; the module writes its `UiVideoStream` and [`VideoStream`], gives each
 //! player of it a texture showing the frame at the player's position, and hands the audio the
-//! player covered each frame to an audio module as PCM in blob [`PCM_BLOB`].
+//! player covered each frame to an audio module as PCM in blob [`PCM_BLOB`]. When `luna.assets`
+//! is loaded before it, it imports `.ogv` files as stream entities.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_abi::status;
+use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{ChangeCursor, Entity, QueryState, Stage, SystemDesc, World, component};
+use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
 use luna_ui::draw::{PIXELS_BLOB, UiTexture, spawn_texture};
 use luna_ui::{UI, UiVideo, UiVideoStream};
 
@@ -19,6 +22,10 @@ pub const VIDEO: &str = "luna.video";
 pub const OGG_BLOB: &str = "luna-video::ogg";
 /// Blob of a player: interleaved 16-bit PCM of the audio it played this frame.
 pub const PCM_BLOB: &str = "luna-video::pcm";
+/// The `.ogv` importer's table.
+pub const OGV_IMPORTER: &str = "luna.video.ogv.v1";
+/// Raising it makes the streams the importer imported import again.
+pub const OGV_IMPORTER_VERSION: u32 = 1;
 
 component! {
     /// What `luna.video` found in a stream's Ogg file: the picture size and frame count of its
@@ -57,6 +64,7 @@ impl Module for VideoModule {
             .requires(UI, "*")
             .contract_components(&["luna-video::VideoStream", "luna-video::VideoAudio"])
             .contract_blobs(&[OGG_BLOB, PCM_BLOB])
+            .provides_api(OGV_IMPORTER, 0)
             .docs_dir("crates/luna-video/docs")
     }
 
@@ -68,7 +76,21 @@ impl Module for VideoModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.provide_api(include_str!("../api/luna.video.ogv.v1.luna"), import_ogv)?;
         let players = Arc::new(Mutex::new(Players::new(ctx.world())));
+        // Without `luna.assets` there is nothing to import into, so it is no dependency.
+        let world = ctx.world();
+        if let Some(registry) = luna_app::provided_api(world, importer_api::NAME) {
+            let name = ImporterName {
+                extension: world.intern("ogv").0,
+                importer: world.intern(OGV_IMPORTER).0,
+                version: OGV_IMPORTER_VERSION,
+                settings: u32::MAX,
+            };
+            importer_api::register(&registry, world, &name).map_err(|s| {
+                ModuleError::Failed(format!("registering the `.ogv` importer: {s}"))
+            })?;
+        }
         // Streams get their length before the UI advances its players in layout; the frames
         // follow the players' new positions before the UI draws them.
         let streams = SystemDesc {
@@ -177,24 +199,10 @@ impl Players {
         let Some(bytes) = world.blob(s, ogg) else {
             return self.streams.remove(&s).is_some();
         };
-        let (info, length, fps) = match Media::parse(bytes) {
-            Ok(m) => {
-                let mut info = VideoStream::default();
-                let (mut length, mut fps) = (0.0, 0.0);
-                if let Some(v) = &m.video {
-                    (info.width, info.height) = (v.info.pic_width, v.info.pic_height);
-                    info.frames = v.frames() as u32;
-                    fps = v.fps();
-                    length = v.frames() as f64 / fps;
-                }
-                if let Some(a) = &m.audio {
-                    (info.sample_rate, info.channels) = (a.rate, a.channels);
-                    if m.video.is_none() {
-                        length = a.length as f64 / a.rate as f64;
-                    }
-                }
+        let found = match describe(bytes) {
+            Ok((m, info, stream)) => {
                 self.streams.insert(s, Arc::new(m));
-                (info, length, fps as f32)
+                (info, stream)
             }
             Err(e) => {
                 log::warn!("video stream {s:?} does not decode: {e}");
@@ -203,13 +211,63 @@ impl Players {
                     failed: true,
                     ..VideoStream::default()
                 };
-                (failed, 0.0, 0.0)
+                (failed, UiVideoStream::default())
             }
         };
-        world.insert(s, (info, UiVideoStream { length, fps }));
+        world.insert(s, found);
         true
     }
+}
 
+/// The parsed Ogg file `bytes`, what it holds and its length and frame rate.
+fn describe(bytes: &[u8]) -> Result<(Media, VideoStream, UiVideoStream), String> {
+    let m = Media::parse(bytes).map_err(|e| e.to_string())?;
+    let mut info = VideoStream::default();
+    let (mut length, mut fps) = (0.0, 0.0);
+    if let Some(v) = &m.video {
+        (info.width, info.height) = (v.info.pic_width, v.info.pic_height);
+        info.frames = v.frames() as u32;
+        fps = v.fps();
+        length = v.frames() as f64 / fps;
+    }
+    if let Some(a) = &m.audio {
+        (info.sample_rate, info.channels) = (a.rate, a.channels);
+        if m.video.is_none() {
+            length = a.length as f64 / a.rate as f64;
+        }
+    }
+    let fps = fps as f32;
+    Ok((m, info, UiVideoStream { length, fps }))
+}
+
+/// `luna.video.ogv` `import`: the Ogg file in blob `luna-scene::source` of `source` becomes
+/// the stream `asset`, with its blob [`OGG_BLOB`], [`VideoStream`] and `UiVideoStream`.
+fn import_ogv(call: &mut ApiCall) -> i32 {
+    let Ok(Import {
+        asset: Some(asset),
+        source: Some(source),
+        ..
+    }) = call.input::<Import>()
+    else {
+        return status::INVALID;
+    };
+    let Some(w) = call.world.write() else {
+        return status::WRONG_PHASE;
+    };
+    let blob = w.register_blob(SOURCE_BLOB);
+    let Some(bytes) = w.blob(source, blob).map(<[u8]>::to_vec) else {
+        return status::NOT_FOUND;
+    };
+    let Ok((_, info, stream)) = describe(&bytes) else {
+        return status::INVALID;
+    };
+    let ogg = w.register_blob(OGG_BLOB);
+    w.insert(asset, (info, stream));
+    w.set_blob(asset, ogg, bytes);
+    status::OK
+}
+
+impl Players {
     /// Brings player `p` up to date: its texture shows the frame at its position, and its PCM
     /// blob holds the audio since the last frame.
     fn play(&mut self, world: &mut World, p: Entity, changed: &BTreeSet<Entity>) {

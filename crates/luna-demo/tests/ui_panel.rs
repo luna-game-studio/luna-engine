@@ -174,3 +174,17 @@ fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
     let parsed = luna_ui::rich_text_parsed_text(&mut app.world, rich).unwrap();
     assert!(parsed.contains("luna"), "{parsed}");
 }
+
+#[test]
+fn the_video_player_plays_the_imported_clip() {
+    let mut app = demo();
+    let video = widget(&mut app, "video");
+    let player = *app.world.get::<luna_ui::UiVideo>(video).unwrap();
+    let clip = luna::luna_scene::find_path(&app.world, luna_demo::CLIP);
+    assert_eq!(player.stream, clip, "the clip's asset");
+    let info = app
+        .world
+        .get::<luna::luna_video::VideoStream>(clip.unwrap());
+    assert_eq!(info.map(|i| (i.width, i.height)), Some((120, 68)));
+    assert!(player.texture.is_some(), "a frame is shown");
+}

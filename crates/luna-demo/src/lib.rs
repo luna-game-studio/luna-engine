@@ -16,12 +16,12 @@ mod web;
 
 pub use bodies::{BodiesModule, Looks};
 pub use camera::CameraModule;
-pub use ui::{DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
+pub use ui::{CLIP, DEMO_UI, DemoUi, FONT, PICTURE, UiPanelModule};
 
 use luna::luna_platform;
 use luna::luna_renderer::{RenderImportModule, RendererConfig, RendererModule};
 use luna::luna_scene::{AssetsModule, SOURCE_BLOB};
-use luna::luna_ui::{UiImportModule, UiModule};
+use luna::luna_ui::{UiImportModule, UiModule, UiVideo};
 use luna::{AgentLink, App, PlatformModule, Plugin};
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::PhysicsHairModule;
@@ -29,8 +29,9 @@ use serde_json::json;
 
 /// The scene's assets by the path that names them, with their bytes and import descriptions:
 /// a unit cube sphere with 196,608 triangles and the cube (-1, -1, -1)..(1, 1, 1), both cooked
-/// by `build.rs`, the checker texture and the font the UI panel's rich text shows.
-const ASSETS: [(&str, &[u8], &str); 4] = [
+/// by `build.rs`, the checker texture, the font the UI panel's rich text shows and the clip its
+/// video player plays.
+const ASSETS: [(&str, &[u8], &str); 5] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
@@ -50,6 +51,11 @@ const ASSETS: [(&str, &[u8], &str); 4] = [
         FONT,
         include_bytes!("../assets/fonts/Inter_Regular.woff2"),
         include_str!("../assets/fonts/Inter_Regular.woff2.luna"),
+    ),
+    (
+        CLIP,
+        include_bytes!("../assets/video/clip.ogv"),
+        include_str!("../assets/video/clip.ogv.luna"),
     ),
 ];
 
@@ -118,6 +124,13 @@ fn load_scene(app: &mut App) {
     }
     app.invoke("scene.load", json!({ "scene": SCENE }))
         .unwrap_or_else(|e| panic!("loading the scene: {e}"));
+    // The UI panel was built before the clip was imported.
+    let clip = luna::luna_scene::find_path(&app.world, CLIP);
+    let ui = app.world.find_singleton(DEMO_UI);
+    let video = ui.and_then(|s| app.world.get::<DemoUi>(s)?.video);
+    if let Some(v) = video.and_then(|v| app.world.get_mut::<UiVideo>(v)) {
+        v.stream = clip;
+    }
 }
 
 /// Opens the window and runs the demo with the agent link, natively also with the docs server

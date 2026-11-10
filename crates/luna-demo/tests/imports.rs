@@ -62,7 +62,14 @@ fn the_demo_imports_through_descriptions_and_its_second_start_imports_nothing() 
         });
     ids.sort();
     let ready = |id: &str| (id.to_string(), Asset::READY);
-    let described = ["14xjzccnr6", "7n6g68cgg2", "dft8zxpkbx", "kna1gt9a62"].map(ready);
+    let described = [
+        "14xjzccnr6",
+        "7n6g68cgg2",
+        "c3x8w2m5qa",
+        "dft8zxpkbx",
+        "kna1gt9a62",
+    ]
+    .map(ready);
     assert_eq!(ids, described, "the descriptions' ids");
     drop(first);
     let written = entries(&root);
@@ -75,6 +82,7 @@ fn the_demo_imports_through_descriptions_and_its_second_start_imports_nothing() 
         [
             "14xjzccnr6.scene",
             "7n6g68cgg2.scene",
+            "c3x8w2m5qa.scene",
             "dft8zxpkbx.scene",
             "kna1gt9a62.scene"
         ]
