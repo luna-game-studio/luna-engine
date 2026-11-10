@@ -386,7 +386,11 @@ pub struct ModuleContext<'a> {
     pub(crate) deps: &'a [String],
     /// The modules before it in load order, its dependencies among them.
     pub(crate) earlier: &'a [crate::app::ModuleRecord],
+    pub(crate) hooks: Vec<EnableHook>,
 }
+
+/// Called with what a module offers after it is enabled.
+pub(crate) type EnableHook = Box<dyn FnMut(&mut World, &ModuleExports) + Send>;
 
 impl ModuleContext<'_> {
     pub fn module_name(&self) -> &str {
@@ -435,6 +439,16 @@ impl ModuleContext<'_> {
             .add_exclusive(self.rank, stage, name.clone(), run);
         self.systems.push((id, name));
         id
+    }
+
+    /// Calls `f` with what each module offers after it is enabled, from now until this module
+    /// unloads: once this module's `load` succeeds, for every module enabled then (itself
+    /// included), and after that for each module enabled later.
+    pub fn on_module_enabled(
+        &mut self,
+        f: impl FnMut(&mut World, &ModuleExports) + Send + 'static,
+    ) {
+        self.hooks.push(Box::new(f));
     }
 
     /// Fails if another module already registered a capability with this id.

@@ -8,7 +8,7 @@ use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::docs::{DocStore, Text};
 use crate::hot::{HotModule, Source};
-use crate::module::{Foreign, names_match};
+use crate::module::{EnableHook, Foreign, names_match};
 use crate::{
     Api, Build, CapError, CapabilityRegistry, Contract, Grants, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin,
@@ -28,6 +28,8 @@ pub(crate) struct ModuleRecord {
     pub(crate) singletons: Vec<String>,
     /// Systems registered by the module's last `load`.
     pub(crate) systems: Vec<(SystemId, String)>,
+    /// What its last `load` asked to hear of modules being enabled.
+    hooks: Vec<EnableHook>,
 }
 
 impl ModuleRecord {
@@ -335,6 +337,7 @@ impl App {
                 owned: Contract::default(),
                 singletons: Vec::new(),
                 systems: Vec::new(),
+                hooks: Vec::new(),
             })
             .collect();
         for (i, rec) in pending.iter().enumerate() {
@@ -509,9 +512,11 @@ impl App {
             foreign,
             deps: &rec.deps,
             earlier,
+            hooks: Vec::new(),
         };
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
+        rec.hooks = ctx.hooks;
         let new = registered_since(&self.world, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
@@ -547,7 +552,30 @@ impl App {
         };
         self.docs.insert(&rec.manifest.name, files);
         self.modules[i].state = ModuleState::Enabled;
+        self.announce(i);
         Ok(())
+    }
+
+    /// Runs the enable hooks that hear of module `i` just enabled: every enabled module's for
+    /// it, and its own for every enabled module.
+    fn announce(&mut self, i: usize) {
+        let enabled: Vec<usize> = (0..self.modules.len())
+            .filter(|&j| self.modules[j].state == ModuleState::Enabled)
+            .collect();
+        for &k in &enabled {
+            if self.modules[k].hooks.is_empty() {
+                continue;
+            }
+            let mut hooks = std::mem::take(&mut self.modules[k].hooks);
+            let heard = if k == i { &enabled[..] } else { &[i][..] };
+            for &j in heard {
+                let exports = self.modules[j].exports(&self.apis);
+                for hook in &mut hooks {
+                    hook(&mut self.world, &exports);
+                }
+            }
+            self.modules[k].hooks = hooks;
+        }
     }
 
     /// Reads static modules' doc files from `root` (their paths are relative to it) instead of
@@ -585,9 +613,11 @@ impl App {
             foreign,
             deps: &rec.deps,
             earlier,
+            hooks: Vec::new(),
         };
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
+        rec.hooks.extend(ctx.hooks);
         let new = registered_since(&self.world, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
@@ -605,6 +635,7 @@ impl App {
 
     fn remove_registrations(&mut self, i: usize) {
         let rec = &mut self.modules[i];
+        rec.hooks.clear();
         for (id, _) in rec.systems.drain(..) {
             self.schedule.remove_system(id);
         }
