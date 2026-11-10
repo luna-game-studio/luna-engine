@@ -1,0 +1,173 @@
+//! The VRAM and RAM resource caches: pinning by live materials, idle eviction, reload.
+//! Runs on the null backend, so it is deterministic and needs no GPU.
+
+use std::time::Duration;
+
+use luna_app::App;
+use luna_ecs::Entity;
+use luna_renderer::{Backend, Material, RendererConfig, RendererModule, Target, spawn_texture};
+use luna_resource::{RESOURCE, ResourceModule, ResourceSettings};
+use luna_scene::SceneModule;
+use serde_json::{Value, json};
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(ResourceModule::default()).unwrap();
+    app.add_module(RendererModule::new(RendererConfig {
+        target: Target::Offscreen {
+            width: 8,
+            height: 8,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    }))
+    .unwrap();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = 1;
+    app
+}
+
+fn texture(app: &mut App, width: u32, height: u32) -> Entity {
+    let rgba = vec![0u8; 4 * width as usize * height as usize];
+    spawn_texture(&mut app.registry, width, height, rgba)
+}
+
+fn material(app: &mut App, texture: Option<Entity>) -> Entity {
+    app.registry.spawn((Material {
+        base_color_tex: texture,
+        ..Material::default()
+    },))
+}
+
+fn stats(app: &mut App) -> Value {
+    app.invoke("render.stats", json!({})).unwrap()
+}
+
+/// Waits past the cache's sweep interval (100 ms) and renders one frame.
+fn settle(app: &mut App) {
+    std::thread::sleep(Duration::from_millis(150));
+    app.update();
+}
+
+#[test]
+fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
+    let mut app = app();
+    let tex = texture(&mut app, 4, 4);
+    let mat = material(&mut app, Some(tex));
+    app.update();
+
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 1);
+    assert_eq!(s["texture_uploads"], 1);
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
+    assert_eq!(s["texture_evicted"], 0);
+
+    // Idle time passes, but the material still names it: it is pinned.
+    settle(&mut app);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 0, "{s}");
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0);
+
+    // Nothing names it any more: the idle sweep evicts it.
+    app.registry
+        .get_mut::<Material>(mat)
+        .unwrap()
+        .base_color_tex = None;
+    app.update();
+    settle(&mut app);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["texture_bytes"], 0);
+
+    // Naming it again uploads it again from its blob.
+    app.registry
+        .get_mut::<Material>(mat)
+        .unwrap()
+        .base_color_tex = Some(tex);
+    app.update();
+    let s = stats(&mut app);
+    assert!(s["texture_uploads"].as_u64().unwrap() >= 2, "{s}");
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
+    assert_eq!(s["textures"], 1);
+}
+
+#[test]
+fn the_ram_chain_is_a_resource_too() {
+    let mut app = app();
+    texture(&mut app, 4, 4);
+    app.update();
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    // A 4 x 4 RGBA8 chain is 4*4*4 + 2*2*4 + 1*1*4 bytes.
+    assert_eq!(s["ram"]["bytes"], 84, "{s}");
+    assert_eq!(s["ram"]["entries"], 1);
+    assert_eq!(s["ram"]["pinned"], 1);
+}
+
+#[test]
+fn a_texture_no_material_names_is_left_to_its_consumer() {
+    let mut app = app();
+    texture(&mut app, 4, 4);
+    app.update();
+    settle(&mut app);
+    settle(&mut app);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 0, "{s}");
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn changed_texels_drop_the_cached_mip_chain() {
+    let mut app = app();
+    let tex = texture(&mut app, 4, 4);
+    let _mat = material(&mut app, Some(tex));
+    app.update();
+    assert_eq!(
+        app.invoke("resource.stats", json!({})).unwrap()["ram"]["bytes"],
+        84
+    );
+
+    // Give the entity a 2 x 2 image: the old chain must not come back.
+    let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
+    app.registry.insert(
+        tex,
+        (luna_renderer::Texture {
+            width: 2,
+            height: 2,
+        },),
+    );
+    app.registry.set_blob(tex, blob, vec![9; 16]);
+    app.update();
+
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    assert_eq!(s["ram"]["entries"], 1, "{s}");
+    assert_eq!(s["ram"]["bytes"], 20, "{s}"); // 2*2*4 + 1*1*4
+    let s = stats(&mut app);
+    assert_eq!(s["texture_bytes"], 20);
+    assert_eq!(s["texture_uploads"], 2);
+}
+
+#[test]
+fn without_the_resource_module_the_renderer_still_draws_and_accounts() {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(RendererModule::new(RendererConfig {
+        target: Target::Offscreen {
+            width: 8,
+            height: 8,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    }))
+    .unwrap();
+    texture(&mut app, 4, 4);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 1);
+    assert_eq!(s["texture_uploads"], 1);
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0);
+    assert!(app.invoke("resource.stats", json!({})).is_err());
+}

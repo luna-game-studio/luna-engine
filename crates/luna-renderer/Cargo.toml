@@ -25,6 +25,7 @@ luna-vgeo = { path = "../luna-vgeo" }
 luna-platform = { path = "../luna-platform" }
 luna-platform-module = { path = "../luna-platform-module", default-features = false, features = ["contract"] }
 luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
+luna-resource = { path = "../luna-resource", default-features = false, features = ["contract"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34"
 serde_json = "1"
@@ -47,5 +48,6 @@ wasm-bindgen-futures = "0.4"
 
 [dev-dependencies]
 # Tests run the modules this crate only knows the contract of.
+luna-resource = { path = "../luna-resource" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-scene = { path = "../luna-scene" }

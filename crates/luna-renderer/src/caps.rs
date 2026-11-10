@@ -71,7 +71,11 @@ pub(crate) fn register(
                  `scanned_instances` the instance entities the CPU looked at (only changed ones), \
                  `commands` is the frame's recorded command count. `bindless` tells whether \
                  passes read resources by slot from global binding arrays (Vulkan, native wgpu \
-                 with binding arrays) or bind a group per pass. `error` is the last frame's \
+                 with binding arrays) or bind a group per pass. `texture_bytes` is the resident \
+                 material textures' bytes, `texture_budget_bytes` the `luna-resource` VRAM \
+                 budget in bytes, `texture_uploads` and `texture_evicted` the uploads and \
+                 evictions since the renderer started, and `texture_over_budget` whether pinned \
+                 textures keep the cache over its budget. `error` is the last frame's \
                  error, if any.",
             )
         },
