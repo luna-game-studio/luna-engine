@@ -9,7 +9,7 @@ summary = "Imports a source file into an asset entity, unless it is up to date."
 id = "luna-scene::Asset"
 kind = "component"
 summary = "An imported asset."
-details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `Guid` is a hash of its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`."
+details = "An imported asset. Its imported form is what its importer wrote on the entity (a `luna-renderer::Mesh` and its blob, a texture's pixels); its `luna-scene::AssetId` comes from its source path, so files name it the same in every session. `importer` is the symbol of the importer's API table name, `version` the importer version that wrote the imported form, `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state` `Asset::READY` or `Asset::FAILED`."
 fields = [
   { name = "importer", type = "u32" },
   { name = "version", type = "u32" },

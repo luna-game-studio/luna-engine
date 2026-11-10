@@ -199,8 +199,8 @@ struct Node {
     /// The focus as of the last frame, and whether selecting was on.
     focused: bool,
     selectable: bool,
-    /// The GUIDs of asset paths the last parse found no imported asset for.
-    missed: Vec<[u32; 4]>,
+    /// The ids of asset paths the last parse found no imported asset for.
+    missed: Vec<u64>,
 }
 
 impl Node {

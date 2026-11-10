@@ -92,6 +92,14 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
         one.contains("export interface Transform {") && !one.contains("raycast"),
         "{one}"
     );
+    for (name, interface) in [
+        ("luna-scene::AssetId", "export interface AssetId {"),
+        ("luna-scene::Name", "export interface Name {"),
+    ] {
+        let d = app.invoke("script.describe", json!({ "component": name }));
+        let d = d.unwrap()["declarations"].as_str().unwrap().to_string();
+        assert!(d.contains(interface), "{d}");
+    }
     let none = app.invoke("script.describe", json!({ "channel": "t.none::X" }));
     assert_eq!(none.unwrap_err().status(), luna_abi::status::NOT_FOUND);
 }
