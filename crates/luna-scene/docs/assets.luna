@@ -21,9 +21,6 @@ code = """
     return assets.map((a) => `${a.path} ${a.id} ${a.state}`);
     """
 
-[entry luna.assets kind=singleton]
-summary = "The assets module's singleton: blob `luna-scene::kinds` lists the data kinds, one `kind component` per line."
-
 [entry asset.import kind=capability]
 summary = "Imports a source file into an asset entity, unless it is up to date."
 
@@ -98,3 +95,7 @@ params = [
     {name = version, type = u32},
 ]
 returns = "luna-scene::Empty"
+
+[entry luna.assets kind=singleton]
+summary = "The `luna.assets` singleton: holds the data kinds (blob `luna-scene::kinds`) and what the modules' contract files list (blob `luna-scene::contracts`)."
+details = "The `luna.assets` singleton. Blob `luna-scene::kinds` lists the data kinds, one `kind component` per line. Natively, `luna.assets` writes each module's data contract to `.luna-cache/contracts/<module>.luna` below its root when the module is enabled (only when the text changed): a `[contract <module>]` file with the module's `blobs` and the `codecs` among them, a `[component <name> size=… align=… flags=[…]]` section per component with its `fields` as `{name, kind, count, offset, default, hint}` maps, a `[kind <kind> component=…]` section per data kind whose component it owns, and an `[importer <table> version=… extensions=[…]]` section per importer it provides. Blob `luna-scene::contracts` lists what the files of the modules not enabled since `luna.assets` loaded hold (the World keeps the descriptors of a module once enabled), one item per line (`<module> component <name> <map>`, `<module> blob <name>`, `<module> codec <name>`, `<module> kind <kind> <component>`), and scene files resolve component, blob and kind names against it after the World's own: a file is checked against the contract of a module that is not loaded, a blob whose codec's module is not loaded is checked for syntax only, and a short name is unique only when no loaded component and no contract shares it."

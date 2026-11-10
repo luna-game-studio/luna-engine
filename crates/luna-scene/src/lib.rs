@@ -15,6 +15,7 @@
 
 mod api;
 mod assets;
+mod contract;
 mod database;
 mod index;
 mod scene;
@@ -27,6 +28,7 @@ pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetsModule, Import, ImporterName, KindName,
     SOURCE_BLOB, assets_api, importer_api, register_kind,
 };
+pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use database::{asset_path, find, find_path, load_asset, load_path, path_asset_id};
 pub use scene::{
     ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
@@ -245,7 +247,7 @@ impl Module for SceneModule {
                 Name::NAME,
                 PrefabInstance::NAME,
             ])
-            .contract_blobs(&[SCENE_BLOB, VALUE_BLOB])
+            .contract_blobs(&[SCENE_BLOB, VALUE_BLOB, CODECS_BLOB])
             .provides_api(scene_api::NAME, 0)
             .provides_api(codec_api::NAME, 0)
     }

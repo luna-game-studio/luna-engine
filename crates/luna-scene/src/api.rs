@@ -1,16 +1,15 @@
 //! The `luna.scene` API tables and capabilities over scenes and prefabs.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
-
 use luna_abi::status;
 use luna_app::{
-    ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleCache, ModuleContext,
-    ModuleError, api_facade,
+    ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
+    api_facade, set_state_blob,
 };
 use luna_ecs::{Entity, Symbol, World, component};
 use serde_json::{Value, json};
 
+use crate::SCENE;
+use crate::contract::{self, CODECS_BLOB};
 use crate::scene::{self, AssetId, Codecs, Name, PrefabInstance, VALUE_BLOB};
 use crate::text::write_scene;
 
@@ -69,12 +68,6 @@ api_facade! {
     }
 }
 
-/// Blob name to the name of its codec's API table.
-type Registry = Arc<Mutex<HashMap<String, String>>>;
-
-/// The codec registry of each World's `luna.scene`, for [`codecs`].
-static CODECS: ModuleCache<Mutex<HashMap<String, String>>> = ModuleCache::new();
-
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let world = ctx.world();
     world.register::<AssetId>();
@@ -82,13 +75,13 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register::<PrefabInstance>();
     world.register_blob(SCENE_BLOB);
     world.register_blob(VALUE_BLOB);
+    world.register_blob(CODECS_BLOB);
+    // Made here: the first codec registered in another module's load would make it that module's.
+    ctx.singleton();
     ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
-    let registry = Registry::default();
-    CODECS.set(ctx.world(), &registry);
-    let r = registry.clone();
     ctx.provide_api(
         include_str!("../api/luna.scene.codec.v2.luna"),
-        move |call| register_codec(&r, call),
+        register_codec,
     )?;
     capabilities(ctx)
 }
@@ -124,30 +117,37 @@ fn scene_entry(call: &mut ApiCall) -> i32 {
     }
 }
 
-fn register_codec(registry: &Registry, call: &mut ApiCall) -> i32 {
+/// Adds a codec to blob [`CODECS_BLOB`] of the module's singleton, replacing one for the same
+/// blob.
+fn register_codec(call: &mut ApiCall) -> i32 {
     let Ok(n) = call.input::<CodecName>() else {
         return status::INVALID;
     };
-    let w = call.world.read();
+    let Some(w) = call.world.write() else {
+        return status::WRONG_PHASE;
+    };
     let (Some(blob), Some(codec)) = (
         w.symbol_name(Symbol(n.blob)),
         w.symbol_name(Symbol(n.codec)),
     ) else {
         return status::NOT_FOUND;
     };
-    let mut r = registry.lock().unwrap_or_else(PoisonError::into_inner);
-    r.insert(blob.to_string(), codec.to_string());
+    let line = format!("{blob} {codec}");
+    let mut lines: Vec<String> = contract::codecs(w)
+        .into_iter()
+        .filter(|c| c.0 != blob)
+        .map(|(b, c)| format!("{b} {c}"))
+        .collect();
+    lines.push(line);
+    set_state_blob(w, SCENE, CODECS_BLOB, lines.join("\n").into_bytes());
     status::OK
 }
 
 /// The codecs registered with `world`'s `luna.scene` whose tables are provided now.
 pub fn codecs(world: &World) -> Codecs {
-    let Some(registry) = CODECS.get(world) else {
-        return Codecs::new();
-    };
-    let r = registry.lock().unwrap_or_else(PoisonError::into_inner);
-    r.iter()
-        .filter_map(|(blob, api)| Some((blob.clone(), luna_app::provided_api(world, api)?)))
+    contract::codecs(world)
+        .into_iter()
+        .filter_map(|(blob, api)| Some((blob, luna_app::provided_api(world, &api)?)))
         .collect()
 }
 

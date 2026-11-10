@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::SCENE;
 use crate::api::{Empty, codecs};
+use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
 use crate::scene::AssetId;
@@ -159,7 +160,7 @@ impl Module for AssetsModule {
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
             .contract_components(&[Asset::NAME])
-            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB])
+            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB, CONTRACTS_BLOB])
             .provides_api(assets_api::NAME, 1)
             .provides_api(importer_api::NAME, 0)
     }
@@ -180,9 +181,11 @@ impl Module for AssetsModule {
             root: self.root.clone(),
             ..Database::default()
         }));
+        world.register_blob(CONTRACTS_BLOB);
         lock(&db).scan();
         database::publish(world, &db);
         ctx.singleton();
+        follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {
             assets_entry(&d, call)
@@ -262,6 +265,48 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
             }
         }
     }
+}
+
+/// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`], then, as each module is
+/// enabled, writes its contract file and drops it from the list: from then on the World holds
+/// the module's descriptors, which stay registered when it unloads.
+fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
+    // The browser has no files, and loads the modules whose data its scenes hold.
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let found = contract::files::read_all(root);
+    let lines: Vec<String> = found.into_iter().flat_map(|(_, l)| l).collect();
+    set_state_blob(
+        ctx.world(),
+        ASSETS,
+        CONTRACTS_BLOB,
+        lines.join("\n").into_bytes(),
+    );
+    let (root, db) = (root.to_string(), db.clone());
+    ctx.on_module_enabled(move |world, exports| {
+        let importers: Vec<(String, String, u32)> = {
+            let d = lock(&db);
+            d.importers
+                .iter()
+                .map(|(ext, (table, version))| (ext.clone(), table.clone(), *version))
+                .collect()
+        };
+        let doc = contract::contract(world, exports, &importers);
+        let module = &exports.manifest.name;
+        if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
+            eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
+        }
+        let held = luna_app::state_blob(world, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
+        let prefix = format!("{module} ");
+        let lines: Vec<&str> = std::str::from_utf8(held)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with(&prefix))
+            .collect();
+        let lines = lines.join("\n").into_bytes();
+        set_state_blob(world, ASSETS, CONTRACTS_BLOB, lines);
+    });
 }
 
 fn register_importer(db: &Shared, call: &mut ApiCall) -> i32 {
@@ -1012,4 +1057,4 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
 
 /// The entity the `asset.create` example extracts: the second of the scene the module's tests
 /// load into a fresh App.
-const EXAMPLE_ENTITY: u64 = 4294967298;
+const EXAMPLE_ENTITY: u64 = 4294967299;

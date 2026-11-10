@@ -17,28 +17,28 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 
 #[test]
 fn physics_capabilities_pass_the_capability_check() {
-    // Examples name entities (generation 1): 0 the luna.physics singleton, 1 and 3 balls (their
-    // shapes 2 and 4), 5 a hinge, 6 a character, 8 a car (its wheels 10 to 13), 14 a human
-    // ragdoll (parts 15 to 26, settings 27), 28 a cloth (settings 29).
+    // Examples name entities (generation 1): 0 and 1 the luna.scene and luna.physics singletons,
+    // 2 and 4 balls (their shapes 3 and 5), 6 a hinge, 7 a character, 9 a car (its wheels 11 to
+    // 14), 15 a human ragdoll (parts 16 to 27, settings 28), 29 a cloth (settings 30).
     let fixture = || {
         let mut app = app();
         ball(&mut app, [0.0, 2.0, 0.0]);
         let b = ball(&mut app, [1.5, 2.0, 0.0]);
         let hinge = json!({"point1": [1.5, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]});
         let joint = create_joint(&mut app.world, "hinge", None, b, Some(&hinge)).unwrap();
-        assert_eq!(joint.to_bits() as u32, 5);
+        assert_eq!(joint.to_bits() as u32, 6);
         let character = json!({"position": [-3.0, 0.0, 0.0]});
         let c = create_character(&mut app.world, &character).unwrap();
-        assert_eq!(c.to_bits() as u32, 6);
+        assert_eq!(c.to_bits() as u32, 7);
         let id = |app: &mut App, cap: &str, args: Value| {
             invoke(app, cap, args)["entity"].as_u64().unwrap() as u32
         };
         let car = json!({"kind": "car", "position": [0.0, 1.0, 6.0]});
-        assert_eq!(id(&mut app, "physics.vehicle.create", car), 8);
+        assert_eq!(id(&mut app, "physics.vehicle.create", car), 9);
         let ragdoll = json!({"position": [6.0, 0.0, 0.0]});
-        assert_eq!(id(&mut app, "physics.ragdoll.create", ragdoll), 14);
+        assert_eq!(id(&mut app, "physics.ragdoll.create", ragdoll), 15);
         let cloth = json!({"preset": "cloth", "position": [0.0, 4.0, -4.0]});
-        assert_eq!(id(&mut app, "physics.soft.create", cloth), 28);
+        assert_eq!(id(&mut app, "physics.soft.create", cloth), 29);
         // The state the restore example rolls back to.
         invoke(
             &mut app,

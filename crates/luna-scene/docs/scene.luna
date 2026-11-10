@@ -108,6 +108,9 @@ returns = "luna-scene::Empty"
 
 [entry luna.scene.codec.v2.register kind=api]
 summary = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files."
-details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads one value in the text form of scene files (`{kind = box, half_extents = (2, 1, 2)}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such a value into `luna-scene::value`; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
+details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads one value in the text form of scene files (`{kind = box, half_extents = (2, 1, 2)}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such a value into `luna-scene::value`; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. The codecs are listed in blob `luna-scene::codecs` of the `luna.scene` singleton, one `blob codec` per line. `NOT_FOUND` if a symbol is not interned."
 params = [{name = blob, type = u32}, {name = codec, type = u32}]
 returns = "luna-scene::Empty"
+
+[entry luna.scene kind=singleton]
+summary = "The `luna.scene` singleton: holds blob `luna-scene::codecs`, the blob codecs of scene files, one `blob codec` per line."

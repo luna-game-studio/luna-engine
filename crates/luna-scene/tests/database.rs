@@ -605,7 +605,7 @@ fn examples() -> App {
     let lid = app.world.children(scene).next().unwrap();
     assert_eq!(
         lid.to_bits(),
-        4294967298,
+        4294967299,
         "the `asset.create` example's entity"
     );
     app

@@ -621,3 +621,37 @@ fn registrations_added_to_an_enabled_module_after_load_are_owned_by_it() {
     assert!(app.invoke("counter.twice", json!({})).is_err());
     assert!(app.with_module("game.counter", |_| ()).is_err());
 }
+
+/// Logs the name of every module enabled while it is loaded.
+struct Listener;
+
+impl Module for Listener {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("listener", "1.0.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.on_module_enabled(|_, exports| {
+            LOG.with_borrow_mut(|l| l.push(format!("enabled {}", exports.manifest.name)))
+        });
+        Ok(())
+    }
+}
+
+#[test]
+fn a_module_hears_of_every_module_enabled_while_it_is_loaded_and_of_those_before_it() {
+    let mut app = App::new();
+    app.add_module(probe("a", &[])).unwrap();
+    log(&mut app);
+    app.add_module(Listener).unwrap();
+    assert_eq!(
+        log(&mut app),
+        ["enabled luna.core", "enabled a", "enabled listener"]
+    );
+    app.add_module(probe("b", &[])).unwrap();
+    assert_eq!(log(&mut app), ["load b", "enabled b"]);
+
+    app.disable_module("listener").unwrap();
+    app.disable_module("b").unwrap();
+    app.enable_module("b").unwrap();
+    assert_eq!(log(&mut app), ["unload b", "load b"]);
+}
