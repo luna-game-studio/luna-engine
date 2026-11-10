@@ -15,7 +15,9 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"LUNASNAP";
-const VERSION: u32 = 2;
+/// The format number of the snapshots and tree snapshots this engine writes and reads.
+pub const SNAPSHOT_FORMAT: u32 = 2;
+const VERSION: u32 = SNAPSHOT_FORMAT;
 
 /// `ScalarKind` by its discriminant.
 const KINDS: [ScalarKind; 12] = {

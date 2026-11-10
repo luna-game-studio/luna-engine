@@ -27,6 +27,7 @@ pub use hierarchy::{Disabled, Hierarchy, Prefab};
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{CORE, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
+pub use snapshot::SNAPSHOT_FORMAT;
 pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 

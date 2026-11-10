@@ -1,91 +1,236 @@
+//! The import pipeline: descriptions beside sources, importers with settings and dependency
+//! scans, the import cache, part sections, reimport and the watch system.
+
+use std::path::{Path, PathBuf};
+
 use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{BlobId, Entity};
+use luna_ecs::{Component, Entity, Symbol, World, component};
 use luna_scene::{
-    Asset, AssetId, AssetsModule, Import, ImporterName, SOURCE_BLOB, SceneModule, importer_api,
+    ASSETS, Asset, AssetId, AssetSettings, AssetsModule, DEPS_BLOB, Import, ImporterName, KindName,
+    Name, SOURCE_BLOB, SceneModule, assets_api, importer_api,
 };
 use serde_json::{Value, json};
 
 const TEXT: &str = "game::text";
-const TABLE: &str = "game.text.importer.v1";
+const TABLE: &str = "game.text.v1";
+const SHOUT: &str = "game.shout.v1";
+const MODULE: &str = "game.text_import";
 
-const TEXT_IMPORTER: &str = r#"{
-  "api": { "name": "game.text.importer.v1", "minor": 0 },
-  "functions": [
-    { "name": "import", "since": 0, "thread": "exclusive",
-      "input": { "name": "luna-scene::Import", "size": 16, "align": 8, "fields": [
-        { "name": "asset", "offset": 0, "kind": "entity" }, { "name": "source", "offset": 8, "kind": "entity" } ] },
-      "output": { "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] } }
-  ]
-}"#;
+component! {
+    /// The text importer's settings.
+    pub struct TextImport { pub upper: bool, pub repeat: u32, pub limit: u32 }
+}
 
-/// Imports `.txt` files as their upper-cased text in blob `game::text`; refuses empty files.
-struct TextImport;
+impl Default for TextImport {
+    fn default() -> Self {
+        TextImport {
+            upper: false,
+            repeat: 1,
+            limit: 0,
+        }
+    }
+}
 
+component! {
+    /// A part the text importer makes of each one-word line: its line number.
+    #[derive(Default)]
+    pub struct Line { pub number: u32 }
+}
+
+component! {
+    /// How often the text importer ran, on its module's singleton.
+    #[derive(Default)]
+    pub struct Runs { pub n: u32 }
+}
+
+component! {
+    #[derive(Default)]
+    pub struct Pointer { pub at: Option<Entity> }
+}
+
+fn layout(name: &str) -> String {
+    format!(
+        r#"{{ "name": "{name}", "size": 24, "align": 8, "fields": [
+            {{ "name": "asset", "offset": 0, "kind": "entity" }},
+            {{ "name": "source", "offset": 8, "kind": "entity" }},
+            {{ "name": "settings", "offset": 16, "kind": "entity" }} ] }}"#
+    )
+}
+
+fn table(name: &str, scan: bool) -> String {
+    let empty = r#"{ "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] }"#;
+    let import = layout("luna-scene::Import");
+    let mut functions = vec![format!(
+        r#"{{ "name": "import", "since": 0, "thread": "exclusive", "input": {import}, "output": {empty} }}"#
+    )];
+    if scan {
+        functions.push(format!(
+            r#"{{ "name": "scan", "since": 0, "thread": "exclusive", "input": {import}, "output": {empty} }}"#
+        ));
+    }
+    format!(
+        r#"{{ "api": {{ "name": "{name}", "minor": 0 }}, "functions": [{}] }}"#,
+        functions.join(",")
+    )
+}
+
+fn blob<'w>(w: &'w World, e: Entity, name: &str) -> Option<&'w [u8]> {
+    w.blob(e, w.blob_id(name)?)
+}
+
+/// Imports text: the source with the text of its dependencies before it (a `file` dependency's
+/// bytes, an `asset` dependency's imported text), upper-cased when `upper`, `repeat` times, as
+/// blob `game::text`; the settings it got as a component; each one-word line as a part with
+/// `Line`. Its scan lists `include <path>` lines as files and `asset <path>` lines as assets.
+/// Refuses an empty source.
 fn import_text(call: &mut ApiCall) -> i32 {
-    let Ok(Import {
-        asset: Some(asset),
-        source: Some(source),
-    }) = call.input::<Import>()
-    else {
+    let Ok(input) = call.input::<Import>() else {
         return status::INVALID;
     };
     let Some(w) = call.world.write() else {
         return status::WRONG_PHASE;
     };
-    let bytes = w
-        .blob(source, w.blob_id(luna_scene::SOURCE_BLOB).unwrap())
-        .unwrap();
-    if bytes.is_empty() {
+    let source = input.source.unwrap();
+    let own = blob(w, source, SOURCE_BLOB).unwrap().to_vec();
+    let lines = String::from_utf8(own.clone()).unwrap();
+    if call.entry == 1 {
+        let deps: Vec<String> = lines
+            .lines()
+            .filter_map(|l| match l.split_once(' ') {
+                Some(("include", p)) => Some(format!("file {p}")),
+                Some(("asset", p)) => Some(format!("asset {p}")),
+                _ => None,
+            })
+            .collect();
+        let id = w.register_blob(DEPS_BLOB);
+        w.set_blob(source, id, deps.join("\n").into_bytes());
+        return status::OK;
+    }
+    if own.is_empty() {
         return status::INVALID;
     }
-    let text = bytes.to_ascii_uppercase();
-    let blob = w.register_blob(TEXT);
-    w.set_blob(asset, blob, text);
+    let runs = w.find_singleton(MODULE).unwrap();
+    w.get_mut::<Runs>(runs).unwrap().n += 1;
+    let mut text = Vec::new();
+    for dep in w.children(source).collect::<Vec<_>>() {
+        let held = blob(w, dep, SOURCE_BLOB).or_else(|| blob(w, dep, TEXT));
+        text.extend_from_slice(held.unwrap());
+    }
+    text.extend_from_slice(&own);
+    let settings = *w.get::<TextImport>(input.settings.unwrap()).unwrap();
+    if settings.upper {
+        text.make_ascii_uppercase();
+    }
+    let asset = input.asset.unwrap();
+    let id = w.register_blob(TEXT);
+    w.set_blob(asset, id, text.repeat(settings.repeat as usize));
+    w.insert(asset, (settings,));
+    for (i, word) in lines.lines().enumerate() {
+        if word.is_empty() || word.contains(' ') {
+            continue;
+        }
+        let name = w.intern(word).0;
+        let part = w.spawn((Name { name }, Line { number: i as u32 }));
+        w.attach(part, asset, None).unwrap();
+    }
     status::OK
 }
 
-impl Module for TextImport {
+/// `.txt` files through `game.text` (with settings and a scan), and `game.shout`, registered
+/// later for `.txt` too, which writes `SHOUT`.
+struct TextImporter;
+
+impl Module for TextImporter {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.text_import", "0.1.0")
+        ModuleManifest::new(MODULE, "0.1.0")
             .provides_api(TABLE, 0)
+            .provides_api(SHOUT, 0)
             .uses_api(importer_api::NAME, 0)
+            .uses_api(assets_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(TEXT_IMPORTER, import_text)?;
-        ctx.world().register_blob(TEXT);
-        let registry = ctx.api(importer_api::NAME)?;
-        register(&registry, ctx.world(), 1)
+        ctx.provide_api(&table(TABLE, true), import_text)?;
+        ctx.provide_api(&table(SHOUT, false), |call| {
+            let asset = call.input::<Import>().unwrap().asset.unwrap();
+            let w = call.world.write().unwrap();
+            let id = w.register_blob(TEXT);
+            w.set_blob(asset, id, b"SHOUT".to_vec());
+            status::OK
+        })?;
+        let w = ctx.world();
+        w.register_blob(TEXT);
+        w.register::<TextImport>();
+        w.register::<Line>();
+        w.register::<Runs>();
+        w.register::<Pointer>();
+        let runs = ctx.singleton();
+        ctx.world().insert(runs, (Runs::default(),));
+        let assets = ctx.api(assets_api::NAME)?;
+        let w = ctx.world();
+        let kind = KindName {
+            kind: w.intern("line").0,
+            component: w.intern(Line::NAME).0,
+        };
+        assets_api::register_kind(&assets, w, &kind).unwrap();
+        register(ctx, TABLE, 1, Some(TextImport::NAME))
     }
 }
 
 fn register(
-    registry: &luna_app::Api,
-    world: &mut luna_ecs::World,
+    ctx: &mut ModuleContext,
+    table: &str,
     version: u32,
+    settings: Option<&str>,
+) -> Result<(), ModuleError> {
+    let registry = ctx.api(importer_api::NAME)?;
+    register_in(&registry, ctx.world(), table, version, settings)
+}
+
+fn register_in(
+    registry: &luna_app::Api,
+    w: &mut World,
+    table: &str,
+    version: u32,
+    settings: Option<&str>,
 ) -> Result<(), ModuleError> {
     let name = ImporterName {
-        extension: world.intern("txt").0,
-        importer: world.intern(TABLE).0,
+        extension: w.intern("txt").0,
+        importer: w.intern(table).0,
         version,
+        settings: settings.map_or(u32::MAX, |s| w.intern(s).0),
     };
-    importer_api::register(registry, world, &name)
+    importer_api::register(registry, w, &name)
         .map(|_| ())
         .map_err(|s| ModuleError::Failed(format!("register failed: {s}")))
 }
 
-/// An App importing from a fresh directory named after `test`.
-fn app(test: &str) -> (App, std::path::PathBuf) {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("assets-{test}"));
+/// A fresh project named after `test` holding `files`.
+fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("assets-{test}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
+    write(&root, files);
+    root
+}
+
+fn write(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+/// An App over the project at `root` with the text importers.
+fn app(root: &Path) -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(AssetsModule::new(root.to_str().unwrap()))
         .unwrap();
-    app.add_module(TextImport).unwrap();
-    (app, root)
+    app.add_module(TextImporter).unwrap();
+    app
 }
 
 fn import(app: &mut App, path: &str) -> Result<Value, CapError> {
@@ -96,111 +241,211 @@ fn entity(v: &Value) -> Entity {
     Entity::from_bits(v.as_u64().unwrap()).unwrap()
 }
 
-fn text(app: &App, asset: Entity) -> &[u8] {
-    let blob: BlobId = app.world.blob_id(TEXT).unwrap();
-    app.world.blob(asset, blob).unwrap()
+fn text(app: &App, asset: Entity) -> String {
+    String::from_utf8(blob(&app.world, asset, TEXT).unwrap().to_vec()).unwrap()
+}
+
+fn runs(app: &App) -> u32 {
+    let s = app.world.find_singleton(MODULE).unwrap();
+    app.world.get::<Runs>(s).unwrap().n
+}
+
+/// The parts below `asset`: name and line number.
+fn parts(app: &App, asset: Entity) -> Vec<(String, u32)> {
+    let w = &app.world;
+    w.children(asset)
+        .map(|c| {
+            let name = w.symbol_name(Symbol(w.get::<Name>(c).unwrap().name));
+            (name.unwrap().to_string(), w.get::<Line>(c).unwrap().number)
+        })
+        .collect()
+}
+
+fn read(root: &Path, path: &str) -> String {
+    std::fs::read_to_string(root.join(path)).unwrap()
 }
 
 #[test]
-fn an_import_takes_the_id_of_its_description() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("assets-described");
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("hello.txt"), "hello").unwrap();
-    std::fs::write(root.join("hello.txt.luna"), "[import id=w84e430t70]\n").unwrap();
-    let mut app = App::new();
-    app.add_module(SceneModule).unwrap();
-    app.add_module(AssetsModule::new(root.to_str().unwrap()))
-        .unwrap();
-    app.add_module(TextImport).unwrap();
+fn a_description_names_the_asset_id_and_importer() {
+    let root = project(
+        "described",
+        &[
+            ("hello.txt", "hello"),
+            (
+                "hello.txt.luna",
+                "[import id=w84e430t70 importer=game.text]\n",
+            ),
+            ("bye.txt", "bye"),
+        ],
+    );
+    let mut app = app(&root);
+    let registry = app.api(importer_api::NAME).unwrap();
+    register_in(&registry, &mut app.world, SHOUT, 1, None).unwrap();
+
     let out = import(&mut app, "hello.txt").unwrap();
     assert_eq!(out["id"], "w84e430t70");
     let asset = entity(&out["asset"]);
+    assert_eq!(
+        text(&app, asset),
+        "hello",
+        "the importer the description names"
+    );
+    let importer = app.world.get::<Asset>(asset).unwrap().importer;
+    assert_eq!(app.world.symbol_name(Symbol(importer)), Some(TABLE));
     assert_eq!(luna_scene::find_path(&app.world, "hello.txt"), Some(asset));
-    assert_eq!(luna_scene::asset_path(&app.world, 830338306630679), None);
 
     let other = json!({ "path": "hello.txt", "id": "7n6g68cgg2" });
     let err = app.invoke("asset.import", other).unwrap_err();
     assert_eq!(err.status(), status::CONFLICT, "{err}");
-    let given = json!({ "path": "bye.txt", "bytes": [98], "id": "7n6g68cgg2" });
+
+    let bye = entity(&import(&mut app, "bye.txt").unwrap()["asset"]);
+    assert_eq!(
+        text(&app, bye),
+        "SHOUT",
+        "a new description takes the latest importer"
+    );
+    assert!(read(&root, "bye.txt.luna").contains("importer=game.shout]"));
+
+    write(
+        &root,
+        &[(
+            "hello.txt.luna",
+            "[import id=w84e430t70 importer=game.none]\n",
+        )],
+    );
+    let err = import(&mut app, "hello.txt").unwrap_err();
+    assert_eq!(err.status(), status::NOT_FOUND, "{err}");
+    assert!(err.to_string().contains("game.none"), "{err}");
+}
+
+#[test]
+fn a_source_without_a_description_gets_one() {
+    let root = project("undescribed", &[("notes/a.txt", "a")]);
+    let out = import(&mut app(&root), "notes/a.txt").unwrap();
+    let id = out["id"].as_str().unwrap();
+    assert_eq!(
+        read(&root, "notes/a.txt.luna"),
+        format!("[import id={id} importer=game.text]\n")
+    );
+    let again = import(&mut app(&root), "notes/a.txt").unwrap();
+    assert_eq!(again["id"], id, "a new session reads the description");
+
+    let given = json!({ "path": "b.txt", "bytes": [98], "id": "7n6g68cgg2" });
+    let mut app = app(&root);
     assert_eq!(
         app.invoke("asset.import", given).unwrap()["id"],
         "7n6g68cgg2"
     );
+    assert!(read(&root, "b.txt.luna").starts_with("[import id=7n6g68cgg2 "));
     let id = luna_format::AssetId::parse("7n6g68cgg2").unwrap().bits();
-    assert_eq!(
-        luna_scene::asset_path(&app.world, id),
-        Some("bye.txt".into())
-    );
+    assert_eq!(luna_scene::asset_path(&app.world, id), Some("b.txt".into()));
 }
 
 #[test]
-fn importing_a_file_twice_runs_its_importer_once() {
-    let (mut app, root) = app("twice");
-    std::fs::write(root.join("hello.txt"), "hello").unwrap();
+fn settings_resolve_default_then_preset_then_description_with_when_sections() {
+    let root = project(
+        "settings",
+        &[
+            ("a.txt", "ab"),
+            (
+                "presets/loud.luna",
+                "[preset id=6x7v05xdyj importer=game.text]\nTextImport.upper = true\n\
+                 TextImport.repeat = 2\n\n[when native]\nTextImport.repeat = 3\n\n\
+                 [when web]\nTextImport.repeat = 9\n",
+            ),
+            (
+                "a.txt.luna",
+                "[import id=2jcsb9g1a3 importer=game.text preset=@presets/loud.luna#6x7v05xdyj]\n\
+                 TextImport.upper = false\n\n[when native]\nTextImport.limit = 4\n\n\
+                 [when web]\nTextImport.repeat = 100\n",
+            ),
+        ],
+    );
+    let mut app = app(&root);
+    let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let got = *app.world.get::<TextImport>(asset).unwrap();
+    assert_eq!(
+        got,
+        TextImport {
+            upper: false,
+            repeat: 3,
+            limit: 4
+        }
+    );
+    assert_eq!(text(&app, asset), "ababab");
 
-    let first = import(&mut app, "hello.txt").unwrap();
-    let mut writes = app
-        .world
-        .track_blob_changes(app.world.blob_id(TEXT).unwrap());
-    let asset = entity(&first["asset"]);
-    assert_eq!(first["cached"], false);
-    assert_eq!(text(&app, asset), b"HELLO");
-    let a = *app.world.get::<Asset>(asset).unwrap();
-    assert_eq!((a.version, a.state), (1, Asset::READY));
-    // The top 50 bits of the FNV-1a 128 hash of `hello.txt`.
-    let id = AssetId {
-        id: 830338306630679,
+    write(
+        &root,
+        &[(
+            "a.txt.luna",
+            "[import id=2jcsb9g1a3 importer=game.text]\nTextImport.loud = 1\n",
+        )],
+    );
+    let err = import(&mut app, "a.txt").unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert!(err.to_string().contains("a.txt.luna:2:"), "{err}");
+}
+
+#[test]
+fn a_cache_hit_runs_no_importer_and_gives_the_same_entities() {
+    let root = project("cache", &[("a.txt", "hello\nbye")]);
+    let mut first = app(&root);
+    let a = entity(&import(&mut first, "a.txt").unwrap()["asset"]);
+    assert_eq!(runs(&first), 1);
+    let id = first.world.get::<AssetId>(a).unwrap().to_string();
+    assert!(
+        root.join(format!(".luna-cache/imports/{id}.scene"))
+            .is_file()
+    );
+
+    let mut second = app(&root);
+    let out = import(&mut second, "a.txt").unwrap();
+    assert_eq!((runs(&second), &out["cached"]), (0, &json!(true)));
+    let b = entity(&out["asset"]);
+    assert_eq!(text(&second, b), text(&first, a));
+    assert_eq!(parts(&second, b), parts(&first, a));
+    assert_eq!(second.world.get::<Asset>(b), first.world.get::<Asset>(a));
+    assert_eq!(import(&mut second, "a.txt").unwrap()["cached"], true);
+    assert_eq!(runs(&second), 0);
+}
+
+#[test]
+fn changing_the_source_settings_importer_version_or_a_dependency_imports_again_into_the_same_entity()
+ {
+    let root = project("changes", &[("a.txt", "x\ninclude b.txt"), ("b.txt", "b")]);
+    let mut app = app(&root);
+    let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let again = |app: &mut App, n: u32| {
+        let out = import(app, "a.txt").unwrap();
+        assert_eq!(entity(&out["asset"]), asset);
+        assert_eq!(runs(app), n);
     };
-    assert_eq!(app.world.get::<AssetId>(asset), Some(&id));
-    assert_eq!(first["id"], "qk60swys0q");
-
-    assert_eq!(luna_scene::path_asset_id("./hello.txt"), Some(id));
-    assert_eq!(
-        luna_scene::path_asset_id("../hello.txt"),
-        None,
-        "outside the root"
+    again(&mut app, 1);
+    write(&root, &[("a.txt", "y\ninclude b.txt")]);
+    again(&mut app, 2);
+    let description = read(&root, "a.txt.luna");
+    write(
+        &root,
+        &[(
+            "a.txt.luna",
+            &format!("{description}TextImport.repeat = 2\n"),
+        )],
     );
-
-    let second = import(&mut app, "./hello.txt").unwrap();
-    assert_eq!(second["cached"], true);
-    assert_eq!(entity(&second["asset"]), asset);
-    let rewritten = app.world.read_changes(&mut writes).unwrap();
-    assert!(rewritten.is_empty(), "the importer did not run again");
-}
-
-#[test]
-fn a_changed_source_is_imported_again_into_the_same_asset() {
-    let (mut app, root) = app("changed");
-    std::fs::write(root.join("note.txt"), "one").unwrap();
-    let asset = entity(&import(&mut app, "note.txt").unwrap()["asset"]);
-
-    std::fs::write(root.join("note.txt"), "two").unwrap();
-    let again = import(&mut app, "note.txt").unwrap();
-    assert_eq!(again["cached"], false);
-    assert_eq!(entity(&again["asset"]), asset);
-    assert_eq!(text(&app, asset), b"TWO");
-}
-
-#[test]
-fn a_newer_importer_version_imports_again() {
-    let (mut app, root) = app("version");
-    std::fs::write(root.join("note.txt"), "same").unwrap();
-    let asset = entity(&import(&mut app, "note.txt").unwrap()["asset"]);
-
+    again(&mut app, 3);
     let registry = app.api(importer_api::NAME).unwrap();
-    register(&registry, &mut app.world, 2).unwrap();
-    let again = import(&mut app, "note.txt").unwrap();
-    assert_eq!(again["cached"], false);
-    assert_eq!(entity(&again["asset"]), asset);
+    register_in(&registry, &mut app.world, TABLE, 2, Some(TextImport::NAME)).unwrap();
+    again(&mut app, 4);
     assert_eq!(app.world.get::<Asset>(asset).unwrap().version, 2);
-    assert_eq!(import(&mut app, "note.txt").unwrap()["cached"], true);
+    write(&root, &[("b.txt", "c")]);
+    again(&mut app, 5);
+    assert_eq!(text(&app, asset), "cy\ninclude b.txtcy\ninclude b.txt");
+    again(&mut app, 5);
 }
 
 #[test]
-fn a_failed_import_marks_the_asset_and_is_retried() {
-    let (mut app, root) = app("failed");
-    std::fs::write(root.join("empty.txt"), "").unwrap();
+fn a_failed_import_is_marked_and_retried() {
+    let root = project("failed", &[("empty.txt", "")]);
+    let mut app = app(&root);
     let err = import(&mut app, "empty.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
     let mut failed = vec![];
@@ -209,17 +454,225 @@ fn a_failed_import_marks_the_asset_and_is_retried() {
         .for_each(&mut app.world, |(e, a)| failed.push((e, a.state)));
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].1, Asset::FAILED);
+    let list = app.invoke("asset.list", json!({})).unwrap();
+    assert_eq!(list[0]["state"], "failed");
+    assert_eq!(
+        import(&mut app, "empty.txt").unwrap_err().status(),
+        status::INVALID
+    );
 
     std::fs::write(root.join("empty.txt"), "full").unwrap();
     let fixed = import(&mut app, "empty.txt").unwrap();
     assert_eq!(entity(&fixed["asset"]), failed[0].0);
-    assert_eq!(text(&app, failed[0].0), b"FULL");
+    assert_eq!(text(&app, failed[0].0), "full");
+    let state = app.world.get::<Asset>(failed[0].0).unwrap().state;
+    assert_eq!(state, Asset::READY);
+}
+
+#[test]
+fn a_crash_between_writing_and_renaming_leaves_no_cache_entry() {
+    let root = project("crash", &[("a.txt", "a")]);
+    let id = import(&mut app(&root), "a.txt").unwrap()["id"].clone();
+    let imports = root.join(".luna-cache/imports");
+    let entry = imports.join(format!("{}.scene", id.as_str().unwrap()));
+    let names = || -> Vec<String> {
+        let read = std::fs::read_dir(&imports).unwrap().flatten();
+        read.map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names().len(), 1, "no temporary file stays: {:?}", names());
+    // The rename never happened: only the temporary file is there.
+    std::fs::rename(&entry, entry.with_extension("scene.4242.0.tmp")).unwrap();
+
+    let mut app = app(&root);
+    assert_eq!(import(&mut app, "a.txt").unwrap()["cached"], false);
+    assert_eq!(runs(&app), 1, "the temporary file is no cache entry");
+    assert!(entry.is_file());
+}
+
+const PARTS: &str = "[import id=w84e430t70 importer=game.text]\n\n\
+    [entity root/hello]\nLine.number = 9\n\n\
+    [entity extra parent=root/hello]\nLine.number = 5\n\n\
+    [remove root/bye]\n";
+
+#[test]
+fn part_sections_apply_after_every_import_and_after_a_cache_hit() {
+    let root = project(
+        "parts",
+        &[("a.txt", "hello\nbye\nstay"), ("a.txt.luna", PARTS)],
+    );
+    let check = |app: &mut App| {
+        let asset = entity(&import(app, "a.txt").unwrap()["asset"]);
+        assert_eq!(parts(app, asset)[..2], [("hello".into(), 9), ("stay".into(), 2)]);
+        let hello = app.world.children(asset).next().unwrap();
+        assert_eq!(parts(app, hello), [("extra".into(), 5)]);
+        asset
+    };
+    let mut first = app(&root);
+    let asset = check(&mut first);
+    let hello = first.world.children(asset).next().unwrap();
+    write(&root, &[("a.txt", "hello\nbye\nstay\nnew")]);
+    assert_eq!(
+        check(&mut first),
+        asset,
+        "imported again into the same entity"
+    );
+    assert_eq!(
+        first.world.children(asset).next(),
+        Some(hello),
+        "and the same part"
+    );
+    assert_eq!(parts(&first, asset).len(), 3);
+
+    let mut second = app(&root);
+    check(&mut second);
+    assert_eq!(runs(&second), 0, "a cache hit");
+}
+
+#[test]
+fn use_replaces_an_imported_part_and_a_reimport_keeps_the_extracted_file() {
+    let extracted = "// Tuned by hand.\n[line id=shjzn0f7en]\nLine.number = 42\n";
+    let root = project(
+        "use",
+        &[
+            ("a.txt", "hello\nbye"),
+            (
+                "a.txt.luna",
+                "[import id=w84e430t70 importer=game.text]\n\n\
+                 [entity root/hello use=@lines/hello.luna#shjzn0f7en]\n",
+            ),
+            ("lines/hello.luna", extracted),
+        ],
+    );
+    let mut app = app(&root);
+    let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    assert_eq!(parts(&app, asset), [("bye".into(), 1)]);
+    let scene = "[scene]\n\n[entity p]\nPointer.at = @a.txt#w84e430t70:hello\n";
+    let out = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
+    let p = app.world.children(entity(&out["root"])).next().unwrap();
+    let at = app.world.get::<Pointer>(p).unwrap().at.unwrap();
+    assert_eq!(app.world.get::<Line>(at).unwrap().number, 42);
+    assert_eq!(
+        luna_scene::find_path(&app.world, "lines/hello.luna"),
+        Some(at)
+    );
+
+    let forced = json!({ "path": "a.txt", "force": true });
+    assert_eq!(app.invoke("asset.import", forced).unwrap()["cached"], false);
+    assert_eq!(runs(&app), 2);
+    assert_eq!(parts(&app, asset), [("bye".into(), 1)]);
+    assert_eq!(read(&root, "lines/hello.luna"), extracted);
+}
+
+#[test]
+fn scan_dependencies_reach_the_importer_and_asset_dependencies_import_first() {
+    let root = project(
+        "deps",
+        &[
+            ("main.txt", "include parts/p.txt\nasset other.txt\nmain"),
+            ("parts/p.txt", "p"),
+            ("other.txt", "o"),
+            (
+                "other.txt.luna",
+                "[import id=7n6g68cgg2 importer=game.text]\nTextImport.upper = true\n",
+            ),
+        ],
+    );
+    let mut app = app(&root);
+    let main = entity(&import(&mut app, "main.txt").unwrap()["asset"]);
+    assert_eq!(
+        text(&app, main),
+        "pO".to_string() + "include parts/p.txt\nasset other.txt\nmain"
+    );
+    let other = luna_scene::find_path(&app.world, "other.txt").expect("imported first");
+    assert_eq!(text(&app, other), "O");
+    assert_eq!(
+        app.world.parent(other),
+        None,
+        "handed back after the import"
+    );
+}
+
+#[test]
+fn a_changed_source_is_reimported_by_the_watch_system() {
+    let root = project(
+        "watch",
+        &[
+            ("a.txt", "one"),
+            ("lines/l.luna", "[line id=e4k62kd2pa]\nLine.number = 1\n"),
+        ],
+    );
+    let mut app = app(&root);
+    let s = app.world.find_singleton(ASSETS).unwrap();
+    let default = if cfg!(debug_assertions) { 500 } else { 0 };
+    assert_eq!(app.world.get::<AssetSettings>(s).unwrap().watch_ms, default);
+    app.world.get_mut::<AssetSettings>(s).unwrap().watch_ms = 1;
+    let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    let line = luna_scene::load_path(&mut app.world, "lines/l.luna").unwrap();
+    app.update();
+
+    write(
+        &root,
+        &[
+            ("a.txt", "three"),
+            ("lines/l.luna", "[line id=e4k62kd2pa]\nLine.number = 22\n"),
+        ],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    app.update();
+    assert_eq!(text(&app, asset), "three");
+    assert_eq!(
+        app.world.get::<Line>(line).unwrap().number,
+        22,
+        "read again in place"
+    );
+    assert_eq!(runs(&app), 2);
+    app.update();
+    assert_eq!(runs(&app), 2, "nothing changed since");
+}
+
+/// What the watch system costs the frame while it is off. Gated in release builds:
+/// `taskset -c 0-11 cargo test --release -p luna-scene --test assets -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing gate; run in release"]
+fn the_watch_system_costs_nothing_when_off() {
+    const FRAMES: u32 = 100_000;
+    let frame_ns = |app: &mut App| {
+        (0..7)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                for _ in 0..FRAMES {
+                    app.update();
+                }
+                start.elapsed().as_secs_f64() * 1e9 / f64::from(FRAMES)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let root = project("watch-cost", &[("a.txt", "a")]);
+    let mut bare = App::new();
+    bare.add_module(SceneModule).unwrap();
+    let mut watching = app(&root);
+    import(&mut watching, "a.txt").unwrap();
+    let s = watching.world.find_singleton(ASSETS).unwrap();
+    watching.world.get_mut::<AssetSettings>(s).unwrap().watch_ms = 0;
+    let (base, with) = (frame_ns(&mut bare), frame_ns(&mut watching));
+    println!(
+        "luna.assets.watch off: {base:.0} ns per frame without luna.assets, {with:.0} ns with it ({:.0} ns more)",
+        with - base
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            with - base <= 100.0,
+            "the watch costs {:.0} ns per frame",
+            with - base
+        );
+    }
 }
 
 #[test]
 fn imports_need_a_registered_extension_and_a_path_inside_the_root() {
-    let (mut app, root) = app("refused");
-    std::fs::write(root.join("model.xyz"), "?").unwrap();
+    let root = project("refused", &[("model.xyz", "?")]);
+    let mut app = app(&root);
     let unknown = import(&mut app, "model.xyz").unwrap_err();
     assert_eq!(unknown.status(), status::NOT_FOUND, "{unknown}");
     assert!(unknown.to_string().contains("txt"), "{unknown}");
@@ -232,19 +685,21 @@ fn imports_need_a_registered_extension_and_a_path_inside_the_root() {
 
 #[test]
 fn source_bytes_can_be_given_instead_of_read() {
-    let (mut app, _) = app("bytes");
+    let root = project("bytes", &[]);
+    let mut app = app(&root);
     let out = app
         .invoke(
             "asset.import",
             json!({ "path": "inline.txt", "bytes": [104, 105] }),
         )
         .unwrap();
-    assert_eq!(text(&app, entity(&out["asset"])), b"HI");
+    assert_eq!(text(&app, entity(&out["asset"])), "hi");
 }
 
 #[test]
 fn source_bytes_can_be_given_as_a_blob_of_a_source_entity() {
-    let (mut app, _) = app("source");
+    let root = project("source", &[]);
+    let mut app = app(&root);
     let blob = app.world.register_blob(SOURCE_BLOB);
     let source = app.world.spawn_empty();
     app.world.set_blob(source, blob, b"hi".to_vec());
@@ -254,7 +709,7 @@ fn source_bytes_can_be_given_as_a_blob_of_a_source_entity() {
             json!({ "path": "held.txt", "source": source.to_bits() }),
         )
         .unwrap();
-    assert_eq!(text(&app, entity(&out["asset"])), b"HI");
+    assert_eq!(text(&app, entity(&out["asset"])), "hi");
     assert!(app.world.contains(source), "the caller's entity stays");
 
     let empty = app.world.spawn_empty();

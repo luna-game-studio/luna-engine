@@ -315,7 +315,7 @@ impl ModuleManifest {
 
 /// The feature tags every build has: `native` or `web`, the operating system, `debug` or
 /// `release`.
-fn builtin_tags() -> [&'static str; 3] {
+pub fn builtin_tags() -> [&'static str; 3] {
     let platform = if cfg!(target_arch = "wasm32") {
         "web"
     } else {

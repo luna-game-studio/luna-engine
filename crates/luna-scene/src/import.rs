@@ -1,0 +1,585 @@
+//! The import pipeline of `luna.assets`. A source and its description `<source>.luna` (id,
+//! importer, preset, settings lines and part sections) become an asset entity: the settings
+//! resolve in a fixed order, the importer's `scan` names the dependencies, the importer's output
+//! is cached below `.luna-cache/imports/` under a key of everything it depends on, the part
+//! sections apply after every import or cache hit, and the watch system imports again what
+//! changed.
+
+use std::time::{Duration, Instant};
+
+use luna_app::{ApiWorld, CapError};
+use luna_ecs::{Entity, SNAPSHOT_FORMAT, World};
+use luna_format::{Document, Line, Op, Section, Value};
+
+use crate::assets::{ASSETS, Asset, AssetSettings, DEPS_BLOB, Import, SOURCE_BLOB};
+use crate::database::{
+    self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
+    read, stat_of,
+};
+use crate::index::{fnv1a_128, is_source};
+use crate::scene::{AssetId, AssetRef, Name, load_into, resolve_refs, root_of, save, spawn_tree};
+use crate::{Empty, cache};
+
+/// What an import description says, its `[when]` sections applied.
+struct Description {
+    id: Option<u64>,
+    /// The importer's name: its table's without the `.v<n>` suffix.
+    importer: Option<String>,
+    /// The preset's id and path hint.
+    preset: Option<(u64, String)>,
+    /// The header (its lines are settings) and the part sections.
+    doc: Document,
+}
+
+/// INVALID naming `file` and the position of what is wrong in it.
+fn invalid(file: &str, line: u32, col: u32, message: impl Into<String>) -> CapError {
+    let e = luna_format::Error {
+        line,
+        col,
+        message: message.into(),
+    };
+    CapError::InvalidArgs(format!("{file}:{e}"))
+}
+
+fn description(file: &str, text: &str) -> Result<Description, CapError> {
+    let doc = luna_format::parse(text).map_err(|e| invalid(file, e.line, e.col, e.message))?;
+    let doc = doc.resolve(&luna_app::builtin_tags());
+    let Some(header) = doc.sections.first().filter(|h| h.kind == "import") else {
+        return Err(invalid(
+            file,
+            1,
+            1,
+            "an import description starts with `[import id=… importer=…]`",
+        ));
+    };
+    let mut d = Description {
+        id: database::attr_id(header).map(|i| i.bits()),
+        importer: None,
+        preset: None,
+        doc: Document::default(),
+    };
+    for (key, v) in &header.attrs {
+        match (key.as_str(), v) {
+            ("id", _) => {}
+            ("importer", Value::Word(w)) => d.importer = Some(w.clone()),
+            ("preset", v) => {
+                let r = crate::text::asset_ref(v, "preset")
+                    .map_err(|m| invalid(file, header.span.line, header.span.col, m))?;
+                d.preset = Some((r.id, r.path));
+            }
+            _ => {
+                let (line, col) = (header.span.line, header.span.col);
+                let m = format!("`{key}=` is not an attribute of an import description");
+                return Err(invalid(file, line, col, m));
+            }
+        }
+    }
+    d.doc = doc;
+    Ok(d)
+}
+
+/// The component a line's key names: `luna-scene::Transform.scale` names `luna-scene::Transform`.
+fn component_of(key: &str) -> &str {
+    let after = key.find("::").map_or(0, |i| i + 2);
+    match key[after..].find('.') {
+        Some(i) => &key[..after + i],
+        None => key,
+    }
+}
+
+/// A scratch entity holding the importer's settings component with `lines` written over its
+/// default, and the component's bytes. Every line must set a field of that component.
+fn read_settings(
+    world: &mut World,
+    component: &str,
+    lines: &[Line],
+    file: &str,
+) -> Result<(Entity, Vec<u8>), CapError> {
+    let short = component.rsplit("::").next().unwrap_or(component);
+    for l in lines {
+        let name = component_of(&l.key);
+        if !matches!(l.op, Op::Set(_)) || (name != component && name != short) {
+            let m = format!(
+                "an import's settings lines set fields of `{component}`; `{}` is none",
+                l.key
+            );
+            return Err(invalid(file, l.span.line, l.span.col, m));
+        }
+    }
+    let Some(id) = world.component_id_by_name(component) else {
+        return Err(CapError::NotFound(format!(
+            "the settings component `{component}` is not registered"
+        )));
+    };
+    let doc = Document {
+        sections: vec![Section {
+            kind: "scene".into(),
+            lines: lines.to_vec(),
+            ..Section::default()
+        }],
+    };
+    let codecs = crate::api::codecs(world);
+    let scene = crate::text::read_scene(world, &doc, &codecs, &|_| None).map_err(|errors| {
+        let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
+        CapError::InvalidArgs(lines.join("\n"))
+    })?;
+    let loaded = spawn_tree(world, &scene).map_err(|e| CapError::Failed(e.to_string()))?;
+    let e = loaded[0];
+    let desc = world.component_desc(id).unwrap().clone();
+    if !world.has(e, id) {
+        world
+            .insert_raw(e, &[(id, &desc.default_bytes())])
+            .map_err(|err| CapError::Failed(err.to_string()))?;
+    }
+    // SAFETY: the row holds `desc.size` bytes of this component.
+    let row =
+        unsafe { std::slice::from_raw_parts(world.get_raw(e, id).unwrap(), desc.size as usize) };
+    Ok((e, row.to_vec()))
+}
+
+/// The resolved settings of an import: the settings component's default, then the preset's
+/// lines, then the description's (`[when]` sections applied to each), on a scratch entity, with
+/// their bytes; none for an importer without settings. Also the preset's path.
+fn settings(
+    world: &mut World,
+    db: &Shared,
+    importer: &Importer,
+    desc: Option<&Description>,
+    file: &str,
+) -> Result<(Option<(Entity, Vec<u8>)>, Option<String>), CapError> {
+    let mut lines = Vec::new();
+    let mut preset = None;
+    if let Some((id, hint)) = desc.and_then(|d| d.preset.clone()) {
+        let path = lock(db).path_of(id).map_or(hint, str::to_string);
+        let root = lock(db).root.clone();
+        let bytes = read(&root, &path)?;
+        let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
+            .map_err(|e| invalid(&path, e.line, e.col, e.message))?
+            .resolve(&luna_app::builtin_tags());
+        let Some(head) = doc.sections.first().filter(|h| h.kind == "preset") else {
+            return Err(CapError::InvalidArgs(format!(
+                "{file}: `preset=` names `{path}`, which is no preset"
+            )));
+        };
+        let of = head.attrs.iter().find(|a| a.0 == "importer").map(|a| &a.1);
+        if of != Some(&Value::Word(importer.name().into())) {
+            return Err(CapError::InvalidArgs(format!(
+                "{file}: `{path}` is no preset of the importer `{}`",
+                importer.name()
+            )));
+        }
+        if let Some(component) = &importer.settings {
+            // Read alone first, so its errors name its file.
+            let (e, _) = read_settings(world, component, &head.lines, &path)?;
+            world.despawn(e);
+        }
+        lines.extend(head.lines.iter().cloned());
+        preset = Some(path);
+    }
+    if let Some(d) = desc {
+        lines.extend(d.doc.sections[0].lines.iter().cloned());
+    }
+    let Some(component) = &importer.settings else {
+        if let Some(l) = lines.first() {
+            let m = format!("the importer `{}` takes no settings", importer.name());
+            return Err(invalid(file, l.span.line, l.span.col, m));
+        }
+        return Ok((None, preset));
+    };
+    Ok((Some(read_settings(world, component, &lines, file)?), preset))
+}
+
+/// What one import holds while it runs: the source entity with its dependencies, the settings
+/// entity and the assets it handed in as dependencies.
+#[derive(Default)]
+struct Scratch {
+    source: Option<Entity>,
+    settings: Option<Entity>,
+    assets: Vec<Entity>,
+}
+
+impl Scratch {
+    fn drop(self, world: &mut World) {
+        for e in self.assets {
+            let _ = world.detach(e);
+        }
+        for e in [self.source, self.settings].into_iter().flatten() {
+            world.despawn(e);
+        }
+    }
+}
+
+/// Runs the importer's `scan`, if it has one, and hands each dependency in as a child of the
+/// source: a file read with `Name` = its path as written and its bytes as blob
+/// [`SOURCE_BLOB`], or an asset imported or loaded first. Adds each to the key and to the
+/// files to watch.
+#[allow(clippy::too_many_arguments)]
+fn dependencies(
+    world: &mut World,
+    db: &Shared,
+    api: &luna_app::Api,
+    path: &str,
+    scratch: &mut Scratch,
+    key: &mut Vec<u8>,
+    files: &mut Vec<String>,
+) -> Result<(), CapError> {
+    let entries = api.description()["functions"]
+        .as_array()
+        .map_or(0, Vec::len);
+    if entries < 2 {
+        return Ok(());
+    }
+    let source = scratch.source.unwrap();
+    let input = Import {
+        asset: None,
+        source: Some(source),
+        settings: scratch.settings,
+    };
+    api.call::<Import, Empty>(1, ApiWorld::Exclusive(world), &input)
+        .map_err(|s| {
+            CapError::from_status(
+                s,
+                format!("the scan of `{}` failed on `{path}`", api.name()),
+            )
+        })?;
+    let blob = world.register_blob(DEPS_BLOB);
+    let text = world
+        .blob(source, blob)
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    world.remove_blob(source, blob);
+    let dir = path.rsplit_once('/').map_or("", |d| d.0);
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let bad = || {
+            CapError::Failed(format!(
+                "the scan of `{}` on `{path}` wrote `{line}`, not `file <path>` or `asset <path>`",
+                api.name()
+            ))
+        };
+        let (kind, rel) = line.split_once(' ').ok_or_else(bad)?;
+        let dep = normalize(&if dir.is_empty() {
+            rel.to_string()
+        } else {
+            format!("{dir}/{rel}")
+        })?;
+        key.extend_from_slice(line.as_bytes());
+        key.push(0);
+        match kind {
+            "file" => {
+                let root = lock(db).root.clone();
+                let bytes = read(&root, &dep)?;
+                key.extend_from_slice(&fnv1a_128(&bytes).to_le_bytes());
+                let name = world.intern(rel).0;
+                let child = world.spawn((Name { name },));
+                let blob = world.register_blob(SOURCE_BLOB);
+                world.set_blob(child, blob, bytes);
+                world.attach(child, source, None).unwrap();
+            }
+            "asset" => {
+                let e = match is_source(&dep) {
+                    true => import(world, db, &dep, None, None, false)?.0,
+                    false => load_path(world, &dep).map_err(CapError::Failed)?,
+                };
+                let k = world.get::<Asset>(e).map_or([0; 4], |a| a.key);
+                key.extend(k.iter().flat_map(|w| w.to_le_bytes()));
+                world.attach(e, source, None).unwrap();
+                scratch.assets.push(e);
+            }
+            _ => return Err(bad()),
+        }
+        files.push(dep);
+    }
+    Ok(())
+}
+
+/// Applies the part sections of a description to an importer's output, as a variant whose
+/// root is `root`, and returns the binary scene of the result. The assets `use=` names are
+/// loaded first.
+fn apply_parts(
+    world: &mut World,
+    id: u64,
+    output: &[u8],
+    sections: &[Section],
+    file: &str,
+) -> Result<Vec<u8>, CapError> {
+    database::load_named(world, sections);
+    let loaded = spawn_tree(world, output).map_err(|e| CapError::Failed(e.to_string()))?;
+    let tmp = root_of(world, &loaded).map_err(|e| CapError::Failed(e.to_string()))?;
+    let resolved = resolve_refs(world, &loaded, &mut |w, i, h| load_asset(w, i, h));
+    let result = match resolved {
+        Ok(()) => {
+            let codecs = crate::api::codecs(world);
+            crate::text::read_parts(world, sections, id, tmp, &codecs).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
+                CapError::InvalidArgs(lines.join("\n"))
+            })
+        }
+        Err(e) => Err(CapError::Failed(e.to_string())),
+    };
+    world.despawn(tmp);
+    result
+}
+
+/// The parts the sections replace with `use=`: part path below the root and the asset.
+fn used(sections: &[Section]) -> Vec<(String, AssetRef)> {
+    let used = sections.iter().filter_map(|s| {
+        let part = s.name.as_deref()?.strip_prefix("root/")?;
+        let (_, v) = s.attrs.iter().find(|a| a.0 == "use")?;
+        Some((part.to_string(), crate::text::asset_ref(v, "use").ok()?))
+    });
+    used.collect()
+}
+
+/// The lowercase extension of `path`.
+fn extension(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.')
+        .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
+}
+
+/// Imports source `path` (relative to the project root) through its description: `bytes`, else
+/// the file, are imported by the importer the description names, with its resolved settings and
+/// the dependencies its scan names, unless the asset or the import cache already holds that
+/// import (or `force`); then the description's part sections apply, and the result goes into
+/// the asset's entities in place. A source without a description gets one natively (with `id`,
+/// else a new id, and the extension's importer). Returns the asset and whether no importer ran.
+pub(crate) fn import(
+    world: &mut World,
+    db: &Shared,
+    path: &str,
+    bytes: Option<Vec<u8>>,
+    id: Option<u64>,
+    force: bool,
+) -> Result<(Entity, bool), CapError> {
+    let file = format!("{path}.luna");
+    let (root, has_files) = {
+        let d = lock(db);
+        (d.root.clone(), d.has_files())
+    };
+    let desc = match read(&root, &file) {
+        Ok(b) => Some(description(&file, &String::from_utf8_lossy(&b))?),
+        Err(_) => None,
+    };
+    let importer = {
+        let d = lock(db);
+        let named = desc.as_ref().and_then(|d| d.importer.as_deref());
+        let found = match named {
+            Some(name) => d.importer_named(name),
+            None => d.importer_of(&extension(path)),
+        };
+        let Some(found) = found else {
+            let mut known: Vec<&str> = match named {
+                Some(_) => d.importers.iter().map(Importer::name).collect(),
+                None => d.importers.iter().map(|i| i.extension.as_str()).collect(),
+            };
+            known.sort();
+            known.dedup();
+            return Err(CapError::NotFound(match named {
+                Some(name) => format!(
+                    "`{file}` names the importer `{name}`, which is not registered; importers: {}",
+                    known.join(", ")
+                ),
+                None => format!(
+                    "no importer for `{path}`; extensions with one: {}",
+                    known.join(", ")
+                ),
+            }));
+        };
+        found.clone()
+    };
+    let described = desc.as_ref().and_then(|d| d.id);
+    if let (Some(a), Some(b)) = (described, id)
+        && a != b
+    {
+        return Err(CapError::Conflict(format!(
+            "`{file}` gives `{path}` the id {}, not {}",
+            AssetId { id: a },
+            AssetId { id: b }
+        )));
+    }
+    let bytes = match bytes {
+        Some(b) => b,
+        None => read(&root, path)?,
+    };
+    let id = {
+        let mut d = lock(db);
+        let id = described
+            .or(id)
+            .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()).bits());
+        if desc.is_none() && has_files {
+            let text = format!(
+                "[import id={} importer={}]\n",
+                AssetId { id },
+                importer.name()
+            );
+            database::write(&root, &file, text.as_bytes())?;
+        }
+        if has_files && d.index.id(path) != Some(id) {
+            d.refresh(&file);
+            d.save_index();
+        }
+        if d.index.id(path) != Some(id) {
+            d.imported.insert(id, path.to_string());
+        }
+        id
+    };
+    let api = luna_app::provided_api(world, &importer.table).ok_or_else(|| {
+        CapError::NotFound(format!("the importer `{}` is not provided", importer.table))
+    })?;
+    let (settings, preset) = settings(world, db, &importer, desc.as_ref(), &file)?;
+    let source = world.spawn_empty();
+    let blob = world.register_blob(SOURCE_BLOB);
+    world.set_blob(source, blob, bytes.clone());
+    let mut scratch = Scratch {
+        source: Some(source),
+        settings: settings.as_ref().map(|s| s.0),
+        assets: Vec::new(),
+    };
+    let mut key = fnv1a_128(&bytes).to_le_bytes().to_vec();
+    key.extend_from_slice(importer.table.as_bytes());
+    key.push(0);
+    key.extend_from_slice(&importer.version.to_le_bytes());
+    if let (Some(component), Some((_, row))) = (&importer.settings, &settings) {
+        key.extend_from_slice(component.as_bytes());
+        key.push(0);
+        key.extend_from_slice(row);
+    }
+    let mut files = vec![path.to_string(), file.clone()];
+    files.extend(preset);
+    let sections = desc.map_or(Vec::new(), |d| d.doc.sections[1..].to_vec());
+    let result =
+        dependencies(world, db, &api, path, &mut scratch, &mut key, &mut files).and_then(|()| {
+            key.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
+            let key = fnv1a_128(&key);
+            // The asset is up to date when its parts are too.
+            let mut whole = key.to_le_bytes().to_vec();
+            let parts = Document {
+                sections: sections.clone(),
+            };
+            whole.extend_from_slice(luna_format::write(&parts).as_bytes());
+            let whole = fnv1a_128(&whole);
+            lock(db).watched.insert(
+                id,
+                Watched {
+                    path: path.to_string(),
+                    files: files
+                        .iter()
+                        .map(|f| (f.clone(), stat_of(&root, f)))
+                        .collect(),
+                },
+            );
+            let asset = Asset {
+                kind: world.intern("import").0,
+                importer: world.intern(&importer.table).0,
+                version: importer.version,
+                key: [96, 64, 32, 0].map(|s| (whole >> s) as u32),
+                state: Asset::READY,
+            };
+            let existing = find(world, id).or_else(|| held(world, id));
+            if let Some(e) = existing
+                && !force
+                && world.get::<Asset>(e) == Some(&asset)
+            {
+                return Ok(Err(e));
+            }
+            let cached = (!force).then(|| cache::read(&root, id, key)).flatten();
+            let from_cache = cached.is_some();
+            let output = match cached {
+                Some(output) => Ok(output),
+                None => {
+                    let fresh = world.spawn_empty();
+                    let input = Import {
+                        asset: Some(fresh),
+                        source: Some(source),
+                        settings: scratch.settings,
+                    };
+                    let ran = api.call::<Import, Empty>(0, ApiWorld::Exclusive(world), &input);
+                    let output = match ran {
+                        Ok(_) => save(world, fresh).map_err(|e| CapError::Failed(e.to_string())),
+                        Err(s) => Err(CapError::from_status(
+                            s,
+                            format!("the importer `{}` failed on `{path}`", importer.name()),
+                        )),
+                    };
+                    world.despawn(fresh);
+                    if let Ok(o) = &output
+                        && has_files
+                    {
+                        cache::write(&root, id, key, o);
+                    }
+                    output
+                }
+            };
+            Ok(Ok((existing, asset, output, from_cache)))
+        });
+    scratch.drop(world);
+    let (existing, mut asset, output, from_cache) = match result? {
+        Err(e) => return Ok((e, true)),
+        Ok(found) => found,
+    };
+    let target = existing.unwrap_or_else(|| world.spawn((AssetId { id },)));
+    lock(db).loaded.insert(id, target);
+    lock(db).used.insert(id, used(&sections));
+    let loaded = output
+        .and_then(|output| match sections.is_empty() {
+            true => Ok(output),
+            false => apply_parts(world, id, &output, &sections, &file),
+        })
+        .and_then(|scene| {
+            load_into(world, target, &scene, &mut |w, i, h| load_asset(w, i, h))
+                .map_err(|e| CapError::Failed(format!("{path}: {e}")))
+        });
+    if loaded.is_err() {
+        asset.state = Asset::FAILED;
+    }
+    world.insert(target, (AssetId { id }, asset));
+    loaded.map(|_| (target, from_cache))
+}
+
+/// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0
+/// turns it off), it looks at the size and time of the files behind the loaded assets and
+/// imports again, or reads again in place, each asset whose files changed.
+pub(crate) fn watch(world: &mut World, db: &Shared) {
+    let settings = world.find_singleton(ASSETS);
+    let ms = settings
+        .and_then(|s| world.get::<AssetSettings>(s))
+        .map_or(0, |s| s.watch_ms);
+    if ms == 0 || cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let now = Instant::now();
+    let (root, changed) = {
+        let mut d = lock(db);
+        if d.next_watch.is_some_and(|t| now < t) {
+            return;
+        }
+        d.next_watch = Some(now + Duration::from_millis(ms.into()));
+        let root = d.root.clone();
+        let changed: Vec<(u64, String)> = (d.watched.iter())
+            .filter(|(_, w)| w.files.iter().any(|(f, s)| stat_of(&root, f) != *s))
+            .map(|(id, w)| (*id, w.path.clone()))
+            .collect();
+        (root, changed)
+    };
+    for (id, path) in changed {
+        let done = match (is_source(&path), find(world, id)) {
+            (true, _) => import(world, db, &path, None, None, false)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            (false, Some(e)) => load_file(world, db, &path, Some(e)).map(|_| ()),
+            (false, None) => {
+                lock(db).watched.remove(&id);
+                Ok(())
+            }
+        };
+        if let Err(e) = done {
+            log::error!("luna.assets: `{path}` changed and did not load again: {e}");
+            // Tried once per change, not every interval.
+            if let Some(w) = lock(db).watched.get_mut(&id) {
+                for (f, s) in &mut w.files {
+                    *s = stat_of(&root, f);
+                }
+            }
+        }
+    }
+}

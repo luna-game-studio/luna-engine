@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use luna_abi::status;
 use luna_app::{Api, ApiWorld};
 use luna_ecs::{
-    Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab, ScalarKind,
-    Symbol, World, component,
+    BlobId, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab,
+    ScalarKind, Symbol, World, component,
 };
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
@@ -399,7 +399,15 @@ pub(crate) fn resolve_refs(
         for r in refs {
             let asset = resolve(world, r.id, &r.path)
                 .map_err(|m| bad(format!("no asset is {}: {m}", r.text())))?;
-            let target = part_of(world, asset, &r.part);
+            let mut target = part_of(world, asset, &r.part);
+            // A part an import description replaced with `use=` is that asset now.
+            if target.is_none()
+                && let Some(to) = crate::database::used(world, r.id, &r.part)
+            {
+                let asset = resolve(world, to.id, &to.path)
+                    .map_err(|m| bad(format!("no asset is {}: {m}", to.text())))?;
+                target = part_of(world, asset, &to.part);
+            }
             let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
             let at = world
                 .component_id_by_name(&r.component)
@@ -426,6 +434,120 @@ pub(crate) fn resolve_refs(
         }
     }
     Ok(())
+}
+
+/// The entity and its descendants, in pre-order.
+pub(crate) fn tree(world: &World, root: Entity) -> Vec<Entity> {
+    std::iter::once(root)
+        .chain(world.descendants(root))
+        .collect()
+}
+
+/// Points every entity field of `entities` that names a key of `map` at its value.
+pub(crate) fn repoint(world: &mut World, entities: &[Entity], map: &HashMap<Entity, Entity>) {
+    let ids: Vec<ComponentId> = world
+        .components()
+        .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        let desc = world.component_desc(id).unwrap().clone();
+        for &e in entities {
+            let Some(p) = world.get_raw_mut(e, id) else {
+                continue;
+            };
+            // SAFETY: the row holds `desc.size` bytes of this component.
+            let row = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
+            for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
+                for k in 0..f.count {
+                    let at = (f.offset + 8 * k) as usize;
+                    let bits = u64::from_ne_bytes(row[at..at + 8].try_into().unwrap());
+                    if let Some(to) = Entity::from_bits(bits).and_then(|t| map.get(&t)) {
+                        row[at..at + 8].copy_from_slice(&to.to_bits().to_ne_bytes());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Loads binary scene `scene` into the tree of `target` in place, so what references the tree
+/// keeps working: entities are matched by their [`Name`] path from the roots (the roots with
+/// each other), a matched entity takes the scene's components and blobs and drops its others
+/// (its hierarchy and [`Prefab`] tag stay, and on the root its [`AssetId`] and `Asset`),
+/// entities of the old tree without a counterpart are despawned, and the scene's other entities
+/// join the tree where the scene has them. Entity fields that name a scene entity with a
+/// counterpart name the counterpart, and asset references are resolved with `resolve`. Returns
+/// the tree.
+pub(crate) fn load_into(
+    world: &mut World,
+    target: Entity,
+    scene: &[u8],
+    resolve: &mut Resolve,
+) -> Result<Vec<Entity>, EcsError> {
+    let new = spawn_tree(world, scene)?;
+    let root = root_of(world, &new)?;
+    let mut map = HashMap::from([(root, target)]);
+    let mut walk = vec![root];
+    while let Some(n) = walk.pop() {
+        let mut old: Vec<Entity> = world.children(map[&n]).collect();
+        for c in world.children(n).collect::<Vec<_>>() {
+            let name = name_of(world, c);
+            let same = old
+                .iter()
+                .position(|&o| name.is_some() && name_of(world, o) == name);
+            match same {
+                Some(i) => {
+                    map.insert(c, old.remove(i));
+                    walk.push(c);
+                }
+                None => world.attach(c, map[&n], None)?,
+            }
+        }
+        for o in old {
+            world.despawn(o);
+        }
+    }
+    let kept = [AssetId::NAME, crate::Asset::NAME];
+    let comps: Vec<(ComponentId, ComponentDesc)> = world
+        .components()
+        .filter(|(_, d)| !d.flags.contains(ComponentFlags::MANAGED))
+        .map(|(id, d)| (id, d.clone()))
+        .collect();
+    for (&n, &o) in &map {
+        for (id, desc) in &comps {
+            match world.get_raw(n, *id) {
+                Some(p) => {
+                    // SAFETY: the row holds `desc.size` bytes of this component.
+                    let row = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
+                    let row = row.to_vec();
+                    world.insert_raw(o, &[(*id, &row)])?;
+                }
+                None if desc.name == Prefab::NAME => {}
+                None if o == target && kept.contains(&desc.name.as_str()) => {}
+                None => {
+                    world.remove_raw(o, *id);
+                }
+            }
+        }
+        let blobs: Vec<(BlobId, Vec<u8>)> =
+            world.blobs_of(n).map(|(b, v)| (b, v.to_vec())).collect();
+        let stale: Vec<BlobId> = (world.blobs_of(o).map(|b| b.0))
+            .filter(|b| !blobs.iter().any(|n| n.0 == *b))
+            .collect();
+        for b in stale {
+            world.remove_blob(o, b);
+        }
+        for (b, bytes) in blobs {
+            world.set_blob(o, b, bytes);
+        }
+    }
+    let all = tree(world, target);
+    repoint(world, &all, &map);
+    // What is left of the scene's tree is what was copied.
+    world.despawn(root);
+    resolve_refs(world, &all, resolve)?;
+    Ok(all)
 }
 
 fn check_alive(world: &World, e: Option<Entity>) -> Result<(), EcsError> {

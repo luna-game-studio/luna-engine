@@ -17,7 +17,7 @@ use crate::scene::{
 };
 
 /// The asset `v` references, for attribute `key`; component and field are left empty.
-fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
+pub(crate) fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
     match v {
         Value::Asset {
             path,
@@ -174,24 +174,47 @@ pub fn read_scene(
     codecs: &Codecs,
     find: &dyn Fn(u64) -> Option<Entity>,
 ) -> Result<Vec<u8>, Vec<Error>> {
-    let mut r = Reader {
-        world,
-        contracts: Contracts::of(world),
-        codecs,
-        find,
-        w: World::new(),
-        comps: Vec::new(),
-        resolved: BTreeMap::new(),
-        copied: BTreeSet::new(),
-        used: Vec::new(),
-        errors: Vec::new(),
-    };
+    let mut r = Reader::new(world, codecs, find);
     let root = r.read(doc);
-    if !r.errors.is_empty() {
-        return Err(r.errors);
+    r.finish(root)
+}
+
+/// Applies the part sections of an import description (`sections`, after its header) to the
+/// output an importer made for asset `id`, the tree of `output` in `world`, as a variant of it
+/// whose root is `root`. Returns the binary scene of the result, which is the asset's tree:
+/// its root is no instance.
+pub(crate) fn read_parts(
+    world: &World,
+    sections: &[Section],
+    id: u64,
+    output: Entity,
+    codecs: &Codecs,
+) -> Result<Vec<u8>, Vec<Error>> {
+    let from = Value::Asset {
+        path: String::new(),
+        id: Some(AssetId { id }.to_string()),
+        part: None,
+    };
+    let header = Section {
+        kind: "scene".into(),
+        attrs: vec![("from".into(), from)],
+        ..Section::default()
+    };
+    let doc = Document {
+        sections: std::iter::once(header)
+            .chain(sections.iter().cloned())
+            .collect(),
+    };
+    let find = |i| (i == id).then_some(output);
+    let mut r = Reader::new(world, codecs, &find);
+    let root = r.read(&doc);
+    if let Some(root) = root {
+        r.w.remove::<PrefabInstance>(root);
+        let mut refs = r.refs(root);
+        refs.retain(|r| r.component != PrefabInstance::NAME);
+        r.set_refs(root, refs);
     }
-    r.w.snapshot_tree(root.unwrap())
-        .map_err(|e| vec![error(Span::default(), 0, e.to_string())])
+    r.finish(root)
 }
 
 struct Reader<'a> {
@@ -223,7 +246,36 @@ enum Target {
     Remove(Entity),
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(
+        world: &'a World,
+        codecs: &'a Codecs,
+        find: &'a dyn Fn(u64) -> Option<Entity>,
+    ) -> Reader<'a> {
+        Reader {
+            world,
+            contracts: Contracts::of(world),
+            codecs,
+            find,
+            w: World::new(),
+            comps: Vec::new(),
+            resolved: BTreeMap::new(),
+            copied: BTreeSet::new(),
+            used: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    /// The binary scene of the tree read, or every error found.
+    fn finish(self, root: Option<Entity>) -> Result<Vec<u8>, Vec<Error>> {
+        if !self.errors.is_empty() {
+            return Err(self.errors);
+        }
+        self.w
+            .snapshot_tree(root.unwrap())
+            .map_err(|e| vec![error(Span::default(), 0, e.to_string())])
+    }
+
     fn read(&mut self, doc: &Document) -> Option<Entity> {
         let Some(header) = doc.sections.first() else {
             self.errors.push(error(

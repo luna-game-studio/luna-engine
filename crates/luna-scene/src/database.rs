@@ -6,14 +6,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use luna_app::{ApiWorld, CapError, ModuleCache};
+use luna_app::{CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, World};
 use luna_platform::{AssetError, Assets};
 
-use crate::assets::{Asset, Import};
+use crate::assets::Asset;
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
-use crate::scene::{AssetId, resolve_refs, root_of, spawn_tree};
-use crate::{Empty, SOURCE_BLOB};
+use crate::scene::{AssetId, AssetRef, load_into, resolve_refs, root_of, spawn_tree};
 
 /// What `luna.assets` knows about its project.
 #[derive(Default)]
@@ -21,12 +20,49 @@ pub(crate) struct Database {
     /// The project root: a directory natively, a URL prefix in the browser.
     pub root: String,
     pub index: Index,
-    /// Sources imported without a description, by id: their paths.
+    /// Sources imported without a description file (in the browser, or below a root that is no
+    /// directory), by id: their paths.
     pub imported: BTreeMap<u64, String>,
     /// The asset entities loaded or imported, by id.
     pub loaded: HashMap<u64, Entity>,
-    /// Lowercase extension to the importer's table name and version.
-    pub importers: HashMap<String, (String, u32)>,
+    /// The registered importers, in registration order; the last one of an extension is its
+    /// default.
+    pub importers: Vec<Importer>,
+    /// The parts each import replaced with `use=`, by the import's id: part path and asset.
+    pub used: HashMap<u64, Vec<(String, AssetRef)>>,
+    /// The files behind each loaded asset, by id, with their size and time when it loaded.
+    pub watched: HashMap<u64, Watched>,
+    /// When the watch system looks at the files next.
+    pub next_watch: Option<std::time::Instant>,
+}
+
+/// An importer registered with `luna.assets.importer.v2`.
+#[derive(Clone)]
+pub(crate) struct Importer {
+    /// Lowercase, without the dot.
+    pub extension: String,
+    pub table: String,
+    pub version: u32,
+    /// The full name of its settings component.
+    pub settings: Option<String>,
+}
+
+impl Importer {
+    /// The importer's name in files: its table's name without the `.v<n>` suffix.
+    pub(crate) fn name(&self) -> &str {
+        match self.table.rsplit_once(".v") {
+            Some((name, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => name,
+            _ => &self.table,
+        }
+    }
+}
+
+/// The files an asset was made from: what to import or read again when one changes.
+pub(crate) struct Watched {
+    /// The asset's path: a source, or an entity file.
+    pub path: String,
+    /// Each file with its size and modification time then; none for a file that was missing.
+    pub files: Vec<(String, Option<(u64, u64)>)>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Database>>;
@@ -81,25 +117,47 @@ impl Database {
 
     /// Writes the index below the root, under a temporary name first, when the root exists.
     pub(crate) fn save_index(&self) {
-        if cfg!(target_arch = "wasm32") || !Path::new(&self.root).is_dir() {
+        if !self.has_files() {
             return;
         }
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = Path::new(&self.root).join(INDEX_FILE);
-        let temp = file.with_extension(format!("{}.{n}.tmp", std::process::id()));
-        let written = std::fs::create_dir_all(file.parent().unwrap())
-            .and_then(|_| std::fs::write(&temp, self.index.text()))
-            .and_then(|_| std::fs::rename(&temp, &file));
-        if let Err(e) = written {
+        if let Err(e) = write_whole(&file, self.index.text().as_bytes()) {
             log::warn!("luna.assets: writing {}: {e}", file.display());
         }
+    }
+
+    /// Whether the project is a directory this process writes generated files to: natively,
+    /// when the root exists.
+    pub(crate) fn has_files(&self) -> bool {
+        !cfg!(target_arch = "wasm32") && Path::new(&self.root).is_dir()
+    }
+
+    /// The importer files name `name`.
+    pub(crate) fn importer_named(&self, name: &str) -> Option<&Importer> {
+        self.importers.iter().rev().find(|i| i.name() == name)
+    }
+
+    /// The importer of new descriptions of sources with extension `ext`.
+    pub(crate) fn importer_of(&self, ext: &str) -> Option<&Importer> {
+        self.importers.iter().rev().find(|i| i.extension == ext)
     }
 
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
         index::refresh(Path::new(&self.root), path, &mut self.index);
     }
+}
+
+/// Writes `file` under a temporary name in its directory and renames it into place, so a crash
+/// never leaves half of it; makes the directory.
+pub(crate) fn write_whole(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let temp = file.with_file_name(format!("{name}.{}.{n}.tmp", std::process::id()));
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(&temp, file)
 }
 
 /// `path` as one path of the project: `/`-separated, without `.` segments; INVALID when it
@@ -160,8 +218,30 @@ pub fn asset_path(world: &World, id: u64) -> Option<String> {
     Some(lock(&get(world)?).path_of(id)?.to_string())
 }
 
+/// The asset that replaced part `part` of the import with id `id` (`use=` in its description),
+/// with the rest of the part path below it.
+pub(crate) fn used(world: &World, id: u64, part: &str) -> Option<AssetRef> {
+    let db = get(world)?;
+    let db = lock(&db);
+    db.used.get(&id)?.iter().find_map(|(p, to)| {
+        let rest = part.strip_prefix(p.as_str())?;
+        let rest = match rest.strip_prefix('/') {
+            Some(r) => r,
+            None if rest.is_empty() => "",
+            None => return None,
+        };
+        let part = [to.part.as_str(), rest]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("/");
+        Some(AssetRef { part, ..to.clone() })
+    })
+}
+
 /// Any entity holding `AssetId` `id`, prefab or not.
-fn held(world: &mut World, id: u64) -> Option<Entity> {
+pub(crate) fn held(world: &mut World, id: u64) -> Option<Entity> {
     let mut found = None;
     world
         .query::<(Entity, &AssetId)>()
@@ -231,21 +311,17 @@ pub fn load_path(world: &mut World, path: &str) -> Result<Entity, String> {
         return load_path(world, path.strip_suffix(".luna").unwrap());
     }
     if is_source(&path) {
-        return import(world, &db, &path, None, None)
+        return crate::import::import(world, &db, &path, None, None, false)
             .map(|(e, _)| e)
             .map_err(|e| e.to_string());
     }
-    load_file(world, &db, &path)
+    load_file(world, &db, &path, None)
 }
 
-/// The binary scene of entity file `doc` ([`crate::read_scene`] with the World's codecs): the
-/// assets its `from=` and `use=` attributes name are loaded first ([`load_asset`]), so
-/// composition finds them. A reference that loads nothing is reported by the reader.
-pub(crate) fn read_doc(
-    world: &mut World,
-    doc: &luna_format::Document,
-) -> Result<Vec<u8>, Vec<luna_format::Error>> {
-    for (key, v) in doc.sections.iter().flat_map(|s| &s.attrs) {
+/// Loads the assets the `from=` and `use=` attributes of `sections` name ([`load_asset`]); one
+/// that loads nothing is logged, and the reader reports it.
+pub(crate) fn load_named(world: &mut World, sections: &[luna_format::Section]) {
+    for (key, v) in sections.iter().flat_map(|s| &s.attrs) {
         if let (
             "from" | "use",
             luna_format::Value::Asset {
@@ -258,6 +334,16 @@ pub(crate) fn read_doc(
             log::warn!("luna.assets: {m}");
         }
     }
+}
+
+/// The binary scene of entity file `doc` ([`crate::read_scene`] with the World's codecs): the
+/// assets its `from=` and `use=` attributes name are loaded first ([`load_asset`]), so
+/// composition finds them. A reference that loads nothing is reported by the reader.
+pub(crate) fn read_doc(
+    world: &mut World,
+    doc: &luna_format::Document,
+) -> Result<Vec<u8>, Vec<luna_format::Error>> {
+    load_named(world, &doc.sections);
     let by_id = crate::scene::assets_by_id(world);
     let codecs = crate::api::codecs(world);
     let world: &World = world;
@@ -265,10 +351,16 @@ pub(crate) fn read_doc(
     crate::text::read_scene(world, doc, &codecs, &find)
 }
 
-/// Reads entity file `path` and spawns it as the asset its header's id names: tagged `Prefab`
-/// for a `scene`, live for a data kind. The asset counts as loaded before its references are
-/// resolved, so files that reference each other load.
-fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, String> {
+/// Reads entity file `path` as the asset its header's id names: spawned, or with `into` read
+/// again into that asset's tree in place ([`load_into`]); tagged `Prefab` for a `scene`, live
+/// for a data kind. A new asset counts as loaded before its references are resolved, so files
+/// that reference each other load.
+pub(crate) fn load_file(
+    world: &mut World,
+    db: &Shared,
+    path: &str,
+    into: Option<Entity>,
+) -> Result<Entity, String> {
     let root_dir = lock(db).root.clone();
     let bytes = read(&root_dir, path).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&bytes);
@@ -282,13 +374,23 @@ fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, Strin
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     })?;
-    let loaded = spawn_tree(world, &scene).map_err(|e| e.to_string())?;
+    let mut resolve = |w: &mut World, id: u64, hint: &str| load_asset(w, id, hint);
+    let (root, loaded) = match into {
+        Some(target) => {
+            let all = load_into(world, target, &scene, &mut resolve)
+                .map_err(|e| format!("{path}: {e}"))?;
+            (target, all)
+        }
+        None => {
+            let loaded = spawn_tree(world, &scene).map_err(|e| e.to_string())?;
+            (root_of(world, &loaded).map_err(|e| e.to_string())?, loaded)
+        }
+    };
     let despawn = |world: &mut World| {
         for &e in &loaded {
             world.despawn(e);
         }
     };
-    let root = root_of(world, &loaded).map_err(|e| e.to_string())?;
     let Some(id) = world.get::<AssetId>(root).map(|a| a.id) else {
         despawn(world);
         return Err(format!("`{path}` has no `id=`, so it is no asset"));
@@ -296,6 +398,7 @@ fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, Strin
     let hash = fnv1a_128(&bytes);
     let asset = Asset {
         kind: world.intern(&kind).0,
+        importer: u32::MAX,
         key: [96, 64, 32, 0].map(|s| (hash >> s) as u32),
         state: Asset::READY,
         ..Asset::default()
@@ -306,9 +409,19 @@ fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, Strin
             world.insert(e, (Prefab {},));
         }
     }
+    let file = (path.to_string(), stat_of(&root_dir, path));
+    lock(db).watched.insert(
+        id,
+        Watched {
+            path: path.to_string(),
+            files: vec![file],
+        },
+    );
+    if into.is_some() {
+        return Ok(root);
+    }
     lock(db).loaded.insert(id, root);
-    let resolved = resolve_refs(world, &loaded, &mut |w, id, hint| load_asset(w, id, hint));
-    if let Err(e) = resolved {
+    if let Err(e) = resolve_refs(world, &loaded, &mut resolve) {
         lock(db).loaded.remove(&id);
         despawn(world);
         return Err(format!("{path}: {e}"));
@@ -316,107 +429,13 @@ fn load_file(world: &mut World, db: &Shared, path: &str) -> Result<Entity, Strin
     Ok(root)
 }
 
-/// The id of the asset imported from `path` (relative to the asset root, so `./a.png` and
-/// `a.png` name one asset): the top 50 bits of the path's FNV-1a 128 hash. None for a path that
-/// is not a relative asset path.
-// shortcut: moving a source without a description changes its id; every source gets a
-// description once the import pipeline writes them.
-pub fn path_asset_id(path: &str) -> Option<AssetId> {
-    let path = Assets::new("").resolve(path).ok()?;
-    Some(AssetId {
-        id: (fnv1a_128(path.as_bytes()) >> 78) as u64,
-    })
-}
-
-/// Imports `bytes` (else the file) as the asset of source `path` with the importer registered
-/// for its extension, unless the asset already holds that import. The id comes from the
-/// source's description, else `id`, else the path ([`path_asset_id`]). Returns the asset and
-/// whether it was up to date.
-pub(crate) fn import(
-    world: &mut World,
-    db: &Shared,
-    path: &str,
-    bytes: Option<Vec<u8>>,
-    id: Option<u64>,
-) -> Result<(Entity, bool), CapError> {
-    let ext = path
-        .rsplit('/')
-        .next()
-        .and_then(|name| name.rsplit_once('.'))
-        .map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
-    let (table, version, id, root) = {
-        let d = lock(db);
-        let (table, version) = d.importers.get(&ext).cloned().ok_or_else(|| {
-            let mut known: Vec<&str> = d.importers.keys().map(String::as_str).collect();
-            known.sort();
-            CapError::NotFound(format!(
-                "no importer for `{path}`; extensions with one: {}",
-                known.join(", ")
-            ))
-        })?;
-        let described = d.index.id(path);
-        if let (Some(a), Some(b)) = (described, id)
-            && a != b
-        {
-            return Err(CapError::Conflict(format!(
-                "`{path}.luna` gives `{path}` the id {}, not {}",
-                id_text(a),
-                id_text(b)
-            )));
-        }
-        let id = described
-            .or(id)
-            .unwrap_or_else(|| path_asset_id(path).unwrap().id);
-        (table, version, id, d.root.clone())
-    };
-    let bytes = match bytes {
-        Some(b) => b,
-        None => read(&root, path)?,
-    };
-    let api = luna_app::provided_api(world, &table)
-        .ok_or_else(|| CapError::NotFound(format!("the importer `{table}` is not provided")))?;
-    let hash = fnv1a_128(&bytes);
-    let mut asset = Asset {
-        kind: world.intern("import").0,
-        importer: world.intern(api.name()).0,
-        version,
-        key: [96, 64, 32, 0].map(|s| (hash >> s) as u32),
-        state: Asset::READY,
-    };
-    let existing = find(world, id).or_else(|| held(world, id));
-    if let Some(e) = existing
-        && world.get::<Asset>(e) == Some(&asset)
-    {
-        return Ok((e, true));
+/// Size and modification time of file `path` below `root`; none when it is missing, and in the
+/// browser.
+pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
     }
-    let e = existing.unwrap_or_else(|| world.spawn((AssetId { id },)));
-    {
-        let mut d = lock(db);
-        d.loaded.insert(id, e);
-        if d.index.id(path) != Some(id) {
-            d.imported.insert(id, path.to_string());
-        }
-    }
-    let source = world.spawn_empty();
-    let blob = world.register_blob(SOURCE_BLOB);
-    world.set_blob(source, blob, bytes);
-    let input = Import {
-        asset: Some(e),
-        source: Some(source),
-    };
-    let result = api.call::<Import, Empty>(0, ApiWorld::Exclusive(world), &input);
-    world.despawn(source);
-    if result.is_err() {
-        asset.state = Asset::FAILED;
-    }
-    world.insert(e, (asset,));
-    match result {
-        Ok(_) => Ok((e, false)),
-        Err(s) => Err(CapError::from_status(
-            s,
-            format!("the importer `{}` failed on `{path}`", api.name()),
-        )),
-    }
+    index::stat(&Path::new(root).join(path))
 }
 
 /// Whether files of kind `kind` carry an id: scenes, data kinds, descriptions and presets.

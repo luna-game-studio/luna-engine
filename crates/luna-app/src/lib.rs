@@ -31,6 +31,6 @@ pub use luna_abi::LinkedModule;
 pub use module::{
     ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses,
-    set_state_blob, state_blob,
+    builtin_tags, set_state_blob, state_blob,
 };
 pub use parking_lot::RwLock;

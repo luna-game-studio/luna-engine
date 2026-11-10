@@ -563,9 +563,10 @@ impl luna_app::Module for Texts {
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
         let desc = r#"{ "api": { "name": "game.texts.v1", "minor": 0 }, "functions": [
             { "name": "import", "since": 0, "thread": "exclusive",
-              "input": { "name": "luna-scene::Import", "size": 16, "align": 8, "fields": [
+              "input": { "name": "luna-scene::Import", "size": 24, "align": 8, "fields": [
                 { "name": "asset", "offset": 0, "kind": "entity" },
-                { "name": "source", "offset": 8, "kind": "entity" } ] },
+                { "name": "source", "offset": 8, "kind": "entity" },
+                { "name": "settings", "offset": 16, "kind": "entity" } ] },
               "output": { "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] } } ] }"#;
         ctx.provide_api(desc, |_| status::OK)?;
         let registry = ctx.api(luna_scene::importer_api::NAME)?;
@@ -573,6 +574,7 @@ impl luna_app::Module for Texts {
         let name = luna_scene::ImporterName {
             extension: w.intern("txt").0,
             importer: w.intern("game.texts.v1").0,
+            settings: u32::MAX,
             version: 1,
         };
         luna_scene::importer_api::register(&registry, w, &name).unwrap();

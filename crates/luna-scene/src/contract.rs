@@ -112,11 +112,11 @@ fn component_section(world: &World, desc: &ComponentDesc) -> Section {
 
 /// The contract file of the module `exports` describes: its components, its blobs and which
 /// of them have a codec, the data kinds whose component it owns, and the importers among the
-/// API tables it provides (`importers`: extension, table and version).
+/// API tables it provides, with their versions, extensions and settings components.
 pub(crate) fn contract(
     world: &World,
     exports: &ModuleExports,
-    importers: &[(String, String, u32)],
+    importers: &[crate::database::Importer],
 ) -> Document {
     let owned = &exports.owned;
     let mut header = Section {
@@ -152,29 +152,28 @@ pub(crate) fn contract(
             });
         }
     }
-    let mut by_table: BTreeMap<(&str, u32), Vec<String>> = BTreeMap::new();
-    for (ext, table, version) in importers {
-        if exports
-            .manifest
-            .provides
-            .apis
-            .iter()
-            .any(|a| a.name == *table)
-        {
+    let mut by_table: BTreeMap<(&str, u32, Option<&str>), Vec<String>> = BTreeMap::new();
+    for i in importers {
+        let apis = &exports.manifest.provides.apis;
+        if apis.iter().any(|a| a.name == i.table) {
             by_table
-                .entry((table, *version))
+                .entry((&i.table, i.version, i.settings.as_deref()))
                 .or_default()
-                .push(ext.clone());
+                .push(i.extension.clone());
         }
     }
-    for ((table, version), exts) in by_table {
+    for ((table, version, settings), exts) in by_table {
+        let mut attrs = vec![
+            ("version".into(), Value::Int(version.into())),
+            ("extensions".into(), names(exts)),
+        ];
+        if let Some(s) = settings {
+            attrs.push(("settings".into(), name_value(s)));
+        }
         sections.push(Section {
             kind: "importer".into(),
             name: Some(table.into()),
-            attrs: vec![
-                ("version".into(), Value::Int(version.into())),
-                ("extensions".into(), names(exts)),
-            ],
+            attrs,
             ..Section::default()
         });
     }

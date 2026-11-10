@@ -81,6 +81,7 @@ impl Module for Combat {
             extension: w.intern("wav").0,
             importer: w.intern("game.sound.v1").0,
             version: 3,
+            settings: w.intern("game::Health").0,
         };
         importer_api::register(&importers, w, &importer).map_err(failed)?;
         Ok(())
@@ -158,7 +159,7 @@ fields = [
 
 [kind zone component=game::Health]
 
-[importer game.sound.v1 version=3 extensions=[wav]]
+[importer game.sound.v1 version=3 extensions=[wav] settings=game::Health]
 ";
 
 #[test]

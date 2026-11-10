@@ -12,7 +12,7 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
-use luna_ecs::{Component, ComponentId, Entity, ScalarKind, Symbol, World, component};
+use luna_ecs::{Component, Entity, Stage, Symbol, World, component};
 use luna_format::{Document, Span};
 use serde_json::{Value, json};
 
@@ -21,22 +21,28 @@ use crate::api::{Empty, codecs};
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
-use crate::scene::AssetId;
+use crate::scene::{AssetId, repoint, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
 
 /// Name of the assets module.
 pub const ASSETS: &str = "luna.assets";
 /// Blob holding a source file's bytes while its importer runs.
 pub const SOURCE_BLOB: &str = "luna-scene::source";
+/// Blob an importer's `scan` entry writes on the source: one `file <path>` or `asset <path>`
+/// per line, relative to the source.
+pub const DEPS_BLOB: &str = "luna-scene::deps";
+/// Label of the system that imports or reads again the files of loaded assets that changed.
+pub const WATCH: &str = "luna.assets.watch";
 
 component! {
     /// An asset: an entity loaded from a file of the project, or imported from a source. `kind`
     /// is the symbol of the file's kind (`scene`, `material`, `import`, …); `importer` the
     /// symbol of the importer's API table name and `version` the importer version that wrote
-    /// the imported form (`u32::MAX` and 0 for an entity file); `key` the FNV-1a 128 hash of the
-    /// file's bytes (most significant word first); `state` [`Asset::READY`] or
-    /// [`Asset::FAILED`]. Its id is its [`AssetId`]; where its file is, the project's index
-    /// knows (`luna.assets.v1`).
+    /// the imported form (`u32::MAX` and 0 for an entity file); `key` (most significant word
+    /// first) the FNV-1a 128 hash of an entity file's bytes, or an import's key: the hash of
+    /// the source, the importer and its version, the resolved settings and the dependencies;
+    /// `state` [`Asset::READY`] or [`Asset::FAILED`]. Its id is its [`AssetId`]; where its file
+    /// is, the project's index knows (`luna.assets.v1`).
     #[derive(Default)]
     pub struct Asset {
         #[symbol] pub kind: u32,
@@ -55,17 +61,48 @@ impl Asset {
 }
 
 component! {
-    /// Input of an importer's `import` entry: the source bytes are blob [`SOURCE_BLOB`] of
-    /// `source`; the imported form goes onto `asset`.
+    /// Input of an importer's `import` and `scan` entries: the source bytes are blob
+    /// [`SOURCE_BLOB`] of `source` and its dependencies its children; the resolved settings
+    /// component is on `settings` (none for an importer without settings); the imported form
+    /// goes onto `asset` (none for `scan`).
     #[derive(Default)]
-    pub struct Import { pub asset: Option<Entity>, pub source: Option<Entity> }
+    pub struct Import {
+        pub asset: Option<Entity>,
+        pub source: Option<Entity>,
+        pub settings: Option<Entity>,
+    }
 }
 
 component! {
-    /// Input of `luna.assets.importer.v1` `register`: symbols naming a file extension and an
-    /// importer's API table, and the importer's version.
+    /// Input of `luna.assets.importer.v2` `register`: symbols naming a file extension, an
+    /// importer's API table and its settings component (`u32::MAX` for none), and the importer's
+    /// version.
     #[derive(Default)]
-    pub struct ImporterName { pub extension: u32, pub importer: u32, pub version: u32 }
+    pub struct ImporterName {
+        pub extension: u32,
+        pub importer: u32,
+        pub version: u32,
+        pub settings: u32,
+    }
+}
+
+component! {
+    /// On the `luna.assets` singleton: every `watch_ms` milliseconds, natively, the system
+    /// `luna.assets.watch` looks at the files behind loaded assets and imports or reads again
+    /// those that changed; 0 turns it off. 500 in debug builds, 0 in release builds.
+    pub struct AssetSettings {
+        #[unit(ms)]
+        pub watch_ms: u32,
+    }
+}
+
+impl Default for AssetSettings {
+    fn default() -> Self {
+        let on = cfg!(debug_assertions) && !cfg!(target_arch = "wasm32");
+        AssetSettings {
+            watch_ms: if on { 500 } else { 0 },
+        }
+    }
 }
 
 component! {
@@ -107,8 +144,8 @@ api_facade! {
 }
 
 api_facade! {
-    /// Typed calls into `luna.assets.importer.v1`.
-    pub mod importer_api = "luna.assets.importer.v1" {
+    /// Typed calls into `luna.assets.importer.v2`.
+    pub mod importer_api = "luna.assets.importer.v2" {
         0 => fn register(ImporterName) -> Empty;
     }
 }
@@ -159,8 +196,9 @@ impl Module for AssetsModule {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
-            .contract_components(&[Asset::NAME])
-            .contract_blobs(&[SOURCE_BLOB, KINDS_BLOB, CONTRACTS_BLOB])
+            .contract_components(&[Asset::NAME, AssetSettings::NAME])
+            .contract_blobs(&[SOURCE_BLOB, DEPS_BLOB, KINDS_BLOB, CONTRACTS_BLOB])
+            .provides_label(WATCH)
             .provides_api(assets_api::NAME, 1)
             .provides_api(importer_api::NAME, 0)
     }
@@ -175,7 +213,9 @@ impl Module for AssetsModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let world = ctx.world();
         world.register::<Asset>();
+        world.register::<AssetSettings>();
         world.register_blob(SOURCE_BLOB);
+        world.register_blob(DEPS_BLOB);
         world.register_blob(KINDS_BLOB);
         let db: Shared = Arc::new(Mutex::new(Database {
             root: self.root.clone(),
@@ -184,7 +224,8 @@ impl Module for AssetsModule {
         world.register_blob(CONTRACTS_BLOB);
         lock(&db).scan();
         database::publish(world, &db);
-        ctx.singleton();
+        let singleton = ctx.singleton();
+        ctx.world().insert(singleton, (AssetSettings::default(),));
         follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {
@@ -192,9 +233,13 @@ impl Module for AssetsModule {
         })?;
         let d = db.clone();
         ctx.provide_api(
-            include_str!("../api/luna.assets.importer.v1.luna"),
+            include_str!("../api/luna.assets.importer.v2.luna"),
             move |call| register_importer(&d, call),
         )?;
+        let d = db.clone();
+        ctx.add_system(Stage::Last, WATCH, move |world| {
+            crate::import::watch(world, &d)
+        });
         capabilities(ctx, db)
     }
 }
@@ -285,13 +330,7 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     );
     let (root, db) = (root.to_string(), db.clone());
     ctx.on_module_enabled(move |world, exports| {
-        let importers: Vec<(String, String, u32)> = {
-            let d = lock(&db);
-            d.importers
-                .iter()
-                .map(|(ext, (table, version))| (ext.clone(), table.clone(), *version))
-                .collect()
-        };
+        let importers = lock(&db).importers.clone();
         let doc = contract::contract(world, exports, &importers);
         let module = &exports.manifest.name;
         if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
@@ -314,15 +353,28 @@ fn register_importer(db: &Shared, call: &mut ApiCall) -> i32 {
         return status::INVALID;
     };
     let w = call.world.read();
-    let (Some(ext), Some(table)) = (
-        w.symbol_name(Symbol(n.extension)),
-        w.symbol_name(Symbol(n.importer)),
-    ) else {
+    let name = |s: u32| w.symbol_name(Symbol(s)).map(str::to_string);
+    let (Some(ext), Some(table)) = (name(n.extension), name(n.importer)) else {
         return status::NOT_FOUND;
     };
+    let settings = match n.settings {
+        u32::MAX => None,
+        s => match name(s) {
+            Some(s) => Some(s),
+            None => return status::NOT_FOUND,
+        },
+    };
     let mut d = db.lock().unwrap_or_else(PoisonError::into_inner);
+    let extension = ext.to_ascii_lowercase();
     d.importers
-        .insert(ext.to_ascii_lowercase(), (table.to_string(), n.version));
+        .retain(|i| i.extension != extension || i.table != table);
+    // The last registration for an extension is its default.
+    d.importers.push(database::Importer {
+        extension,
+        table,
+        version: n.version,
+        settings,
+    });
     status::OK
 }
 
@@ -486,63 +538,32 @@ fn refresh_project_hints(db: &mut Database, files: &[String]) -> Vec<String> {
     rewritten
 }
 
-/// Points every entity field of `entities` that names a key of `map` at its value.
-fn repoint(
-    world: &mut World,
-    entities: &[Entity],
-    map: &std::collections::HashMap<Entity, Entity>,
-) {
-    let ids: Vec<ComponentId> = world
-        .components()
-        .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
-        .map(|(id, _)| id)
-        .collect();
-    for id in ids {
-        let desc = world.component_desc(id).unwrap().clone();
-        for &e in entities {
-            let Some(p) = world.get_raw_mut(e, id) else {
-                continue;
-            };
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let row = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-            for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-                for k in 0..f.count {
-                    let at = (f.offset + 8 * k) as usize;
-                    let bits = u64::from_ne_bytes(row[at..at + 8].try_into().unwrap());
-                    if let Some(to) = Entity::from_bits(bits).and_then(|t| map.get(&t)) {
-                        row[at..at + 8].copy_from_slice(&to.to_bits().to_ne_bytes());
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The entity and its descendants, in pre-order.
-fn tree(world: &World, root: Entity) -> Vec<Entity> {
-    std::iter::once(root)
-        .chain(world.descendants(root))
-        .collect()
-}
-
 fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> {
     let d = db.clone();
     ctx.capability(
         CapabilityDesc {
             title: "Import asset".into(),
             summary: "Imports a source file into an asset entity, unless it is up to date.".into(),
-            description: "Runs the importer registered for the extension of `path` (relative to \
-                          the project root) on the file's bytes, on `bytes` when given, or on \
-                          blob `luna-scene::source` of entity `source` when given (large \
-                          sources, without a JSON byte array), and returns `{asset, id, \
-                          cached}`. The asset's `luna-scene::AssetId` is the `id=` of the \
-                          source's description (`<path>.luna`) when the project has one, else \
-                          `id` when given (10 characters such as `7n6g68cgg2`), else one derived \
-                          from the path; CONFLICT when `id` differs from the description's. When \
-                          the asset already holds this source's import by the importer's current \
-                          version, nothing runs and `cached` is true. NOT_FOUND for an extension \
-                          without an importer or a missing file; the importer's error status \
-                          when it fails, which leaves the asset marked failed."
+            description: "Imports the source file at `path` (relative to the project root) \
+                          through its description `<path>.luna`: the importer it names, its \
+                          settings (the importer's settings component: its default, then the \
+                          description's `preset=`, then the description's lines, each with the \
+                          `[when]` sections of the active tags) and its part sections, applied \
+                          after every import. The source is the file's bytes, `bytes` when \
+                          given, or blob `luna-scene::source` of entity `source` when given \
+                          (large sources, without a JSON byte array). Returns `{asset, id, \
+                          cached}`. The asset's `luna-scene::AssetId` is the description's \
+                          `id=`; a source without one gets a description natively, with `id` \
+                          when given (10 characters such as `7n6g68cgg2`) or a new id, and the \
+                          extension's importer. CONFLICT when `id` differs from the \
+                          description's. When the asset already holds the import of this \
+                          source, importer version, settings and dependencies, or the import \
+                          cache (`.luna-cache/imports/<id>.scene`) does, no importer runs and \
+                          `cached` is true; `force` imports anyway. Importing again writes into \
+                          the same entities. NOT_FOUND for an extension or a named importer that \
+                          is not registered, or a missing file; INVALID for a description with \
+                          errors; the importer's error status when it fails, which leaves the \
+                          asset marked failed."
                 .into(),
             keywords: ["asset", "import", "mesh", "texture", "image", "file", "cache"]
                 .map(String::from)
@@ -554,6 +575,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     "bytes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
                     "source": { "type": "integer" },
                     "id": { "type": "string" },
+                    "force": { "type": "boolean" },
                 },
                 "required": ["path"],
             }),
@@ -599,7 +621,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     ));
                 }
             };
-            let (asset, cached) = database::import(&mut app.world, &d, &path, bytes, id)?;
+            let force = args["force"].as_bool() == Some(true);
+            let (asset, cached) =
+                crate::import::import(&mut app.world, &d, &path, bytes, id, force)?;
             let id = app.world.get::<AssetId>(asset).map(AssetId::to_string);
             Ok(json!({ "asset": asset.to_bits(), "id": id, "cached": cached }))
         },
