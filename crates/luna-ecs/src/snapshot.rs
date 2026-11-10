@@ -504,6 +504,17 @@ fn remap_entities(fields: &[FieldDesc], bytes: &mut [u8], map: &HashMap<Entity, 
     }
 }
 
+/// Rewrites every symbol a field with the symbol hint holds with `f`.
+fn remap_symbols(fields: &[FieldDesc], bytes: &mut [u8], f: &mut impl FnMut(u32) -> u32) {
+    for field in fields.iter().filter(|f| f.hint == FieldHint::Symbol) {
+        for k in 0..field.count as usize {
+            let at = field.offset as usize + 4 * k;
+            let slot: &mut [u8; 4] = (&mut bytes[at..at + 4]).try_into().unwrap();
+            *slot = f(u32::from_ne_bytes(*slot)).to_ne_bytes();
+        }
+    }
+}
+
 impl World {
     /// Saves the World as bytes: descriptors, symbols, singletons, the entity allocator, rows of
     /// components not flagged `TRANSIENT`, blobs and, with `channels`, the channels' kept events.
@@ -620,8 +631,8 @@ impl World {
     /// Saves `root` and its descendants as a snapshot of their own, for [`World::load_remapped`]:
     /// the entities numbered in pre-order from `root`, entity fields and links that point
     /// outside the tree cleared, only the components (not `TRANSIENT`) and blob names the tree
-    /// uses, sorted by name, and no symbols, singletons or channels. A tree saves the same bytes
-    /// in any World.
+    /// uses, sorted by name, the names its symbol fields hold (an id without a name is saved as
+    /// `u32::MAX`), and no singletons or channels. A tree saves the same bytes in any World.
     pub fn snapshot_tree(&self, root: Entity) -> Result<Vec<u8>, EcsError> {
         if !self.contains(root) {
             return Err(EcsError::DeadEntity(root));
@@ -659,14 +670,38 @@ impl World {
         blob_ids.sort_by_key(|id| &self.blob_names[id.0 as usize]);
         blob_ids.dedup();
 
-        let mut o = Out(MAGIC.to_vec());
-        o.u32(VERSION);
-        o.u32(0);
-        o.len(comps.len());
+        // The names the tree's symbol fields hold, parents first; the rows hold indices into
+        // them. The list goes before the rows, so the rows are written to `o` after it.
+        let mut names: Vec<&str> = Vec::new();
+        let mut local: HashMap<u32, u32> = HashMap::new();
+        let mut local_symbol = |s: u32| {
+            if let Some(&i) = local.get(&s) {
+                return i;
+            }
+            if self.symbol_name(Symbol(s)).is_none() {
+                return u32::MAX;
+            }
+            let mut chain = vec![Symbol(s)];
+            while let Some(p) = self.symbol_parent(*chain.last().unwrap()) {
+                if local.contains_key(&p.0) {
+                    break;
+                }
+                chain.push(p);
+            }
+            for c in chain.into_iter().rev() {
+                local.insert(c.0, names.len() as u32);
+                names.push(self.symbol_name(c).unwrap());
+            }
+            local[&s]
+        };
+        let mut head = Out(MAGIC.to_vec());
+        head.u32(VERSION);
+        head.u32(0);
+        head.len(comps.len());
         for id in &comps {
-            o.desc(&self.components[id.0 as usize]);
+            head.desc(&self.components[id.0 as usize]);
         }
-        o.len(0); // symbols
+        let mut o = Out(Vec::new());
         o.len(0); // singletons
         o.len(tree.len());
         for _ in &tree {
@@ -705,10 +740,17 @@ impl World {
                     row.clear();
                     row_bytes(d, t.column(comps[i]).unwrap().row_ptr(r), &mut row);
                     remap_entities(&d.fields, &mut row, &map);
+                    remap_symbols(&d.fields, &mut row, &mut local_symbol);
                     o.0.extend_from_slice(&row);
                 }
             }
         }
+        head.len(names.len());
+        for n in names {
+            head.bytes(n.as_bytes());
+        }
+        head.0.append(&mut o.0);
+        let mut o = head;
         o.len(blob_ids.len());
         for id in &blob_ids {
             o.bytes(self.blob_names[id.0 as usize].as_bytes());
@@ -796,14 +838,14 @@ impl World {
     /// id pairs in the snapshot's row order. Entity fields are rewritten to the new ids (ids of
     /// entities outside the snapshot become 0); a saved singleton whose name is a live singleton
     /// here loads onto that entity. Components are matched by name and migrated as in
-    /// [`World::restore`]; symbols are interned; channel contents are not loaded. Fields that
-    /// hold symbol ids are not rewritten.
+    /// [`World::restore`]; symbols are interned and fields with the symbol hint rewritten to
+    /// this World's ids (`u32::MAX` for an id the snapshot has no name for); channel contents
+    /// are not loaded.
     pub fn load_remapped(&mut self, bytes: &[u8]) -> Result<Vec<(Entity, Entity)>, EcsError> {
         let s = parse(bytes)?;
         let ids = self.map_components(&s.descs);
-        for n in &s.symbols {
-            self.intern(n);
-        }
+        let symbols: Vec<u32> = s.symbols.iter().map(|n| self.intern(n).0).collect();
+        let mut symbol = |old: u32| symbols.get(old as usize).copied().unwrap_or(u32::MAX);
         let named: HashMap<Entity, &str> = s
             .singletons
             .iter()
@@ -824,7 +866,9 @@ impl World {
                 for (row, e) in t.entities.iter().enumerate() {
                     let mut parts = w.row_parts(&s, t, row, &ids);
                     for (id, bytes) in &mut parts {
-                        remap_entities(&w.components[id.0 as usize].fields, bytes, &map);
+                        let fields = &w.components[id.0 as usize].fields;
+                        remap_entities(fields, bytes, &map);
+                        remap_symbols(fields, bytes, &mut symbol);
                     }
                     w.insert_parts(map[e], &parts);
                 }

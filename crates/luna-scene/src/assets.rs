@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::SCENE;
 use crate::api::Empty;
-use crate::scene::Guid;
+use crate::scene::AssetId;
 
 /// Name of the assets module.
 pub const ASSETS: &str = "luna.assets";
@@ -25,7 +25,7 @@ pub const SOURCE_BLOB: &str = "luna-scene::source";
 
 component! {
     /// An imported asset. Its imported form is what its importer wrote on the entity (a
-    /// `luna-renderer::Mesh` and its blob, a texture's pixels); its [`Guid`] is a hash of its
+    /// `luna-renderer::Mesh` and its blob, a texture's pixels); its [`AssetId`] comes from its
     /// source path, so files name it the same in every session. `importer` is the symbol of the
     /// importer's API table name, `version` the importer version that wrote the imported form,
     /// `hash` the FNV-1a 128 hash of the source bytes (most significant word first), `state`
@@ -119,10 +119,11 @@ impl Module for AssetsModule {
                 description: "Runs the importer registered for the extension of `path` (relative to \
                               the asset root) on the file's bytes, on `bytes` when given, \
                               or on blob `luna-scene::source` of entity `source` when given (large \
-                              sources, without a JSON byte array), and returns `{asset, guid, \
+                              sources, without a JSON byte array), and returns `{asset, id, \
                               cached}`. The asset entity is the same for the \
-                              same path in every session (its GUID hashes the path), so scene files \
-                              name it by `guid`. When the asset already holds this source's import by \
+                              same path in every session (its `luna-scene::AssetId` comes from the \
+                              path), so scene files name it by `id`, 10 characters such as \
+                              `7n6g68cgg2`. When the asset already holds this source's import by \
                               the importer's current version, nothing runs and `cached` is true. \
                               NOT_FOUND for an extension without an importer or a missing file; the \
                               importer's error status when it fails, which leaves the asset marked \
@@ -144,7 +145,7 @@ impl Module for AssetsModule {
                     "type": "object",
                     "properties": {
                         "asset": { "type": "integer" },
-                        "guid": { "type": "string" },
+                        "id": { "type": "string" },
                         "cached": { "type": "boolean" },
                     },
                 })),
@@ -205,8 +206,8 @@ impl Module for AssetsModule {
                     CapError::NotFound(format!("the importer `{table}` is not provided"))
                 })?;
                 let (asset, cached) = import(&mut app.world, &api, &path, bytes, version)?;
-                let guid = app.world.get::<Guid>(asset).map(Guid::to_hex);
-                Ok(json!({ "asset": asset.to_bits(), "guid": guid, "cached": cached }))
+                let id = app.world.get::<AssetId>(asset).map(AssetId::to_string);
+                Ok(json!({ "asset": asset.to_bits(), "id": id, "cached": cached }))
             },
         )
     }
@@ -257,18 +258,19 @@ fn import(
     bytes: Vec<u8>,
     version: u32,
 ) -> Result<(Entity, bool), CapError> {
-    let guid = asset_guid(path).expect("a resolved path");
+    let id = path_asset_id(path).expect("a resolved path");
+    let hash = fnv1a_128(&bytes);
     let mut asset = Asset {
         importer: world.intern(api.name()).0,
         version,
-        hash: Guid::from_u128(fnv1a_128(&bytes)).value,
+        hash: [96, 64, 32, 0].map(|s| (hash >> s) as u32),
         state: Asset::READY,
     };
     let mut existing = None;
     world
-        .query::<(Entity, &Guid, &Asset)>()
-        .for_each(world, |(e, g, a)| {
-            if *g == guid {
+        .query::<(Entity, &AssetId, &Asset)>()
+        .for_each(world, |(e, i, a)| {
+            if *i == id {
                 existing = Some((e, *a));
             }
         });
@@ -277,7 +279,7 @@ fn import(
     {
         return Ok((e, true));
     }
-    let e = existing.map_or_else(|| world.spawn((guid,)), |(e, _)| e);
+    let e = existing.map_or_else(|| world.spawn((id,)), |(e, _)| e);
     let source = world.spawn_empty();
     let blob = world.register_blob(SOURCE_BLOB);
     world.set_blob(source, blob, bytes);
@@ -300,11 +302,15 @@ fn import(
     }
 }
 
-/// The GUID of the asset imported from `path` (relative to the asset root, so `./a.png` and
-/// `a.png` name one asset); none for a path that is not a relative asset path.
-pub fn asset_guid(path: &str) -> Option<Guid> {
+/// The id of the asset imported from `path` (relative to the asset root, so `./a.png` and
+/// `a.png` name one asset): the top 50 bits of the path's FNV-1a 128 hash. None for a path that
+/// is not a relative asset path.
+// shortcut: moving a file changes its id; read ids from import descriptions once they exist.
+pub fn path_asset_id(path: &str) -> Option<AssetId> {
     let path = Assets::new("").resolve(path).ok()?;
-    Some(Guid::from_u128(fnv1a_128(path.as_bytes())))
+    Some(AssetId {
+        id: (fnv1a_128(path.as_bytes()) >> 78) as u64,
+    })
 }
 
 /// FNV-1a with 128 bits.

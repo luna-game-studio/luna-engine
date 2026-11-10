@@ -244,11 +244,11 @@ fn every_system_lives_in_a_module() {
 #[test]
 fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     use luna::luna_renderer::{Mesh, Texture};
-    use luna::luna_scene::{Asset, Guid};
+    use luna::luna_scene::{Asset, AssetId};
     let mut app = demo();
     let mut assets = vec![];
     app.world
-        .query::<(luna::Entity, &Asset, &Guid)>()
+        .query::<(luna::Entity, &Asset, &AssetId)>()
         .for_each(&mut app.world, |(e, a, _)| assets.push((e, a.state)));
     assert_eq!(assets.len(), 4, "two meshes, a texture and a font");
     for (e, state) in assets {

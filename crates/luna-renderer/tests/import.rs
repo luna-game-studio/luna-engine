@@ -124,7 +124,7 @@ fn a_broken_source_fails_its_import() {
 }
 
 #[test]
-fn a_scene_references_an_imported_mesh_by_guid() {
+fn a_scene_references_an_imported_mesh_by_id() {
     let (mut app, root) = app("scene");
     std::fs::write(root.join("quad.obj"), QUAD).unwrap();
     let imported = import(&mut app, "quad.obj");
@@ -132,7 +132,7 @@ fn a_scene_references_an_imported_mesh_by_guid() {
     let scene = json!({ "entities": [
         { "id": 1, "components": {
             "luna-scene::Transform": {},
-            "luna-renderer::MeshInstance": { "mesh": imported["guid"], "material": null }
+            "luna-renderer::MeshInstance": { "mesh": imported["id"], "material": null }
         } }
     ] });
 
@@ -157,7 +157,7 @@ fn a_scene_references_an_imported_mesh_by_guid() {
         .invoke("scene.save", json!({ "root": instance.to_bits() }))
         .unwrap();
     let field = &saved["entities"][0]["components"]["luna-renderer::MeshInstance"]["mesh"];
-    assert_eq!(field, &imported["guid"]);
+    assert_eq!(field, &imported["id"]);
 }
 
 #[test]

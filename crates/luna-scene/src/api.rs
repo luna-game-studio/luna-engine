@@ -11,7 +11,7 @@ use luna_app::{
 use luna_ecs::{Entity, Symbol, component};
 use serde_json::{Value, json};
 
-use crate::scene::{self, Codecs, Guid, JSON_BLOB, PrefabInstance};
+use crate::scene::{self, AssetId, Codecs, JSON_BLOB, Name, PrefabInstance};
 
 /// The blob in which the `load` and `save` entries of `luna.scene.v1` keep a binary scene.
 pub const SCENE_BLOB: &str = "luna-scene::scene";
@@ -73,7 +73,8 @@ type Registry = Arc<Mutex<HashMap<String, String>>>;
 
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let world = ctx.world();
-    world.register::<Guid>();
+    world.register::<AssetId>();
+    world.register::<Name>();
     world.register::<PrefabInstance>();
     world.register_blob(SCENE_BLOB);
     world.register_blob(JSON_BLOB);
@@ -174,7 +175,8 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
             summary: "Spawns a scene from its JSON or binary form and returns its root.".into(),
             description: "`scene` is a JSON scene `{entities: [{id, parent?, components?, blobs?}]}` \
                           (scene-local ids from 1, components and fields by name, entity fields as \
-                          scene-local ids or null, blobs as byte arrays, strings or the JSON value the \
+                          scene-local ids, asset ids (`7n6g68cgg2`, or `7n6g68cgg2:lid` for the \
+                          part named `lid` below the asset) or null, blobs as byte arrays, strings or the JSON value the \
                           blob's codec reads) or a binary scene as a byte array. Exactly one entity has \
                           no parent; its copy is attached under `parent` when given. When the root carries \
                           `luna-ecs::Prefab`, every loaded entity does, so queries skip them until \
@@ -215,7 +217,8 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
             summary: "Writes an entity and its descendants as a scene.".into(),
             description: "Returns the JSON form of the tree of `root` (entities in pre-order with ids \
                           from 1; `Hierarchy` and output components left out; references outside the \
-                          tree become null), or with `binary` the binary form as a byte array, which \
+                          tree become asset ids when they point at an asset or a named part of one, \
+                          else null), or with `binary` the binary form as a byte array, which \
                           also keeps outputs. NOT_FOUND for a missing entity."
                 .into(),
             keywords: ["scene", "prefab", "save", "export", "json"].map(String::from).to_vec(),

@@ -69,6 +69,26 @@ fn a_prefab_with_an_internal_joint_instantiates_with_remapped_references() {
     );
 }
 
+#[test]
+fn instantiate_keeps_references_outside_the_prefab() {
+    let mut w = World::new();
+    let (frame, panel, hinge) = door(&mut w);
+    let wall = w.spawn((Body { mass: 0.0 },));
+    w.get_mut::<Joint>(hinge).unwrap().a = Some(wall);
+
+    let root = luna_scene::instantiate(&mut w, frame, None).unwrap();
+    let new_hinge = w.children(root).nth(1).unwrap();
+    let new_panel = w.children(root).next().unwrap();
+    assert_ne!(new_panel, panel);
+    assert_eq!(
+        *w.get::<Joint>(new_hinge).unwrap(),
+        Joint {
+            a: Some(wall),
+            b: Some(new_panel)
+        }
+    );
+}
+
 fn door_json() -> serde_json::Value {
     json!({ "entities": [
         { "id": 1, "components": {

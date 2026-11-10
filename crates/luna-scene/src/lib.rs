@@ -8,7 +8,7 @@
 //! set of cursors, so a frame in which nothing moved writes nothing.
 //!
 //! The crate also holds the `luna.assets` module ([`AssetsModule`]), whose assets scenes name by
-//! [`Guid`].
+//! [`AssetId`].
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -19,11 +19,11 @@ mod scene;
 
 pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
 pub use assets::{
-    ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, asset_guid, importer_api,
+    ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, importer_api, path_asset_id,
 };
 pub use scene::{
-    BlobRef, Codecs, DECODE, ENCODE, GUID_REFS_BLOB, Guid, JSON_BLOB, PrefabInstance, from_json,
-    instantiate, load, save, to_json,
+    ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, JSON_BLOB, Name, PrefabInstance,
+    from_json, instantiate, load, save, to_json,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -233,7 +233,8 @@ impl Module for SceneModule {
                 Visibility::NAME,
                 InheritedVisibility::NAME,
                 Interpolated::NAME,
-                Guid::NAME,
+                AssetId::NAME,
+                Name::NAME,
                 PrefabInstance::NAME,
             ])
             .contract_blobs(&[SCENE_BLOB, JSON_BLOB])

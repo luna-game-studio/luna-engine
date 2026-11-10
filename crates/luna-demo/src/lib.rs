@@ -42,7 +42,7 @@ const ASSETS: [(&str, &[u8]); 4] = [
     (PICTURE, include_bytes!("../assets/checker.png")),
     (FONT, include_bytes!("../assets/fonts/Inter_Regular.woff2")),
 ];
-/// The scene, its meshes and texture referenced by GUID.
+/// The scene, its meshes and texture referenced by asset id.
 const SCENE: &str = include_str!("../assets/scene.json");
 
 /// The demo App: the engine modules, the `demo` plugin and the scene.

@@ -214,6 +214,10 @@ _Avoid_: Block, table, node (for this)
 The 10-character, 50-bit random id an Asset's file carries in its header, which references use so that moving or renaming the file breaks nothing.
 _Avoid_: GUID, UID, uuid
 
+**Local Name**:
+An entity's name in its file (`luna-scene::Name`, a symbol), unique among its siblings: a Section's name, and the steps of a path to a part of an Asset.
+_Avoid_: Label, tag, id (for this)
+
 **Asset Reference**:
 `@path#id` in a Luna File, optionally `:part` after it: the id decides, the path is a hint the writer keeps current.
 

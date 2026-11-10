@@ -901,7 +901,10 @@ fn the_procedural_table_describes_the_entries_rust_calls() {
         v
     }
     let text = include_str!("../api/luna.renderer.procedural.v1.luna");
-    let table = luna_app::ApiDesc::parse(text).unwrap().description().clone();
+    let table = luna_app::ApiDesc::parse(text)
+        .unwrap()
+        .description()
+        .clone();
     let f = &table["functions"];
     assert_eq!(f[0]["input"], layout::<SphereMesh>());
     assert_eq!(f[0]["output"], layout::<MadeMesh>());

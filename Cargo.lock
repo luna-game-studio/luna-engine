@@ -2832,6 +2832,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-format",
  "luna-platform",
  "serde_json",
 ]

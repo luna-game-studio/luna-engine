@@ -66,10 +66,15 @@ fields = [
 [entry luna-scene::Interpolated kind=component]
 summary = "Marks an entity moved in the `Fixed` stage whose drawn pose, `RenderTransform`, blends its last two fixed steps."
 
-[entry luna-scene::Guid kind=component]
-summary = "Identity of an entity that stays the same across files and sessions."
-details = "Identity of an entity that stays the same across files and sessions. Scene files name it as 32 hex digits, `value[0]` first."
-fields = [{name = value, type = "u32[4]"}]
+[entry luna-scene::AssetId kind=component]
+summary = "The id of an asset entity, the same across files and sessions."
+details = "The id of an asset entity, the same across files and sessions: 50 bits, so JavaScript reads it exactly. Files and `asset.import` write it as 10 characters of lower-case Crockford base 32 (`7n6g68cgg2`). A scene's entity fields that point at an asset, or at a part below one, keep pointing at it by id when the scene is saved and loaded."
+fields = [{name = id, type = u64}]
+
+[entry luna-scene::Name kind=component]
+summary = "An entity's local name, a symbol unique among its siblings."
+details = "An entity's local name, a symbol unique among its siblings, so a path of names finds a part below an asset (`7n6g68cgg2:lid` in a JSON scene's entity field). Scenes keep it when saved and loaded; reflection shows it as a string."
+fields = [{name = name, type = u32}]
 
 [entry luna-scene::PrefabInstance kind=component]
 summary = "On the root of a prefab's copy: the prefab it was copied from."
@@ -77,7 +82,7 @@ fields = [{name = prefab, type = entity}]
 
 [entry luna.scene.v1.instantiate kind=api]
 summary = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies."
-details = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
+details = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies and the others at the same entities as before; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
 params = [{name = prefab, type = entity}, {name = parent, type = entity}]
 returns = "luna-scene::Root"
 
