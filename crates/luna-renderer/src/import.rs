@@ -332,10 +332,10 @@ fn resample(src: &[f32], width: u32, height: u32, to: u32, along_x: bool) -> Vec
                 ((y * w + x) * 4) as usize
             };
             for c in 0..4 {
-                let sum = covered
+                let weighted = covered
                     .iter()
                     .map(|&(j, weight)| src[at(j, width) + c] * weight);
-                out[at(i, out_width) + c] = sum.sum();
+                out[at(i, out_width) + c] = weighted.sum();
             }
         }
     }
