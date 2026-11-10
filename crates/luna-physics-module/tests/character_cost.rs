@@ -25,7 +25,7 @@ fn scene(n: u32) -> App {
     let side = (n as f32).sqrt().ceil() as u32;
     for i in 0..n {
         let at = [3.0 * (i % side) as f32, 1000.0, 3.0 * (i / side) as f32];
-        create_character(&mut app.world, &json!({"position": at})).unwrap();
+        create_character(&mut app.registry, &json!({"position": at})).unwrap();
     }
     app
 }
@@ -40,7 +40,7 @@ fn per_character_us(n: u32) -> f64 {
     let app = scene(n);
     let mut steps = Vec::new();
     for frame in 0..FRAMES + 3 {
-        let mut physics = luna_physics_module::physics_of_mut(&app.world).unwrap();
+        let mut physics = luna_physics_module::physics_of_mut(&app.registry).unwrap();
         let start = Instant::now();
         physics.run_step(1.0 / 60.0, frame as u64);
         if frame >= 3 {

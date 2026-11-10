@@ -32,8 +32,8 @@ fn body(app: &mut App, shape: ShapeDesc, motion: MotionType, at: [f32; 3]) -> En
 
 fn body_with(app: &mut App, shape: ShapeDesc, rb: RigidBody, at: [f32; 3]) -> Entity {
     let t = Transform::from_translation(at);
-    let e = spawn_body(&mut app.world, shape, rb, t, Velocity::default()).unwrap();
-    sync_in(&mut app.world);
+    let e = spawn_body(&mut app.registry, shape, rb, t, Velocity::default()).unwrap();
+    sync_in(&mut app.registry);
     e
 }
 
@@ -129,7 +129,7 @@ fn raycast_reports_the_first_hit_and_honours_layers_and_sensors() {
     let mut sensor = RigidBody::new(None, MotionType::Static);
     sensor.sensor = true;
     let s = body_with(&mut app, sphere(1.0), sensor, [0.0, 5.0, 0.0]);
-    let w = &app.world;
+    let w = &app.registry;
 
     let hit = query_api::raycast(&api, w, &down([0.0, 10.0, 0.0])).unwrap();
     assert_eq!(hit.entity, Some(s), "sensors are hit by default");
@@ -169,14 +169,14 @@ fn raycast_reports_the_first_hit_and_honours_layers_and_sensors() {
 fn shape_cast_sweeps_a_shape_entity_or_a_primitive() {
     let (mut app, api) = app();
     let g = ground(&mut app);
-    let ball = sphere(0.25).spawn(&mut app.world).unwrap();
+    let ball = sphere(0.25).spawn(&mut app.registry).unwrap();
     let cast = ShapeQuery {
         shape: Some(ball),
         position: [0.0, 10.0, 0.0],
         direction: [0.0, -20.0, 0.0],
         ..Default::default()
     };
-    let hit = query_api::shape_cast(&api, &app.world, &cast).unwrap();
+    let hit = query_api::shape_cast(&api, &app.registry, &cast).unwrap();
     assert_eq!(hit.entity, Some(g));
     // The ball's bottom touches the ground top after 9.75 m of 20.
     assert!((hit.fraction - 9.75 / 20.0).abs() < 1e-3, "{hit:?}");
@@ -186,14 +186,14 @@ fn shape_cast_sweeps_a_shape_entity_or_a_primitive() {
         size: [0.25, 0.0, 0.0],
         ..cast
     };
-    let same = query_api::shape_cast(&api, &app.world, &primitive).unwrap();
+    let same = query_api::shape_cast(&api, &app.registry, &primitive).unwrap();
     assert!((same.fraction - hit.fraction).abs() < 1e-5);
     let not_a_shape = ShapeQuery {
         shape: Some(g),
         ..cast
     };
     assert_eq!(
-        query_api::shape_cast(&api, &app.world, &not_a_shape),
+        query_api::shape_cast(&api, &app.registry, &not_a_shape),
         Err(NOT_FOUND)
     );
 }
@@ -203,7 +203,7 @@ fn overlaps_list_entities_in_id_order_and_honour_the_filter() {
     let (mut app, api) = app();
     let g = ground(&mut app);
     let b = body(&mut app, sphere(0.5), MotionType::Dynamic, [3.0, 2.0, 0.0]);
-    let w = &app.world;
+    let w = &app.registry;
     let at = PointQuery {
         point: [3.0, 2.2, 0.0],
         ..Default::default()
@@ -245,7 +245,7 @@ fn overlaps_report_the_total_beyond_what_they_hold() {
         size: [30.0, 1.0, 1.0],
         ..Default::default()
     };
-    let o = query_api::overlap_shape(&api, &app.world, &all).unwrap();
+    let o = query_api::overlap_shape(&api, &app.registry, &all).unwrap();
     assert_eq!((o.total, o.count), (20, 16));
     let ids: Vec<u64> = o.entities.iter().map(|e| e.unwrap().to_bits()).collect();
     assert!(ids.is_sorted());
@@ -262,16 +262,16 @@ fn contacts_of_a_resting_ball_name_the_ground_with_its_weight() {
     for _ in 0..30 {
         app.update();
     }
-    let c = query_api::contacts_of(&api, &app.world, &BodyRef { entity: Some(b) }).unwrap();
+    let c = query_api::contacts_of(&api, &app.registry, &BodyRef { entity: Some(b) }).unwrap();
     assert_eq!((c.total, c.count, c.other[0]), (1, 1, Some(g)));
     assert!((c.normal[0][1] - 1.0).abs() < 1e-3, "{c:?}");
     assert!(c.point[0][1].abs() < 0.05, "{c:?}");
     // The ground holds 10 kg up against gravity for one 1/60 s step.
     assert!((c.impulse[0] - 10.0 * 9.81 / 60.0).abs() < 0.2, "{c:?}");
-    let on_ground = query_api::contacts_of(&api, &app.world, &BodyRef { entity: Some(g) });
+    let on_ground = query_api::contacts_of(&api, &app.registry, &BodyRef { entity: Some(g) });
     assert_eq!(on_ground.unwrap().total, 0, "a static body is never awake");
     assert_eq!(
-        query_api::contacts_of(&api, &app.world, &BodyRef { entity: None }),
+        query_api::contacts_of(&api, &app.registry, &BodyRef { entity: None }),
         Err(NOT_FOUND)
     );
 }
@@ -280,15 +280,15 @@ fn contacts_of_a_resting_ball_name_the_ground_with_its_weight() {
 fn get_body_reports_the_live_body() {
     let (mut app, api) = app();
     let b = body(&mut app, sphere(0.5), MotionType::Dynamic, [1.0, 2.0, 3.0]);
-    let info = query_api::get_body(&api, &app.world, &BodyRef { entity: Some(b) }).unwrap();
+    let info = query_api::get_body(&api, &app.registry, &BodyRef { entity: Some(b) }).unwrap();
     assert_eq!(info.motion_type, MotionType::Dynamic as u32);
     assert_eq!(info.position, [1.0, 2.0, 3.0]);
     assert_eq!(info.active, 1);
     assert!((info.mass - 523.6).abs() < 0.1);
-    let shape = app.world.get::<RigidBody>(b).unwrap().shape;
+    let shape = app.registry.get::<RigidBody>(b).unwrap().shape;
     assert_eq!(info.shape, shape);
     assert_eq!(
-        query_api::get_body(&api, &app.world, &BodyRef { entity: shape }),
+        query_api::get_body(&api, &app.registry, &BodyRef { entity: shape }),
         Err(NOT_FOUND)
     );
 }
@@ -296,9 +296,9 @@ fn get_body_reports_the_live_body() {
 #[test]
 fn forces_torques_and_impulses_push_dynamic_bodies() {
     let (mut app, api) = app();
-    luna_physics_module::physics_of_mut(&app.world)
+    luna_physics_module::physics_of_mut(&app.registry)
         .unwrap()
-        .world
+        .registry
         .set_gravity(Default::default());
     let mut rb = RigidBody::new(None, MotionType::Dynamic);
     rb.mass = 1.0;
@@ -309,16 +309,16 @@ fn forces_torques_and_impulses_push_dynamic_bodies() {
         vector,
         ..Default::default()
     };
-    let v = query_api::apply_impulse(&api, &mut app.world, &push([2.0, 0.0, 0.0])).unwrap();
+    let v = query_api::apply_impulse(&api, &mut app.registry, &push([2.0, 0.0, 0.0])).unwrap();
     assert!((v.linear[0] - 2.0).abs() < 1e-4);
-    assert_eq!(app.world.get::<Velocity>(a).unwrap().linear, v.linear);
+    assert_eq!(app.registry.get::<Velocity>(a).unwrap().linear, v.linear);
     // 60 N on 1 kg for one 1/60 s step adds 1 m/s.
-    query_api::add_force(&api, &mut app.world, &push([0.0, 60.0, 0.0])).unwrap();
-    query_api::add_torque(&api, &mut app.world, &push([0.0, 0.0, 6.0])).unwrap();
-    luna_physics_module::physics_of_mut(&app.world)
+    query_api::add_force(&api, &mut app.registry, &push([0.0, 60.0, 0.0])).unwrap();
+    query_api::add_torque(&api, &mut app.registry, &push([0.0, 0.0, 6.0])).unwrap();
+    luna_physics_module::physics_of_mut(&app.registry)
         .unwrap()
         .run_step(1.0 / 60.0, 1);
-    let info = query_api::get_body(&api, &app.world, &BodyRef { entity: Some(a) }).unwrap();
+    let info = query_api::get_body(&api, &app.registry, &BodyRef { entity: Some(a) }).unwrap();
     assert!((info.linear_velocity[1] - 1.0).abs() < 1e-3, "{info:?}");
     assert!(info.angular_velocity[2] > 0.1, "{info:?}");
 
@@ -328,11 +328,11 @@ fn forces_torques_and_impulses_push_dynamic_bodies() {
         ..push([1.0, 0.0, 0.0])
     };
     assert_eq!(
-        query_api::apply_impulse(&api, &mut app.world, &p),
+        query_api::apply_impulse(&api, &mut app.registry, &p),
         Err(INVALID)
     );
     assert_eq!(
-        query_api::add_force(&api, &app.world, &push([1.0, 0.0, 0.0])),
+        query_api::add_force(&api, &app.registry, &push([1.0, 0.0, 0.0])),
         Err(WRONG_PHASE),
         "pushes need exclusive code"
     );
@@ -343,7 +343,7 @@ fn chunk_entries_answer_from_many_threads_at_once() {
     use rayon::prelude::*;
     let (mut app, api) = app();
     let g = ground(&mut app);
-    let w = &app.world;
+    let w = &app.registry;
     let hits: Vec<Option<Entity>> = (0..256)
         .into_par_iter()
         .map(|i| {

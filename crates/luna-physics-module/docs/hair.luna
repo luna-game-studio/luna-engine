@@ -19,7 +19,7 @@ fields = [
 code = """
     import { PhysicsHair } from "luna.physics_hair";
     import { Transform } from "luna.scene";
-    return luna.world.spawn([
+    return luna.registry.spawn([
       [Transform, { translation: [0, 2, 0] }],
       [PhysicsHair, { strands: 128, segments: 8, length: 0.3, radius: 0.1 }],
     ]);
@@ -28,7 +28,7 @@ code = """
 [example lang=eval title="Remove the hair from every head that has some"]
 code = """
     import { PhysicsHair } from "luna.physics_hair";
-    const heads = luna.world.query(PhysicsHair);
-    for (const e of heads) luna.world.remove(e, PhysicsHair);
+    const heads = luna.registry.query(PhysicsHair);
+    for (const e of heads) luna.registry.remove(e, PhysicsHair);
     return heads;
     """

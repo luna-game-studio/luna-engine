@@ -51,7 +51,7 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 
 /// A head with hair from `args` (see `create_hair`), as entity bits.
 fn hair(app: &mut App, args: Value) -> Value {
-    json!(create_hair(&mut app.world, &args).unwrap().to_bits())
+    json!(create_hair(&mut app.registry, &args).unwrap().to_bits())
 }
 
 fn run(app: &mut App, frames: u32) {
@@ -95,11 +95,11 @@ fn without_a_gpu_the_hair_exists_but_says_why_it_is_not_simulated() {
         (json!({"entity": 999}), "entity"),
         (json!({"colour": "red"}), "colour"),
     ] {
-        let err = create_hair(&mut app.world, &args).unwrap_err();
+        let err = create_hair(&mut app.registry, &args).unwrap_err();
         assert!(err.contains(what), "{err}");
     }
     let head = Entity::from_bits(e.as_u64().unwrap()).unwrap();
-    app.world.remove::<PhysicsHair>(head);
+    app.registry.remove::<PhysicsHair>(head);
     assert!(
         app.invoke("physics_hair.get", json!({"entity": e}))
             .is_err()
@@ -151,7 +151,7 @@ fn hangs_and_follows(backend: Backend) {
     }
 
     let e = Entity::from_bits(head.as_u64().unwrap()).unwrap();
-    app.world.get_mut::<Transform>(e).unwrap().translation = [2.0, 1.5, 0.0];
+    app.registry.get_mut::<Transform>(e).unwrap().translation = [2.0, 1.5, 0.0];
     run(&mut app, 60);
     let info = invoke(&mut app, "physics_hair.get", json!({"entity": head}));
     assert!(f(&info["bounds_min"][0]) > 2.0 - 0.5, "{info}");
@@ -160,8 +160,8 @@ fn hangs_and_follows(backend: Backend) {
 /// The entities with component `T`.
 fn count<T: luna_ecs::Component>(app: &mut App) -> usize {
     let mut n = 0;
-    let mut query = app.world.query::<&T>();
-    query.for_each(&mut app.world, |_| n += 1);
+    let mut query = app.registry.query::<&T>();
+    query.for_each(&mut app.registry, |_| n += 1);
     n
 }
 
@@ -222,7 +222,7 @@ fn hair_rests_on_a_box_floor() {
 fn hair_app(frames: u32) -> Option<(App, Entity)> {
     let mut app = app(Backend::WebGpu)?;
     let args = json!({"position": [0.0, 1.5, 0.0], "strands": 24, "segments": 8});
-    let head = create_hair(&mut app.world, &args).unwrap();
+    let head = create_hair(&mut app.registry, &args).unwrap();
     run(&mut app, frames);
     Some((app, head))
 }
@@ -237,12 +237,12 @@ fn hair_advances_once_per_fixed_step() {
     let Some((mut app, head)) = hair_app(1) else {
         return;
     };
-    let core = app.world.singleton(CORE);
+    let core = app.registry.singleton(CORE);
     let frame = Time {
         delta: 0.05,
         ..Time::default()
     };
-    app.world.insert(core, (frame,));
+    app.registry.insert(core, (frame,));
     app.update();
     assert_eq!(
         frames(&mut app, head),
@@ -262,8 +262,8 @@ fn disabling_and_enabling_the_hair_module_continues_the_simulation_bit_identical
     run(&mut app, 30);
     let (mut straight, _) = hair_app(60).unwrap();
     assert_eq!(frames(&mut app, head), 60.0);
-    let a = hair_state(&mut app.world, head).unwrap();
-    let b = hair_state(&mut straight.world, head).unwrap();
+    let a = hair_state(&mut app.registry, head).unwrap();
+    let b = hair_state(&mut straight.registry, head).unwrap();
     assert!(a == b, "the hair diverged after disable and enable");
 }
 
@@ -275,10 +275,10 @@ fn restoring_a_saved_physics_state_rewinds_the_hair_bit_identically() {
     };
     invoke(&mut app, "physics.state.save", json!({"name": "s"}));
     run(&mut app, 30);
-    let first = hair_state(&mut app.world, head).unwrap();
+    let first = hair_state(&mut app.registry, head).unwrap();
     invoke(&mut app, "physics.state.restore", json!({"name": "s"}));
     run(&mut app, 30);
-    let again = hair_state(&mut app.world, head).unwrap();
+    let again = hair_state(&mut app.registry, head).unwrap();
     assert_eq!(frames(&mut app, head), 60.0);
     assert!(first == again, "the rewound hair diverged");
 }
@@ -291,17 +291,17 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
     };
     // A mesh and a light in the scene too (wgpu refuses frames without them).
     let api = app.api(PROCEDURAL).unwrap();
-    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 2 });
     let mesh = made.unwrap().mesh;
     let at = Transform::from_translation([0.0, 0.0, -5.0]);
-    app.world.spawn((
+    app.registry.spawn((
         at,
         MeshInstance {
             mesh,
             material: None,
         },
     ));
-    app.world.spawn((DirectionalLight {
+    app.registry.spawn((DirectionalLight {
         direction: [0.0, -1.0, 0.0],
         color: [1.0; 3],
         illuminance: 3.0,

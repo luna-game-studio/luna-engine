@@ -26,17 +26,17 @@ code = """
     import { codec, RigidBody } from "luna.physics";
     import { Transform } from "luna.scene";
     const shape = (text) => {
-      const s = luna.world.spawn([]);
-      luna.world.setBlob(s, blob("luna-scene::value"), utf8(text));
+      const s = luna.registry.spawn([]);
+      luna.registry.setBlob(s, blob("luna-scene::value"), utf8(text));
       luna.api(codec).decode({ entity: s, blob: blob("luna-physics-module::shape").id });
       return s;
     };
     const box = shape("{kind = box, half_extents = (10, 0.5, 10)}");
-    const ground = luna.world.spawn([[Transform, { translation: [0, -0.5, 0] }], [RigidBody, { shape: box, motion_type: 0, layer: 0 }]]);
+    const ground = luna.registry.spawn([[Transform, { translation: [0, -0.5, 0] }], [RigidBody, { shape: box, motion_type: 0, layer: 0 }]]);
     const sphere = shape("{kind = sphere, radius = 0.5}");
-    const ball = luna.world.spawn([[Transform, { translation: [0, 4, 0] }], [RigidBody, { shape: sphere }]]);
-    luna.world.attach(box, ground);
-    luna.world.attach(sphere, ball);
+    const ball = luna.registry.spawn([[Transform, { translation: [0, 4, 0] }], [RigidBody, { shape: sphere }]]);
+    luna.registry.attach(box, ground);
+    luna.registry.attach(sphere, ball);
     return { ground, ball };
     """
 
@@ -164,25 +164,25 @@ code = """
     import { blob } from "luna";
     import { codec, RigidBody, Velocity } from "luna.physics";
     import { Transform } from "luna.scene";
-    const shape = luna.world.spawn([]);
+    const shape = luna.registry.spawn([]);
     const text = "{kind = box, half_extents = (0.5, 0.5, 0.5)}";
-    luna.world.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    luna.registry.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
     luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
-    const box = luna.world.spawn([
+    const box = luna.registry.spawn([
       [Transform, { translation: [0, 5, 0] }],
       [RigidBody, { shape, motion_type: 2, mass: 1 }],
       [Velocity, {}],
     ]);
-    luna.world.attach(shape, box);
+    luna.registry.attach(shape, box);
     return box;
     """
 
 [example lang=eval title="Remove a body: despawn its entity (its shape, a child, goes with it)"]
 code = """
     import { RigidBody } from "luna.physics";
-    const body = luna.world.query(RigidBody)[0];
-    luna.world.despawn(body);
-    return luna.world.get(body, RigidBody) === undefined;
+    const body = luna.registry.query(RigidBody)[0];
+    luna.registry.despawn(body);
+    return luna.registry.get(body, RigidBody) === undefined;
     """
 
 [entry luna-physics-module::PhysicsSettings kind=component]
@@ -206,15 +206,15 @@ fields = [
 [example lang=eval title="Moon gravity and eight velocity iterations; the next fixed step takes them"]
 code = """
     import { PhysicsSettings } from "luna.physics";
-    const physics = luna.world.singleton("luna.physics");
-    luna.world.set(physics, PhysicsSettings, { gravity: [0, -1.62, 0], num_velocity_steps: 8 });
-    return luna.world.get(physics, PhysicsSettings);
+    const physics = luna.registry.singleton("luna.physics");
+    luna.registry.set(physics, PhysicsSettings, { gravity: [0, -1.62, 0], num_velocity_steps: 8 });
+    return luna.registry.get(physics, PhysicsSettings);
     """
 
 [example lang=eval title="Pause the simulation: fixed steps go on without it, physics.step still advances it"]
 code = """
     import { PhysicsSettings } from "luna.physics";
-    luna.world.set(luna.world.singleton("luna.physics"), PhysicsSettings, { paused: true });
+    luna.registry.set(luna.registry.singleton("luna.physics"), PhysicsSettings, { paused: true });
     return luna.invoke("physics.stats", {});
     """
 
@@ -277,9 +277,9 @@ fields = [
 [example lang=eval title="Draw the bodies with their bounding boxes and the contacts, colored by sleep state"]
 code = """
     import { PhysicsDebugSettings } from "luna.physics";
-    const physics = luna.world.singleton("luna.physics");
-    luna.world.set(physics, PhysicsDebugSettings, { enabled: true, bounding_boxes: true, contacts: true, shape_color: 3 });
-    return luna.world.get(physics, PhysicsDebugSettings).enabled;
+    const physics = luna.registry.singleton("luna.physics");
+    luna.registry.set(physics, PhysicsDebugSettings, { enabled: true, bounding_boxes: true, contacts: true, shape_color: 3 });
+    return luna.registry.get(physics, PhysicsDebugSettings).enabled;
     """
 
 [entry luna-physics-module::PhysicsGroupFilter kind=component]
@@ -291,11 +291,11 @@ fields = [{name = handle, type = u32}, {name = sub_groups, type = u32}]
 code = """
     import { blob } from "luna";
     import { PhysicsGroupFilter } from "luna.physics";
-    const taken = luna.world.query(PhysicsGroupFilter).map((e) => luna.world.get(e, PhysicsGroupFilter).handle);
+    const taken = luna.registry.query(PhysicsGroupFilter).map((e) => luna.registry.get(e, PhysicsGroupFilter).handle);
     const handle = Math.max(-1, ...taken) + 1;
-    const table = luna.world.spawn([[PhysicsGroupFilter, { handle, sub_groups: 4 }]]);
-    luna.world.setBlob(table, blob("luna-physics-module::group_filter_pairs"), new Uint32Array([0, 1]));
-    luna.world.attach(table, luna.world.singleton("luna.physics"));
+    const table = luna.registry.spawn([[PhysicsGroupFilter, { handle, sub_groups: 4 }]]);
+    luna.registry.setBlob(table, blob("luna-physics-module::group_filter_pairs"), new Uint32Array([0, 1]));
+    luna.registry.attach(table, luna.registry.singleton("luna.physics"));
     return handle;
     """
 
@@ -312,9 +312,9 @@ fields = [{name = linear, type = "f32[3]"}, {name = angular, type = "f32[3]"}]
 [example lang=eval title="Set a body's velocity; the next fixed step takes it"]
 code = """
     import { RigidBody, Velocity } from "luna.physics";
-    const body = luna.world.query(RigidBody, Velocity).find((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    luna.world.set(body, Velocity, { linear: [0, 5, 0], angular: [0, 0, 0] });
-    return luna.world.get(body, Velocity);
+    const body = luna.registry.query(RigidBody, Velocity).find((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    luna.registry.set(body, Velocity, { linear: [0, 5, 0], angular: [0, 0, 0] });
+    return luna.registry.get(body, Velocity);
     """
 
 [entry luna-physics-module::PhysicsJoint kind=component]
@@ -334,9 +334,9 @@ fields = [
 code = """
     import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
     import { Transform } from "luna.scene";
-    const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    const at = luna.world.get(a, Transform).translation;
-    const joint = luna.world.spawn([
+    const [a, b] = luna.registry.query(RigidBody).filter((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    const at = luna.registry.get(a, Transform).translation;
+    const joint = luna.registry.spawn([
       [PhysicsJoint, { body1: a, body2: b, enabled: true }],
       [PointJoint, { point1: at, point2: at }],
     ]);
@@ -346,25 +346,25 @@ code = """
 [example lang=eval title="Every joint entity with the bodies it joins"]
 code = """
     import { PhysicsJoint } from "luna.physics";
-    return luna.world.query(PhysicsJoint).map((e) => ({ entity: e, ...luna.world.get(e, PhysicsJoint) }));
+    return luna.registry.query(PhysicsJoint).map((e) => ({ entity: e, ...luna.registry.get(e, PhysicsJoint) }));
     """
 
 [example lang=eval title="Remove a joint: despawn its entity"]
 code = """
     import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
-    const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
-    luna.world.despawn(joint);
-    return luna.world.query(PhysicsJoint).includes(joint);
+    const [a, b] = luna.registry.query(RigidBody).filter((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    const joint = luna.registry.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
+    luna.registry.despawn(joint);
+    return luna.registry.query(PhysicsJoint).includes(joint);
     """
 
 [example lang=eval title="Switch a joint off; the bodies move freely until it is on again"]
 code = """
     import { PhysicsJoint, PointJoint, RigidBody } from "luna.physics";
-    const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
-    luna.world.set(joint, PhysicsJoint, { enabled: false });
-    return luna.world.get(joint, PhysicsJoint).enabled;
+    const [a, b] = luna.registry.query(RigidBody).filter((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    const joint = luna.registry.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [PointJoint, {}]]);
+    luna.registry.set(joint, PhysicsJoint, { enabled: false });
+    return luna.registry.get(joint, PhysicsJoint).enabled;
     """
 
 [entry luna-physics-module::JointState kind=component]
@@ -375,9 +375,9 @@ fields = [{name = status, type = u32}]
 [example lang=eval title="A joint's bodies, switch, settings and state"]
 code = """
     import { HingeJoint, JointState, PhysicsJoint, RigidBody } from "luna.physics";
-    const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    const joint = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
-    return { joint: luna.world.get(joint, PhysicsJoint), hinge: luna.world.get(joint, HingeJoint), state: luna.world.get(joint, JointState) };
+    const [a, b] = luna.registry.query(RigidBody).filter((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    const joint = luna.registry.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
+    return { joint: luna.registry.get(joint, PhysicsJoint), hinge: luna.registry.get(joint, HingeJoint), state: luna.registry.get(joint, JointState) };
     """
 
 [entry luna-physics-module::PointJoint kind=component]
@@ -435,10 +435,10 @@ fields = [
 [example lang=eval title="Drive a hinge's motor at 2 rad/s (motor_state 0 off, 1 velocity, 2 position)"]
 code = """
     import { HingeJoint, PhysicsJoint, RigidBody } from "luna.physics";
-    const [a, b] = luna.world.query(RigidBody).filter((e) => luna.world.get(e, RigidBody).motion_type === 2);
-    const hinge = luna.world.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
-    luna.world.set(hinge, HingeJoint, { motor_state: 1, target_angular_velocity: 2, motor_torque_limits: [-100, 100] });
-    return luna.world.get(hinge, HingeJoint).motor_state;
+    const [a, b] = luna.registry.query(RigidBody).filter((e) => luna.registry.get(e, RigidBody).motion_type === 2);
+    const hinge = luna.registry.spawn([[PhysicsJoint, { body1: a, body2: b, enabled: true }], [HingeJoint, {}]]);
+    luna.registry.set(hinge, HingeJoint, { motor_state: 1, target_angular_velocity: 2, motor_torque_limits: [-100, 100] });
+    return luna.registry.get(hinge, HingeJoint).motor_state;
     """
 
 [entry luna-physics-module::SliderJoint kind=component]
@@ -594,25 +594,25 @@ code = """
     import { blob } from "luna";
     import { codec, Character, CharacterInput } from "luna.physics";
     import { Transform } from "luna.scene";
-    const shape = luna.world.spawn([]);
+    const shape = luna.registry.spawn([]);
     const text = "{kind = capsule, half_height = 0.5, radius = 0.3}";
-    luna.world.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    luna.registry.setBlob(shape, blob("luna-scene::value"), Uint8Array.from(text, (c) => c.charCodeAt(0)));
     luna.api(codec).decode({ entity: shape, blob: blob("luna-physics-module::shape").id });
-    const character = luna.world.spawn([
+    const character = luna.registry.spawn([
       [Transform, { translation: [0, 1, 3] }],
       [Character, { shape }],
       [CharacterInput, {}],
     ]);
-    luna.world.attach(shape, character);
+    luna.registry.attach(shape, character);
     return character;
     """
 
 [example lang=eval title="Remove a character: despawn its entity"]
 code = """
     import { Character } from "luna.physics";
-    const character = luna.world.spawn([[Character, {}]]);
-    luna.world.despawn(character);
-    return luna.world.query(Character).includes(character);
+    const character = luna.registry.spawn([[Character, {}]]);
+    luna.registry.despawn(character);
+    return luna.registry.query(Character).includes(character);
     """
 
 [entry luna-physics-module::CharacterInput kind=component]
@@ -623,8 +623,8 @@ fields = [{name = velocity, type = "f32[3]"}, {name = jump, type = f32}]
 [example lang=eval title="Walk every character along +x at 2 m/s and jump at 4 m/s; the input stays until changed"]
 code = """
     import { Character, CharacterInput } from "luna.physics";
-    const moved = luna.world.query(Character);
-    for (const e of moved) luna.world.insert(e, CharacterInput, { velocity: [2, 0, 0], jump: 4 });
+    const moved = luna.registry.query(Character);
+    for (const e of moved) luna.registry.insert(e, CharacterInput, { velocity: [2, 0, 0], jump: 4 });
     return moved;
     """
 
@@ -644,7 +644,7 @@ fields = [
 code = """
     import { Character, CharacterState } from "luna.physics";
     import { Transform } from "luna.scene";
-    return luna.world.query(Character).map((e) => ({ entity: e, at: luna.world.get(e, Transform)?.translation, state: luna.world.get(e, CharacterState) }));
+    return luna.registry.query(Character).map((e) => ({ entity: e, at: luna.registry.get(e, Transform)?.translation, state: luna.registry.get(e, CharacterState) }));
     """
 
 [entry luna-physics-module::Vehicle kind=component]
@@ -655,8 +655,8 @@ fields = [{name = kind, type = u32}, {name = wheels, type = u32}]
 [example lang=eval title="Remove the vehicles: despawn each chassis, its wheels go with it"]
 code = """
     import { Vehicle } from "luna.physics";
-    const gone = luna.world.query(Vehicle);
-    for (const e of gone) luna.world.despawn(e);
+    const gone = luna.registry.query(Vehicle);
+    for (const e of gone) luna.registry.despawn(e);
     return gone;
     """
 
@@ -673,8 +673,8 @@ fields = [
 [example lang=eval title="Full throttle and a little right on every vehicle (forward and right in -1..1, brakes in 0..1)"]
 code = """
     import { Vehicle, VehicleInput } from "luna.physics";
-    const driven = luna.world.query(Vehicle);
-    for (const e of driven) luna.world.insert(e, VehicleInput, { forward: 1, right: 0.2, brake: 0, hand_brake: 0 });
+    const driven = luna.registry.query(Vehicle);
+    for (const e of driven) luna.registry.insert(e, VehicleInput, { forward: 1, right: 0.2, brake: 0, hand_brake: 0 });
     return driven;
     """
 
@@ -691,13 +691,13 @@ fields = [
 code = """
     import { Vehicle, VehicleState, WheelState } from "luna.physics";
     import { Hierarchy } from "luna.core";
-    return luna.world.query(Vehicle).map((e) => {
+    return luna.registry.query(Vehicle).map((e) => {
       const wheels = [];
-      for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
-        const w = luna.world.get(c, WheelState);
+      for (let c = luna.registry.get(e, Hierarchy)?.first_child; c; c = luna.registry.get(c, Hierarchy).next_sibling) {
+        const w = luna.registry.get(c, WheelState);
         if (w) wheels.push(w);
       }
-      return { entity: e, state: luna.world.get(e, VehicleState), wheels };
+      return { entity: e, state: luna.registry.get(e, VehicleState), wheels };
     });
     """
 
@@ -716,9 +716,9 @@ code = """
     import { blob } from "luna";
     import { SoftBody, SoftBodyState } from "luna.physics";
     const vertices = blob("luna-physics-module::vertices");
-    return luna.world.query(SoftBody).map((e) => {
-      const bytes = luna.world.blob(e, vertices);
-      return { entity: e, state: luna.world.get(e, SoftBodyState), vertices: bytes ? bytes.length / 12 : 0 };
+    return luna.registry.query(SoftBody).map((e) => {
+      const bytes = luna.registry.blob(e, vertices);
+      return { entity: e, state: luna.registry.get(e, SoftBodyState), vertices: bytes ? bytes.length / 12 : 0 };
     });
     """
 
@@ -727,16 +727,16 @@ code = """
     import { blob } from "luna";
     import { SoftBody } from "luna.physics";
     const pins = blob("luna-physics-module::soft_pins");
-    const pinned = luna.world.query(SoftBody);
-    for (const e of pinned) luna.world.setBlob(e, pins, new Uint32Array([0, 15]));
+    const pinned = luna.registry.query(SoftBody);
+    for (const e of pinned) luna.registry.setBlob(e, pins, new Uint32Array([0, 15]));
     return pinned;
     """
 
 [example lang=eval title="Remove the soft bodies: despawn their entities"]
 code = """
     import { SoftBody } from "luna.physics";
-    const gone = luna.world.query(SoftBody);
-    for (const e of gone) luna.world.despawn(e);
+    const gone = luna.registry.query(SoftBody);
+    for (const e of gone) luna.registry.despawn(e);
     return gone;
     """
 
@@ -750,21 +750,21 @@ code = """
     import { Ragdoll, RagdollPart, RagdollState } from "luna.physics";
     import { Transform } from "luna.scene";
     import { Hierarchy } from "luna.core";
-    return luna.world.query(Ragdoll).map((e) => {
+    return luna.registry.query(Ragdoll).map((e) => {
       const parts = [];
-      for (let c = luna.world.get(e, Hierarchy)?.first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
-        const p = luna.world.get(c, RagdollPart);
-        if (p) parts.push({ entity: c, joint: p.joint, at: luna.world.get(c, Transform)?.translation });
+      for (let c = luna.registry.get(e, Hierarchy)?.first_child; c; c = luna.registry.get(c, Hierarchy).next_sibling) {
+        const p = luna.registry.get(c, RagdollPart);
+        if (p) parts.push({ entity: c, joint: p.joint, at: luna.registry.get(c, Transform)?.translation });
       }
-      return { entity: e, state: luna.world.get(e, RagdollState), parts };
+      return { entity: e, state: luna.registry.get(e, RagdollState), parts };
     });
     """
 
 [example lang=eval title="Remove the ragdolls: despawn each root, its parts go with it"]
 code = """
     import { Ragdoll } from "luna.physics";
-    const gone = luna.world.query(Ragdoll);
-    for (const e of gone) luna.world.despawn(e);
+    const gone = luna.registry.query(Ragdoll);
+    for (const e of gone) luna.registry.despawn(e);
     return gone;
     """
 
@@ -786,7 +786,7 @@ fields = [
 [example lang=eval title="The object layer table on the luna.physics singleton: which layers collide"]
 code = """
     import { PhysicsLayerTable } from "luna.physics";
-    const t = luna.world.get(luna.world.singleton("luna.physics"), PhysicsLayerTable);
+    const t = luna.registry.get(luna.registry.singleton("luna.physics"), PhysicsLayerTable);
     const collide = [];
     for (let a = 0; a < t.count; a++) for (let b = a; b < t.count; b++) if (t.collides[a] & (1 << b)) collide.push([a, b]);
     return { layers: t.count, static_only: t.static_only, collide };
@@ -795,13 +795,13 @@ code = """
 [example lang=eval title="Add layer 2, which collides with layer 1 and itself"]
 code = """
     import { PhysicsLayerTable } from "luna.physics";
-    const physics = luna.world.singleton("luna.physics");
-    const t = luna.world.get(physics, PhysicsLayerTable);
+    const physics = luna.registry.singleton("luna.physics");
+    const t = luna.registry.get(physics, PhysicsLayerTable);
     const collides = [...t.collides];
     collides[1] |= 1 << 2;
     collides[2] = (1 << 1) | (1 << 2);
-    luna.world.set(physics, PhysicsLayerTable, { count: Math.max(t.count, 3), collides });
-    return luna.world.get(physics, PhysicsLayerTable).count;
+    luna.registry.set(physics, PhysicsLayerTable, { count: Math.max(t.count, 3), collides });
+    return luna.registry.get(physics, PhysicsLayerTable).count;
     """
 
 [entry luna-physics-module::ContactEvent kind=channel]
@@ -1012,7 +1012,7 @@ returns = "luna-physics-module::BodyInfo"
 [example lang=eval title="The live body of an entity: pose, velocities, mass, layer, bounds"]
 code = """
     import { query, RigidBody } from "luna.physics";
-    const body = luna.world.query(RigidBody)[0];
+    const body = luna.registry.query(RigidBody)[0];
     const b = luna.api(query).get_body({ entity: body });
     return { body, position: b.position, linear_velocity: b.linear_velocity, active: b.active, layer: b.layer };
     """
@@ -1056,15 +1056,15 @@ returns = "luna-physics-module::Velocity"
 [example lang=eval title="Kick a dynamic body upwards; the new velocity comes back"]
 code = """
     import { query, RigidBody } from "luna.physics";
-    const body = luna.world.query(RigidBody).find((e) => luna.world.get(e, RigidBody).motion_type === 2);
+    const body = luna.registry.query(RigidBody).find((e) => luna.registry.get(e, RigidBody).motion_type === 2);
     return luna.api(query).apply_impulse({ entity: body, vector: [0, 5, 0] });
     """
 
 [entry luna-physics-module::PhysicsSavedState kind=component]
 summary = "A state saved by `physics.state.save` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `STATE_BLOB`."
-details = "A state saved by `physics.state.save` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `luna-physics-module::state` (and, with grooms, their states as `luna-physics-module::hair_state`). `name` is the name's symbol. Saving again under a name replaces its blob; `physics.state.restore` rolls the simulation back to it. Being World data, named states survive disabling the module and travel in World snapshots; the same blob sits on the singleton while the module is disabled, and after `physics.state.save` until the next step, so a World snapshot taken then continues bit for bit once restored."
+details = "A state saved by `physics.state.save` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `luna-physics-module::state` (and, with grooms, their states as `luna-physics-module::hair_state`). `name` is the name's symbol. Saving again under a name replaces its blob; `physics.state.restore` rolls the simulation back to it. Being Registry data, named states survive disabling the module and travel in Registry snapshots; the same blob sits on the singleton while the module is disabled, and after `physics.state.save` until the next step, so a Registry snapshot taken then continues bit for bit once restored."
 fields = [{name = name, type = u32}]
 
 [entry luna-physics-module::PhysicsCacheMark kind=component]
-summary = "On the `luna.physics` singleton while the module's cache was made from this World."
-details = "On the `luna.physics` singleton while the module's cache (the physics world and its objects) was made from this World. It is transient, so a World restore drops it, and the next sync-in makes the cache again from the restored components: exactly when the singleton holds the blob `luna-physics-module::state`, otherwise cold (deterministic, with the contact cache and warm starting empty)."
+summary = "On the `luna.physics` singleton while the module's cache was made from this Registry."
+details = "On the `luna.physics` singleton while the module's cache (the physics world and its objects) was made from this Registry. It is transient, so a Registry restore drops it, and the next sync-in makes the cache again from the restored components: exactly when the singleton holds the blob `luna-physics-module::state`, otherwise cold (deterministic, with the contact cache and warm starting empty)."

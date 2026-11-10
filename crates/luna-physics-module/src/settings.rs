@@ -1,7 +1,7 @@
-//! The simulation settings as World data: [`PhysicsSettings`] on the `luna.physics` singleton,
+//! The simulation settings as Registry data: [`PhysicsSettings`] on the `luna.physics` singleton,
 //! applied to the simulation at each sync-in.
 
-use luna_ecs::{World, component};
+use luna_ecs::{Registry, component};
 use luna_physics::math::Vec3A;
 use luna_physics::settings::PhysicsSettings as SimSettings;
 
@@ -124,12 +124,12 @@ impl PhysicsSettings {
 
 /// Applies the singleton's [`PhysicsSettings`] when they differ from those last applied; a
 /// missing component is put back with the running settings.
-pub(crate) fn sync(world: &mut World) {
-    let Some(single) = world.find_singleton(PHYSICS) else {
+pub(crate) fn sync(registry: &mut Registry) {
+    let Some(single) = registry.find_singleton(PHYSICS) else {
         return;
     };
-    let wanted = world.get::<PhysicsSettings>(single).copied();
-    let Some(mut physics) = crate::physics_of_mut(world) else {
+    let wanted = registry.get::<PhysicsSettings>(single).copied();
+    let Some(mut physics) = crate::physics_of_mut(registry) else {
         return;
     };
     match wanted {
@@ -142,7 +142,7 @@ pub(crate) fn sync(world: &mut World) {
             let s = PhysicsSettings::running(&physics);
             physics.settings = Some(s);
             drop(physics);
-            world.insert(single, (s,));
+            registry.insert(single, (s,));
         }
     }
 }

@@ -1,11 +1,11 @@
 //! The layer table on the `luna.physics` singleton, changed while the module runs: a new table
 //! rebuilds the world (through a byte copy of its bodies and state) so every body
-//! keeps its id and state. Collision group filter tables are World data here too.
+//! keeps its id and state. Collision group filter tables are Registry data here too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_physics::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use luna_platform::log;
 use serde_json::{Value, json};
@@ -17,15 +17,15 @@ use crate::{
 /// Replaces the layer table, rebuilding the world with every body, constraint and object kept,
 /// and writes it to the `luna.physics` singleton. Fails, changing nothing, when the table is
 /// invalid or a body is in a layer that would no longer exist or allow its motion type.
-pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), String> {
-    if crate::physics_of(world).is_none() {
+pub fn set_layers(registry: &mut Registry, layers: PhysicsLayerTable) -> Result<(), String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     layers.check()?;
-    sync_in(world);
-    let physics = crate::physics_of(world).unwrap();
+    sync_in(registry);
+    let physics = crate::physics_of(registry).unwrap();
     if let Some(b) = physics
-        .world
+        .registry
         .bodies()
         .iter()
         .find(|b| !layers.allows(b.object_layer() as u32, b.motion_type()))
@@ -37,71 +37,71 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
         ));
     }
     drop(physics);
-    let mut physics = crate::take_physics(world).unwrap();
+    let mut physics = crate::take_physics(registry).unwrap();
     physics.layers = layers;
     let mut rebuilt = WorldCopy::save(physics).restore()?;
     // What held a sleeping body up may no longer collide with it.
     let ids: Vec<_> = rebuilt
-        .world
+        .registry
         .bodies()
         .iter()
         .filter(|b| !b.is_static())
         .map(|b| b.id())
         .collect();
     rebuilt.world.activate_bodies(&ids);
-    crate::put_physics(world, rebuilt);
-    let single = world.singleton(PHYSICS);
-    if world.get::<PhysicsLayerTable>(single) != Some(&layers) {
-        world.insert(single, (layers,));
+    crate::put_physics(registry, rebuilt);
+    let single = registry.singleton(PHYSICS);
+    if registry.get::<PhysicsLayerTable>(single) != Some(&layers) {
+        registry.insert(single, (layers,));
     }
-    sync_out(world);
+    sync_out(registry);
     Ok(())
 }
 
 /// Applies the singleton's layer table when its change log has entries since the last look (and
 /// on the first look). A table that cannot be applied is logged and overwritten with the running
 /// layers; a removed one is put back.
-pub(crate) fn sync(world: &mut World) {
-    let Some(mut cursor) = crate::physics_of_mut(world).map(|mut p| p.layer_cursor.take()) else {
+pub(crate) fn sync(registry: &mut Registry) {
+    let Some(mut cursor) = crate::physics_of_mut(registry).map(|mut p| p.layer_cursor.take()) else {
         return;
     };
     let look = match &mut cursor {
-        Some(c) => world.read_changes(c).is_none_or(|log| !log.is_empty()),
+        Some(c) => registry.read_changes(c).is_none_or(|log| !log.is_empty()),
         None => {
-            let id = world.register::<PhysicsLayerTable>();
-            cursor = Some(world.track_changes(id));
+            let id = registry.register::<PhysicsLayerTable>();
+            cursor = Some(registry.track_changes(id));
             true
         }
     };
     let running = {
-        let mut physics = crate::physics_of_mut(world).unwrap();
+        let mut physics = crate::physics_of_mut(registry).unwrap();
         physics.layer_cursor = cursor;
         physics.layers
     };
     if !look {
         return;
     }
-    let single = world.singleton(PHYSICS);
-    match world.get::<PhysicsLayerTable>(single).copied() {
+    let single = registry.singleton(PHYSICS);
+    match registry.get::<PhysicsLayerTable>(single).copied() {
         Some(t) if t == running => {}
         Some(t) => {
-            if let Err(e) = set_layers(world, t) {
+            if let Err(e) = set_layers(registry, t) {
                 log::warn!(
                     "luna.physics: layer table not applied ({e}); keeping the running layers"
                 );
-                world.insert(single, (running,));
+                registry.insert(single, (running,));
             }
         }
         None => {
-            world.insert(single, (running,));
+            registry.insert(single, (running,));
         }
     }
 }
 
 /// The singleton's layer table.
-fn table(world: &mut World) -> PhysicsLayerTable {
-    let single = world.singleton(PHYSICS);
-    world
+fn table(registry: &mut Registry) -> PhysicsLayerTable {
+    let single = registry.singleton(PHYSICS);
+    registry
         .get::<PhysicsLayerTable>(single)
         .copied()
         .unwrap_or_default()
@@ -183,23 +183,23 @@ fn layers_arg(args: &Value, now: &PhysicsLayerTable) -> Result<PhysicsLayerTable
 
 /// The object layers and colliding pairs as JSON: `{layers: [{broad_phase, static_only}],
 /// collide: [[a, b], ...]}`.
-pub fn get_layers_json(world: &mut World) -> Result<Value, String> {
-    if crate::physics_of(world).is_none() {
+pub fn get_layers_json(registry: &mut Registry) -> Result<Value, String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
-    Ok(layers_json(&table(world)))
+    Ok(layers_json(&table(registry)))
 }
 
 /// Changes the layer table from JSON: `layers` (`[{broad_phase, static_only}]`, layer i is
 /// entry i), `collide` (every colliding `[layer, layer]` pair, replacing the table), `enable`
 /// and `disable` (one pair each); absent fields keep their value. Then as [`set_layers`].
 /// Returns the layers as [`get_layers_json`] does.
-pub fn set_layers_json(world: &mut World, args: &Value) -> Result<Value, String> {
-    if crate::physics_of(world).is_none() {
+pub fn set_layers_json(registry: &mut Registry, args: &Value) -> Result<Value, String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
-    let layers = layers_arg(args, &table(world))?;
-    set_layers(world, layers)?;
+    let layers = layers_arg(args, &table(registry))?;
+    set_layers(registry, layers)?;
     Ok(layers_json(&layers))
 }
 
@@ -231,13 +231,13 @@ pub(crate) struct GroupTable {
 
 type Tables = BTreeMap<u32, (u32, Vec<[u32; 2]>)>;
 
-/// The tables in the World by handle, as (sub groups, disabled pairs).
-fn read_tables(world: &mut World) -> Tables {
-    let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+/// The tables in the Registry by handle, as (sub groups, disabled pairs).
+fn read_tables(registry: &mut Registry) -> Tables {
+    let blob = registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
     let mut found: Vec<(Entity, PhysicsGroupFilter)> = Vec::new();
-    world
+    registry
         .query::<(Entity, &PhysicsGroupFilter)>()
-        .for_each(world, |(e, f)| found.push((e, *f)));
+        .for_each(registry, |(e, f)| found.push((e, *f)));
     found.sort_by_key(|(e, _)| e.to_bits());
     let mut tables = Tables::new();
     for (e, f) in found {
@@ -249,7 +249,7 @@ fn read_tables(world: &mut World) -> Tables {
             continue;
         }
         let n = f.sub_groups.clamp(1, 4096);
-        let words: Vec<u32> = (world.blob(e, blob).unwrap_or_default())
+        let words: Vec<u32> = (registry.blob(e, blob).unwrap_or_default())
             .as_chunks::<4>()
             .0
             .iter()
@@ -270,30 +270,30 @@ fn read_tables(world: &mut World) -> Tables {
 
 /// Reads the [`PhysicsGroupFilter`] tables when their change logs have entries since the last
 /// look (and on the first look), and gives live bodies naming a changed table its new filter.
-pub(crate) fn sync_group_filters(world: &mut World) {
-    let Some(mut cursors) = crate::physics_of_mut(world).map(|mut p| p.filter_cursors.take())
+pub(crate) fn sync_group_filters(registry: &mut Registry) {
+    let Some(mut cursors) = crate::physics_of_mut(registry).map(|mut p| p.filter_cursors.take())
     else {
         return;
     };
     let look = match &mut cursors {
         Some([tables, pairs]) => {
-            let a = (world.read_changes(tables)).is_none_or(|log| !log.is_empty());
-            let b = (world.read_changes(pairs)).is_none_or(|log| !log.is_empty());
+            let a = (registry.read_changes(tables)).is_none_or(|log| !log.is_empty());
+            let b = (registry.read_changes(pairs)).is_none_or(|log| !log.is_empty());
             a || b
         }
         None => {
-            let id = world.register::<PhysicsGroupFilter>();
-            let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
-            cursors = Some([world.track_changes(id), world.track_blob_changes(blob)]);
+            let id = registry.register::<PhysicsGroupFilter>();
+            let blob = registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
+            cursors = Some([registry.track_changes(id), registry.track_blob_changes(blob)]);
             true
         }
     };
-    crate::physics_of_mut(world).unwrap().filter_cursors = cursors;
+    crate::physics_of_mut(registry).unwrap().filter_cursors = cursors;
     if !look {
         return;
     }
-    let tables = read_tables(world);
-    let mut physics = crate::physics_of_mut(world).unwrap();
+    let tables = read_tables(registry);
+    let mut physics = crate::physics_of_mut(registry).unwrap();
     let mut old = std::mem::take(&mut physics.filters);
     let mut changed = Vec::new();
     for (handle, (sub_groups, pairs)) in tables {
@@ -335,7 +335,7 @@ pub(crate) fn sync_group_filters(world: &mut World) {
 /// `sub_groups` sub groups that all collide except the `disabled` pairs. Returns its handle for
 /// `RigidBody::group_filter`, one above every handle in use (0 for the first).
 pub fn add_group_filter(
-    world: &mut World,
+    registry: &mut Registry,
     sub_groups: u32,
     disabled: &[[u32; 2]],
 ) -> Result<u32, String> {
@@ -349,22 +349,22 @@ pub fn add_group_filter(
             "disabled pair [{a}, {b}] must name two different sub groups below {sub_groups}"
         ));
     }
-    if crate::physics_of(world).is_none() {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     let mut top: Option<u32> = None;
-    world
+    registry
         .query::<&PhysicsGroupFilter>()
-        .for_each(world, |f| top = top.max(Some(f.handle)));
+        .for_each(registry, |f| top = top.max(Some(f.handle)));
     let handle = top.map_or(0, |h| h.saturating_add(1));
-    let e = world.spawn((PhysicsGroupFilter { handle, sub_groups },));
-    let single = world.singleton(PHYSICS);
-    world
+    let e = registry.spawn((PhysicsGroupFilter { handle, sub_groups },));
+    let single = registry.singleton(PHYSICS);
+    registry
         .attach(e, single, None)
         .expect("a new entity attaches under a live one");
-    let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+    let blob = registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
     let bytes = disabled.iter().flatten().flat_map(|v| v.to_le_bytes());
-    world.set_blob(e, blob, bytes.collect::<Vec<u8>>());
-    sync_group_filters(world);
+    registry.set_blob(e, blob, bytes.collect::<Vec<u8>>());
+    sync_group_filters(registry);
     Ok(handle)
 }

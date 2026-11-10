@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use luna_ecs::{Entity, QueryState, World, component};
+use luna_ecs::{Entity, QueryState, Registry, component};
 use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
@@ -82,7 +82,7 @@ impl Default for DrawSettings {
 }
 
 /// Physics debug drawing's cache: the settings it last drew with, the line sets and batches it
-/// drew and the geometry it made. What it draws is the World's [`PhysicsDebugSettings`].
+/// drew and the geometry it made. What it draws is the Registry's [`PhysicsDebugSettings`].
 #[derive(Default)]
 pub struct PhysicsDebugDraw {
     pub(crate) settings: DrawSettings,
@@ -108,7 +108,7 @@ impl Drop for OverlayBatch {
 
 /// Draws into the renderer overlay.
 struct Overlay<'a> {
-    world: &'a mut World,
+    registry: &'a mut Registry,
     draw: DebugDraw,
     state: &'a mut PhysicsDebugDraw,
     camera: Option<Vec3A>,
@@ -120,7 +120,7 @@ fn v3(p: RVec3) -> glam::Vec3 {
 
 impl Overlay<'_> {
     fn batch(&mut self, vertices: Vec<DebugDrawVertex>, indices: &[u32]) -> Batch {
-        let id = spawn_debug_batch(self.world, &vertices, indices);
+        let id = spawn_debug_batch(self.registry, &vertices, indices);
         Arc::new(OverlayBatch {
             id,
             released: self.state.released.clone(),
@@ -218,11 +218,11 @@ impl DebugRenderer for Overlay<'_> {
 
 /// The position of the active camera, for choosing levels of detail.
 fn camera_position(
-    world: &mut World,
+    registry: &mut Registry,
     cameras: &mut QueryState<(&Transform, &Camera)>,
 ) -> Option<Vec3A> {
     let mut eye = None;
-    cameras.for_each(world, |(t, c)| {
+    cameras.for_each(registry, |(t, c)| {
         if eye.is_none() && c.active != 0 {
             eye = Some(Vec3A::from_array(t.translation));
         }
@@ -243,8 +243,8 @@ fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSett
 
 /// Despawns the line sets and batches debug drawing made and turns step drawing and traces off,
 /// once after it drew; the settings stay.
-pub(crate) fn release(world: &mut World) {
-    let Some(mut state) = crate::debug_draw_of_mut(world) else {
+pub(crate) fn release(registry: &mut Registry) {
+    let Some(mut state) = crate::debug_draw_of_mut(registry) else {
         return;
     };
     if !state.active {
@@ -255,39 +255,39 @@ pub(crate) fn release(world: &mut World) {
     state.cache = DebugGeometryCache::new();
     let mut gone: Vec<_> = state.released.lock().unwrap().drain(..).collect();
     gone.append(&mut state.sets);
-    if let Some(mut p) = crate::physics_of_mut(world) {
+    if let Some(mut p) = crate::physics_of_mut(registry) {
         if p.world.step_draw_settings().any() {
             p.world.set_step_draw_settings(StepDrawSettings::default());
         }
         set_character_traces(&mut p, CharacterVirtualTraceSettings::default());
     }
     for e in gone {
-        world.despawn(e);
+        registry.despawn(e);
     }
 }
 
 /// `PostUpdate`, after sync-out: writes what the singleton's [`PhysicsDebugSettings`] ask for
 /// into its line sets. Without the renderer's components (no `LineSet`) or while disabled it does
 /// nothing; turning it off (or removing the component) despawns its line sets and batches.
-pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Camera)>) {
-    if crate::debug_draw_of(world).is_none() {
+pub fn debug_draw(registry: &mut Registry, cameras: &mut QueryState<(&Transform, &Camera)>) {
+    if crate::debug_draw_of(registry).is_none() {
         return;
     }
-    let wanted = (world.find_singleton(PHYSICS))
-        .and_then(|p| world.get::<PhysicsDebugSettings>(p).copied())
+    let wanted = (registry.find_singleton(PHYSICS))
+        .and_then(|p| registry.get::<PhysicsDebugSettings>(p).copied())
         .filter(|s| s.enabled);
     let Some(wanted) = wanted else {
-        release(world);
+        release(registry);
         return;
     };
-    if world.component_id::<LineSet>().is_none() || crate::physics_of(world).is_none() {
+    if registry.component_id::<LineSet>().is_none() || crate::physics_of(registry).is_none() {
         return;
     }
-    let camera = camera_position(world, cameras);
-    let mut state = crate::take_debug_draw(world).unwrap();
+    let camera = camera_position(registry, cameras);
+    let mut state = crate::take_debug_draw(registry).unwrap();
     state.active = true;
-    let mut physics = crate::take_physics(world).unwrap();
-    let hairs = crate::hair::take_hairs(world);
+    let mut physics = crate::take_physics(registry).unwrap();
+    let hairs = crate::hair::take_hairs(registry);
     state.settings = wanted.to_draw();
     let s = state.settings;
     if physics.world.step_draw_settings() != s.step {
@@ -296,7 +296,7 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     set_character_traces(&mut physics, s.character_traces);
     let w = &physics.world;
     let mut r = Overlay {
-        world,
+        registry,
         draw: DebugDraw::default(),
         state: &mut state,
         camera,
@@ -344,14 +344,14 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     }
     r.next_frame();
     let draw = std::mem::take(&mut r.draw);
-    draw.write(world, &mut state.sets);
+    draw.write(registry, &mut state.sets);
     for e in state.released.lock().unwrap().drain(..) {
-        world.despawn(e);
+        registry.despawn(e);
     }
-    crate::put_physics(world, physics);
-    crate::put_debug_draw(world, state);
+    crate::put_physics(registry, physics);
+    crate::put_debug_draw(registry, state);
     if let Some(hairs) = hairs {
-        crate::hair::put_hairs(world, hairs);
+        crate::hair::put_hairs(registry, hairs);
     }
 }
 

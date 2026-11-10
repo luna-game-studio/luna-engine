@@ -3,7 +3,7 @@
 //! `CharacterInput` component and reporting a `CharacterState`. The entity's `Transform` is the
 //! character's position (the shape's center).
 
-use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, World, component};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, Registry, component};
 use luna_physics::body::{Activation, BodyId, MotionType};
 use luna_physics::character::{
     Character as RigidCharacter, CharacterSettings, CharacterVirtual, CharacterVirtualSettings,
@@ -196,8 +196,8 @@ fn supporting_volume(shape: &ShapeRef) -> Plane {
 /// Spawns a character from JSON (`kind` virtual or rigid, `shape`, `position`, `rotation`,
 /// `layer`, `max_slope_angle`, `mass`, `max_strength`, `friction`, `inner_body`,
 /// `stick_to_floor`, `step_up`) and makes it at once.
-pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, String> {
-    let Some(physics) = crate::physics_of(world) else {
+pub fn create_character(registry: &mut Registry, args: &Value) -> Result<Entity, String> {
+    let Some(physics) = crate::physics_of(registry) else {
         return Err("luna.physics is not running".into());
     };
     let f = Fields::new(Some(args), "")?;
@@ -249,7 +249,7 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
     }
     drop(physics);
     let shape = shape_desc.create()?;
-    let e = world.spawn((
+    let e = registry.spawn((
         Transform {
             translation: position.to_array(),
             rotation: rotation.to_array(),
@@ -258,12 +258,12 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
         CharacterInput::default(),
         CharacterState::default(),
     ));
-    c.shape = Some(spawn_owned_shape(world, &shape, e));
-    world.insert(e, (c,));
-    crate::sync_in(world);
-    if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::LIVE) {
-        world.despawn(e);
-        crate::sync_in(world);
+    c.shape = Some(spawn_owned_shape(registry, &shape, e));
+    registry.insert(e, (c,));
+    crate::sync_in(registry);
+    if registry.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::LIVE) {
+        registry.despawn(e);
+        crate::sync_in(registry);
         return Err("the physics world is full".into());
     }
     Ok(e)
@@ -271,7 +271,7 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
 
 /// Makes the character `c` describes for entity `e`, or says why it cannot.
 fn make(
-    world: &mut World,
+    registry: &mut Registry,
     physics: &mut Physics,
     e: Entity,
     c: &Character,
@@ -297,9 +297,9 @@ fn make(
         return Err(format!("layer {} takes no moving bodies", c.layer));
     }
     let shape = physics
-        .shape(world, c.shape)
+        .shape(registry, c.shape)
         .ok_or("`shape` names no entity holding a valid shape")?;
-    let t = world.get::<Transform>(e).copied().unwrap_or_default();
+    let t = registry.get::<Transform>(e).copied().unwrap_or_default();
     let (position, rotation) = (
         Vec3A::from_array(t.translation),
         Quat::from_array(t.rotation),
@@ -340,14 +340,14 @@ fn make(
             return Err("the physics world is full".into());
         }
         r.add_to_physics_system(w, Activation::Activate);
-        world.insert(
+        registry.insert(
             e,
             (PhysicsBody {
                 id: r.body_id().to_bits(),
             },),
         );
-        if world.get::<Velocity>(e).is_none() {
-            world.insert(e, (Velocity::default(),));
+        if registry.get::<Velocity>(e).is_none() {
+            registry.insert(e, (Velocity::default(),));
         }
         Kind::Rigid(r)
     };
@@ -374,34 +374,34 @@ pub(crate) struct CharacterSync {
     cursors: Option<[ChangeCursor; 2]>,
 }
 
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 /// Makes, remakes and removes characters from the `Character` components that changed since the
 /// last sync-in and those whose shape entity is in `edited` (sorted), in entity order; then takes
 /// the inputs written since and the teleports. Runs after the bodies were synced.
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics, edited: &[Entity]) {
+pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics, edited: &[Entity]) {
     let logged = match &mut physics.objects.character_sync.cursors {
-        Some([made, input]) => world
+        Some([made, input]) => registry
             .read_changes(made)
             .map(<[Entity]>::to_vec)
-            .zip(world.read_changes(input).map(<[Entity]>::to_vec)),
+            .zip(registry.read_changes(input).map(<[Entity]>::to_vec)),
         None => {
             let ids = [
-                world.register::<Character>(),
-                world.register::<CharacterInput>(),
+                registry.register::<Character>(),
+                registry.register::<CharacterInput>(),
             ];
-            physics.objects.character_sync.cursors = Some(ids.map(|id| world.track_changes(id)));
+            physics.objects.character_sync.cursors = Some(ids.map(|id| registry.track_changes(id)));
             None
         }
     };
     let (mut dirty, mut inputs) = logged.unwrap_or_else(|| {
         // Every character again; jumps written before are taken as written now.
         let mut all: Vec<Entity> = physics.objects.characters.keys().copied().collect();
-        world
+        registry
             .query::<(Entity, &Character)>()
-            .for_each(world, |(e, _)| all.push(e));
+            .for_each(registry, |(e, _)| all.push(e));
         (all.clone(), all)
     });
     dirty.extend(
@@ -410,7 +410,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics, edited: &[Entity
             .characters
             .iter()
             .filter(|(e, _)| {
-                world
+                registry
                     .get::<Character>(**e)
                     .and_then(|c| c.shape)
                     .is_some_and(|s| crate::listed(edited, s))
@@ -418,12 +418,12 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics, edited: &[Entity
             .map(|(e, _)| *e),
     );
     for e in sorted(dirty) {
-        sync_character(world, physics, e);
+        sync_character(registry, physics, e);
     }
     for e in sorted(std::mem::take(&mut inputs)) {
         if let (Some(c), Some(i)) = (
             physics.objects.characters.get_mut(&e),
-            world.get::<CharacterInput>(e),
+            registry.get::<CharacterInput>(e),
         ) {
             c.input = *i;
             c.jump = i.jump;
@@ -431,7 +431,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics, edited: &[Entity
     }
     let w = &mut physics.world;
     for (&e, c) in &mut physics.objects.characters {
-        let Some(t) = world.get::<Transform>(e) else {
+        let Some(t) = registry.get::<Transform>(e) else {
             continue;
         };
         if t.translation != c.written {
@@ -452,53 +452,53 @@ fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
 }
 
 /// Brings the character of `e` in line with its `Character` component.
-fn sync_character(world: &mut World, physics: &mut Physics, e: Entity) {
+fn sync_character(registry: &mut Registry, physics: &mut Physics, e: Entity) {
     let old = physics.objects.characters.remove(&e);
     if let Some(o) = &old {
         destroy(physics, o);
     }
-    let Some(c) = world
+    let Some(c) = registry
         .get::<Character>(e)
         .copied()
-        .filter(|_| !tagged(world, e))
+        .filter(|_| !tagged(registry, e))
     else {
-        if !world.contains(e) {
+        if !registry.contains(e) {
             return;
         }
-        if world.get::<CharacterState>(e).is_some() {
-            world.remove::<CharacterState>(e);
+        if registry.get::<CharacterState>(e).is_some() {
+            registry.remove::<CharacterState>(e);
         }
         let rigid = old.as_ref().filter(|o| matches!(o.kind, Kind::Rigid(_)));
         if let Some(o) = rigid
-            && world.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.body().to_bits())
+            && registry.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.body().to_bits())
         {
-            world.remove::<PhysicsBody>(e);
+            registry.remove::<PhysicsBody>(e);
         }
         return;
     };
-    let status = match make(world, physics, e, &c) {
+    let status = match make(registry, physics, e, &c) {
         Ok(mut made) => {
             // A character made again keeps its input and unused jump.
             if let Some(o) = &old {
                 (made.input, made.jump) = (o.input, o.jump);
-            } else if let Some(i) = world.get::<CharacterInput>(e) {
+            } else if let Some(i) = registry.get::<CharacterInput>(e) {
                 made.input = *i;
             }
             physics.objects.characters.insert(e, made);
             CharacterState::LIVE
         }
         Err(error) => {
-            if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID) {
+            if registry.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID) {
                 log::warn!("luna.physics: character {e:?} cannot be made: {error}");
             }
             CharacterState::INVALID
         }
     };
-    match world.get::<CharacterState>(e).map(|s| s.status) {
+    match registry.get::<CharacterState>(e).map(|s| s.status) {
         Some(s) if s == status => {}
-        Some(_) => world.get_mut::<CharacterState>(e).unwrap().status = status,
+        Some(_) => registry.get_mut::<CharacterState>(e).unwrap().status = status,
         None => {
-            world.insert(
+            registry.insert(
                 e,
                 (CharacterState {
                     status,
@@ -642,7 +642,7 @@ pub(crate) fn post_step(physics: &mut Physics) {
 
 /// Writes each character's `Transform` translation and `CharacterState` where they changed, so a
 /// character standing still is not written.
-pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
     for (&e, c) in &mut physics.objects.characters {
         let (state, body, normal, ground_velocity) = c.ground();
         let ground_entity = physics.world.body(body).map_or(0, |b| b.user_data());
@@ -659,11 +659,11 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
             ),
         };
         let position = position.to_array();
-        if world
+        if registry
             .get::<Transform>(e)
             .is_some_and(|t| t.translation != position)
         {
-            world.get_mut::<Transform>(e).unwrap().translation = position;
+            registry.get_mut::<Transform>(e).unwrap().translation = position;
         }
         c.written = position;
         let s = CharacterState {
@@ -675,8 +675,8 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
             contacts,
             status: CharacterState::LIVE,
         };
-        if world.get::<CharacterState>(e).is_some_and(|old| *old != s) {
-            *world.get_mut::<CharacterState>(e).unwrap() = s;
+        if registry.get::<CharacterState>(e).is_some_and(|old| *old != s) {
+            *registry.get_mut::<CharacterState>(e).unwrap() = s;
         }
     }
 }
@@ -711,12 +711,12 @@ pub(crate) fn restore_states(physics: &mut Physics, recorder: &mut StateRecorder
 
 /// Sets a character's input (see `CharacterInput`).
 pub fn move_character(
-    world: &mut World,
+    registry: &mut Registry,
     entity: Entity,
     velocity: [f32; 3],
     jump: f32,
 ) -> Result<(), String> {
-    let input = world
+    let input = registry
         .get_mut::<CharacterInput>(entity)
         .ok_or_else(|| format!("entity {} is not a character", entity.to_bits()))?;
     *input = CharacterInput { velocity, jump };
@@ -724,16 +724,16 @@ pub fn move_character(
 }
 
 /// A character as JSON: its `CharacterState`.
-pub fn character_info(world: &World, entity: Entity) -> Result<Value, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn character_info(registry: &Registry, entity: Entity) -> Result<Value, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let c = physics
         .objects
         .characters
         .get(&entity)
         .ok_or_else(|| format!("entity {} is not a character", entity.to_bits()))?;
-    let s = world.get::<CharacterState>(entity).unwrap();
-    let t = world.get::<Transform>(entity).unwrap();
-    let ch = world.get::<Character>(entity).unwrap();
+    let s = registry.get::<CharacterState>(entity).unwrap();
+    let t = registry.get::<Transform>(entity).unwrap();
+    let ch = registry.get::<Character>(entity).unwrap();
     let contacts: Vec<Value> = match &c.kind {
         Kind::Virtual(v) => v
             .active_contacts()

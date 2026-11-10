@@ -17,14 +17,14 @@ pub const CODEC: &str = "luna.physics.codec.v2";
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.provide_api(include_str!("../api/luna.physics.codec.v2.luna"), codec)?;
     let registry = ctx.api(codec_api::NAME)?;
-    let world = ctx.world();
-    let codec = world.intern(CODEC).0;
+    let registry = ctx.registry();
+    let codec = registry.intern(CODEC).0;
     for blob in [SHAPE_BLOB, PATH_BLOB] {
         let name = CodecName {
-            blob: world.intern(blob).0,
+            blob: registry.intern(blob).0,
             codec,
         };
-        codec_api::register(&registry, &mut *world, &name).map_err(|s| {
+        codec_api::register(&registry, &mut *registry, &name).map_err(|s| {
             ModuleError::Failed(format!("registering the codec of {blob} failed with {s}"))
         })?;
     }
@@ -39,7 +39,7 @@ fn codec(call: &mut ApiCall) -> i32 {
             blob,
         }),
         Some(w),
-    ) = (call.input::<BlobRef>(), call.world.write())
+    ) = (call.input::<BlobRef>(), call.registry.write())
     else {
         return invalid();
     };

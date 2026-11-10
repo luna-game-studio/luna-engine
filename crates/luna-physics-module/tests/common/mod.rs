@@ -28,7 +28,7 @@ pub fn at(translation: [f32; 3]) -> Transform {
 /// A body of `shape` made from `rb` at `translation`, at rest.
 pub fn body(app: &mut App, shape: ShapeDesc, rb: RigidBody, translation: [f32; 3]) -> Entity {
     spawn_body(
-        &mut app.world,
+        &mut app.registry,
         shape,
         rb,
         at(translation),
@@ -70,25 +70,25 @@ pub fn run(app: &mut App, frames: u32) {
 }
 
 pub fn translation(app: &App, e: Entity) -> [f32; 3] {
-    app.world.get::<Transform>(e).unwrap().translation
+    app.registry.get::<Transform>(e).unwrap().translation
 }
 
 /// The simulated body of `e`, after a sync-in.
 pub fn info(app: &mut App, e: Entity) -> BodyInfo {
-    sync_in(&mut app.world);
-    body_info(&app.world, e).unwrap()
+    sync_in(&mut app.registry);
+    body_info(&app.registry, e).unwrap()
 }
 
 /// The `luna.physics` singleton's settings, for writing.
 pub fn settings(app: &mut App) -> &mut PhysicsSettings {
-    let single = app.world.singleton(PHYSICS);
-    app.world.get_mut::<PhysicsSettings>(single).unwrap()
+    let single = app.registry.singleton(PHYSICS);
+    app.registry.get_mut::<PhysicsSettings>(single).unwrap()
 }
 
 /// Writes the components named in `components` (`{name: {field: value}}`) into `e`: the given
 /// fields over the component it has, or over the component's defaults.
 pub fn set_json(app: &mut App, e: Entity, components: serde_json::Value) {
-    let w = &mut app.world;
+    let w = &mut app.registry;
     for (name, value) in components.as_object().unwrap() {
         let id = w
             .component_id_by_name(name)
@@ -107,14 +107,14 @@ pub fn set_json(app: &mut App, e: Entity, components: serde_json::Value) {
 
 /// Spawns an entity with the components of [`set_json`].
 pub fn spawn_json(app: &mut App, components: serde_json::Value) -> Entity {
-    let e = app.world.spawn_empty();
+    let e = app.registry.spawn_empty();
     set_json(app, e, components);
     e
 }
 
 /// The JSON reading of component `name` on `e`, `Null` when it has none.
 pub fn get_json(app: &App, e: Entity, name: &str) -> serde_json::Value {
-    let w = &app.world;
+    let w = &app.registry;
     let id = w.component_id_by_name(name).unwrap();
     let d = w.component_desc(id).unwrap();
     match w.get_raw(e, id) {
@@ -160,14 +160,14 @@ pub fn entity(bits: u64) -> Entity {
 /// The `luna.physics` singleton's debug draw settings with the fields of `args` applied (see
 /// `PhysicsDebugSettings::with_json`); returns them as JSON.
 pub fn debug_draw(app: &mut App, args: serde_json::Value) -> serde_json::Value {
-    let single = app.world.singleton(PHYSICS);
-    let s = app.world.get_mut::<PhysicsDebugSettings>(single).unwrap();
+    let single = app.registry.singleton(PHYSICS);
+    let s = app.registry.get_mut::<PhysicsDebugSettings>(single).unwrap();
     *s = s.with_json(&args).unwrap();
     s.to_json()
 }
 
 /// The `luna.physics` singleton's debug draw settings.
 pub fn debug_settings(app: &mut App) -> PhysicsDebugSettings {
-    let single = app.world.singleton(PHYSICS);
-    *app.world.get::<PhysicsDebugSettings>(single).unwrap()
+    let single = app.registry.singleton(PHYSICS);
+    *app.registry.get::<PhysicsDebugSettings>(single).unwrap()
 }

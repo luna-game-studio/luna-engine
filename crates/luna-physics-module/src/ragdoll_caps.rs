@@ -48,8 +48,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         |app, args| {
-            let e = create_ragdoll(&mut app.world, &args).map_err(invalid)?;
-            let info = ragdoll_info(&app.world, e).map_err(invalid)?;
+            let e = create_ragdoll(&mut app.registry, &args).map_err(invalid)?;
+            let info = ragdoll_info(&app.registry, e).map_err(invalid)?;
             let parts: Vec<_> = info["parts"].as_array().unwrap().iter().map(|p| p["entity"].clone()).collect();
             Ok(json!({"entity": e.to_bits(), "parts": parts}))
         },
@@ -82,7 +82,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         },
         |app, args| {
             let e = entity(&args, "entity")?;
-            let mode = set_ragdoll_pose(&mut app.world, e, &args).map_err(invalid)?;
+            let mode = set_ragdoll_pose(&mut app.registry, e, &args).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits(), "mode": mode}))
         },
     )?;
@@ -102,7 +102,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         },
         |app, args| {
             let e = entity(&args, "entity")?;
-            activate_ragdoll(&mut app.world, e).map_err(invalid)?;
+            activate_ragdoll(&mut app.registry, e).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
         },
     )

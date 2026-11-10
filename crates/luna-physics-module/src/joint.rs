@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use luna_ecs::{ChangeCursor, ComponentId, Disabled, Entity, Prefab, World, component};
+use luna_ecs::{ChangeCursor, ComponentId, Disabled, Entity, Prefab, Registry, component};
 use luna_physics::body::BodyId;
 use luna_physics::constraints::{
     AnyConstraintSettings, ConeConstraint, ConeConstraintSettings, ConstraintId,
@@ -323,14 +323,14 @@ macro_rules! kinds {
                 match self { $(JointDesc::$variant(_) => $name),* }
             }
 
-            pub(crate) fn register(world: &mut World) -> Vec<ComponentId> {
-                vec![$(world.register::<$ty>()),*]
+            pub(crate) fn register(registry: &mut Registry) -> Vec<ComponentId> {
+                vec![$(registry.register::<$ty>()),*]
             }
 
             /// The kind component of `e`; an error when it holds more than one.
-            pub fn of(world: &World, e: Entity) -> Result<Option<JointDesc>, String> {
+            pub fn of(registry: &Registry, e: Entity) -> Result<Option<JointDesc>, String> {
                 let mut found = None;
-                $(if let Some(c) = world.get::<$ty>(e) {
+                $(if let Some(c) = registry.get::<$ty>(e) {
                     if found.is_some() {
                         return Err("the entity holds more than one joint kind component".into());
                     }
@@ -339,8 +339,8 @@ macro_rules! kinds {
                 Ok(found)
             }
 
-            pub fn insert(self, world: &mut World, e: Entity) {
-                match self { $(JointDesc::$variant(c) => { world.insert(e, (c,)); })* }
+            pub fn insert(self, registry: &mut Registry, e: Entity) {
+                match self { $(JointDesc::$variant(c) => { registry.insert(e, (c,)); })* }
             }
         }
     };
@@ -1152,29 +1152,29 @@ pub(crate) struct JointSync {
     pub bodies_added: bool,
 }
 
-fn track(world: &mut World) -> Vec<ChangeCursor> {
-    let mut ids = vec![world.register::<PhysicsJoint>()];
-    ids.extend(JointDesc::register(world));
+fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
+    let mut ids = vec![registry.register::<PhysicsJoint>()];
+    ids.extend(JointDesc::register(registry));
     let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| world.track_changes(id)).collect();
-    let path = world.register_blob(PATH_BLOB);
-    cursors.push(world.track_blob_changes(path));
+        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let path = registry.register_blob(PATH_BLOB);
+    cursors.push(registry.track_blob_changes(path));
     cursors
 }
 
 /// The entities the logs name since the cursors, and those of the path blob log; `None` when a
 /// log dropped entries.
-fn read_logs(world: &World, cursors: &mut [ChangeCursor]) -> Option<(Vec<Entity>, Vec<Entity>)> {
+fn read_logs(registry: &Registry, cursors: &mut [ChangeCursor]) -> Option<(Vec<Entity>, Vec<Entity>)> {
     let (last, rest) = cursors.split_last_mut().unwrap();
     let mut changed = Vec::new();
     let mut lost = false;
     for c in rest {
-        match world.read_changes(c) {
+        match registry.read_changes(c) {
             Some(log) => changed.extend_from_slice(log),
             None => lost = true,
         }
     }
-    let paths = world.read_changes(last).map(<[Entity]>::to_vec);
+    let paths = registry.read_changes(last).map(<[Entity]>::to_vec);
     (!lost).then_some(())?;
     let paths = paths?;
     changed.extend_from_slice(&paths);
@@ -1190,12 +1190,12 @@ fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
 /// Creates, edits and removes constraints from the joint components that changed since the last
 /// sync-in, in entity order (gears and racks after the joints they couple). Runs after bodies
 /// were synced; looks at no joint when nothing changed.
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     let sync = &mut physics.objects.joint_sync;
     let logged = match &mut sync.cursors {
-        Some(c) => read_logs(world, c),
+        Some(c) => read_logs(registry, c),
         None => {
-            sync.cursors = Some(track(world));
+            sync.cursors = Some(track(registry));
             None
         }
     };
@@ -1203,9 +1203,9 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         Some(found) => found,
         None => {
             let mut all: Vec<Entity> = physics.objects.joints.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &PhysicsJoint)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             (all.clone(), all)
         }
     };
@@ -1231,15 +1231,15 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         return;
     }
     let paths = sorted(paths);
-    let couples = |world: &World, e: Entity| {
-        world.get::<GearJoint>(e).is_some() || world.get::<RackAndPinionJoint>(e).is_some()
+    let couples = |registry: &Registry, e: Entity| {
+        registry.get::<GearJoint>(e).is_some() || registry.get::<RackAndPinionJoint>(e).is_some()
     };
     let (couplers, first): (Vec<Entity>, Vec<Entity>) =
-        sorted(dirty).into_iter().partition(|&e| couples(world, e));
+        sorted(dirty).into_iter().partition(|&e| couples(registry, e));
     let mut remade = Vec::new();
     for e in first {
         if sync_joint(
-            world,
+            registry,
             physics,
             e,
             paths
@@ -1261,7 +1261,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         }));
     }
     for e in sorted(couplers) {
-        sync_joint(world, physics, e, true);
+        sync_joint(registry, physics, e, true);
     }
 }
 
@@ -1275,30 +1275,30 @@ fn same_but_enabled(a: &PhysicsJoint, b: &PhysicsJoint) -> bool {
     }
 }
 
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 /// Brings the constraint of `e` in line with its components; `remake` makes it again even when
 /// only inputs changed. True when the constraint was made, removed or replaced.
-fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool) -> bool {
-    let wanted = world
+fn sync_joint(registry: &mut Registry, physics: &mut Physics, e: Entity, remake: bool) -> bool {
+    let wanted = registry
         .get::<PhysicsJoint>(e)
         .copied()
-        .filter(|_| !tagged(world, e));
+        .filter(|_| !tagged(registry, e));
     let Some(pj) = wanted else {
         let Some(j) = physics.objects.joints.remove(&e) else {
             return false;
         };
-        if world.contains(e) && world.get::<JointState>(e).is_some() {
-            world.remove::<JointState>(e);
+        if registry.contains(e) && registry.get::<JointState>(e).is_some() {
+            registry.remove::<JointState>(e);
         }
         return j
             .id
             .and_then(|id| physics.world.remove_constraint(id))
             .is_some();
     };
-    let desc = JointDesc::of(world, e);
+    let desc = JointDesc::of(registry, e);
     // Inputs and `enabled` are applied to the constraint in place.
     if let (Some(j), Ok(Some(desc))) = (physics.objects.joints.get_mut(&e), &desc)
         && let Some(id) = j.id
@@ -1322,7 +1322,7 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
     let desc =
         desc.and_then(|d| d.ok_or_else(|| "the entity holds no joint kind component".into()));
     let made = match &desc {
-        Ok(d) => make(world, physics, e, &pj, d),
+        Ok(d) => make(registry, physics, e, &pj, d),
         Err(msg) => Err((JointState::INVALID, msg.clone())),
     };
     let (id, made_at, status, error) = match made {
@@ -1335,8 +1335,8 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
     {
         log::warn!("luna.physics: joint {e:?} has no constraint: {error}");
     }
-    if world.get::<JointState>(e).map(|s| s.status) != Some(status) {
-        world.insert(e, (JointState { status },));
+    if registry.get::<JointState>(e).map(|s| s.status) != Some(status) {
+        registry.insert(e, (JointState { status },));
     }
     physics.objects.joints.insert(
         e,
@@ -1353,13 +1353,13 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
 }
 
 /// The body of `e`, or the world for none; `Err` when the entity has no live body.
-fn body_of(world: &World, physics: &Physics, e: Option<Entity>) -> Result<BodyId, String> {
+fn body_of(registry: &Registry, physics: &Physics, e: Option<Entity>) -> Result<BodyId, String> {
     let Some(e) = e else {
         return Ok(BodyId::INVALID);
     };
-    let id = entity_body(world, e)?;
+    let id = entity_body(registry, e)?;
     physics
-        .world
+        .registry
         .body(id)
         .map(|_| id)
         .ok_or_else(|| format!("entity {} has no physics body", e.to_bits()))
@@ -1367,7 +1367,7 @@ fn body_of(world: &World, physics: &Physics, e: Option<Entity>) -> Result<BodyId
 
 /// Makes the constraint of joint `e` and adds it to the world, or says why it cannot.
 fn make(
-    world: &World,
+    registry: &Registry,
     physics: &mut Physics,
     e: Entity,
     pj: &PhysicsJoint,
@@ -1378,16 +1378,16 @@ fn make(
     let body2 = pj
         .body2
         .ok_or_else(|| invalid("`body2` names no entity".into()))?;
-    let b1 = body_of(world, physics, pj.body1).map_err(detached)?;
-    let b2 = body_of(world, physics, Some(body2)).map_err(detached)?;
+    let b1 = body_of(registry, physics, pj.body1).map_err(detached)?;
+    let b2 = body_of(registry, physics, Some(body2)).map_err(detached)?;
     if b1 == b2 {
         return Err(invalid("a joint needs two different bodies".into()));
     }
     let path = match desc {
         JointDesc::Path(_) => {
-            let bytes = world
+            let bytes = registry
                 .blob_id(PATH_BLOB)
-                .and_then(|b| world.blob(e, b))
+                .and_then(|b| registry.blob(e, b))
                 .ok_or_else(|| invalid(format!("a path joint needs the blob {PATH_BLOB}")))?;
             Some(path_from_bytes(bytes).map_err(invalid)?)
         }
@@ -1448,8 +1448,8 @@ fn couple(
     Ok(())
 }
 
-fn running(world: &World) -> Result<(), String> {
-    crate::physics_of(world)
+fn running(registry: &Registry) -> Result<(), String> {
+    crate::physics_of(registry)
         .map(|_| ())
         .ok_or_else(|| "luna.physics is not running".into())
 }
@@ -1459,9 +1459,9 @@ fn not_a_joint(e: Entity) -> String {
 }
 
 /// The components of joint `e`.
-fn joint_of(world: &World, e: Entity) -> Result<(PhysicsJoint, JointDesc), String> {
-    let pj = *world.get::<PhysicsJoint>(e).ok_or_else(|| not_a_joint(e))?;
-    let desc = JointDesc::of(world, e)?.ok_or_else(|| not_a_joint(e))?;
+fn joint_of(registry: &Registry, e: Entity) -> Result<(PhysicsJoint, JointDesc), String> {
+    let pj = *registry.get::<PhysicsJoint>(e).ok_or_else(|| not_a_joint(e))?;
+    let desc = JointDesc::of(registry, e)?.ok_or_else(|| not_a_joint(e))?;
     Ok((pj, desc))
 }
 
@@ -1471,27 +1471,27 @@ fn joint_of(world: &World, e: Entity) -> Result<(PhysicsJoint, JointDesc), Strin
 /// to the first) and makes its constraint at once. Fails,
 /// leaving nothing, for bad settings or bodies.
 pub fn create_joint(
-    world: &mut World,
+    registry: &mut Registry,
     kind: &str,
     body1: Option<Entity>,
     body2: Entity,
     settings: Option<&Value>,
 ) -> Result<Entity, String> {
-    running(world)?;
+    running(registry)?;
     let (s, coupled, path) = parse_json(kind, settings)?;
     let (desc, joint) = JointDesc::from_settings(&s, &coupled);
-    let e = world.spawn((PhysicsJoint {
+    let e = registry.spawn((PhysicsJoint {
         body1,
         body2: Some(body2),
         ..joint
     },));
-    desc.insert(world, e);
+    desc.insert(registry, e);
     if let Some(path) = path {
-        let blob = world.register_blob(PATH_BLOB);
-        world.set_blob(e, blob, path_bytes(&path));
+        let blob = registry.register_blob(PATH_BLOB);
+        registry.set_blob(e, blob, path_bytes(&path));
     }
-    crate::sync_in(world);
-    let made = crate::physics_of(world)
+    crate::sync_in(registry);
+    let made = crate::physics_of(registry)
         .unwrap()
         .objects
         .joints
@@ -1501,28 +1501,28 @@ pub fn create_joint(
         Some((status, _)) if status == JointState::LIVE => Ok(e),
         j => {
             let error = j.map_or_else(String::new, |j| j.1);
-            world.despawn(e);
-            crate::sync_in(world);
+            registry.despawn(e);
+            crate::sync_in(registry);
             Err(error)
         }
     }
 }
 
 /// Despawns joint `entity`, removing its constraint; the bodies stay.
-pub fn remove_joint(world: &mut World, entity: Entity) -> Result<(), String> {
-    running(world)?;
-    joint_of(world, entity)?;
-    world.despawn(entity);
-    crate::sync_in(world);
+pub fn remove_joint(registry: &mut Registry, entity: Entity) -> Result<(), String> {
+    running(registry)?;
+    joint_of(registry, entity)?;
+    registry.despawn(entity);
+    crate::sync_in(registry);
     Ok(())
 }
 
 /// Turns a joint on or off through its `PhysicsJoint`, waking its bodies.
-pub fn set_joint_enabled(world: &mut World, entity: Entity, enabled: bool) -> Result<(), String> {
-    running(world)?;
-    joint_of(world, entity)?;
-    world.get_mut::<PhysicsJoint>(entity).unwrap().enabled = enabled;
-    crate::sync_in(world);
+pub fn set_joint_enabled(registry: &mut Registry, entity: Entity, enabled: bool) -> Result<(), String> {
+    running(registry)?;
+    joint_of(registry, entity)?;
+    registry.get_mut::<PhysicsJoint>(entity).unwrap().enabled = enabled;
+    crate::sync_in(registry);
     Ok(())
 }
 
@@ -1535,26 +1535,26 @@ fn state_of(f: &Fields, key: &str, default: MotorState) -> Result<MotorState, St
 /// six DOF `states` by axis; the component's `target_*` fields) into its component and applies
 /// them. Returns the
 /// motor as it is now.
-pub fn set_joint_motor(world: &mut World, entity: Entity, args: &Value) -> Result<Value, String> {
-    running(world)?;
-    let (_, mut desc) = joint_of(world, entity)?;
+pub fn set_joint_motor(registry: &mut Registry, entity: Entity, args: &Value) -> Result<Value, String> {
+    running(registry)?;
+    let (_, mut desc) = joint_of(registry, entity)?;
     let f = Fields::new(Some(args), "")?;
     f.get("entity");
     desc.set_motor(&f)?;
     f.finish()?;
-    desc.insert(world, entity);
-    crate::sync_in(world);
+    desc.insert(registry, entity);
+    crate::sync_in(registry);
     Ok(desc.motor_json())
 }
 
 /// A joint as JSON: type, bodies, enabled, status, motor and, while the
 /// constraint exists, its lambdas and the current angle (hinge), position (slider), path
 /// fraction (path) or rope length (pulley).
-pub fn joint_info(world: &mut World, entity: Entity) -> Result<Value, String> {
-    running(world)?;
-    let (pj, desc) = joint_of(world, entity)?;
-    let status = world.get::<JointState>(entity).map_or(0, |s| s.status);
-    let mut physics = crate::physics_of_mut(world).unwrap();
+pub fn joint_info(registry: &mut Registry, entity: Entity) -> Result<Value, String> {
+    running(registry)?;
+    let (pj, desc) = joint_of(registry, entity)?;
+    let status = registry.get::<JointState>(entity).map_or(0, |s| s.status);
+    let mut physics = crate::physics_of_mut(registry).unwrap();
     let id = physics.objects.joints.get(&entity).and_then(|j| j.id);
     let w = &mut physics.world;
     let (mut lambdas, mut current, mut active) = (Value::Null, None, false);
@@ -1605,19 +1605,19 @@ fn status_name(status: u32) -> &'static str {
 }
 
 /// Every joint entity: entity, type, bodies, enabled flag and status, in entity order.
-pub fn list_joints(world: &mut World) -> Result<Vec<Value>, String> {
-    running(world)?;
+pub fn list_joints(registry: &mut Registry) -> Result<Vec<Value>, String> {
+    running(registry)?;
     let mut found = Vec::new();
-    world
+    registry
         .query::<(Entity, &PhysicsJoint)>()
-        .for_each(world, |(e, pj)| found.push((e, *pj)));
+        .for_each(registry, |(e, pj)| found.push((e, *pj)));
     found.sort_unstable_by_key(|(e, _)| e.to_bits());
     let bits = |e: Option<Entity>| e.map_or(0, Entity::to_bits);
     Ok(found
         .into_iter()
         .map(|(e, pj)| {
-            let kind = JointDesc::of(world, e).ok().flatten().map(|d| d.name());
-            let status = world.get::<JointState>(e).map_or(0, |s| s.status);
+            let kind = JointDesc::of(registry, e).ok().flatten().map(|d| d.name());
+            let status = registry.get::<JointState>(e).map_or(0, |s| s.status);
             json!({"entity": e.to_bits(), "type": kind, "body1": bits(pj.body1), "body2": bits(pj.body2),
                 "enabled": pj.enabled, "status": status_name(status)})
         })

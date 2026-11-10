@@ -18,13 +18,13 @@ fn app() -> App {
 
 /// Steers character `c`: desired horizontal velocity and a jump speed.
 fn walk(app: &mut App, c: u64, velocity: [f32; 3], jump: f32) {
-    move_character(&mut app.world, entity(c), velocity, jump).unwrap();
+    move_character(&mut app.registry, entity(c), velocity, jump).unwrap();
 }
 
 /// The first entity a ray from `origin` along `direction` hits.
 fn ray(app: &mut App, origin: [f32; 3], direction: [f32; 3]) -> Option<u64> {
-    luna_physics_module::sync_in(&mut app.world);
-    let p = luna_physics_module::physics_of(&app.world).unwrap();
+    luna_physics_module::sync_in(&mut app.registry);
+    let p = luna_physics_module::physics_of(&app.registry).unwrap();
     let (o, d) = (origin.into(), direction.into());
     let hit = p.raycast(o, d, 1000.0, Default::default());
     hit.map(|h| h.entity.to_bits())
@@ -42,16 +42,16 @@ fn run(app: &mut App, frames: u32) {
 }
 
 fn character(app: &mut App, args: Value) -> u64 {
-    create_character(&mut app.world, &args).unwrap().to_bits()
+    create_character(&mut app.registry, &args).unwrap().to_bits()
 }
 
 fn get(app: &mut App, e: u64) -> Value {
-    character_info(&app.world, entity(e)).unwrap()
+    character_info(&app.registry, entity(e)).unwrap()
 }
 
 fn translation(app: &App, e: u64) -> [f32; 3] {
     let e = luna_ecs::Entity::from_bits(e).unwrap();
-    app.world.get::<Transform>(e).unwrap().translation
+    app.registry.get::<Transform>(e).unwrap().translation
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn a_rigid_character_lands_and_walks_without_tipping_over() {
     let p = translation(&app, c);
     assert!(p[2] < -2.0, "walked to {p:?}");
     let e = luna_ecs::Entity::from_bits(c).unwrap();
-    let r = app.world.get::<Transform>(e).unwrap().rotation;
+    let r = app.registry.get::<Transform>(e).unwrap().rotation;
     assert!((r[3].abs() - 1.0).abs() < 1.0e-4, "tipped: {r:?}");
     // It is a body: get_body sees it.
     let b = info(&mut app, e);
@@ -130,7 +130,7 @@ fn a_ray_hits_a_virtual_character_and_moving_its_transform_teleports_it() {
     let hit = ray(&mut app, [-5.0, 0.8, 0.0], [1.0, 0.0, 0.0]);
     assert_eq!(hit, Some(c));
     let e = luna_ecs::Entity::from_bits(c).unwrap();
-    app.world.get_mut::<Transform>(e).unwrap().translation = [5.0, 3.0, 5.0];
+    app.registry.get_mut::<Transform>(e).unwrap().translation = [5.0, 3.0, 5.0];
     run(&mut app, 1);
     let p = translation(&app, c);
     assert!(
@@ -138,7 +138,7 @@ fn a_ray_hits_a_virtual_character_and_moving_its_transform_teleports_it() {
         "{p:?}"
     );
     let bodies = invoke(&mut app, "physics.stats", json!({}))["bodies"].clone();
-    app.world.despawn(e);
+    app.registry.despawn(e);
     let after = invoke(&mut app, "physics.stats", json!({}))["bodies"].clone();
     assert_eq!(
         after.as_u64().unwrap() + 1,
@@ -159,7 +159,7 @@ fn bad_character_arguments_are_rejected() {
             "positive",
         ),
     ] {
-        let e = create_character(&mut app.world, &args).unwrap_err();
+        let e = create_character(&mut app.registry, &args).unwrap_err();
         assert!(e.contains(what), "{e}");
     }
 }
@@ -174,13 +174,13 @@ fn capsule(app: &mut App) -> u64 {
         half_height: 0.5,
         radius: 0.3,
     }
-    .spawn(&mut app.world)
+    .spawn(&mut app.registry)
     .unwrap()
     .to_bits()
 }
 
 fn state(app: &App, c: u64) -> CharacterState {
-    *app.world.get::<CharacterState>(entity(c)).unwrap()
+    *app.registry.get::<CharacterState>(entity(c)).unwrap()
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn characters_spawned_from_components_land_and_walk() {
             shape: Some(entity(shape)),
             ..Character::default()
         };
-        let c = app.world.spawn((t, ch)).to_bits();
+        let c = app.registry.spawn((t, ch)).to_bits();
         spawned.push(c);
     }
     run(&mut app, 90);
@@ -208,7 +208,7 @@ fn characters_spawned_from_components_land_and_walk() {
         let y = translation(&app, c)[1];
         assert!((y - 0.8).abs() < 0.05, "stands at {y}");
         assert_eq!(state(&app, c).status, CharacterState::LIVE);
-        app.world.insert(
+        app.registry.insert(
             entity(c),
             (CharacterInput {
                 velocity: [0.0, 0.0, 2.0],
@@ -239,7 +239,7 @@ fn a_jump_is_used_once_per_input_write_and_the_input_is_left_alone() {
     }
     assert!(highest > 1.5, "jumped to {highest}");
     assert_eq!(landings, 1, "one jump, then it stays on the ground");
-    let input = *app.world.get::<CharacterInput>(entity(c)).unwrap();
+    let input = *app.registry.get::<CharacterInput>(entity(c)).unwrap();
     assert_eq!(input.jump, 5.0, "the module does not write inputs");
 }
 
@@ -254,7 +254,7 @@ fn editing_the_character_component_remakes_it_and_removing_it_frees_the_inner_bo
             .unwrap()
     };
     let with_inner = bodies(&mut app);
-    app.world
+    app.registry
         .get_mut::<Character>(entity(c))
         .unwrap()
         .inner_body = false;
@@ -265,10 +265,10 @@ fn editing_the_character_component_remakes_it_and_removing_it_frees_the_inner_bo
     run(&mut app, 10);
     assert_eq!(get(&mut app, c)["ground_state"], "on_ground");
 
-    app.world.remove::<Character>(entity(c));
+    app.registry.remove::<Character>(entity(c));
     run(&mut app, 1);
-    assert!(character_info(&app.world, entity(c)).is_err());
-    assert!(app.world.contains(entity(c)), "the entity stays");
+    assert!(character_info(&app.registry, entity(c)).is_err());
+    assert!(app.registry.contains(entity(c)), "the entity stays");
 }
 
 #[test]
@@ -278,11 +278,11 @@ fn a_character_without_a_valid_shape_is_invalid_until_it_gets_one() {
         translation: [0.0, 2.0, 0.0],
         ..Transform::IDENTITY
     };
-    let c = app.world.spawn((t, Character::default())).to_bits();
+    let c = app.registry.spawn((t, Character::default())).to_bits();
     run(&mut app, 1);
     assert_eq!(state(&app, c).status, CharacterState::INVALID);
     let shape = capsule(&mut app);
-    app.world.get_mut::<Character>(entity(c)).unwrap().shape = Some(entity(shape));
+    app.registry.get_mut::<Character>(entity(c)).unwrap().shape = Some(entity(shape));
     run(&mut app, 60);
     assert_eq!(state(&app, c).status, CharacterState::LIVE);
     assert_eq!(get(&mut app, c)["ground_state"], "on_ground");
@@ -293,12 +293,12 @@ fn a_character_standing_still_is_not_written_again() {
     let mut app = app();
     let c = character(&mut app, json!({"position": [0.0, 0.8, 0.0]}));
     run(&mut app, 60);
-    let transform = app.world.component_id::<Transform>().unwrap();
-    let state = app.world.component_id::<CharacterState>().unwrap();
+    let transform = app.registry.component_id::<Transform>().unwrap();
+    let state = app.registry.component_id::<CharacterState>().unwrap();
     let ticks = |app: &App| {
         (
-            app.world.changed_tick(entity(c), transform),
-            app.world.changed_tick(entity(c), state),
+            app.registry.changed_tick(entity(c), transform),
+            app.registry.changed_tick(entity(c), state),
         )
     };
     let before = ticks(&app);

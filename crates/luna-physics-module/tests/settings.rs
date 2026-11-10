@@ -1,4 +1,4 @@
-//! Settings as World data on the `luna.physics` singleton: gravity, pause, solver and sleep
+//! Settings as Registry data on the `luna.physics` singleton: gravity, pause, solver and sleep
 //! settings, collision group filter tables and debug drawing.
 
 mod common;
@@ -65,7 +65,7 @@ fn solver_and_sleep_settings_on_the_singleton_reach_the_simulation() {
         s.baumgarte = 0.3;
     }
     app.update();
-    let p = physics_of(&app.world).unwrap();
+    let p = physics_of(&app.registry).unwrap();
     let s = p.world.settings();
     assert_eq!((s.num_velocity_steps, s.num_position_steps), (4, 1));
     assert!(!s.allow_sleeping);
@@ -85,7 +85,7 @@ fn out_of_range_settings_are_clamped_and_the_component_keeps_what_was_written() 
     }
     let b = ball(&mut app, [0.0, 10.0, 0.0]);
     run(&mut app, 10);
-    let p = physics_of(&app.world).unwrap();
+    let p = physics_of(&app.registry).unwrap();
     let s = p.world.settings();
     assert_eq!((s.num_velocity_steps, s.num_position_steps), (1, 255));
     assert_eq!(s.penetration_slop, 0.0);
@@ -97,7 +97,7 @@ fn out_of_range_settings_are_clamped_and_the_component_keeps_what_was_written() 
 }
 
 #[test]
-fn settings_survive_disable_and_enable_and_a_world_snapshot() {
+fn settings_survive_disable_and_enable_and_a_registry_snapshot() {
     let mut app = app();
     settings(&mut app).gravity = [0.0, -3.0, 0.0];
     settings(&mut app).num_velocity_steps = 17;
@@ -106,9 +106,9 @@ fn settings_survive_disable_and_enable_and_a_world_snapshot() {
     app.enable_module(PHYSICS).unwrap();
     app.update();
     assert_eq!(settings(&mut app).num_velocity_steps, 17);
-    let applied = physics_of(&app.world)
+    let applied = physics_of(&app.registry)
         .unwrap()
-        .world
+        .registry
         .settings()
         .num_velocity_steps;
     assert_eq!(applied, 17);
@@ -117,7 +117,7 @@ fn settings_survive_disable_and_enable_and_a_world_snapshot() {
     app.update();
     app.invoke("ecs.snapshot.restore", snapshot).unwrap();
     app.update();
-    let g = physics_of(&app.world).unwrap().world.gravity().to_array();
+    let g = physics_of(&app.registry).unwrap().registry.gravity().to_array();
     assert_eq!(g, [0.0, -3.0, 0.0]);
 }
 
@@ -126,8 +126,8 @@ fn a_removed_settings_component_is_put_back_with_the_running_settings() {
     let mut app = app();
     settings(&mut app).num_velocity_steps = 6;
     app.update();
-    let single = app.world.singleton(PHYSICS);
-    app.world.remove::<PhysicsSettings>(single);
+    let single = app.registry.singleton(PHYSICS);
+    app.registry.remove::<PhysicsSettings>(single);
     app.update();
     assert_eq!(settings(&mut app).num_velocity_steps, 6);
 }
@@ -140,16 +140,16 @@ fn grouped(app: &mut App, handle: u32, sub_group: u32, y: f32) -> luna_ecs::Enti
 }
 
 #[test]
-fn a_group_filter_table_in_the_world_lets_its_disabled_sub_groups_pass_through_each_other() {
+fn a_group_filter_table_in_the_registry_lets_its_disabled_sub_groups_pass_through_each_other() {
     let mut app = app();
     ground(&mut app);
-    let filter = app.world.spawn((PhysicsGroupFilter {
+    let filter = app.registry.spawn((PhysicsGroupFilter {
         handle: 3,
         sub_groups: 3,
     },));
-    let pairs = app.world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+    let pairs = app.registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
     let bytes: Vec<u8> = [0u32, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
-    app.world.set_blob(filter, pairs, bytes);
+    app.registry.set_blob(filter, pairs, bytes);
     let base = grouped(&mut app, 3, 0, 0.5);
     let through = grouped(&mut app, 3, 1, 3.0);
     let stacked = grouped(&mut app, 3, 2, 5.0);
@@ -168,7 +168,7 @@ fn a_group_filter_table_in_the_world_lets_its_disabled_sub_groups_pass_through_e
 fn a_changed_group_filter_table_reaches_live_bodies_naming_it() {
     let mut app = app();
     ground(&mut app);
-    let h = luna_physics_module::layers::add_group_filter(&mut app.world, 2, &[]).unwrap();
+    let h = luna_physics_module::layers::add_group_filter(&mut app.registry, 2, &[]).unwrap();
     assert_eq!(h, 0);
     let base = grouped(&mut app, h, 0, 0.5);
     let top = grouped(&mut app, h, 1, 2.0);
@@ -177,19 +177,19 @@ fn a_changed_group_filter_table_reaches_live_bodies_naming_it() {
         translation(&app, top)[1] > 1.3,
         "stacked while both collide"
     );
-    let table = luna_physics_module::layers::add_group_filter(&mut app.world, 2, &[[0, 1]]);
+    let table = luna_physics_module::layers::add_group_filter(&mut app.registry, 2, &[[0, 1]]);
     assert_eq!(table.unwrap(), 1);
     // Table 0 now disables the pair too.
-    let pairs = app.world.register_blob(GROUP_FILTER_PAIRS_BLOB);
-    let single = app.world.singleton(PHYSICS);
-    let first = app.world.children(single).find(|&c| {
-        app.world
+    let pairs = app.registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
+    let single = app.registry.singleton(PHYSICS);
+    let first = app.registry.children(single).find(|&c| {
+        app.registry
             .get::<PhysicsGroupFilter>(c)
             .is_some_and(|f| f.handle == 0)
     });
     let bytes: Vec<u8> = [0u32, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
-    app.world.set_blob(first.unwrap(), pairs, bytes);
-    app.world.get_mut::<Velocity>(top).unwrap().linear = [0.0, -0.1, 0.0];
+    app.registry.set_blob(first.unwrap(), pairs, bytes);
+    app.registry.get_mut::<Velocity>(top).unwrap().linear = [0.0, -0.1, 0.0];
     run(&mut app, 120);
     assert!(
         (translation(&app, top)[1] - 0.5).abs() < 0.05,
@@ -202,18 +202,18 @@ fn a_changed_group_filter_table_reaches_live_bodies_naming_it() {
 fn a_body_naming_a_group_filter_no_table_has_gets_no_body() {
     let mut app = app();
     let first = ball(&mut app, [0.0; 3]);
-    let shape = app.world.get::<RigidBody>(first).unwrap().shape;
+    let shape = app.registry.get::<RigidBody>(first).unwrap().shape;
     let rb = RigidBody {
         shape,
         group_filter: 9,
         ..dynamic()
     };
     let b = app
-        .world
+        .registry
         .spawn((at([0.0, 1.0, 0.0]), Velocity::default(), rb));
     run(&mut app, 1);
     assert_eq!(
-        app.world
+        app.registry
             .get::<luna_physics_module::PhysicsBody>(b)
             .unwrap()
             .id,
@@ -224,8 +224,8 @@ fn a_body_naming_a_group_filter_no_table_has_gets_no_body() {
 fn with_overlay() -> App {
     let mut app = App::new();
     // The renderer's overlay components, without a renderer.
-    app.world.register::<LineSet>();
-    app.world.register::<DebugBatch>();
+    app.registry.register::<LineSet>();
+    app.registry.register::<DebugBatch>();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
@@ -234,9 +234,9 @@ fn with_overlay() -> App {
 
 fn line_sets(app: &mut App) -> usize {
     let mut n = 0;
-    app.world
+    app.registry
         .query::<&LineSet>()
-        .for_each(&mut app.world, |_| n += 1);
+        .for_each(&mut app.registry, |_| n += 1);
     n
 }
 
@@ -246,13 +246,13 @@ fn debug_drawing_turned_on_through_the_singleton_draws_and_off_clears() {
     ground(&mut app);
     app.update();
     assert_eq!(line_sets(&mut app), 0);
-    let single = app.world.singleton(PHYSICS);
-    let s = app.world.get_mut::<PhysicsDebugSettings>(single).unwrap();
+    let single = app.registry.singleton(PHYSICS);
+    let s = app.registry.get_mut::<PhysicsDebugSettings>(single).unwrap();
     assert!(!s.enabled && s.wireframe && s.depth_test);
     s.enabled = true;
     app.update();
     assert!(line_sets(&mut app) > 0);
-    app.world
+    app.registry
         .get_mut::<PhysicsDebugSettings>(single)
         .unwrap()
         .enabled = false;

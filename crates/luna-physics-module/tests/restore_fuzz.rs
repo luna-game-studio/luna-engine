@@ -30,7 +30,7 @@ fn scene() -> App {
         dynamic(),
         [0.75, 2.0, 0.0],
     );
-    let w = &mut app.world;
+    let w = &mut app.registry;
     create_joint(
         w,
         "point",
@@ -96,22 +96,22 @@ fn corrupt(rng: &mut u64, valid: &[u8]) -> Vec<u8> {
 
 fn fuzz(cases: usize) {
     let mut app = scene();
-    let valid = save_state(&app.world).unwrap();
+    let valid = save_state(&app.registry).unwrap();
     let mut rng = 7;
     let mut accepted = 0;
     for _ in 0..cases {
         let data = corrupt(&mut rng, &valid);
-        let before = save_state(&app.world).unwrap();
-        match restore_state(&mut app.world, &data) {
+        let before = save_state(&app.registry).unwrap();
+        match restore_state(&mut app.registry, &data) {
             Ok(()) => {
                 accepted += 1;
                 for _ in 0..3 {
                     app.update();
                 }
-                restore_state(&mut app.world, &valid).unwrap();
+                restore_state(&mut app.registry, &valid).unwrap();
             }
             Err(_) => assert_eq!(
-                save_state(&app.world).unwrap(),
+                save_state(&app.registry).unwrap(),
                 before,
                 "a failed restore changed the simulation"
             ),

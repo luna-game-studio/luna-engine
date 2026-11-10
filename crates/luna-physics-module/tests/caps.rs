@@ -25,10 +25,10 @@ fn physics_capabilities_pass_the_capability_check() {
         ball(&mut app, [0.0, 2.0, 0.0]);
         let b = ball(&mut app, [1.5, 2.0, 0.0]);
         let hinge = json!({"point1": [1.5, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]});
-        let joint = create_joint(&mut app.world, "hinge", None, b, Some(&hinge)).unwrap();
+        let joint = create_joint(&mut app.registry, "hinge", None, b, Some(&hinge)).unwrap();
         assert_eq!(joint.to_bits() as u32, 6);
         let character = json!({"position": [-3.0, 0.0, 0.0]});
-        let c = create_character(&mut app.world, &character).unwrap();
+        let c = create_character(&mut app.registry, &character).unwrap();
         assert_eq!(c.to_bits() as u32, 7);
         let id = |app: &mut App, cap: &str, args: Value| {
             invoke(app, cap, args)["entity"].as_u64().unwrap() as u32
@@ -106,7 +106,7 @@ fn spawn_body_rejects_bad_shapes_and_layers_and_spawns_nothing() {
         (sphere(1.0), bad_layer),
         (sphere(1.0), dynamic_on_the_static_layer),
     ] {
-        let made = spawn_body(&mut app.world, shape, rb, at([0.0; 3]), Default::default());
+        let made = spawn_body(&mut app.registry, shape, rb, at([0.0; 3]), Default::default());
         assert!(made.is_err(), "{shape:?} {rb:?}");
     }
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 0);
@@ -117,10 +117,10 @@ fn remove_body_removes_the_body_and_despawns_the_entity() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
     app.update();
-    remove_body(&mut app.world, b).unwrap();
-    assert!(!app.world.contains(b));
+    remove_body(&mut app.registry, b).unwrap();
+    assert!(!app.registry.contains(b));
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 0);
-    assert!(remove_body(&mut app.world, b).is_err());
+    assert!(remove_body(&mut app.registry, b).is_err());
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_velocity_written_to_a_body_launches_it() {
     ground(&mut app);
     let b = ball(&mut app, [0.0, 0.5, 0.0]);
     run(&mut app, 30);
-    let v = app.world.get_mut::<luna_physics_module::Velocity>(b);
+    let v = app.registry.get_mut::<luna_physics_module::Velocity>(b);
     v.unwrap().linear = [0.0, 5.0, 0.0];
     run(&mut app, 10);
     assert!(translation(&app, b)[1] > 1.0, "{:?}", translation(&app, b));

@@ -1,17 +1,17 @@
-//! The simulation state as World data. A state is the bytes of [`save_state`]: the settings the
+//! The simulation state as Registry data. A state is the bytes of [`save_state`]: the settings the
 //! world was made with, how to make the cache again so the state fits it (each object's body ids,
 //! the body poses each joint was made at, the constraint and vehicle orders), the contact pairs
 //! that began and did not end, then `PhysicsWorld::save_state` and the characters' states.
 //!
 //! The module leaves its state as the blob [`STATE_BLOB`] on the `luna.physics` singleton when it
-//! unloads and on `physics.state.save` (until the next step); loading it, or finding the World
+//! unloads and on `physics.state.save` (until the next step); loading it, or finding the Registry
 //! restored with that blob, makes the cache again from the components and restores the state:
 //! the simulation continues bit for bit. Without the blob the cache is made from the components
 //! alone (cold). Named states are child entities of the singleton.
 
 use std::collections::BTreeMap;
 
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_physics::body::BodyId;
 use luna_physics::constraints::Constraint;
 use luna_physics::math::Vec3A;
@@ -40,8 +40,8 @@ component! {
 }
 
 component! {
-    /// On the `luna.physics` singleton while the module's cache was made from this World. It is
-    /// transient, so a World restore drops it and the module makes its cache again.
+    /// On the `luna.physics` singleton while the module's cache was made from this Registry. It is
+    /// transient, so a Registry restore drops it and the module makes its cache again.
     pub struct PhysicsCacheMark {}
     flags: TRANSIENT
 }
@@ -163,7 +163,7 @@ pub(crate) fn save(physics: &Physics) -> Vec<u8> {
     physics.contacts.save_open(out);
     let mut recorder = StateRecorder::new();
     physics
-        .world
+        .registry
         .save_state(&mut recorder, StateRecorderState::ALL, None);
     character::save_states(physics, &mut recorder);
     data.extend(recorder.into_data());
@@ -248,8 +248,8 @@ pub(crate) fn read(data: &[u8]) -> Result<Saved, String> {
 /// The simulation state of the running module (every body's pose, velocity and sleep state, the
 /// contact cache, constraints, characters, the open contact pairs and gravity, with what loading
 /// needs to make the cache again) as bytes for [`restore_state`] and the blob [`STATE_BLOB`].
-pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn save_state(registry: &Registry) -> Result<Vec<u8>, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     Ok(save(&physics))
 }
 
@@ -257,20 +257,20 @@ pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
 /// velocity into its entity. Fails and changes nothing when the data is cut off, holds values
 /// the bodies and characters cannot take or names a body that no longer exists; bodies created
 /// since keep their state.
-pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
-    if crate::physics_of(world).is_none() {
+pub fn restore_state(registry: &mut Registry, data: &[u8]) -> Result<(), String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     let saved = read(data)?;
-    sync_in(world);
-    apply(world, &saved)
+    sync_in(registry);
+    apply(registry, &saved)
 }
 
 /// Restores the simulation state of `saved` (and the step count) into the bodies and objects
 /// there are.
-fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
-    let backup = save(&crate::physics_of(world).unwrap());
-    let mut physics = crate::take_physics(world).unwrap();
+fn apply(registry: &mut Registry, saved: &Saved) -> Result<(), String> {
+    let backup = save(&crate::physics_of(registry).unwrap());
+    let mut physics = crate::take_physics(registry).unwrap();
     let mut recorder = StateRecorder::from_data(saved.sim.clone());
     let ok = physics.world.restore_state(&mut recorder, None)
         && character::restore_states(&mut physics, &mut recorder);
@@ -281,7 +281,7 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
         let restored = physics.world.restore_state(&mut recorder, None)
             && character::restore_states(&mut physics, &mut recorder);
         debug_assert!(restored, "the state saved before restoring restores");
-        crate::put_physics(world, physics);
+        crate::put_physics(registry, physics);
         return Err(
             "the state does not match the bodies (cut off, corrupt, or a body was removed since)"
                 .into(),
@@ -291,18 +291,18 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
     physics.steps = saved.steps;
     physics.kinematic_targets.clear();
     let entities: Vec<Entity> = physics
-        .world
+        .registry
         .bodies()
         .iter()
         .filter_map(|b| Entity::from_bits(b.user_data()))
         .collect();
     for e in entities {
-        physics.write_back(world, e);
+        physics.write_back(registry, e);
     }
     objects::rewrite(&mut physics);
-    objects::sync_out(world, &mut physics);
+    objects::sync_out(registry, &mut physics);
     physics.awake = physics.world.active_bodies().to_vec();
-    crate::put_physics(world, physics);
+    crate::put_physics(registry, physics);
     Ok(())
 }
 
@@ -345,61 +345,61 @@ pub(crate) fn joint_bodies(physics: &mut Physics, e: Entity, bodies: [BodyId; 2]
     out
 }
 
-pub(crate) fn mark(world: &mut World) {
-    let single = world.singleton(PHYSICS);
-    world.insert(single, (PhysicsCacheMark {},));
+pub(crate) fn mark(registry: &mut Registry) {
+    let single = registry.singleton(PHYSICS);
+    registry.insert(single, (PhysicsCacheMark {},));
 }
 
-/// Whether the cache was made from this World (it was not restored since).
-pub(crate) fn marked(world: &World) -> bool {
-    world
+/// Whether the cache was made from this Registry (it was not restored since).
+pub(crate) fn marked(registry: &Registry) -> bool {
+    registry
         .find_singleton(PHYSICS)
-        .is_some_and(|s| world.get::<PhysicsCacheMark>(s).is_some())
+        .is_some_and(|s| registry.get::<PhysicsCacheMark>(s).is_some())
 }
 
 /// Whether the singleton holds a state.
-pub(crate) fn on_singleton(world: &World) -> bool {
-    let single = world.find_singleton(PHYSICS);
-    let blob = world.blob_id(STATE_BLOB);
+pub(crate) fn on_singleton(registry: &Registry) -> bool {
+    let single = registry.find_singleton(PHYSICS);
+    let blob = registry.blob_id(STATE_BLOB);
     single
         .zip(blob)
-        .is_some_and(|(s, b)| world.blob(s, b).is_some())
+        .is_some_and(|(s, b)| registry.blob(s, b).is_some())
 }
 
 /// Writes the running module's state on the singleton, until the next step.
-pub(crate) fn show(world: &mut World, data: Vec<u8>) {
-    let single = world.singleton(PHYSICS);
-    let blob = world.register_blob(STATE_BLOB);
-    world.set_blob(single, blob, data);
+pub(crate) fn show(registry: &mut Registry, data: Vec<u8>) {
+    let single = registry.singleton(PHYSICS);
+    let blob = registry.register_blob(STATE_BLOB);
+    registry.set_blob(single, blob, data);
 }
 
 /// Takes the state off the singleton.
-pub(crate) fn take(world: &mut World) -> Option<Vec<u8>> {
-    let single = world.find_singleton(PHYSICS)?;
-    let blob = world.blob_id(STATE_BLOB)?;
-    let data = world.blob(single, blob)?.to_vec();
-    world.remove_blob(single, blob);
+pub(crate) fn take(registry: &mut Registry) -> Option<Vec<u8>> {
+    let single = registry.find_singleton(PHYSICS)?;
+    let blob = registry.blob_id(STATE_BLOB)?;
+    let data = registry.blob(single, blob)?.to_vec();
+    registry.remove_blob(single, blob);
     Some(data)
 }
 
-/// Makes the cache again from the World: a new physics world with the running module's
+/// Makes the cache again from the Registry: a new physics world with the running module's
 /// settings, or with those of the state on the singleton, which is then taken off and restored
 /// so the simulation continues exactly. A state that cannot be restored leaves the cold cache.
-pub(crate) fn rebuild(world: &mut World) {
-    let old = crate::take_physics(world);
-    let saved = take(world).and_then(|data| {
+pub(crate) fn rebuild(registry: &mut Registry) {
+    let old = crate::take_physics(registry);
+    let saved = take(registry).and_then(|data| {
         read(&data)
             .inspect_err(|e| log::warn!("luna.physics: the saved state is not used: {e}"))
             .ok()
     });
-    let single = world.singleton(PHYSICS);
+    let single = registry.singleton(PHYSICS);
     let capacity = match (&saved, &old) {
         (Some(s), _) => s.max_bodies,
         (None, Some(o)) => o.world.max_bodies(),
         (None, None) => MAX_BODIES,
     };
     let running = old.as_ref().map(|o| o.layers).unwrap_or_default();
-    let mut fresh = world
+    let mut fresh = registry
         .get::<PhysicsLayerTable>(single)
         .and_then(|&t| Physics::with_capacity(t, capacity).ok())
         .unwrap_or_else(|| {
@@ -407,28 +407,28 @@ pub(crate) fn rebuild(world: &mut World) {
         });
     match (&saved, &old) {
         (Some(s), _) => {
-            fresh.world.set_settings(s.settings);
-            fresh.world.set_gravity(s.gravity);
+            fresh.registry.set_settings(s.settings);
+            fresh.registry.set_gravity(s.gravity);
             (fresh.collision_steps, fresh.paused, fresh.steps) =
                 (s.collision_steps, s.paused, s.steps);
         }
         (None, Some(o)) => {
-            fresh.world.set_settings(*o.world.settings());
-            fresh.world.set_gravity(o.world.gravity());
+            fresh.registry.set_settings(*o.world.settings());
+            fresh.registry.set_gravity(o.world.gravity());
             (fresh.collision_steps, fresh.paused, fresh.steps) =
                 (o.collision_steps, o.paused, o.steps);
         }
         (None, None) => {}
     }
-    if world.get::<PhysicsLayerTable>(single) != Some(&fresh.layers) {
-        world.insert(single, (fresh.layers,));
+    if registry.get::<PhysicsLayerTable>(single) != Some(&fresh.layers) {
+        registry.insert(single, (fresh.layers,));
     }
-    crate::put_physics(world, fresh);
-    mark(world);
+    crate::put_physics(registry, fresh);
+    mark(registry);
     let Some(mut saved) = saved else {
         return;
     };
-    let mut physics = crate::physics_of_mut(world).unwrap();
+    let mut physics = crate::physics_of_mut(registry).unwrap();
     physics.plan = std::mem::take(&mut saved.ids);
     let top = physics
         .plan
@@ -439,14 +439,14 @@ pub(crate) fn rebuild(world: &mut World) {
     physics.spare = top.unwrap_or(0);
     physics.made_at = std::mem::take(&mut saved.made_at);
     drop(physics);
-    sync_in(world);
-    let mut physics = crate::physics_of_mut(world).unwrap();
+    sync_in(registry);
+    let mut physics = crate::physics_of_mut(registry).unwrap();
     physics.plan.clear();
     physics.made_at.clear();
     physics.world.plan_body_ids(&[]);
     reorder(&mut physics, &saved.constraints, &saved.vehicles);
     drop(physics);
-    if let Err(e) = apply(world, &saved) {
+    if let Err(e) = apply(registry, &saved) {
         log::warn!("luna.physics: continuing from the components alone: {e}");
     }
 }
@@ -493,43 +493,43 @@ fn reorder(physics: &mut Physics, order: &[(u64, u32)], vehicles: &[u64]) {
 }
 
 /// The named states, as (name, entity), in child order.
-pub(crate) fn slots(world: &World) -> Vec<(String, Entity)> {
-    let Some(single) = world.find_singleton(PHYSICS) else {
+pub(crate) fn slots(registry: &Registry) -> Vec<(String, Entity)> {
+    let Some(single) = registry.find_singleton(PHYSICS) else {
         return Vec::new();
     };
-    world
+    registry
         .children(single)
         .filter_map(|c| {
-            let s = world.get::<PhysicsSavedState>(c)?;
-            let name = world.symbol_name(luna_ecs::Symbol(s.name))?;
+            let s = registry.get::<PhysicsSavedState>(c)?;
+            let name = registry.symbol_name(luna_ecs::Symbol(s.name))?;
             Some((name.to_owned(), c))
         })
         .collect()
 }
 
 /// The entity of the state named `name`.
-pub(crate) fn slot(world: &World, name: &str) -> Option<Entity> {
-    slots(world)
+pub(crate) fn slot(registry: &Registry, name: &str) -> Option<Entity> {
+    slots(registry)
         .into_iter()
         .find_map(|(n, e)| (n == name).then_some(e))
 }
 
 /// Saves `data` as the state named `name` (replacing one of that name) and on the singleton
 /// until the next step; returns the named state's entity.
-pub(crate) fn save_slot(world: &mut World, name: &str, data: Vec<u8>) -> Entity {
-    let e = slot(world, name).unwrap_or_else(|| {
-        let single = world.singleton(PHYSICS);
-        let name = world.intern(name).0;
-        let e = world.spawn((PhysicsSavedState { name },));
-        world
+pub(crate) fn save_slot(registry: &mut Registry, name: &str, data: Vec<u8>) -> Entity {
+    let e = slot(registry, name).unwrap_or_else(|| {
+        let single = registry.singleton(PHYSICS);
+        let name = registry.intern(name).0;
+        let e = registry.spawn((PhysicsSavedState { name },));
+        registry
             .attach(e, single, None)
             .expect("a new entity attaches under a live one");
         e
     });
-    let blob = world.register_blob(STATE_BLOB);
-    world.set_blob(e, blob, data.clone());
-    show(world, data);
-    if let Some(mut p) = crate::physics_of_mut(world) {
+    let blob = registry.register_blob(STATE_BLOB);
+    registry.set_blob(e, blob, data.clone());
+    show(registry, data);
+    if let Some(mut p) = crate::physics_of_mut(registry) {
         p.shown = true;
     }
     e

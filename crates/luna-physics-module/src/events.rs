@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use luna_ecs::{ChannelDesc, Component, Entity, World, component};
+use luna_ecs::{ChannelDesc, Component, Entity, Registry, component};
 use luna_physics::body::{Body, BodyId};
 use luna_physics::contact::{ContactListener, ContactManifold, ContactSettings, SubShapeIdPair};
 use luna_physics::math::{Vec3A, to_rvec3, to_vec3a};
@@ -313,9 +313,9 @@ impl ContactListener for Contacts {
 }
 
 /// Registers the `ContactEvent` and `TriggerEvent` channels.
-pub(crate) fn register(world: &mut World) {
+pub(crate) fn register(registry: &mut Registry) {
     for record in [ContactEvent::descriptor(), TriggerEvent::descriptor()] {
-        world
+        registry
             .register_channel(ChannelDesc {
                 record,
                 capacity: CAPACITY,
@@ -326,26 +326,26 @@ pub(crate) fn register(world: &mut World) {
 }
 
 /// `luna.physics.events`: sends the records of the fixed steps run since its last run.
-pub(crate) fn send(world: &mut World) {
-    let Some(mut physics) = crate::physics_of_mut(world) else {
+pub(crate) fn send(registry: &mut Registry) {
+    let Some(mut physics) = crate::physics_of_mut(registry) else {
         return;
     };
     let contacts = std::mem::take(&mut physics.contact_events);
     let triggers = std::mem::take(&mut physics.trigger_events);
     drop(physics);
-    send_all(world, &contacts);
-    send_all(world, &triggers);
+    send_all(registry, &contacts);
+    send_all(registry, &triggers);
 }
 
-fn send_all<T: Component>(world: &mut World, records: &[T]) {
-    let Some(ch) = world.channel_id(T::NAME) else {
+fn send_all<T: Component>(registry: &mut Registry, records: &[T]) {
+    let Some(ch) = registry.channel_id(T::NAME) else {
         return;
     };
     for r in records {
         // SAFETY: both records are `repr(C)` plain data without padding.
         let bytes =
             unsafe { std::slice::from_raw_parts(r as *const T as *const u8, size_of::<T>()) };
-        world
+        registry
             .send_event(ch, bytes, &[])
             .expect("the record fits its channel");
     }

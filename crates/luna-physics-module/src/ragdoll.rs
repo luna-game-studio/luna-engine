@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use luna_ecs::{ChangeCursor, Disabled, Entity, Hierarchy, Prefab, World, component};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Hierarchy, Prefab, Registry, component};
 use luna_physics::body::{Activation, BodyCreationSettings};
 use luna_physics::constraints::{
     AnyConstraintSettings, ConstraintId, ConstraintSubType, HingeConstraint, MotorSettings,
@@ -376,7 +376,7 @@ fn prepare(mut s: RagdollSettings) -> Result<Arc<RagdollSettings>, String> {
 
 /// The settings entity `settings` holds, read once and kept until its blob changes.
 fn settings_of(
-    world: &World,
+    registry: &Registry,
     cache: &mut HashMap<Entity, Arc<RagdollSettings>>,
     settings: Option<Entity>,
 ) -> Result<Arc<RagdollSettings>, String> {
@@ -384,9 +384,9 @@ fn settings_of(
     if let Some(s) = cache.get(&e) {
         return Ok(s.clone());
     }
-    let bytes = world
+    let bytes = registry
         .blob_id(RAGDOLL_SETTINGS_BLOB)
-        .and_then(|b| world.blob(e, b))
+        .and_then(|b| registry.blob(e, b))
         .ok_or("`settings` names no entity holding ragdoll settings")?;
     let mut inp = StreamReader::new(bytes);
     let s = RagdollSettings::restore_binary_state(&mut inp).map_err(|e| e.0)?;
@@ -400,8 +400,8 @@ fn settings_of(
 
 /// Creates a ragdoll from JSON (see `physics.ragdoll.create`): the root entity, one child entity
 /// per part and, last, the settings entity, made at once.
-pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String> {
-    if crate::physics_of(world).is_none() {
+pub fn create_ragdoll(registry: &mut Registry, args: &Value) -> Result<Entity, String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(Some(args), "")?;
@@ -424,45 +424,45 @@ pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String>
     settings.save_binary_state(&mut bytes);
     let n = settings.parts.len();
     prepare(settings)?;
-    let root = world.spawn((Transform {
+    let root = registry.spawn((Transform {
         translation: position.to_array(),
         rotation: rotation.to_array(),
         scale: [1.0; 3],
     },));
     for joint in 0..n as u32 {
-        let part = world.spawn((
+        let part = registry.spawn((
             Transform::IDENTITY,
             Velocity::default(),
             RagdollPart { joint },
         ));
-        world
+        registry
             .attach(part, root, None)
             .expect("a new entity attaches under a live one");
     }
-    let s = world.spawn_empty();
-    let blob = world.register_blob(RAGDOLL_SETTINGS_BLOB);
-    world.set_blob(s, blob, bytes);
-    world
+    let s = registry.spawn_empty();
+    let blob = registry.register_blob(RAGDOLL_SETTINGS_BLOB);
+    registry.set_blob(s, blob, bytes);
+    registry
         .attach(s, root, None)
         .expect("a new entity attaches under a live one");
-    world.insert(
+    registry.insert(
         root,
         (Ragdoll {
             settings: Some(s),
             sleeping: !activate,
         },),
     );
-    crate::sync_in(world);
-    if world.get::<RagdollState>(root).map(|s| s.status) != Some(RagdollState::LIVE) {
-        world.despawn(root);
-        crate::sync_in(world);
+    crate::sync_in(registry);
+    if registry.get::<RagdollState>(root).map(|s| s.status) != Some(RagdollState::LIVE) {
+        registry.despawn(root);
+        crate::sync_in(registry);
         return Err("the physics world is full".into());
     }
     Ok(root)
 }
 
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 fn affine(position: RVec3, rotation: Quat) -> Affine3A {
@@ -498,21 +498,21 @@ fn carry(w: &PhysicsWorld, r: &PhysicsRagdoll) -> Carried {
 /// Makes the ragdoll `r` describes for root `root` in the pose `carried` (the rest pose placed by
 /// the root's `Transform` without one, or when the joint count changed), or says why it cannot.
 fn make(
-    world: &mut World,
+    registry: &mut Registry,
     physics: &mut Physics,
     root: Entity,
     r: &Ragdoll,
     carried: Option<Carried>,
 ) -> Result<RagdollObject, String> {
     let settings = settings_of(
-        world,
+        registry,
         &mut physics.objects.ragdoll_sync.settings,
         r.settings,
     )?;
     let n = settings.parts.len();
     let mut parts = vec![None; n];
-    for c in world.children(root) {
-        let Some(p) = world.get::<RagdollPart>(c) else {
+    for c in registry.children(root) {
+        let Some(p) = registry.get::<RagdollPart>(c) else {
             continue;
         };
         let slot = parts
@@ -545,7 +545,7 @@ fn make(
             }
         }
         None => {
-            let t = world.get::<Transform>(root).copied().unwrap_or_default();
+            let t = registry.get::<Transform>(root).copied().unwrap_or_default();
             let place = Affine3A::from_rotation_translation(
                 Quat::from_array(t.rotation).normalize(),
                 Vec3::from_array(t.translation),
@@ -562,9 +562,9 @@ fn make(
         let Some(p) = *part else {
             continue;
         };
-        world.insert(p, (PhysicsBody { id: id.to_bits() },));
-        if world.get::<Velocity>(p).is_none() {
-            world.insert(p, (Velocity::default(),));
+        registry.insert(p, (PhysicsBody { id: id.to_bits() },));
+        if registry.get::<Velocity>(p).is_none() {
+            registry.insert(p, (Velocity::default(),));
         }
     }
     Ok(RagdollObject {
@@ -577,66 +577,66 @@ fn make(
 
 /// Takes `PhysicsBody` off the part entities of `old` that still hold its bodies and are not
 /// parts of `new`.
-fn release_parts(world: &mut World, old: &RagdollObject, new: Option<&RagdollObject>) {
+fn release_parts(registry: &mut Registry, old: &RagdollObject, new: Option<&RagdollObject>) {
     for (&id, part) in old.ragdoll.body_ids().iter().zip(&old.parts) {
         let Some(p) = *part else {
             continue;
         };
         let kept = new.is_some_and(|n| n.parts.contains(&Some(p)));
-        if !kept && world.get::<PhysicsBody>(p).map(|b| b.id) == Some(id.to_bits()) {
-            world.remove::<PhysicsBody>(p);
+        if !kept && registry.get::<PhysicsBody>(p).map(|b| b.id) == Some(id.to_bits()) {
+            registry.remove::<PhysicsBody>(p);
         }
     }
 }
 
 /// Brings the ragdoll of `root` in line with its components, keeping the pose it has; `written`:
 /// its input was written since the last sync-in.
-fn sync_ragdoll(world: &mut World, physics: &mut Physics, root: Entity, written: bool) {
+fn sync_ragdoll(registry: &mut Registry, physics: &mut Physics, root: Entity, written: bool) {
     let old = physics.objects.ragdolls.remove(&root);
     let carried = old.as_ref().map(|o| carry(&physics.world, &o.ragdoll));
     if let Some(o) = &old {
         let ids = o.ragdoll.body_ids().to_vec();
         crate::objects::destroy_bodies(physics, &ids);
     }
-    let r = world
+    let r = registry
         .get::<Ragdoll>(root)
         .copied()
-        .filter(|_| !tagged(world, root));
-    let made = r.map(|r| make(world, physics, root, &r, carried));
+        .filter(|_| !tagged(registry, root));
+    let made = r.map(|r| make(registry, physics, root, &r, carried));
     if let Some(o) = &old {
-        release_parts(world, o, made.as_ref().and_then(|m| m.as_ref().ok()));
+        release_parts(registry, o, made.as_ref().and_then(|m| m.as_ref().ok()));
     }
     let status = match made {
         None => {
-            if world.contains(root) && world.get::<RagdollState>(root).is_some() {
-                world.remove::<RagdollState>(root);
+            if registry.contains(root) && registry.get::<RagdollState>(root).is_some() {
+                registry.remove::<RagdollState>(root);
             }
             return;
         }
         Some(Ok(made)) => {
             physics.objects.ragdolls.insert(root, made);
-            apply_input(world, physics, root, written || old.is_none());
+            apply_input(registry, physics, root, written || old.is_none());
             RagdollState::LIVE
         }
         Some(Err(error)) => {
-            if world.get::<RagdollState>(root).map(|s| s.status) != Some(RagdollState::INVALID) {
+            if registry.get::<RagdollState>(root).map(|s| s.status) != Some(RagdollState::INVALID) {
                 log::warn!("luna.physics: ragdoll {root:?} cannot be made: {error}");
             }
             RagdollState::INVALID
         }
     };
-    match world.get_mut::<RagdollState>(root) {
+    match registry.get_mut::<RagdollState>(root) {
         Some(s) if s.status == status => {}
         Some(s) => s.status = status,
         None => {
-            world.insert(root, (RagdollState { status },));
+            registry.insert(root, (RagdollState { status },));
         }
     }
 }
 
 /// The target pose in the [`RAGDOLL_POSE_BLOB`] of `root`, if it holds one for every joint.
-fn target_pose(world: &World, root: Entity, skeleton: &Arc<Skeleton>) -> Option<SkeletonPose> {
-    let bytes = world.blob(root, world.blob_id(RAGDOLL_POSE_BLOB)?)?;
+fn target_pose(registry: &Registry, root: Entity, skeleton: &Arc<Skeleton>) -> Option<SkeletonPose> {
+    let bytes = registry.blob(root, registry.blob_id(RAGDOLL_POSE_BLOB)?)?;
     if bytes.len() != skeleton.joint_count() * 28 {
         return None;
     }
@@ -684,8 +684,8 @@ fn motorized(w: &PhysicsWorld, r: &PhysicsRagdoll) -> bool {
 
 /// Applies the `RagdollInput` of `root`: `written` when it was written since the last sync-in or
 /// the ragdoll is new; a ragdoll made again keeps driving but does not teleport again.
-fn apply_input(world: &World, physics: &mut Physics, root: Entity, written: bool) {
-    let Some(input) = world.get::<RagdollInput>(root).copied() else {
+fn apply_input(registry: &Registry, physics: &mut Physics, root: Entity, written: bool) {
+    let Some(input) = registry.get::<RagdollInput>(root).copied() else {
         return;
     };
     let Some(r) = physics.objects.ragdolls.get_mut(&root) else {
@@ -719,7 +719,7 @@ fn apply_input(world: &World, physics: &mut Physics, root: Entity, written: bool
         }
         return;
     }
-    let Some(pose) = target_pose(world, root, &r.ragdoll.settings().skeleton) else {
+    let Some(pose) = target_pose(registry, root, &r.ragdoll.settings().skeleton) else {
         log::warn!("luna.physics: ragdoll {root:?} has no pose blob for every joint to drive to");
         return;
     };
@@ -753,36 +753,36 @@ fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
     v
 }
 
-fn track(world: &mut World) -> Vec<ChangeCursor> {
+fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
     let ids = [
-        world.register::<Ragdoll>(),
-        world.register::<RagdollPart>(),
-        world.register::<Hierarchy>(),
-        world.register::<RagdollInput>(),
+        registry.register::<Ragdoll>(),
+        registry.register::<RagdollPart>(),
+        registry.register::<Hierarchy>(),
+        registry.register::<RagdollInput>(),
     ];
     let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| world.track_changes(id)).collect();
+        ids.into_iter().map(|id| registry.track_changes(id)).collect();
     for name in [RAGDOLL_SETTINGS_BLOB, RAGDOLL_POSE_BLOB] {
-        let blob = world.register_blob(name);
-        cursors.push(world.track_blob_changes(blob));
+        let blob = registry.register_blob(name);
+        cursors.push(registry.track_blob_changes(blob));
     }
     cursors
 }
 
 /// Makes, remakes and removes the ragdolls whose `Ragdoll`, settings blob or parts changed since
 /// the last sync-in, in entity order, then applies the inputs and target poses written since.
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     let sync = &mut physics.objects.ragdoll_sync;
     let logged = match &mut sync.cursors {
         Some(cursors) => {
             let mut logs = Vec::with_capacity(cursors.len());
             for c in cursors.iter_mut() {
-                logs.extend(world.read_changes(c).map(<[Entity]>::to_vec));
+                logs.extend(registry.read_changes(c).map(<[Entity]>::to_vec));
             }
             <[Vec<Entity>; 6]>::try_from(logs).ok()
         }
         None => {
-            sync.cursors = Some(track(world));
+            sync.cursors = Some(track(registry));
             None
         }
     };
@@ -799,36 +799,36 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
             let mut dirty = made;
             for e in parts.into_iter().chain(hierarchy) {
                 dirty.push(e);
-                dirty.extend(world.contains(e).then(|| world.parent(e)).flatten());
+                dirty.extend(registry.contains(e).then(|| registry.parent(e)).flatten());
                 dirty.extend(part_of.get(&e));
             }
             if !settings.is_empty() {
-                world
+                registry
                     .query::<(Entity, &Ragdoll)>()
-                    .for_each(world, |(e, r)| {
+                    .for_each(registry, |(e, r)| {
                         if r.settings.is_some_and(|s| settings.contains(&s)) {
                             dirty.push(e);
                         }
                     });
             }
-            dirty.retain(|e| world.get::<Ragdoll>(*e).is_some() || ragdolls.contains_key(e));
+            dirty.retain(|e| registry.get::<Ragdoll>(*e).is_some() || ragdolls.contains_key(e));
             (sorted(dirty), sorted([input, pose].concat()))
         }
         None => {
             sync.settings.clear();
             let mut all: Vec<Entity> = ragdolls.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &Ragdoll)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             (sorted(all), Vec::new())
         }
     };
     for &e in &dirty {
-        sync_ragdoll(world, physics, e, inputs.binary_search(&e).is_ok());
+        sync_ragdoll(registry, physics, e, inputs.binary_search(&e).is_ok());
     }
     for e in inputs {
         if dirty.binary_search(&e).is_err() {
-            apply_input(world, physics, e, true);
+            apply_input(registry, physics, e, true);
         }
     }
 }
@@ -863,7 +863,7 @@ pub(crate) fn unmark(physics: &Physics, todo: &mut [u64]) -> usize {
 
 /// Writes the root `Transform`, and each part's `Transform` (relative to the root) and
 /// `Velocity`, of the ragdolls awake now or at the last sync-out; only values that changed.
-pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
     let w = &physics.world;
     for (&root, r) in &mut physics.objects.ragdolls {
         let active = r.ragdoll.is_active(w);
@@ -891,11 +891,11 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
         for (e, pose) in poses {
             let (_, rotation, translation) = pose.to_scale_rotation_translation();
             let (translation, rotation) = (translation.to_array(), rotation.to_array());
-            if world
+            if registry
                 .get::<Transform>(e)
                 .is_some_and(|t| t.translation != translation || t.rotation != rotation)
             {
-                let t = world.get_mut::<Transform>(e).unwrap();
+                let t = registry.get_mut::<Transform>(e).unwrap();
                 (t.translation, t.rotation) = (translation, rotation);
             }
         }
@@ -907,11 +907,11 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
                 b.linear_velocity().to_array(),
                 b.angular_velocity().to_array(),
             );
-            if world
+            if registry
                 .get::<Velocity>(p)
                 .is_some_and(|v| (v.linear, v.angular) != motion)
             {
-                let v = world.get_mut::<Velocity>(p).unwrap();
+                let v = registry.get_mut::<Velocity>(p).unwrap();
                 (v.linear, v.angular) = motion;
             }
         }
@@ -926,8 +926,8 @@ pub(crate) fn rewrite(physics: &mut Physics) {
 }
 
 /// The simulation, holding the ragdoll of `root`.
-fn object(world: &World, root: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+fn object(registry: &Registry, root: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     if !physics.objects.ragdolls.contains_key(&root) {
         return Err(format!("entity {} is not a ragdoll", root.to_bits()));
     }
@@ -999,11 +999,11 @@ fn posed(physics: &Physics, r: &RagdollObject, turns: &[(usize, Vec3A, f32)]) ->
 /// Poses a ragdoll from JSON (see `physics.ragdoll_pose.set`) by writing its target pose blob and
 /// `RagdollInput`. Returns the drive mode set.
 pub fn set_ragdoll_pose(
-    world: &mut World,
+    registry: &mut Registry,
     root: Entity,
     args: &Value,
 ) -> Result<&'static str, String> {
-    object(world, root)?;
+    object(registry, root)?;
     let f = Fields::new(Some(args), "")?;
     f.get("entity");
     let (mode, drive) = f.choice(
@@ -1017,7 +1017,7 @@ pub fn set_ragdoll_pose(
         ],
     )?;
     let mut turns = Vec::new();
-    let physics = object(world, root)?;
+    let physics = object(registry, root)?;
     let r = &physics.objects.ragdolls[&root];
     let skeleton = &r.ragdoll.settings().skeleton;
     for (i, t) in f
@@ -1044,33 +1044,33 @@ pub fn set_ragdoll_pose(
     }
     let bytes = pose_bytes(&posed(&physics, r, &turns));
     drop(physics);
-    let blob = world.register_blob(RAGDOLL_POSE_BLOB);
-    world.set_blob(root, blob, bytes);
-    match world.get_mut::<RagdollInput>(root) {
+    let blob = registry.register_blob(RAGDOLL_POSE_BLOB);
+    registry.set_blob(root, blob, bytes);
+    match registry.get_mut::<RagdollInput>(root) {
         Some(input) => input.drive = drive,
         None => {
-            world.insert(root, (RagdollInput { drive },));
+            registry.insert(root, (RagdollInput { drive },));
         }
     }
-    crate::sync_in(world);
-    crate::sync_out(world);
+    crate::sync_in(registry);
+    crate::sync_out(registry);
     Ok(mode)
 }
 
 /// Wakes every body of a ragdoll.
-pub fn activate_ragdoll(world: &mut World, root: Entity) -> Result<(), String> {
-    object(world, root)?;
-    let mut physics = crate::take_physics(world).unwrap();
+pub fn activate_ragdoll(registry: &mut Registry, root: Entity) -> Result<(), String> {
+    object(registry, root)?;
+    let mut physics = crate::take_physics(registry).unwrap();
     physics.objects.ragdolls[&root]
         .ragdoll
         .activate(&mut physics.world);
-    crate::put_physics(world, physics);
+    crate::put_physics(registry, physics);
     Ok(())
 }
 
 /// A ragdoll as JSON: its root pose, bounds, drive mode and parts.
-pub fn ragdoll_info(world: &World, root: Entity) -> Result<Value, String> {
-    let physics = object(world, root)?;
+pub fn ragdoll_info(registry: &Registry, root: Entity) -> Result<Value, String> {
+    let physics = object(registry, root)?;
     let r = &physics.objects.ragdolls[&root];
     let skeleton = &r.ragdoll.settings().skeleton;
     let (p, q) = r.ragdoll.root_transform(&physics.world);
@@ -1089,7 +1089,7 @@ pub fn ragdoll_info(world: &World, root: Entity) -> Result<Value, String> {
             })
         })
         .collect();
-    let settings = world.get::<Ragdoll>(root).and_then(|r| r.settings);
+    let settings = registry.get::<Ragdoll>(root).and_then(|r| r.settings);
     Ok(json!({
         "entity": root.to_bits(),
         "settings": settings.map(Entity::to_bits),

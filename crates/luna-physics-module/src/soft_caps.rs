@@ -55,7 +55,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         |app, args| {
-            let e = create_soft_body(&mut app.world, &args).map_err(invalid)?;
+            let e = create_soft_body(&mut app.registry, &args).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
         },
     )

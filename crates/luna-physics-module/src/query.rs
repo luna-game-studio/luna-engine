@@ -5,7 +5,7 @@
 
 use luna_abi::status;
 use luna_app::{ApiCall, ModuleContext, ModuleError};
-use luna_ecs::{Entity, World, component};
+use luna_ecs::{Entity, Registry, component};
 use luna_physics::body::{Activation, Body, BodyFilter};
 use luna_physics::layers::{ObjectLayer, ObjectLayerFilter};
 use luna_physics::math::{Quat, Vec3A, to_rvec3, to_vec3a};
@@ -220,7 +220,7 @@ fn entry(call: &mut ApiCall) -> i32 {
             let Ok(q) = call.input::<BodyPush>() else {
                 return status::INVALID;
             };
-            let Some(w) = call.world.write() else {
+            let Some(w) = call.registry.write() else {
                 return status::WRONG_PHASE;
             };
             let kind = [Push::Force, Push::Torque, Push::Impulse][e as usize - 6];
@@ -233,19 +233,19 @@ fn entry(call: &mut ApiCall) -> i32 {
     }
 }
 
-/// Writes what `f` reads from the World as the output, or returns its status.
+/// Writes what `f` reads from the Registry as the output, or returns its status.
 fn answer<T: luna_ecs::Component>(
     call: &mut ApiCall,
-    f: impl FnOnce(&World) -> Result<T, i32>,
+    f: impl FnOnce(&Registry) -> Result<T, i32>,
 ) -> i32 {
-    match f(call.world.read()) {
+    match f(call.registry.read()) {
         Ok(v) => call.output(&v),
         Err(s) => s,
     }
 }
 
-fn physics(world: &World) -> Result<luna_app::SlotRef<Physics>, i32> {
-    crate::physics_of(world).ok_or(status::FAILED)
+fn physics(registry: &Registry) -> Result<luna_app::SlotRef<Physics>, i32> {
+    crate::physics_of(registry).ok_or(status::FAILED)
 }
 
 fn finite(v: &[f32]) -> Result<(), i32> {
@@ -267,7 +267,7 @@ fn rotation(q: [f32; 4]) -> Result<Quat, i32> {
     })
 }
 
-fn raycast(world: &World, q: &RayQuery) -> Result<QueryHit, i32> {
+fn raycast(registry: &Registry, q: &RayQuery) -> Result<QueryHit, i32> {
     finite(&q.origin)?;
     finite(&q.direction)?;
     let direction = Vec3A::from_array(q.direction);
@@ -276,7 +276,7 @@ fn raycast(world: &World, q: &RayQuery) -> Result<QueryHit, i32> {
     }
     let filter = QueryFilter::new(q.layers, q.flags);
     let origin = Vec3A::from_array(q.origin);
-    let Some(h) = physics(world)?.raycast(origin, direction, q.max_distance, filter) else {
+    let Some(h) = physics(registry)?.raycast(origin, direction, q.max_distance, filter) else {
         return Ok(QueryHit::default());
     };
     Ok(QueryHit {
@@ -295,12 +295,12 @@ fn raycast(world: &World, q: &RayQuery) -> Result<QueryHit, i32> {
 }
 
 /// The shape a [`ShapeQuery`] names, with its pose.
-fn query_shape(world: &World, q: &ShapeQuery) -> Result<(ShapeRef, Vec3A, Quat), i32> {
+fn query_shape(registry: &Registry, q: &ShapeQuery) -> Result<(ShapeRef, Vec3A, Quat), i32> {
     finite(&q.position)?;
     finite(&q.size)?;
     let shape = match q.shape {
-        Some(e) => (physics(world)?.shapes.get(&e).cloned())
-            .or_else(|| shape_of(world, e))
+        Some(e) => (physics(registry)?.shapes.get(&e).cloned())
+            .or_else(|| shape_of(registry, e))
             .ok_or(status::NOT_FOUND)?,
         None => {
             let [a, b, _] = q.size;
@@ -325,15 +325,15 @@ fn query_shape(world: &World, q: &ShapeQuery) -> Result<(ShapeRef, Vec3A, Quat),
     Ok((shape, Vec3A::from_array(q.position), rotation(q.rotation)?))
 }
 
-fn shape_cast(world: &World, q: &ShapeQuery) -> Result<QueryHit, i32> {
+fn shape_cast(registry: &Registry, q: &ShapeQuery) -> Result<QueryHit, i32> {
     finite(&q.direction)?;
     let direction = Vec3A::from_array(q.direction);
     if direction.length_squared() == 0.0 {
         return Err(status::INVALID);
     }
-    let (shape, position, rotation) = query_shape(world, q)?;
+    let (shape, position, rotation) = query_shape(registry, q)?;
     let filter = QueryFilter::new(q.layers, q.flags);
-    let hit = physics(world)?.shape_cast(&shape, position, rotation, direction, filter);
+    let hit = physics(registry)?.shape_cast(&shape, position, rotation, direction, filter);
     Ok(hit.map_or_else(QueryHit::default, |h| QueryHit {
         entity: Some(h.entity),
         fraction: h.fraction,
@@ -357,24 +357,24 @@ fn overlaps(entities: Vec<Entity>) -> Overlaps {
     out
 }
 
-fn overlap_point(world: &World, q: &PointQuery) -> Result<Overlaps, i32> {
+fn overlap_point(registry: &Registry, q: &PointQuery) -> Result<Overlaps, i32> {
     finite(&q.point)?;
     let filter = QueryFilter::new(q.layers, q.flags);
     let point = Vec3A::from_array(q.point);
-    Ok(overlaps(physics(world)?.overlap_point(point, filter)))
+    Ok(overlaps(physics(registry)?.overlap_point(point, filter)))
 }
 
-fn overlap_shape(world: &World, q: &ShapeQuery) -> Result<Overlaps, i32> {
-    let (shape, position, rotation) = query_shape(world, q)?;
+fn overlap_shape(registry: &Registry, q: &ShapeQuery) -> Result<Overlaps, i32> {
+    let (shape, position, rotation) = query_shape(registry, q)?;
     let filter = QueryFilter::new(q.layers, q.flags);
     Ok(overlaps(
-        physics(world)?.overlap_shape(&shape, position, rotation, filter),
+        physics(registry)?.overlap_shape(&shape, position, rotation, filter),
     ))
 }
 
-fn contacts_of(world: &World, entity: Option<Entity>) -> Result<Contacts, i32> {
-    let id = entity_body(world, entity.ok_or(status::NOT_FOUND)?).map_err(|_| status::NOT_FOUND)?;
-    let physics = physics(world)?;
+fn contacts_of(registry: &Registry, entity: Option<Entity>) -> Result<Contacts, i32> {
+    let id = entity_body(registry, entity.ok_or(status::NOT_FOUND)?).map_err(|_| status::NOT_FOUND)?;
+    let physics = physics(registry)?;
     let mut found = Vec::new();
     // A sleeping body was not solved; the constraints of the last step may be older than it.
     if physics.world.body(id).is_some_and(|b| b.is_active()) {
@@ -413,12 +413,12 @@ fn contacts_of(world: &World, entity: Option<Entity>) -> Result<Contacts, i32> {
 /// velocity. An impulse changes the velocity at once (written to `Velocity` too); forces and
 /// torques act over the next step. `NOT_FOUND` without a body, `INVALID` for a body that is not
 /// dynamic or a non-finite vector.
-pub fn push_body(world: &mut World, q: &BodyPush, kind: Push) -> Result<Velocity, i32> {
+pub fn push_body(registry: &mut Registry, q: &BodyPush, kind: Push) -> Result<Velocity, i32> {
     let e = q.entity.ok_or(status::NOT_FOUND)?;
-    let id = entity_body(world, e).map_err(|_| status::NOT_FOUND)?;
+    let id = entity_body(registry, e).map_err(|_| status::NOT_FOUND)?;
     finite(&q.vector)?;
     finite(&q.point)?;
-    let mut physics = crate::take_physics(world).ok_or(status::FAILED)?;
+    let mut physics = crate::take_physics(registry).ok_or(status::FAILED)?;
     let dynamic = physics.world.body(id).is_some_and(|b| b.is_dynamic());
     if dynamic {
         let (v, p) = (
@@ -440,11 +440,11 @@ pub fn push_body(world: &mut World, q: &BodyPush, kind: Push) -> Result<Velocity
             Push::Impulse => w.add_impulse(id, v),
         }
         if kind == Push::Impulse {
-            physics.write_back(world, e);
+            physics.write_back(registry, e);
         }
     }
     let (_, (linear, angular)) = state_of(physics.world.body(id).unwrap());
-    crate::put_physics(world, physics);
+    crate::put_physics(registry, physics);
     if !dynamic {
         return Err(status::INVALID);
     }

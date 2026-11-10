@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 fn app() -> App {
     let mut app = App::new();
     // The renderer's overlay components, without a renderer.
-    app.world.register::<LineSet>();
-    app.world.register::<DebugBatch>();
+    app.registry.register::<LineSet>();
+    app.registry.register::<DebugBatch>();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
     ground(&mut app);
@@ -24,12 +24,12 @@ fn app() -> App {
 /// What the line sets hold: (lines, batch draws, shadow casters, sets).
 fn overlay(app: &mut App) -> (usize, usize, usize, usize) {
     let mut sets = vec![];
-    app.world
+    app.registry
         .query::<(luna_ecs::Entity, &LineSet)>()
-        .for_each(&mut app.world, |(e, s)| sets.push((e, *s)));
+        .for_each(&mut app.registry, |(e, s)| sets.push((e, *s)));
     let blob = |app: &mut App, e, name: &str| {
-        let id = app.world.register_blob(name);
-        app.world.blob(e, id).map_or(0, <[u8]>::len)
+        let id = app.registry.register_blob(name);
+        app.registry.blob(e, id).map_or(0, <[u8]>::len)
     };
     let (mut lines, mut draws, mut casters) = (0, 0, 0);
     for &(e, s) in &sets {
@@ -47,9 +47,9 @@ fn overlay(app: &mut App) -> (usize, usize, usize, usize) {
 fn frame(app: &mut App) -> (usize, usize, usize) {
     app.update();
     let mut batches = 0;
-    app.world
+    app.registry
         .query::<&DebugBatch>()
-        .for_each(&mut app.world, |_| batches += 1);
+        .for_each(&mut app.registry, |_| batches += 1);
     let (lines, draws, ..) = overlay(app);
     (lines, draws, batches)
 }
@@ -117,7 +117,7 @@ fn without_the_renderers_components_nothing_is_drawn() {
     app.add_module(PhysicsModule::default()).unwrap();
     debug_draw(&mut app, json!({"enabled": true}));
     app.update();
-    assert!(app.world.component_id::<LineSet>().is_none());
+    assert!(app.registry.component_id::<LineSet>().is_none());
 }
 
 #[test]
@@ -152,20 +152,20 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
     // The ball lands on the floor: its contact constraint is drawn while it is made.
     let lines: usize = (0..20).map(|_| frame(&mut app).0).sum();
     assert!(lines > 0);
-    let world = |app: &App| {
-        luna_physics_module::physics_of(&app.world)
+    let registry = |app: &App| {
+        luna_physics_module::physics_of(&app.registry)
             .unwrap()
-            .world
+            .registry
             .step_draw_settings()
     };
-    assert!(world(&app).contact_manifolds);
+    assert!(registry(&app).contact_manifolds);
     debug_draw(&mut app, json!({"enabled": false}));
     assert_eq!(frame(&mut app), (0, 0, 0));
-    assert!(!world(&app).any());
+    assert!(!registry(&app).any());
 }
 
 #[test]
-fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
+fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_registry_and_the_bodies() {
     let mut app = app();
     let names = [
         "mesh_triangle_groups",
@@ -179,9 +179,9 @@ fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies
     let s = debug_draw(&mut app, Value::Object(on));
     assert!(names.iter().all(|n| s[n] == true));
     frame(&mut app);
-    let step = luna_physics_module::physics_of(&app.world)
+    let step = luna_physics_module::physics_of(&app.registry)
         .unwrap()
-        .world
+        .registry
         .step_draw_settings();
     assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
     assert!(debug_settings(&mut app).mesh_triangle_groups);
@@ -209,7 +209,7 @@ fn bad_json_settings_are_rejected() {
 fn virtual_characters_are_drawn_unless_turned_off() {
     let mut app = app();
     let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
-    create_character(&mut app.world, &args).unwrap();
+    create_character(&mut app.registry, &args).unwrap();
     let s = debug_draw(&mut app, json!({"enabled": true}));
     assert_eq!(s["characters"], true);
     // The floor, the ball and the character's capsule (its cylinder and two caps).
@@ -222,7 +222,7 @@ fn virtual_characters_are_drawn_unless_turned_off() {
 fn character_traces_draw_what_a_character_did_while_it_moved() {
     let mut app = app();
     let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
-    create_character(&mut app.world, &args).unwrap();
+    create_character(&mut app.registry, &args).unwrap();
     let only_traces = json!({"enabled": true, "shapes": false, "characters": false,
         "constraints": false, "constraint_limits": false});
     debug_draw(&mut app, only_traces);

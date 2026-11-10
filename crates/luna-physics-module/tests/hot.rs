@@ -61,8 +61,8 @@ fn app() -> App {
 
 /// The `raycast::Probe` of `e`: the entity hit and the distance.
 fn probe(app: &App, e: Entity) -> (u64, f32) {
-    let id = app.world.component_id_by_name("raycast::Probe").unwrap();
-    let p = app.world.get_raw(e, id).unwrap();
+    let id = app.registry.component_id_by_name("raycast::Probe").unwrap();
+    let p = app.registry.get_raw(e, id).unwrap();
     // SAFETY: a probe is 3 + 1 f32 then a u64.
     unsafe {
         (
@@ -80,11 +80,11 @@ fn a_hot_module_raycasts_from_its_chunks() {
     };
     let t = Transform::from_translation([0.0, -0.5, 0.0]);
     let rb = RigidBody::new(None, MotionType::Static);
-    let ground = spawn_body(&mut app.world, floor, rb, t, Default::default()).unwrap();
-    sync_in(&mut app.world);
+    let ground = spawn_body(&mut app.registry, floor, rb, t, Default::default()).unwrap();
+    sync_in(&mut app.registry);
     app.load_hot_module(install()).unwrap();
 
-    let id = app.world.component_id_by_name("raycast::Probe").unwrap();
+    let id = app.registry.component_id_by_name("raycast::Probe").unwrap();
     let probes: Vec<Entity> = (0..300)
         .map(|i| {
             let mut bytes = [0u8; 24];
@@ -92,7 +92,7 @@ fn a_hot_module_raycasts_from_its_chunks() {
             for (k, v) in origin.iter().enumerate() {
                 bytes[4 * k..4 * k + 4].copy_from_slice(&v.to_ne_bytes());
             }
-            app.world.spawn_raw(&[(id, &bytes)]).unwrap()
+            app.registry.spawn_raw(&[(id, &bytes)]).unwrap()
         })
         .collect();
     app.update();

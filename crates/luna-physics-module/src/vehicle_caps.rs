@@ -48,7 +48,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 .ok_or_else(|| invalid(format!("`kind` must be one of {}", VEHICLE_KINDS.join(", "))))?;
             let position = Vec3A::from_array(floats(&args, "position", [0.0; 3])?);
             let rotation = rotation_arg(&args)?;
-            let e = create_vehicle(&mut app.world, kind, position, rotation, args.get("settings"))
+            let e = create_vehicle(&mut app.registry, kind, position, rotation, args.get("settings"))
                 .map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
         },

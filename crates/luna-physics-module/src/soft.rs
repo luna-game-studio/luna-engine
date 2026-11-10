@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, World, component};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, Registry, component};
 use luna_physics::body::{Activation, BodyId, MotionType};
 use luna_physics::math::{PI, Quat, Vec3, Vec3A, to_rvec3, to_vec3a, unit_spherical};
 use luna_physics::soft_body::{
@@ -213,8 +213,8 @@ fn pin_list(f: &Fields, n: usize) -> Result<Option<Vec<u32>>, String> {
 }
 
 /// Creates a soft body from JSON (see `physics.soft.create`) and spawns its entity.
-pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, String> {
-    if crate::physics_of(world).is_none() {
+pub fn create_soft_body(registry: &mut Registry, args: &Value) -> Result<Entity, String> {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(Some(args), "")?;
@@ -361,47 +361,47 @@ pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, Strin
     s.finish()?;
     f.get("entity");
     f.finish()?;
-    let allowed = crate::physics_of(world)
+    let allowed = crate::physics_of(registry)
         .unwrap()
         .layers()
         .allows(body.layer, MotionType::Dynamic);
     if !allowed {
         return Err("`layer` must be an object layer that allows moving bodies".into());
     }
-    let e = world.spawn((Transform {
+    let e = registry.spawn((Transform {
         translation: position.to_array(),
         rotation: rotation.to_array(),
         scale: [1.0; 3],
     },));
-    let settings = world.spawn_empty();
-    let blob = world.register_blob(SOFT_SETTINGS_BLOB);
-    world.set_blob(settings, blob, shared.save_binary_state());
-    world
+    let settings = registry.spawn_empty();
+    let blob = registry.register_blob(SOFT_SETTINGS_BLOB);
+    registry.set_blob(settings, blob, shared.save_binary_state());
+    registry
         .attach(settings, e, None)
         .expect("a new entity attaches under a live one");
-    world.insert(
+    registry.insert(
         e,
         (SoftBody {
             settings: Some(settings),
             ..body
         },),
     );
-    crate::sync_in(world);
-    if world.get::<SoftBodyState>(e).map(|s| s.status) != Some(SoftBodyState::LIVE) {
-        world.despawn(e);
-        crate::sync_in(world);
+    crate::sync_in(registry);
+    if registry.get::<SoftBodyState>(e).map(|s| s.status) != Some(SoftBodyState::LIVE) {
+        registry.despawn(e);
+        crate::sync_in(registry);
         return Err("the physics world is full".into());
     }
     Ok(e)
 }
 
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 /// The settings entity `settings` holds, read once and kept until its blob changes.
 fn shared_settings(
-    world: &World,
+    registry: &Registry,
     cache: &mut HashMap<Entity, Arc<SoftBodySharedSettings>>,
     settings: Option<Entity>,
 ) -> Result<Arc<SoftBodySharedSettings>, String> {
@@ -409,9 +409,9 @@ fn shared_settings(
     if let Some(s) = cache.get(&e) {
         return Ok(s.clone());
     }
-    let bytes = world
+    let bytes = registry
         .blob_id(SOFT_SETTINGS_BLOB)
-        .and_then(|b| world.blob(e, b))
+        .and_then(|b| registry.blob(e, b))
         .ok_or("`settings` names no entity holding soft body settings")?;
     let mut s = SoftBodySharedSettings::restore_binary_state(bytes)
         .ok_or("the soft body settings are cut off or invalid")?;
@@ -428,8 +428,8 @@ fn shared_settings(
 
 /// The inverse mass of every vertex of soft body `e`: `created` (the settings') with the pins of
 /// its [`SOFT_PINS_BLOB`], if it has one.
-fn vertex_masses(world: &World, e: Entity, created: &[f32]) -> Vec<f32> {
-    let Some(pins) = world.blob_id(SOFT_PINS_BLOB).and_then(|b| world.blob(e, b)) else {
+fn vertex_masses(registry: &Registry, e: Entity, created: &[f32]) -> Vec<f32> {
+    let Some(pins) = registry.blob_id(SOFT_PINS_BLOB).and_then(|b| registry.blob(e, b)) else {
         return created.to_vec();
     };
     let mut masses: Vec<f32> = created
@@ -447,12 +447,12 @@ fn vertex_masses(world: &World, e: Entity, created: &[f32]) -> Vec<f32> {
 
 /// Makes the soft body `sb` describes for entity `e`, or says why it cannot.
 fn make(
-    world: &mut World,
+    registry: &mut Registry,
     physics: &mut Physics,
     e: Entity,
     sb: &SoftBody,
 ) -> Result<SoftObject, String> {
-    let shared = shared_settings(world, &mut physics.objects.soft_sync.settings, sb.settings)?;
+    let shared = shared_settings(registry, &mut physics.objects.soft_sync.settings, sb.settings)?;
     if !physics.layers().allows(sb.layer, MotionType::Dynamic) {
         return Err(format!("layer {} takes no moving bodies", sb.layer));
     }
@@ -469,7 +469,7 @@ fn make(
     {
         return Err("the settings must be numbers of 0 or more and 1 iteration or more".into());
     }
-    let t = world.get::<Transform>(e).copied().unwrap_or_default();
+    let t = registry.get::<Transform>(e).copied().unwrap_or_default();
     let mut c = SoftBodyCreationSettings::new(
         shared.clone(),
         to_rvec3(Vec3A::from_array(t.translation)),
@@ -487,17 +487,17 @@ fn make(
     c.faces_double_sided = sb.faces_double_sided;
     crate::state::plan(physics, e);
     let id = physics
-        .world
+        .registry
         .create_soft_body(&c)
         .ok_or("the physics world is full")?;
     physics.world.add_body(id, Activation::Activate);
     physics
-        .world
+        .registry
         .body_mut(id)
         .unwrap()
         .set_user_data(e.to_bits());
     let created: Vec<f32> = shared.vertices.iter().map(|v| v.inv_mass).collect();
-    let inv_masses = vertex_masses(world, e, &created);
+    let inv_masses = vertex_masses(registry, e, &created);
     if inv_masses != created {
         apply_masses(physics, id, &inv_masses);
     }
@@ -514,9 +514,9 @@ fn make(
             .iter()
             .map(|r| r.vertex),
     );
-    world.insert(e, (PhysicsBody { id: id.to_bits() },));
-    if world.get::<Velocity>(e).is_none() {
-        world.insert(e, (Velocity::default(),));
+    registry.insert(e, (PhysicsBody { id: id.to_bits() },));
+    if registry.get::<Velocity>(e).is_none() {
+        registry.insert(e, (Velocity::default(),));
     }
     Ok(SoftObject {
         id,
@@ -528,51 +528,51 @@ fn make(
 }
 
 /// Brings the soft body of `e` in line with its `SoftBody` component.
-fn sync_soft(world: &mut World, physics: &mut Physics, e: Entity) {
+fn sync_soft(registry: &mut Registry, physics: &mut Physics, e: Entity) {
     let old = physics.objects.soft_bodies.remove(&e);
     if let Some(o) = &old {
         crate::objects::destroy_bodies(physics, &[o.id]);
     }
-    let Some(sb) = world
+    let Some(sb) = registry
         .get::<SoftBody>(e)
         .copied()
-        .filter(|_| !tagged(world, e))
+        .filter(|_| !tagged(registry, e))
     else {
-        if !world.contains(e) {
+        if !registry.contains(e) {
             return;
         }
-        if world.get::<SoftBodyState>(e).is_some() {
-            world.remove::<SoftBodyState>(e);
+        if registry.get::<SoftBodyState>(e).is_some() {
+            registry.remove::<SoftBodyState>(e);
         }
         if let Some(o) = &old
-            && world.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.id.to_bits())
+            && registry.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.id.to_bits())
         {
-            world.remove::<PhysicsBody>(e);
+            registry.remove::<PhysicsBody>(e);
         }
         return;
     };
-    let status = match make(world, physics, e, &sb) {
+    let status = match make(registry, physics, e, &sb) {
         Ok(made) => {
             physics.objects.soft_bodies.insert(e, made);
             SoftBodyState::LIVE
         }
         Err(error) => {
-            if world.get::<SoftBodyState>(e).map(|s| s.status) != Some(SoftBodyState::INVALID) {
+            if registry.get::<SoftBodyState>(e).map(|s| s.status) != Some(SoftBodyState::INVALID) {
                 log::warn!("luna.physics: soft body {e:?} cannot be made: {error}");
             }
             if let Some(o) = &old
-                && world.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.id.to_bits())
+                && registry.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.id.to_bits())
             {
-                world.remove::<PhysicsBody>(e);
+                registry.remove::<PhysicsBody>(e);
             }
             SoftBodyState::INVALID
         }
     };
-    match world.get_mut::<SoftBodyState>(e) {
+    match registry.get_mut::<SoftBodyState>(e) {
         Some(s) if s.status == status => {}
         Some(s) => s.status = status,
         None => {
-            world.insert(e, (SoftBodyState { status },));
+            registry.insert(e, (SoftBodyState { status },));
         }
     }
 }
@@ -585,26 +585,26 @@ fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
 
 /// Makes, remakes and removes the soft bodies whose `SoftBody` or settings blob changed since
 /// the last sync-in, in entity order, then applies the pins blobs written since.
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     let sync = &mut physics.objects.soft_sync;
     let logged = match &mut sync.cursors {
         Some(cursors) => {
             let mut logs = Vec::with_capacity(3);
             for c in cursors.iter_mut() {
-                logs.extend(world.read_changes(c).map(<[Entity]>::to_vec));
+                logs.extend(registry.read_changes(c).map(<[Entity]>::to_vec));
             }
             <[Vec<Entity>; 3]>::try_from(logs).ok()
         }
         None => {
             let ids = (
-                world.register::<SoftBody>(),
-                world.register_blob(SOFT_SETTINGS_BLOB),
-                world.register_blob(SOFT_PINS_BLOB),
+                registry.register::<SoftBody>(),
+                registry.register_blob(SOFT_SETTINGS_BLOB),
+                registry.register_blob(SOFT_PINS_BLOB),
             );
             sync.cursors = Some([
-                world.track_changes(ids.0),
-                world.track_blob_changes(ids.1),
-                world.track_blob_changes(ids.2),
+                registry.track_changes(ids.0),
+                registry.track_blob_changes(ids.1),
+                registry.track_blob_changes(ids.2),
             ]);
             None
         }
@@ -615,9 +615,9 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
                 sync.settings.remove(s);
             }
             if !settings.is_empty() {
-                world
+                registry
                     .query::<(Entity, &SoftBody)>()
-                    .for_each(world, |(e, sb)| {
+                    .for_each(registry, |(e, sb)| {
                         if sb.settings.is_some_and(|s| settings.contains(&s)) {
                             dirty.push(e);
                         }
@@ -628,14 +628,14 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         None => {
             sync.settings.clear();
             let mut all: Vec<Entity> = physics.objects.soft_bodies.keys().copied().collect();
-            world
+            registry
                 .query::<(Entity, &SoftBody)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             (sorted(all), Vec::new())
         }
     };
     for &e in &dirty {
-        sync_soft(world, physics, e);
+        sync_soft(registry, physics, e);
     }
     for e in pinned {
         let Some(s) = physics.objects.soft_bodies.get_mut(&e) else {
@@ -644,7 +644,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         if dirty.binary_search(&e).is_ok() {
             continue;
         }
-        let masses = vertex_masses(world, e, &s.created);
+        let masses = vertex_masses(registry, e, &s.created);
         if masses != s.inv_masses {
             s.inv_masses = masses;
             s.awake = true;
@@ -657,7 +657,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
 
 /// Writes the `Transform`, `Velocity` and [`VERTICES_BLOB`] of the soft bodies awake now or at
 /// the last sync-out (soft bodies are not in the rigid active list).
-pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
     let mut written = Vec::new();
     for (&e, s) in &mut physics.objects.soft_bodies {
         let active = physics.world.body(s.id).is_some_and(|b| b.is_active());
@@ -669,9 +669,9 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     if written.is_empty() {
         return;
     }
-    let blob = world.register_blob(VERTICES_BLOB);
+    let blob = registry.register_blob(VERTICES_BLOB);
     for (e, id) in written {
-        physics.write_back(world, e);
+        physics.write_back(registry, e);
         let Some(soft) = physics.world.body(id).and_then(|b| b.soft_body()) else {
             continue;
         };
@@ -681,7 +681,7 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
             .flat_map(|v| v.position.to_array())
             .flat_map(f32::to_le_bytes)
             .collect();
-        world.set_blob(e, blob, bytes);
+        registry.set_blob(e, blob, bytes);
     }
 }
 
@@ -729,12 +729,12 @@ fn object(physics: &Physics, entity: Entity) -> Result<&SoftObject, String> {
 /// Pins (makes kinematic) or unpins (gives back their settings' mass) vertices of a soft body
 /// by writing its [`SOFT_PINS_BLOB`], and wakes it. Returns how many vertices are pinned now.
 pub fn pin_soft_body_vertices(
-    world: &mut World,
+    registry: &mut Registry,
     entity: Entity,
     vertices: &[u32],
     pinned: bool,
 ) -> Result<u32, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let s = object(&physics, entity)?;
     let n = s.inv_masses.len();
     if let Some(bad) = vertices.iter().find(|&&i| i as usize >= n) {
@@ -752,15 +752,15 @@ pub fn pin_soft_body_vertices(
     }
     let bytes: Vec<u8> = pins.iter().flat_map(|i| i.to_le_bytes()).collect();
     drop(physics);
-    let blob = world.register_blob(SOFT_PINS_BLOB);
-    world.set_blob(entity, blob, bytes);
-    crate::sync_in(world);
+    let blob = registry.register_blob(SOFT_PINS_BLOB);
+    registry.set_blob(entity, blob, bytes);
+    crate::sync_in(registry);
     Ok(pins.len() as u32)
 }
 
 /// Vertex positions of a soft body in world space.
-pub fn soft_body_vertices(world: &World, entity: Entity) -> Result<Vec<[f32; 3]>, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn soft_body_vertices(registry: &Registry, entity: Entity) -> Result<Vec<[f32; 3]>, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let s = object(&physics, entity)?;
     let body = physics.world.body(s.id).ok_or("the soft body is gone")?;
     let m = body.center_of_mass_transform();
@@ -789,15 +789,15 @@ pub struct SoftBodyMesh {
 /// body without faces (a rope, whose vertices form a chain in index order) a tube of
 /// `rope_radius` around its vertices.
 pub fn soft_body_mesh(
-    world: &World,
+    registry: &Registry,
     entity: Entity,
     rope_radius: f32,
 ) -> Result<SoftBodyMesh, String> {
-    let points: Vec<Vec3> = soft_body_vertices(world, entity)?
+    let points: Vec<Vec3> = soft_body_vertices(registry, entity)?
         .into_iter()
         .map(Vec3::from_array)
         .collect();
-    let physics = crate::physics_of(world).unwrap();
+    let physics = crate::physics_of(registry).unwrap();
     let body = physics.world.body(object(&physics, entity)?.id).unwrap();
     let faces = body.soft_body().unwrap().faces();
     if faces.is_empty() {
@@ -861,19 +861,19 @@ fn tube(points: &[Vec3], radius: f32) -> SoftBodyMesh {
 }
 
 /// The vertex pairs drawn for a soft body (face edges, or the rods of a rope).
-pub fn soft_body_edges(world: &World, entity: Entity) -> Result<Vec<[u32; 2]>, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn soft_body_edges(registry: &Registry, entity: Entity) -> Result<Vec<[u32; 2]>, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     Ok(object(&physics, entity)?.edges.clone())
 }
 
 /// A soft body as JSON: counts, bounds, lowest point, volume and pinned vertices (every vertex
 /// with `vertices`).
-pub fn soft_body_info(world: &World, entity: Entity, vertices: bool) -> Result<Value, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn soft_body_info(registry: &Registry, entity: Entity, vertices: bool) -> Result<Value, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let s = object(&physics, entity)?;
     let body = physics.world.body(s.id).ok_or("the soft body is gone")?;
     let soft = body.soft_body().unwrap();
-    let points = soft_body_vertices(world, entity)?;
+    let points = soft_body_vertices(registry, entity)?;
     let n = points.len().max(1) as f32;
     let mut center = [0.0f32; 3];
     let mut lowest = f32::MAX;
@@ -884,7 +884,7 @@ pub fn soft_body_info(world: &World, entity: Entity, vertices: bool) -> Result<V
         lowest = lowest.min(p[1]);
     }
     let bounds = body.world_space_bounds();
-    let settings = world.get::<SoftBody>(entity).and_then(|b| b.settings);
+    let settings = registry.get::<SoftBody>(entity).and_then(|b| b.settings);
     let mut out = json!({
         "entity": entity.to_bits(),
         "settings": settings.map(Entity::to_bits),

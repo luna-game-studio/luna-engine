@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_ecs::{ChangeCursor, Disabled, Entity, Hierarchy, Prefab, World, component};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Hierarchy, Prefab, Registry, component};
 use luna_physics::body::{Body, BodyId};
 use luna_physics::constraints::ConstraintId;
 use luna_physics::math::{Quat, Vec3A, to_vec3a};
@@ -482,8 +482,8 @@ pub fn curves_from_bytes(bytes: &[u8]) -> Result<Vec<LinearCurve>, String> {
     Ok(curves)
 }
 
-fn curves_of(world: &World, e: Entity) -> Result<Vec<LinearCurve>, String> {
-    match world.blob_id(CURVES_BLOB).and_then(|b| world.blob(e, b)) {
+fn curves_of(registry: &Registry, e: Entity) -> Result<Vec<LinearCurve>, String> {
+    match registry.blob_id(CURVES_BLOB).and_then(|b| registry.blob(e, b)) {
         Some(bytes) => {
             curves_from_bytes(bytes).map_err(|err| format!("entity {}: {err}", e.to_bits()))
         }
@@ -517,29 +517,29 @@ struct Built {
     wheels: Vec<Entity>,
 }
 
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 /// The vehicle settings of chassis `e` (body `body`) from its components and wheel children.
-fn build(world: &World, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, String> {
+fn build(registry: &Registry, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, String> {
     if v.kind > TANK {
         return Err(format!("`kind` {} is past the last kind 2", v.kind));
     }
-    let wheels: Vec<Entity> = world
+    let wheels: Vec<Entity> = registry
         .children(e)
-        .filter(|&c| world.get::<VehicleWheel>(c).is_some() && !tagged(world, c))
+        .filter(|&c| registry.get::<VehicleWheel>(c).is_some() && !tagged(registry, c))
         .collect();
     if wheels.is_empty() {
         return Err("a vehicle needs a child entity holding VehicleWheel".into());
     }
     let ws: Vec<VehicleWheel> = wheels
         .iter()
-        .map(|&w| *world.get::<VehicleWheel>(w).unwrap())
+        .map(|&w| *registry.get::<VehicleWheel>(w).unwrap())
         .collect();
     let mut settings = Vec::with_capacity(ws.len());
     for (w, &we) in ws.iter().zip(&wheels) {
-        settings.push(w.settings(v.kind, curves_of(world, we)?)?);
+        settings.push(w.settings(v.kind, curves_of(registry, we)?)?);
     }
     if let Some(w) = ws.iter().find(|w| {
         w.side > 1
@@ -558,14 +558,14 @@ fn build(world: &World, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, St
         let d = WheeledVehicleControllerSettings::default();
         (d.engine, d.transmission)
     };
-    let mut engine = match world.get::<VehicleEngine>(e) {
+    let mut engine = match registry.get::<VehicleEngine>(e) {
         Some(c) => c.settings(default_engine),
         None => default_engine,
     };
-    if let Some(c) = curves_of(world, e)?.into_iter().next() {
+    if let Some(c) = curves_of(registry, e)?.into_iter().next() {
         engine.normalized_torque = c;
     }
-    let transmission = match world.get::<VehicleTransmission>(e) {
+    let transmission = match registry.get::<VehicleTransmission>(e) {
         Some(t) => t.settings()?,
         None => default_transmission,
     };
@@ -706,18 +706,18 @@ pub(crate) struct VehicleSync {
     waiting: BTreeMap<Entity, u32>,
 }
 
-fn track(world: &mut World) -> Vec<ChangeCursor> {
+fn track(registry: &mut Registry) -> Vec<ChangeCursor> {
     let ids = [
-        world.register::<Vehicle>(),
-        world.register::<VehicleEngine>(),
-        world.register::<VehicleTransmission>(),
-        world.register::<VehicleWheel>(),
-        world.register::<Hierarchy>(),
+        registry.register::<Vehicle>(),
+        registry.register::<VehicleEngine>(),
+        registry.register::<VehicleTransmission>(),
+        registry.register::<VehicleWheel>(),
+        registry.register::<Hierarchy>(),
     ];
     let mut cursors: Vec<ChangeCursor> =
-        ids.into_iter().map(|id| world.track_changes(id)).collect();
-    let curves = world.register_blob(CURVES_BLOB);
-    cursors.push(world.track_blob_changes(curves));
+        ids.into_iter().map(|id| registry.track_changes(id)).collect();
+    let curves = registry.register_blob(CURVES_BLOB);
+    cursors.push(registry.track_blob_changes(curves));
     cursors
 }
 
@@ -941,13 +941,13 @@ fn tank(f: &Fields) -> Result<Recipe, String> {
 /// Spawns a vehicle of `kind` at `position` (see `physics.vehicle.create`): the chassis entity
 /// with its shape and wheel children, made at once.
 pub fn create_vehicle(
-    world: &mut World,
+    registry: &mut Registry,
     kind: &str,
     position: Vec3A,
     rotation: Quat,
     settings: Option<&Value>,
 ) -> Result<Entity, String> {
-    if crate::physics_of(world).is_none() {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(settings, "settings")?;
@@ -963,7 +963,7 @@ pub fn create_vehicle(
         }
     };
     f.finish()?;
-    let e = world.spawn((
+    let e = registry.spawn((
         Transform {
             translation: position.to_array(),
             rotation: rotation.to_array(),
@@ -976,22 +976,22 @@ pub fn create_vehicle(
         VehicleInput::default(),
         VehicleState::default(),
     ));
-    let shape = spawn_owned_shape(world, &recipe.shape, e);
+    let shape = spawn_owned_shape(registry, &recipe.shape, e);
     let body = RigidBody {
         mass: recipe.mass,
         ..RigidBody::new(shape, MotionType::Dynamic)
     };
-    world.insert(e, (body,));
+    registry.insert(e, (body,));
     for w in recipe.wheels {
-        let wheel = world.spawn((Transform::IDENTITY, w, WheelState::default()));
-        world
+        let wheel = registry.spawn((Transform::IDENTITY, w, WheelState::default()));
+        registry
             .attach(wheel, e, None)
             .expect("a new entity attaches under a live one");
     }
-    crate::sync_in(world);
-    if world.get::<VehicleState>(e).map(|s| s.status) != Some(VehicleState::LIVE) {
-        world.despawn(e);
-        crate::sync_in(world);
+    crate::sync_in(registry);
+    if registry.get::<VehicleState>(e).map(|s| s.status) != Some(VehicleState::LIVE) {
+        registry.despawn(e);
+        crate::sync_in(registry);
         return Err("the vehicle could not be made (is the physics world full?)".into());
     }
     Ok(e)
@@ -1068,7 +1068,7 @@ pub(crate) fn prune(physics: &mut Physics) {
 
 fn vehicle_mut(physics: &mut Physics, id: ConstraintId) -> &mut VehicleConstraint {
     physics
-        .world
+        .registry
         .constraint_as_mut::<VehicleConstraint>(id)
         .expect("vehicles stay in the world")
 }
@@ -1076,13 +1076,13 @@ fn vehicle_mut(physics: &mut Physics, id: ConstraintId) -> &mut VehicleConstrain
 /// Makes, remakes and removes the vehicles whose components, wheels or children changed since
 /// the last sync-in, and retries those waiting for a chassis body, in entity order; then applies
 /// changed driver input (waking the vehicle when it should move). Runs after the bodies synced.
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_in(registry: &mut Registry, physics: &mut Physics) {
     prune(physics);
     let sync = &mut physics.objects.vehicle_sync;
     let logged = match &mut sync.cursors {
         Some(cursors) => {
             let mut all = Vec::new();
-            let complete = cursors.iter_mut().all(|c| match world.read_changes(c) {
+            let complete = cursors.iter_mut().all(|c| match registry.read_changes(c) {
                 Some(log) => {
                     all.extend_from_slice(log);
                     true
@@ -1092,14 +1092,14 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
             complete.then_some(all)
         }
         None => {
-            sync.cursors = Some(track(world));
+            sync.cursors = Some(track(registry));
             None
         }
     };
     let vehicles = &physics.objects.vehicles;
     let waiting = &physics.objects.vehicle_sync.waiting;
     let known = |e: &Entity| {
-        world.get::<Vehicle>(*e).is_some() || vehicles.contains_key(e) || waiting.contains_key(e)
+        registry.get::<Vehicle>(*e).is_some() || vehicles.contains_key(e) || waiting.contains_key(e)
     };
     let mut dirty: Vec<Entity> = match logged {
         Some(logged) => {
@@ -1110,7 +1110,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
             let mut found = Vec::new();
             for e in logged {
                 found.push(e);
-                found.extend(world.contains(e).then(|| world.parent(e)).flatten());
+                found.extend(registry.contains(e).then(|| registry.parent(e)).flatten());
                 found.extend(wheel_of.get(&e));
             }
             found.retain(known);
@@ -1118,9 +1118,9 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         }
         None => {
             let mut all: Vec<Entity> = vehicles.keys().chain(waiting.keys()).copied().collect();
-            world
+            registry
                 .query::<(Entity, &Vehicle)>()
-                .for_each(world, |(e, _)| all.push(e));
+                .for_each(registry, |(e, _)| all.push(e));
             all
         }
     };
@@ -1133,14 +1133,14 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     dirty.sort_unstable();
     dirty.dedup();
     for e in dirty {
-        sync_vehicle(world, physics, e);
+        sync_vehicle(registry, physics, e);
     }
     let changed: Vec<(ConstraintId, VehicleInput)> = physics
         .objects
         .vehicles
         .iter_mut()
         .filter_map(|(&e, v)| {
-            let input = *world.get::<VehicleInput>(e)?;
+            let input = *registry.get::<VehicleInput>(e)?;
             (input != v.input).then(|| {
                 v.input = input;
                 (v.id, input)
@@ -1165,39 +1165,39 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
 }
 
 /// Brings the vehicle of chassis `e` in line with its components.
-fn sync_vehicle(world: &mut World, physics: &mut Physics, e: Entity) {
+fn sync_vehicle(registry: &mut Registry, physics: &mut Physics, e: Entity) {
     if let Some(old) = physics.objects.vehicles.remove(&e) {
         remove(physics, &old);
     }
     physics.objects.vehicle_sync.waiting.remove(&e);
-    let Some(v) = world
+    let Some(v) = registry
         .get::<Vehicle>(e)
         .copied()
-        .filter(|_| !tagged(world, e))
+        .filter(|_| !tagged(registry, e))
     else {
-        if world.contains(e) && world.get::<VehicleState>(e).is_some() {
-            world.remove::<VehicleState>(e);
+        if registry.contains(e) && registry.get::<VehicleState>(e).is_some() {
+            registry.remove::<VehicleState>(e);
         }
         return;
     };
-    let status = match make(world, physics, e, &v) {
+    let status = match make(registry, physics, e, &v) {
         Ok(made) => {
             physics.objects.vehicles.insert(e, made);
             VehicleState::LIVE
         }
         Err((status, error)) => {
-            if world.get::<VehicleState>(e).map(|s| s.status) != Some(status) {
+            if registry.get::<VehicleState>(e).map(|s| s.status) != Some(status) {
                 log::warn!("luna.physics: vehicle {e:?} cannot be made: {error}");
             }
             physics.objects.vehicle_sync.waiting.insert(e, status);
             status
         }
     };
-    match world.get::<VehicleState>(e).map(|s| s.status) {
+    match registry.get::<VehicleState>(e).map(|s| s.status) {
         Some(s) if s == status => {}
-        Some(_) => world.get_mut::<VehicleState>(e).unwrap().status = status,
+        Some(_) => registry.get_mut::<VehicleState>(e).unwrap().status = status,
         None => {
-            world.insert(
+            registry.insert(
                 e,
                 (VehicleState {
                     status,
@@ -1210,12 +1210,12 @@ fn sync_vehicle(world: &mut World, physics: &mut Physics, e: Entity) {
 
 /// Makes the vehicle of chassis `e` and adds it to the world, or says why it cannot.
 fn make(
-    world: &World,
+    registry: &Registry,
     physics: &mut Physics,
     e: Entity,
     v: &Vehicle,
 ) -> Result<VehicleObject, (u32, String)> {
-    let id = crate::entity_body(world, e)
+    let id = crate::entity_body(registry, e)
         .ok()
         .filter(|&id| physics.world.body(id).is_some())
         .ok_or((VehicleState::DETACHED, "the chassis has no body".into()))?;
@@ -1226,7 +1226,7 @@ fn make(
             "the chassis body is not dynamic".into(),
         ));
     }
-    let built = build(world, e, v, body).map_err(|m| (VehicleState::INVALID, m))?;
+    let built = build(registry, e, v, body).map_err(|m| (VehicleState::INVALID, m))?;
     let mut c = VehicleConstraint::new(body, &built.settings);
     c.set_vehicle_collision_tester(built.tester);
     let (cid, listener) = physics.world.add_vehicle_constraint(c);
@@ -1292,7 +1292,7 @@ fn state(w: &PhysicsWorld, id: ConstraintId) -> VehicleState {
 
 /// Writes `VehicleState`, and each wheel's `Transform` and `WheelState`, of the vehicles whose
 /// chassis is awake or was awake at the last sync-out; only values that changed are written.
-pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
+pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
     let pw = &physics.world;
     for (&e, v) in &mut physics.objects.vehicles {
         let active = pw.body(v.body).is_some_and(|b| b.is_active());
@@ -1301,8 +1301,8 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
         }
         v.awake = active;
         let s = state(pw, v.id);
-        if world.get::<VehicleState>(e).is_some_and(|old| *old != s) {
-            *world.get_mut::<VehicleState>(e).unwrap() = s;
+        if registry.get::<VehicleState>(e).is_some_and(|old| *old != s) {
+            *registry.get_mut::<VehicleState>(e).unwrap() = s;
         }
         let c = pw
             .constraint_as::<VehicleConstraint>(v.id)
@@ -1311,11 +1311,11 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
             let pose = c.wheel_local_transform(i, Vec3A::Y, Vec3A::X);
             let (_, rotation, translation) = pose.to_scale_rotation_translation();
             let (translation, rotation) = (translation.to_array(), rotation.to_array());
-            if world
+            if registry
                 .get::<Transform>(w)
                 .is_some_and(|t| t.translation != translation || t.rotation != rotation)
             {
-                let t = world.get_mut::<Transform>(w).unwrap();
+                let t = registry.get_mut::<Transform>(w).unwrap();
                 (t.translation, t.rotation) = (translation, rotation);
             }
             let wheel = c.wheel(i);
@@ -1330,11 +1330,11 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
                 steer_angle: wheel.steer_angle(),
                 contact: wheel.has_contact(),
             };
-            match world.get::<WheelState>(w) {
+            match registry.get::<WheelState>(w) {
                 Some(old) if *old == ws => {}
-                Some(_) => *world.get_mut::<WheelState>(w).unwrap() = ws,
-                None if world.contains(w) => {
-                    world.insert(w, (ws,));
+                Some(_) => *registry.get_mut::<WheelState>(w).unwrap() = ws,
+                None if registry.contains(w) => {
+                    registry.insert(w, (ws,));
                 }
                 None => {}
             }
@@ -1343,8 +1343,8 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
 }
 
 /// The simulation, holding the vehicle of `entity`.
-fn object(world: &World, entity: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+fn object(registry: &Registry, entity: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     if !physics.objects.vehicles.contains_key(&entity) {
         return Err(format!("entity {} is not a vehicle", entity.to_bits()));
     }
@@ -1352,8 +1352,8 @@ fn object(world: &World, entity: Entity) -> Result<luna_app::SlotRef<Physics>, S
 }
 
 /// Sets the driver input (see `VehicleInput`); takes effect at once.
-pub fn drive_vehicle(world: &mut World, entity: Entity, input: VehicleInput) -> Result<(), String> {
-    object(world, entity)?;
+pub fn drive_vehicle(registry: &mut Registry, entity: Entity, input: VehicleInput) -> Result<(), String> {
+    object(registry, entity)?;
     let ok = |x: f32, lo: f32| x.is_finite() && (lo..=1.0).contains(&x);
     if !(ok(input.forward, -1.0)
         && ok(input.right, -1.0)
@@ -1362,8 +1362,8 @@ pub fn drive_vehicle(world: &mut World, entity: Entity, input: VehicleInput) -> 
     {
         return Err("forward and right must be in -1..=1, brake and hand_brake in 0..=1".into());
     }
-    *world.get_mut::<VehicleInput>(entity).unwrap() = input;
-    crate::sync_in(world);
+    *registry.get_mut::<VehicleInput>(entity).unwrap() = input;
+    crate::sync_in(registry);
     Ok(())
 }
 
@@ -1379,15 +1379,15 @@ pub struct WheelPose {
 }
 
 /// The wheels of a vehicle in world space.
-pub fn vehicle_wheels(world: &World, entity: Entity) -> Result<Vec<WheelPose>, String> {
-    let physics = object(world, entity)?;
+pub fn vehicle_wheels(registry: &Registry, entity: Entity) -> Result<Vec<WheelPose>, String> {
+    let physics = object(registry, entity)?;
     let o = &physics.objects.vehicles[&entity];
     let v = physics
-        .world
+        .registry
         .constraint_as::<VehicleConstraint>(o.id)
         .unwrap();
     let body = physics
-        .world
+        .registry
         .body(v.vehicle_body())
         .ok_or("the vehicle has no body")?;
     Ok((0..v.wheels().len())
@@ -1407,22 +1407,22 @@ pub fn vehicle_wheels(world: &World, entity: Entity) -> Result<Vec<WheelPose>, S
 }
 
 /// A vehicle as JSON: its `VehicleState` and each wheel's `WheelState`.
-pub fn vehicle_info(world: &World, entity: Entity) -> Result<Value, String> {
-    let physics = object(world, entity)?;
+pub fn vehicle_info(registry: &Registry, entity: Entity) -> Result<Value, String> {
+    let physics = object(registry, entity)?;
     let o = &physics.objects.vehicles[&entity];
     let s = state(&physics.world, o.id);
     let v = physics
-        .world
+        .registry
         .constraint_as::<VehicleConstraint>(o.id)
         .unwrap();
     let body: BodyId = v.vehicle_body();
     let b = physics.world.body(body).ok_or("the vehicle has no body")?;
-    let kind = world.get::<Vehicle>(entity).map_or(0, |k| k.kind);
-    let input = world
+    let kind = registry.get::<Vehicle>(entity).map_or(0, |k| k.kind);
+    let input = registry
         .get::<VehicleInput>(entity)
         .copied()
         .unwrap_or_default();
-    let wheels: Vec<Value> = vehicle_wheels(world, entity)?
+    let wheels: Vec<Value> = vehicle_wheels(registry, entity)?
         .iter()
         .zip(v.wheels())
         .zip(&o.wheels)

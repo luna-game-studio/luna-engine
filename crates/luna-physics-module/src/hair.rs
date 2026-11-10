@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use glam::Mat4;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{BlobId, CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, World, component};
+use luna_ecs::{BlobId, CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, Registry, component};
 use luna_physics::debug::DebugRenderer;
 use luna_physics::math::{Quat, Vec3, to_rvec3, unit_sphere};
 use luna_physics::shape::{ConvexHullShapeSettings, ShapeSettings};
@@ -93,7 +93,7 @@ pub(crate) struct Groom {
 impl Groom {
     /// The `GpuBuffer` entity of `b` for step `k` of the frame, spawned zeroed when missing and
     /// grown to hold `len` bytes.
-    fn buffer(&mut self, world: &mut World, k: u32, b: HairBuffer, len: u64) -> Entity {
+    fn buffer(&mut self, registry: &mut Registry, k: u32, b: HairBuffer, len: u64) -> Entity {
         let k = if b.per_step() { k } else { 0 };
         let size = self.hair.buffer_size(b).max(buffer_size(len)) as u32;
         let usage = if b.is_uniform() {
@@ -104,16 +104,16 @@ impl Groom {
         let e = *self
             .buffers
             .entry((k, b))
-            .or_insert_with(|| world.spawn((GpuBuffer { size, usage },)));
+            .or_insert_with(|| registry.spawn((GpuBuffer { size, usage },)));
         // Read first: a write makes the renderer upload the data blob again.
-        if world.get::<GpuBuffer>(e).is_some_and(|g| g.size < size) {
-            world.insert(e, (GpuBuffer { size, usage },));
+        if registry.get::<GpuBuffer>(e).is_some_and(|g| g.size < size) {
+            registry.insert(e, (GpuBuffer { size, usage },));
         }
         e
     }
 
     /// Despawns every entity of the groom.
-    fn despawn(self, world: &mut World) {
+    fn despawn(self, registry: &mut Registry) {
         let entities = self
             .buffers
             .into_values()
@@ -122,15 +122,15 @@ impl Groom {
             .chain(self.readbacks.into_values())
             .chain([self.segments]);
         for e in entities {
-            world.despawn(e);
+            registry.despawn(e);
         }
     }
 }
 
 /// Sets blob `id` of `e` to `data` unless it holds that already.
-fn set_blob(world: &mut World, e: Entity, id: BlobId, data: &[u8]) {
-    if world.blob(e, id) != Some(data) {
-        world.set_blob(e, id, data.to_vec());
+fn set_blob(registry: &mut Registry, e: Entity, id: BlobId, data: &[u8]) {
+    if registry.blob(e, id) != Some(data) {
+        registry.set_blob(e, id, data.to_vec());
     }
 }
 
@@ -222,7 +222,7 @@ pub fn groom_settings(spec: &PhysicsHair) -> HairSettings {
 /// Spawns a kinematic sphere head (a convex hull, which hair collides with) at `position`
 /// with a groom on it.
 pub fn spawn_head(
-    world: &mut World,
+    registry: &mut Registry,
     position: [f32; 3],
     spec: PhysicsHair,
 ) -> Result<Entity, String> {
@@ -230,12 +230,12 @@ pub fn spawn_head(
         ConvexHullShapeSettings::new(unit_sphere().iter().map(|&v| v * spec.radius).collect())
             .create()
             .map_err(|e| e.0)?;
-    if crate::physics_of(world).is_none() {
+    if crate::physics_of(registry).is_none() {
         return Err("luna.physics is not running".into());
     }
-    let head = world.spawn((Transform::from_translation(position), spec));
-    let shape = crate::spawn_owned_shape(world, &hull, head);
-    world.insert(head, (RigidBody::new(shape, MotionType::Kinematic),));
+    let head = registry.spawn((Transform::from_translation(position), spec));
+    let shape = crate::spawn_owned_shape(registry, &hull, head);
+    registry.insert(head, (RigidBody::new(shape, MotionType::Kinematic),));
     Ok(head)
 }
 
@@ -259,7 +259,7 @@ fn spec_from(args: &Value) -> Result<PhysicsHair, String> {
 
 /// A groom from JSON (`strands`, `segments`, `length`, `radius`) on `entity`, or on a new
 /// sphere head at `position`.
-pub fn create_hair(world: &mut World, args: &Value) -> Result<Entity, String> {
+pub fn create_hair(registry: &mut Registry, args: &Value) -> Result<Entity, String> {
     let mut rest = args.clone();
     let obj = rest.as_object_mut().ok_or("arguments must be an object")?;
     let entity = obj.remove("entity");
@@ -270,9 +270,9 @@ pub fn create_hair(world: &mut World, args: &Value) -> Result<Entity, String> {
             let e = e
                 .as_u64()
                 .and_then(Entity::from_bits)
-                .filter(|&e| world.get::<Transform>(e).is_some())
+                .filter(|&e| registry.get::<Transform>(e).is_some())
                 .ok_or("`entity` must be an entity with a Transform")?;
-            world.insert(e, (spec,));
+            registry.insert(e, (spec,));
             Ok(e)
         }
         None => {
@@ -280,13 +280,13 @@ pub fn create_hair(world: &mut World, args: &Value) -> Result<Entity, String> {
                 None => [0.0, 1.5, 0.0],
                 Some(v) => crate::args::floats::<3>(&v).ok_or("`position` must be [x, y, z]")?,
             };
-            spawn_head(world, p, spec)
+            spawn_head(registry, p, spec)
         }
     }
 }
 
-fn transform_of(world: &World, e: Entity) -> (Vec3, Quat) {
-    let t = world
+fn transform_of(registry: &Registry, e: Entity) -> (Vec3, Quat) {
+    let t = registry
         .get::<Transform>(e)
         .copied()
         .unwrap_or(Transform::IDENTITY);
@@ -299,13 +299,13 @@ fn transform_of(world: &World, e: Entity) -> (Vec3, Quat) {
 /// `physics_hair.get`: counts, whether it runs, and where its strands are. Asks for the
 /// groom's render positions, which come back from the GPU frames later; until then and while
 /// they keep coming, it reports the latest that arrived.
-pub fn hair_info(world: &mut World, e: Entity, positions: bool) -> Result<Value, String> {
-    let spec = world
+pub fn hair_info(registry: &mut Registry, e: Entity, positions: bool) -> Result<Value, String> {
+    let spec = registry
         .get::<PhysicsHair>(e)
         .copied()
         .ok_or_else(|| format!("entity {} has no hair", e.to_bits()))?;
-    let readback = world.register_blob(READBACK_BLOB);
-    let mut hairs = hairs_of_mut(world).ok_or("luna.physics_hair is not running")?;
+    let readback = registry.register_blob(READBACK_BLOB);
+    let mut hairs = hairs_of_mut(registry).ok_or("luna.physics_hair is not running")?;
     let mut out = json!({
         "entity": e.to_bits(),
         "strands": spec.strands,
@@ -335,7 +335,7 @@ pub fn hair_info(world: &mut World, e: Entity, positions: bool) -> Result<Value,
         .iter()
         .map(|s| s.end_vtx as usize - 1);
     let world_positions: Vec<Vec3> =
-        vec3s(read.and_then(|r| world.blob(r, readback)).unwrap_or(&[]))
+        vec3s(read.and_then(|r| registry.blob(r, readback)).unwrap_or(&[]))
             .into_iter()
             .map(|p| at.transform_point3(p))
             .collect();
@@ -359,7 +359,7 @@ pub fn hair_info(world: &mut World, e: Entity, positions: bool) -> Result<Value,
 
 /// A new groom: its hair and the GPU data entities that start with data, and the entities the
 /// renderer draws its strands by.
-fn new_groom(world: &mut World, spec: PhysicsHair, at: (Vec3, Quat)) -> Groom {
+fn new_groom(registry: &mut Registry, spec: PhysicsHair, at: (Vec3, Quat)) -> Groom {
     let settings = Arc::new(groom_settings(&spec));
     let hair = Hair::new(settings, to_rvec3(at.0.into()), at.1, LAYER_MOVING as _);
     let first: Vec<u8> = hair
@@ -369,12 +369,12 @@ fn new_groom(world: &mut World, spec: PhysicsHair, at: (Vec3, Quat)) -> Groom {
         .flat_map(|s| s.start_vtx..s.end_vtx.saturating_sub(1))
         .flat_map(|v| v.to_le_bytes())
         .collect();
-    let data = world.register_blob(DATA_BLOB);
-    let segments = world.spawn((GpuBuffer {
+    let data = registry.register_blob(DATA_BLOB);
+    let segments = registry.spawn((GpuBuffer {
         size: first.len() as u32,
         usage: GpuBuffer::STORAGE,
     },));
-    world.set_blob(segments, data, first);
+    registry.set_blob(segments, data, first);
     let mut g = Groom {
         spec,
         hair,
@@ -390,15 +390,15 @@ fn new_groom(world: &mut World, spec: PhysicsHair, at: (Vec3, Quat)) -> Groom {
         restore: None,
     };
     for (b, bytes) in g.hair.initial_data() {
-        let e = g.buffer(world, 0, b, bytes.len() as u64);
-        world.set_blob(e, data, bytes);
+        let e = g.buffer(registry, 0, b, bytes.len() as u64);
+        registry.set_blob(e, data, bytes);
     }
     g
 }
 
 /// The groom's running state as saved: what its buffers hold after the frames rendered so far.
 /// Native only (blocking readback).
-fn groom_state(world: &World, g: &Groom) -> Result<Vec<u8>, String> {
+fn groom_state(registry: &Registry, g: &Groom) -> Result<Vec<u8>, String> {
     if !g.queue.is_empty() {
         return Err("the hair has steps waiting for the next frame".into());
     }
@@ -409,7 +409,7 @@ fn groom_state(world: &World, g: &Groom) -> Result<Vec<u8>, String> {
             continue;
         };
         let e = g.buffers.get(&(0, b)).ok_or("a hair buffer is missing")?;
-        let mut bytes = read_gpu_buffer(world, *e)?;
+        let mut bytes = read_gpu_buffer(registry, *e)?;
         bytes.truncate(size as usize);
         parts.push(bytes);
     }
@@ -421,18 +421,18 @@ fn groom_state(world: &World, g: &Groom) -> Result<Vec<u8>, String> {
 
 /// The running simulation state of `entity`'s groom as bytes (what saving it stores), read back
 /// from the GPU and waited for; native only.
-pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> {
-    let hairs = hairs_of(world).ok_or("luna.physics_hair is not running")?;
+pub fn hair_state(registry: &mut Registry, entity: Entity) -> Result<Vec<u8>, String> {
+    let hairs = hairs_of(registry).ok_or("luna.physics_hair is not running")?;
     let g = hairs
         .grooms
         .get(&entity)
         .ok_or_else(|| format!("entity {} has no simulated hair", entity.to_bits()))?;
-    groom_state(world, g)
+    groom_state(registry, g)
 }
 
 /// Every groom's saved state: its running state, or the state it waits to continue from.
-fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
-    let Some(hairs) = hairs_of(world) else {
+fn save_all(registry: &Registry) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
+    let Some(hairs) = hairs_of(registry) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -442,7 +442,7 @@ fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
             None => Arc::new(SavedGroom {
                 spec: g.spec,
                 frames: g.frames,
-                state: groom_state(world, g)?,
+                state: groom_state(registry, g)?,
             }),
         };
         out.push((e, saved));
@@ -452,30 +452,30 @@ fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
 
 /// `physics.state.save`: saves every groom's state into the named state `slot` (states saved
 /// without the module running hold no hair). Native only: elsewhere the state holds no hair.
-pub(crate) fn save_states(world: &mut World, slot: Entity) {
-    let blob = world.register_blob(HAIR_STATE_BLOB);
-    match save_hair_bytes(world) {
+pub(crate) fn save_states(registry: &mut Registry, slot: Entity) {
+    let blob = registry.register_blob(HAIR_STATE_BLOB);
+    match save_hair_bytes(registry) {
         Ok(bytes) => {
-            world.set_blob(slot, blob, bytes);
+            registry.set_blob(slot, blob, bytes);
         }
         Err(e) => {
             log::warn!("the hair state is not saved: {e}");
-            world.remove_blob(slot, blob);
+            registry.remove_blob(slot, blob);
         }
     }
 }
 
 /// `physics.state.restore`: grooms saved in the named state `slot` continue from their saved
 /// state at their next step; others keep running.
-pub(crate) fn restore_states(world: &mut World, slot: Entity) {
-    let Some(bytes) = world
+pub(crate) fn restore_states(registry: &mut Registry, slot: Entity) {
+    let Some(bytes) = registry
         .blob_id(HAIR_STATE_BLOB)
-        .and_then(|b| world.blob(slot, b))
+        .and_then(|b| registry.blob(slot, b))
         .map(<[u8]>::to_vec)
     else {
         return;
     };
-    if let Err(e) = restore_hair_bytes(world, &bytes) {
+    if let Err(e) = restore_hair_bytes(registry, &bytes) {
         log::warn!("the hair state is not restored: {e}");
     }
 }
@@ -483,8 +483,8 @@ pub(crate) fn restore_states(world: &mut World, slot: Entity) {
 /// Every groom's running state as bytes for [`restore_hair_bytes`]: what `physics.state.save`
 /// keeps under a name, read back from the GPU and waited for (native only). Empty of grooms
 /// while `luna.physics_hair` is not running.
-pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
-    let grooms = save_all(world)?;
+pub fn save_hair_bytes(registry: &mut Registry) -> Result<Vec<u8>, String> {
+    let grooms = save_all(registry)?;
     let mut out = (grooms.len() as u32).to_le_bytes().to_vec();
     for (e, s) in grooms {
         let p = s.spec;
@@ -508,7 +508,7 @@ pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
 /// `physics.state.restore`: the groom of the same entity and `PhysicsHair` continues from it,
 /// a groom that no longer exists does once its entity has the same hair again, others keep
 /// running. Fails, changing nothing, on cut off or trailing bytes.
-pub fn restore_hair_bytes(world: &mut World, bytes: &[u8]) -> Result<(), String> {
+pub fn restore_hair_bytes(registry: &mut Registry, bytes: &[u8]) -> Result<(), String> {
     let cut = || "the hair state is cut off".to_string();
     let mut rest = bytes;
     let mut take = |n: usize| -> Result<&[u8], String> {
@@ -546,12 +546,12 @@ pub fn restore_hair_bytes(world: &mut World, bytes: &[u8]) -> Result<(), String>
     if !rest.is_empty() {
         return Err("the hair state has trailing bytes".into());
     }
-    restore_saved(world, saved);
+    restore_saved(registry, saved);
     Ok(())
 }
 
-fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
-    let Some(mut hairs) = hairs_of_mut(world) else {
+fn restore_saved(registry: &mut Registry, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
+    let Some(mut hairs) = hairs_of_mut(registry) else {
         return;
     };
     for (e, s) in saved {
@@ -566,20 +566,20 @@ fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
 
 /// Steps every groom once per fixed step after physics' sync-out: its next update as buffer
 /// data and dispatches, turned into render passes by [`passes`] before the frame renders.
-fn update(world: &mut World, hair_entities: &mut QueryState<(Entity, &PhysicsHair)>) {
-    let Some(mut hairs) = take_hairs(world) else {
+fn update(registry: &mut Registry, hair_entities: &mut QueryState<(Entity, &PhysicsHair)>) {
+    let Some(mut hairs) = take_hairs(registry) else {
         return;
     };
-    step(world, hair_entities, &mut hairs);
-    put_hairs(world, hairs);
+    step(registry, hair_entities, &mut hairs);
+    put_hairs(registry, hairs);
 }
 
 fn step(
-    world: &mut World,
+    registry: &mut Registry,
     hair_entities: &mut QueryState<(Entity, &PhysicsHair)>,
     hairs: &mut PhysicsHairs,
 ) {
-    match gpu_backend(world) {
+    match gpu_backend(registry) {
         None => {
             hairs.error = Some("waiting for luna.renderer's GPU device".into());
             return;
@@ -590,12 +590,12 @@ fn step(
         }
         Some(_) => {}
     }
-    if crate::physics_of(world).is_none() {
+    if crate::physics_of(registry).is_none() {
         hairs.error = Some("luna.physics is not running".into());
         return;
     }
     let mut wanted = Vec::new();
-    hair_entities.for_each(world, |(e, h)| wanted.push((e, *h)));
+    hair_entities.for_each(registry, |(e, h)| wanted.push((e, *h)));
     let gone: Vec<Entity> = hairs
         .grooms
         .iter()
@@ -603,22 +603,22 @@ fn step(
         .map(|(e, _)| *e)
         .collect();
     for e in gone {
-        hairs.grooms.remove(&e).unwrap().despawn(world);
+        hairs.grooms.remove(&e).unwrap().despawn(registry);
     }
-    let data = world.register_blob(DATA_BLOB);
+    let data = registry.register_blob(DATA_BLOB);
     for (e, spec) in wanted {
         if hairs.grooms.contains_key(&e) {
             continue;
         }
-        let mut g = new_groom(world, spec, transform_of(world, e));
+        let mut g = new_groom(registry, spec, transform_of(registry, e));
         g.restore = hairs.restoring.remove(&e).filter(|s| s.spec == spec);
         hairs.grooms.insert(e, g);
     }
-    let dt = world
+    let dt = registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<FixedTime>(c))
+        .and_then(|c| registry.get::<FixedTime>(c))
         .map_or(FixedTime::default().dt, |f| f.dt) as f32;
-    let physics = crate::take_physics(world).unwrap();
+    let physics = crate::take_physics(registry).unwrap();
     hairs.error = None;
     for (&e, g) in &mut hairs.grooms {
         if let Some(saved) = g.restore.take() {
@@ -627,8 +627,8 @@ fn step(
                     // The restored state replaces what steps not yet run would have done.
                     g.queue.clear();
                     for (b, bytes) in writes {
-                        let at = g.buffer(world, 0, b, bytes.len() as u64);
-                        world.set_blob(at, data, bytes);
+                        let at = g.buffer(registry, 0, b, bytes.len() as u64);
+                        registry.set_blob(at, data, bytes);
                     }
                     g.frames = saved.frames;
                     g.drawable = false;
@@ -639,7 +639,7 @@ fn step(
         if g.queue.len() >= MAX_QUEUED {
             continue;
         }
-        let (position, rotation) = transform_of(world, e);
+        let (position, rotation) = transform_of(registry, e);
         g.hair.set_position(to_rvec3(position.into()));
         g.hair.set_rotation(rotation);
         let step = if g.frames == 0 { 0.0 } else { dt };
@@ -647,9 +647,9 @@ fn step(
         g.queue.push(s);
         g.frames += 1;
         let at = Mat4::from(g.hair.world_transform()).to_cols_array();
-        let strands = *g.strands.get_or_insert_with(|| world.spawn_empty());
-        let positions = g.buffer(world, 0, HairBuffer::RenderPositions, 0);
-        world.insert(
+        let strands = *g.strands.get_or_insert_with(|| registry.spawn_empty());
+        let positions = g.buffer(registry, 0, HairBuffer::RenderPositions, 0);
+        registry.insert(
             strands,
             (StrandSet {
                 positions: Some(positions),
@@ -660,44 +660,44 @@ fn step(
             },),
         );
     }
-    crate::put_physics(world, physics);
+    crate::put_physics(registry, physics);
 }
 
 /// Once per frame before it renders: turns the steps of every groom into `simulate` passes
 /// (one per dispatch, in order) and keeps the read backs debug drawing and `physics_hair.get`
 /// asked for.
-fn passes(world: &mut World) {
-    let Some(mut hairs) = take_hairs(world) else {
+fn passes(registry: &mut Registry) {
+    let Some(mut hairs) = take_hairs(registry) else {
         return;
     };
     hairs.frame += 1;
     if hairs.shaders.is_empty() && !hairs.grooms.is_empty() {
         hairs.shaders = Kernel::ALL
             .iter()
-            .map(|k| spawn_shader(world, &k.source()))
+            .map(|k| spawn_shader(registry, &k.source()))
             .collect();
     }
-    let debug = (world.find_singleton(crate::PHYSICS))
-        .and_then(|p| world.get::<crate::PhysicsDebugSettings>(p).copied())
+    let debug = (registry.find_singleton(crate::PHYSICS))
+        .and_then(|p| registry.get::<crate::PhysicsDebugSettings>(p).copied())
         .filter(|s| s.enabled && s.hair);
-    let blobs = [DATA_BLOB, BINDINGS_BLOB, READBACK_BLOB].map(|b| world.register_blob(b));
-    let simulate = Slot::Simulate.symbol(world);
+    let blobs = [DATA_BLOB, BINDINGS_BLOB, READBACK_BLOB].map(|b| registry.register_blob(b));
+    let simulate = Slot::Simulate.symbol(registry);
     for g in hairs.grooms.values_mut() {
         let mut n = 0;
         for (k, step) in std::mem::take(&mut g.queue).into_iter().enumerate() {
             let k = k as u32;
             for (b, bytes) in &step.uploads {
-                let e = g.buffer(world, k, *b, bytes.len() as u64);
-                set_blob(world, e, blobs[0], bytes);
+                let e = g.buffer(registry, k, *b, bytes.len() as u64);
+                set_blob(registry, e, blobs[0], bytes);
             }
             for d in &step.dispatches {
                 let bindings: Vec<u8> = d
                     .bindings
                     .iter()
-                    .flat_map(|&b| g.buffer(world, k, b, 0).to_bits().to_le_bytes())
+                    .flat_map(|&b| g.buffer(registry, k, b, 0).to_bits().to_le_bytes())
                     .collect();
                 if g.passes.len() == n {
-                    g.passes.push(world.spawn_empty());
+                    g.passes.push(registry.spawn_empty());
                 }
                 let pass = RenderPass {
                     shader: Some(hairs.shaders[d.kernel as usize]),
@@ -706,15 +706,15 @@ fn passes(world: &mut World) {
                     groups: [d.groups, 1, 1],
                     ..RenderPass::default()
                 };
-                write_pass(world, g.passes[n], pass);
-                set_blob(world, g.passes[n], blobs[1], &bindings);
+                write_pass(registry, g.passes[n], pass);
+                set_blob(registry, g.passes[n], blobs[1], &bindings);
                 n += 1;
             }
         }
         for &idle in &g.passes[n..] {
-            if let Some(&p) = world.get::<RenderPass>(idle) {
+            if let Some(&p) = registry.get::<RenderPass>(idle) {
                 write_pass(
-                    world,
+                    registry,
                     idle,
                     RenderPass {
                         groups: [0; 3],
@@ -739,19 +739,19 @@ fn passes(world: &mut World) {
         };
         for &(b, size) in &wanted {
             let read = GpuReadback {
-                source: Some(g.buffer(world, 0, b, 0)),
+                source: Some(g.buffer(registry, 0, b, 0)),
                 offset: 0,
                 size: size as u32,
             };
-            let e = *g.readbacks.entry(b).or_insert_with(|| world.spawn((read,)));
-            if world.get::<GpuReadback>(e) != Some(&read) {
-                world.insert(e, (read,));
+            let e = *g.readbacks.entry(b).or_insert_with(|| registry.spawn((read,)));
+            if registry.get::<GpuReadback>(e) != Some(&read) {
+                registry.insert(e, (read,));
             }
         }
         g.readbacks.retain(|b, e| {
             let keep = wanted.iter().any(|(w, _)| w == b);
             if !keep {
-                world.despawn(*e);
+                registry.despawn(*e);
             }
             keep
         });
@@ -762,7 +762,7 @@ fn passes(world: &mut World) {
                 .state_buffers(s.hair_grid)
                 .into_iter()
                 .map(|part| {
-                    part.and_then(|(b, _)| world.blob(g.readbacks[&b], blobs[2]))
+                    part.and_then(|(b, _)| registry.blob(g.readbacks[&b], blobs[2]))
                         .unwrap_or(&[])
                 })
                 .collect();
@@ -770,13 +770,13 @@ fn passes(world: &mut World) {
             g.drawable = g.hair.set_read_back(&state).is_ok();
         }
     }
-    put_hairs(world, hairs);
+    put_hairs(registry, hairs);
 }
 
 /// Writes `pass` on `e` unless it holds that already.
-fn write_pass(world: &mut World, e: Entity, pass: RenderPass) {
-    if world.get::<RenderPass>(e) != Some(&pass) {
-        world.insert(e, (pass,));
+fn write_pass(registry: &mut Registry, e: Entity, pass: RenderPass) {
+    if registry.get::<RenderPass>(e) != Some(&pass) {
+        registry.insert(e, (pass,));
     }
 }
 
@@ -821,14 +821,14 @@ impl Module for PhysicsHairModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        world.register::<PhysicsHair>();
+        let registry = ctx.registry();
+        registry.register::<PhysicsHair>();
         let snapshot = self.snapshot.take();
-        HAIRS.set(world, &self.hairs);
+        HAIRS.set(registry, &self.hairs);
         let (grooms, restoring) =
             snapshot.map_or_else(Default::default, |s| (s.grooms, s.restoring));
         put_hairs(
-            world,
+            registry,
             PhysicsHairs {
                 grooms,
                 restoring,
@@ -847,8 +847,8 @@ impl Module for PhysicsHairModule {
     }
 
     /// Keeps every groom's GPU data for the next enable; its passes, read backs and strands go.
-    fn unload(&mut self, world: &mut World) {
-        let Some(hairs) = take_hairs(world) else {
+    fn unload(&mut self, registry: &mut Registry) {
+        let Some(hairs) = take_hairs(registry) else {
             return;
         };
         let mut grooms = hairs.grooms;
@@ -858,12 +858,12 @@ impl Module for PhysicsHairModule {
                 .chain(g.strands.take())
                 .chain(std::mem::take(&mut g.readbacks).into_values());
             for e in entities {
-                world.despawn(e);
+                registry.despawn(e);
             }
             g.drawable = false;
         }
         for e in hairs.shaders {
-            world.despawn(e);
+            registry.despawn(e);
         }
         self.snapshot = Some(PhysicsHairSnapshot {
             grooms,

@@ -19,7 +19,7 @@ fn app() -> App {
 }
 
 fn shape(app: &mut App, desc: ShapeDesc) -> Entity {
-    desc.spawn(&mut app.world).unwrap()
+    desc.spawn(&mut app.registry).unwrap()
 }
 
 /// A static 20 x 1 x 20 box whose top is at y = 0.
@@ -30,7 +30,7 @@ fn ground(app: &mut App, events: u32) -> Entity {
             half_extents: [10.0, 0.5, 10.0],
         },
     );
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, -0.5, 0.0]),
         RigidBody {
             events,
@@ -41,7 +41,7 @@ fn ground(app: &mut App, events: u32) -> Entity {
 
 fn ball(app: &mut App, at: [f32; 3], events: u32) -> Entity {
     let s = shape(app, ShapeDesc::Sphere { radius: 0.5 });
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation(at),
         RigidBody {
             events,
@@ -59,7 +59,7 @@ fn run(app: &mut App, frames: u32) {
 
 /// Every event `channel` keeps, oldest first: the step it was sent in and its record as JSON.
 fn events(app: &mut App, channel: &str) -> Vec<(u64, Value)> {
-    let w = &app.world;
+    let w = &app.registry;
     let id = w.channel_id(channel).unwrap();
     let desc = &w.channel_desc(id).unwrap().record;
     let mut cursor = EventCursor {
@@ -103,7 +103,7 @@ fn a_ball_that_reports_contacts_begins_and_ends_touching_the_ground() {
     assert!(r["point"][1].as_f64().unwrap().abs() < 0.05, "{r}");
     assert!(r["relative_speed"].as_f64().unwrap() > 0.5, "{r}");
 
-    app.world.despawn(ball);
+    app.registry.despawn(ball);
     run(&mut app, 2);
     let all = records(&mut app, CONTACTS);
     assert_eq!(all.len(), 2, "{all:?}");
@@ -133,7 +133,7 @@ fn sensor(app: &mut App, events: u32) -> Entity {
             half_extents: [1.0, 1.0, 1.0],
         },
     );
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 0.0]),
         RigidBody {
             sensor: true,
@@ -178,7 +178,7 @@ fn turning_contacts_on_for_a_live_body_starts_its_records() {
     ground(&mut app, 0);
     let ball = ball(&mut app, [0.0, 1.0, 0.0], 0);
     app.update();
-    app.world.get_mut::<RigidBody>(ball).unwrap().events = RigidBody::CONTACTS;
+    app.registry.get_mut::<RigidBody>(ball).unwrap().events = RigidBody::CONTACTS;
     run(&mut app, 30);
     assert_eq!(records(&mut app, CONTACTS).len(), 1);
 }
@@ -201,13 +201,13 @@ fn a_contact_rolled_back_to_touching_ends_again() {
     ground(&mut app, 0);
     let ball = ball(&mut app, [0.0, 1.0, 0.0], RigidBody::CONTACTS);
     run(&mut app, 30);
-    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    let saved = luna_physics_module::save_state(&app.registry).unwrap();
     let lift = |app: &mut App| {
-        app.world.get_mut::<Transform>(ball).unwrap().translation = [0.0, 5.0, 0.0];
+        app.registry.get_mut::<Transform>(ball).unwrap().translation = [0.0, 5.0, 0.0];
         run(app, 2);
     };
     lift(&mut app);
-    luna_physics_module::restore_state(&mut app.world, &saved).unwrap();
+    luna_physics_module::restore_state(&mut app.registry, &saved).unwrap();
     lift(&mut app);
     let kinds: Vec<Value> = records(&mut app, CONTACTS)
         .iter()

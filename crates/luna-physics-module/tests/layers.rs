@@ -25,13 +25,13 @@ fn ball_on(app: &mut App, layer: u32, x: f32) -> Entity {
 }
 
 fn table(app: &mut App) -> PhysicsLayerTable {
-    let single = app.world.singleton(PHYSICS);
-    *app.world.get::<PhysicsLayerTable>(single).unwrap()
+    let single = app.registry.singleton(PHYSICS);
+    *app.registry.get::<PhysicsLayerTable>(single).unwrap()
 }
 
 fn table_mut(app: &mut App) -> &mut PhysicsLayerTable {
-    let single = app.world.singleton(PHYSICS);
-    app.world.get_mut::<PhysicsLayerTable>(single).unwrap()
+    let single = app.registry.singleton(PHYSICS);
+    app.registry.get_mut::<PhysicsLayerTable>(single).unwrap()
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn a_new_layer_that_skips_the_ground_lets_its_balls_fall_through_while_others_re
     run(&mut app, 60);
     let before = info(&mut app, resting);
     let set = set_layers_json(
-        &mut app.world,
+        &mut app.registry,
         &json!({"layers": [{"broad_phase": 0, "static_only": true}, {"broad_phase": 1}, {"broad_phase": 1}], "enable": [2, 1]}),
     )
     .unwrap();
@@ -53,11 +53,11 @@ fn a_new_layer_that_skips_the_ground_lets_its_balls_fall_through_while_others_re
     run(&mut app, 60);
     assert!(height(&mut app, resting) > 0.4);
     assert!(height(&mut app, ghost) < -1.0, "layer 2 hit the ground");
-    let get = get_layers_json(&mut app.world).unwrap();
+    let get = get_layers_json(&mut app.registry).unwrap();
     assert!(get["collide"].as_array().unwrap().contains(&json!([2, 1])));
 
     // Moving bodies stop hitting the ground once the pair is disabled.
-    set_layers_json(&mut app.world, &json!({"disable": [0, 1]})).unwrap();
+    set_layers_json(&mut app.registry, &json!({"disable": [0, 1]})).unwrap();
     run(&mut app, 60);
     assert!(height(&mut app, resting) < -1.0);
 }
@@ -79,14 +79,14 @@ fn layers_that_would_strand_a_body_are_refused_and_change_nothing() {
         (json!({"collide": [[0, 7]]}), "does not exist"),
         (json!({"enable": [1]}), "enable"),
     ] {
-        let err = set_layers_json(&mut app.world, &args).unwrap_err();
+        let err = set_layers_json(&mut app.registry, &args).unwrap_err();
         assert!(err.contains(what), "{err}");
     }
     assert_eq!(table(&mut app).count, 2);
 }
 
 #[test]
-fn the_layer_table_is_world_data_on_the_physics_singleton() {
+fn the_layer_table_is_registry_data_on_the_physics_singleton() {
     let mut app = with_ground();
     let t = table(&mut app);
     assert_eq!(t.count, 2);
@@ -95,7 +95,7 @@ fn the_layer_table_is_world_data_on_the_physics_singleton() {
     assert_eq!(t.collides[0], 0b10);
     assert_eq!(t.collides[1], 0b11);
     assert_eq!(t.broad_phase[..2], [0, 1]);
-    set_layers_json(&mut app.world, &json!({"disable": [1, 1]})).unwrap();
+    set_layers_json(&mut app.registry, &json!({"disable": [1, 1]})).unwrap();
     assert_eq!(table(&mut app).collides[1], 0b01);
 }
 
@@ -110,7 +110,7 @@ fn writing_the_layer_table_changes_what_collides() {
     t.collides[1] = 0b10;
     run(&mut app, 60);
     assert!(height(&mut app, resting) < -1.0, "still on the ground");
-    let get = get_layers_json(&mut app.world).unwrap();
+    let get = get_layers_json(&mut app.registry).unwrap();
     assert_eq!(get["collide"], json!([[1, 1]]));
 }
 
@@ -130,7 +130,7 @@ fn a_written_layer_table_that_strands_a_body_is_put_back() {
 #[test]
 fn the_layer_table_holds_across_disable_and_enable() {
     let mut app = with_ground();
-    set_layers_json(&mut app.world, &json!({"disable": [0, 1]})).unwrap();
+    set_layers_json(&mut app.registry, &json!({"disable": [0, 1]})).unwrap();
     app.disable_module(PHYSICS).unwrap();
     app.enable_module(PHYSICS).unwrap();
     let b = ball_on(&mut app, 1, 0.0);

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_physics::body::BodyId;
 use luna_physics::constraints::ConstraintId;
 
@@ -87,7 +87,7 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
     }
     let set: BTreeSet<BodyId> = ids.iter().copied().collect();
     let doomed: Vec<ConstraintId> = physics
-        .world
+        .registry
         .constraints()
         .iter()
         .filter(|(_, c)| set.contains(&c.body1()) || set.contains(&c.body2()))
@@ -110,27 +110,27 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
 }
 
 /// Detaches vehicles whose constraint was removed with a body.
-pub(crate) fn prune(_world: &mut World, physics: &mut Physics) {
+pub(crate) fn prune(_registry: &mut Registry, physics: &mut Physics) {
     vehicle::prune(physics);
 }
 
 /// After bodies were synced: soft bodies, ragdolls (before the joints, which may join their
 /// parts), joints, characters (`edited`: the shape entities whose blob changed, sorted) and
 /// vehicles.
-pub(crate) fn sync_after_bodies(world: &mut World, physics: &mut Physics, edited: &[Entity]) {
-    soft::sync_in(world, physics);
-    ragdoll::sync_in(world, physics);
-    joint::sync_in(world, physics);
-    character::sync_in(world, physics, edited);
-    vehicle::sync_in(world, physics);
+pub(crate) fn sync_after_bodies(registry: &mut Registry, physics: &mut Physics, edited: &[Entity]) {
+    soft::sync_in(registry, physics);
+    ragdoll::sync_in(registry, physics);
+    joint::sync_in(registry, physics);
+    character::sync_in(registry, physics, edited);
+    vehicle::sync_in(registry, physics);
 }
 
 /// End of sync-out: writes the objects' state components.
-pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
-    character::sync_out(world, physics);
-    vehicle::sync_out(world, physics);
-    ragdoll::sync_out(world, physics);
-    soft::sync_out(world, physics);
+pub(crate) fn sync_out(registry: &mut Registry, physics: &mut Physics) {
+    character::sync_out(registry, physics);
+    vehicle::sync_out(registry, physics);
+    ragdoll::sync_out(registry, physics);
+    soft::sync_out(registry, physics);
 }
 
 /// Makes the next [`sync_out`] write every ragdoll and soft body, asleep or not.

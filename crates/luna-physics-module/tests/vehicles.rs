@@ -47,12 +47,12 @@ fn vehicle(app: &mut App, kind: &str) -> u64 {
 }
 
 fn get(app: &mut App, e: u64) -> Value {
-    vehicle_info(&app.world, entity(e)).unwrap()
+    vehicle_info(&app.registry, entity(e)).unwrap()
 }
 
 /// Sets the driver input of vehicle `e`; the fields left out are 0.
 fn drive(app: &mut App, e: u64, input: VehicleInput) -> Result<(), String> {
-    drive_vehicle(&mut app.world, entity(e), input)
+    drive_vehicle(&mut app.registry, entity(e), input)
 }
 
 fn input(forward: f32, right: f32, brake: f32) -> VehicleInput {
@@ -91,7 +91,7 @@ fn a_car_settles_on_its_wheels_accelerates_through_gears_and_brakes() {
     // The state component follows.
     let e = luna_ecs::Entity::from_bits(car).unwrap();
     let state = *app
-        .world
+        .registry
         .get::<luna_physics_module::vehicle::VehicleState>(e)
         .unwrap();
     assert!((state.speed as f64 - f(&s["speed"])).abs() < 1.0e-6);
@@ -160,8 +160,8 @@ fn removing_a_vehicle_takes_its_body_and_bad_input_is_rejected() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("wheel_count"), "{e}");
-    app.world.despawn(entity(car));
-    luna_physics_module::sync_in(&mut app.world);
+    app.registry.despawn(entity(car));
+    luna_physics_module::sync_in(&mut app.registry);
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 1);
     run(&mut app, 10);
 }
@@ -178,7 +178,7 @@ fn spawn(app: &mut App, components: Value) -> u64 {
 }
 
 fn state(app: &App, v: u64) -> VehicleState {
-    *app.world.get::<VehicleState>(entity(v)).unwrap()
+    *app.registry.get::<VehicleState>(entity(v)).unwrap()
 }
 
 /// A 1500 kg car chassis spawned from components: a box with its center of mass at its bottom,
@@ -188,7 +188,7 @@ fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
         Arc::new(BoxShape::new(Vec3A::new(0.9, 0.2, 2.0), 0.05)),
         Vec3A::new(0.0, -0.2, 0.0),
     ));
-    let shape = spawn_shape(&mut app.world, &(shape as ShapeRef)).to_bits();
+    let shape = spawn_shape(&mut app.registry, &(shape as ShapeRef)).to_bits();
     let car = spawn(
         app,
         json!({
@@ -218,7 +218,7 @@ fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
                     "max_hand_brake_torque": if front { 0.0 } else { 4000.0 }},
             }),
         );
-        app.world.attach(entity(w), entity(car), None).unwrap();
+        app.registry.attach(entity(w), entity(car), None).unwrap();
         wheels.push(w);
     }
     (car, wheels)
@@ -233,17 +233,17 @@ fn a_car_spawned_from_components_with_wheel_children_drives() {
     assert_eq!(s.status, VehicleState::LIVE, "{s:?}");
     assert_eq!(s.wheels_in_contact, 4, "{s:?}");
     for &w in &wheels {
-        let ws = *app.world.get::<WheelState>(entity(w)).unwrap();
+        let ws = *app.registry.get::<WheelState>(entity(w)).unwrap();
         assert!(ws.contact, "{ws:?}");
         // The wheel's local pose hangs below its attachment point on the suspension.
-        let t = app.world.get::<Transform>(entity(w)).unwrap();
+        let t = app.registry.get::<Transform>(entity(w)).unwrap();
         assert!(t.translation[1] < -0.3, "{t:?}");
     }
-    app.world.insert(entity(car), (input(1.0, 0.0, 0.0),));
+    app.registry.insert(entity(car), (input(1.0, 0.0, 0.0),));
     run(&mut app, 120);
     let s = state(&app, car);
     assert!(s.speed > 2.0 && s.gear >= 1, "{s:?}");
-    let spin = app.world.get::<WheelState>(entity(wheels[0])).unwrap();
+    let spin = app.registry.get::<WheelState>(entity(wheels[0])).unwrap();
     assert!(spin.angular_velocity > 5.0, "{spin:?}");
 }
 
@@ -252,12 +252,12 @@ fn a_car_that_loses_its_chassis_body_waits_detached_until_the_body_returns() {
     let mut app = app();
     let car = vehicle(&mut app, "car");
     run(&mut app, 30);
-    let body = *app.world.get::<RigidBody>(entity(car)).unwrap();
-    app.world.remove::<RigidBody>(entity(car));
+    let body = *app.registry.get::<RigidBody>(entity(car)).unwrap();
+    app.registry.remove::<RigidBody>(entity(car));
     run(&mut app, 1);
     assert_eq!(state(&app, car).status, VehicleState::DETACHED);
-    assert!(app.world.get::<Vehicle>(entity(car)).is_some(), "kept");
-    app.world.insert(entity(car), (body,));
+    assert!(app.registry.get::<Vehicle>(entity(car)).is_some(), "kept");
+    app.registry.insert(entity(car), (body,));
     run(&mut app, 60);
     assert_eq!(state(&app, car).status, VehicleState::LIVE);
     drive(&mut app, car, input(1.0, 0.0, 0.0)).unwrap();
@@ -270,7 +270,7 @@ fn despawning_a_wheel_remakes_the_car_without_it() {
     let mut app = app();
     let (car, wheels) = spawned_car(&mut app);
     run(&mut app, 60);
-    app.world.despawn(entity(wheels[3]));
+    app.registry.despawn(entity(wheels[3]));
     run(&mut app, 1);
     assert_eq!(state(&app, car).status, VehicleState::LIVE);
     let left: Vec<u64> = get(&mut app, car)["wheels"]
@@ -287,7 +287,7 @@ fn a_car_without_wheels_is_invalid() {
     let mut app = app();
     let (car, wheels) = spawned_car(&mut app);
     for w in wheels {
-        app.world.despawn(entity(w));
+        app.registry.despawn(entity(w));
     }
     run(&mut app, 1);
     assert_eq!(state(&app, car).status, VehicleState::INVALID);
@@ -300,20 +300,20 @@ fn a_parked_car_is_not_written_once_asleep() {
     run(&mut app, 600);
     assert_eq!(body(&mut app, car).active, 0, "asleep");
     let wheel = app
-        .world
+        .registry
         .children(entity(car))
-        .find(|&c| app.world.get::<WheelState>(c).is_some())
+        .find(|&c| app.registry.get::<WheelState>(c).is_some())
         .unwrap();
     let ids = (
-        app.world.component_id::<VehicleState>().unwrap(),
-        app.world.component_id::<Transform>().unwrap(),
-        app.world.component_id::<WheelState>().unwrap(),
+        app.registry.component_id::<VehicleState>().unwrap(),
+        app.registry.component_id::<Transform>().unwrap(),
+        app.registry.component_id::<WheelState>().unwrap(),
     );
     let ticks = |app: &App| {
         (
-            app.world.changed_tick(entity(car), ids.0),
-            app.world.changed_tick(wheel, ids.1),
-            app.world.changed_tick(wheel, ids.2),
+            app.registry.changed_tick(entity(car), ids.0),
+            app.registry.changed_tick(wheel, ids.1),
+            app.registry.changed_tick(wheel, ids.2),
         )
     };
     let before = ticks(&app);

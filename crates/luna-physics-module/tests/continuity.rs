@@ -35,7 +35,7 @@ fn scene() -> (App, u64, Vec<Value>) {
         |app: &mut App, x: f32| body(app, cube([0.25, 0.05, 0.05]), dynamic(), [x, 4.0, 0.0]);
     let a = link(&mut app, 0.25);
     let b = link(&mut app, 0.75);
-    let w = &mut app.world;
+    let w = &mut app.registry;
     let settings = json!({"point1": [0.0, 4.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]});
     let hinge = create_joint(w, "hinge", None, a, Some(&settings)).unwrap();
     create_joint(
@@ -63,7 +63,7 @@ fn scene() -> (App, u64, Vec<Value>) {
         right: 0.2,
         ..VehicleInput::default()
     };
-    drive_vehicle(&mut app.world, entity(car.as_u64().unwrap()), input).unwrap();
+    drive_vehicle(&mut app.registry, entity(car.as_u64().unwrap()), input).unwrap();
     let doll = invoke(
         &mut app,
         "physics.ragdoll.create",
@@ -84,23 +84,23 @@ fn scene() -> (App, u64, Vec<Value>) {
         .unwrap();
     run(&mut app, 5);
     // A pin changed at runtime is not part of the creation settings.
-    pin_soft_body_vertices(&mut app.world, entity(cloth), &[0], false).unwrap();
+    pin_soft_body_vertices(&mut app.registry, entity(cloth), &[0], false).unwrap();
     (app, cloth, vec![json!(c.to_bits()), json!(r.to_bits())])
 }
 
 /// Every entity's pose (in entity order), the cloth's vertices and every character's state.
 fn observe(app: &mut App, cloth: u64, chars: &[Value]) -> Vec<String> {
     let mut poses = Vec::new();
-    app.world
+    app.registry
         .query::<(Entity, &Transform)>()
-        .for_each(&mut app.world, |(e, t)| poses.push((e.to_bits(), *t)));
+        .for_each(&mut app.registry, |(e, t)| poses.push((e.to_bits(), *t)));
     poses.sort_by_key(|&(e, _)| e);
     let mut out: Vec<String> = poses.iter().map(|(e, t)| format!("{e} {t:?}")).collect();
-    let soft = soft_body_info(&app.world, entity(cloth), true).unwrap();
+    let soft = soft_body_info(&app.registry, entity(cloth), true).unwrap();
     out.push(soft["positions"].to_string());
     for c in chars {
         let c = entity(c.as_u64().unwrap());
-        out.push(character_info(&app.world, c).unwrap().to_string());
+        out.push(character_info(&app.registry, c).unwrap().to_string());
     }
     out
 }
@@ -129,9 +129,9 @@ fn every_object_carries_on_exactly_across_disabling_the_module() {
 fn far_ball(app: &mut App) {
     use luna_physics_module::{MotionType, RigidBody, ShapeDesc, Velocity};
     let s = ShapeDesc::Sphere { radius: 0.5 }
-        .spawn(&mut app.world)
+        .spawn(&mut app.registry)
         .unwrap();
-    app.world.spawn((
+    app.registry.spawn((
         Transform::from_translation([100.0, 5.0, 100.0]),
         RigidBody::new(s, MotionType::Dynamic),
         Velocity::default(),
@@ -186,15 +186,15 @@ fn empty_app() -> App {
 }
 
 #[test]
-fn a_world_snapshot_taken_right_after_save_state_restores_exactly() {
+fn a_registry_snapshot_taken_right_after_save_state_restores_exactly() {
     let (mut straight, cloth, chars) = scene();
     run(&mut straight, 60);
     let (mut app, _, _) = scene();
     run(&mut app, 30);
     invoke(&mut app, "physics.state.save", json!({}));
-    let snapshot = app.world.snapshot(false);
+    let snapshot = app.registry.snapshot(false);
     run(&mut app, 20);
-    app.world.restore(&snapshot).unwrap();
+    app.registry.restore(&snapshot).unwrap();
     run(&mut app, 30);
     assert_same(
         &observe(&mut straight, cloth, &chars),
@@ -203,15 +203,15 @@ fn a_world_snapshot_taken_right_after_save_state_restores_exactly() {
 }
 
 #[test]
-fn a_world_snapshot_taken_while_disabled_restores_exactly_in_another_app() {
+fn a_registry_snapshot_taken_while_disabled_restores_exactly_in_another_app() {
     let (mut straight, cloth, chars) = scene();
     run(&mut straight, 60);
     let (mut paused, _, _) = scene();
     run(&mut paused, 30);
     paused.disable_module("luna.physics").unwrap();
-    let snapshot = paused.world.snapshot(false);
+    let snapshot = paused.registry.snapshot(false);
     let mut app = empty_app();
-    app.world.restore(&snapshot).unwrap();
+    app.registry.restore(&snapshot).unwrap();
     run(&mut app, 30);
     assert_same(
         &observe(&mut straight, cloth, &chars),
@@ -225,14 +225,14 @@ fn bodies(app: &mut App) -> Value {
 }
 
 #[test]
-fn a_world_snapshot_without_a_state_blob_restores_the_same_way_every_time() {
+fn a_registry_snapshot_without_a_state_blob_restores_the_same_way_every_time() {
     let (mut app, cloth, chars) = scene();
     run(&mut app, 30);
-    let snapshot = app.world.snapshot(false);
+    let snapshot = app.registry.snapshot(false);
     let count = bodies(&mut app);
     let restored = || {
         let mut app = empty_app();
-        app.world.restore(&snapshot).unwrap();
+        app.registry.restore(&snapshot).unwrap();
         app.update();
         let n = bodies(&mut app);
         run(&mut app, 30);
@@ -250,19 +250,19 @@ fn named_states_are_children_of_the_singleton_and_restore_after_reenabling() {
     run(&mut app, 20);
     invoke(&mut app, "physics.state.save", json!({"name": "mid"}));
     let before = observe(&mut app, cloth, &chars);
-    let single = app.world.find_singleton("luna.physics").unwrap();
-    let blob = app.world.blob_id(luna_physics_module::STATE_BLOB).unwrap();
+    let single = app.registry.find_singleton("luna.physics").unwrap();
+    let blob = app.registry.blob_id(luna_physics_module::STATE_BLOB).unwrap();
     let slots: Vec<Entity> = app
-        .world
+        .registry
         .children(single)
         .filter(|&c| {
-            app.world
+            app.registry
                 .get::<luna_physics_module::PhysicsSavedState>(c)
                 .is_some()
         })
         .collect();
     assert_eq!(slots.len(), 1);
-    assert!(app.world.blob(slots[0], blob).is_some());
+    assert!(app.registry.blob(slots[0], blob).is_some());
     run(&mut app, 10);
     app.disable_module("luna.physics").unwrap();
     app.enable_module("luna.physics").unwrap();

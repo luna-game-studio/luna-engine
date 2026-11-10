@@ -18,15 +18,15 @@ fn body(app: &mut App, shape: Value, at: [f32; 3]) -> u64 {
 }
 
 fn get(app: &mut App, j: u64) -> Value {
-    joint_info(&mut app.world, entity(j)).unwrap()
+    joint_info(&mut app.registry, entity(j)).unwrap()
 }
 
 fn list(app: &mut App) -> Vec<Value> {
-    list_joints(&mut app.world).unwrap()
+    list_joints(&mut app.registry).unwrap()
 }
 
 fn motor(app: &mut App, j: u64, args: Value) -> Result<Value, String> {
-    set_joint_motor(&mut app.world, entity(j), &args)
+    set_joint_motor(&mut app.registry, entity(j), &args)
 }
 
 fn no_gravity(app: &mut App) {
@@ -44,14 +44,14 @@ fn ball(app: &mut App, at: [f32; 3]) -> u64 {
 
 fn joint(app: &mut App, kind: &str, body1: Option<u64>, body2: u64, settings: Value) -> u64 {
     let (body1, body2) = (body1.map(entity), entity(body2));
-    create_joint(&mut app.world, kind, body1, body2, Some(&settings))
+    create_joint(&mut app.registry, kind, body1, body2, Some(&settings))
         .unwrap_or_else(|e| panic!("{kind}: {e}"))
         .to_bits()
 }
 
 fn position(app: &App, e: u64) -> [f32; 3] {
     let e = luna_ecs::Entity::from_bits(e).unwrap();
-    app.world.get::<Transform>(e).unwrap().translation
+    app.registry.get::<Transform>(e).unwrap().translation
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -63,7 +63,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 #[test]
-fn a_hinge_to_the_world_swings_a_ball_on_a_circle() {
+fn a_hinge_to_the_registry_swings_a_ball_on_a_circle() {
     let mut app = app();
     let b = ball(&mut app, [1.0, 3.0, 0.0]);
     let j = joint(
@@ -176,7 +176,7 @@ fn a_disabled_joint_lets_go_and_enabling_it_again_holds() {
     );
     run(&mut app, 30);
     assert!((position(&app, b)[1] - 3.0).abs() < 1.0e-3);
-    set_joint_enabled(&mut app.world, entity(j), false).unwrap();
+    set_joint_enabled(&mut app.registry, entity(j), false).unwrap();
     run(&mut app, 30);
     assert!(
         position(&app, b)[1] < 2.0,
@@ -199,8 +199,8 @@ fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
         b,
         json!({"point1": [0.0, 3.0, 0.0], "point2": [1.0, 3.0, 0.0]}),
     );
-    remove_body(&mut app.world, entity(a)).unwrap();
-    assert!(app.world.contains(luna_ecs::Entity::from_bits(j).unwrap()));
+    remove_body(&mut app.registry, entity(a)).unwrap();
+    assert!(app.registry.contains(luna_ecs::Entity::from_bits(j).unwrap()));
     assert_eq!(status(&mut app, j), 2);
     let list = list(&mut app);
     assert_eq!(list[0]["status"], "detached", "{list:?}");
@@ -223,7 +223,7 @@ fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
         c,
         json!({"point1": [2.0, 3.0, 0.0]}),
     );
-    app.world.despawn(luna_ecs::Entity::from_bits(j).unwrap());
+    app.registry.despawn(luna_ecs::Entity::from_bits(j).unwrap());
     run(&mut app, 30);
     assert!(position(&app, c)[1] < 2.9, "still held");
 }
@@ -304,7 +304,7 @@ fn every_joint_type_can_be_created_from_json() {
         let info = get(&mut app, j);
         assert_eq!(info["type"], kind);
         run(&mut app, 2);
-        remove_joint(&mut app.world, entity(j)).unwrap();
+        remove_joint(&mut app.registry, entity(j)).unwrap();
     }
     for (kind, settings, what) in [
         (
@@ -320,7 +320,7 @@ fn every_joint_type_can_be_created_from_json() {
         ),
         ("gear", json!({"hinge1": hinge_a}), "both joints"),
     ] {
-        let e = create_joint(&mut app.world, kind, None, entity(b), Some(&settings)).unwrap_err();
+        let e = create_joint(&mut app.registry, kind, None, entity(b), Some(&settings)).unwrap_err();
         assert!(e.contains(what), "{kind}: {e}");
     }
     let e = motor(&mut app, hinge_a, json!({"state": "on"})).unwrap_err();
@@ -488,16 +488,16 @@ fn a_path_joint_follows_the_path_in_its_blob() {
     let mut path = PathConstraintPathHermite::new();
     path.add_point(Vec3A::new(0.0, 3.0, 0.0), Vec3A::X, Vec3A::Y);
     path.add_point(Vec3A::new(2.0, 3.0, 0.0), Vec3A::X, Vec3A::Y);
-    let world = &mut app.world;
-    let j = world.spawn((
+    let registry = &mut app.registry;
+    let j = registry.spawn((
         PhysicsJoint {
             body2: luna_ecs::Entity::from_bits(b),
             ..Default::default()
         },
         PathJoint::default(),
     ));
-    let blob = world.register_blob(PATH_BLOB);
-    world.set_blob(j, blob, path_bytes(&path));
+    let blob = registry.register_blob(PATH_BLOB);
+    registry.set_blob(j, blob, path_bytes(&path));
     run(&mut app, 30);
     let p = position(&app, b);
     assert!((p[1] - 3.0).abs() < 0.01, "left the path: {p:?}");
@@ -505,7 +505,7 @@ fn a_path_joint_follows_the_path_in_its_blob() {
     path = PathConstraintPathHermite::new();
     path.add_point(Vec3A::new(0.0, 3.0, 0.0), Vec3A::NEG_Y, Vec3A::X);
     path.add_point(Vec3A::new(0.0, 1.0, 0.0), Vec3A::NEG_Y, Vec3A::X);
-    app.world.set_blob(j, blob, path_bytes(&path));
+    app.registry.set_blob(j, blob, path_bytes(&path));
     run(&mut app, 60);
     let p = position(&app, b);
     assert!(p[0].abs() < 0.01 && p[1] < 2.0, "did not slide down: {p:?}");

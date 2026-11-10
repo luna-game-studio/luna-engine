@@ -56,7 +56,7 @@ fn load(app: &mut App, scene: &str) -> Entity {
 }
 
 fn y(app: &App, e: Entity) -> f32 {
-    app.world.get::<Transform>(e).unwrap().translation[1]
+    app.registry.get::<Transform>(e).unwrap().translation[1]
 }
 
 #[test]
@@ -75,11 +75,11 @@ fn a_scene_with_a_hinged_ball_and_a_path_rider_loads_simulates_and_saves_its_blo
     for _ in 0..60 {
         app.update();
     }
-    let t = app.world.get::<Transform>(ball).unwrap().translation;
+    let t = app.registry.get::<Transform>(ball).unwrap().translation;
     let r = ((t[0] * t[0]) + (t[1] - 3.0) * (t[1] - 3.0)).sqrt();
     assert!((r - 1.0).abs() < 0.01, "the hinge holds the ball: {t:?}");
     assert!(y(&app, ball) < 2.9, "the ball swings down");
-    let rt = app.world.get::<Transform>(rider_root).unwrap().translation;
+    let rt = app.registry.get::<Transform>(rider_root).unwrap().translation;
     assert!(
         rt[0].abs() < 0.01 && rt[1] < 4.0,
         "slides down its path: {rt:?}"

@@ -9,14 +9,14 @@ use crate::{PHYSICS, Physics, PhysicsSettings, STATE_BLOB, ShapeDesc, restore_st
 use crate::{state, sync_in};
 
 pub(crate) fn physics(app: &mut App) -> Result<luna_app::SlotMut<Physics>, CapError> {
-    crate::physics_of_mut(&app.world)
+    crate::physics_of_mut(&app.registry)
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))
 }
 
 /// The simulation after a sync-in, so it holds every body the components describe.
 pub(crate) fn synced(app: &mut App) -> Result<luna_app::SlotMut<Physics>, CapError> {
     physics(app)?;
-    sync_in(&mut app.world);
+    sync_in(&mut app.registry);
     physics(app)
 }
 
@@ -121,11 +121,11 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
 
 /// Sets `PhysicsSettings::paused` on the singleton and applies it.
 fn set_paused(app: &mut App, paused: bool) {
-    let single = app.world.singleton(PHYSICS);
-    if let Some(s) = app.world.get_mut::<PhysicsSettings>(single) {
+    let single = app.registry.singleton(PHYSICS);
+    if let Some(s) = app.registry.get_mut::<PhysicsSettings>(single) {
         s.paused = paused;
     }
-    crate::settings::sync(&mut app.world);
+    crate::settings::sync(&mut app.registry);
 }
 
 fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -137,12 +137,12 @@ fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
             .ok_or_else(|| invalid("`steps` must be an integer in 1..=600"))?,
     };
     synced(app)?;
-    let single = app.world.singleton(PHYSICS);
-    let paused = (app.world.get::<PhysicsSettings>(single)).is_some_and(|s| s.paused);
+    let single = app.registry.singleton(PHYSICS);
+    let paused = (app.registry.get::<PhysicsSettings>(single)).is_some_and(|s| s.paused);
     set_paused(app, false);
     app.run_fixed(n);
     // Gone if a system faulted during the steps.
-    if crate::physics_of(&app.world).is_some() {
+    if crate::physics_of(&app.registry).is_some() {
         set_paused(app, paused);
     }
     let total = physics(app)?.steps();
@@ -163,11 +163,11 @@ fn state_name(args: &Value) -> Result<String, CapError> {
 fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = state_name(&args)?;
     synced(app)?;
-    let data = save_state(&app.world).map_err(CapError::Failed)?;
+    let data = save_state(&app.registry).map_err(CapError::Failed)?;
     let (bytes, steps) = (data.len(), physics(app)?.steps());
-    let slot = state::save_slot(&mut app.world, &name, data);
-    crate::hair::save_states(&mut app.world, slot);
-    let names: Vec<String> = state::slots(&app.world)
+    let slot = state::save_slot(&mut app.registry, &name, data);
+    crate::hair::save_states(&mut app.registry, slot);
+    let names: Vec<String> = state::slots(&app.registry)
         .into_iter()
         .map(|(n, _)| n)
         .collect();
@@ -177,15 +177,15 @@ fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
 fn restore(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = state_name(&args)?;
     synced(app)?;
-    let w = &app.world;
+    let w = &app.registry;
     let slot = state::slot(w, &name);
     let data = slot
         .zip(w.blob_id(STATE_BLOB))
         .and_then(|(e, b)| w.blob(e, b))
         .map(<[u8]>::to_vec)
         .ok_or_else(|| invalid(format!("no state saved as `{name}`")))?;
-    restore_state(&mut app.world, &data).map_err(CapError::Failed)?;
-    crate::hair::restore_states(&mut app.world, slot.unwrap());
+    restore_state(&mut app.registry, &data).map_err(CapError::Failed)?;
+    crate::hair::restore_states(&mut app.registry, slot.unwrap());
     Ok(json!({ "name": name, "bytes": data.len() }))
 }
 
@@ -262,8 +262,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  starting resumes exactly), constraints, characters and the gravity, but not the \
                  set of bodies. Each slot is a child entity of the `luna.physics` singleton with \
                  `PhysicsSavedState` and the state as the blob `luna-physics-module::state`, so \
-                 World snapshots keep it; `saved` lists them. Until the next step the singleton \
-                 holds the state too, so a World snapshot taken now restores exactly.",
+                 Registry snapshots keep it; `saved` lists them. Until the next step the singleton \
+                 holds the state too, so a Registry snapshot taken now restores exactly.",
             )
         },
         save,

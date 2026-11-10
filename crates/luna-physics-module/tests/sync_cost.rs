@@ -12,7 +12,7 @@
 use std::time::Instant;
 
 use luna_app::App;
-use luna_ecs::{Entity, World};
+use luna_ecs::{Entity, Registry};
 use luna_physics_module::luna_physics::body::BodyId;
 use luna_physics_module::luna_physics::math::to_vec3a;
 use luna_physics_module::{
@@ -32,12 +32,12 @@ fn scene(n: u32) -> App {
     app.add_module(PhysicsModule::with_physics(physics))
         .unwrap();
     let shape = ShapeDesc::Sphere { radius: 0.5 }
-        .spawn(&mut app.world)
+        .spawn(&mut app.registry)
         .unwrap();
     let side = (n as f32).sqrt().ceil() as u32;
     for i in 0..n {
         let at = [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32];
-        app.world.spawn((
+        app.registry.spawn((
             Transform::from_translation(at),
             RigidBody::new(shape, MotionType::Dynamic),
         ));
@@ -57,11 +57,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 /// Reads the three columns sync-in compares, row by row.
-fn dense_read(world: &mut World) -> usize {
+fn dense_read(registry: &mut Registry) -> usize {
     let mut seen = 0;
-    world
+    registry
         .query::<(&PhysicsBody, &Transform, &Velocity)>()
-        .for_each(world, |(pb, t, v)| {
+        .for_each(registry, |(pb, t, v)| {
             seen += (pb.id != 0) as usize;
             std::hint::black_box((t, v));
         });
@@ -70,13 +70,13 @@ fn dense_read(world: &mut World) -> usize {
 
 /// Writes every body's pose and velocity into its row, reaching the body through the id in
 /// `PhysicsBody` (no entity lookups).
-fn dense_write(world: &mut World) {
-    let physics = luna_physics_module::physics_of(world).unwrap();
-    world
+fn dense_write(registry: &mut Registry) {
+    let physics = luna_physics_module::physics_of(registry).unwrap();
+    registry
         .query::<(&PhysicsBody, &mut Transform, &mut Velocity)>()
-        .for_each(world, |(pb, mut t, mut v)| {
+        .for_each(registry, |(pb, mut t, mut v)| {
             let body = physics
-                .world
+                .registry
                 .body(BodyId::new(pb.id as u32, (pb.id >> 32) as u32))
                 .unwrap();
             t.translation = to_vec3a(body.position()).to_array();
@@ -88,11 +88,11 @@ fn dense_write(world: &mut World) {
 
 /// The entity lookups sync-out makes per body (`PhysicsBody`, then `Transform` and `Velocity`
 /// for writing), without touching the bodies.
-fn entity_lookups(world: &mut World, entities: &[Entity]) {
+fn entity_lookups(registry: &mut Registry, entities: &[Entity]) {
     for &e in entities {
-        std::hint::black_box(world.get::<PhysicsBody>(e));
-        std::hint::black_box(world.get_mut::<Transform>(e).map(|t| t.translation));
-        std::hint::black_box(world.get_mut::<Velocity>(e).map(|v| v.linear));
+        std::hint::black_box(registry.get::<PhysicsBody>(e));
+        std::hint::black_box(registry.get_mut::<Transform>(e).map(|t| t.translation));
+        std::hint::black_box(registry.get_mut::<Velocity>(e).map(|v| v.linear));
     }
 }
 
@@ -100,9 +100,9 @@ fn entity_lookups(world: &mut World, entities: &[Entity]) {
 /// asleep or all awake.
 fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     let mut app = scene(n);
-    let world = &mut app.world;
-    let create = ms(|| sync_in(world));
-    let mut physics = luna_physics_module::physics_of_mut(world).unwrap();
+    let registry = &mut app.registry;
+    let create = ms(|| sync_in(registry));
+    let mut physics = luna_physics_module::physics_of_mut(registry).unwrap();
     assert_eq!(physics.stats().bodies, n);
     if asleep {
         let ids = physics.world.active_bodies().to_vec();
@@ -111,20 +111,20 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     drop(physics);
     let (mut sin, mut step, mut sout) = (Vec::new(), Vec::new(), Vec::new());
     for frame in 0..FRAMES + 3 {
-        let t_in = ms(|| sync_in(world));
+        let t_in = ms(|| sync_in(registry));
         let t_step = ms(|| {
-            luna_physics_module::physics_of_mut(world)
+            luna_physics_module::physics_of_mut(registry)
                 .unwrap()
                 .run_step(1.0 / 60.0, 1)
         });
-        let t_out = ms(|| sync_out(world));
+        let t_out = ms(|| sync_out(registry));
         if frame >= 3 {
             sin.push(t_in);
             step.push(t_step);
             sout.push(t_out);
         }
     }
-    let awake = luna_physics_module::physics_of(world)
+    let awake = luna_physics_module::physics_of(registry)
         .unwrap()
         .stats()
         .active_bodies;
@@ -132,16 +132,16 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     // The reference passes write every row, so they run after the frames: their writes would be
     // changes for sync-in to look at.
     let mut entities = Vec::new();
-    world
+    registry
         .query::<(Entity, &PhysicsBody)>()
-        .for_each(world, |(e, _)| entities.push(e));
+        .for_each(registry, |(e, _)| entities.push(e));
     let (mut read, mut write, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..FRAMES {
         let mut seen = 0;
-        read.push(ms(|| seen = dense_read(world)));
+        read.push(ms(|| seen = dense_read(registry)));
         assert_eq!(seen, n as usize);
-        write.push(ms(|| dense_write(world)));
-        lookups.push(ms(|| entity_lookups(world, &entities)));
+        write.push(ms(|| dense_write(registry)));
+        lookups.push(ms(|| entity_lookups(registry, &entities)));
     }
     let (sync_in_ms, sync_out_ms, floor_ms) = (median(sin), median(sout), median(lookups));
     println!(
@@ -192,7 +192,7 @@ fn empty(n: u32) -> App {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::with_physics(physics))
         .unwrap();
-    sync_in(&mut app.world);
+    sync_in(&mut app.registry);
     app
 }
 
@@ -210,10 +210,10 @@ fn creation(n: u32, create: impl Fn(&mut App, [f32; 3])) -> f64 {
                         [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32],
                     );
                 }
-                sync_in(&mut app.world);
+                sync_in(&mut app.registry);
             });
             assert_eq!(
-                luna_physics_module::physics_of(&app.world)
+                luna_physics_module::physics_of(&app.registry)
                     .unwrap()
                     .stats()
                     .bodies,
@@ -233,7 +233,7 @@ fn creating_10k_bodies_one_call_at_a_time_is_linear() {
     let spawned = creation(n, |app, at| {
         let rb = RigidBody::new(None, MotionType::Dynamic);
         let t = Transform::from_translation(at);
-        luna_physics_module::spawn_body(&mut app.world, sphere, rb, t, Velocity::default())
+        luna_physics_module::spawn_body(&mut app.registry, sphere, rb, t, Velocity::default())
             .unwrap();
     });
     println!("{n} bodies one call at a time, with the sync-in: spawn_body {spawned:.2} ms");

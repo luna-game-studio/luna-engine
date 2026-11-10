@@ -42,9 +42,9 @@ fn app() -> (App, Entity) {
     app.add_module(SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
     let s = ShapeDesc::Sphere { radius: 0.5 }
-        .spawn(&mut app.world)
+        .spawn(&mut app.registry)
         .unwrap();
-    let ball = app.world.spawn((
+    let ball = app.registry.spawn((
         Transform::from_translation([0.0, 3.0, 0.0]),
         RigidBody::new(s, MotionType::Dynamic),
     ));
@@ -64,13 +64,13 @@ fn seen(app: &mut App) -> Vec<f32> {
 }
 
 fn fixed_step(app: &mut App) -> u64 {
-    let core = app.world.singleton(CORE);
-    app.world.get::<FixedTime>(core).map_or(0, |f| f.step)
+    let core = app.registry.singleton(CORE);
+    app.registry.get::<FixedTime>(core).map_or(0, |f| f.step)
 }
 
 fn set_frame_time(app: &mut App, seconds: f64) {
-    let core = app.world.singleton(CORE);
-    app.world.insert(
+    let core = app.registry.singleton(CORE);
+    app.registry.insert(
         core,
         (Time {
             delta: seconds,
@@ -135,7 +135,7 @@ fn pausing_physics_stops_the_body_while_the_fixed_steps_go_on() {
     assert_eq!(fixed_step(&mut app), step + 5);
     assert_eq!(seen(&mut app), [3.0; 5]);
     assert_eq!(
-        app.world.get::<Transform>(ball).unwrap().translation[1],
+        app.registry.get::<Transform>(ball).unwrap().translation[1],
         3.0
     );
 }
@@ -151,23 +151,23 @@ fn the_step_capability_runs_whole_fixed_steps_through_the_schedule() {
     let ys = seen(&mut app);
     assert_eq!(ys.len(), 4, "gameplay ran once per step");
     assert!(ys[3] < ys[0], "{ys:?}");
-    assert!(app.world.get::<Transform>(ball).unwrap().translation[1] < ys[3]);
+    assert!(app.registry.get::<Transform>(ball).unwrap().translation[1] < ys[3]);
     // Still paused afterwards.
-    let y = app.world.get::<Transform>(ball).unwrap().translation[1];
+    let y = app.registry.get::<Transform>(ball).unwrap().translation[1];
     app.update();
-    assert_eq!(app.world.get::<Transform>(ball).unwrap().translation[1], y);
+    assert_eq!(app.registry.get::<Transform>(ball).unwrap().translation[1], y);
 }
 
 #[test]
 fn the_fixed_clock_on_the_core_singleton_paces_the_physics_steps() {
     let (mut app, _) = app();
-    let core = app.world.singleton(CORE);
+    let core = app.registry.singleton(CORE);
     let clock = FixedTime {
         dt: 0.01,
         max_steps_per_frame: 2,
         ..FixedTime::default()
     };
-    app.world.insert(core, (clock,));
+    app.registry.insert(core, (clock,));
     set_frame_time(&mut app, 0.05);
     app.update();
     assert_eq!(seen(&mut app).len(), 2, "at most two steps a frame");
@@ -177,15 +177,15 @@ fn the_fixed_clock_on_the_core_singleton_paces_the_physics_steps() {
 fn a_rigid_body_under_a_parent_gets_no_body() {
     let (mut app, ball) = app();
     let parent = app
-        .world
+        .registry
         .spawn((Transform::from_translation([5.0, 0.0, 0.0]),));
-    let s = app.world.get::<RigidBody>(ball).unwrap().shape;
+    let s = app.registry.get::<RigidBody>(ball).unwrap().shape;
     let child = app
-        .world
+        .registry
         .spawn((Transform::IDENTITY, RigidBody::new(s, MotionType::Dynamic)));
-    app.world.attach(child, parent, None).unwrap();
+    app.registry.attach(child, parent, None).unwrap();
     app.update();
-    let id = app.world.get::<luna_physics_module::PhysicsBody>(child);
+    let id = app.registry.get::<luna_physics_module::PhysicsBody>(child);
     assert_eq!(id.map(|b| b.id), Some(0));
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 1);
 }
@@ -194,15 +194,15 @@ fn a_rigid_body_under_a_parent_gets_no_body() {
 fn a_rigid_body_under_a_parent_without_a_transform_gets_a_body() {
     let (mut app, ball) = app();
     // A grouping node, as the root of a loaded scene: its children's poses are their own.
-    let group = app.world.spawn_empty();
-    let s = app.world.get::<RigidBody>(ball).unwrap().shape;
-    let child = app.world.spawn((
+    let group = app.registry.spawn_empty();
+    let s = app.registry.get::<RigidBody>(ball).unwrap().shape;
+    let child = app.registry.spawn((
         Transform::from_translation([5.0, 3.0, 0.0]),
         RigidBody::new(s, MotionType::Dynamic),
     ));
-    app.world.attach(child, group, None).unwrap();
+    app.registry.attach(child, group, None).unwrap();
     app.update();
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 2);
-    let y = app.world.get::<Transform>(child).unwrap().translation[1];
+    let y = app.registry.get::<Transform>(child).unwrap().translation[1];
     assert!(y < 3.0, "it falls ({y})");
 }

@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, SlotOwner};
 use luna_ecs::{
     CORE, ChangeCursor, Disabled, Entity, FIXED_ANCHOR, FixedTime, Prefab, QueryState, Stage,
-    SystemDesc, World, component,
+    SystemDesc, Registry, component,
 };
 use luna_physics::body::{
     Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
@@ -299,8 +299,8 @@ impl ShapeDesc {
     }
 
     /// Builds the shape and spawns a shape entity holding it.
-    pub fn spawn(&self, world: &mut World) -> Result<Entity, String> {
-        Ok(spawn_shape(world, &self.create()?))
+    pub fn spawn(&self, registry: &mut Registry) -> Result<Entity, String> {
+        Ok(spawn_shape(registry, &self.create()?))
     }
 
     /// The description of a primitive shape, `None` for other shapes.
@@ -360,23 +360,23 @@ pub fn shape_from_bytes(bytes: &[u8]) -> Result<ShapeRef, String> {
 }
 
 /// The shape entity `e` holds, read from its [`SHAPE_BLOB`].
-pub fn shape_of(world: &World, e: Entity) -> Option<ShapeRef> {
-    shape_from_bytes(world.blob(e, world.blob_id(SHAPE_BLOB)?)?).ok()
+pub fn shape_of(registry: &Registry, e: Entity) -> Option<ShapeRef> {
+    shape_from_bytes(registry.blob(e, registry.blob_id(SHAPE_BLOB)?)?).ok()
 }
 
 /// Spawns a shape entity holding `shape`.
-pub fn spawn_shape(world: &mut World, shape: &ShapeRef) -> Entity {
-    let e = world.spawn_empty();
-    let blob = world.register_blob(SHAPE_BLOB);
-    world.set_blob(e, blob, shape_bytes(shape));
+pub fn spawn_shape(registry: &mut Registry, shape: &ShapeRef) -> Entity {
+    let e = registry.spawn_empty();
+    let blob = registry.register_blob(SHAPE_BLOB);
+    registry.set_blob(e, blob, shape_bytes(shape));
     e
 }
 
 /// Spawns a shape entity holding `shape` as the last child of `owner`, so despawning the owner
 /// frees it.
-pub(crate) fn spawn_owned_shape(world: &mut World, shape: &ShapeRef, owner: Entity) -> Entity {
-    let e = spawn_shape(world, shape);
-    world
+pub(crate) fn spawn_owned_shape(registry: &mut Registry, shape: &ShapeRef, owner: Entity) -> Entity {
+    let e = spawn_shape(registry, shape);
+    registry
         .attach(e, owner, None)
         .expect("a new entity attaches under a live one");
     e
@@ -534,34 +534,34 @@ pub struct Physics {
     out_rows: Option<OutRows>,
 }
 
-/// Accessors of one of the module's caches, found from the World it serves.
+/// Accessors of one of the module's caches, found from the Registry it serves.
 macro_rules! slot {
     ($slot:ident: $t:ty, $vis:vis $of:ident, $of_mut:ident, $take:ident, $put:ident) => {
         static $slot: luna_app::Slot<$t> = luna_app::Slot::new();
 
-        /// The cache while its module serves `world` and nobody took it out.
+        /// The cache while its module serves `registry` and nobody took it out.
         #[track_caller]
-        $vis fn $of(world: &World) -> Option<luna_app::SlotRef<$t>> {
-            $slot.read(world)
+        $vis fn $of(registry: &Registry) -> Option<luna_app::SlotRef<$t>> {
+            $slot.read(registry)
         }
 
-        /// The cache for writing, while its module serves `world` and nobody took it out.
+        /// The cache for writing, while its module serves `registry` and nobody took it out.
         #[track_caller]
-        $vis fn $of_mut(world: &World) -> Option<luna_app::SlotMut<$t>> {
-            $slot.write(world)
+        $vis fn $of_mut(registry: &Registry) -> Option<luna_app::SlotMut<$t>> {
+            $slot.write(registry)
         }
 
-        /// Takes the cache out while code needs it and the World mutably; put it back after.
+        /// Takes the cache out while code needs it and the Registry mutably; put it back after.
         #[allow(dead_code)]
         #[track_caller]
-        pub(crate) fn $take(world: &World) -> Option<$t> {
-            $slot.take(world)
+        pub(crate) fn $take(registry: &Registry) -> Option<$t> {
+            $slot.take(registry)
         }
 
         #[allow(dead_code)]
         #[track_caller]
-        pub(crate) fn $put(world: &World, value: $t) {
-            $slot.put(world, value);
+        pub(crate) fn $put(registry: &Registry, value: $t) {
+            $slot.put(registry, value);
         }
     };
 }
@@ -607,10 +607,10 @@ impl Physics {
         }
         let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
         let contacts = Arc::new(events::Contacts::new(max_bodies));
-        let mut world = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
-        world.set_contact_listener(Some(contacts.clone()));
+        let mut registry = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
+        registry.set_contact_listener(Some(contacts.clone()));
         Ok(Physics {
-            world,
+            registry,
             collision_steps: 1,
             paused: false,
             settings: None,
@@ -653,12 +653,12 @@ impl Physics {
     }
 
     /// The shape entity `e` holds, read once and kept until its blob changes.
-    fn shape(&mut self, world: &World, e: Option<Entity>) -> Option<ShapeRef> {
+    fn shape(&mut self, registry: &Registry, e: Option<Entity>) -> Option<ShapeRef> {
         let e = e?;
         if let Some(s) = self.shapes.get(&e) {
             return Some(s.clone());
         }
-        let bytes = world.blob(e, world.blob_id(SHAPE_BLOB)?)?;
+        let bytes = registry.blob(e, registry.blob_id(SHAPE_BLOB)?)?;
         let shape = shape_from_bytes(bytes)
             .inspect_err(|err| log::warn!("luna.physics: entity {e:?} holds no valid shape: {err}"))
             .ok()?;
@@ -858,12 +858,12 @@ impl Physics {
 
     /// Copies the pose and velocity of `entity`'s body into its `Transform` and `Velocity`, so
     /// direct changes to the body are kept. Ragdoll parts are written by their ragdoll.
-    pub fn write_back(&mut self, world: &mut World, entity: Entity) {
-        if world.get::<ragdoll::RagdollPart>(entity).is_some() {
+    pub fn write_back(&mut self, registry: &mut Registry, entity: Entity) {
+        if registry.get::<ragdoll::RagdollPart>(entity).is_some() {
             return;
         }
-        if let Some(id) = world.get::<PhysicsBody>(entity).map(|pb| body_id(pb.id)) {
-            write_out(world, self, id, &[], &[]);
+        if let Some(id) = registry.get::<PhysicsBody>(entity).map(|pb| body_id(pb.id)) {
+            write_out(registry, self, id, &[], &[]);
         }
     }
 }
@@ -871,7 +871,7 @@ impl Physics {
 /// Copies body `id`'s pose and velocity into its entity, if that entity still holds the body.
 /// Entities in `moved` keep their `Transform`, those in `spun` their `Velocity` (both sorted).
 fn write_out(
-    world: &mut World,
+    registry: &mut Registry,
     physics: &mut Physics,
     id: BodyId,
     moved: &[Entity],
@@ -883,13 +883,13 @@ fn write_out(
     let Some(e) = Entity::from_bits(body.user_data()) else {
         return;
     };
-    if world.get::<PhysicsBody>(e).map(|b| b.id) != Some(id.to_bits()) {
+    if registry.get::<PhysicsBody>(e).map(|b| b.id) != Some(id.to_bits()) {
         return;
     }
     let (pose, motion) = state_of(body);
     let mut synced = physics.synced.get_mut(id.index() as usize);
     if !listed(moved, e)
-        && let Some(t) = world.get_mut::<Transform>(e)
+        && let Some(t) = registry.get_mut::<Transform>(e)
     {
         (t.translation, t.rotation) = pose;
         if let Some(s) = synced.as_deref_mut() {
@@ -897,7 +897,7 @@ fn write_out(
         }
     }
     if !listed(spun, e)
-        && let Some(v) = world.get_mut::<Velocity>(e)
+        && let Some(v) = registry.get_mut::<Velocity>(e)
     {
         (v.linear, v.angular) = motion;
         if let Some(s) = synced {
@@ -931,16 +931,16 @@ fn state_of(body: &Body) -> (Pose, Motion) {
 /// order, as [`write_out`] would, and unmarks them. Returns how many it wrote; a body
 /// whose entity lacks `Transform` or `Velocity` stays marked.
 fn write_rows(
-    world: &mut World,
+    registry: &mut Registry,
     physics: &mut Physics,
     todo: &mut [u64],
     moved: &[Entity],
     spun: &[Entity],
 ) -> usize {
-    let mut rows = (physics.out_rows.take()).unwrap_or_else(|| OutRows(world.query()));
+    let mut rows = (physics.out_rows.take()).unwrap_or_else(|| OutRows(registry.query()));
     let (sim, synced) = (&physics.world, &mut physics.synced);
     let mut done = 0;
-    rows.0.for_each(world, |(e, pb, mut t, mut v)| {
+    rows.0.for_each(registry, |(e, pb, mut t, mut v)| {
         let id = body_id(pb.id);
         let (word, bit) = (id.index() as usize / 64, 1 << (id.index() % 64));
         if todo.get(word).is_none_or(|w| w & bit == 0) {
@@ -1061,11 +1061,11 @@ component! {
 }
 
 /// The body of `entity` as it is in the simulation now.
-pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
-    let id = entity_body(world, entity)?;
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+pub fn body_info(registry: &Registry, entity: Entity) -> Result<BodyInfo, String> {
+    let id = entity_body(registry, entity)?;
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let b = physics
-        .world
+        .registry
         .body(id)
         .ok_or_else(|| format!("entity {} has no physics body", entity.to_bits()))?;
     let mp = b.motion_properties();
@@ -1073,7 +1073,7 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
     let bounds = b.world_space_bounds();
     Ok(BodyInfo {
         body: id.to_bits(),
-        shape: world.get::<RigidBody>(entity).and_then(|rb| rb.shape),
+        shape: registry.get::<RigidBody>(entity).and_then(|rb| rb.shape),
         motion_type: b.motion_type() as u32,
         motion_quality: mp.map_or(0, |m| {
             (m.motion_quality() == MotionQuality::LinearCast) as u32
@@ -1108,15 +1108,15 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
 /// `shape` (a child of the body's entity); the next sync-in creates its body. Fails, spawning
 /// nothing, when the description cannot make a body.
 pub fn spawn_body(
-    world: &mut World,
+    registry: &mut Registry,
     shape: ShapeDesc,
     body: RigidBody,
     transform: Transform,
     velocity: Velocity,
 ) -> Result<Entity, String> {
     // A group filter table spawned since the last sync-in counts.
-    layers::sync_group_filters(world);
-    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    layers::sync_group_filters(registry);
+    let physics = crate::physics_of(registry).ok_or("luna.physics is not running")?;
     let shape = shape.create()?;
     if !valid(&body, &BodyInputs::new(&physics)) {
         return Err(format!(
@@ -1127,33 +1127,33 @@ pub fn spawn_body(
         ));
     }
     drop(physics);
-    let e = world.spawn((transform, velocity, body));
-    let s = world.spawn_empty();
-    let blob = world.register_blob(SHAPE_BLOB);
+    let e = registry.spawn((transform, velocity, body));
+    let s = registry.spawn_empty();
+    let blob = registry.register_blob(SHAPE_BLOB);
     let bytes = shape_bytes(&shape);
-    world.set_blob(s, blob, bytes.clone());
-    world
+    registry.set_blob(s, blob, bytes.clone());
+    registry
         .attach(s, e, None)
         .expect("a new entity attaches under a live one");
-    world.get_mut::<RigidBody>(e).unwrap().shape = Some(s);
-    let mut physics = crate::physics_of_mut(world).unwrap();
+    registry.get_mut::<RigidBody>(e).unwrap().shape = Some(s);
+    let mut physics = crate::physics_of_mut(registry).unwrap();
     physics.primed.insert(s, (shape, bytes.into()));
     Ok(e)
 }
 
 /// The body of a live entity.
-pub fn entity_body(world: &World, entity: Entity) -> Result<BodyId, String> {
-    match world.get::<PhysicsBody>(entity) {
+pub fn entity_body(registry: &Registry, entity: Entity) -> Result<BodyId, String> {
+    match registry.get::<PhysicsBody>(entity) {
         Some(p) if p.id != 0 => Ok(body_id(p.id)),
         _ => Err(format!("entity {} has no physics body", entity.to_bits())),
     }
 }
 
 /// Removes the body of `entity` and despawns the entity.
-pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
-    entity_body(world, entity)?;
-    world.despawn(entity);
-    sync_in(world);
+pub fn remove_body(registry: &mut Registry, entity: Entity) -> Result<(), String> {
+    entity_body(registry, entity)?;
+    registry.despawn(entity);
+    sync_in(registry);
     Ok(())
 }
 
@@ -1297,7 +1297,7 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
     BodyId::new(bits as u32, (bits >> 32) as u32)
 }
 
-/// What a `RigidBody` refers to in the World, besides its shape.
+/// What a `RigidBody` refers to in the Registry, besides its shape.
 struct BodyInputs<'a> {
     filters: &'a BTreeMap<u32, layers::GroupTable>,
     layers: &'a PhysicsLayerTable,
@@ -1469,42 +1469,42 @@ struct Change {
 /// compares every body once on its first run and after a log dropped entries it had not read.
 /// Runs in `Fixed`; capabilities and C functions that read the simulation call it to make their
 /// changes take effect at once.
-pub fn sync_in(world: &mut World) {
-    if crate::physics_of(world).is_some() && !state::marked(world) {
-        state::rebuild(world);
+pub fn sync_in(registry: &mut Registry) {
+    if crate::physics_of(registry).is_some() && !state::marked(registry) {
+        state::rebuild(registry);
     }
-    layers::sync(world);
-    settings::sync(world);
-    layers::sync_group_filters(world);
-    let Some(mut physics) = crate::take_physics(world) else {
+    layers::sync(registry);
+    settings::sync(registry);
+    layers::sync_group_filters(registry);
+    let Some(mut physics) = crate::take_physics(registry) else {
         return;
     };
-    let edited = edited_shapes(world, &mut physics);
+    let edited = edited_shapes(registry, &mut physics);
     let mut changed = std::mem::take(&mut physics.pending);
-    if read_logs(world, &mut physics, |_, log| changed.extend_from_slice(log)) {
+    if read_logs(registry, &mut physics, |_, log| changed.extend_from_slice(log)) {
         changed.sort_unstable_by_key(|e| e.to_bits());
         changed.dedup();
-        sync_entities(world, &mut physics, &changed);
+        sync_entities(registry, &mut physics, &changed);
     } else {
-        physics.cursors = Some(track_logs(world));
-        sync_all(world, &mut physics);
+        physics.cursors = Some(track_logs(registry));
+        sync_all(registry, &mut physics);
     }
-    reshape_bodies(world, &mut physics, &edited);
-    objects::sync_after_bodies(world, &mut physics, &edited);
+    reshape_bodies(registry, &mut physics, &edited);
+    objects::sync_after_bodies(registry, &mut physics, &edited);
     // Its own inserts and removals are not changes to look at again.
-    skip_own_writes(world, &mut physics);
-    crate::put_physics(world, physics);
+    skip_own_writes(registry, &mut physics);
+    crate::put_physics(registry, physics);
 }
 
 /// The shape entities bodies were made from whose shape blob was set or that were despawned
 /// since the last sync-in (every one after the log dropped entries), sorted; their shapes are
 /// read again when next asked for.
-fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
-    let blob = world.register_blob(SHAPE_BLOB);
+fn edited_shapes(registry: &mut Registry, physics: &mut Physics) -> Vec<Entity> {
+    let blob = registry.register_blob(SHAPE_BLOB);
     let cursor = physics
         .shape_cursor
-        .get_or_insert_with(|| world.track_blob_changes(blob));
-    let mut edited: Vec<Entity> = match world.read_changes(cursor) {
+        .get_or_insert_with(|| registry.track_blob_changes(blob));
+    let mut edited: Vec<Entity> = match registry.read_changes(cursor) {
         Some(log) => log
             .iter()
             .copied()
@@ -1518,7 +1518,7 @@ fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
         physics.shapes.remove(e);
     }
     for (e, (shape, bytes)) in std::mem::take(&mut physics.primed) {
-        if world.blob(e, blob) == Some(&bytes[..]) {
+        if registry.blob(e, blob) == Some(&bytes[..]) {
             physics.shapes.insert(e, shape);
         }
     }
@@ -1527,7 +1527,7 @@ fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
 
 /// Gives the bodies made from an `edited` shape entity (sorted) its new shape, in entity order. A
 /// body whose shape entity is gone or holds no valid shape keeps the shape it has.
-fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
+fn reshape_bodies(registry: &Registry, physics: &mut Physics, edited: &[Entity]) {
     if edited.is_empty() {
         return;
     }
@@ -1541,37 +1541,37 @@ fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
         })
         .collect();
     for (e, id, rb) in bodies {
-        let (Some(t), Some(v)) = (world.get::<Transform>(e), world.get::<Velocity>(e)) else {
+        let (Some(t), Some(v)) = (registry.get::<Transform>(e), registry.get::<Velocity>(e)) else {
             continue;
         };
-        let shape = physics.shape(world, rb.shape);
+        let shape = physics.shape(registry, rb.shape);
         if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(physics), t, v, e) {
             apply_rigid_body(physics, id, (&rb, &rb), &s, true);
         }
     }
 }
 
-fn track_logs(world: &mut World) -> [ChangeCursor; 6] {
+fn track_logs(registry: &mut Registry) -> [ChangeCursor; 6] {
     let ids = [
-        world.register::<Transform>(),
-        world.register::<RigidBody>(),
-        world.register::<Velocity>(),
-        world.register::<PhysicsBody>(),
-        world.register::<Prefab>(),
-        world.register::<Disabled>(),
+        registry.register::<Transform>(),
+        registry.register::<RigidBody>(),
+        registry.register::<Velocity>(),
+        registry.register::<PhysicsBody>(),
+        registry.register::<Prefab>(),
+        registry.register::<Disabled>(),
     ];
-    ids.map(|id| world.track_changes(id))
+    ids.map(|id| registry.track_changes(id))
 }
 
 /// Hands each log's entities since its cursor to `read` with the log's index (`Transform`,
 /// `RigidBody`, `Velocity`, `PhysicsBody`, `Prefab`, `Disabled`), moving the cursors to the logs' ends. False when there
 /// are no cursors or a log dropped entries they had not read.
-fn read_logs(world: &World, physics: &mut Physics, mut read: impl FnMut(usize, &[Entity])) -> bool {
+fn read_logs(registry: &Registry, physics: &mut Physics, mut read: impl FnMut(usize, &[Entity])) -> bool {
     let Some(cursors) = &mut physics.cursors else {
         return false;
     };
     for (i, cursor) in cursors.iter_mut().enumerate() {
-        let Some(log) = world.read_changes(cursor) else {
+        let Some(log) = registry.read_changes(cursor) else {
             return false;
         };
         read(i, log);
@@ -1581,54 +1581,54 @@ fn read_logs(world: &World, physics: &mut Physics, mut read: impl FnMut(usize, &
 
 /// Moves the cursors past the module's own writes; after an overflow the next sync-in compares
 /// every body.
-fn skip_own_writes(world: &World, physics: &mut Physics) {
-    if !read_logs(world, physics, |_, _| {}) {
+fn skip_own_writes(registry: &Registry, physics: &mut Physics) {
+    if !read_logs(registry, physics, |_, _| {}) {
         physics.cursors = None;
     }
 }
 
 /// Whether `e` still holds the `RigidBody` and the id of body `id`, and is neither a prefab nor
 /// disabled.
-fn owns(world: &World, e: Entity, id: BodyId) -> bool {
-    world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits())
-        && world.get::<RigidBody>(e).is_some()
-        && !tagged(world, e)
+fn owns(registry: &Registry, e: Entity, id: BodyId) -> bool {
+    registry.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits())
+        && registry.get::<RigidBody>(e).is_some()
+        && !tagged(registry, e)
 }
 
 /// Prefabs and disabled entities are data, not part of the simulation.
-fn tagged(world: &World, e: Entity) -> bool {
-    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+fn tagged(registry: &Registry, e: Entity) -> bool {
+    registry.get::<Prefab>(e).is_some() || registry.get::<Disabled>(e).is_some()
 }
 
 /// Whether `e` needs a body made: it has no `PhysicsBody`, or one naming a body this cache did not
-/// make (from a restored or loaded World). 0 stays: the body could not be made.
-fn unmade(world: &World, physics: &Physics, e: Entity) -> bool {
-    world
+/// make (from a restored or loaded Registry). 0 stays: the body could not be made.
+fn unmade(registry: &Registry, physics: &Physics, e: Entity) -> bool {
+    registry
         .get::<PhysicsBody>(e)
         .is_none_or(|p| p.id != 0 && !physics.owners.contains_key(&e))
 }
 
 /// Syncs the `changed` entities (sorted, no repeats).
-fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
+fn sync_entities(registry: &mut Registry, physics: &mut Physics, changed: &[Entity]) {
     let stale = changed
         .iter()
         .filter_map(|&e| {
             let &id = physics.owners.get(&e)?;
-            (!owns(world, e, id)).then_some((e, id))
+            (!owns(registry, e, id)).then_some((e, id))
         })
         .collect();
-    remove_bodies(world, physics, stale);
+    remove_bodies(registry, physics, stale);
     let new = changed
         .iter()
         .copied()
         .filter(|&e| {
-            unmade(world, physics, e)
-                && !tagged(world, e)
-                && world.get::<RigidBody>(e).is_some()
-                && world.get::<Transform>(e).is_some()
+            unmade(registry, physics, e)
+                && !tagged(registry, e)
+                && registry.get::<RigidBody>(e).is_some()
+                && registry.get::<Transform>(e).is_some()
         })
         .collect();
-    create_bodies(world, physics, new);
+    create_bodies(registry, physics, new);
     let changes = changed
         .iter()
         .filter_map(|&e| {
@@ -1636,81 +1636,81 @@ fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
                 &physics.world,
                 &physics.applied,
                 e,
-                world.get(e)?,
-                world.get(e)?,
-                world.get(e)?,
-                world.get(e)?,
+                registry.get(e)?,
+                registry.get(e)?,
+                registry.get(e)?,
+                registry.get(e)?,
             )
         })
         .collect();
-    apply_changes(world, physics, changes);
+    apply_changes(registry, physics, changes);
 }
 
 /// Syncs every entity: the first run, and after a change log overflowed. The comparison runs
 /// over parallel row ranges; changes are applied in entity order so the result does not depend on
 /// the thread count.
-fn sync_all(world: &mut World, physics: &mut Physics) {
+fn sync_all(registry: &mut Registry, physics: &mut Physics) {
     let stale = physics
         .owners
         .iter()
         .map(|(&e, &id)| (e, id))
-        .filter(|&(e, id)| !owns(world, e, id))
+        .filter(|&(e, id)| !owns(registry, e, id))
         .collect();
-    remove_bodies(world, physics, stale);
+    remove_bodies(registry, physics, stale);
     let mut new = Vec::new();
-    world
+    registry
         .query::<(Entity, &RigidBody, &Transform)>()
-        .for_each(world, |(e, ..)| new.push(e));
-    new.retain(|&e| unmade(world, physics, e));
-    create_bodies(world, physics, new);
+        .for_each(registry, |(e, ..)| new.push(e));
+    new.retain(|&e| unmade(registry, physics, e));
+    create_bodies(registry, physics, new);
     let changes = Mutex::new(Vec::new());
     let (sim, applied) = (&physics.world, &physics.applied);
-    world
+    registry
         .query::<(Entity, &PhysicsBody, &RigidBody, &Transform, &Velocity)>()
-        .par_for_each(world, |(e, pb, rb, t, v)| {
+        .par_for_each(registry, |(e, pb, rb, t, v)| {
             if let Some(c) = compare(sim, applied, e, pb, rb, t, v) {
                 changes.lock().unwrap().push(c);
             }
         });
     let mut changes = changes.into_inner().unwrap();
     changes.sort_by_key(|c| c.entity.to_bits());
-    apply_changes(world, physics, changes);
+    apply_changes(registry, physics, changes);
 }
 
 /// Removes the bodies of entities that lost them (despawned, `RigidBody` or `PhysicsBody` removed).
-fn remove_bodies(world: &mut World, physics: &mut Physics, stale: Vec<(Entity, BodyId)>) {
+fn remove_bodies(registry: &mut Registry, physics: &mut Physics, stale: Vec<(Entity, BodyId)>) {
     if stale.is_empty() {
         return;
     }
     let ids: Vec<BodyId> = stale.iter().map(|&(_, id)| id).collect();
     objects::destroy_bodies(physics, &ids);
-    objects::prune(world, physics);
+    objects::prune(registry, physics);
     for (e, id) in stale {
-        if world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits()) {
-            world.remove::<PhysicsBody>(e);
+        if registry.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits()) {
+            registry.remove::<PhysicsBody>(e);
         }
     }
 }
 
 /// Creates the bodies of `new` entities (`RigidBody` and `Transform`, no `PhysicsBody`) in one
 /// batch, in entity order so body ids depend only on the order the entities were created.
-fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>) {
+fn create_bodies(registry: &mut Registry, physics: &mut Physics, mut new: Vec<Entity>) {
     if new.is_empty() {
         return;
     }
     new.sort_unstable_by_key(|e| e.to_bits());
     let mut created = Vec::with_capacity(new.len());
     for e in new {
-        let rb = *world.get::<RigidBody>(e).unwrap();
-        let t = *world.get::<Transform>(e).unwrap();
-        let v = world.get::<Velocity>(e).copied().unwrap_or_default();
+        let rb = *registry.get::<RigidBody>(e).unwrap();
+        let t = *registry.get::<Transform>(e).unwrap();
+        let v = registry.get::<Velocity>(e).copied().unwrap_or_default();
         // shortcut: a body's pose is its local `Transform`, so a body under a parent with a
         // `Transform` would be placed wrongly; refused until bodies read and write the global
         // pose. A parent without one (a scene's root) leaves the local pose the global one.
-        let parent = world
+        let parent = registry
             .parent(e)
-            .filter(|&p| world.get::<Transform>(p).is_some());
-        let shape = physics.shape(world, rb.shape);
+            .filter(|&p| registry.get::<Transform>(p).is_some());
+        let shape = physics.shape(registry, rb.shape);
         let settings = creation_settings(&rb, shape, &BodyInputs::new(physics), &t, &v, e)
             .filter(|_| parent.is_none());
         let id = settings.and_then(|s| {
@@ -1744,12 +1744,12 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
             ),
         }
         let bits = id.map_or(0, BodyId::to_bits);
-        world.insert(e, (PhysicsBody { id: bits }, v));
+        registry.insert(e, (PhysicsBody { id: bits }, v));
     }
     physics.objects.joint_sync.bodies_added |= !created.is_empty();
     let state = physics.world.add_bodies_prepare(&created);
     physics
-        .world
+        .registry
         .add_bodies_finalize(state, Activation::Activate);
 }
 
@@ -1785,7 +1785,7 @@ fn compare(
 }
 
 /// Applies `changes` (in entity order) to the bodies.
-fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>) {
+fn apply_changes(registry: &mut Registry, physics: &mut Physics, changes: Vec<Change>) {
     let mut rebuild = Vec::new();
     for c in changes {
         if let Some((new, old)) = c.rigid_body {
@@ -1794,10 +1794,10 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
                     *a = new;
                     physics.contacts.set_reports(c.id, events::reports(&new));
                 }
-                // Unknown (a restored world): the body was made from this component.
+                // Unknown (a restored Registry): the body was made from this component.
                 _ => {
-                    let pose = pose_of(world.get::<Transform>(c.entity).unwrap());
-                    let velocity = velocity_of(world.get::<Velocity>(c.entity).unwrap());
+                    let pose = pose_of(registry.get::<Transform>(c.entity).unwrap());
+                    let velocity = velocity_of(registry.get::<Velocity>(c.entity).unwrap());
                     physics.owners.insert(c.entity, c.id);
                     physics.set_applied(
                         c.id,
@@ -1811,10 +1811,10 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
             }
             if let Some(old) = old {
                 let (t, v) = (
-                    world.get::<Transform>(c.entity),
-                    world.get::<Velocity>(c.entity),
+                    registry.get::<Transform>(c.entity),
+                    registry.get::<Velocity>(c.entity),
                 );
-                let shape = physics.shape(world, new.shape);
+                let shape = physics.shape(registry, new.shape);
                 let s = creation_settings(
                     &new,
                     shape,
@@ -1841,7 +1841,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
                 physics.synced[c.id.index() as usize].1 = (lin.to_array(), ang.to_array());
             }
             physics
-                .world
+                .registry
                 .set_linear_and_angular_velocity(c.id, lin, ang);
         }
         let Some(pose) = c.pose else {
@@ -1855,7 +1855,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
             Quat::from_array(pose.1).normalize(),
         );
         let kinematic = physics
-            .world
+            .registry
             .body(c.id)
             .is_some_and(|b| b.motion_type() == MotionType::Kinematic);
         if kinematic {
@@ -1863,7 +1863,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
             physics.kinematic_targets.push((c.id, position, rotation));
         } else {
             physics
-                .world
+                .registry
                 .set_position_and_rotation(c.id, position, rotation, Activation::Activate);
         }
     }
@@ -1873,29 +1873,29 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
     // Bodies that cannot take their edit in place are made again from their components.
     let ids: Vec<BodyId> = rebuild.iter().map(|&(_, id)| id).collect();
     objects::destroy_bodies(physics, &ids);
-    objects::prune(world, physics);
+    objects::prune(registry, physics);
     for &(e, _) in &rebuild {
-        world.remove::<PhysicsBody>(e);
+        registry.remove::<PhysicsBody>(e);
     }
     create_bodies(
-        world,
+        registry,
         physics,
         rebuild.into_iter().map(|(e, _)| e).collect(),
     );
 }
 
 /// One simulation step of `FixedTime.dt`, unless paused.
-fn step(world: &mut World) {
-    let ft = world
+fn step(registry: &mut Registry) {
+    let ft = registry
         .find_singleton(CORE)
-        .and_then(|c| world.get::<FixedTime>(c))
+        .and_then(|c| registry.get::<FixedTime>(c))
         .copied()
         .unwrap_or_default();
-    if crate::physics_of(world).is_some_and(|p| p.shown && !p.paused) {
-        crate::physics_of_mut(world).unwrap().shown = false;
-        state::take(world);
+    if crate::physics_of(registry).is_some_and(|p| p.shown && !p.paused) {
+        crate::physics_of_mut(registry).unwrap().shown = false;
+        state::take(registry);
     }
-    if let Some(mut physics) = crate::physics_of_mut(world)
+    if let Some(mut physics) = crate::physics_of_mut(registry)
         && !physics.paused
     {
         physics.run_step(ft.dt as f32, ft.step);
@@ -1906,12 +1906,12 @@ fn step(world: &mut World) {
 /// sync-out into its entity. A `Transform` or `Velocity` that game code wrote since sync-in keeps
 /// the game's value: the next sync-in applies it to the body. Entities changed since sync-in are
 /// kept for the next sync-in; this system's own writes are not.
-pub fn sync_out(world: &mut World) {
-    let Some(mut physics) = crate::take_physics(world) else {
+pub fn sync_out(registry: &mut Registry) {
+    let Some(mut physics) = crate::take_physics(registry) else {
         return;
     };
     let (mut changed, mut moved, mut spun) = (Vec::new(), Vec::new(), Vec::new());
-    let complete = read_logs(world, &mut physics, |i, log| {
+    let complete = read_logs(registry, &mut physics, |i, log| {
         changed.extend_from_slice(log);
         match i {
             0 => moved.extend_from_slice(log),
@@ -1929,12 +1929,12 @@ pub fn sync_out(world: &mut World) {
     let synced = |e: &Entity| physics.owners.get(e).and_then(|&id| physics.synced(id));
     moved.retain(|e| {
         synced(e)
-            .zip(world.get::<Transform>(*e))
+            .zip(registry.get::<Transform>(*e))
             .is_some_and(|(s, t)| s.0 != pose_of(t))
     });
     spun.retain(|e| {
         synced(e)
-            .zip(world.get::<Velocity>(*e))
+            .zip(registry.get::<Velocity>(*e))
             .is_some_and(|(s, v)| s.1 != velocity_of(v))
     });
     moved.sort_unstable_by_key(|e| e.to_bits());
@@ -1981,19 +1981,19 @@ pub fn sync_out(world: &mut World) {
     let mut left = asleep.len() + ids.len() - ragdoll::unmark(&physics, &mut todo);
     // With many bodies to write, one pass over the rows costs less than an entity lookup per body.
     if left * 4 >= physics.owners.len() {
-        left -= write_rows(world, &mut physics, &mut todo, &moved, &spun);
+        left -= write_rows(registry, &mut physics, &mut todo, &moved, &spun);
     }
     if left > 0 {
         for &id in asleep.iter().chain(&ids) {
             if marked(&todo, id) {
-                write_out(world, &mut physics, id, &moved, &spun);
+                write_out(registry, &mut physics, id, &moved, &spun);
             }
         }
     }
     physics.awake = ids;
-    objects::sync_out(world, &mut physics);
-    skip_own_writes(world, &mut physics);
-    crate::put_physics(world, physics);
+    objects::sync_out(registry, &mut physics);
+    skip_own_writes(registry, &mut physics);
+    crate::put_physics(registry, physics);
 }
 
 /// The labels of `luna.physics`' systems in the `Fixed` stage, in run order.
@@ -2047,34 +2047,34 @@ impl Module for PhysicsModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let world = ctx.world();
-        world.register::<Transform>();
-        world.register::<RigidBody>();
-        world.register::<PhysicsBody>();
-        world.register::<Velocity>();
-        world.register::<joint::PhysicsJoint>();
-        world.register::<joint::JointState>();
-        joint::JointDesc::register(world);
-        world.register_blob(joint::PATH_BLOB);
-        world.register::<character::Character>();
-        world.register::<character::CharacterInput>();
-        world.register::<character::CharacterState>();
-        world.register::<vehicle::Vehicle>();
-        world.register::<vehicle::VehicleEngine>();
-        world.register::<vehicle::VehicleTransmission>();
-        world.register::<vehicle::VehicleWheel>();
-        world.register::<vehicle::VehicleInput>();
-        world.register::<vehicle::VehicleState>();
-        world.register::<vehicle::VehicleEngine>();
-        world.register::<vehicle::VehicleTransmission>();
-        world.register::<vehicle::VehicleWheel>();
-        world.register::<vehicle::WheelState>();
-        world.register::<soft::SoftBody>();
-        world.register::<soft::SoftBodyState>();
-        world.register::<ragdoll::Ragdoll>();
-        world.register::<ragdoll::RagdollPart>();
-        world.register::<ragdoll::RagdollInput>();
-        world.register::<ragdoll::RagdollState>();
+        let registry = ctx.registry();
+        registry.register::<Transform>();
+        registry.register::<RigidBody>();
+        registry.register::<PhysicsBody>();
+        registry.register::<Velocity>();
+        registry.register::<joint::PhysicsJoint>();
+        registry.register::<joint::JointState>();
+        joint::JointDesc::register(registry);
+        registry.register_blob(joint::PATH_BLOB);
+        registry.register::<character::Character>();
+        registry.register::<character::CharacterInput>();
+        registry.register::<character::CharacterState>();
+        registry.register::<vehicle::Vehicle>();
+        registry.register::<vehicle::VehicleEngine>();
+        registry.register::<vehicle::VehicleTransmission>();
+        registry.register::<vehicle::VehicleWheel>();
+        registry.register::<vehicle::VehicleInput>();
+        registry.register::<vehicle::VehicleState>();
+        registry.register::<vehicle::VehicleEngine>();
+        registry.register::<vehicle::VehicleTransmission>();
+        registry.register::<vehicle::VehicleWheel>();
+        registry.register::<vehicle::WheelState>();
+        registry.register::<soft::SoftBody>();
+        registry.register::<soft::SoftBodyState>();
+        registry.register::<ragdoll::Ragdoll>();
+        registry.register::<ragdoll::RagdollPart>();
+        registry.register::<ragdoll::RagdollInput>();
+        registry.register::<ragdoll::RagdollState>();
         for blob in [
             soft::SOFT_SETTINGS_BLOB,
             soft::SOFT_PINS_BLOB,
@@ -2083,29 +2083,29 @@ impl Module for PhysicsModule {
             ragdoll::RAGDOLL_POSE_BLOB,
             vehicle::CURVES_BLOB,
         ] {
-            world.register_blob(blob);
+            registry.register_blob(blob);
         }
-        events::register(world);
-        world.register_blob(SHAPE_BLOB);
+        events::register(registry);
+        registry.register_blob(SHAPE_BLOB);
         // The debug drawing cache outlives a disable, as the module instance does.
         let preset = self.preset.take();
         let owners = self.owners.get_or_insert_with(|| Owners {
             physics: SlotOwner::default(),
             debug: SlotOwner::new(Some(PhysicsDebugDraw::default()).into()),
         });
-        PHYSICS_SLOT.set(world, &owners.physics);
-        DEBUG_SLOT.set(world, &owners.debug);
-        world.register::<PhysicsLayerTable>();
-        world.register::<PhysicsSettings>();
-        world.register::<PhysicsDebugSettings>();
-        world.register::<PhysicsGroupFilter>();
-        world.register_blob(GROUP_FILTER_PAIRS_BLOB);
-        world.register::<PhysicsSavedState>();
-        world.register::<PhysicsCacheMark>();
-        world.register_blob(STATE_BLOB);
-        world.register_blob(hair::HAIR_STATE_BLOB);
-        let single = world.singleton(PHYSICS);
-        let table = world.get::<PhysicsLayerTable>(single).copied();
+        PHYSICS_SLOT.set(registry, &owners.physics);
+        DEBUG_SLOT.set(registry, &owners.debug);
+        registry.register::<PhysicsLayerTable>();
+        registry.register::<PhysicsSettings>();
+        registry.register::<PhysicsDebugSettings>();
+        registry.register::<PhysicsGroupFilter>();
+        registry.register_blob(GROUP_FILTER_PAIRS_BLOB);
+        registry.register::<PhysicsSavedState>();
+        registry.register::<PhysicsCacheMark>();
+        registry.register_blob(STATE_BLOB);
+        registry.register_blob(hair::HAIR_STATE_BLOB);
+        let single = registry.singleton(PHYSICS);
+        let table = registry.get::<PhysicsLayerTable>(single).copied();
         // An invalid table is replaced by the running layers at the first sync-in.
         let physics = preset.unwrap_or_else(|| {
             table
@@ -2113,20 +2113,20 @@ impl Module for PhysicsModule {
                 .unwrap_or_default()
         });
         if table.is_none() {
-            world.insert(single, (physics.layers,));
+            registry.insert(single, (physics.layers,));
         }
-        crate::put_physics(world, physics);
-        state::mark(world);
-        if state::on_singleton(world) {
-            state::rebuild(world);
+        crate::put_physics(registry, physics);
+        state::mark(registry);
+        if state::on_singleton(registry) {
+            state::rebuild(registry);
         }
-        settings::sync(world);
-        layers::sync_group_filters(world);
-        if world.get::<PhysicsDebugSettings>(single).is_none() {
-            world.insert(single, (PhysicsDebugSettings::default(),));
+        settings::sync(registry);
+        layers::sync_group_filters(registry);
+        if registry.get::<PhysicsDebugSettings>(single).is_none() {
+            registry.insert(single, (PhysicsDebugSettings::default(),));
         }
         // Each system is named after its label and runs after the one before it.
-        let systems: [fn(&mut World); 4] = [sync_in, step, sync_out, events::send];
+        let systems: [fn(&mut Registry); 4] = [sync_in, step, sync_out, events::send];
         let mut after = FIXED_ANCHOR;
         for (name, run) in LABELS.into_iter().zip(systems) {
             let desc = SystemDesc {
@@ -2151,10 +2151,10 @@ impl Module for PhysicsModule {
         ragdoll_caps::register(ctx)
     }
 
-    fn unload(&mut self, world: &mut World) {
-        debug_draw::release(world);
-        if let Some(physics) = crate::take_physics(world) {
-            state::show(world, state::save(&physics));
+    fn unload(&mut self, registry: &mut Registry) {
+        debug_draw::release(registry);
+        if let Some(physics) = crate::take_physics(registry) {
+            state::show(registry, state::save(&physics));
         }
     }
 }
