@@ -14,6 +14,7 @@
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 
 mod api;
+mod asset_ref;
 mod assets;
 mod cache;
 mod contract;
@@ -28,6 +29,7 @@ mod text;
 pub use api::{
     CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, codecs, scene_api,
 };
+pub use asset_ref::ASSET_REFS_BLOB;
 pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetSettings, AssetsModule, DEPS_BLOB,
     Import, ImporterName, KindName, Mount, PROJECT_BLOB, SOURCE_BLOB, WATCH, assets_api,
@@ -38,8 +40,8 @@ pub use cook::{Cooked, Package, cook};
 pub use database::{asset_path, find, find_path, load_asset, load_path, mount};
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use scene::{
-    ASSET_REFS_BLOB, AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
-    instantiate, load, save,
+    AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB, instantiate, load,
+    save,
 };
 pub use text::{KINDS_BLOB, read_scene, write_scene};
 

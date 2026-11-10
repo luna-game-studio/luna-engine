@@ -10,10 +10,11 @@ use luna_app::{CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
+use crate::asset_ref::AssetRef;
 use crate::assets::Asset;
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
 use crate::pack::Pack;
-use crate::scene::{AssetId, AssetRef, load_into, resolve_refs, root_of, spawn_tree};
+use crate::scene::{AssetId, load_into, resolve_refs, root_of, spawn_tree};
 
 /// What `luna.assets` knows about its project.
 #[derive(Default)]

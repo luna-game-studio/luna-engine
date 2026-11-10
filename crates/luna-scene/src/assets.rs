@@ -18,10 +18,11 @@ use serde_json::{Value, json};
 
 use crate::SCENE;
 use crate::api::{Empty, codecs};
+use crate::asset_ref;
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
-use crate::scene::{AssetId, Name, repoint, tree};
+use crate::scene::{AssetId, Name, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
 
 /// Name of the assets module.
@@ -1285,7 +1286,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .into_iter()
                 .filter(|e| !from.contains(e))
                 .collect();
-            repoint(&mut app.registry, &rest, &map);
+            asset_ref::remap(&mut app.registry, &rest, &map);
             let part = import_part(&app.registry, entity);
             app.registry.despawn(entity);
             // An import's part stays replaced by the file at every import after this one.

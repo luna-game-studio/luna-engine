@@ -11,13 +11,14 @@ use luna_app::{ApiRegistry, CapError};
 use luna_ecs::{Entity, Registry, SNAPSHOT_FORMAT};
 use luna_format::{Document, Line, Op, Section, Value};
 
+use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, AssetSettings, DEPS_BLOB, Import, SOURCE_BLOB};
 use crate::database::{
     self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
     read, stat_of,
 };
 use crate::index::{fnv1a_128, is_source};
-use crate::scene::{AssetId, AssetRef, Name, load_into, resolve_refs, root_of, save, spawn_tree};
+use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
 use crate::{Empty, cache};
 
 /// What an import description says, its `[when]` sections applied.

@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use luna_abi::status;
 use luna_app::{Api, ApiRegistry};
 use luna_ecs::{
-    BlobId, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity, Prefab,
-    Registry, ScalarKind, Symbol, component,
+    BlobId, Component, ComponentFlags, ComponentId, EcsError, Entity, Prefab, Registry, component,
 };
+
+use crate::asset_ref::{self, ASSET_REFS_BLOB, AssetRef};
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
 /// text in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way,
@@ -48,83 +49,6 @@ component! {
     /// An entity's local name: unique among its siblings, so a path of names finds a part of an
     /// asset or an instance.
     pub struct Name { #[symbol] pub name: u32 }
-}
-
-/// Blob of a binary scene's entity whose entity fields point outside the scene at an asset (an
-/// entity with an [`AssetId`]) or at a part below one (by its [`Name`] path from the asset):
-/// records of the component and field names, the array element, the id, the asset's path (a
-/// hint for files) and the part path. Loading points the fields at those entities and drops the
-/// blob.
-pub const ASSET_REFS_BLOB: &str = "luna-scene::asset_refs";
-
-/// One record of [`ASSET_REFS_BLOB`].
-#[derive(Clone)]
-pub(crate) struct AssetRef {
-    pub component: String,
-    pub field: String,
-    pub element: u32,
-    pub id: u64,
-    /// Where the asset's file is, as far as known; empty when unknown.
-    pub path: String,
-    /// `Name`s from the asset down to the entity, joined by `/`; empty for the asset itself.
-    pub part: String,
-}
-
-impl AssetRef {
-    /// `id` or `id:part`.
-    fn text(&self) -> String {
-        let id = AssetId { id: self.id }.to_string();
-        match self.part.as_str() {
-            "" => id,
-            part => format!("{id}:{part}"),
-        }
-    }
-}
-
-/// Records as bytes (little-endian): a count, then per record the component and field names,
-/// the element (u32), the id (u64), the path and the part, each text a u32 length and UTF-8.
-pub(crate) fn write_refs(refs: &[AssetRef]) -> Vec<u8> {
-    let mut o = Vec::new();
-    let text = |o: &mut Vec<u8>, s: &str| {
-        o.extend_from_slice(&(s.len() as u32).to_le_bytes());
-        o.extend_from_slice(s.as_bytes());
-    };
-    o.extend_from_slice(&(refs.len() as u32).to_le_bytes());
-    for r in refs {
-        text(&mut o, &r.component);
-        text(&mut o, &r.field);
-        o.extend_from_slice(&r.element.to_le_bytes());
-        o.extend_from_slice(&r.id.to_le_bytes());
-        text(&mut o, &r.path);
-        text(&mut o, &r.part);
-    }
-    o
-}
-
-pub(crate) fn read_refs(mut b: &[u8]) -> Option<Vec<AssetRef>> {
-    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
-        let (a, rest) = b.split_at_checked(n)?;
-        *b = rest;
-        Some(a)
-    }
-    let u32_ = |b: &mut &[u8]| Some(u32::from_le_bytes(take(b, 4)?.try_into().ok()?));
-    let text = |b: &mut &[u8]| {
-        let n = u32_(b)? as usize;
-        String::from_utf8(take(b, n)?.to_vec()).ok()
-    };
-    let refs: Option<Vec<AssetRef>> = (0..u32_(&mut b)?)
-        .map(|_| {
-            Some(AssetRef {
-                component: text(&mut b)?,
-                field: text(&mut b)?,
-                element: u32_(&mut b)?,
-                id: u64::from_le_bytes(take(&mut b, 8)?.try_into().ok()?),
-                path: text(&mut b)?,
-                part: text(&mut b)?,
-            })
-        })
-        .collect();
-    refs.filter(|_| b.is_empty())
 }
 
 component! {
@@ -170,7 +94,7 @@ pub fn instantiate(
     let pairs = registry.load_remapped(&scene)?;
     // The snapshot numbers the tree in pre-order and clears references that leave it.
     for &(saved, copy) in &pairs {
-        keep_outside_references(registry, tree[saved.index() as usize], copy);
+        asset_ref::keep_empty(registry, tree[saved.index() as usize], copy);
     }
     let copies: Vec<Entity> = pairs.into_iter().map(|p| p.1).collect();
     let root = root_of(registry, &copies)?;
@@ -208,23 +132,19 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
             {
                 continue;
             }
-            let Some(p) = registry.get_raw(e, id) else {
-                continue;
-            };
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let bytes = unsafe { std::slice::from_raw_parts(p, desc.size as usize) };
-            for (field, element, target) in entity_slots(desc, bytes) {
-                let Some((asset, part)) = target
+            for slot in asset_ref::slots_of(registry, e, id) {
+                let Some((asset, part)) = slot
+                    .target
                     .filter(|t| !inside.contains(t))
-                    .and_then(|t| asset_of(registry, t))
+                    .and_then(|t| asset_ref::asset_of(registry, t))
                 else {
                     continue;
                 };
                 let id = registry.get::<AssetId>(asset).unwrap().id;
                 refs.push(AssetRef {
                     component: desc.name.clone(),
-                    field: field.to_string(),
-                    element,
+                    field: slot.field.to_string(),
+                    element: slot.element,
                     id,
                     path: crate::database::asset_path(registry, id).unwrap_or_default(),
                     part,
@@ -247,7 +167,7 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
         .collect();
     let blob = w.register_blob(ASSET_REFS_BLOB);
     for (i, refs) in held {
-        w.set_blob(copies[&i], blob, write_refs(&refs));
+        w.set_blob(copies[&i], blob, asset_ref::write_refs(&refs));
     }
     w.snapshot_tree(copies[&0])
 }
@@ -278,83 +198,6 @@ pub(crate) fn assets_by_id(registry: &mut Registry) -> BTreeMap<u64, Entity> {
     all
 }
 
-/// The entity below `asset` whose [`Name`] path from it is `part` (`/`-joined; empty for
-/// `asset` itself); the first child with a name wins.
-pub(crate) fn part_of(registry: &Registry, asset: Entity, part: &str) -> Option<Entity> {
-    part.split('/')
-        .filter(|s| !s.is_empty())
-        .try_fold(asset, |at, name| {
-            registry
-                .children(at)
-                .find(|&c| name_of(registry, c) == Some(name))
-        })
-}
-
-/// Each element of each entity field of a component's row: field name, element, entity.
-pub(crate) fn entity_slots<'a>(
-    desc: &'a ComponentDesc,
-    bytes: &'a [u8],
-) -> impl Iterator<Item = (&'a str, u32, Option<Entity>)> + 'a {
-    let fields = desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity);
-    fields.flat_map(move |f| {
-        (0..f.count).map(move |k| {
-            let at = (f.offset + 8 * k) as usize;
-            let bits = u64::from_ne_bytes(bytes[at..at + 8].try_into().unwrap());
-            (f.name.as_str(), k, Entity::from_bits(bits))
-        })
-    })
-}
-
-/// The asset (an entity with an [`AssetId`]) `e` is or is a part of, and the [`Name`] path
-/// from the asset to `e`.
-fn asset_of(registry: &Registry, mut e: Entity) -> Option<(Entity, String)> {
-    let mut path = Vec::new();
-    loop {
-        if registry.get::<AssetId>(e).is_some() {
-            path.reverse();
-            return Some((e, path.join("/")));
-        }
-        path.push(name_of(registry, e)?);
-        e = registry.parent(e)?;
-    }
-}
-
-pub(crate) fn name_of(registry: &Registry, e: Entity) -> Option<&str> {
-    registry.symbol_name(Symbol(registry.get::<Name>(e)?.name))
-}
-
-/// Points the entity fields of `copy` that its snapshot cleared at what `from`'s point at.
-fn keep_outside_references(registry: &mut Registry, from: Entity, copy: Entity) {
-    let ids: Vec<ComponentId> = registry
-        .components()
-        .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
-        .map(|(id, _)| id)
-        .collect();
-    for id in ids {
-        let size = registry.component_desc(id).unwrap().size as usize;
-        let Some(p) = registry.get_raw(from, id) else {
-            continue;
-        };
-        // SAFETY: the row holds `size` bytes of this component.
-        let original = unsafe { std::slice::from_raw_parts(p, size) }.to_vec();
-        let desc = registry.component_desc(id).unwrap().clone();
-        let Some(p) = registry.get_raw_mut(copy, id) else {
-            continue;
-        };
-        // SAFETY: as above, in the copy's row.
-        let row = unsafe { std::slice::from_raw_parts_mut(p, size) };
-        for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-            for k in 0..f.count {
-                let at = (f.offset + 8 * k) as usize;
-                if row[at..at + 8] == [0; 8] {
-                    row[at..at + 8].copy_from_slice(&original[at..at + 8]);
-                }
-            }
-        }
-    }
-}
-
-/// Spawns a binary scene as new entities and points the fields it names by asset id at those
 /// assets ([`crate::load_asset`]: the asset entity, loaded from the project when it is not
 /// yet). Spawns nothing when an id or part matches no entity.
 fn spawn(registry: &mut Registry, scene: &[u8]) -> Result<Vec<Entity>, EcsError> {
@@ -390,7 +233,7 @@ pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
     let mut out = Vec::new();
     for e in loaded {
         if let Some(bytes) = w.blob(e, blob) {
-            let refs = read_refs(bytes);
+            let refs = asset_ref::read_refs(bytes);
             out.extend(
                 refs.ok_or_else(|| EcsError::InvalidSnapshot("bad asset references".into()))?,
             );
@@ -417,43 +260,22 @@ pub(crate) fn resolve_refs(
         let Some(bytes) = registry.blob(e, blob) else {
             continue;
         };
-        let refs = read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
+        let refs = asset_ref::read_refs(bytes).ok_or_else(|| bad("bad asset references".into()))?;
         registry.remove_blob(e, blob);
         for r in refs {
             let asset = resolve(registry, r.id, &r.path)
                 .map_err(|m| bad(format!("no asset is {}: {m}", r.text())))?;
-            let mut target = part_of(registry, asset, &r.part);
+            let mut target = asset_ref::part_of(registry, asset, &r.part);
             // A part an import description replaced with `use=` is that asset now.
             if target.is_none()
                 && let Some(to) = crate::database::used(registry, r.id, &r.part)
             {
                 let asset = resolve(registry, to.id, &to.path)
                     .map_err(|m| bad(format!("no asset is {}: {m}", to.text())))?;
-                target = part_of(registry, asset, &to.part);
+                target = asset_ref::part_of(registry, asset, &to.part);
             }
             let target = target.ok_or_else(|| bad(format!("no asset or part is {}", r.text())))?;
-            let at = registry
-                .component_id_by_name(&r.component)
-                .and_then(|id| Some((id, registry.component_desc(id)?)))
-                .and_then(|(id, d)| {
-                    let f = d.fields.iter().find(|f| f.name == r.field)?;
-                    (f.kind == ScalarKind::Entity && r.element < f.count)
-                        .then_some((id, (f.offset + 8 * r.element) as usize))
-                });
-            let (id, at) =
-                at.ok_or_else(|| bad(format!("`{}.{}` is no entity field", r.component, r.field)))?;
-            let p = registry.get_raw_mut(e, id).ok_or_else(|| {
-                bad(format!(
-                    "asset references into `{}`, which the entity lacks",
-                    r.component
-                ))
-            })?;
-            // SAFETY: the row holds the field's 8 bytes at `at`.
-            unsafe {
-                p.add(at)
-                    .cast::<[u8; 8]>()
-                    .write_unaligned(target.to_bits().to_ne_bytes())
-            };
+            asset_ref::set(registry, e, &r.component, &r.field, r.element, Some(target))?;
         }
     }
     Ok(())
@@ -464,34 +286,6 @@ pub(crate) fn tree(registry: &Registry, root: Entity) -> Vec<Entity> {
     std::iter::once(root)
         .chain(registry.descendants(root))
         .collect()
-}
-
-/// Points every entity field of `entities` that names a key of `map` at its value.
-pub(crate) fn repoint(registry: &mut Registry, entities: &[Entity], map: &HashMap<Entity, Entity>) {
-    let ids: Vec<ComponentId> = registry
-        .components()
-        .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
-        .map(|(id, _)| id)
-        .collect();
-    for id in ids {
-        let desc = registry.component_desc(id).unwrap().clone();
-        for &e in entities {
-            let Some(p) = registry.get_raw_mut(e, id) else {
-                continue;
-            };
-            // SAFETY: the row holds `desc.size` bytes of this component.
-            let row = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-            for f in desc.fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
-                for k in 0..f.count {
-                    let at = (f.offset + 8 * k) as usize;
-                    let bits = u64::from_ne_bytes(row[at..at + 8].try_into().unwrap());
-                    if let Some(to) = Entity::from_bits(bits).and_then(|t| map.get(&t)) {
-                        row[at..at + 8].copy_from_slice(&to.to_bits().to_ne_bytes());
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Loads binary scene `scene` into the tree of `target` in place, so what references the tree
@@ -518,10 +312,10 @@ pub(crate) fn load_into(
     while let Some(n) = walk.pop() {
         let mut old: Vec<Entity> = registry.children(map[&n]).collect();
         for c in registry.children(n).collect::<Vec<_>>() {
-            let name = name_of(registry, c);
+            let name = asset_ref::name_of(registry, c);
             let same = old
                 .iter()
-                .position(|&o| name.is_some() && name_of(registry, o) == name);
+                .position(|&o| name.is_some() && asset_ref::name_of(registry, o) == name);
             match same {
                 Some(i) => {
                     map.insert(c, old.remove(i));
@@ -554,7 +348,7 @@ pub(crate) fn load_into(
         }
     }
     let all = tree(registry, target);
-    repoint(registry, &all, &map);
+    asset_ref::remap(registry, &all, &map);
     // What is left of the scene's tree is what was copied.
     registry.despawn(root);
     resolve_refs(registry, &all, resolve)?;

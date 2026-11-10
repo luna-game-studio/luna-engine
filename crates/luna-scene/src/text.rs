@@ -10,11 +10,22 @@ use luna_ecs::{
 };
 use luna_format::{Document, Error, Line, Op, Section, Span, Value};
 
+use crate::asset_ref::{
+    self as refs_mod, ASSET_REFS_BLOB, AssetRef, name_of, part_of, read_refs, write_refs,
+};
 use crate::contract::Contracts;
 use crate::scene::{
-    ASSET_REFS_BLOB, AssetId, AssetRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB,
-    entity_slots, name_of, part_of, read_refs, root_of, run_codec, save, unmark_copy, write_refs,
+    AssetId, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB, root_of, run_codec, save,
+    unmark_copy,
 };
+
+/// The name a component is registered under.
+fn component_name(registry: &Registry, id: ComponentId) -> String {
+    registry
+        .component_desc(id)
+        .map(|d| d.name.clone())
+        .unwrap_or_default()
+}
 
 /// The asset `v` references, for attribute `key`; component and field are left empty.
 pub(crate) fn asset_ref(v: &Value, key: &str) -> Result<AssetRef, String> {
@@ -434,35 +445,31 @@ impl<'a> Reader<'a> {
         let tree: Vec<Entity> = std::iter::once(root)
             .chain(self.w.descendants(root))
             .collect();
-        let with_entities: Vec<(ComponentId, ComponentDesc)> = (self.w.components())
+        let with_entities: Vec<ComponentId> = (self.w.components())
             .filter(|(_, d)| !d.flags.contains(ComponentFlags::MANAGED))
             .filter(|(_, d)| d.fields.iter().any(|f| f.kind == ScalarKind::Entity))
-            .map(|(id, d)| (id, d.clone()))
+            .map(|(id, _)| id)
             .collect();
         for e in tree {
             let mut refs = Vec::new();
-            for (id, desc) in &with_entities {
-                let Some(p) = self.w.get_raw_mut(e, *id) else {
-                    continue;
-                };
-                // SAFETY: the row holds `desc.size` bytes of this component.
-                let row = unsafe { std::slice::from_raw_parts_mut(p, desc.size as usize) };
-                let mut cleared = Vec::new();
-                for (field, k, target) in entity_slots(desc, row) {
-                    if let Some((_, to)) = self.used.iter().find(|u| Some(u.0) == target) {
-                        refs.push(AssetRef {
-                            component: desc.name.clone(),
-                            field: field.into(),
-                            element: k,
-                            ..to.clone()
-                        });
-                        let f = desc.fields.iter().find(|f| f.name == field).unwrap();
-                        cleared.push((f.offset + 8 * k) as usize);
-                    }
+            let mut cleared = Vec::new();
+            for id in &with_entities {
+                for slot in refs_mod::slots_of(&self.w, e, *id) {
+                    let Some((_, to)) = self.used.iter().find(|u| Some(u.0) == slot.target) else {
+                        continue;
+                    };
+                    refs.push(AssetRef {
+                        component: component_name(&self.w, *id),
+                        field: slot.field.into(),
+                        element: slot.element,
+                        ..to.clone()
+                    });
+                    cleared.push((*id, slot.field.to_string(), slot.element));
                 }
-                for at in cleared {
-                    row[at..at + 8].fill(0);
-                }
+            }
+            for (id, field, element) in cleared {
+                let component = component_name(&self.w, id);
+                let _ = refs_mod::set(&mut self.w, e, &component, &field, element, None);
             }
             if !refs.is_empty() {
                 let mut all = self.refs(e);
