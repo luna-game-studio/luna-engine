@@ -131,6 +131,9 @@ impl Module for AssetsModule {
         world.register_blob(SOURCE_BLOB);
         world.register_blob(KINDS_BLOB);
         world.register_blob(CONTRACTS_BLOB);
+        // Made here: the first kind registered in another module's load would make it that
+        // module's.
+        ctx.singleton();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), register_kind)?;
         let registry = Registry::default();
         follow_contracts(ctx, &self.root, &registry);
@@ -242,7 +245,8 @@ impl Module for AssetsModule {
 }
 
 /// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`], then, as each module is
-/// enabled, writes its contract file (natively) and lists it in place of the old one.
+/// enabled, writes its contract file and drops it from the list: from then on the World holds
+/// the module's descriptors, which stay registered when it unloads.
 fn follow_contracts(ctx: &mut ModuleContext, root: &str, registry: &Registry) {
     // The browser has no files, and loads the modules whose data its scenes hold.
     if cfg!(target_arch = "wasm32") {
@@ -269,18 +273,15 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, registry: &Registry) {
         if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
             eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
         }
-        let Ok((_, mine)) = contract::index(&doc) else {
-            return;
-        };
         let held = luna_app::state_blob(world, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
         let prefix = format!("{module} ");
-        let mut lines: Vec<String> = String::from_utf8_lossy(held)
+        let lines: Vec<&str> = std::str::from_utf8(held)
+            .unwrap_or_default()
             .lines()
             .filter(|l| !l.starts_with(&prefix))
-            .map(String::from)
             .collect();
-        lines.extend(mine);
-        set_state_blob(world, ASSETS, CONTRACTS_BLOB, lines.join("\n").into_bytes());
+        let lines = lines.join("\n").into_bytes();
+        set_state_blob(world, ASSETS, CONTRACTS_BLOB, lines);
     });
 }
 

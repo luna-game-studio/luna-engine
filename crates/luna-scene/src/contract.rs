@@ -299,7 +299,8 @@ pub(crate) fn index(doc: &Document) -> Result<(String, Vec<String>), String> {
     Ok((module, lines))
 }
 
-/// What the contract files list, from [`CONTRACTS_BLOB`] of `world`.
+/// What the contract files list beyond the components and blobs of `world`, from
+/// [`CONTRACTS_BLOB`] of `world`.
 #[derive(Default)]
 pub(crate) struct Contracts<'w> {
     /// Full name and descriptor map text.
@@ -318,8 +319,15 @@ impl<'w> Contracts<'w> {
         for line in std::str::from_utf8(text).unwrap_or_default().lines() {
             let mut it = line.splitn(4, ' ').skip(1);
             match (it.next(), it.next(), it.next()) {
-                (Some("component"), Some(name), Some(map)) => c.components.push((name, map)),
-                (Some("blob"), Some(name), None) => c.blobs.push(name),
+                // What the World knows it describes itself.
+                (Some("component"), Some(name), Some(map))
+                    if world.component_id_by_name(name).is_none() =>
+                {
+                    c.components.push((name, map))
+                }
+                (Some("blob"), Some(name), None) if world.blob_id(name).is_none() => {
+                    c.blobs.push(name)
+                }
                 (Some("codec"), Some(name), None) => c.codecs.push(name),
                 (Some("kind"), Some(kind), Some(component)) => c.kinds.push((kind, component)),
                 _ => {}

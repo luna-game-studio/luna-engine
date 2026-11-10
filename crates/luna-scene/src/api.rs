@@ -76,6 +76,8 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     world.register_blob(SCENE_BLOB);
     world.register_blob(VALUE_BLOB);
     world.register_blob(CODECS_BLOB);
+    // Made here: the first codec registered in another module's load would make it that module's.
+    ctx.singleton();
     ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
     ctx.provide_api(
         include_str!("../api/luna.scene.codec.v2.luna"),
