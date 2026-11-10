@@ -162,7 +162,11 @@ fn ecs_component_list_shows_hints() {
     let got = app.invoke("ecs.component.list", json!({})).unwrap();
     let time = component(&got, "luna-ecs::Time");
     assert_eq!(time["fields"][0]["hint"], json!({ "unit": "s" }));
-    assert_eq!(time["fields"][2].get("hint"), None, "a field without a hint has none");
+    assert_eq!(
+        time["fields"][2].get("hint"),
+        None,
+        "a field without a hint has none"
+    );
 }
 
 /// Its capability `spawner.spawn` spawns an entity and adds a second component to it.
