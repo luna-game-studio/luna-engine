@@ -360,6 +360,18 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 **Dynamic Mesh**:
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
+**Post FX Settings**:
+The block of post-process parameters one holder sets (bloom, exposure, tone mapping mode, grading, vignette), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution.
+_Avoid_: Post-process material, effects list
+
+**Post FX Volume**:
+An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
+_Avoid_: Zone, trigger (for the effect)
+
+**Post FX Block**:
+The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it, and no effect reads the volumes.
+_Avoid_: Settings stack (in prose)
+
 ## Resources
 
 **Runtime Resource**:

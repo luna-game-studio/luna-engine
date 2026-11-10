@@ -163,6 +163,56 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - **Tests.** Naga validation of both variants. Null backend: the pass sits between `material_resolve` and `lighting`, 1 and 100 000 triangles record the same commands (also with a second mesh of 1 and 50 000), `dynamic_triangles` reports them, despawning the meshes returns to the plain command count and pass list, and a mesh with an index past its vertices is not drawn. GPU (96 px; wgpu, wgpu with binding arrays and Vulkan, each with `bindless` false and true; B580 and lavapipe; no validation errors): the source triangles of `cube_sphere(32)` as a dynamic mesh render the same image as the sphere as a static instance at a 0.02 px LOD threshold (0 of 848 covered pixels differ by more than 8 levels; the test allows 1%); a square in front of the sphere is lit green and the same square with reversed winding and normals looks the same (the side the eye sees is lit); a large square behind the sphere is hidden at the center and shows beside it.
 - Not done: texture coordinates and textured materials, vertex data that stays on the GPU (a buffer the owner writes), culling, motion vectors.
 
+## Post-process effects
+
+`crates/luna-renderer/src/post_fx.rs` and the bloom chain in `src/gpu.rs` (added with the map
+"post-process effects and the volumes that manage them"). Effects are driven by one settings block
+per view, folded from volumes the way Unreal's post process volumes and Flax's PostFx volumes work;
+`docs/research/flax-post-fx.md` has the primary sources.
+
+- **Settings.** `PostFxSettings` holds what the renderer can draw: bloom (`bloom_intensity` — 0
+  turns it off — `bloom_threshold`, `bloom_threshold_knee`, `bloom_clamp`, `bloom_base_mix`,
+  `bloom_high_mix`), `exposure` in EV, `tonemap` (0 ACES, 1 Neutral, 2 None), grading
+  (`saturation`, `contrast`, `gamma`, `gain`, `offset`), and `vignette` / `vignette_shape`. Each
+  field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` … `VIGNETTE_SHAPE`, `ALL`), so
+  a holder changes only what it means to change. On the `luna.renderer` singleton the block is the
+  project's look and its mask is ignored; on an entity with a `PostFxVolume` it is that volume's
+  contribution.
+- **Volumes.** `PostFxVolume { half_extents, priority, blend_radius, blend_weight, bounded }` over
+  the entity's own pose (`GlobalTransform`, else `RenderTransform`), so a rotated, scaled or
+  parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
+  bounded one is collected while the eye is inside the box or within `blend_radius` of it, fading
+  in with the distance outside.
+- **Fold.** Per view, ascending `priority`, then the larger box, then the older entity: the tighter
+  volume wins, and the answer is deterministic. Each collected volume lerps its marked fields from
+  the running block by its weight (`blend_weight` × the radius fade); `tonemap` does not lerp and
+  takes the volume's mode from a weight of 0.5. The volume list follows the change logs, so a frame
+  reads only the volumes that changed; the fold itself is O(volumes in reach) per view, which is
+  the cost both reference engines pay.
+- **Bloom.** One compute pass chain between the last `post_process` slot pass and `tonemap`, into a
+  half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize):
+  `bloom_bright` (13-tap Karis-weighted average of `hdr`, soft-knee threshold, clamp) into mip 0,
+  `bloom_down_<i>` (3×3 tent) down the chain, `bloom_up_<i>` (`tent(fine) · lerp(base_mix,
+  high_mix, mip/(mips−1)) + coarse`) back up into the second texture. Mips: half the view, halved
+  until the smaller dimension is 16, at most 6. The shader derives its mip from
+  `textureDimensions`, so one uniform serves every pass. Textures are module-scope globals in the
+  WGSL, never function parameters: a texture parameter makes the bindless variant's SPIR-V call
+  types disagree and `spirv-val` rejects it.
+- **Tonemap.** The existing `tonemap` pass applies, in order and only for the lit view:
+  `hdr + bloom·intensity`, `· 2^exposure`, grading (in linear light, Flax's order and its 0.18
+  middle-grey contrast pivot), the tone mapping mode, vignette, then the sRGB encode. Debug views
+  keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect at its
+  neutral value records exactly the passes it recorded before this feature.
+- **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
+  `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
+  answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
+  main view's `post_fx` block, `post_fx_volumes` and `bloom_passes`.
+- **Not here.** Depth of field, motion blur, screen-space reflections, anti-aliasing, eye
+  adaptation, lens flares, film grain, chromatic aberration and colour-grading LUTs need motion
+  vectors, a history buffer or a 3D LUT path the frame does not have; ambient occlusion and global
+  illumination belong to the lighting pass. Custom screen effects stay where they are: `RenderPass`
+  entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
+
 ## Debug draw overlay
 
 `crates/luna-renderer/src/debug_draw.rs`. Debug tools (physics debug drawing, gizmos) draw world-space lines, triangles, text and retained triangle batches over the lit frame.
