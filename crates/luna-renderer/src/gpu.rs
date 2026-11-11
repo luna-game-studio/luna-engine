@@ -77,6 +77,7 @@ struct ViewGpu {
     scene_shadow_c3_from_world: [f32; 16],
     scene_shadow_c3: [f32; 4],
     scene_shadow_split: [f32; 4],
+    output_size: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
     /// The first directional light: xyz the way it travels, w 1 when there is one.
@@ -615,12 +616,15 @@ impl ViewState {
     /// Writes the view uniform of a camera at `pose` (`camera` its entity) looking into a
     /// `width` x `height` image when it differs from what the buffer holds. Returns the HZB to
     /// cull against and the camera's clip-from-world.
+    #[allow(clippy::too_many_arguments)]
     fn update(
         &mut self,
         device: &mut Device,
         camera: Option<Entity>,
         (pose, cam): (GlobalTransform, Camera),
         (width, height): (u32, u32),
+        // The size of the image being written, which the frame is scaled up to.
+        output: (u32, u32),
         common: &ViewCommon,
         // The resolved block and the eye adaptation's shift, in EV.
         (fx, adapted_ev): (&PostFxSettings, f32),
@@ -744,6 +748,7 @@ impl ViewState {
                 true => split,
                 false => [0.0; 4],
             },
+            output_size: [output.0.max(1) as f32, output.1.max(1) as f32, 0.0, 0.0],
         };
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
@@ -966,6 +971,7 @@ struct Pipelines {
     ssr_add: Compute,
     ssr_resolve: Compute,
     tonemap: Render,
+    upscale: Render,
 }
 
 /// How much of the resolved history a temporal anti-aliasing frame keeps.
@@ -1518,6 +1524,22 @@ impl Pipelines {
                     &kinds,
                 )?
             },
+            upscale: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::upscale,
+                    vertex: "fullscreen",
+                    fragment: Some("upscale"),
+                    stages: FS,
+                    kinds: &[UNIFORM, sampled(SampleType::Float)],
+                    target: OUTPUT_FORMAT,
+                    depth: None,
+                    cull: CullMode::None,
+                    blend: BlendMode::Replace,
+                    fragment_from: None,
+                },
+            )?,
             tonemap: render(
                 device,
                 v,
@@ -1809,6 +1831,14 @@ fn scene_shadow_view(
         corners.push(eye + ray * to);
     }
     crate::debug_draw::shadow_view(sun, corners.into_iter())
+}
+
+/// The size the frame is drawn at: the target's size times `render_scale`, never empty. The tonemap
+/// writes the target at its own size, so a scale below one is what scales the frame back up.
+fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    let scale = scale.clamp(0.05, 1.0);
+    let scaled = |n: u32| ((n as f32 * scale).round() as u32).max(1);
+    (scaled(width), scaled(height))
 }
 
 /// How many cascades the scene's directional shadow is split into.
@@ -3481,7 +3511,7 @@ impl Gpu {
                     self.targets.len() - 1
                 }
             };
-            let size = (desc.width, desc.height);
+            let size = scaled(desc.width, desc.height, settings.render_scale);
             let view = &mut self.targets[i].1;
             let (_, _, eye) = t.to_scale_rotation_translation();
             let (fx_settings, _) = self.post_fx.resolve(defaults, eye);
@@ -3490,20 +3520,21 @@ impl Gpu {
                 Some(e),
                 (t, c),
                 size,
+                (desc.width, desc.height),
                 &common,
                 (&fx_settings, self.exposure.ev),
             )?;
             views.push(ViewPlan {
                 f: Frame {
-                    width: desc.width,
-                    height: desc.height,
+                    width: size.0,
+                    height: size.1,
                     ..base
                 },
                 of: ViewOf::Camera(e),
                 hzb,
                 target: ViewTarget::Texture(target),
                 mips: match fx.blooms() {
-                    true => bloom_mips(desc.width, desc.height),
+                    true => bloom_mips(size.0, size.1),
                     false => 0,
                 },
                 exposure_ev: fx.tone[0],
@@ -3519,7 +3550,7 @@ impl Gpu {
             slots.use_texture(target.0);
         }
         common.shadow = shadow;
-        let size = (width, height);
+        let size = scaled(width, height, settings.render_scale);
         let main = (cam_t, cam);
         let (_, _, eye) = cam_t.to_scale_rotation_translation();
         let (fx_settings, blended) = self.post_fx.resolve(defaults, eye);
@@ -3528,17 +3559,22 @@ impl Gpu {
             cam_entity,
             main,
             size,
+            (width, height),
             &common,
             (&fx_settings, self.exposure.ev),
         )?;
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
-            f: base,
+            f: Frame {
+                width: size.0,
+                height: size.1,
+                ..base
+            },
             of: ViewOf::Main,
             hzb,
             target: ViewTarget::Output(output),
             mips: match fx.blooms() {
-                true => bloom_mips(width, height),
+                true => bloom_mips(size.0, size.1),
                 false => 0,
             },
             exposure_ev: fx.tone[0],
@@ -5193,7 +5229,10 @@ impl Gpu {
         }
 
         // FXAA needs a second image: it reads what the tonemap wrote, so the tonemap writes a
-        // transient and the pass that follows fills the output.
+        // transient and the pass that follows fills the output. A frame drawn below the target's size
+        // needs that second image for the same reason -- it is where the scale-up happens, since the
+        // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
+        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height);
         let fxaa = plan.fx_settings.antialiasing != 0;
         // A frame with no motion vectors or reflections still binds maps of the right type; the
         // debug branches only read them when they asked for one.
@@ -5219,16 +5258,21 @@ impl Gpu {
                 ),
             )
         });
-        let tonemap_target = match fxaa {
-            true => g.create_texture(
-                "ldr",
+        // The tonemap reads its sources by pixel index, so it writes at the frame's own size; the
+        // pass after it is the seam where that size becomes the target's.
+        let intermediate = |g: &mut RenderGraph<'static>, name| {
+            g.create_texture(
+                name,
                 TextureDesc::d2(
                     OUTPUT_FORMAT,
                     f.width,
                     f.height,
                     TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
                 ),
-            ),
+            )
+        };
+        let tonemap_target = match fxaa || upscaled {
+            true => intermediate(g, "ldr"),
             false => out,
         };
         g.add_pass("tonemap", PassKind::Render)
@@ -5269,15 +5313,40 @@ impl Gpu {
                 }
             });
 
-        if fxaa {
+        // Antialiasing runs at the frame's own size, where its pixel-index fetches line up with
+        // what it reads; the scale-up is the last step and writes the target.
+        let mut filtered = tonemap_target;
+        if plan.fx_settings.antialiasing != 0 {
+            let next = match upscaled {
+                true => intermediate(g, "ldr_aa"),
+                false => out,
+            };
             let binder = binder.clone();
+            let source = filtered;
             g.add_pass("fxaa", PassKind::Render)
-                .texture(tonemap_target, Access::Sampled(FS))
-                .color_attachment(out, LoadOp::Clear([0.0; 4]), StoreOp::Store)
+                .texture(source, Access::Sampled(FS))
+                .color_attachment(next, LoadOp::Clear([0.0; 4]), StoreOp::Store)
                 .record(move |ctx| {
-                    let res = [tex(ctx, tonemap_target)?];
+                    let res = [tex(ctx, source)?];
                     ctx.push(Command::SetRenderPipeline(p.fxaa.1));
                     binder.bind(ctx, p.fxaa.0, &res)?;
+                    ctx.push(fullscreen());
+                    Ok(())
+                });
+            filtered = next;
+        }
+        if upscaled {
+            let binder = binder.clone();
+            let source = filtered;
+            g.add_pass("upscale", PassKind::Render)
+                .buffer(view, Access::Uniform(FS))
+                .texture(source, Access::Sampled(FS))
+                .color_attachment(out, LoadOp::Clear([0.0; 4]), StoreOp::Store)
+                .record(move |ctx| {
+                    let mut res = vec![BindingResource::whole(ctx.buffer(view))];
+                    res.push(tex(ctx, source)?);
+                    ctx.push(Command::SetRenderPipeline(p.upscale.1));
+                    binder.bind(ctx, p.upscale.0, &res)?;
                     ctx.push(fullscreen());
                     Ok(())
                 });

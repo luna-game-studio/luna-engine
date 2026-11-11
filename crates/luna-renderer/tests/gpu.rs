@@ -3611,6 +3611,104 @@ fn the_nearer_transparent_surface_blends_over_the_farther_one() {
 }
 
 #[test]
+fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // FXAA reads by pixel index, so it has to run where the frame is, not where the target is;
+        // the scale-up is the last pass. Both together are what a game with a low render scale and
+        // antialiasing on actually runs.
+        let material = Material {
+            base_color: [0.9, 0.2, 0.2, 1.0],
+            roughness: 0.6,
+            ..Material::default()
+        };
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.render_scale = 0.5);
+        set_fx(&mut app, |fx| fx.antialiasing = 1);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let c = center(&image);
+        println!(
+            "{backend:?}: {:?} at half scale with FXAA, {}x{}",
+            c, image.width, image.height
+        );
+        assert_eq!(
+            (image.width, image.height),
+            (SIZE, SIZE),
+            "{backend:?}: the image keeps the target's size"
+        );
+        assert!(
+            c[0] > c[1] + 20 && c[0] > c[2] + 20,
+            "{backend:?}: the ball is still red, {c:?}"
+        );
+    }
+}
+
+#[test]
+fn a_half_size_render_still_fills_the_target_and_shows_the_scene() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The frame is drawn at a fraction of the target and the tonemap scales it back up, so the
+        // image keeps the target's size while the buffers behind it shrink.
+        let build = |scale: f32| -> Option<App> {
+            let material = Material {
+                base_color: [0.9, 0.2, 0.2, 1.0],
+                roughness: 0.6,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.render_scale = scale);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(full), Some(half)) = (build(1.0), build(0.5)) else {
+            continue;
+        };
+        let (mut full, mut small) = (full, half);
+        let (whole, smaller) = (frame(&mut full), frame(&mut small));
+        let (a, b) = (center(&whole), center(&smaller));
+        println!(
+            "{backend:?}: {:?} at full scale and {:?} at half, both {}x{}",
+            a, b, smaller.width, smaller.height
+        );
+        assert_eq!(
+            (smaller.width, smaller.height),
+            (SIZE, SIZE),
+            "{backend:?}: the image keeps the target's size"
+        );
+        // The ball is still there and still red: scaling the frame down and back up does not empty
+        // it, which is what a tonemap that wrote at the smaller size would do.
+        assert!(
+            b[0] > b[1] + 20 && b[0] > b[2] + 20,
+            "{backend:?}: the ball is still red at half scale, {b:?} against {a:?}"
+        );
+        assert!(
+            luminance(b) + 20 > luminance(a),
+            "{backend:?}: and it is still lit, {b:?} against {a:?}"
+        );
+    }
+}
+
+#[test]
 fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -216,8 +216,18 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   measure pass and `exposure_ev`; FXAA after the tonemap into a transient `ldr` image; depth of
   field as a compute pass before bloom. Custom screen effects stay where they are: `RenderPass`
   entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
-- **Not here, and what each waits for.** Motion blur, screen-space reflections, temporal or SMAA
-  anti-aliasing and upscaling all need one thing this renderer does not have: per-object motion
+- **Render scale and where the scale-up happens.** `RenderSettings::render_scale` is the fraction of
+  the target's size the frame is drawn at; the target keeps its own size, so a scale below one is
+  what makes an upscale necessary. The seam is the tonemap's output: every pass before it reads its
+  sources by *pixel index* (`textureLoad(hdr, p, 0)`), so it must run where the frame is, and the
+  `upscale` pass after it is the first thing that reads by normalised coordinate and writes the
+  target. It filters with four loads rather than a sampler, so the pass needs no sampler binding and
+  is the same on the bindless path. FXAA, which also reads by pixel index, stays on the frame's side
+  of the seam and the scale-up is the last pass; the view uniform carries `output_size` for it.
+  The filter is fixed bilinear: this is spatial upscaling, not a temporal one, so it cannot recover
+  detail the way TSR or DLSS/FSR do.
+- **Not here, and what each waits for.** Motion blur, screen-space reflections and temporal or SMAA
+  anti-aliasing all need one thing this renderer does not have: per-object motion
   vectors plus a history buffer. Lens flares need a cubemap *renderer* feature (the RHI has cube
   textures and cube views — see "Cubemaps" below), and colour-grading LUTs a 3D LUT texture path. Prefiltered sky light, light probes, lightmaps, DDGI and volumetric fog replace
   the body of `indirect` (below) and the sky shader, and need a probe or environment-capture system.

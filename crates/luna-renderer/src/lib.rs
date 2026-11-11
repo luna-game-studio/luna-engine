@@ -323,6 +323,8 @@ component! {
         pub lod_threshold_px: f32,
         pub occlusion: bool,
         pub backface_culling: bool,
+        // Fraction of the target's size the frame is rendered at before the tonemap scales it up.
+        pub render_scale: f32,
     }
 }
 
@@ -333,6 +335,7 @@ impl Default for RenderSettings {
             lod_threshold_px: 1.0,
             occlusion: true,
             backface_culling: true,
+            render_scale: 1.0,
         }
     }
 }

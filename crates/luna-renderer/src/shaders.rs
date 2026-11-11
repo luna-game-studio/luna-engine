@@ -55,6 +55,9 @@ struct View {
     scene_shadow_c3: vec4f,
     // where each cascade ends, in meters from the eye: reaching 0 means the shadows are off
     scene_shadow_split: vec4f,
+    // the size of the image being written, which the scale-up pass divides by; the frame itself is
+    // drawn at `viewport.xy`, so a smaller viewport is what makes that pass necessary
+    output_size: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
     // the first directional light: xyz the way it travels, w 1 when there is one
@@ -2016,6 +2019,32 @@ fn dof(@builtin(global_invocation_id) gid: vec3u) {
 }
 "#;
 
+const UPSCALE: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var src: texture_2d<f32>;
+
+// The frame was drawn smaller than the image it goes into. The tonemap reads its sources by pixel
+// index, so it has to write at the frame's own size; this pass is the seam where that size becomes
+// the target's. The four loads make the bilinear filter itself, so the pass needs no sampler and is
+// the same on both paths.
+fn texel(p: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(src));
+    return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+}
+
+@fragment
+fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(src));
+    // The pixel's centre in the source's own texel grid.
+    let f = (frag.xy + vec2f(0.5)) * size / view.output_size.xy - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let top = mix(texel(base), texel(base + vec2i(1, 0)), t.x);
+    let bottom = mix(texel(base + vec2i(0, 1)), texel(base + vec2i(1, 1)), t.x);
+    return vec4f(mix(top, bottom, t.y), 1.0);
+}
+"#;
+
 const FXAA: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
@@ -3261,6 +3290,7 @@ const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
+const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
@@ -3287,7 +3317,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 33] = [
+const ALL_PARTS: [&[&str]; 34] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -3321,6 +3351,7 @@ const ALL_PARTS: [&[&str]; 33] = [
     SSR_PARTS,
     SSR_ADD_PARTS,
     SSR_RESOLVE_PARTS,
+    UPSCALE_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -3419,6 +3450,10 @@ pub(crate) fn bloom_up(v: Variant) -> Shader {
 pub(crate) fn exposure_measure(v: Variant) -> Shader {
     variant(v, EXPOSURE_MEASURE_PARTS)
 }
+pub(crate) fn upscale(v: Variant) -> Shader {
+    variant(v, UPSCALE_PARTS)
+}
+
 pub(crate) fn fxaa(v: Variant) -> Shader {
     variant(v, FXAA_PARTS)
 }
