@@ -274,15 +274,18 @@ pub enum DebugView {
     Clusters = 3,
     /// One color per LOD DAG depth.
     Lod = 4,
+    /// Where each pixel's surface was in the previous frame: grey means it did not move.
+    Velocity = 5,
 }
 
 impl DebugView {
-    pub const ALL: [DebugView; 5] = [
+    pub const ALL: [DebugView; 6] = [
         DebugView::Lit,
         DebugView::Albedo,
         DebugView::Normal,
         DebugView::Clusters,
         DebugView::Lod,
+        DebugView::Velocity,
     ];
 
     pub fn name(self) -> &'static str {
@@ -292,6 +295,7 @@ impl DebugView {
             DebugView::Normal => "normal",
             DebugView::Clusters => "clusters",
             DebugView::Lod => "lod",
+            DebugView::Velocity => "velocity",
         }
     }
 
@@ -684,6 +688,7 @@ impl Renderer {
             "post_fx_volumes": s.post_fx_volumes,
             "post_fx": s.post_fx.to_json(),
             "bloom_passes": s.bloom_passes,
+            "motion_vector_passes": s.motion_vector_passes,
             "exposure_ev": s.exposure_ev,
             "error": error,
         })

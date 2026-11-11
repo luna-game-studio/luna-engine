@@ -657,6 +657,10 @@ struct ViewPlan {
     fx_settings: PostFxSettings,
     /// The exposure the view drew with, in EV: the block's own plus what eye adaptation added.
     exposure_ev: f32,
+    /// The debug view this frame draws, so a pass that only serves one can skip itself.
+    debug_view: u32,
+    /// 1 when the view recorded a motion-vector pass.
+    motion_vectors: u32,
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -696,6 +700,8 @@ struct Pipelines {
     lighting: Compute,
     /// Lighting whose first directional light the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
+    /// Per-pixel motion between this frame and the last.
+    velocity: Compute,
     tonemap: Render,
 }
 
@@ -977,6 +983,20 @@ impl Pipelines {
             )?,
             raster: raster(device, CullMode::Back)?,
             raster_all: raster(device, CullMode::None)?,
+            velocity: compute(
+                device,
+                v,
+                shaders::velocity,
+                "velocity",
+                &[
+                    UNIFORM,
+                    sampled(SampleType::Uint),
+                    sampled(SampleType::Depth),
+                    READ,
+                    READ,
+                    storage_texture(TextureFormat::Rg32Float),
+                ],
+            )?,
             scene_shadow: {
                 let (module, layout, pipeline_layout) = v.layouts(
                     device,
@@ -1061,6 +1081,7 @@ impl Pipelines {
                         READ,
                         READ,
                         sampled(SampleType::Float),
+                        sampled(SampleType::UnfilterableFloat),
                     ],
                     target: OUTPUT_FORMAT,
                     depth: None,
@@ -1468,6 +1489,8 @@ pub(crate) struct FrameStats {
     pub exposure_ev: f32,
     /// Bloom passes the frame recorded: 0 when no view collects bloom.
     pub bloom_passes: u32,
+    /// Motion-vector passes the frame recorded: 0 when no view asked for one.
+    pub motion_vector_passes: u32,
 }
 
 /// The queries `render` reads per-frame drawables with, kept from frame to frame.
@@ -2911,6 +2934,10 @@ impl Gpu {
                 },
                 exposure_ev: fx.tone[0],
                 fx_settings,
+                debug_view: settings.debug_view,
+                motion_vectors: (fx_settings.motion_vectors != 0
+                    || settings.debug_view == DebugView::Velocity as u32)
+                    as u32,
             });
             clips.push(clip);
             slots.use_texture(target.0);
@@ -2940,6 +2967,8 @@ impl Gpu {
             },
             exposure_ev: fx.tone[0],
             fx_settings,
+            debug_view: settings.debug_view,
+            motion_vectors: 0,
         });
         clips.push(clip);
 
@@ -3143,6 +3172,7 @@ impl Gpu {
                     mips => 2 * mips - 1,
                 })
                 .sum(),
+            motion_vector_passes: self.last_views.iter().map(|v| v.motion_vectors).sum(),
         };
         Ok(())
     }
@@ -3848,6 +3878,55 @@ impl Gpu {
         }
         let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
+        // Motion between this frame and the last, for anything that reprojects: the debug view asks
+        // for it directly, and a temporal effect will.
+        let wants_velocity =
+            plan.fx_settings.motion_vectors != 0 || plan.debug_view == DebugView::Velocity as u32;
+        let mut velocity = None;
+        if wants_velocity {
+            let map = g.create_texture(
+                "velocity",
+                TextureDesc::d2(
+                    TextureFormat::Rg32Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            g.add_pass("velocity", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .texture(vis, Access::Sampled(CS))
+                .texture(depth, Access::Sampled(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(instances, Access::StorageRead(CS))
+                .texture(map, Access::StorageWrite(CS))
+                // Kept for the temporal consumer that reads it next frame; the debug view reads it
+                // in this one.
+                .side_effect()
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        // In the order the shader declares them: view, vis, depth, visible,
+                        // instances, the map it writes.
+                        let mut res = buffers(ctx, &[view, visible, instances]);
+                        let (v0, v1, v2) = (tex(ctx, vis)?, tex(ctx, depth)?, tex(ctx, map)?);
+                        let (b0, b1, b2) = (res.remove(0), res.remove(0), res.remove(0));
+                        let res = vec![b0, v0, v1, b1, b2, v2];
+                        ctx.push(Command::SetComputePipeline(p.velocity.1));
+                        binder.bind(ctx, p.velocity.0, &res)?;
+                        ctx.push(Command::Dispatch {
+                            x: f.width.div_ceil(8),
+                            y: f.height.div_ceil(8),
+                            z: 1,
+                        });
+                        Ok(())
+                    }
+                });
+            velocity = Some(map);
+        }
+        // The tonemap's debug branch reads it; a frame without one binds a 1 x 1 placeholder so the
+        // binding type does not change.
+
         // The scene's shadow map: the same visible triangles, seen from the sun. Pass 1 clears the
         // map, pass 2 (which only exists with occlusion culling on) adds to it.
         let mut scene_shadow_map = None;
@@ -3979,7 +4058,6 @@ impl Gpu {
             strands.add_pass(g, binder, view, lights, hdr, depth, imports);
         }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
-
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.
         let mut scene_hdr = hdr;
@@ -4132,6 +4210,19 @@ impl Gpu {
         // FXAA needs a second image: it reads what the tonemap wrote, so the tonemap writes a
         // transient and the pass that follows fills the output.
         let fxaa = plan.fx_settings.antialiasing != 0;
+        // A frame with no motion vectors still binds a map of the right type; the debug branch only
+        // reads it when it asked for one.
+        let no_velocity_texture = velocity.unwrap_or_else(|| {
+            g.create_texture(
+                "no_velocity",
+                TextureDesc::d2(
+                    TextureFormat::Rg32Float,
+                    1,
+                    1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            )
+        });
         let tonemap_target = match fxaa {
             true => g.create_texture(
                 "ldr",
@@ -4154,6 +4245,7 @@ impl Gpu {
             .buffer(visible, Access::StorageRead(FS))
             .buffer(clusters, Access::StorageRead(FS))
             .buffer(groups, Access::StorageRead(FS))
+            .texture(no_velocity_texture, Access::Sampled(FS))
             .color_attachment(tonemap_target, LoadOp::Clear([0.0; 4]), StoreOp::Store)
             .record({
                 let binder = binder.clone();
@@ -4170,6 +4262,8 @@ impl Gpu {
                         Some(view) => BindingResource::TextureView(view),
                         None => tex(ctx, scene_hdr)?,
                     });
+                    // Last, matching the shader's binding 10.
+                    res.push(tex(ctx, velocity.unwrap_or(no_velocity_texture))?);
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;
                     ctx.push(fullscreen());

@@ -1096,3 +1096,24 @@ fn shadows_add_two_depth_passes_only_while_they_are_on() {
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra passes");
 }
+
+#[test]
+fn the_velocity_pass_runs_only_when_it_is_asked_for() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p == "velocity"));
+    post_fx(&mut app).motion_vectors = 1;
+    app.update();
+    let with = live_passes(&mut app);
+    assert!(with.iter().any(|p| p == "velocity"), "{with:?}");
+    // A consumer only reads the map: the frame is otherwise the one it was.
+    assert!(with.iter().any(|p| p == "lighting"), "{with:?}");
+    assert_eq!(with.iter().filter(|p| *p == "velocity").count(), 1);
+    post_fx(&mut app).motion_vectors = 0;
+    app.update();
+    assert_eq!(
+        live_passes(&mut app),
+        without,
+        "off again: the frame it was"
+    );
+}

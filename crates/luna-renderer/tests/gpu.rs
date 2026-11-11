@@ -2899,3 +2899,111 @@ fn ambient_occlusion_darkens_where_two_surfaces_meet_and_nowhere_else() {
         );
     }
 }
+
+#[test]
+fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camera_does() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A still ball under a still camera: no surface went anywhere.
+        let Some(mut still) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut still, |fx| fx.motion_vectors = 1);
+        set(&mut still, |s| s.debug_view = DebugView::Velocity as u32);
+        still.update();
+        still.update();
+        let image = frame(&mut still);
+        let (cx, cy) = (SIZE / 2, SIZE / 2);
+        let centre = image.pixel(cx, cy);
+        println!(
+            "{backend:?}: still centre {centre:?}, sky {:?}",
+            image.pixel(2, 2)
+        );
+        // Mid-grey through the tonemap: nothing moved.
+        assert!(
+            centre[0].abs_diff(188) < 6 && centre[1].abs_diff(188) < 6,
+            "{backend:?}: a still scene reprojects onto itself, {centre:?}"
+        );
+        assert!(
+            image.pixel(2, 2)[0].abs_diff(188) < 6,
+            "{backend:?}: the sky did not move either, {:?}",
+            image.pixel(2, 2)
+        );
+
+        // The same frame with the camera slid to the right: every surface moved left on screen.
+        let Some(mut moved) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut moved, |fx| fx.motion_vectors = 1);
+        set(&mut moved, |s| s.debug_view = DebugView::Velocity as u32);
+        let mut cameras = vec![];
+        moved
+            .registry
+            .query::<(luna_ecs::Entity, &Camera)>()
+            .for_each(&mut moved.registry, |(e, _)| cameras.push(e));
+        let camera = cameras.first().copied();
+        let Some(camera) = camera else { continue };
+        moved.update();
+        moved
+            .registry
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = [0.4, 0.0, 3.0];
+        moved.update();
+        let image = frame(&mut moved);
+        let centre = image.pixel(cx, cy);
+        println!("{backend:?}: moved centre {centre:?}");
+        // The velocity is the current NDC minus the previous one, so a surface that went left on
+        // screen has a negative x, and nothing moved vertically.
+        assert!(
+            centre[0] < 176 && centre[1].abs_diff(188) < 12,
+            "{backend:?}: the surface moved left, {centre:?}"
+        );
+    }
+}
+
+#[test]
+fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.motion_vectors = 1);
+        set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+        let mut instances = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(e, _)| instances.push(e));
+        let ball = instances[0];
+        let (cx, cy) = (SIZE / 2, SIZE / 2);
+
+        // Still: nothing moved.
+        app.update();
+        app.update();
+        let still = frame(&mut app).pixel(cx, cy);
+
+        // The ball slides left, so it moved left on screen: the velocity is negative in x.
+        app.registry.get_mut::<Transform>(ball).unwrap().translation = [-0.5, 0.0, 0.0];
+        app.update();
+        let moving = frame(&mut app).pixel(cx, cy);
+
+        // Then it stops: the previous transform catches up and the velocity is zero again.
+        app.update();
+        app.update();
+        let stopped = frame(&mut app).pixel(cx, cy);
+        println!("{backend:?}: still {still:?}, moving {moving:?}, stopped {stopped:?}");
+        assert!(
+            still[0].abs_diff(188) < 6,
+            "{backend:?}: a still ball reprojects onto itself, {still:?}"
+        );
+        assert!(
+            moving[0] < 176,
+            "{backend:?}: the ball went left, so its x velocity is negative, {moving:?}"
+        );
+        assert!(
+            stopped[0].abs_diff(188) < 6,
+            "{backend:?}: a ball that stopped has no velocity, {stopped:?}"
+        );
+    }
+}

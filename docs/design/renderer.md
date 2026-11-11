@@ -279,6 +279,34 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
   (no self-shadow acne).
 
+## Motion vectors
+
+`crates/luna-renderer/src/gpu.rs` and the `velocity` pass in `src/shaders.rs` (ticket "a velocity
+buffer from the previous frame's transforms"), the first half of the temporal family.
+
+- **Setting.** `motion_vectors` (0 off — the default, so no frame pays) records one compute pass and
+  one `Rg32Float` image per view. The debug view (`DebugView::Velocity`) asks for the pass on its
+  own, so the map can be looked at without any effect consuming it.
+- **What it reads.** The inputs were already uploaded every frame: the visibility buffer gives the
+  pixel's instance slot (through `visible`), the depth buffer gives its world position (the same
+  reconstruction the lighting pass does), and `InstanceGpu.prev_world_from_local` — kept for the HZB
+  — gives where that instance was. A slot that moved holds the old transform for one frame and then
+  catches up, which is exactly the "moved once, then stopped" behaviour a velocity needs.
+- **What it writes.** `current_ndc − previous_ndc`, so a temporal consumer reprojects with
+  `previous_uv = current_uv − velocity`. The path goes through local space
+  (`transpose(normal_from_local)` is `inverse(world_from_local)`, so no matrix is inverted per
+  pixel), which also makes an animated mesh's deformation visible. Sky pixels write zero.
+- **Why not an MRT.** Writing velocity from the raster pass would need a second raster pipeline (a
+  third with occlusion culling), a wider G-buffer for every frame that never asks, and a change to
+  every raster test. A compute pass over buffers that already exist costs nothing when off.
+- **Debug view.** `DebugView::Velocity` shows it through the tonemap's existing debug branch (grey
+  is still, red to the right, green upward), with a 1 x 1 placeholder bound on frames that have no
+  map so the binding type never changes.
+- **Tests.** Null backend: the pass exists exactly while `motion_vectors` is on, once per frame, and
+  the rest of the frame is untouched. GPU, three backends: a still scene reprojects onto itself in
+  grey (the sky too); a camera that slides right gives the ball a negative x velocity and no y; a
+  ball that moves left does the same, and a ball that stops returns to zero.
+
 ## Debug draw overlay
 
 `crates/luna-renderer/src/debug_draw.rs`. Debug tools (physics debug drawing, gizmos) draw world-space lines, triangles, text and retained triangle batches over the lit frame.

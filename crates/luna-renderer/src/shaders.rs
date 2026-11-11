@@ -842,6 +842,48 @@ fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 }
 "#;
 
+const VELOCITY: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var vis: texture_2d<u32>;
+@group(0) @binding(2) var scene_depth: texture_depth_2d;
+@group(0) @binding(3) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(4) var<storage, read> instances: array<Instance>;
+@group(0) @binding(5) var velocity_out: texture_storage_2d<rg32float, write>;
+
+// Where this pixel's surface was in the previous frame, in NDC: what a temporal consumer reprojects
+// with. Sky and surfaces that did not move read zero.
+@compute @workgroup_size(8, 8)
+fn velocity(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(scene_depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    var v = vec2f(0.0);
+    let z = textureLoad(scene_depth, gid.xy, 0);
+    let id = textureLoad(vis, gid.xy, 0).x;
+    let slot = visible[id >> 7u].x;
+    if z > 0.0 {
+        let ndc = vec2f(
+            (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+            1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
+        );
+        let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+        let world = h.xyz / h.w;
+        // Through local space, so a moved transform and an animated mesh both come out right. The
+        // instance already carries `inverse(world)` transposed for the normals: turn it back rather
+        // than inverting a matrix per pixel.
+        let inst = instances[slot];
+        let local = transpose(inst.normal_from_local) * vec4f(world, 1.0);
+        let prev = view.prev_clip_from_world * (inst.prev_world_from_local * local);
+        let now = view.clip_from_world * vec4f(world, 1.0);
+        if prev.w > 0.0 && now.w > 0.0 {
+            v = now.xy / now.w - prev.xy / prev.w;
+        }
+    }
+    textureStore(velocity_out, gid.xy, vec4f(v, 0.0, 1.0));
+}
+"#;
+
 const RESOLVE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var vis: texture_2d<u32>;
@@ -1422,6 +1464,8 @@ const TONEMAP: &str = r#"
 @group(0) @binding(7) var<storage, read> groups: array<Group>;
 @group(0) @binding(8) var<storage, read> post: PostFx;
 @group(0) @binding(9) var bloom: texture_2d<f32>;
+// Where each pixel was in the previous frame, for the motion debug view.
+@group(0) @binding(10) var velocity: texture_2d<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -1535,6 +1579,12 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = grain(color, vec2f(p));
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
+    } else if view.counts.z == 5u {
+        // Motion: grey is still, red and green are motion to the right and upward. The sky counts as
+        // still, so this view covers every pixel rather than only the ones a triangle hit.
+        let v = textureLoad(velocity, p, 0);
+        let shown = clamp(vec2f(v.x, -v.y) * 8.0, vec2f(-0.5), vec2f(0.5));
+        color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
         if id != NO_TRIANGLE {
@@ -2592,6 +2642,7 @@ const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
+const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
@@ -2604,7 +2655,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 25] = [
+const ALL_PARTS: [&[&str]; 26] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2630,6 +2681,7 @@ const ALL_PARTS: [&[&str]; 25] = [
     DOF_PARTS,
     SHADOW_PARTS,
     LIGHTING_SCENE_SHADOWED_PARTS,
+    VELOCITY_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2688,6 +2740,9 @@ pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn shadow(v: Variant) -> Shader {
     variant(v, SHADOW_PARTS)
+}
+pub(crate) fn velocity(v: Variant) -> Shader {
+    variant(v, VELOCITY_PARTS)
 }
 pub(crate) fn tonemap(v: Variant) -> Shader {
     variant(v, TONEMAP_PARTS)
@@ -2827,6 +2882,7 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
                     "texture_storage_2d<rgba8unorm, write>" => TextureFormat::Rgba8Unorm,
                     "texture_storage_2d<rgba16float, write>" => TextureFormat::Rgba16Float,
                     "texture_storage_2d<r32float, write>" => TextureFormat::R32Float,
+                    "texture_storage_2d<rg32float, write>" => TextureFormat::Rg32Float,
                     other => panic!("no global array for `{other}`"),
                 };
                 let kind = BindingKind::StorageTexture {

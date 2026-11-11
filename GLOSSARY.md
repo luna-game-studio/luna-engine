@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Motion Vector**:
+Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms.
+_Avoid_: Velocity buffer (in prose), optical flow
+
 **Ambient Occlusion**:
 How much of the hemisphere above a surface nearby geometry leaves open, measured in the lighting pass from the depth buffer within `ao_radius`. It multiplies indirect light only, so it can never darken a surface the sun reaches.
 _Avoid_: Contact shadow (that is the shadow map), SSAO (the technique, not the term)

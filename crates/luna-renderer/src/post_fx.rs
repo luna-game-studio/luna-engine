@@ -88,6 +88,7 @@ component! {
         pub sky_ambient: f32,
         pub ambient_occlusion: f32,
         pub ao_radius: f32,
+        pub motion_vectors: u32,
     }
 }
 
@@ -150,8 +151,9 @@ impl PostFxSettings {
     pub const SKY_AMBIENT: u64 = 1 << 54;
     pub const AMBIENT_OCCLUSION: u64 = 1 << 55;
     pub const AO_RADIUS: u64 = 1 << 56;
+    pub const MOTION_VECTORS: u64 = 1 << 57;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 57;
+    pub const FIELD_COUNT: u32 = 58;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -217,6 +219,7 @@ impl PostFxSettings {
         sky_ambient: 0.06,
         ambient_occlusion: 0.0,
         ao_radius: 1.0,
+        motion_vectors: 0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -291,6 +294,7 @@ impl PostFxSettings {
             "sky_ambient": self.sky_ambient,
             "ambient_occlusion": self.ambient_occlusion,
             "ao_radius": self.ao_radius,
+            "motion_vectors": self.motion_vectors,
         })
     }
 }
@@ -566,6 +570,9 @@ impl PostFxSettings {
             }
             if other.overrides & Self::AUTO_EXPOSURE != 0 {
                 self.auto_exposure = other.auto_exposure;
+            }
+            if other.overrides & Self::MOTION_VECTORS != 0 {
+                self.motion_vectors = other.motion_vectors;
             }
             if other.overrides & Self::ANTIALIASING != 0 {
                 self.antialiasing = other.antialiasing;
