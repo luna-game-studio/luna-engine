@@ -276,16 +276,19 @@ pub enum DebugView {
     Lod = 4,
     /// Where each pixel's surface was in the previous frame: grey means it did not move.
     Velocity = 5,
+    /// What each pixel reflects, before it is added to the image: black means it reflected nothing.
+    Reflections = 6,
 }
 
 impl DebugView {
-    pub const ALL: [DebugView; 6] = [
+    pub const ALL: [DebugView; 7] = [
         DebugView::Lit,
         DebugView::Albedo,
         DebugView::Normal,
         DebugView::Clusters,
         DebugView::Lod,
         DebugView::Velocity,
+        DebugView::Reflections,
     ];
 
     pub fn name(self) -> &'static str {
@@ -296,6 +299,7 @@ impl DebugView {
             DebugView::Clusters => "clusters",
             DebugView::Lod => "lod",
             DebugView::Velocity => "velocity",
+            DebugView::Reflections => "reflections",
         }
     }
 

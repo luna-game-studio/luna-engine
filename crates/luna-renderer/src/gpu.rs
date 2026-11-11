@@ -820,6 +820,8 @@ struct Pipelines {
     taa: Compute,
     /// Screen-space reflections.
     ssr: Compute,
+    /// Adding the reflection to the lit image.
+    ssr_add: Compute,
     tonemap: Render,
 }
 
@@ -1148,6 +1150,18 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
+                    READ,
+                ],
+            )?,
+            ssr_add: compute(
+                device,
+                v,
+                shaders::ssr_add,
+                "ssr_add",
+                &[
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::Rgba16Float),
                 ],
             )?,
             taa: compute(
@@ -1262,6 +1276,7 @@ impl Pipelines {
                         READ,
                         READ,
                         sampled(SampleType::Float),
+                        sampled(SampleType::UnfilterableFloat),
                         sampled(SampleType::UnfilterableFloat),
                     ],
                     target: OUTPUT_FORMAT,
@@ -4271,8 +4286,21 @@ impl Gpu {
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         let mut scene_hdr = hdr;
         // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
-        // and add what it finds to the lit image.
-        if plan.fx_settings.reflections > 0.0 {
+        // into a buffer of its own, then add it. Two passes, so the reflection alone can be looked
+        // at (the debug view) and denoised later without touching the lit image.
+        let mut reflection_buffer = None;
+        let wants_reflections =
+            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
+        if wants_reflections {
+            let found = g.create_texture(
+                "ssr",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
             let combined = g.create_texture(
                 "hdr_ssr",
                 TextureDesc::d2(
@@ -4285,6 +4313,7 @@ impl Gpu {
             let binder = binder.clone();
             let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
             let source = scene_hdr;
+            let binder_add = binder.clone();
             g.add_pass("ssr", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(fx_buffer, Access::StorageRead(CS))
@@ -4292,7 +4321,8 @@ impl Gpu {
                 .texture(normal, Access::Sampled(CS))
                 .texture(albedo, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
-                .texture(combined, Access::StorageWrite(CS))
+                .texture(found, Access::StorageWrite(CS))
+                .buffer(lights, Access::StorageRead(CS))
                 .record(move |ctx| {
                     let mut res = buffers(ctx, &[view]);
                     res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -4300,13 +4330,32 @@ impl Gpu {
                     res.push(tex(ctx, normal)?);
                     res.push(tex(ctx, albedo)?);
                     res.push(tex(ctx, source)?);
-                    res.push(tex(ctx, combined)?);
+                    res.push(tex(ctx, found)?);
+                    res.push(BindingResource::whole(ctx.buffer(lights)));
                     ctx.push(Command::SetComputePipeline(p.ssr.1));
                     binder.bind(ctx, p.ssr.0, &res)?;
                     ctx.push(Command::Dispatch { x, y, z: 1 });
                     Ok(())
                 });
+            g.add_pass("ssr_add", PassKind::Compute)
+                .texture(source, Access::Sampled(CS))
+                .texture(found, Access::Sampled(CS))
+                .texture(combined, Access::StorageWrite(CS))
+                .side_effect()
+                .record({
+                    move |ctx| {
+                        let mut res = buffers(ctx, &[]);
+                        res.push(tex(ctx, source)?);
+                        res.push(tex(ctx, found)?);
+                        res.push(tex(ctx, combined)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_add.1));
+                        binder_add.bind(ctx, p.ssr_add.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    }
+                });
             scene_hdr = combined;
+            reflection_buffer = Some(found);
         }
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
@@ -4552,13 +4601,24 @@ impl Gpu {
         // FXAA needs a second image: it reads what the tonemap wrote, so the tonemap writes a
         // transient and the pass that follows fills the output.
         let fxaa = plan.fx_settings.antialiasing != 0;
-        // A frame with no motion vectors still binds a map of the right type; the debug branch only
-        // reads it when it asked for one.
+        // A frame with no motion vectors or reflections still binds maps of the right type; the
+        // debug branches only read them when they asked for one.
         let no_velocity_texture = velocity.unwrap_or_else(|| {
             g.create_texture(
                 "no_velocity",
                 TextureDesc::d2(
                     TextureFormat::Rg32Float,
+                    1,
+                    1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            )
+        });
+        let no_reflection_texture = reflection_buffer.unwrap_or_else(|| {
+            g.create_texture(
+                "no_reflection",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
                     1,
                     1,
                     TextureUsage::STORAGE | TextureUsage::SAMPLED,
@@ -4588,6 +4648,7 @@ impl Gpu {
             .buffer(clusters, Access::StorageRead(FS))
             .buffer(groups, Access::StorageRead(FS))
             .texture(no_velocity_texture, Access::Sampled(FS))
+            .texture(no_reflection_texture, Access::Sampled(FS))
             .color_attachment(tonemap_target, LoadOp::Clear([0.0; 4]), StoreOp::Store)
             .record({
                 let binder = binder.clone();
@@ -4604,8 +4665,9 @@ impl Gpu {
                         Some(view) => BindingResource::TextureView(view),
                         None => tex(ctx, scene_hdr)?,
                     });
-                    // Last, matching the shader's binding 10.
+                    // Last, matching the shader's bindings 10 and 11.
                     res.push(tex(ctx, velocity.unwrap_or(no_velocity_texture))?);
+                    res.push(tex(ctx, reflection_buffer.unwrap_or(no_velocity_texture))?);
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;
                     ctx.push(fullscreen());

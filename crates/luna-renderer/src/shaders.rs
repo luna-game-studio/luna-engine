@@ -1026,6 +1026,20 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {
 }
 "#;
 
+/// The sky function, shared by the lighting pass and the reflection fallback: it reads `view`,
+/// `lights` and `post`, which every part that includes it declares.
+const SKY: &str = r#"// The sky in a direction: the view's colour, brighter around the sun. The lighting pass draws it for
+// pixels no triangle covered, and a reflection that finds nothing on screen falls back to it.
+fn sky_colour(direction: vec3f) -> vec3f {
+    var sky = view.sky.rgb;
+    if view.counts.y > 0u && lights[0].position.w == 0.0 {
+        let sun = -normalize(lights[0].position.xyz);
+        sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
+    }
+    return sky;
+}
+"#;
+
 const LIGHTING: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var depth: texture_depth_2d;
@@ -1035,6 +1049,7 @@ const LIGHTING: &str = r#"
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
 @group(0) @binding(6) var<storage, read> post: PostFx;
 @group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
+
 
 // The ground bounces only what it receives: a fraction of the sky's irradiance, whatever colour the
 // atmosphere is.
@@ -1134,18 +1149,13 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     let z = textureLoad(depth, gid.xy, 0);
     if z <= 0.0 {
         // Sky: the constant colour, brighter around the sun.
-        var sky = view.sky.rgb;
         let ndc = vec2f(
             (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
             1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
         );
         let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
         let direction = normalize(far.xyz / far.w - view.eye.xyz);
-        if view.counts.y > 0u && lights[0].position.w == 0.0 {
-            let sun = -normalize(lights[0].position.xyz);
-            sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
-        }
-        textureStore(hdr, gid.xy, vec4f(sky, 1.0));
+        textureStore(hdr, gid.xy, vec4f(sky_colour(direction), 1.0));
         return;
     }
     let ndc = vec2f(
@@ -1347,7 +1357,8 @@ const SSR: &str = r#"
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var albedo_metal: texture_2d<f32>;
 @group(0) @binding(5) var lit: texture_2d<f32>;
-@group(0) @binding(6) var combined: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var reflected: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var<storage, read> lights: array<Light>;
 
 const SSR_STEPS: u32 = 24u;
 // A ray that passes behind a surface closer than this (in world units) has crossed it.
@@ -1379,14 +1390,12 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
-    // What this pixel shows without any reflection, which every way out writes back unchanged.
-    let base = textureLoad(lit, gid.xy, 0).rgb;
     let strength = post.reflections.x;
     let z = textureLoad(scene_depth, gid.xy, 0);
     let rough = textureLoad(normal_rough, gid.xy, 0).a;
     // Sky, a rough surface, or no reflections asked for: nothing to do.
     if strength <= 0.0 || z <= 0.0 || rough > post.reflections.z {
-        textureStore(combined, gid.xy, vec4f(base, 1.0));
+        textureStore(reflected, gid.xy, vec4f(0.0, 0.0, 0.0, 0.0));
         return;
     }
     let position = world_at(uv, z);
@@ -1395,7 +1404,7 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let ray = reflect(v, n);
     // A ray pointing into the surface cannot reflect anything.
     if dot(ray, n) <= 0.0 {
-        textureStore(combined, gid.xy, vec4f(base, 1.0));
+        textureStore(reflected, gid.xy, vec4f(0.0, 0.0, 0.0, 0.0));
         return;
     }
     let reach = post.reflections.y;
@@ -1424,8 +1433,10 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     if !found {
-        textureStore(combined, gid.xy, vec4f(base, 1.0));
-        return;
+        // Nothing on screen along the ray: what a reflection sees there is the sky, which is a
+        // function of direction, so it needs no capture. This is the fallback Flax and Unreal take
+        // from a captured environment; an analytic sky is exact and costs no memory.
+        hit = sky_colour(ray);
     }
     // Fresnel: a surface facing the eye reflects little, a grazing one reflects a lot. The ray's
     // own length fades it out, so a reflection does not reach across the whole scene.
@@ -1433,7 +1444,25 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let metal = textureLoad(albedo_metal, gid.xy, 0).a;
     let weight = strength * (0.3 + 0.7 * fresnel + 0.5 * metal)
         * (1.0 - clamp(travelled / reach, 0.0, 1.0));
-    textureStore(combined, gid.xy, vec4f(base + hit * weight, 1.0));
+    textureStore(reflected, gid.xy, vec4f(hit * weight, weight));
+}
+"#;
+
+const SSR_ADD: &str = r#"
+@group(0) @binding(0) var lit: texture_2d<f32>;
+@group(0) @binding(1) var reflected: texture_2d<f32>;
+@group(0) @binding(2) var combined: texture_storage_2d<rgba16float, write>;
+
+// What the reflection pass found, added to what the pixel already shows.
+@compute @workgroup_size(8, 8)
+fn ssr_add(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(combined);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let base = textureLoad(lit, gid.xy, 0).rgb;
+    let found = textureLoad(reflected, gid.xy, 0);
+    textureStore(combined, gid.xy, vec4f(base + found.rgb, 1.0));
 }
 "#;
 
@@ -1708,6 +1737,8 @@ const TONEMAP: &str = r#"
 @group(0) @binding(9) var bloom: texture_2d<f32>;
 // Where each pixel was in the previous frame, for the motion debug view.
 @group(0) @binding(10) var velocity: texture_2d<f32>;
+// What each pixel reflects, for the reflection debug view.
+@group(0) @binding(11) var reflected: texture_2d<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -1821,6 +1852,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = grain(color, vec2f(p));
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
+    } else if view.counts.z == 6u {
+        // What the reflection pass found, on its own: black is "nothing reflected".
+        color = textureLoad(reflected, p, 0).rgb;
     } else if view.counts.z == 5u {
         // Motion: grey is still, red and green are motion to the right and upward. The sky counts as
         // still, so this view covers every pixel rather than only the ones a triangle hit.
@@ -2881,7 +2915,8 @@ const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
-const SSR_PARTS: &[&str] = &[PRELUDE, SSR];
+const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR];
+const SSR_ADD_PARTS: &[&str] = &[PRELUDE, SSR_ADD];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2889,9 +2924,9 @@ const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
-const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
-const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
-const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SCENE_SHADOWED];
+const LIGHTING_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, UNSHADOWED];
+const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, SHADOWED];
+const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, SCENE_SHADOWED];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -2900,7 +2935,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 29] = [
+const ALL_PARTS: [&[&str]; 30] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2930,6 +2965,7 @@ const ALL_PARTS: [&[&str]; 29] = [
     MOTION_BLUR_PARTS,
     TAA_PARTS,
     SSR_PARTS,
+    SSR_ADD_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2988,6 +3024,9 @@ pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)
+}
+pub(crate) fn ssr_add(v: Variant) -> Shader {
+    variant(v, SSR_ADD_PARTS)
 }
 pub(crate) fn taa(v: Variant) -> Shader {
     variant(v, TAA_PARTS)

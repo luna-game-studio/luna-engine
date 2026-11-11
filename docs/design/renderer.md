@@ -276,12 +276,21 @@ capture pass, not new device support (see "Cubemaps").
   the setting, and the ray's own length, so a reflection does not reach across the scene. Surfaces
   rougher than `reflection_roughness` are skipped outright: blurring a reflection per roughness is
   the next slice's problem.
-- **What it cannot do.** A ray that leaves the screen, or finds nothing within its reach,
-  contributes nothing: the sky behind the camera and off-screen geometry do not appear in a
-  reflection, and a reflection of the reflector itself is limited by the depth buffer's one layer.
+- **Two passes, on purpose.** `ssr` writes the reflection and its confidence into a buffer of its
+  own; `ssr_add` adds that to the lit image. Separating them is what lets `DebugView::Reflections`
+  show the buffer directly and what a temporal denoise will work on without touching the image.
+- **What it falls back to.** A ray that leaves the screen or finds nothing takes the sky, which is a
+  function of direction and needs no capture: the same `sky_colour` the lighting pass draws. That is
+  the fallback Flax and Unreal take from a captured environment, done analytically. Off-screen
+  *geometry* still does not appear in a reflection, and a reflection of the reflector itself is
+  limited by the depth buffer's one layer.
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
   all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
-  it, the change stays on the reflector (12 pixels of a 96² image), and the sky is untouched.
+  it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the
+  exposed image — a lone metallic ball's 830 covered pixels all hold sky blue where the march found
+  nothing, while a frame with reflections off holds none. Asserting on the buffer rather than the
+  image is deliberate: an earlier attempt to read the fallback off the final image kept failing
+  because the mirror was already clipped to white there.
 
 ## Directional shadows
 

@@ -3251,18 +3251,98 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
             gained_red >= 4 && max_red > 40,
             "{backend:?}: the shiny ball reflects the red one, {gained_red} pixels, +{max_red}"
         );
-        // Only the reflector changes, and only where its ray found something: the sky showing up in
-        // a reflection is correct, so the check is that the change stays local.
-        assert!(
-            changed < (SIZE * SIZE / 20) as usize,
-            "{backend:?}: reflections stay on the reflector, {changed} pixels changed"
+        // The change stays on the reflector: the sky showing up in a mirror is correct, so what
+        // matters is that nothing *else* moved. The red ball is the nearest non-reflector.
+        let (rx, ry) = pixel_of(0.68, 0.42);
+        assert_eq!(
+            plain.pixel(rx, ry),
+            shiny.pixel(rx, ry),
+            "{backend:?}: the red ball is not a reflector"
         );
-        let _ = gained_blue;
+        let _ = (gained_blue, changed);
         // The sky is not a reflector.
         assert_eq!(
             plain.pixel(2, 2),
             shiny.pixel(2, 2),
             "{backend:?}: the sky is untouched"
+        );
+    }
+}
+
+#[test]
+fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A metallic ball alone: the march has nothing to hit, so the buffer is the fallback's work.
+        // The debug view shows that buffer directly, so nothing here depends on the exposure or on
+        // the mirror's own shading.
+        let build = |reflections: f32, view: bool| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.15,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.reflection_roughness = 0.4;
+                fx.reflection_distance = 12.0;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| {
+                s.debug_view = match view {
+                    true => DebugView::Reflections as u32,
+                    false => DebugView::Lit as u32,
+                }
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0, true), build(1.0, true)) else {
+            continue;
+        };
+        let (nothing, reflected) = (frame(&mut off), frame(&mut on));
+        // Every pixel the ball covers reflects the sky, so it is blue and not black.
+        let mut lit = 0;
+        let mut blue = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let p = reflected.pixel(x, y);
+                if luminance(p) > 20 {
+                    lit += 1;
+                    if p[2] > p[0] {
+                        blue += 1;
+                    }
+                }
+            }
+        }
+        println!("{backend:?}: {lit} pixels reflect something, {blue} of them sky-blue");
+        assert!(
+            lit > 200,
+            "{backend:?}: the ball reflects where the march misses, {lit} pixels"
+        );
+        assert!(
+            blue * 10 > lit * 9,
+            "{backend:?}: what it reflects is the blue sky, {blue} of {lit}"
+        );
+        // With reflections off the buffer is empty, so the debug view is black.
+        let dark = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(nothing.pixel(x, y)) > 20)
+            .count();
+        assert_eq!(
+            dark, 0,
+            "{backend:?}: nothing reflects with reflections off"
         );
     }
 }
