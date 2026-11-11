@@ -312,3 +312,13 @@ fn async_readback_does_not_wait() {
 fn rewrites_land_in_order_with_earlier_submits() {
     on_gpu(conformance::rewrites_land_in_order_with_earlier_submits);
 }
+
+#[test]
+fn cube_texture_honours_a_cube_view() {
+    on_gpu(conformance::cube_texture_honours_a_cube_view);
+}
+
+#[test]
+fn cube_view_is_sampled_by_direction() {
+    on_gpu(conformance::cube_view_is_sampled_by_direction);
+}

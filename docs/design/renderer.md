@@ -216,8 +216,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
 - **Not here, and what each waits for.** Motion blur, screen-space reflections, temporal or SMAA
   anti-aliasing and upscaling all need one thing this renderer does not have: per-object motion
-  vectors plus a history buffer. Lens flares and colour-grading LUTs need a cubemap path and a 3D
-  LUT texture path. Prefiltered sky light, light probes, lightmaps, DDGI and volumetric fog replace
+  vectors plus a history buffer. Lens flares need a cubemap *renderer* feature (the RHI has cube
+  textures and cube views — see "Cubemaps" below), and colour-grading LUTs a 3D LUT texture path. Prefiltered sky light, light probes, lightmaps, DDGI and volumetric fog replace
   the body of `indirect` (below) and the sky shader, and need a probe or environment-capture system.
   Transparency, decals, particles, terrain and water are each a pass plus a data model rather than a
   variation of one that exists.
@@ -244,11 +244,25 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   and a screen-space bounce replace its body, and light probes would sit inside it. No call site
   changes.
 
+## Cubemaps
+
+`crates/luna-rhi` (conformance: `cube_texture_honours_a_cube_view`, `cube_view_is_sampled_by_direction`).
+
+A cube is a six-layer 2D texture with a `ViewDimension::Cube` view; there is no separate cube
+texture type, which is what both wgpu and Vulkan do underneath. Checked on wgpu and Vulkan: six
+layers can be created, written face by face, viewed as a cube, and sampled by direction in a compute
+shader (`texture_cube<f32>` with `textureSampleLevel`), and each direction reads its own face.
+
+What is *not* there is a renderer feature that uses one: there is no probe component, no capture
+pass, no prefiltered mip chain and no sky cubemap. So the device support for reflections captures,
+lens flares and a prefiltered sky exists; the renderer work is what those three wait on.
+
 ## Reflections
 
 `crates/luna-renderer/src/gpu.rs` and the `ssr` pass in `src/shaders.rs` (ticket "screen-space
 reflections in one march, resolve and combine pass"), the screen-space half of Flax's reflection
-family — `ReflectionsPass` (cubemap probes) is the other half and waits on a cubemap path.
+family — `ReflectionsPass` (cubemap probes) is the other half and needs a probe component plus a
+capture pass, not new device support (see "Cubemaps").
 
 - **One pass.** Flax splits stochastic SSR into ray trace, resolve, temporal blur and combine. A
   deterministic march leaves no noise to resolve, so it needs none of that: the pass marches, samples

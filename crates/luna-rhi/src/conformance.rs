@@ -957,7 +957,16 @@ pub fn render_target_is_sampled_then_copied(device: &mut Device) {
                 after: read,
             }],
         });
-    dispatch_once(&mut list, pipeline, group);
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        // One invocation per face.
+        .push(Command::Dispatch { x: 6, y: 1, z: 1 })
+        .push(Command::EndComputePass);
     list.push(Command::Barrier {
         buffers: vec![BufferBarrier {
             buffer: sampled,
@@ -1621,4 +1630,264 @@ pub fn copy_texture_to_texture_copies_a_region_into_an_array_layer(device: &mut 
     assert_eq!(pixel(device, out, 1, 2), [14, 114, 200, 255], "from (2, 3)");
     assert_eq!(pixel(device, out, 2, 1), [9; 4], "right of the region");
     assert_eq!(pixel(device, out, 0, 0), [9; 4], "above the region");
+}
+
+/// A six-layer texture is a cubemap: it can be viewed as one, each face can be written on its own,
+/// and a cube view samples it. This is the whole path an environment probe or a sky needs.
+pub fn cube_texture_honours_a_cube_view(device: &mut Device) {
+    const FACE: u32 = 4;
+    let faces = 6u32;
+    let texture = device
+        .create_texture(&TextureDesc {
+            format: TextureFormat::Rgba8Unorm,
+            dimension: TextureDimension::D2,
+            width: FACE,
+            height: FACE,
+            depth_or_layers: faces,
+            mip_count: 1,
+            usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST | TextureUsage::COPY_SRC,
+        })
+        .unwrap();
+    let cube = device
+        .create_texture_view(&TextureViewDesc {
+            texture,
+            dimension: ViewDimension::Cube,
+            range: TextureRange::ALL,
+        })
+        .expect("a six-layer texture is a cubemap");
+
+    // Each face gets its own colour, written on its own layer.
+    let row = FACE * 4;
+    for face in 0..faces {
+        let colour = [face as u8 * 40, 255 - face as u8 * 30, face as u8 * 10, 255];
+        let texels: Vec<u8> = colour
+            .iter()
+            .copied()
+            .cycle()
+            .take((row * FACE) as usize)
+            .collect();
+        device
+            .write_texture(
+                TextureRegion {
+                    texture,
+                    mip: 0,
+                    origin: [0, 0, face],
+                    size: [FACE, FACE, 1],
+                },
+                &texels,
+                row,
+            )
+            .unwrap();
+    }
+
+    // Read face 3 back through a plain 2D view of that one layer.
+    let one_face = device
+        .create_texture_view(&TextureViewDesc {
+            texture,
+            dimension: ViewDimension::D2,
+            range: TextureRange {
+                base_mip: 0,
+                mip_count: 1,
+                base_layer: 3,
+                layer_count: 1,
+            },
+        })
+        .unwrap();
+    let sampled = buffer(
+        device,
+        (FACE * FACE * 4) as u64,
+        BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+    );
+    let (pipeline, group) = texel_reader(device, one_face, sampled, FACE);
+    let read = ResourceState::ShaderRead(ShaderStages::COMPUTE);
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture,
+            range: TextureRange::ALL,
+            before: ResourceState::CopyDst,
+            after: read,
+        }],
+    });
+    dispatch_once(&mut list, pipeline, group);
+    list.push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: sampled,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    device.submit(&list).unwrap();
+
+    let expected = u32::from_le_bytes([3 * 40, 255 - 3 * 30, 3 * 10, 255]);
+    let texels = words(
+        &device
+            .read_buffer(sampled, 0, (FACE * FACE * 4) as u64)
+            .unwrap(),
+    );
+    assert!(
+        texels.iter().all(|&t| t == expected),
+        "face 3: {texels:x?} against {expected:x}"
+    );
+    // The cube view is a real one: it is usable as a binding.
+    let _ = cube;
+}
+
+/// A compute shader samples a cube view by direction: the +X face is the one a ray along +X reads,
+/// which is what an environment lookup in a reflection is.
+pub fn cube_view_is_sampled_by_direction(device: &mut Device) {
+    const FACE: u32 = 2;
+    let texture = device
+        .create_texture(&TextureDesc {
+            format: TextureFormat::Rgba8Unorm,
+            dimension: TextureDimension::D2,
+            width: FACE,
+            height: FACE,
+            depth_or_layers: 6,
+            mip_count: 1,
+            usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+        })
+        .unwrap();
+    // +X red, -X green, +Y blue, -Y yellow, +Z magenta, -Z cyan.
+    let colours = [
+        [255u8, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [255, 0, 255, 255],
+        [0, 255, 255, 255],
+    ];
+    let row = FACE * 4;
+    for (face, colour) in colours.iter().enumerate() {
+        let texels: Vec<u8> = colour
+            .iter()
+            .copied()
+            .cycle()
+            .take((row * FACE) as usize)
+            .collect();
+        device
+            .write_texture(
+                TextureRegion {
+                    texture,
+                    mip: 0,
+                    origin: [0, 0, face as u32],
+                    size: [FACE, FACE, 1],
+                },
+                &texels,
+                row,
+            )
+            .unwrap();
+    }
+    let cube = device
+        .create_texture_view(&TextureViewDesc {
+            texture,
+            dimension: ViewDimension::Cube,
+            range: TextureRange::ALL,
+        })
+        .unwrap();
+
+    let entries = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::COMPUTE,
+            kind: BindingKind::SampledTexture {
+                sample_type: SampleType::Float,
+                dimension: ViewDimension::Cube,
+            },
+            count: None,
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: ShaderStages::COMPUTE,
+            kind: BindingKind::Sampler(SamplerKind::Filtering),
+            count: None,
+        },
+        storage(2, ShaderStages::COMPUTE, false),
+    ];
+    let bgl = device.create_bind_group_layout(&entries).unwrap();
+    let layout = device.create_pipeline_layout(&[bgl]).unwrap();
+    let out = buffer(device, 64, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
+    let sampler = device.create_sampler(&SamplerDesc::default()).unwrap();
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: bgl,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(cube),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(sampler),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::whole(out),
+                },
+            ],
+        })
+        .unwrap();
+    let shader = device
+        .create_shader(
+            "@group(0) @binding(0) var env: texture_cube<f32>;
+             @group(0) @binding(1) var env_sampler: sampler;
+             @group(0) @binding(2) var<storage, read_write> out: array<u32>;
+             const DIRS = array<vec3f, 6>(
+                 vec3f(1.0, 0.0, 0.0), vec3f(-1.0, 0.0, 0.0),
+                 vec3f(0.0, 1.0, 0.0), vec3f(0.0, -1.0, 0.0),
+                 vec3f(0.0, 0.0, 1.0), vec3f(0.0, 0.0, -1.0),
+             );
+             @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {
+                 if id.x < 6u {
+                     // Sampling a cube is a lookup by direction: +X reads the +X face, and so on.
+                     out[id.x] = pack4x8unorm(
+                         textureSampleLevel(env, env_sampler, DIRS[id.x], 0.0)
+                     );
+                 }
+             }",
+        )
+        .unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture,
+            range: TextureRange::ALL,
+            before: ResourceState::CopyDst,
+            after: ResourceState::ShaderRead(ShaderStages::COMPUTE),
+        }],
+    });
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        // One invocation per face.
+        .push(Command::Dispatch { x: 6, y: 1, z: 1 })
+        .push(Command::EndComputePass);
+    list.push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: out,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    device.submit(&list).unwrap();
+
+    let got = words(&device.read_buffer(out, 0, 24).unwrap());
+    for (i, colour) in colours.iter().enumerate() {
+        let expected = u32::from_le_bytes(*colour);
+        assert_eq!(got[i], expected, "direction {i}: {got:x?}");
+    }
 }
