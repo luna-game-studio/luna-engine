@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Screen-Space Reflection**:
+What a shiny surface shows, found by marching its reflected view ray through the depth buffer and sampling the lit image at the crossing. Cannot show what is off screen or behind the camera; `reflection_roughness` is the cutoff below which a surface reflects at all.
+_Avoid_: Mirror (that is the exact case), env map
+
 **Temporal Anti-Aliasing**:
 `antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is clamped to the new frame's neighbourhood and dropped where the pixel moved far, so it never smears a ghost behind a silhouette.
 _Avoid_: TAA pass (it is a mode), accumulation buffer

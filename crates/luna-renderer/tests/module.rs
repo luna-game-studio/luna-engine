@@ -1180,3 +1180,33 @@ fn temporal_anti_aliasing_records_its_resolve_between_bloom_and_tonemap() {
         "off again: the frame it was"
     );
 }
+
+#[test]
+fn reflections_record_one_pass_between_lighting_and_the_tonemap() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p == "ssr"));
+    post_fx(&mut app).reflections = 1.0;
+    app.update();
+    let with = live_passes(&mut app);
+    let ssr = with
+        .iter()
+        .position(|p| p == "ssr")
+        .expect("a reflection pass");
+    assert!(
+        with.iter().position(|p| p == "lighting").unwrap() < ssr,
+        "it reflects the lit image: {with:?}"
+    );
+    assert!(
+        with.iter().position(|p| p == "tonemap").unwrap() > ssr,
+        "{with:?}"
+    );
+    assert_eq!(with.iter().filter(|p| *p == "ssr").count(), 1);
+    post_fx(&mut app).reflections = 0.0;
+    app.update();
+    assert_eq!(
+        live_passes(&mut app),
+        without,
+        "off again: the frame it was"
+    );
+}

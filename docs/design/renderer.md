@@ -244,6 +244,31 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   and a screen-space bounce replace its body, and light probes would sit inside it. No call site
   changes.
 
+## Reflections
+
+`crates/luna-renderer/src/gpu.rs` and the `ssr` pass in `src/shaders.rs` (ticket "screen-space
+reflections in one march, resolve and combine pass"), the screen-space half of Flax's reflection
+family — `ReflectionsPass` (cubemap probes) is the other half and waits on a cubemap path.
+
+- **One pass.** Flax splits stochastic SSR into ray trace, resolve, temporal blur and combine. A
+  deterministic march leaves no noise to resolve, so it needs none of that: the pass marches, samples
+  and adds, and writes the sum. The trade is banding instead of noise, which is what the next slice
+  (stochastic rays plus the TAA history machinery) is for.
+- **What it marches.** From the depth buffer it rebuilds the world position and normal, reflects the
+  view ray and walks it in world space in 24 even steps up to `reflection_distance`, testing each
+  step's screen projection against the depth buffer with a thickness of 0.6 m. A hit samples the lit
+  image bilinearly.
+- **What it weights.** Fresnel (a grazing surface reflects much more than a facing one), metalness,
+  the setting, and the ray's own length, so a reflection does not reach across the scene. Surfaces
+  rougher than `reflection_roughness` are skipped outright: blurring a reflection per roughness is
+  the next slice's problem.
+- **What it cannot do.** A ray that leaves the screen, or finds nothing within its reach,
+  contributes nothing: the sky behind the camera and off-screen geometry do not appear in a
+  reflection, and a reflection of the reflector itself is limited by the depth buffer's one layer.
+- **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
+  all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
+  it, the change stays on the reflector (12 pixels of a 96² image), and the sky is untouched.
+
 ## Directional shadows
 
 `crates/luna-renderer/src/gpu.rs`, sharing the fitting code with the debug overlay's shadow map

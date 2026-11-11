@@ -160,8 +160,9 @@ pub(crate) struct GpuBuffer {
 }
 
 /// Smallest buffer size: a storage binding must hold at least one element of the array the
-/// shader declares, also while its pool is empty.
-pub(crate) const MIN_BUFFER_SIZE: u64 = 256;
+/// shader declares, also while its pool is empty. The post-process block is the biggest struct any
+/// shader binds whole, so this follows it.
+pub(crate) const MIN_BUFFER_SIZE: u64 = 288;
 
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
@@ -817,6 +818,8 @@ struct Pipelines {
     motion_blur: Compute,
     /// The temporal anti-aliasing resolve.
     taa: Compute,
+    /// Screen-space reflections.
+    ssr: Compute,
     tonemap: Render,
 }
 
@@ -1132,6 +1135,21 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rg32Float),
                 ],
             )?,
+            ssr: compute(
+                device,
+                v,
+                shaders::ssr,
+                "ssr",
+                &[
+                    UNIFORM,
+                    READ,
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::Rgba16Float),
+                ],
+            )?,
             taa: compute(
                 device,
                 v,
@@ -1344,8 +1362,11 @@ pub(crate) struct PostFxGpu {
     pub fog: [f32; 4],
     /// Fog colour, and the strength of the sky's indirect light.
     pub fog_color: [f32; 4],
-    /// Motion blur strength (0 turns it off), its longest smear in pixels, unused, unused.
+    /// Motion blur strength (0 turns it off), its longest smear in pixels, whether the temporal
+    /// history is valid, how much of it to keep.
     pub motion: [f32; 4],
+    /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at.
+    pub reflections: [f32; 4],
 }
 
 impl PostFxGpu {
@@ -1451,6 +1472,12 @@ impl PostFxGpu {
                 // Whether the resolve has a history to read, and how much of it to keep.
                 history as u8 as f32,
                 TAA_HISTORY,
+            ],
+            reflections: [
+                s.reflections.clamp(0.0, 1.0),
+                s.reflection_distance.max(0.1),
+                s.reflection_roughness.clamp(0.0, 1.0),
+                0.0,
             ],
         }
     }
@@ -4242,9 +4269,48 @@ impl Gpu {
             strands.add_pass(g, binder, view, lights, hdr, depth, imports);
         }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
+        let mut scene_hdr = hdr;
+        // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
+        // and add what it finds to the lit image.
+        if plan.fx_settings.reflections > 0.0 {
+            let combined = g.create_texture(
+                "hdr_ssr",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = scene_hdr;
+            g.add_pass("ssr", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::StorageRead(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(normal, Access::Sampled(CS))
+                .texture(albedo, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
+                .texture(combined, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    res.push(tex(ctx, depth)?);
+                    res.push(tex(ctx, normal)?);
+                    res.push(tex(ctx, albedo)?);
+                    res.push(tex(ctx, source)?);
+                    res.push(tex(ctx, combined)?);
+                    ctx.push(Command::SetComputePipeline(p.ssr.1));
+                    binder.bind(ctx, p.ssr.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            scene_hdr = combined;
+        }
+
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.
-        let mut scene_hdr = hdr;
         if plan.fx_settings.dof_blur > 0.0 {
             let blurred = g.create_texture(
                 "hdr_dof",

@@ -91,6 +91,9 @@ component! {
         pub motion_vectors: u32,
         pub motion_blur: f32,
         pub motion_blur_max: f32,
+        pub reflections: f32,
+        pub reflection_distance: f32,
+        pub reflection_roughness: f32,
     }
 }
 
@@ -156,8 +159,11 @@ impl PostFxSettings {
     pub const MOTION_VECTORS: u64 = 1 << 57;
     pub const MOTION_BLUR: u64 = 1 << 58;
     pub const MOTION_BLUR_MAX: u64 = 1 << 59;
+    pub const REFLECTIONS: u64 = 1 << 60;
+    pub const REFLECTION_DISTANCE: u64 = 1 << 61;
+    pub const REFLECTION_ROUGHNESS: u64 = 1 << 62;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 60;
+    pub const FIELD_COUNT: u32 = 63;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -226,6 +232,9 @@ impl PostFxSettings {
         motion_vectors: 0,
         motion_blur: 0.0,
         motion_blur_max: 24.0,
+        reflections: 0.0,
+        reflection_distance: 8.0,
+        reflection_roughness: 0.3,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -303,6 +312,9 @@ impl PostFxSettings {
             "motion_vectors": self.motion_vectors,
             "motion_blur": self.motion_blur,
             "motion_blur_max": self.motion_blur_max,
+            "reflections": self.reflections,
+            "reflection_distance": self.reflection_distance,
+            "reflection_roughness": self.reflection_roughness,
         })
     }
 }
@@ -564,6 +576,9 @@ impl PostFxSettings {
             ao_radius => AO_RADIUS,
             motion_blur => MOTION_BLUR,
             motion_blur_max => MOTION_BLUR_MAX,
+            reflections => REFLECTIONS,
+            reflection_distance => REFLECTION_DISTANCE,
+            reflection_roughness => REFLECTION_ROUGHNESS,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

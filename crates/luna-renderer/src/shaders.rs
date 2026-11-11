@@ -82,8 +82,11 @@ struct PostFx {
     fog: vec4f,
     // fog colour, and the strength of the sky's indirect light
     fog_color: vec4f,
-    // motion blur strength (0 turns it off), its longest smear in pixels, unused, unused
+    // motion blur strength (0 turns it off), its longest smear in pixels, whether the
+    // temporal history is valid, how much of it to keep
     motion: vec4f,
+    // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, unused
+    reflections: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -1334,6 +1337,103 @@ fn main(@builtin(workgroup_id) block: vec3u) {
         atomicAdd(&measured[0], u32(average * 1024.0));
         atomicAdd(&measured[1], count);
     }
+}
+"#;
+
+const SSR: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(2) var scene_depth: texture_depth_2d;
+@group(0) @binding(3) var normal_rough: texture_2d<f32>;
+@group(0) @binding(4) var albedo_metal: texture_2d<f32>;
+@group(0) @binding(5) var lit: texture_2d<f32>;
+@group(0) @binding(6) var combined: texture_storage_2d<rgba16float, write>;
+
+const SSR_STEPS: u32 = 24u;
+// A ray that passes behind a surface closer than this (in world units) has crossed it.
+const SSR_THICKNESS: f32 = 0.6;
+
+fn world_at(uv: vec2f, z: f32) -> vec3f {
+    let h = view.world_from_clip * vec4f(vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0), z, 1.0);
+    return h.xyz / h.w;
+}
+
+fn screen_uv(p: vec3f) -> vec2f {
+    let c = view.clip_from_world * vec4f(p, 1.0);
+    return vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+}
+
+fn fetch_lit(uv: vec2f) -> vec3f {
+    let size = vec2i(textureDimensions(lit));
+    let p = clamp(vec2i(uv * vec2f(size) - vec2f(0.5)), vec2i(0), size - vec2i(1));
+    return textureLoad(lit, p, 0).rgb;
+}
+
+// Screen-space reflections: march the reflected view ray through the depth buffer and take what it
+// hits. A ray that leaves the screen, or finds nothing within its reach, contributes nothing — the
+// limitation this family's next slice is for.
+@compute @workgroup_size(8, 8)
+fn ssr(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(scene_depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
+    // What this pixel shows without any reflection, which every way out writes back unchanged.
+    let base = textureLoad(lit, gid.xy, 0).rgb;
+    let strength = post.reflections.x;
+    let z = textureLoad(scene_depth, gid.xy, 0);
+    let rough = textureLoad(normal_rough, gid.xy, 0).a;
+    // Sky, a rough surface, or no reflections asked for: nothing to do.
+    if strength <= 0.0 || z <= 0.0 || rough > post.reflections.z {
+        textureStore(combined, gid.xy, vec4f(base, 1.0));
+        return;
+    }
+    let position = world_at(uv, z);
+    let n = normalize(textureLoad(normal_rough, gid.xy, 0).xyz);
+    let v = normalize(position - view.eye.xyz);
+    let ray = reflect(v, n);
+    // A ray pointing into the surface cannot reflect anything.
+    if dot(ray, n) <= 0.0 {
+        textureStore(combined, gid.xy, vec4f(base, 1.0));
+        return;
+    }
+    let reach = post.reflections.y;
+    var hit = vec3f(0.0);
+    var found = false;
+    var travelled = 0.0;
+    for (var i = 1u; i <= SSR_STEPS; i++) {
+        // Even steps in world space: a fixed count covering the whole reach.
+        let t = reach * f32(i) / f32(SSR_STEPS);
+        let sample = position + ray * t;
+        let suv = screen_uv(sample);
+        if any(suv < vec2f(0.0)) || any(suv >= vec2f(1.0)) {
+            break;
+        }
+        let scene_z = textureLoad(scene_depth, vec2i(suv * vec2f(size)), 0);
+        if scene_z <= 0.0 {
+            continue;
+        }
+        let scene = world_at(suv, scene_z);
+        // The depth buffer's surface at that screen place is in front of the ray: it crossed it.
+        if length(scene - view.eye.xyz) < length(sample - view.eye.xyz) - SSR_THICKNESS {
+            hit = fetch_lit(suv);
+            found = true;
+            travelled = t;
+            break;
+        }
+    }
+    if !found {
+        textureStore(combined, gid.xy, vec4f(base, 1.0));
+        return;
+    }
+    // Fresnel: a surface facing the eye reflects little, a grazing one reflects a lot. The ray's
+    // own length fades it out, so a reflection does not reach across the whole scene.
+    let fresnel = pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 5.0);
+    let metal = textureLoad(albedo_metal, gid.xy, 0).a;
+    let weight = strength * (0.3 + 0.7 * fresnel + 0.5 * metal)
+        * (1.0 - clamp(travelled / reach, 0.0, 1.0));
+    textureStore(combined, gid.xy, vec4f(base + hit * weight, 1.0));
 }
 "#;
 
@@ -2781,6 +2881,7 @@ const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
+const SSR_PARTS: &[&str] = &[PRELUDE, SSR];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2799,7 +2900,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 28] = [
+const ALL_PARTS: [&[&str]; 29] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2828,6 +2929,7 @@ const ALL_PARTS: [&[&str]; 28] = [
     VELOCITY_PARTS,
     MOTION_BLUR_PARTS,
     TAA_PARTS,
+    SSR_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2883,6 +2985,9 @@ pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     variant(v, LIGHTING_SCENE_SHADOWED_PARTS)
+}
+pub(crate) fn ssr(v: Variant) -> Shader {
+    variant(v, SSR_PARTS)
 }
 pub(crate) fn taa(v: Variant) -> Shader {
     variant(v, TAA_PARTS)

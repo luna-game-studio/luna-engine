@@ -3162,3 +3162,107 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
         );
     }
 }
+
+#[test]
+fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |reflections: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let shiny = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.15,
+                ..Material::default()
+            };
+            let red = Material {
+                base_color: [0.9, 0.1, 0.1, 1.0],
+                metallic: 0.0,
+                roughness: 0.8,
+                ..Material::default()
+            };
+            // The shiny ball on the left, the red one just behind and to its right, so the shiny
+            // one's right shoulder faces the red ball.
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                shiny,
+                Transform::from_translation([-0.7, 0.0, 0.0]),
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((red,));
+            app.registry.spawn((
+                Transform::from_translation([0.55, -0.1, -1.1]),
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.reflection_roughness = 0.4;
+                fx.reflection_distance = 12.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (plain, shiny) = (frame(&mut off), frame(&mut on));
+        // The shiny ball's right shoulder: the pixels that gained red.
+        let mut gained_red = 0;
+        let mut gained_blue = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let (a, b) = (plain.pixel(x, y), shiny.pixel(x, y));
+                let (r0, g0, b0) = (i32::from(a[0]), i32::from(a[1]), i32::from(a[2]));
+                let (r1, g1, b1) = (i32::from(b[0]), i32::from(b[1]), i32::from(b[2]));
+                let _ = g0;
+                let _ = g1;
+                if r1 > r0 + 12 && r1 > b1 + 8 {
+                    gained_red += 1;
+                }
+                if b1 > b0 + 12 && b1 > r1 + 8 {
+                    gained_blue += 1;
+                }
+            }
+        }
+        let max_red = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .map(|(x, y)| i32::from(shiny.pixel(x, y)[0]) - i32::from(plain.pixel(x, y)[0]))
+            .max()
+            .unwrap();
+        let changed = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| shiny.pixel(x, y) != plain.pixel(x, y))
+            .count();
+        println!(
+            "{backend:?}: {gained_red} pixels gained red, {gained_blue} gained blue, max +{max_red}, \
+             {changed} changed"
+        );
+        // A ball is a mirror only near its silhouette, and the neighbour is small, so the reflection
+        // is a handful of pixels — but they are strongly red.
+        assert!(
+            gained_red >= 4 && max_red > 40,
+            "{backend:?}: the shiny ball reflects the red one, {gained_red} pixels, +{max_red}"
+        );
+        // Only the reflector changes, and only where its ray found something: the sky showing up in
+        // a reflection is correct, so the check is that the change stays local.
+        assert!(
+            changed < (SIZE * SIZE / 20) as usize,
+            "{backend:?}: reflections stay on the reflector, {changed} pixels changed"
+        );
+        let _ = gained_blue;
+        // The sky is not a reflector.
+        assert_eq!(
+            plain.pixel(2, 2),
+            shiny.pixel(2, 2),
+            "{backend:?}: the sky is untouched"
+        );
+    }
+}
