@@ -1,15 +1,17 @@
-# Directional shadows are two cascades of the same map
+# Directional shadows split the range into four cascades
 
 One shadow map fitted to the whole range has to serve two jobs it cannot both do: be sharp where
 the camera's own geometry is, and still reach the hillside behind it. Widening `shadow_distance`
 coarsens every texel; narrowing it drops the distance. Cascaded shadow maps are the standard answer
 and Flax splits the same light the same way.
 
-The split is the cheapest one that changes what a viewer sees: **two cascades, each the map the
-renderer already had**, fitted to half the range. The near half is then twice as dense as before,
-and the far half keeps exactly the density the single map used to give the whole range — so nothing
-gets worse, and the near field gets better. Four cascades would be denser still, and that is the
-next ticket rather than this one, because two is the smallest change that proves the mechanism.
+The split is the cheapest one that changes what a viewer sees: **four cascades, each the map the
+renderer already had**, fitted to an eighth, a quarter, a half and all of the range. Each boundary
+is a fraction of the range, so each cascade covers twice the distance of the one before it and is
+half as dense. The first is then eight times denser than the single map was, and the last keeps
+exactly the density that map gave the whole range — so nothing gets worse, and the near field gets
+much better. Two cascades proved the mechanism first and are what this document was written for;
+four is the same rule with a longer ladder, and the arithmetic is the only thing that changed.
 
 Three details are load-bearing.
 
@@ -24,9 +26,10 @@ Three details are load-bearing.
 - **The pixel picks its cascade by distance from the eye**, which is what the split is expressed in.
   Expressing the split in the light's depth instead would need a different number per light
   direction and would not match the number the fit was built from.
-- **Each cascade draws through its own entry point.** Both matrices already ride in the view
-  uniform, so the far map needs no binding of its own: `shadow_vs` projects with the near transform
-  and `shadow_far_vs` with the far one, and each pass sets its own pipeline. The alternative, the
+- **Every cascade draws through its own entry point.** All four matrices ride in the view uniform,
+  so no map needs a binding of its own: `shadow_vs`, `shadow_far_vs`, `shadow_c2_vs` and
+  `shadow_c3_vs` each project with their own cascade's transform, and each pass sets its own
+  pipeline. The alternative, the
   pass swapping a per-cascade uniform between two draws in one command list, is the thing this
   renderer cannot do — a resource's contents are fixed once recording starts. A first attempt that
   put the two transforms behind one uniform drew the far map with the near transform and left

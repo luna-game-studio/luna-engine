@@ -72,6 +72,10 @@ struct ViewGpu {
     scene_shadow: [f32; 4],
     scene_shadow_far_from_world: [f32; 16],
     scene_shadow_far: [f32; 4],
+    scene_shadow_c2_from_world: [f32; 16],
+    scene_shadow_c2: [f32; 4],
+    scene_shadow_c3_from_world: [f32; 16],
+    scene_shadow_c3: [f32; 4],
     scene_shadow_split: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
@@ -657,12 +661,17 @@ impl ViewState {
         // The scene's own directional shadow, fitted to what this camera can see: a near cascade over
         // the first half of the range and a far one over the rest, so the near half is twice as dense.
         let reach = fx.shadow_distance.max(cam.near);
-        let split = cascade_split(reach);
+        let split = cascade_splits(reach);
         let scene_shadow = match (fx.shadow_strength > 0.0, common.sun) {
-            (true, Some(sun)) => Some((
-                scene_shadow_view(sun, eye, &clip_from_world, (0.0, split)),
-                scene_shadow_view(sun, eye, &clip_from_world, (split, reach)),
-            )),
+            (true, Some(sun)) => {
+                let mut from = 0.0;
+                let mut cascades = Vec::with_capacity(SHADOW_CASCADES);
+                for to in split {
+                    cascades.push(scene_shadow_view(sun, eye, &clip_from_world, (from, to)));
+                    from = to;
+                }
+                Some(cascades)
+            }
             _ => None,
         };
         self.shadow = scene_shadow.is_some();
@@ -701,13 +710,13 @@ impl ViewState {
                 .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
                 .to_cols_array(),
             shadow: shadow.map_or([0.0; 4], |s| s.params),
-            scene_shadow_from_world: scene_shadow
-                .as_ref()
-                .map_or(Mat4::IDENTITY, |(near, _)| near.shadow_from_world)
+            scene_shadow_from_world: cascade(scene_shadow.as_ref(), 0, |c| c.shadow_from_world)
                 .to_cols_array(),
-            scene_shadow_far_from_world: scene_shadow
-                .as_ref()
-                .map_or(Mat4::IDENTITY, |(_, far)| far.shadow_from_world)
+            scene_shadow_far_from_world: cascade(scene_shadow.as_ref(), 1, |c| c.shadow_from_world)
+                .to_cols_array(),
+            scene_shadow_c2_from_world: cascade(scene_shadow.as_ref(), 2, |c| c.shadow_from_world)
+                .to_cols_array(),
+            scene_shadow_c3_from_world: cascade(scene_shadow.as_ref(), 3, |c| c.shadow_from_world)
                 .to_cols_array(),
             jitter: [
                 jitter.x,
@@ -727,24 +736,12 @@ impl ViewState {
                 common.ambient.z,
                 fx.sky_ambient.max(0.0),
             ],
-            scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |(near, _)| {
-                [
-                    fx.shadow_strength.clamp(0.0, 1.0),
-                    0.0,
-                    near.texel,
-                    fx.shadow_bias.max(0.0),
-                ]
-            }),
-            scene_shadow_far: scene_shadow.as_ref().map_or([0.0; 4], |(_, far)| {
-                [
-                    fx.shadow_strength.clamp(0.0, 1.0),
-                    0.0,
-                    far.texel,
-                    fx.shadow_bias.max(0.0),
-                ]
-            }),
+            scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx),
+            scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx),
+            scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx),
+            scene_shadow_c3: shadow_params(scene_shadow.as_ref(), 3, fx),
             scene_shadow_split: match scene_shadow.is_some() {
-                true => [split, 0.0, 0.0, 0.0],
+                true => split,
                 false => [0.0; 4],
             },
         };
@@ -947,6 +944,8 @@ struct Pipelines {
     /// The scene's shadow map: depth only, both faces drawn.
     scene_shadow: Render,
     scene_shadow_far: Render,
+    scene_shadow_c2: Render,
+    scene_shadow_c3: Render,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -1193,6 +1192,36 @@ impl Pipelines {
         let instance_cull = [UNIFORM, READ, READ, WRITE, WRITE, WRITE, hzb];
         let instance = |device: &mut Device, entry| {
             compute(device, v, shaders::instance_cull, entry, &instance_cull)
+        };
+        // Every cascade draws the same triangles depth-only; only the entry point differs, because
+        // each one projects with the transform of the cascade it is filling.
+        let shadow = |device: &mut Device, entry| -> Result<Render> {
+            let (module, layout, pipeline_layout) = v.layouts(
+                device,
+                shaders::shadow,
+                ShaderStages::VERTEX,
+                &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+            )?;
+            let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+                layout: pipeline_layout,
+                vertex: ShaderEntry::new(module, entry),
+                vertex_buffers: vec![],
+                fragment: None,
+                color_targets: vec![],
+                primitive: PrimitiveState {
+                    // Every face, so the nearest one to the sun wins the depth test: culling the
+                    // front faces would store the far side of a closed mesh and never shadow
+                    // anything.
+                    cull: CullMode::None,
+                    ..PrimitiveState::default()
+                },
+                depth: Some(DepthState {
+                    format: TextureFormat::Depth32Float,
+                    write: true,
+                    compare: CompareFn::Less,
+                }),
+            })?;
+            Ok((layout, pipeline))
         };
         let raster = |device: &mut Device, cull| {
             render(
@@ -1446,61 +1475,10 @@ impl Pipelines {
                     blend: BlendMode::Alpha,
                 },
             )?,
-            scene_shadow: {
-                let (module, layout, pipeline_layout) = v.layouts(
-                    device,
-                    shaders::shadow,
-                    ShaderStages::VERTEX,
-                    &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
-                )?;
-                let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
-                    layout: pipeline_layout,
-                    vertex: ShaderEntry::new(module, "shadow_vs"),
-                    vertex_buffers: vec![],
-                    fragment: None,
-                    color_targets: vec![],
-                    primitive: PrimitiveState {
-                        // Every face, so the nearest one to the sun wins the depth test: culling
-                        // the front faces would store the far side of a closed mesh and never
-                        // shadow anything.
-                        cull: CullMode::None,
-                        ..PrimitiveState::default()
-                    },
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        write: true,
-                        compare: CompareFn::Less,
-                    }),
-                })?;
-                (layout, pipeline)
-            },
-            scene_shadow_far: {
-                // The same pipeline, drawing the same triangles into the other map: only the entry
-                // point differs, so the far cascade projects with its own transform.
-                let (module, layout, pipeline_layout) = v.layouts(
-                    device,
-                    shaders::shadow,
-                    ShaderStages::VERTEX,
-                    &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
-                )?;
-                let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
-                    layout: pipeline_layout,
-                    vertex: ShaderEntry::new(module, "shadow_far_vs"),
-                    vertex_buffers: vec![],
-                    fragment: None,
-                    color_targets: vec![],
-                    primitive: PrimitiveState {
-                        cull: CullMode::None,
-                        ..PrimitiveState::default()
-                    },
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        write: true,
-                        compare: CompareFn::Less,
-                    }),
-                })?;
-                (layout, pipeline)
-            },
+            scene_shadow: shadow(device, "shadow_vs")?,
+            scene_shadow_far: shadow(device, "shadow_far_vs")?,
+            scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
+            scene_shadow_c3: shadow(device, "shadow_c3_vs")?,
             resolve: compute(
                 device,
                 v,
@@ -1529,8 +1507,9 @@ impl Pipelines {
             lighting: compute(device, v, shaders::lighting, "lighting", &LIGHTING_KINDS)?,
             lighting_scene_shadowed: {
                 let mut kinds = LIGHTING_KINDS.to_vec();
-                kinds.push(sampled(SampleType::Depth));
-                kinds.push(sampled(SampleType::Depth));
+                for _ in 0..SHADOW_CASCADES {
+                    kinds.push(sampled(SampleType::Depth));
+                }
                 compute(
                     device,
                     v,
@@ -1832,10 +1811,65 @@ fn scene_shadow_view(
     crate::debug_draw::shadow_view(sun, corners.into_iter())
 }
 
-/// Where the near cascade ends: half the range, in meters. The split is a fraction of the distance
-/// the shadows reach, so it does not move when geometry enters or leaves the view.
-fn cascade_split(distance: f32) -> f32 {
-    distance * 0.5
+/// How many cascades the scene's directional shadow is split into.
+const SHADOW_CASCADES: usize = 4;
+
+/// One graph pass name per cascade, and the name of the second pass occlusion culling adds. Two
+/// passes of one graph may not share a name.
+const SHADOW_PASS_NAMES: [&str; SHADOW_CASCADES] = [
+    "scene_shadow",
+    "scene_shadow_far",
+    "scene_shadow_c2",
+    "scene_shadow_c3",
+];
+const SHADOW_PASS_NAMES_CULL: [&str; SHADOW_CASCADES] = [
+    "scene_shadow_2",
+    "scene_shadow_far_2",
+    "scene_shadow_c2_2",
+    "scene_shadow_c3_2",
+];
+const SHADOW_MAP_NAMES: [&str; SHADOW_CASCADES] = [
+    "scene_shadow_map",
+    "scene_shadow_map_c1",
+    "scene_shadow_map_c2",
+    "scene_shadow_map_c3",
+];
+
+/// Where each cascade ends, in meters from the eye: an eighth, a quarter, a half and all of the
+/// range, so each one covers twice the distance of the previous one at the same map resolution and
+/// is therefore half as dense. Every boundary is a fraction of the distance the shadows reach, never
+/// of the scene's contents, so nothing crawls when geometry enters or leaves the view.
+fn cascade_splits(distance: f32) -> [f32; SHADOW_CASCADES] {
+    [distance / 8.0, distance / 4.0, distance / 2.0, distance]
+}
+
+/// The `index`-th cascade's view, or the identity while the shadows are off.
+fn cascade(
+    cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
+    index: usize,
+    field: impl Fn(&crate::debug_draw::ShadowView) -> Mat4,
+) -> Mat4 {
+    cascades.map_or(Mat4::IDENTITY, |c| match c.get(index) {
+        Some(c) => field(c),
+        None => Mat4::IDENTITY,
+    })
+}
+
+/// One cascade's uniform lanes: strength, unused, one texel in meters, extra bias.
+fn shadow_params(
+    cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
+    index: usize,
+    fx: &PostFxSettings,
+) -> [f32; 4] {
+    cascades.map_or([0.0; 4], |c| match c.get(index) {
+        Some(c) => [
+            fx.shadow_strength.clamp(0.0, 1.0),
+            0.0,
+            c.texel,
+            fx.shadow_bias.max(0.0),
+        ],
+        None => [0.0; 4],
+    })
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
@@ -4528,34 +4562,35 @@ impl Gpu {
         // The tonemap's debug branch reads it; a frame without one binds a 1 x 1 placeholder so the
         // binding type does not change.
 
-        // The scene's shadow map: the same visible triangles, seen from the sun. Pass 1 clears the
-        // map, pass 2 (which only exists with occlusion culling on) adds to it.
+        // The scene's shadow maps: the same visible triangles, seen from the sun, once per cascade.
+        // Pass 1 of each clears its map, pass 2 (which only exists with occlusion culling on) adds
+        // to it. Each cascade draws through its own entry point, so it projects with the transform
+        // it was fitted to.
         let mut scene_shadow_map = None;
         if state.shadow && plan.fx_settings.shadow_strength > 0.0 {
-            let map = g.create_texture(
-                "scene_shadow_map",
-                TextureDesc::d2(
-                    TextureFormat::Depth32Float,
-                    SHADOW_MAP_SIZE,
-                    SHADOW_MAP_SIZE,
-                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                ),
-            );
-            // The far cascade, at the same resolution over twice the distance.
-            let far_map = g.create_texture(
-                "scene_shadow_map_far",
-                TextureDesc::d2(
-                    TextureFormat::Depth32Float,
-                    SHADOW_MAP_SIZE,
-                    SHADOW_MAP_SIZE,
-                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                ),
-            );
+            let pipelines = [
+                p.scene_shadow,
+                p.scene_shadow_far,
+                p.scene_shadow_c2,
+                p.scene_shadow_c3,
+            ];
+            let mut maps = Vec::with_capacity(SHADOW_CASCADES);
+            for name in SHADOW_MAP_NAMES {
+                maps.push(g.create_texture(
+                    name,
+                    TextureDesc::d2(
+                        TextureFormat::Depth32Float,
+                        SHADOW_MAP_SIZE,
+                        SHADOW_MAP_SIZE,
+                        TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                    ),
+                ));
+            }
             let shadow = |g: &mut RenderGraph<'static>,
                           name: &'static str,
                           offset,
                           second: bool,
-                          far: bool,
+                          pipeline: Render,
                           map| {
                 let load = if second {
                     LoadOp::Load
@@ -4588,12 +4623,8 @@ impl Gpu {
                             ];
                             let res = buffers(ctx, &ids);
                             let buffer = ctx.buffer(args);
-                            let shadow_pass = match far {
-                                true => p.scene_shadow_far,
-                                false => p.scene_shadow,
-                            };
-                            ctx.push(Command::SetRenderPipeline(shadow_pass.1));
-                            binder.bind(ctx, shadow_pass.0, &res)?;
+                            ctx.push(Command::SetRenderPipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
                             ctx.push(if indirect_count {
                                 Command::DrawIndirectCount {
                                     buffer,
@@ -4613,13 +4644,27 @@ impl Gpu {
                         }
                     });
             };
-            shadow(g, "scene_shadow", 0, false, false, map);
-            shadow(g, "scene_shadow_far", 0, false, true, far_map);
-            if f.occlusion {
-                shadow(g, "scene_shadow_2", 64, true, false, map);
-                shadow(g, "scene_shadow_far_2", 64, true, true, far_map);
+            for (index, map) in maps.iter().enumerate() {
+                shadow(
+                    g,
+                    SHADOW_PASS_NAMES[index],
+                    0,
+                    false,
+                    pipelines[index],
+                    *map,
+                );
+                if f.occlusion {
+                    shadow(
+                        g,
+                        SHADOW_PASS_NAMES_CULL[index],
+                        64,
+                        true,
+                        pipelines[index],
+                        *map,
+                    );
+                }
             }
-            scene_shadow_map = Some((map, far_map));
+            scene_shadow_map = Some(maps);
         }
 
         let debug = debug.map(|d| {
@@ -4637,11 +4682,14 @@ impl Gpu {
                 .as_ref()
                 .map_or(p.lighting, |(_, pipeline)| *pipeline),
         };
-        // The scene's own shadows are two cascades; the overlay's map is one, and its pipeline has one
-        // binding for it.
+        // The scene's own shadows are four cascades; the overlay's map is one, and its pipeline has
+        // one binding for it.
         let shadow_map = match scene_shadow_map {
-            Some((near, far)) => Some((near, Some(far))),
-            None => shadow.map(|(map, _)| (map, None)),
+            Some(maps) => Some(maps),
+            None => shadow.and_then(|(map, _)| match scene_shadow_map {
+                Some(_) => None,
+                None => Some(vec![map]),
+            }),
         };
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
@@ -4653,10 +4701,9 @@ impl Gpu {
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
-        if let Some((near, far)) = shadow_map {
-            lighting_pass = lighting_pass.texture(near, Access::Sampled(CS));
-            if let Some(far) = far {
-                lighting_pass = lighting_pass.texture(far, Access::Sampled(CS));
+        if let Some(maps) = &shadow_map {
+            for map in maps {
+                lighting_pass = lighting_pass.texture(*map, Access::Sampled(CS));
             }
         }
         lighting_pass.record({
@@ -4669,10 +4716,9 @@ impl Gpu {
                 res.push(BindingResource::whole(ctx.buffer(lights)));
                 res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                 res.push(tex(ctx, hdr)?);
-                if let Some((near, far)) = shadow_map {
-                    res.push(tex(ctx, near)?);
-                    if let Some(far) = far {
-                        res.push(tex(ctx, far)?);
+                if let Some(maps) = &shadow_map {
+                    for map in maps {
+                        res.push(tex(ctx, *map)?);
                     }
                 }
                 ctx.push(Command::SetComputePipeline(lighting.1));
@@ -5477,7 +5523,7 @@ mod fit_tests {
     use super::*;
 
     #[test]
-    fn the_near_cascade_is_twice_as_dense_as_the_single_map_was() {
+    fn the_first_cascade_is_eight_times_as_dense_as_one_map_over_the_whole_range() {
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
             f32::to_radians(60.0),
             1.0,
@@ -5487,20 +5533,33 @@ mod fit_tests {
         let clip = projection * glam::Mat4::from_translation(-eye);
         let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
         let reach = 40.0;
-        let split = cascade_split(reach);
+        let splits = cascade_splits(reach);
         let whole = scene_shadow_view(sun, eye, &clip, (0.0, reach));
-        let near = scene_shadow_view(sun, eye, &clip, (0.0, split));
-        let far = scene_shadow_view(sun, eye, &clip, (split, reach));
-        // Half the distance in the same map: a texel covers half as much ground.
+        let mut from = 0.0;
+        let mut texels = vec![];
+        for to in splits {
+            texels.push(scene_shadow_view(sun, eye, &clip, (from, to)).texel);
+            from = to;
+        }
+        // The first cascade covers an eighth of the range in the same map: a texel covers an eighth
+        // as much ground, which is the whole reason for splitting.
         assert!(
-            near.texel * 1.9 < whole.texel,
-            "the near cascade covers {:.4} m a texel against the single map's {:.4}",
-            near.texel,
+            texels[0] * 7.5 < whole.texel,
+            "the first cascade covers {:.4} m a texel against the single map's {:.4}",
+            texels[0],
             whole.texel
         );
-        // The two together still reach as far as the single map did, and meet at the split.
-        assert!((split - reach * 0.5).abs() < 1e-3);
-        assert!(far.texel > near.texel, "the far cascade is the coarser one");
+        // Each cascade is twice as long as the one before it, so each is twice as coarse.
+        for i in 1..SHADOW_CASCADES {
+            assert!(
+                texels[i] > texels[i - 1] * 1.9,
+                "cascade {i} covers {:.4} m a texel against {:.4}",
+                texels[i],
+                texels[i - 1]
+            );
+        }
+        // Together they reach exactly as far as the single map did.
+        assert!((splits[SHADOW_CASCADES - 1] - reach).abs() < 1e-3);
     }
 
     #[test]

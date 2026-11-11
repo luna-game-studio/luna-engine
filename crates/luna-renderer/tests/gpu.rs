@@ -2652,12 +2652,13 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
 }
 
 #[test]
-fn a_pair_past_the_split_is_shadowed_by_the_far_cascade_alone() {
+fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The balls sit near five meters out and the range is five, so the split falls at 2.5 and
-        // both are wholly past it: the shadow can only come out of the far map, drawn with the far
-        // transform. With the near transform reaching the far map, nothing lands where it should.
+        // The balls sit near five meters out and the range is five, whose splits fall at 0.625, 1.25
+        // and 2.5, so both are wholly inside the last cascade: the shadow can only come out of that
+        // map, drawn with its own transform. With another cascade's transform reaching it, nothing
+        // lands where it should.
         let build = |strength: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -2708,11 +2709,13 @@ fn a_pair_past_the_split_is_shadowed_by_the_far_cascade_alone() {
 }
 
 #[test]
-fn both_cascades_carry_the_shadow_the_single_map_carried() {
+fn a_pair_inside_any_of_the_four_cascades_carries_the_same_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The same pair of balls, with the range chosen so they fall in the near cascade in one case
-        // and the far one in the other: both halves of the split have to draw the same shadow.
+        // A range of 40 splits at 5, 10, 20 and 40; 20 at 2.5, 5, 10; 10 at 1.25, 2.5, 5; 6 at 0.75,
+        // 1.5 and 3. The balls sit three to four meters out, so those four ranges put the same pair
+        // inside the first, second, third and last cascade in turn. Every one of them has to draw
+        // the shadow, each with its own transform over its own slice of the view.
         let build = |distance: f32, strength: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -2744,38 +2747,23 @@ fn both_cascades_carry_the_shadow_the_single_map_carried() {
             app.update();
             Some(app)
         };
-        // The balls sit three to four meters out, so a range of 30 splits at 15 and a range of 6 at 3:
-        // the pair is wholly inside the near cascade in the first case and wholly inside the far one
-        // in the second, which is what the split has to keep shadowed with half the density.
         let darkened = |a: &Image, b: &Image| {
             (0..SIZE)
                 .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
                 .filter(|&(x, y)| luminance(a.pixel(x, y)) + 25 < luminance(b.pixel(x, y)))
                 .count()
         };
-        let (Some(mut near_on), Some(mut near_off), Some(mut far_on), Some(mut far_off)) = (
-            build(30.0, 1.0),
-            build(30.0, 0.0),
-            build(6.0, 1.0),
-            build(6.0, 0.0),
-        ) else {
-            continue;
-        };
-        let (on, off) = (frame(&mut near_on), frame(&mut near_off));
-        let (far_on, far_off) = (frame(&mut far_on), frame(&mut far_off));
-        let (near_pixels, far_pixels) = (darkened(&on, &off), darkened(&far_on, &far_off));
-        println!(
-            "{backend:?}: {near_pixels} pixels shadowed through the near cascade, {far_pixels} \
-             through the far one"
-        );
-        assert!(
-            near_pixels > 200,
-            "{backend:?}: the near cascade darkens what is behind the ball, {near_pixels} pixels"
-        );
-        assert!(
-            far_pixels > 200,
-            "{backend:?}: the far cascade darkens it too, {far_pixels} pixels"
-        );
+        for (index, distance) in [40.0, 20.0, 10.0, 6.0].into_iter().enumerate() {
+            let (Some(mut on), Some(mut off)) = (build(distance, 1.0), build(distance, 0.0)) else {
+                continue;
+            };
+            let pixels = darkened(&frame(&mut on), &frame(&mut off));
+            println!("{backend:?}: {pixels} pixels shadowed inside cascade {index} of four");
+            assert!(
+                pixels > 200,
+                "{backend:?}: cascade {index} of four draws the shadow, {pixels} pixels"
+            );
+        }
     }
 }
 

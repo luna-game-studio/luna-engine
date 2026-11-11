@@ -314,30 +314,31 @@ capture pass, not new device support (see "Cubemaps").
   nothing records nothing), `shadow_distance` (how far from the eye the map reaches) and
   `shadow_bias` (metres of depth offset). They are `PostFxSettings` fields like the rest, so
   volumes blend them per view.
-- **Two cascades.** One map cannot be sharp near the eye and long at once, so the range is split in
-  half and each half gets the same 2048² map: the near cascade covers `0` to half `shadow_distance`
-  and is therefore twice as dense as a single map over the whole range, and the far cascade covers
-  the rest at the density the single map used to have. The split is a fraction of `shadow_distance`
-  alone, never of the scene's contents, so it does not jump when geometry enters or leaves.
-- **Map.** Two transient 2048² `Depth32Float` per view, fitted by `scene_shadow_view` to the eight
+- **Four cascades.** One map cannot be sharp near the eye and long at once, so the range is split
+  into four and each slice gets the same 2048² map: the cascades end at an eighth, a quarter, a half
+  and all of `shadow_distance`, so each covers twice the distance of the one before it and is half as
+  dense. The first is eight times denser than a single map over the whole range; the last has exactly
+  that map's density. Every boundary is a fraction of `shadow_distance` alone, never of the scene's
+  contents, so nothing jumps when geometry enters or leaves.
+- **Maps.** Four transient 2048² `Depth32Float` per view, fitted by `scene_shadow_view` to the eight
   corners of a slice of the camera frustum: the corners come from `world_from_clip` at z = 1, taken
   along their own rays from the eye at the slice's near and far distances, so an infinite reverse
   projection (whose far plane has no finite corner) fits too. The fitting gives the texels to what
   the camera sees instead of to one object, and each map's depth is 0 nearest the light.
-- **Passes.** `scene_shadow` and `scene_shadow_far`, right after the raster passes and before
-  `lighting`: the same visible triangle list, drawn depth-only from the sun into each cascade's own
-  map. Both matrices already ride in the view uniform, so the far map needs no binding of its own:
-  the near cascade draws through `shadow_vs` and the far one through `shadow_far_vs`, and each pass
-  sets its own pipeline. Swapping a per-cascade uniform between two draws in one command list is not
-  something this renderer can do — a resource's contents are fixed once recording starts — and a
-  first attempt that tried it drew the far map with the near transform. Both faces are drawn so the
-  nearest surface wins the depth test — culling front
-  faces would store the far side of a closed mesh and shadow nothing. When occlusion culling is on
-  each cascade is drawn twice, `scene_shadow`/`scene_shadow_2` and `scene_shadow_far`/
-  `scene_shadow_far_2`, the first pass of each clearing its map. The view uniform carries each
-  cascade's `scene_shadow_from_world` and `scene_shadow` (strength, unused, one texel in metres,
-  extra bias) plus `scene_shadow_split`, where the near cascade ends.
-- **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds both maps after the
+- **Passes.** `scene_shadow`, `scene_shadow_far`, `scene_shadow_c2` and `scene_shadow_c3`, right
+  after the raster passes and before `lighting`: the same visible triangle list, drawn depth-only
+  from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
+  needs a binding of its own: each cascade draws through its own entry point (`shadow_vs`,
+  `shadow_far_vs`, `shadow_c2_vs`, `shadow_c3_vs`) and each pass sets its own pipeline. Swapping a
+  per-cascade uniform between draws in one command list is not something this renderer can do — a
+  resource's contents are fixed once recording starts — and a first attempt that tried it drew the
+  far map with the near transform. Both faces are drawn so the nearest surface wins the depth test
+  — culling front faces would store the far side of a closed mesh and shadow nothing. When occlusion
+  culling is on each cascade is drawn twice, its first pass clearing the map and its second adding
+  to it. The view uniform carries each cascade's `scene_shadow_from_world` and `scene_shadow`
+  (strength, unused, one texel in metres, extra bias) plus `scene_shadow_split`, the distance at
+  which each of the four ends.
+- **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds all four maps after the
   post-FX block, picks the cascade whose range holds the pixel, and scales the first directional
   light by the share of a 4 x 4 texel filter whose casters are not in front of the receiver; outside
   the map, or where no caster wrote depth, it is lit. The
@@ -351,10 +352,13 @@ capture pass, not new device support (see "Cubemaps").
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
   GPU (three backends): a near ball darkens 223 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
-  (no self-shadow acne). For the two cascades: the same pair shadowed with `shadow_distance` 30, which
-  puts it in the near cascade, and 6, which puts it in the far one, gives 224 and 228 pixels — the
-  same shadow at half the density. And a pair wholly past the split is shadowed by the far cascade
-  alone, 136 pixels, which is 11 with the near transform reaching the far map.
+  (no self-shadow acne). For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
+  10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 224,
+  228, 228 and 228 pixels — the same shadow at four densities, each drawn with its own transform. A
+  pair wholly past every split is shadowed by the last cascade alone, 136 pixels, which is 0 with
+  another cascade's transform reaching it. CPU: the first cascade's texel is at least eight times
+  finer than a single map over the whole range, and each cascade is at least twice as coarse as the
+  one before it.
 
 ## Motion vectors
 

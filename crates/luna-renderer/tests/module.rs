@@ -1136,7 +1136,7 @@ fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
 }
 
 #[test]
-fn shadows_add_two_depth_passes_only_while_they_are_on() {
+fn shadows_add_four_depth_passes_only_while_they_are_on() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p.starts_with("scene_shadow")));
@@ -1147,16 +1147,20 @@ fn shadows_add_two_depth_passes_only_while_they_are_on() {
         .iter()
         .position(|p| p == "scene_shadow")
         .expect("a shadow pass");
-    // Two cascades, each drawn by both raster passes.
+    // Four cascades, each cleared by the first raster pass and added to by the second.
     assert_eq!(
-        &with[first..first + 4],
+        &with[first..first + 8],
         [
             "scene_shadow",
-            "scene_shadow_far",
             "scene_shadow_2",
+            "scene_shadow_far",
             "scene_shadow_far_2",
+            "scene_shadow_c2",
+            "scene_shadow_c2_2",
+            "scene_shadow_c3",
+            "scene_shadow_c3_2",
         ],
-        "both cascades repeat for both raster passes"
+        "each cascade clears then adds across both raster passes"
     );
     // The list the pass draws is the one the raster pass just built.
     let raster = with
