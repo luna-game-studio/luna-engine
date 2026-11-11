@@ -1381,6 +1381,13 @@ const LIGHTING: &str = r#"
 @group(0) @binding(7) var<storage, read> decals: array<Decal>;
 @group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
 
+// Which cascade shades a point, and where in the last share of that cascade's range it sits: 0
+// nowhere near the next one, rising to 1 at the split.
+struct Cascade {
+    index: u32,
+    fade: f32,
+}
+
 
 @compute @workgroup_size(8, 8)
 fn lighting(@builtin(global_invocation_id) gid: vec3u) {
@@ -1406,6 +1413,15 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     );
     let h = view.world_from_clip * vec4f(ndc, z, 1.0);
     let position = h.xyz / h.w;
+    // The cascades view: which cascade shades this pixel, and how far into its fade it is. It is
+    // drawn here because this is the pass that knows the world position; the tonemap only sees the
+    // buffers this one leaves behind.
+    if view.counts.z == 7u {
+        let chosen = cascade_of(position);
+        let red = f32(chosen.index) / 3.0;
+        textureStore(hdr, gid.xy, vec4f(red, chosen.fade, 0.0, 1.0));
+        return;
+    }
     var am = textureLoad(albedo_metal, gid.xy, 0);
     let nr = textureLoad(normal_rough, gid.xy, 0);
     let n = normalize(nr.xyz);
@@ -1471,6 +1487,12 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
 const UNSHADOWED: &str = r#"
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     return 1.0;
+}
+
+// A view with no shadow map bound has one cascade and no fade, which is what the debug view then
+// shows.
+fn cascade_of(position: vec3f) -> Cascade {
+    return Cascade(0u, 0.0);
 }
 "#;
 
@@ -1558,26 +1580,64 @@ fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
 
 // The share of the first directional light reaching `position`: the cascade whose range holds the
 // pixel, which is the one fitted to that distance and so the sharpest that reaches it.
-fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+// Which cascade shades a point, by its distance from the eye, and where in the last share of that
+// cascade's range it sits: 0 nowhere near the next one, rising to 1 at the split.
+fn cascade_of(position: vec3f) -> Cascade {
     if view.scene_shadow_split.x <= 0.0 {
-        return cascade_visibility(position, n, 0u);
+        return Cascade(0u, 0.0);
     }
     let from_eye = length(position - view.eye.xyz);
     var index = 3u;
+    var starts = view.scene_shadow_split.z;
     if from_eye <= view.scene_shadow_split.x {
         index = 0u;
+        starts = 0.0;
     } else if from_eye <= view.scene_shadow_split.y {
         index = 1u;
+        starts = view.scene_shadow_split.x;
     } else if from_eye <= view.scene_shadow_split.z {
         index = 2u;
+        starts = view.scene_shadow_split.y;
     }
-    return cascade_visibility(position, n, index);
+    // The last share of a cascade's range -- `scene_shadow.y` of its own length -- fades into the
+    // next one.
+    var ends = view.scene_shadow_split.x;
+    if index == 1u {
+        ends = view.scene_shadow_split.y;
+    } else if index == 2u {
+        ends = view.scene_shadow_split.z;
+    }
+    let share = clamp(view.scene_shadow.y, 0.0, 0.9);
+    if index >= 3u || share <= 0.0 {
+        return Cascade(index, 0.0);
+    }
+    let band = ends - (ends - starts) * share;
+    return Cascade(
+        index,
+        clamp((from_eye - band) / max(ends - band, 0.0001), 0.0, 1.0),
+    );
+}
+
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let chosen = cascade_of(position);
+    let own = cascade_visibility(position, n, chosen.index);
+    if chosen.fade <= 0.0 || chosen.index >= 3u {
+        return own;
+    }
+    let next = cascade_visibility(position, n, chosen.index + 1u);
+    return mix(own, next, chosen.fade);
 }
 "#;
 
 /// Lighting with the first directional light blocked by the debug shadow casters.
 const SHADOWED: &str = r#"
 @group(0) @binding(9) var debug_shadow: texture_depth_2d;
+
+// The overlay's own casters are one map over the whole view, so there is one cascade and nothing to
+// fade between.
+fn cascade_of(position: vec3f) -> Cascade {
+    return Cascade(0u, 0.0);
+}
 
 // The share of the first directional light reaching `position` past the shadow casters, from the
 // shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
@@ -2268,10 +2328,14 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
-        if id != NO_TRIANGLE {
+        if view.counts.z == 7u {
+            // The cascades view is data, so it is shown as it was written rather than tonemapped.
+            color = textureLoad(hdr, p, 0).rgb;
+        } else if id != NO_TRIANGLE {
             switch view.counts.z {
                 case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
                 case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
+                case 7u: { color = textureLoad(hdr, p, 0).rgb; }
                 case 3u, 4u: {
                     if id == DYNAMIC_MESH {
                         color = textureLoad(albedo_metal, p, 0).rgb;

@@ -3656,6 +3656,69 @@ fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
 }
 
 #[test]
+fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A long floor of balls running away from the camera, with a range whose splits land between
+        // them, so the view has to show more than one cascade.
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let material = Material {
+            base_color: [0.8, 0.8, 0.8, 1.0],
+            roughness: 0.7,
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            2.0,
+            [0.0, 0.0, -1.0],
+        );
+        let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+        let material = app.registry.spawn((material,));
+        for i in 1..6 {
+            let z = -2.5 * i as f32;
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, z],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.6, 0.6, 0.6],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+        }
+        set_fx(&mut app, |fx| {
+            fx.shadow_strength = 1.0;
+            fx.shadow_distance = 12.0;
+        });
+        set(&mut app, |s| s.debug_view = DebugView::Cascades as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // Red is the cascade index over three, so a scene spanning more than one cascade shows more
+        // than one red value. The fade rides in green and is 0 until a blend width is set, so this
+        // measures the cascade and not the fade.
+        let mut reds = std::collections::BTreeSet::new();
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                reds.insert(image.pixel(x, y)[0]);
+            }
+        }
+        println!("{backend:?}: cascades view shows red levels {reds:?}");
+        assert!(
+            reds.len() >= 2,
+            "{backend:?}: the view distinguishes the cascades, {reds:?}"
+        );
+    }
+}
+
+#[test]
 fn a_decal_repaints_the_surface_inside_its_box_and_nothing_outside_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
