@@ -495,8 +495,12 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   the same loop over the lights that the lighting pass does, with the same windowed inverse square
   (`1 - d⁴/range⁴` squared, over `d²`) and the same `shade` call. So a lamp in front of a window
   shows through it. The first directional light's direction and colour still ride in the view
-  uniform, which is what lets the loop skip it. Shadows and ambient occlusion are still out of
-  reach: the fragment stage has no room for four cascade maps, and it reads no depth buffer.
+  uniform, which is what lets the loop skip it.
+  Shadows and ambient occlusion are still undone, but **not** because of the eight-buffer limit: the
+  four cascade maps are sampled depth textures, not storage buffers, and that limit is separate and
+  much higher — the lighting pass already binds four of them alongside its others. What the fragment
+  stage lacks is a depth read for ambient occlusion and screen-space effects, and a second forward
+  pipeline that declares the four maps the way `lighting_scene_shadowed` does.
 - **The normal** comes from the screen-space derivatives of the world position, flipped towards the
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree
