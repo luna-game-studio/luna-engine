@@ -474,9 +474,12 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   slice, and two surfaces inside one slice resolve in the order the culling pass appended them. That
   order is not depth order, but it is the same every frame: four frames of an overlapping pair give
   one pixel, not a flicker, which is the property worth having when the order cannot be right. The
-  GPU test that measures the depth-ordered finer case is ignored until per-triangle depth lands. Per-triangle
-  slicing is not available as the pass stands: its gather stage already binds the eight storage
-  buffers a stage allows, so it cannot also read the vertices it would need.
+  GPU test that measures the depth-ordered finer case is ignored until per-triangle depth lands.
+  Per-triangle slicing needs two bindings the gather does not have: its stage may declare eight
+  storage buffers and the vertices and indices would be two more. The draw arguments and the slice
+  counts now share one buffer, which wins back one of them, and a test counts the declarations so the
+  budget is stated where the next change meets it. The second comes from deciding transparency in the
+  culling pass, which has spare bindings and already holds the clusters and instances.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
   shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
   no second cull exists.
