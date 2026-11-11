@@ -1049,8 +1049,9 @@ const FORWARD: &str = r#"
 @group(0) @binding(8) var<storage, read> materials: array<Material>;
 // The fragment stage's own two: the geometry above is the vertex stage's, and the two stages of a
 // pipeline may declare different bindings.
-@group(0) @binding(9) var<storage, read> lights: array<Light>;
-@group(0) @binding(10) var<storage, read> post: PostFx;
+// The light list and the post-process block sit after the four maps the shadowed part declares.
+@group(0) @binding(13) var<storage, read> lights: array<Light>;
+@group(0) @binding(14) var<storage, read> post: PostFx;
 
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
@@ -1121,15 +1122,18 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5) * view.ambient.w * (0.5 + 0.5 * n.y);
     var color = in.color.rgb * ambient;
     if view.sun_direction.w > 0.0 {
-        color += shade(
-            n,
-            v_dir,
-            -normalize(view.sun_direction.xyz),
-            view.sun_colour.rgb,
-            in.color.rgb,
-            in.metal_rough.x,
-            in.metal_rough.y,
-        );
+        // The sun is the one light the scene's cascades can block, so it takes the visibility test
+        // the lighting pass runs; with no shadow map bound it returns 1 and shades as before.
+        color += light_visibility(in.world, n)
+            * shade(
+                n,
+                v_dir,
+                -normalize(view.sun_direction.xyz),
+                view.sun_colour.rgb,
+                in.color.rgb,
+                in.metal_rough.x,
+                in.metal_rough.y,
+            );
     }
     // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
     // front of a window should show through it.
@@ -1306,7 +1310,14 @@ fn sky_colour(direction: vec3f) -> vec3f {
 
 /// The BRDF, pure arithmetic with nothing bound, so the forward pass can shade without binding the
 /// light list the shading model needs.
-const SHADE: &str = r#"// Cook-Torrance GGX specular plus Lambert diffuse for one light.
+const SHADE: &str = r#"// Which cascade shades a point, and where in the last share of that cascade's range it sits: 0
+// nowhere near the next one, rising to 1 at the split.
+struct Cascade {
+    index: u32,
+    fade: f32,
+}
+
+// Cook-Torrance GGX specular plus Lambert diffuse for one light.
 fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic: f32, roughness: f32) -> vec3f {
     let nl = max(dot(n, l), 0.0);
     if nl <= 0.0 {
@@ -1413,13 +1424,6 @@ const LIGHTING: &str = r#"
 @group(0) @binding(6) var<storage, read> post: PostFx;
 @group(0) @binding(7) var<storage, read> decals: array<Decal>;
 @group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
-
-// Which cascade shades a point, and where in the last share of that cascade's range it sits: 0
-// nowhere near the next one, rising to 1 at the split.
-struct Cascade {
-    index: u32,
-    fade: f32,
-}
 
 
 @compute @workgroup_size(8, 8)
@@ -3446,7 +3450,7 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
-const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, FORWARD];
+const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, FORWARD, SCENE_SHADOWED];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];

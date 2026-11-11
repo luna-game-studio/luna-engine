@@ -3686,6 +3686,70 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 // them. That order is not depth order, but it must at least not change from frame to frame: a
 // transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
+fn a_transparent_surface_takes_the_suns_shadow() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A caster in front of a see-through receiver, lit by the sun alone. With shadows on, the
+        // sun's contribution to the receiver has to drop; with them off it must not.
+        let build = |strength: f32| -> Option<App> {
+            let glass = Material {
+                base_color: [0.8, 0.8, 0.8, 0.6],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                glass,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            // A caster between the sun and the ball.
+            let caster = Material {
+                base_color: [0.5, 0.5, 0.5, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((caster,));
+            app.registry.spawn((
+                Transform {
+                    translation: [-0.6, 0.6, 0.6],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.5, 0.5, 0.5],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 12.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut cut), Some(mut lit)) = (build(1.0), build(0.0)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut cut), frame(&mut lit));
+        let darkened = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(a.pixel(x, y)) + 12 < luminance(b.pixel(x, y)))
+            .count();
+        println!("{backend:?}: {darkened} pixels on the glass are shadowed by the caster");
+        assert!(
+            darkened > 20,
+            "{backend:?}: the sun's shadow reaches the see-through surface, {darkened} pixels"
+        );
+    }
+}
+
+#[test]
 fn a_point_light_lights_a_transparent_surface_through_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {

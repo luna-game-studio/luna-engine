@@ -496,11 +496,15 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   (`1 - d⁴/range⁴` squared, over `d²`) and the same `shade` call. So a lamp in front of a window
   shows through it. The first directional light's direction and colour still ride in the view
   uniform, which is what lets the loop skip it.
-  Shadows and ambient occlusion are still undone, but **not** because of the eight-buffer limit: the
-  four cascade maps are sampled depth textures, not storage buffers, and that limit is separate and
-  much higher — the lighting pass already binds four of them alongside its others. What the fragment
-  stage lacks is a depth read for ambient occlusion and screen-space effects, and a second forward
-  pipeline that declares the four maps the way `lighting_scene_shadowed` does.
+  **The sun's shadow reaches it too.** The four cascade maps are sampled depth textures rather than
+  storage buffers, so they fit beside the light list: this pass binds them at 9 to 12, the lights and
+  the post block at 13 and 14, and includes the same `SCENE_SHADOWED` part the lighting pass uses,
+  unchanged — names do not depend on binding numbers. `forward_fs` scales the sun by
+  `light_visibility`, which is the lighting pass's own cascade test. A frame with no shadow map binds
+  four 1 x 1 placeholders and the test returns 1, since the split is zero, so one pipeline serves
+  both. That is what Flax calls the lit-and-shadowed translucency mode.
+  What is still out of reach is ambient occlusion and screen-space effects, which need a depth read
+  this stage does not have — a separate question from the binding budget.
 - **The normal** comes from the screen-space derivatives of the world position, flipped towards the
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree

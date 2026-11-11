@@ -1474,8 +1474,23 @@ impl Pipelines {
                     // The vertex stage takes the geometry and the material, the fragment stage the
                     // lights and the post-process block: two sets of bindings, one per stage.
                     fragment_from: Some(9),
+                    // The four cascade maps, then the light list and the post-process block.
                     kinds: &[
-                        UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ, READ, READ,
+                        UNIFORM,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        READ,
+                        READ,
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -4734,6 +4749,23 @@ impl Gpu {
             scene_shadow_map = Some(maps);
         }
 
+        // The forward pass declares the four cascade maps either way; with no shadow map bound it
+        // gets four 1 x 1 placeholders and the visibility test returns 1, since the split is zero.
+        let forward_maps = match &scene_shadow_map {
+            Some(maps) => [maps[0], maps[1], maps[2], maps[3]],
+            None => {
+                let placeholder = g.create_texture(
+                    "no_scene_shadow",
+                    TextureDesc::d2(
+                        TextureFormat::Depth32Float,
+                        1,
+                        1,
+                        TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                    ),
+                );
+                [placeholder; 4]
+            }
+        };
         let debug = debug.map(|d| {
             let buffers = d.import(g);
             (d, buffers)
@@ -4853,6 +4885,10 @@ impl Gpu {
                 .buffer(instances, Access::StorageRead(VS))
                 .buffer(meshes, Access::StorageRead(VS))
                 .buffer(materials, Access::StorageRead(VS))
+                .texture(forward_maps[0], Access::Sampled(FS))
+                .texture(forward_maps[1], Access::Sampled(FS))
+                .texture(forward_maps[2], Access::Sampled(FS))
+                .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
                 .buffer(fx_buffer, Access::StorageRead(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
@@ -4870,10 +4906,13 @@ impl Gpu {
                             instances,
                             meshes,
                             materials,
-                            lights,
-                            fx_buffer,
                         ];
-                        let res = buffers(ctx, &ids);
+                        let mut res = buffers(ctx, &ids);
+                        for map in forward_maps {
+                            res.push(tex(ctx, map)?);
+                        }
+                        res.push(BindingResource::whole(ctx.buffer(lights)));
+                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                         ctx.push(Command::SetRenderPipeline(p.forward.1));
                         binder.bind(ctx, p.forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
