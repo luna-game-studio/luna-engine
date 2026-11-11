@@ -754,6 +754,76 @@ fn expand_second(
 }
 "#;
 
+/// The transparent triangles, sorted into depth slices: the gathering half of the forward pass.
+const TRANSPARENT: &str = r#"
+// The transparent triangles, sorted into depth slices so the forward pass can blend them back to
+// front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
+// the eye and thick ones far away, and drawing slice 0 first puts the farthest surfaces down first.
+const TRANSPARENT_BUCKETS: u32 = 16u;
+// Triangles per slice: past this a slice drops what does not fit, and the surface does not blend.
+const TRANSPARENT_CAPACITY: u32 = 4096u;
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> counters: CounterValues;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(4) var<storage, read> instances: array<Instance>;
+@group(0) @binding(5) var<storage, read> materials: array<Material>;
+// One slice after another: `bucket * TRANSPARENT_CAPACITY` is where a slice starts.
+@group(0) @binding(6) var<storage, read_write> transparent: array<u32>;
+// A draw's four arguments per slice, then how many triangles that slice holds.
+@group(0) @binding(7) var<storage, read_write> transparent_args: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> transparent_counts: array<atomic<u32>>;
+
+fn gather_slot(slot: u32, lane: u32) {
+    if slot >= min(counters.clusters, view.counts.w) {
+        return;
+    }
+    let v = visible[slot];
+    if lane >= v.w {
+        return;
+    }
+    let inst = instances[v.x];
+    // Opaque geometry is the deferred path's; only what that path discarded comes here.
+    if materials[inst.material].base_color.a >= 1.0 {
+        return;
+    }
+    // The cluster's own sphere, at the eye's depth: a cluster is a small piece of a mesh, so its
+    // depth orders its triangles as well as measuring them one by one would.
+    let centre = inst.world_from_local * vec4f(clusters[v.y].cull_sphere.xyz, 1.0);
+    let clip = view.clip_from_world * centre;
+    let depth = clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0);
+    let bucket = min(u32(depth * f32(TRANSPARENT_BUCKETS)), TRANSPARENT_BUCKETS - 1u);
+    let at = atomicAdd(&transparent_counts[bucket], 1u);
+    if at >= TRANSPARENT_CAPACITY {
+        return;
+    }
+    transparent[bucket * TRANSPARENT_CAPACITY + at] = (slot << 7u) | lane;
+    // Three vertices per triangle and one instance: the draw reads the slice's own argument slot.
+    atomicMax(&transparent_args[bucket * 4u], 3u * (at + 1u));
+    atomicMax(&transparent_args[bucket * 4u + 1u], 1u);
+}
+
+@compute @workgroup_size(128)
+fn transparent_gather_first(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    gather_slot(workgroup_index(wg, groups_count), lane);
+}
+
+// The clusters pass 2 appended after those of pass 1.
+@compute @workgroup_size(128)
+fn transparent_gather_second(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    gather_slot(counters.first_clusters + workgroup_index(wg, groups_count), lane);
+}
+"#;
+
 // One HZB mip: each texel is the farthest (smallest reverse-Z) depth of the 2 x 2 source texels it
 // covers, clamped at odd edges. The source is `src`, read through `load`.
 const HZB: &str = r#"
@@ -910,7 +980,7 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
 
 const FORWARD: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> visible_triangles: array<u32>;
+@group(0) @binding(1) var<storage, read> transparent: array<u32>;
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
 @group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
@@ -933,7 +1003,7 @@ struct ForwardOut {
 
 @vertex
 fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
-    let id = visible_triangles[index / 3u];
+    let id = transparent[index / 3u];
     let v = visible[id >> 7u];
     let inst = instances[v.x];
     let material = materials[inst.material];
@@ -3013,6 +3083,7 @@ const TRAVERSE_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, TRAVERSE];
 const CULL_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, CULL];
 const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
 const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
+const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
@@ -3042,12 +3113,13 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 31] = [
+const ALL_PARTS: [&[&str]; 32] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
     FINALIZE_PARTS,
     EXPAND_PARTS,
+    TRANSPARENT_PARTS,
     HZB_DEPTH_PARTS,
     HZB_MIP_PARTS,
     RASTER_PARTS,
@@ -3090,6 +3162,9 @@ pub(crate) fn finalize(v: Variant) -> Shader {
 }
 pub(crate) fn expand(v: Variant) -> Shader {
     variant(v, EXPAND_PARTS)
+}
+pub(crate) fn transparent(v: Variant) -> Shader {
+    variant(v, TRANSPARENT_PARTS)
 }
 pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
     variant(v, HZB_DEPTH_PARTS)

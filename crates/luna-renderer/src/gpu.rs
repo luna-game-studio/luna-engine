@@ -817,6 +817,8 @@ struct Pipelines {
     finalize_second: Compute,
     expand_first: Compute,
     expand_second: Compute,
+    transparent_first: Compute,
+    transparent_second: Compute,
     hzb_from_depth: Compute,
     hzb_from_mip: Compute,
     bloom_bright: Compute,
@@ -1131,6 +1133,21 @@ impl Pipelines {
                 shaders::expand,
                 "expand_second",
                 &[UNIFORM, READ, READ, WRITE],
+            )?,
+            // The view, then the four lists it reads, then the three it writes.
+            transparent_first: compute(
+                device,
+                v,
+                shaders::transparent,
+                "transparent_gather_first",
+                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, WRITE],
+            )?,
+            transparent_second: compute(
+                device,
+                v,
+                shaders::transparent,
+                "transparent_gather_second",
+                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, WRITE],
             )?,
             hzb_from_depth: compute(
                 device,
@@ -3843,6 +3860,31 @@ impl Gpu {
                 usage: BufferUsage::STORAGE,
             },
         );
+        // The transparent triangles, in TRANSPARENT_BUCKETS depth slices of TRANSPARENT_CAPACITY.
+        const TRANSPARENT_BUCKETS: u64 = 16;
+        const TRANSPARENT_CAPACITY: u64 = 4096;
+        let transparent = g.create_buffer(
+            "transparent",
+            BufferDesc {
+                size: 4 * TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY,
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        // A draw's arguments per slice, then how many triangles each slice holds.
+        let transparent_args = g.create_buffer(
+            "transparent_args",
+            BufferDesc {
+                size: 16 * TRANSPARENT_BUCKETS,
+                usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+            },
+        );
+        let transparent_counts = g.create_buffer(
+            "transparent_counts",
+            BufferDesc {
+                size: 4 * TRANSPARENT_BUCKETS,
+                usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+            },
+        );
         // Frame images by `FrameTarget`, for the passes of render slots.
         let mut targets: Targets = [None; 6];
         let mut texture = |name: &'static str, format, usage| {
@@ -3880,12 +3922,27 @@ impl Gpu {
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
             .buffer(measured, Access::CopyDst)
+            .buffer(transparent_args, Access::CopyDst)
+            .buffer(transparent_counts, Access::CopyDst)
             .record(move |ctx| {
                 let buffer = ctx.buffer(counters);
                 ctx.push(Command::ClearBuffer {
                     buffer,
                     offset: 0,
                     size: 128,
+                });
+                // The slices start empty every frame.
+                let args = ctx.buffer(transparent_args);
+                ctx.push(Command::ClearBuffer {
+                    buffer: args,
+                    offset: 0,
+                    size: 16 * TRANSPARENT_BUCKETS,
+                });
+                let counts = ctx.buffer(transparent_counts);
+                ctx.push(Command::ClearBuffer {
+                    buffer: counts,
+                    offset: 0,
+                    size: 4 * TRANSPARENT_BUCKETS,
                 });
                 let measured = ctx.buffer(measured);
                 ctx.push(Command::ClearBuffer {
@@ -4402,12 +4459,54 @@ impl Gpu {
         // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
         // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
         // only transparent geometry; a frame whose materials are all opaque adds no pass at all.
-        let transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
-        if transparent {
+        let any_transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
+        if any_transparent {
+            // Gather the transparent triangles into their depth slices, once both culling passes
+            // have filled `visible`.
+            let gather =
+                |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
+                    g.add_pass(name, PassKind::Compute)
+                        .buffer(args, Access::IndirectArgs)
+                        .buffer(view, Access::Uniform(CS))
+                        .buffer(counters, Access::StorageRead(CS))
+                        .buffer(visible, Access::StorageRead(CS))
+                        .buffer(clusters, Access::StorageRead(CS))
+                        .buffer(instances, Access::StorageRead(CS))
+                        .buffer(materials, Access::StorageRead(CS))
+                        .buffer(transparent, Access::StorageWrite(CS))
+                        .buffer(transparent_args, Access::StorageWrite(CS))
+                        .buffer(transparent_counts, Access::StorageWrite(CS))
+                        .record({
+                            let binder = binder.clone();
+                            move |ctx| {
+                                let ids = [
+                                    view,
+                                    counters,
+                                    visible,
+                                    clusters,
+                                    instances,
+                                    materials,
+                                    transparent,
+                                    transparent_args,
+                                    transparent_counts,
+                                ];
+                                let res = buffers(ctx, &ids);
+                                let buffer = ctx.buffer(args);
+                                ctx.push(Command::SetComputePipeline(pipeline.1));
+                                binder.bind(ctx, pipeline.0, &res)?;
+                                ctx.push(Command::DispatchIndirect { buffer, offset });
+                                Ok(())
+                            }
+                        });
+                };
+            gather(g, "transparent_gather", p.transparent_first, 16);
+            if f.occlusion {
+                gather(g, "transparent_gather_2", p.transparent_second, 48);
+            }
             g.add_pass("forward", PassKind::Render)
-                .buffer(args, Access::IndirectArgs)
+                .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
-                .buffer(visible_triangles, Access::StorageRead(VS))
+                .buffer(transparent, Access::StorageRead(VS))
                 .buffer(visible, Access::StorageRead(VS))
                 .buffer(clusters, Access::StorageRead(VS))
                 .buffer(vertices, Access::StorageRead(VS))
@@ -4422,7 +4521,7 @@ impl Gpu {
                     move |ctx| {
                         let ids = [
                             view,
-                            visible_triangles,
+                            transparent,
                             visible,
                             clusters,
                             vertices,
@@ -4434,22 +4533,16 @@ impl Gpu {
                         let res = buffers(ctx, &ids);
                         ctx.push(Command::SetRenderPipeline(p.forward.1));
                         binder.bind(ctx, p.forward.0, &res)?;
-                        let buffer = ctx.buffer(args);
-                        ctx.push(if indirect_count {
-                            Command::DrawIndirectCount {
+                        // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
+                        // far ones down first, so the near ones blend over them.
+                        let buffer = ctx.buffer(transparent_args);
+                        for bucket in 0..TRANSPARENT_BUCKETS {
+                            ctx.push(Command::DrawIndirect {
                                 buffer,
-                                offset: 0,
-                                count_buffer: buffer,
-                                count_offset: 112,
-                                max_count: 1,
-                            }
-                        } else {
-                            Command::DrawIndirect {
-                                buffer,
-                                offset: 0,
+                                offset: 16 * bucket,
                                 count: 1,
-                            }
-                        });
+                            });
+                        }
                         Ok(())
                     }
                 });

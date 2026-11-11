@@ -384,8 +384,15 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 - **The forward pass** draws those same triangles a second time, after the lighting and before
   reflections, into `hdr`: the scene's own depth is bound read-only with `GreaterEqual`, so a
   transparent surface behind an opaque one is hidden and transparent surfaces do not hide each
-  other; the colour target blends source-alpha-over. Transparent geometry is not sorted, so two
-  overlapping transparent surfaces resolve in draw order, not back to front.
+  other; the colour target blends source-alpha-over.
+- **Back to front, in depth slices.** Blending is order-dependent, so a gather pass sorts the
+  transparent triangles into sixteen slices of the projected depth and appends each to its own draw.
+  Reverse-Z puts 1 at the near plane, so slicing the depth gives thin slices near the eye and thick
+  ones far away, and drawing slice 0 first lays the farthest surfaces down before the near ones.
+  A triangle takes its depth from its cluster's cull sphere transformed to the eye, so a cluster —
+  a small piece of a mesh — is the unit of ordering, and two surfaces in the same slice still
+  resolve in list order. Sixteen draws replace the one indirect draw the pass used to make, and a
+  slice that fills up past 4096 triangles drops what does not fit.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
   shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
   no second cull exists.
@@ -403,7 +410,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   records exactly one. GPU, three backends: a half-transparent blue ball in front of a red one lets
   the red through and pushes the pixel past the bare red ball towards blue; the same ball at alpha 1
   hides it completely; the same ball placed behind the red one changes nothing; and alpha 0 also
-  changes nothing.
+  changes nothing. Two overlapping transparent balls, one blue and one red, swap which colour
+  dominates when their depths swap, which is what the slices are for: without them both orders
+  would give the same pixel.
 
 ## Debug draw overlay
 

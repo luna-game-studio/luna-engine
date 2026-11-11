@@ -3348,6 +3348,71 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
 }
 
 #[test]
+fn the_nearer_transparent_surface_blends_over_the_farther_one() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two overlapping half-transparent balls, one blue and one red. Whichever is nearer must
+        // win the pixel, so swapping their depths swaps which colour dominates.
+        let build = |blue_z: f32, red_z: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let blue = Material {
+                base_color: [0.0, 0.0, 0.9, 0.8],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let red = Material {
+                base_color: [0.9, 0.0, 0.0, 0.8],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                red,
+                Transform {
+                    translation: [0.0, 0.0, red_z],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [2.0, 2.0, 2.0],
+                },
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((blue,));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, blue_z],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.2, 1.2, 1.2],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut blue_near), Some(mut blue_far)) = (build(0.5, -0.5), build(-0.5, 0.5)) else {
+            continue;
+        };
+        let near = frame(&mut blue_near).pixel(SIZE / 2, SIZE / 2);
+        let far = frame(&mut blue_far).pixel(SIZE / 2, SIZE / 2);
+        println!("{backend:?}: blue near {near:?}, blue far {far:?}");
+        assert!(
+            i32::from(near[2]) > i32::from(far[2]) + 12,
+            "{backend:?}: blue dominates when it is in front, {near:?} against {far:?}"
+        );
+        assert!(
+            i32::from(far[0]) > i32::from(near[0]) + 12,
+            "{backend:?}: red dominates when blue is behind, {far:?} against {near:?}"
+        );
+    }
+}
+
+#[test]
 fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
