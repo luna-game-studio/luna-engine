@@ -3682,6 +3682,69 @@ fn surfaces_in_different_slices_blend_back_to_front() {
     }
 }
 
+// Surfaces closer together than a slice share one and resolve in the order the culling pass appended
+// them. That order is not depth order, but it must at least not change from frame to frame: a
+// transparent pair that flickers is worse than one that is consistently wrong.
+#[test]
+fn surfaces_inside_one_slice_resolve_the_same_way_every_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let blue = Material {
+            base_color: [0.0, 0.0, 0.9, 0.8],
+            roughness: 1.0,
+            ..Material::default()
+        };
+        let red = Material {
+            base_color: [0.9, 0.0, 0.0, 0.8],
+            roughness: 1.0,
+            ..Material::default()
+        };
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            red,
+            Transform {
+                translation: [0.0, 0.0, 0.5],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [2.0, 2.0, 2.0],
+            },
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+        let material = app.registry.spawn((blue,));
+        app.registry.spawn((
+            Transform {
+                translation: [0.0, 0.0, -0.5],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.2, 1.2, 1.2],
+            },
+            MeshInstance {
+                mesh: Some(mesh),
+                material: Some(material),
+            },
+        ));
+        set_fx(&mut app, |fx| {
+            fx.bloom_intensity = 0.0;
+            fx.sky_ambient = 0.0;
+        });
+        app.update();
+        app.update();
+        let mut seen = vec![];
+        for _ in 0..4 {
+            seen.push(center(&frame(&mut app)));
+        }
+        println!("{backend:?}: four frames give {seen:?}");
+        assert!(
+            seen.windows(2).all(|w| w[0] == w[1]),
+            "{backend:?}: the pair resolves the same way each frame, {seen:?}"
+        );
+    }
+}
+
 #[test]
 fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
     let _gpu = one_at_a_time();

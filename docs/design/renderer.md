@@ -471,8 +471,10 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   apart.
 - **The ordering is still coarse**, and the limit is the slice again but for a different reason:
   the depth comes from a cluster's centre, so a cluster whose triangles span a range of depth is one
-  slice, and two surfaces inside one slice resolve in the order the culling pass appended them. The
-  GPU test that measures that finer case is ignored until per-triangle depth lands. Per-triangle
+  slice, and two surfaces inside one slice resolve in the order the culling pass appended them. That
+  order is not depth order, but it is the same every frame: four frames of an overlapping pair give
+  one pixel, not a flicker, which is the property worth having when the order cannot be right. The
+  GPU test that measures the depth-ordered finer case is ignored until per-triangle depth lands. Per-triangle
   slicing is not available as the pass stands: its gather stage already binds the eight storage
   buffers a stage allows, so it cannot also read the vertices it would need.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
