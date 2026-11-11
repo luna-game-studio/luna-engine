@@ -655,6 +655,7 @@ struct Pipelines {
     bloom_up: Compute,
     exposure_measure: Compute,
     fxaa: Render,
+    dof: Compute,
     /// Back faces culled.
     raster: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -909,6 +910,19 @@ impl Pipelines {
                 "main",
                 &[sampled(SampleType::Float), WRITE],
             )?,
+            dof: compute(
+                device,
+                v,
+                shaders::dof,
+                "dof",
+                &[
+                    UNIFORM,
+                    READ,
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::Float),
+                    storage_texture(TextureFormat::Rgba16Float),
+                ],
+            )?,
             fxaa: render(
                 device,
                 v,
@@ -1063,6 +1077,8 @@ pub(crate) struct PostFxGpu {
     pub highlights: [f32; 4],
     /// Highlight range: offset, luma where highlights start, unused, unused.
     pub highlights_start: [f32; 4],
+    /// Depth of field: focus distance, focus range, blur radius in pixels, unused.
+    pub dof_blur_range: [f32; 4],
     /// Fog density, distance it starts at, height falloff, sky sun term.
     pub fog: [f32; 4],
     /// Fog colour, unused.
@@ -1140,6 +1156,12 @@ impl PostFxGpu {
                 s.offset_highlights,
                 s.highlights_min.clamp(0.0, 1.0),
                 0.0,
+                0.0,
+            ],
+            dof_blur_range: [
+                s.dof_focus.max(0.0),
+                s.dof_range.max(1e-3),
+                s.dof_blur.max(0.0),
                 0.0,
             ],
             fog: [
@@ -3764,6 +3786,43 @@ impl Gpu {
         }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
 
+        // Depth of field blurs the image before bloom, so a defocused highlight glows through the
+        // blur; the passes after it read `scene_hdr`.
+        let mut scene_hdr = hdr;
+        if plan.fx_settings.dof_blur > 0.0 {
+            let blurred = g.create_texture(
+                "hdr_dof",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            g.add_pass("dof", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::StorageRead(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(hdr, Access::Sampled(CS))
+                .texture(blurred, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let res = [
+                        BindingResource::whole(ctx.buffer(view)),
+                        BindingResource::whole(ctx.buffer(fx_buffer)),
+                        tex(ctx, depth)?,
+                        tex(ctx, hdr)?,
+                        tex(ctx, blurred)?,
+                    ];
+                    ctx.push(Command::SetComputePipeline(p.dof.1));
+                    binder.bind(ctx, p.dof.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            scene_hdr = blurred;
+        }
+
         // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an
         // upsample chain the tonemap adds back. A view whose bloom intensity is 0 records none
         // of these passes.
@@ -3777,14 +3836,14 @@ impl Gpu {
                 let bright = g
                     .add_pass("bloom_bright", PassKind::Compute)
                     .buffer(fx_buffer, Access::StorageRead(CS))
-                    .texture(hdr, Access::Sampled(CS))
+                    .texture(scene_hdr, Access::Sampled(CS))
                     .subresource(down, TextureRange::mip(0), Access::StorageWrite(CS));
                 let dst = mip[0];
                 let pass_binder = binder.clone();
                 bright.record(move |ctx| {
                     let res = [
                         BindingResource::whole(ctx.buffer(fx_buffer)),
-                        tex(ctx, hdr)?,
+                        tex(ctx, scene_hdr)?,
                         BindingResource::TextureView(dst),
                     ];
                     ctx.push(Command::SetComputePipeline(p.bloom_bright.1));
@@ -3894,7 +3953,7 @@ impl Gpu {
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
             .buffer(fx_buffer, Access::StorageRead(FS))
-            .texture(hdr, Access::Sampled(FS))
+            .texture(scene_hdr, Access::Sampled(FS))
             .texture(albedo, Access::Sampled(FS))
             .texture(normal, Access::Sampled(FS))
             .texture(vis, Access::Sampled(FS))
@@ -3906,7 +3965,7 @@ impl Gpu {
                 let binder = binder.clone();
                 move |ctx| {
                     let mut res = vec![BindingResource::whole(ctx.buffer(view))];
-                    for t in [hdr, albedo, normal, vis] {
+                    for t in [scene_hdr, albedo, normal, vis] {
                         res.push(tex(ctx, t)?);
                     }
                     res.extend(buffers(ctx, &[visible, clusters, groups]));
@@ -3915,7 +3974,7 @@ impl Gpu {
                     // 0 there, so the shader never reads it.
                     res.push(match bloom {
                         Some(view) => BindingResource::TextureView(view),
-                        None => tex(ctx, hdr)?,
+                        None => tex(ctx, scene_hdr)?,
                     });
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;

@@ -1049,3 +1049,17 @@ fn anti_aliasing_adds_one_pass_after_the_tonemap() {
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
+
+#[test]
+fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    post_fx(&mut app).dof_blur = 6.0;
+    app.update();
+    let with = live_passes(&mut app);
+    let dof = with.iter().position(|p| p == "dof").expect("a dof pass");
+    assert_eq!(with[dof + 1], "tonemap", "before the tonemap");
+    post_fx(&mut app).dof_blur = 0.0;
+    app.update();
+    assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
+}

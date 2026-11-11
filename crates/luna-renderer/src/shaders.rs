@@ -70,6 +70,8 @@ struct PostFx {
     highlights: vec4f,
     // highlight range: offset, luma where highlights start, unused, unused
     highlights_start: vec4f,
+    // depth of field: focus distance, focus range, blur radius in pixels, unused
+    dof_blur_range: vec4f,
     // fog density, distance fog starts at, height falloff, sun term of the sky
     fog: vec4f,
     // fog colour, unused
@@ -1135,6 +1137,72 @@ fn main(@builtin(workgroup_id) block: vec3u) {
         atomicAdd(&measured[0], u32(average * 1024.0));
         atomicAdd(&measured[1], count);
     }
+}
+"#;
+
+const DOF: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(2) var depth: texture_depth_2d;
+@group(0) @binding(3) var hdr: texture_2d<f32>;
+@group(0) @binding(4) var out: texture_storage_2d<rgba16float, write>;
+
+const TAPS: i32 = 12;
+
+// The distance where a pixel stops being sharp, in pixels of blur: 0 inside the focus range,
+// growing with the distance from it and capped by the setting.
+fn blur_of(distance: f32) -> f32 {
+    let range = max(post.dof_blur_range.y, 1e-3);
+    let outside = abs(distance - post.dof_blur_range.x) - range;
+    return clamp(outside / range, 0.0, 1.0) * post.dof_blur_range.z;
+}
+
+fn distance_at(p: vec2u) -> f32 {
+    let z = textureLoad(depth, p, 0);
+    // The far plane (no geometry) is as far as the blur goes.
+    if z <= 0.0 {
+        return 1e6;
+    }
+    let size = textureDimensions(depth);
+    let ndc = vec2f(
+        (f32(p.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(p.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+    return length(h.xyz / h.w - view.eye.xyz);
+}
+
+// A disc blur whose radius is this pixel's circle of confusion, sampled on a golden-angle spiral
+// so a dozen taps cover the disc evenly.
+@compute @workgroup_size(8, 8, 1)
+fn dof(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(out);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let radius = blur_of(distance_at(gid.xy));
+    let centre = textureLoad(hdr, gid.xy, 0).rgb;
+    if radius < 0.5 {
+        textureStore(out, gid.xy, vec4f(centre, 1.0));
+        return;
+    }
+    var sum = centre;
+    var weight = 1.0;
+    let scale = radius / f32(TAPS);
+    for (var i = 0; i < TAPS; i++) {
+        let fi = f32(i);
+        let angle = fi * 2.39996323;
+        let r = sqrt((fi + 0.5) / f32(TAPS)) * radius;
+        let offset = vec2i(round(vec2f(cos(angle), sin(angle)) * r));
+        let p = vec2i(clamp(vec2i(gid.xy) + offset, vec2i(0), vec2i(size) - vec2i(1)));
+        // A tap is only trusted if it is at least as blurry as this pixel: a sharp neighbour would
+        // otherwise bleed into the defocused background.
+        let tap_radius = blur_of(distance_at(vec2u(p)));
+        let w = select(0.0, 1.0, tap_radius >= r || tap_radius >= scale);
+        sum += textureLoad(hdr, vec2u(p), 0).rgb * w;
+        weight += w;
+    }
+    textureStore(out, gid.xy, vec4f(sum / max(weight, 1e-4), 1.0));
 }
 "#;
 
@@ -2369,6 +2437,7 @@ const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
+const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2384,7 +2453,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 22] = [
+const ALL_PARTS: [&[&str]; 23] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2407,6 +2476,7 @@ const ALL_PARTS: [&[&str]; 22] = [
     BLOOM_UP_PARTS,
     EXPOSURE_MEASURE_PARTS,
     FXAA_PARTS,
+    DOF_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2477,6 +2547,9 @@ pub(crate) fn exposure_measure(v: Variant) -> Shader {
 }
 pub(crate) fn fxaa(v: Variant) -> Shader {
     variant(v, FXAA_PARTS)
+}
+pub(crate) fn dof(v: Variant) -> Shader {
+    variant(v, DOF_PARTS)
 }
 pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)

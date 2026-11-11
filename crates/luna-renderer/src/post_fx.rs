@@ -79,6 +79,9 @@ component! {
         pub adapt_up: f32,
         pub adapt_down: f32,
         pub antialiasing: u32,
+        pub dof_focus: f32,
+        pub dof_range: f32,
+        pub dof_blur: f32,
     }
 }
 
@@ -132,8 +135,11 @@ impl PostFxSettings {
     pub const ADAPT_UP: u64 = 1 << 45;
     pub const ADAPT_DOWN: u64 = 1 << 46;
     pub const ANTIALIASING: u64 = 1 << 47;
+    pub const DOF_FOCUS: u64 = 1 << 48;
+    pub const DOF_RANGE: u64 = 1 << 49;
+    pub const DOF_BLUR: u64 = 1 << 50;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 48;
+    pub const FIELD_COUNT: u32 = 51;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -189,6 +195,9 @@ impl PostFxSettings {
         adapt_up: 3.0,
         adapt_down: 10.0,
         antialiasing: 0,
+        dof_focus: 10.0,
+        dof_range: 5.0,
+        dof_blur: 0.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -254,6 +263,9 @@ impl PostFxSettings {
             "adapt_up": self.adapt_up,
             "adapt_down": self.adapt_down,
             "antialiasing": self.antialiasing,
+            "dof_focus": self.dof_focus,
+            "dof_range": self.dof_range,
+            "dof_blur": self.dof_blur,
         })
     }
 }
@@ -504,6 +516,9 @@ impl PostFxSettings {
             exposure_max => EXPOSURE_MAX,
             adapt_up => ADAPT_UP,
             adapt_down => ADAPT_DOWN,
+            dof_focus => DOF_FOCUS,
+            dof_range => DOF_RANGE,
+            dof_blur => DOF_BLUR,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

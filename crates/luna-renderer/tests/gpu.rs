@@ -2582,3 +2582,70 @@ fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
         assert_eq!(stats(&mut on)["post_fx"]["antialiasing"], json!(1));
     }
 }
+
+#[test]
+fn depth_of_field_blurs_what_is_out_of_focus() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |focus: f32, range: f32, blur: f32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = spawn_texture(
+                &mut app.registry,
+                64,
+                64,
+                checker(64, 4, [[230, 40, 40, 255], [40, 60, 230, 255]]),
+            );
+            let material = Material {
+                base_color: [1.0; 4],
+                base_color_tex: Some(texture),
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.dof_focus = focus;
+                fx.dof_range = range;
+                fx.dof_blur = blur;
+            });
+            app.update();
+            Some(app)
+        };
+        // Sharp everywhere: focus on the sphere, three meters out.
+        let Some(mut sharp) = build(3.0, 4.0, 8.0) else {
+            continue;
+        };
+        // Focus far past it: the sphere is out of focus by the whole range.
+        let Some(mut blurred) = build(80.0, 1.0, 8.0) else {
+            continue;
+        };
+        let (sharp, blurred) = (frame(&mut sharp), frame(&mut blurred));
+        // The sharpest luminance step across the middle band of the image: the checker's edges.
+        let step = |image: &Image| {
+            let mut biggest = 0;
+            for y in SIZE / 2 - 8..SIZE / 2 + 8 {
+                for x in 1..SIZE {
+                    let a = luminance(image.pixel(x - 1, y)) as i32;
+                    let b = luminance(image.pixel(x, y)) as i32;
+                    biggest = biggest.max((a - b).abs());
+                }
+            }
+            biggest
+        };
+        let (s0, s1) = (step(&sharp), step(&blurred));
+        println!("{backend:?}: checker edge {s0} -> {s1} out of focus");
+        assert!(
+            s0 >= 100,
+            "{backend:?}: the checker is sharp in focus, {s0}"
+        );
+        assert!(
+            s1 * 2 < s0,
+            "{backend:?}: out of focus more than halves the edge, {s0} -> {s1}"
+        );
+    }
+}
