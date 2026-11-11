@@ -3686,6 +3686,53 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 // them. That order is not depth order, but it must at least not change from frame to frame: a
 // transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
+fn the_depth_view_shows_the_ball_brighter_nearer_and_the_sky_black() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |distance: f32| -> Option<App> {
+            let material = Material {
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                roughness: 0.6,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                distance,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.debug_view = DebugView::Depth as u32);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut near), Some(mut far)) = (build(3.0), build(9.0)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut near), frame(&mut far));
+        let (close, distant) = (center(&a), center(&b));
+        let sky = a.pixel(2, 2);
+        println!("{backend:?}: near {close:?}, far {distant:?}, sky {sky:?}");
+        // Reverse-Z holds 1 at the near plane, so the closer ball is the brighter one.
+        assert!(
+            close[0] > distant[0] + 20,
+            "{backend:?}: the nearer ball is brighter, {close:?} against {distant:?}"
+        );
+        assert_eq!(
+            (close[0], close[1], close[2]),
+            (close[0], close[0], close[0]),
+            "{backend:?}: the view is grey, {close:?}"
+        );
+        assert!(
+            sky[0] < 8,
+            "{backend:?}: nothing was drawn in the corner, {sky:?}"
+        );
+    }
+}
+
+#[test]
 fn surfaces_inside_one_slice_resolve_the_same_way_every_frame() {
     let _gpu = one_at_a_time();
     for backend in backends() {

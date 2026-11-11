@@ -1403,6 +1403,12 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let z = textureLoad(depth, gid.xy, 0);
+    if view.counts.z == 8u {
+        // Depth is reverse-Z, so the near plane is 1: shown as it is, the image is brightest where
+        // the geometry is closest and black where nothing was drawn.
+        textureStore(hdr, gid.xy, vec4f(z, z, z, 1.0));
+        return;
+    }
     if z <= 0.0 {
         // Sky: the constant colour, brighter around the sun.
         let ndc = vec2f(
@@ -2335,8 +2341,8 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
-        if view.counts.z == 7u {
-            // The cascades view is data, so it is shown as it was written rather than tonemapped.
+        if view.counts.z == 7u || view.counts.z == 8u {
+            // These views are data, so they are shown as written rather than tonemapped.
             color = textureLoad(hdr, p, 0).rgb;
         } else if id != NO_TRIANGLE {
             switch view.counts.z {

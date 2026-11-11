@@ -297,10 +297,12 @@ pub enum DebugView {
     /// Which of the four directional-shadow cascades shades each pixel, red through to white as
     /// the cascade index rises, and green for the part of a cascade that fades into the next one.
     Cascades = 7,
+    /// The scene's depth, brightest nearest the eye and black where nothing was drawn.
+    Depth = 8,
 }
 
 impl DebugView {
-    pub const ALL: [DebugView; 8] = [
+    pub const ALL: [DebugView; 9] = [
         DebugView::Lit,
         DebugView::Albedo,
         DebugView::Normal,
@@ -309,6 +311,7 @@ impl DebugView {
         DebugView::Velocity,
         DebugView::Reflections,
         DebugView::Cascades,
+        DebugView::Depth,
     ];
 
     pub fn name(self) -> &'static str {
@@ -321,6 +324,7 @@ impl DebugView {
             DebugView::Velocity => "velocity",
             DebugView::Reflections => "reflections",
             DebugView::Cascades => "cascades",
+            DebugView::Depth => "depth",
         }
     }
 

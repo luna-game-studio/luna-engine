@@ -19,7 +19,7 @@ steps = [
     "Spawn `Camera`, `DirectionalLight` / `PointLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
     "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
     "Give the frame a look with `luna-renderer::PostFxSettings` (bloom, exposure, tone mapping, grading, vignette) and place `luna-renderer::PostFxVolume` boxes that blend it in where the camera stands.",
-    "Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod, 5 motion, where grey is still, 6 reflections, where black is nothing reflected, 7 cascades, where red rises with the directional-shadow cascade a pixel falls in) and tune culling (`lod_threshold_px`, `occlusion`, `backface_culling`) by setting `luna-renderer::RenderSettings` on the `luna.renderer` singleton with `script.eval`.",
+    "Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod, 5 motion, where grey is still, 6 reflections, where black is nothing reflected, 7 cascades, where red rises with the directional-shadow cascade a pixel falls in, 8 depth, brightest nearest the eye and black where nothing was drawn) and tune culling (`lod_threshold_px`, `occlusion`, `backface_culling`) by setting `luna-renderer::RenderSettings` on the `luna.renderer` singleton with `script.eval`.",
     "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.frame.describe`.",
 ]
 refs = [
