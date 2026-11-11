@@ -1852,6 +1852,12 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// Depth slices the transparent triangles are sorted into. The gather shader declares the same
+/// number; `the_transparent_slicing_matches_the_shader` holds them together.
+pub(crate) const TRANSPARENT_BUCKETS: u32 = 16;
+/// Triangles per depth slice.
+pub(crate) const TRANSPARENT_CAPACITY: u32 = 4096;
+
 /// How many cascades the scene's directional shadow is split into.
 const SHADOW_CASCADES: usize = 4;
 
@@ -4156,12 +4162,14 @@ impl Gpu {
             },
         );
         // The transparent triangles, in TRANSPARENT_BUCKETS depth slices of TRANSPARENT_CAPACITY.
-        const TRANSPARENT_BUCKETS: u64 = 16;
-        const TRANSPARENT_CAPACITY: u64 = 4096;
+        // Both numbers also live in the gather shader, which sizes its own indexing by them; a test
+        // holds the two in step, because changing one and not the other writes past these buffers
+        // and the forward pass then silently draws nothing.
+        let buckets = u64::from(TRANSPARENT_BUCKETS);
         let transparent = g.create_buffer(
             "transparent",
             BufferDesc {
-                size: 4 * TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY,
+                size: 4 * buckets * u64::from(TRANSPARENT_CAPACITY),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -4169,14 +4177,14 @@ impl Gpu {
         let transparent_args = g.create_buffer(
             "transparent_args",
             BufferDesc {
-                size: 16 * TRANSPARENT_BUCKETS,
+                size: 16 * buckets,
                 usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
             },
         );
         let transparent_counts = g.create_buffer(
             "transparent_counts",
             BufferDesc {
-                size: 4 * TRANSPARENT_BUCKETS,
+                size: 4 * buckets,
                 usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
             },
         );
@@ -4231,13 +4239,13 @@ impl Gpu {
                 ctx.push(Command::ClearBuffer {
                     buffer: args,
                     offset: 0,
-                    size: 16 * TRANSPARENT_BUCKETS,
+                    size: 16 * buckets,
                 });
                 let counts = ctx.buffer(transparent_counts);
                 ctx.push(Command::ClearBuffer {
                     buffer: counts,
                     offset: 0,
-                    size: 4 * TRANSPARENT_BUCKETS,
+                    size: 4 * buckets,
                 });
                 let measured = ctx.buffer(measured);
                 ctx.push(Command::ClearBuffer {
@@ -4874,7 +4882,7 @@ impl Gpu {
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
                         // far ones down first, so the near ones blend over them.
                         let buffer = ctx.buffer(transparent_args);
-                        for bucket in 0..TRANSPARENT_BUCKETS {
+                        for bucket in 0..buckets {
                             ctx.push(Command::DrawIndirect {
                                 buffer,
                                 offset: 16 * bucket,

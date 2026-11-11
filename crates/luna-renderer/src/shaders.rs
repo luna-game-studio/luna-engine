@@ -3818,6 +3818,35 @@ mod tests {
     }
 
     #[test]
+    fn the_transparent_slicing_matches_the_shader() {
+        // The gather shader indexes its own slices, and the renderer sizes the buffers from these
+        // numbers. Changing one side alone indexes past the buffer, which does not fail loudly: the
+        // forward pass simply draws nothing. So the two are held together here.
+        let declared = |name: &str| -> u32 {
+            let line = TRANSPARENT
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("const {name}: u32")))
+                .unwrap_or_else(|| panic!("the shader declares no {name}"));
+            let value = line.split('=').nth(1).unwrap().trim();
+            value
+                .trim_end_matches(';')
+                .trim_end_matches('u')
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} is not a number: {line}"))
+        };
+        assert_eq!(
+            declared("TRANSPARENT_BUCKETS"),
+            crate::gpu::TRANSPARENT_BUCKETS,
+            "the shader's slice count and the buffer's agree"
+        );
+        assert_eq!(
+            declared("TRANSPARENT_CAPACITY"),
+            crate::gpu::TRANSPARENT_CAPACITY,
+            "the shader's slice capacity and the buffer's agree"
+        );
+    }
+
+    #[test]
     fn every_storage_binding_fits_in_the_smallest_buffer_the_renderer_makes() {
         for (name, shader) in all(Variant::Portable) {
             let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
