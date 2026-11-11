@@ -1294,14 +1294,14 @@ impl Pipelines {
                 v,
                 shaders::transparent,
                 "transparent_gather_first",
-                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, WRITE],
+                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE],
             )?,
             transparent_second: compute(
                 device,
                 v,
                 shaders::transparent,
                 "transparent_gather_second",
-                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, WRITE],
+                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE],
             )?,
             hzb_from_depth: compute(
                 device,
@@ -4173,19 +4173,13 @@ impl Gpu {
                 usage: BufferUsage::STORAGE,
             },
         );
-        // A draw's arguments per slice, then how many triangles each slice holds.
+        // A draw's arguments per slice, then how many triangles each slice holds. One buffer, because
+        // the gather stage has an eight-binding budget and needs the slot.
         let transparent_args = g.create_buffer(
             "transparent_args",
             BufferDesc {
-                size: 16 * buckets,
+                size: 20 * buckets,
                 usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
-            },
-        );
-        let transparent_counts = g.create_buffer(
-            "transparent_counts",
-            BufferDesc {
-                size: 4 * buckets,
-                usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
             },
         );
         // Frame images by `FrameTarget`, for the passes of render slots.
@@ -4226,7 +4220,6 @@ impl Gpu {
             .buffer(counters, Access::CopyDst)
             .buffer(measured, Access::CopyDst)
             .buffer(transparent_args, Access::CopyDst)
-            .buffer(transparent_counts, Access::CopyDst)
             .record(move |ctx| {
                 let buffer = ctx.buffer(counters);
                 ctx.push(Command::ClearBuffer {
@@ -4234,18 +4227,13 @@ impl Gpu {
                     offset: 0,
                     size: 128,
                 });
-                // The slices start empty every frame.
+                // The slices start empty every frame: the four arguments of each draw and, after
+                // them, how many triangles each slice holds.
                 let args = ctx.buffer(transparent_args);
                 ctx.push(Command::ClearBuffer {
                     buffer: args,
                     offset: 0,
-                    size: 16 * buckets,
-                });
-                let counts = ctx.buffer(transparent_counts);
-                ctx.push(Command::ClearBuffer {
-                    buffer: counts,
-                    offset: 0,
-                    size: 4 * buckets,
+                    size: 20 * buckets,
                 });
                 let measured = ctx.buffer(measured);
                 ctx.push(Command::ClearBuffer {
@@ -4821,7 +4809,6 @@ impl Gpu {
                         .buffer(materials, Access::StorageRead(CS))
                         .buffer(transparent, Access::StorageWrite(CS))
                         .buffer(transparent_args, Access::StorageWrite(CS))
-                        .buffer(transparent_counts, Access::StorageWrite(CS))
                         .record({
                             let binder = binder.clone();
                             move |ctx| {
@@ -4834,7 +4821,6 @@ impl Gpu {
                                     materials,
                                     transparent,
                                     transparent_args,
-                                    transparent_counts,
                                 ];
                                 let res = buffers(ctx, &ids);
                                 let buffer = ctx.buffer(args);

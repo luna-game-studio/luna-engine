@@ -804,9 +804,10 @@ const TRANSPARENT_CAPACITY: u32 = 1024u;
 @group(0) @binding(5) var<storage, read> materials: array<Material>;
 // One slice after another: `bucket * TRANSPARENT_CAPACITY` is where a slice starts.
 @group(0) @binding(6) var<storage, read_write> transparent: array<u32>;
-// A draw's four arguments per slice, then how many triangles that slice holds.
+// A draw's four arguments per slice, then how many triangles each slice holds: the counts start at
+// `4 * TRANSPARENT_BUCKETS`, one buffer because a stage may declare only eight storage buffers and
+// this one has other uses for the last slot.
 @group(0) @binding(7) var<storage, read_write> transparent_args: array<atomic<u32>>;
-@group(0) @binding(8) var<storage, read_write> transparent_counts: array<atomic<u32>>;
 
 fn gather_slot(slot: u32, lane: u32) {
     if slot >= min(counters.clusters, view.counts.w) {
@@ -827,7 +828,7 @@ fn gather_slot(slot: u32, lane: u32) {
     let clip = view.clip_from_world * centre;
     let depth = clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0);
     let bucket = min(u32(depth * f32(TRANSPARENT_BUCKETS)), TRANSPARENT_BUCKETS - 1u);
-    let at = atomicAdd(&transparent_counts[bucket], 1u);
+    let at = atomicAdd(&transparent_args[4u * TRANSPARENT_BUCKETS + bucket], 1u);
     if at >= TRANSPARENT_CAPACITY {
         return;
     }
@@ -3824,22 +3825,20 @@ mod tests {
     }
 
     #[test]
-    fn the_gather_stage_is_at_its_storage_buffer_limit() {
-        // A stage may declare eight storage buffers and the transparent gather declares exactly
-        // that. It is worth a test because the next thing it needs -- a triangle's own depth, to
-        // slice by the triangle rather than by its cluster -- needs two more bindings (the vertices
-        // and the indices), and there is no room for them. Freeing the room means deciding
-        // transparency in the culling pass, which has two spare bindings, and giving the gather a
-        // list of clusters to walk instead of the cluster and material arrays. Reaching that work
-        // starts here, not by adding a ninth binding and wondering why the pipeline fails.
+    fn the_gather_stage_keeps_one_storage_binding_spare() {
+        // A stage may declare eight storage buffers. This one declares seven, because slicing by a
+        // triangle instead of by its cluster needs the vertices and the indices, and the eight it
+        // would otherwise have left no room. The counts and the draw arguments share a buffer to
+        // win that slot back; deciding transparency in the culling pass, which has two spare
+        // bindings and already holds the clusters and instances, would win the second.
         let storage = TRANSPARENT
             .lines()
             .filter(|l| l.contains("@binding") && l.contains("var<storage"))
             .count();
         assert_eq!(
-            storage, 8,
-            "the gather stage declares {storage} storage buffers; the eight a stage allows is the \
-             budget this shader is written against"
+            storage, 7,
+            "the gather stage declares {storage} storage buffers; seven leaves the one slot a \
+             per-triangle slice still needs"
         );
     }
 
