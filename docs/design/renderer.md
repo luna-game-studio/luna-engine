@@ -68,6 +68,8 @@ Meshes and textures can also be imported as assets (R11-35, `docs/design/paradig
    - interpolate the normal and uv;
    - write the G-buffer: `albedo_metal: Rgba8Unorm`, `normal_rough: Rgba16Float` (world normal xyz + roughness), `emissive: Rgba16Float`.
 7. **lighting** (compute, per pixel): GGX/Lambert for the directional light and point lights, plus a constant ambient term → `hdr: Rgba16Float`. Background pixels get a sky color.
+   Transparent triangles are discarded by the raster pass and blended by the forward pass after
+   the lighting pass (see Transparency).
 8. **tonemap** (render, fullscreen triangle): ACES-fit tonemap of `hdr` into the output target, which is the surface frame or an offscreen `Rgba8Unorm` target for headless runs and tests. With debug views it instead shows albedo, normals, cluster ids or LOD level.
 
 Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Implementation):
@@ -368,6 +370,40 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   background smears too. A tap whose surface is closer to the eye than the pixel's own is the
   foreground crossing the smear and is skipped, so a fast camera does not drag the background over
   the ball. A frame with nothing moving is bit-identical.
+
+## Transparency
+
+`crates/luna-renderer/src/shaders.rs` (`raster_fs`, the `FORWARD` part) and the `forward` pass in
+`src/gpu.rs`.
+
+- **What makes a surface transparent.** The alpha of its material's `base_color`. The deferred path
+  has no way to blend — it resolves one triangle per pixel into a G-buffer — so the raster pass's
+  fragment stage discards any triangle whose material is not fully opaque. Transparent geometry
+  therefore claims no G-buffer texel and writes no depth, and every deferred consumer (lighting,
+  AO, shadows, velocity, SSR, TAA) is unaffected by it.
+- **The forward pass** draws those same triangles a second time, after the lighting and before
+  reflections, into `hdr`: the scene's own depth is bound read-only with `GreaterEqual`, so a
+  transparent surface behind an opaque one is hidden and transparent surfaces do not hide each
+  other; the colour target blends source-alpha-over. Transparent geometry is not sorted, so two
+  overlapping transparent surfaces resolve in draw order, not back to front.
+- **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
+  shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
+  no second cull exists.
+- **What it can light with.** A stage may declare eight storage buffers and this pass already needs
+  eight for geometry (triangles, clusters, vertices, indices, instances, meshes, materials,
+  visibility), so it binds neither the light list nor the post-process block. The first directional
+  light's direction and colour ride in the view uniform, and the sky's ambient rides with them; a
+  transparent surface is therefore lit by the sun and the sky only, while point lights, shadows and
+  ambient occlusion reach it once the sorted pass can bind the light list.
+- **The normal** comes from the screen-space derivatives of the world position, flipped towards the
+  eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
+  what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree
+  on what a surface of a given roughness and metalness looks like.
+- **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
+  records exactly one. GPU, three backends: a half-transparent blue ball in front of a red one lets
+  the red through and pushes the pixel past the bare red ball towards blue; the same ball at alpha 1
+  hides it completely; the same ball placed behind the red one changes nothing; and alpha 0 also
+  changes nothing.
 
 ## Debug draw overlay
 

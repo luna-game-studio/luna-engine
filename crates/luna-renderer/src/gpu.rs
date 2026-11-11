@@ -72,6 +72,12 @@ struct ViewGpu {
     scene_shadow: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
+    /// The first directional light: xyz the way it travels, w 1 when there is one.
+    sun_direction: [f32; 4],
+    /// That light's colour, with its illuminance already folded in.
+    sun_colour: [f32; 4],
+    /// The sky the forward pass lights transparency with: xyz the sky's colour, w its strength.
+    ambient: [f32; 4],
 }
 
 #[repr(C)]
@@ -610,6 +616,18 @@ impl ViewState {
                 jitter.x - previous_jitter.x,
                 jitter.y - previous_jitter.y,
             ],
+            sun_direction: common.sun_light.map_or([0.0; 4], |(direction, _)| {
+                [direction.x, direction.y, direction.z, 1.0]
+            }),
+            sun_colour: common
+                .sun_light
+                .map_or([0.0; 4], |(_, colour)| [colour.x, colour.y, colour.z, 0.0]),
+            ambient: [
+                common.ambient.x,
+                common.ambient.y,
+                common.ambient.z,
+                fx.sky_ambient.max(0.0),
+            ],
             scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |fit| {
                 [
                     fx.shadow_strength.clamp(0.0, 1.0),
@@ -737,6 +755,11 @@ struct ViewCommon {
     time: f32,
     /// The way the first directional light travels, when there is one.
     sun: Option<Vec3>,
+    /// That light's direction and the colour it shines with, its illuminance already folded in: the
+    /// passes that cannot bind the light list still light what they draw.
+    sun_light: Option<(Vec3, Vec3)>,
+    /// The sky's colour, for those same passes.
+    ambient: Vec3,
 }
 
 /// Where a view's tonemapped image goes.
@@ -806,6 +829,8 @@ struct Pipelines {
     raster: Render,
     /// The scene's shadow map: depth only, both faces drawn.
     scene_shadow: Render,
+    /// Transparent geometry, blended over the lit image.
+    forward: Render,
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
@@ -906,6 +931,33 @@ fn layout(
     device.create_bind_group_layout(&entries)
 }
 
+/// `layout` with the bindings from `fragment_from` on visible to the fragment stage only, and the
+/// ones before it to the vertex stage only. A stage binds a limited number of storage buffers, so a
+/// pass whose stages need different ones cannot declare them all to both.
+fn layout_split(
+    device: &mut Device,
+    stages: ShaderStages,
+    kinds: &[BindingKind],
+    fragment_from: usize,
+) -> Result<BindGroupLayoutHandle> {
+    let entries: Vec<_> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, &kind)| BindGroupLayoutEntry {
+            binding: i as u32,
+            // The view uniform is read by both stages of a pass that draws and shades.
+            visibility: if i == 0 || i >= fragment_from {
+                stages & (ShaderStages::VERTEX | ShaderStages::FRAGMENT)
+            } else {
+                stages & ShaderStages::VERTEX
+            },
+            kind,
+            count: None,
+        })
+        .collect();
+    device.create_bind_group_layout(&entries)
+}
+
 /// Which shader variant pipelines are made of; bindless pipelines share the layouts of the global
 /// arrays (group 0) and the pass slot table (group 1).
 #[derive(Clone, Copy)]
@@ -924,6 +976,21 @@ impl Variants {
         stages: ShaderStages,
         kinds: &[BindingKind],
     ) -> Result<(ShaderHandle, Layout, PipelineLayoutHandle)> {
+        self.layouts_split(device, shader, stages, kinds, None)
+    }
+
+    /// `layouts` where the bindings from `fragment_from` on are visible to the fragment stage only
+    /// and the ones before it to the vertex stage only. A pass whose stages need different buffers
+    /// cannot declare them all to both: a stage has a limited number of storage bindings.
+    pub fn layouts_split(
+        self,
+        device: &mut Device,
+        shader: fn(Variant) -> Shader,
+        stages: ShaderStages,
+        kinds: &[BindingKind],
+        fragment_from: Option<usize>,
+    ) -> Result<(ShaderHandle, Layout, PipelineLayoutHandle)> {
+        let split = fragment_from;
         let shader = shader(self.variant);
         let module = device.create_shader(&shader.source)?;
         Ok(match self.bindless {
@@ -933,7 +1000,10 @@ impl Variants {
                 pipeline_layout,
             ),
             None => {
-                let bgl = layout(device, stages, kinds)?;
+                let bgl = match split {
+                    Some(at) => layout_split(device, stages, kinds, at)?,
+                    None => layout(device, stages, kinds)?,
+                };
                 let pipeline_layout = device.create_pipeline_layout(&[bgl])?;
                 (module, Layout::portable(bgl), pipeline_layout)
             }
@@ -965,11 +1035,16 @@ struct RenderDesc<'s> {
     target: TextureFormat,
     depth: Option<DepthState>,
     cull: CullMode,
+    /// How the pass combines with what the target already holds.
+    blend: BlendMode,
+    /// Bindings from this index on belong to the fragment stage, the ones before it to the vertex
+    /// stage. `None` gives every binding both.
+    fragment_from: Option<usize>,
 }
 
 fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Render> {
     let (module, layout, pipeline_layout) =
-        variants.layouts(device, d.shader, d.stages, d.kinds)?;
+        variants.layouts_split(device, d.shader, d.stages, d.kinds, d.fragment_from)?;
     let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
         layout: pipeline_layout,
         vertex: ShaderEntry::new(module, d.vertex),
@@ -977,7 +1052,7 @@ fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Rend
         fragment: d.fragment.map(|entry| ShaderEntry::new(module, entry)),
         color_targets: vec![ColorTarget {
             format: d.target,
-            blend: BlendMode::Replace,
+            blend: d.blend,
         }],
         primitive: PrimitiveState {
             cull: d.cull,
@@ -1008,9 +1083,13 @@ impl Pipelines {
                     shader: shaders::raster,
                     vertex: "raster_vs",
                     fragment: Some("raster_fs"),
-                    stages: VS,
-                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+                    // The fragment stage reads the instance and its material to discard transparent
+                    // triangles, so both stages bind the same buffers.
+                    stages: VS | FS,
+                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ],
                     target: TextureFormat::R32Uint,
+                    blend: BlendMode::Replace,
+                    fragment_from: None,
                     depth: Some(DepthState {
                         format: TextureFormat::Depth32Float,
                         write: true,
@@ -1119,6 +1198,8 @@ impl Pipelines {
                     target: OUTPUT_FORMAT,
                     depth: None,
                     cull: CullMode::None,
+                    blend: BlendMode::Replace,
+                    fragment_from: None,
                 },
             )?,
             raster: raster(device, CullMode::Back)?,
@@ -1191,6 +1272,31 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
+            )?,
+            forward: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::forward,
+                    vertex: "forward_vs",
+                    fragment: Some("forward_fs"),
+                    stages: VS | FS,
+                    // The geometry and the material it reads: the eight storage bindings a stage
+                    // allows. The light it shades with rides in the view uniform, because a ninth
+                    // storage buffer would not fit.
+                    fragment_from: None,
+                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ],
+                    target: TextureFormat::Rgba16Float,
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        // The scene's own depth, read but not written: a transparent surface behind
+                        // an opaque one is hidden, and transparent surfaces do not hide each other.
+                        write: false,
+                        compare: CompareFn::GreaterEqual,
+                    }),
+                    cull: CullMode::None,
+                    blend: BlendMode::Alpha,
+                },
             )?,
             scene_shadow: {
                 let (module, layout, pipeline_layout) = v.layouts(
@@ -1282,6 +1388,8 @@ impl Pipelines {
                     target: OUTPUT_FORMAT,
                     depth: None,
                     cull: CullMode::None,
+                    blend: BlendMode::Replace,
+                    fragment_from: None,
                 },
             )?,
         })
@@ -2934,6 +3042,8 @@ fn configure(
                 target: format,
                 depth: None,
                 cull: CullMode::None,
+                blend: BlendMode::Replace,
+                fragment_from: None,
             },
         )?);
         surface.size = size;
@@ -3037,6 +3147,12 @@ impl Gpu {
         }
         let light_count = lights.len() as u32;
         let sun = lights.first().filter(|l| l.is_directional());
+        let sun_light = sun.map(|l| {
+            (
+                Vec3::from_slice(&l.position[..3]),
+                Vec3::new(l.color[0], l.color[1], l.color[2]),
+            )
+        });
         let sun = sun.map(|l| Vec3::from_slice(&l.position[..3]));
 
         // Without line sets the overlay adds no pass and uploads nothing.
@@ -3094,6 +3210,8 @@ impl Gpu {
             shadow: None,
             time: self.started.elapsed().as_secs_f32(),
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
+            sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
+            ambient: Vec3::from_array(SKY),
         };
         let wanted: Vec<_> = self
             .extract
@@ -3960,6 +4078,7 @@ impl Gpu {
                 .buffer(triangles, Access::StorageRead(VS))
                 .buffer(instances, Access::StorageRead(VS))
                 .buffer(meshes, Access::StorageRead(VS))
+                .buffer(materials, Access::StorageRead(VS))
                 .color_attachment(vis, vis_load, StoreOp::Store)
                 .depth_attachment(depth, depth_load, StoreOp::Store, true)
                 .record({
@@ -3974,6 +4093,7 @@ impl Gpu {
                             triangles,
                             instances,
                             meshes,
+                            materials,
                         ];
                         let res = buffers(ctx, &ids);
                         let buffer = ctx.buffer(args);
@@ -4278,6 +4398,62 @@ impl Gpu {
                 Ok(())
             }
         });
+
+        // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
+        // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
+        // only transparent geometry; a frame whose materials are all opaque adds no pass at all.
+        let transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
+        if transparent {
+            g.add_pass("forward", PassKind::Render)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
+                .buffer(visible_triangles, Access::StorageRead(VS))
+                .buffer(visible, Access::StorageRead(VS))
+                .buffer(clusters, Access::StorageRead(VS))
+                .buffer(vertices, Access::StorageRead(VS))
+                .buffer(triangles, Access::StorageRead(VS))
+                .buffer(instances, Access::StorageRead(VS))
+                .buffer(meshes, Access::StorageRead(VS))
+                .buffer(materials, Access::StorageRead(VS))
+                .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
+                .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let ids = [
+                            view,
+                            visible_triangles,
+                            visible,
+                            clusters,
+                            vertices,
+                            triangles,
+                            instances,
+                            meshes,
+                            materials,
+                        ];
+                        let res = buffers(ctx, &ids);
+                        ctx.push(Command::SetRenderPipeline(p.forward.1));
+                        binder.bind(ctx, p.forward.0, &res)?;
+                        let buffer = ctx.buffer(args);
+                        ctx.push(if indirect_count {
+                            Command::DrawIndirectCount {
+                                buffer,
+                                offset: 0,
+                                count_buffer: buffer,
+                                count_offset: 112,
+                                max_count: 1,
+                            }
+                        } else {
+                            Command::DrawIndirect {
+                                buffer,
+                                offset: 0,
+                                count: 1,
+                            }
+                        });
+                        Ok(())
+                    }
+                });
+        }
 
         let [.., hdr, _] = slot(g, Slot::AfterLighting, &mut targets, imports);
         if let Some(strands) = strands {

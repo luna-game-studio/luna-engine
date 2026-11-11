@@ -936,6 +936,43 @@ fn post_fx(app: &mut App) -> &mut PostFxSettings {
 }
 
 #[test]
+fn a_frame_of_opaque_materials_records_no_forward_pass() {
+    let mut app = scene();
+    assert!(
+        !live_passes(&mut app).iter().any(|p| p == "forward"),
+        "nothing to blend"
+    );
+}
+
+#[test]
+fn a_transparent_material_adds_one_forward_pass() {
+    let mut app = scene();
+    let mesh = mesh_of(&mut app);
+    let material = app.registry.spawn((Material {
+        base_color: [1.0, 1.0, 1.0, 0.5],
+        ..Material::default()
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, -1.0]),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ));
+    app.update();
+    app.update();
+    let passes = live_passes(&mut app);
+    assert_eq!(
+        passes.iter().filter(|p| p.as_str() == "forward").count(),
+        1,
+        "one forward pass for the whole frame: {passes:?}"
+    );
+    // It comes after the lighting pass and before reflections.
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert!(at("forward") > at("lighting"));
+}
+
+#[test]
 fn a_frame_without_post_fx_records_no_bloom_pass() {
     let mut app = scene();
     let before = app.invoke("render.stats", json!({})).unwrap();

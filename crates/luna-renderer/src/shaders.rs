@@ -47,6 +47,12 @@ struct View {
     scene_shadow: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
+    // the first directional light: xyz the way it travels, w 1 when there is one
+    sun_direction: vec4f,
+    // that light's colour, then the sky ambient the forward pass shades with
+    sun_colour: vec4f,
+    // the sky ambient tint the forward pass uses, xyz, unused in w
+    ambient: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -793,6 +799,7 @@ const RASTER: &str = r#"
 @group(0) @binding(5) var<storage, read> triangles: array<u32>;
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
+@group(0) @binding(8) var<storage, read> materials: array<Material>;
 
 struct RasterOut {
     @builtin(position) position: vec4f,
@@ -815,10 +822,18 @@ fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
     return RasterOut(view.clip_from_world * (m * vec4f(p, 1.0)), id);
 }
 
+// A transparent triangle belongs to the forward pass, which blends it against what is behind it: it
+// must not claim a G-buffer texel or write depth here, or it would hide the surface it should sit on.
 @fragment
 fn raster_fs(in: RasterOut) -> @location(0) u32 {
+    let v = visible[in.id >> 7u];
+    let material = materials[instances[v.x].material];
+    if material.base_color.a < 1.0 {
+        discard;
+    }
     return in.id;
 }
+
 "#;
 
 const SHADOW: &str = r#"
@@ -890,6 +905,86 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     textureStore(velocity_out, gid.xy, vec4f(v, 0.0, 1.0));
+}
+"#;
+
+const FORWARD: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> visible_triangles: array<u32>;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
+@group(0) @binding(5) var<storage, read> triangles: array<u32>;
+@group(0) @binding(6) var<storage, read> instances: array<Instance>;
+@group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
+@group(0) @binding(8) var<storage, read> materials: array<Material>;
+
+// The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
+// sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
+// it hands the fragment stage the material it read: the fragment stage then binds only the lights
+// and the post-process block, which keeps the pass under the eight storage buffers a stage allows.
+struct ForwardOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) color: vec4f,
+    @location(1) @interpolate(flat) emissive: vec3f,
+    @location(2) @interpolate(flat) metal_rough: vec2f,
+    @location(3) world: vec3f,
+}
+
+@vertex
+fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
+    let id = visible_triangles[index / 3u];
+    let v = visible[id >> 7u];
+    let inst = instances[v.x];
+    let material = materials[inst.material];
+    // Opaque geometry is the deferred pass's job: off the clip volume draws nothing.
+    if material.base_color.a >= 1.0 {
+        return ForwardOut(vec4f(0.0, 0.0, -2.0, 1.0), vec4f(0.0), vec3f(0.0), vec2f(0.0), vec3f(0.0));
+    }
+    let m = inst.world_from_local;
+    var k = index % 3u;
+    if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
+        k = 3u - k;
+    }
+    let local = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
+    let world = m * vec4f(local, 1.0);
+    return ForwardOut(
+        view.clip_from_world * world,
+        material.base_color,
+        material.emissive,
+        vec2f(material.metallic, material.roughness),
+        world.xyz,
+    );
+}
+
+@fragment
+fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
+    // Towards the eye: the BRDF's specular takes the view direction with the surface's own facing.
+    let v_dir = normalize(view.eye.xyz - in.world);
+    // The face normal from the screen-space derivatives of the position: a forward draw has no
+    // G-buffer to read a smooth normal from, and a flat one is what the geometry is.
+    var n = normalize(cross(dpdx(in.world), dpdy(in.world)));
+    // Derivatives do not know which way the face points; the eye does.
+    if dot(n, v_dir) < 0.0 {
+        n = -n;
+    }
+    // The sky's ambient arrives in the view uniform, and so does the first directional light: this
+    // pass fills its eight storage bindings with geometry already, and point lights on transparency
+    // are the sorted pass's job.
+    let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5) * view.ambient.w * (0.5 + 0.5 * n.y);
+    var color = in.color.rgb * ambient;
+    if view.sun_direction.w > 0.0 {
+        color += shade(
+            n,
+            v_dir,
+            -normalize(view.sun_direction.xyz),
+            view.sun_colour.rgb,
+            in.color.rgb,
+            in.metal_rough.x,
+            in.metal_rough.y,
+        );
+    }
+    return vec4f(color + in.emissive, in.color.a);
 }
 "#;
 
@@ -1040,22 +1135,51 @@ fn sky_colour(direction: vec3f) -> vec3f {
 }
 "#;
 
-const LIGHTING: &str = r#"
-@group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var depth: texture_depth_2d;
-@group(0) @binding(2) var albedo_metal: texture_2d<f32>;
-@group(0) @binding(3) var normal_rough: texture_2d<f32>;
-@group(0) @binding(4) var emissive: texture_2d<f32>;
-@group(0) @binding(5) var<storage, read> lights: array<Light>;
-@group(0) @binding(6) var<storage, read> post: PostFx;
-@group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
+/// The BRDF, pure arithmetic with nothing bound, so the forward pass can shade without binding the
+/// light list the shading model needs.
+const SHADE: &str = r#"// Cook-Torrance GGX specular plus Lambert diffuse for one light.
+fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic: f32, roughness: f32) -> vec3f {
+    let nl = max(dot(n, l), 0.0);
+    if nl <= 0.0 {
+        return vec3f(0.0);
+    }
+    let h = normalize(v + l);
+    let nv = max(dot(n, v), 1e-4);
+    let nh = max(dot(n, h), 0.0);
+    let vh = max(dot(v, h), 0.0);
+    let a = max(roughness * roughness, 1e-3);
+    let a2 = a * a;
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * dd * dd);
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let g = nv / (nv * (1.0 - k) + k) * nl / (nl * (1.0 - k) + k);
+    let f0 = mix(vec3f(0.04), albedo, metallic);
+    let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    let specular = d * g * f / max(4.0 * nv * nl, 1e-4);
+    let kd = (1.0 - f) * (1.0 - metallic);
+    return (kd * albedo / PI + specular) * radiance * nl;
+}
+"#;
 
-
-// The ground bounces only what it receives: a fraction of the sky's irradiance, whatever colour the
+const SHADING: &str = r#"// The ground bounces only what it receives: a fraction of the sky's irradiance, whatever colour the
 // atmosphere is.
 const GROUND_BOUNCE: f32 = 0.35;
 
-const TAU: f32 = 6.28318530718;
+// Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
+// bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
+// or a screen-space bounce would replace.
+fn indirect(n: vec3f) -> vec3f {
+    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let ground = post.fog_color.rgb * GROUND_BOUNCE;
+    return post.fog_color.w * mix(ground, view.sky.rgb, up);
+}
+
+
+"#;
+
+/// Ambient occlusion, from the depth buffer: only the lighting pass has one, so it is not part of
+/// the shared shading model.
+const AO: &str = r#"const TAU: f32 = 6.28318530718;
 // How many directions test the hemisphere, and how far in front of the surface a sample has to be
 // before the scene at its screen place counts as blocking it.
 const AO_TAPS: u32 = 8u;
@@ -1108,37 +1232,18 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
     return clamp(1.0 - strength * blocked / f32(AO_TAPS), 0.0, 1.0);
 }
 
-// Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
-// bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
-// or a screen-space bounce would replace.
-fn indirect(n: vec3f) -> vec3f {
-    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    let ground = post.fog_color.rgb * GROUND_BOUNCE;
-    return post.fog_color.w * mix(ground, view.sky.rgb, up);
-}
+"#;
 
-// Cook-Torrance GGX specular plus Lambert diffuse for one light.
-fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic: f32, roughness: f32) -> vec3f {
-    let nl = max(dot(n, l), 0.0);
-    if nl <= 0.0 {
-        return vec3f(0.0);
-    }
-    let h = normalize(v + l);
-    let nv = max(dot(n, v), 1e-4);
-    let nh = max(dot(n, h), 0.0);
-    let vh = max(dot(v, h), 0.0);
-    let a = max(roughness * roughness, 1e-3);
-    let a2 = a * a;
-    let dd = nh * nh * (a2 - 1.0) + 1.0;
-    let d = a2 / (PI * dd * dd);
-    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-    let g = nv / (nv * (1.0 - k) + k) * nl / (nl * (1.0 - k) + k);
-    let f0 = mix(vec3f(0.04), albedo, metallic);
-    let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    let specular = d * g * f / max(4.0 * nv * nl, 1e-4);
-    let kd = (1.0 - f) * (1.0 - metallic);
-    return (kd * albedo / PI + specular) * radiance * nl;
-}
+const LIGHTING: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var albedo_metal: texture_2d<f32>;
+@group(0) @binding(3) var normal_rough: texture_2d<f32>;
+@group(0) @binding(4) var emissive: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> lights: array<Light>;
+@group(0) @binding(6) var<storage, read> post: PostFx;
+@group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
+
 
 @compute @workgroup_size(8, 8)
 fn lighting(@builtin(global_invocation_id) gid: vec3u) {
@@ -2921,12 +3026,14 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
+const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, FORWARD];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
-const LIGHTING_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, UNSHADOWED];
-const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, SHADOWED];
-const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[PRELUDE, SKY, LIGHTING, SCENE_SHADOWED];
+const LIGHTING_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED];
+const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED];
+const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] =
+    &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SCENE_SHADOWED];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -2935,7 +3042,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 30] = [
+const ALL_PARTS: [&[&str]; 31] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2944,6 +3051,7 @@ const ALL_PARTS: [&[&str]; 30] = [
     HZB_DEPTH_PARTS,
     HZB_MIP_PARTS,
     RASTER_PARTS,
+    FORWARD_PARTS,
     RESOLVE_PARTS,
     LIGHTING_PARTS,
     TONEMAP_PARTS,
@@ -2988,6 +3096,9 @@ pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
 }
 pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
+}
+pub(crate) fn forward(v: Variant) -> Shader {
+    variant(v, FORWARD_PARTS)
 }
 pub(crate) fn raster(v: Variant) -> Shader {
     variant(v, RASTER_PARTS)

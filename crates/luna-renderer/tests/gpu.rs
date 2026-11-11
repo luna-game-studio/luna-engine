@@ -3346,3 +3346,94 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
         );
     }
 }
+
+#[test]
+fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |alpha: f32, z: f32, front: bool| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let red = Material {
+                base_color: [0.9, 0.1, 0.1, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            // The opaque ball first, then a big ball in front of it.
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                red,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let glass = Material {
+                base_color: [0.1, 0.2, 0.9, alpha],
+                roughness: 0.2,
+                ..Material::default()
+            };
+            if front {
+                let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+                let material = app.registry.spawn((glass,));
+                app.registry.spawn((
+                    Transform {
+                        translation: [0.0, 0.0, z],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        scale: [1.6, 1.6, 1.6],
+                    },
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(material),
+                    },
+                ));
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        // Opaque: the front ball hides the red one completely. Then no front ball at all, so the
+        // glass's own contribution to the blend is measurable.
+        let (Some(mut opaque), Some(mut clear), Some(mut behind), Some(mut alone), Some(mut zero)) = (
+            build(1.0, 0.0, true),
+            build(0.45, 0.0, true),
+            build(0.45, -3.0, true),
+            build(0.45, 0.0, false),
+            build(0.0, 0.0, true),
+        ) else {
+            continue;
+        };
+        let (solid, glass, hidden, bare, invisible) = (
+            frame(&mut opaque).pixel(SIZE / 2, SIZE / 2),
+            frame(&mut clear).pixel(SIZE / 2, SIZE / 2),
+            frame(&mut behind).pixel(SIZE / 2, SIZE / 2),
+            frame(&mut alone).pixel(SIZE / 2, SIZE / 2),
+            frame(&mut zero).pixel(SIZE / 2, SIZE / 2),
+        );
+        println!(
+            "{backend:?}: opaque {solid:?}, transparent {glass:?}, behind {hidden:?}, bare \
+             {bare:?}, zero {invisible:?}"
+        );
+        // Half-transparent blue over a red ball: red is still visible through it, and the glass
+        // moves the colour towards blue.
+        assert!(
+            glass[0] > 40,
+            "{backend:?}: the red ball shows through the glass, {glass:?}"
+        );
+        // Blending the blue glass over the red ball moves the result towards blue and away from
+        // both the bare red ball and the opaque glass.
+        assert!(
+            i32::from(glass[2]) > i32::from(bare[2]) + 15,
+            "{backend:?}: the glass adds its blue over the red ball, {glass:?} against {bare:?}"
+        );
+        assert_ne!(
+            glass, solid,
+            "{backend:?}: half transparent is not the same as opaque"
+        );
+        // The same glass behind the opaque ball is hidden by it.
+        assert!(
+            i32::from(hidden[2]) < i32::from(glass[2]) - 20,
+            "{backend:?}: a transparent surface behind an opaque one is not drawn, {hidden:?}"
+        );
+    }
+}
