@@ -106,6 +106,9 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
+    /// 0 unlit, 1 lit by the sun and the sky; the shader's struct pads to 64 bytes.
+    translucency: u32,
+    _pad: [u32; 3],
 }
 
 /// What the cull pass counted, read back from the GPU.
@@ -2983,6 +2986,8 @@ impl Gpu {
             base_color_tex: texture(m.base_color_tex),
             normal_tex: texture(m.normal_tex),
             metal_rough_tex: texture(m.metal_rough_tex),
+            translucency: m.translucency,
+            _pad: [0; 3],
         };
         let mut dirty = vec![];
         if first {

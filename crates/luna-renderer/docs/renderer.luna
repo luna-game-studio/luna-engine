@@ -111,6 +111,7 @@ fields = [
     {name = base_color_tex, type = entity},
     {name = normal_tex, type = entity},
     {name = metal_rough_tex, type = entity},
+    {name = translucency, type = u32},
 ]
 
 [example lang=eval title="Spawn a light grey material, then make it shinier"]

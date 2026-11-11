@@ -245,6 +245,7 @@ fn build(
             base_color_tex: pbr.base_color_texture().and_then(|t| image_of(t.texture())),
             normal_tex: m.normal_texture().and_then(|t| image_of(t.texture())),
             metal_rough_tex: (pbr.metallic_roughness_texture()).and_then(|t| image_of(t.texture())),
+            translucency: 1,
         };
         let name = unique(m.name(), format!("material_{index}"), &mut taken);
         let g = group(w, asset, "materials", &mut group_at);

@@ -195,6 +195,7 @@ component! {
         pub base_color_tex: Option<Entity>,
         pub normal_tex: Option<Entity>,
         pub metal_rough_tex: Option<Entity>,
+        pub translucency: u32,
     }
 }
 
@@ -208,6 +209,7 @@ impl Default for Material {
             base_color_tex: None,
             normal_tex: None,
             metal_rough_tex: None,
+            translucency: 1,
         }
     }
 }

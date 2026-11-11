@@ -1559,6 +1559,7 @@ const RED_MATERIAL: Material = Material {
     base_color_tex: None,
     normal_tex: None,
     metal_rough_tex: None,
+    translucency: 1,
 };
 
 /// The camera and light of `scene`, with the unit sphere in red as
@@ -3538,7 +3539,12 @@ fn the_nearer_transparent_surface_blends_over_the_farther_one() {
                     material: Some(material),
                 },
             ));
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                // Only the sun and the sky light the pair; the ambient term is off so the sun's own
+                // contribution is what the two cases differ by.
+                fx.sky_ambient = 0.0;
+            });
             app.update();
             app.update();
             Some(app)
@@ -3556,6 +3562,93 @@ fn the_nearer_transparent_surface_blends_over_the_farther_one() {
         assert!(
             i32::from(far[0]) > i32::from(near[0]) + 12,
             "{backend:?}: red dominates when blue is behind, {far:?} against {near:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // One transparent ball against nothing but the sky, so the centre pixel shows that ball's own
+        // shading and not a lit surface behind it. The scene's own instance is a small ball far away.
+        let build = |translucency: u32, lit: bool| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let red = Material {
+                base_color: [0.9, 0.1, 0.1, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                red,
+                Transform {
+                    translation: [30.0, 0.0, -30.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.2, 0.2, 0.2],
+                },
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let glass = Material {
+                base_color: [0.1, 0.2, 0.9, 0.5],
+                roughness: 0.2,
+                translucency,
+                ..Material::default()
+            };
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((glass,));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.6, 1.6, 1.6],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = match lit {
+                    true => 6.0,
+                    false => 0.0,
+                };
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut unlit_on), Some(mut unlit_off), Some(mut lit_on), Some(mut lit_off)) = (
+            build(0, true),
+            build(0, false),
+            build(1, true),
+            build(1, false),
+        ) else {
+            continue;
+        };
+        let (a, b) = (
+            center(&frame(&mut unlit_on)),
+            center(&frame(&mut unlit_off)),
+        );
+        let (c, d) = (center(&frame(&mut lit_on)), center(&frame(&mut lit_off)));
+        println!("{backend:?}: unlit {a:?} with the sun and {b:?} without; lit {c:?} and {d:?}");
+        assert_eq!(
+            a, b,
+            "{backend:?}: an unlit surface does not change with the light"
+        );
+        assert!(
+            luminance(c) > luminance(d) + 8,
+            "{backend:?}: a lit one does, {c:?} against {d:?}"
         );
     }
 }

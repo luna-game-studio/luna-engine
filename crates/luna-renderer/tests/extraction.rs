@@ -149,7 +149,7 @@ fn editing_one_material_uploads_only_that_material() {
         .unwrap()
         .roughness = 0.9;
     app.update();
-    assert_eq!(uploaded(&mut app), 48, "one 48-byte material");
+    assert_eq!(uploaded(&mut app), 64, "one 64-byte material");
     let s = stats(&mut app);
     assert_eq!(s["materials"], 4);
 }

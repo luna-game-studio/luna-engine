@@ -170,6 +170,12 @@ struct Material {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
+    // 0 unlit, 1 lit by the sun and the sky, then padding to the struct's 64-byte size. Three plain
+    // integers rather than one `vec3u`: a vector aligns to 16, which would push the size to 80.
+    translucency: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
 }
 
 struct Light {
@@ -1005,6 +1011,7 @@ struct ForwardOut {
     @location(1) @interpolate(flat) emissive: vec3f,
     @location(2) @interpolate(flat) metal_rough: vec2f,
     @location(3) world: vec3f,
+    @location(4) @interpolate(flat) unlit: u32,
 }
 
 @vertex
@@ -1015,7 +1022,14 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     let material = materials[inst.material];
     // Opaque geometry is the deferred pass's job: off the clip volume draws nothing.
     if material.base_color.a >= 1.0 {
-        return ForwardOut(vec4f(0.0, 0.0, -2.0, 1.0), vec4f(0.0), vec3f(0.0), vec2f(0.0), vec3f(0.0));
+        return ForwardOut(
+            vec4f(0.0, 0.0, -2.0, 1.0),
+            vec4f(0.0),
+            vec3f(0.0),
+            vec2f(0.0),
+            vec3f(0.0),
+            1u,
+        );
     }
     let m = inst.world_from_local;
     var k = index % 3u;
@@ -1030,6 +1044,8 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         material.emissive,
         vec2f(material.metallic, material.roughness),
         world.xyz,
+        // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's light.
+        select(0u, 1u, material.translucency != 0u),
     );
 }
 
@@ -1047,6 +1063,10 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // The sky's ambient arrives in the view uniform, and so does the first directional light: this
     // pass fills its eight storage bindings with geometry already, and point lights on transparency
     // are the sorted pass's job.
+    // An unlit surface shows what it is made of and nothing of the scene's light.
+    if in.unlit == 0u {
+        return vec4f(in.color.rgb + in.emissive, in.color.a);
+    }
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5) * view.ambient.w * (0.5 + 0.5 * n.y);
     var color = in.color.rgb * ambient;
     if view.sun_direction.w > 0.0 {

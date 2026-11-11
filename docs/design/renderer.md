@@ -8,7 +8,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 
 1. **One geometry path.** All opaque geometry is drawn as clusters from `luna-vgeo` meshes. A small mesh is a `VgMesh` with a single LOD level. GPU-driven culling, virtual geometry and the visibility buffer are one pipeline, not three.
 2. **Visibility-buffer deferred.** Rasterization writes only `vis: R32Uint` (`visible_cluster << 7 | triangle`) and `depth: Depth32Float` (reverse-Z). A compute **material resolve** pass rebuilds each pixel's surface from the visibility buffer and writes the G-buffer. A compute **lighting** pass shades from the G-buffer.
-3. **Materials are parameter sets** in a storage buffer: `base_color: vec4`, `metallic`, `roughness`, `emissive: vec3`, plus three texture indices (`base_color_tex`, `normal_tex`, `metal_rough_tex`). All materials resolve in one compute dispatch, so the per-material depth-equal trick is not needed. Textures are fetched by slot on the bindless path and from one array texture otherwise (`docs/design/bindless.md`).
+3. **Materials are parameter sets** in a storage buffer: `base_color: vec4`, `metallic`, `roughness`, `emissive: vec3`, plus three texture indices (`base_color_tex`, `normal_tex`, `metal_rough_tex`) and `translucency` (0 unlit, 1 lit by the sun and the sky; a transparent surface shown for what it is made of, like a glow or a stained-glass window). All materials resolve in one compute dispatch, so the per-material depth-equal trick is not needed. Textures are fetched by slot on the bindless path and from one array texture otherwise (`docs/design/bindless.md`).
 4. **Portable path first.** Every pass uses only what WebGPU guarantees (`drawIndirect`, `dispatchWorkgroupsIndirect`, storage buffers, R32Uint color targets, 32-bit atomics). Vulkan-only accelerations stay optional and are picked from `Capabilities`.
 5. **The renderer is a static engine module** (`luna.renderer`). It reads ECS components, owns GPU resources, adds one `Stage::Render` system and registers capabilities. Disabling it releases its GPU resources and keeps Registry data.
 
@@ -19,7 +19,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `Camera` | `fov_y: f32` (radians), `near: f32`, `active: u32` (nonzero = renders), `target: Option<Entity>` (none: the main camera, drawn to the output; a `GpuTexture` entity: a view of its own, see "Several cameras") |
 | `MeshInstance` | `mesh: Option<Entity>` (a `Mesh` entity), `material: Option<Entity>` (a `Material` entity; none or an entity without `Material` draws the default material) |
 | `Mesh` | tag; the geometry is the blob `luna-renderer::mesh` (LVGM bytes, `VgMesh::to_bytes`) |
-| `Material` | `base_color: [f32;4]`, `metallic`, `roughness`, `emissive: [f32;3]`, `base_color_tex`, `normal_tex`, `metal_rough_tex: Option<Entity>` (`Texture` entities) |
+| `Material` | `base_color: [f32;4]`, `metallic`, `roughness`, `emissive: [f32;3]`, `base_color_tex`, `normal_tex`, `metal_rough_tex: Option<Entity>` (`Texture` entities), `translucency: u32` (0 unlit, 1 lit by the sun and the sky) |
 | `MaterialSlots` | `materials: [Option<Entity>; 16]`: a material list; an instance whose `MeshInstance.material` names it draws cluster slot `s` with `materials[s]` (none: the default material) |
 | `Texture` | `width`, `height: u32`; the texels are the blob `luna-renderer::pixels` (RGBA8, rows top to bottom, exactly `4 * width * height` bytes) |
 | `RenderSettings` | on the `luna.renderer` singleton: `debug_view: u32` (a `DebugView`), `lod_threshold_px: f32`, `occlusion: bool`, `backface_culling: bool` |
@@ -430,8 +430,15 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree
   on what a surface of a given roughness and metalness looks like.
+- **Unlit translucency.** `Material::translucency` at 0 sends the fragment stage home before any
+  light is added, so the pixel is `base_color + emissive` and nothing else: a glow, a flame or a
+  stained-glass window should show what it is made of and take nothing from the scene. 1 is the
+  default and shades the surface. A third mode Flax has, lit and shadowed, waits for the shadow map
+  to reach this pass, which cannot happen while its eight storage bindings hold geometry.
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
-  records exactly one. GPU, three backends: a half-transparent blue ball in front of a red one lets
+  records exactly one. GPU, three backends: a transparent ball against the sky with the sun on and
+  off and the ambient term at zero gives byte-identical pixels at `translucency` 0 and different
+  ones at 1. And: a half-transparent blue ball in front of a red one lets
   the red through and pushes the pixel past the bare red ball towards blue; the same ball at alpha 1
   hides it completely; the same ball placed behind the red one changes nothing; and alpha 0 also
   changes nothing. Two overlapping transparent balls, one blue and one red, swap which colour
