@@ -236,8 +236,15 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   downward, mixed by `n.y` and scaled by `sky_ambient`. The default (0.06) gives an up-facing
   surface `0.06 · sky`, so the total flux stays in the range the constant gave while things facing
   the sky take a blue cast and things facing the ground lose it.
-- **The seam.** Ambient occlusion multiplies this term; a prefiltered sky cubemap and a
-  screen-space bounce replace the function's body. No call site changes.
+- **Occlusion.** `ambient_occlusion` (0 off) multiplies the term: `ssao(position, normal, pixel)`
+  casts 8 golden-angle taps into the hemisphere within `ao_radius`, projects each to the screen,
+  reconstructs the depth buffer's surface there and counts a tap blocked when that surface is closer
+  to the eye than the sample. It reads the depth texture the pass already binds, so it costs no
+  pass, no texture and no extra pipeline variant; the taps turn per pixel so the estimate does not
+  read as a fixed dot pattern. Emissive is not occluded, only indirect light is.
+- **The seam.** `indirect` is the function ambient occlusion multiplies; a prefiltered sky cubemap
+  and a screen-space bounce replace its body, and light probes would sit inside it. No call site
+  changes.
 
 ## Directional shadows
 

@@ -2812,3 +2812,90 @@ fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
         );
     }
 }
+
+#[test]
+fn ambient_occlusion_darkens_where_two_surfaces_meet_and_nowhere_else() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball resting in a big shallow bowl: the crevice around its foot is occluded, its crown
+        // is not.
+        let build = |strength: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.8,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let ground = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            let mut ground_instance = first.unwrap();
+            ground_instance.mesh = Some(ground);
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, -1.05, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [4.0, 0.55, 4.0],
+                },
+                ground_instance,
+            ));
+            set_fx(&mut app, |fx| {
+                fx.ambient_occlusion = strength;
+                fx.ao_radius = 1.2;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let Some(mut off) = build(0.0) else { continue };
+        let Some(mut on) = build(1.0) else { continue };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let mut darker = 0;
+        let mut brighter = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let (a, b) = (luminance(without.pixel(x, y)), luminance(with.pixel(x, y)));
+                if b + 4 < a {
+                    darker += 1;
+                }
+                if b > a + 4 {
+                    brighter += 1;
+                }
+            }
+        }
+        // The ball's own upper surface, far from anything else, keeps its light.
+        let (cx, cy) = pixel_of(0.5, 0.62);
+        let crown = (without.pixel(cx, cy), with.pixel(cx, cy));
+        println!(
+            "{backend:?}: {darker} pixels occluded, {brighter} brighter, crown {crown:?}, foot {:?}",
+            (
+                without.pixel(pixel_of(0.5, 0.4).0, pixel_of(0.5, 0.4).1),
+                with.pixel(pixel_of(0.5, 0.4).0, pixel_of(0.5, 0.4).1)
+            )
+        );
+        assert!(
+            darker > 40,
+            "{backend:?}: the crevice darkens, {darker} pixels"
+        );
+        assert_eq!(
+            brighter, 0,
+            "{backend:?}: occlusion only ever removes light, {brighter} brighter"
+        );
+        assert!(
+            (luminance(crown.0) as i32 - luminance(crown.1) as i32).abs() < 12,
+            "{backend:?}: the open crown keeps its light, {crown:?}"
+        );
+    }
+}

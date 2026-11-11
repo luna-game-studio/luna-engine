@@ -989,6 +989,59 @@ const LIGHTING: &str = r#"
 // atmosphere is.
 const GROUND_BOUNCE: f32 = 0.35;
 
+const TAU: f32 = 6.28318530718;
+// How many directions test the hemisphere, and how far in front of the surface a sample has to be
+// before the scene at its screen place counts as blocking it.
+const AO_TAPS: u32 = 8u;
+const AO_BIAS: f32 = 0.04;
+// Nothing closer to the surface than this counts: it is the surface itself.
+const AO_LIFT: f32 = 0.08;
+
+// Ambient occlusion from the depth buffer alone: the share of the hemisphere around `position` that
+// nearby geometry leaves open. `pixel` only turns the taps, so the estimate does not read as a
+// fixed pattern of dots.
+fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
+    let strength = post.shadows_end.z;
+    if strength <= 0.0 {
+        return 1.0;
+    }
+    let radius = post.shadows_end.w;
+    let size = vec2f(textureDimensions(depth));
+    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) > 0.9);
+    let t = normalize(cross(up, n));
+    let b = cross(n, t);
+    let turned = fract(sin(dot(pixel, vec2f(12.9898, 78.233))) * 43758.5453) * TAU;
+    var blocked = 0.0;
+    for (var i = 0u; i < AO_TAPS; i++) {
+        // A golden-angle spiral gives evenly spread directions at every tap count.
+        let a = turned + f32(i) * 2.3999632;
+        let r = sqrt((f32(i) + 0.5) / f32(AO_TAPS));
+        let d = normalize(t * cos(a) * r + b * sin(a) * r + n * sqrt(max(1.0 - r * r, 0.0)));
+        // Near taps stay close, so a corner is found without the whole hemisphere being far away.
+        let reach = radius * (0.25 + 0.75 * f32(i % 3u) / 2.0);
+        let sample = position + n * AO_LIFT + d * reach;
+        let c = view.clip_from_world * vec4f(sample, 1.0);
+        if c.w <= 0.0 {
+            continue;
+        }
+        let ndc = c.xy / c.w;
+        let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
+            continue;
+        }
+        let z = textureLoad(depth, vec2i(uv * size), 0);
+        if z <= 0.0 {
+            continue;
+        }
+        let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+        let scene = h.xyz / h.w;
+        if length(scene - view.eye.xyz) < length(sample - view.eye.xyz) - AO_BIAS {
+            blocked += 1.0;
+        }
+    }
+    return clamp(1.0 - strength * blocked / f32(AO_TAPS), 0.0, 1.0);
+}
+
 // Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
 // bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
 // or a screen-space bounce would replace.
@@ -1054,7 +1107,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     let nr = textureLoad(normal_rough, gid.xy, 0);
     let n = normalize(nr.xyz);
     let v = normalize(view.eye.xyz - position);
-    var color = am.rgb * indirect(n) + textureLoad(emissive, gid.xy, 0).rgb;
+    // Occlusion removes indirect light, never the emissive the surface gives off itself.
+    var color = am.rgb * indirect(n) * ssao(position, n, vec2f(gid.xy))
+        + textureLoad(emissive, gid.xy, 0).rgb;
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
         if light.position.w == 0.0 {

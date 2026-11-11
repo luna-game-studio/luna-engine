@@ -1144,7 +1144,7 @@ pub(crate) struct PostFxGpu {
     pub lens: [f32; 4],
     /// Shadow range: saturation, contrast, gamma, gain.
     pub shadows: [f32; 4],
-    /// Shadow range: offset, luma where shadows end, unused, unused.
+    /// Shadow range: offset, luma where shadows end, ambient occlusion strength, its radius.
     pub shadows_end: [f32; 4],
     /// Midtone range: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
@@ -1215,7 +1215,12 @@ impl PostFxGpu {
                 s.gamma_shadows,
                 s.gain_shadows,
             ],
-            shadows_end: [s.offset_shadows, s.shadows_max.max(1e-3), 0.0, 0.0],
+            shadows_end: [
+                s.offset_shadows,
+                s.shadows_max.max(1e-3),
+                s.ambient_occlusion.clamp(0.0, 1.0),
+                s.ao_radius.max(1e-3),
+            ],
             midtones: [
                 s.saturation_midtones,
                 s.contrast_midtones,

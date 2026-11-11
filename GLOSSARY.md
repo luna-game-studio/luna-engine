@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Ambient Occlusion**:
+How much of the hemisphere above a surface nearby geometry leaves open, measured in the lighting pass from the depth buffer within `ao_radius`. It multiplies indirect light only, so it can never darken a surface the sun reaches.
+_Avoid_: Contact shadow (that is the shadow map), SSAO (the technique, not the term)
+
 **Indirect Light**:
 What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one hemisphere term tinted by the sky above and the atmosphere below, scaled by `sky_ambient`. Ambient occlusion multiplies it, and a prefiltered sky or a screen-space bounce would replace it.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
