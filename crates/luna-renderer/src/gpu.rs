@@ -1072,9 +1072,13 @@ fn layout_split(
         .enumerate()
         .map(|(i, &kind)| BindGroupLayoutEntry {
             binding: i as u32,
-            // The view uniform is read by both stages of a pass that draws and shades.
-            visibility: if i == 0 || i >= fragment_from {
+            // The view uniform is read by both stages of a pass that draws and shades; everything
+            // else belongs to exactly one, which is what lets a pass draw with one set of storage
+            // buffers and shade with another.
+            visibility: if i == 0 {
                 stages & (ShaderStages::VERTEX | ShaderStages::FRAGMENT)
+            } else if i >= fragment_from {
+                stages & ShaderStages::FRAGMENT
             } else {
                 stages & ShaderStages::VERTEX
             },
