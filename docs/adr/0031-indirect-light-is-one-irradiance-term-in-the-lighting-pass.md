@@ -1,0 +1,54 @@
+# Indirect light is an irradiance term in the lighting pass, and ambient occlusion multiplies it
+
+A lit pixel's colour is the sum of direct light and indirect light. luna's lighting pass has had
+only a constant: `AMBIENT * albedo`, with `AMBIENT = 0.03`. Indirect light becomes one function,
+`indirect(normal)`, that returns the irradiance a surface receives from the rest of the scene, and
+everything that supplies or removes indirect light plugs into that function.
+
+Three things follow from choosing the lighting pass as the home.
+
+- **A sky ambient term replaces the constant.** The view already carries its sky colour, so the
+  cheapest correct indirect light is already on the GPU: a hemisphere tinted sky-up and
+  ground-down, scaled by `sky_ambient`. Its default is picked so the total flux matches the constant
+  it replaces, which keeps every existing frame in the same exposure range while making what
+  indirect light *is* visible for the first time: things facing the sky are lit bluer than things
+  facing the ground.
+- **Ambient occlusion multiplies that term.** AO is a screen-space estimate of how much of the
+  hemisphere a pixel can see. It is meaningless applied to direct light and invisible applied to
+  nothing, so it needs exactly the term above: `indirect(normal) * ao`. AO therefore arrives as a
+  pass that writes an occlusion factor from the depth and normal the G-buffer already has, and the
+  lighting pass multiplies the indirect term by it. No new geometry data, no new buffers on the
+  cluster side.
+- **Reflections and a prefiltered sky are later bodies of the same function.** A sky cubemap
+  replaces `indirect`'s body with a texture fetch, and screen-space reflections add a term inside
+  it; neither changes a call site. Both are deferred for reasons that already exist elsewhere in the
+  renderer: a prefiltered sky needs the cubemap path the engine does not have (the same missing
+  piece lens flares wait for), and screen-space reflections without motion vectors and a history
+  buffer are noisy in a way that looks worse than no reflections, which is the family after this
+  one.
+
+## Considered options
+
+- **A constant plus AO** (keep `0.03`, multiply it by AO): rejected. It makes AO visible but keeps
+  indirect light a flat number, so a red wall lights nothing next to it and the sky's colour never
+  reaches the scene. The whole point of the family is that indirect light has a colour and a
+  direction.
+- **Screen-space GI now**: rejected for the same reason as screen-space reflections — it is a noisy,
+  ray-marched estimate that needs denoising and temporal accumulation to look like anything, and both
+  of those need the motion-vector family. It is the third body of `indirect`, not the first.
+- **A separate indirect-light pass writing its own texture**: rejected. The lighting pass is the only
+  consumer, it runs per pixel already, and a texture would add a resource and a barrier to save a
+  handful of ALU per pixel.
+- **Light probes / irradiance volumes**: not rejected, just not first. They are how Flax and Unreal
+  get indirect light that responds to the *scene* rather than to one global colour, and they belong
+  behind the same seam.
+
+## Consequences
+
+- `sky_ambient` is a `PostFxSettings` field like the rest, so a volume can change the indirect light
+  per view; 0 turns it off and leaves emissive as the only unlit source.
+- The ground half of the hemisphere reuses `fog_color` rather than adding a second colour field: the
+  atmosphere's colour is the closest thing the block already has to "what is down there", and one
+  setting fewer is one fewer thing to keep consistent.
+- Tests that pinned an ambient-only pixel's exact value move with the term they measure; tests that
+  compare a lit pixel against a shadowed one, or off against on, do not.

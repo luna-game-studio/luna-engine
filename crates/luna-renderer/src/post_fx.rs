@@ -85,6 +85,7 @@ component! {
         pub shadow_strength: f32,
         pub shadow_distance: f32,
         pub shadow_bias: f32,
+        pub sky_ambient: f32,
     }
 }
 
@@ -144,8 +145,9 @@ impl PostFxSettings {
     pub const SHADOW_STRENGTH: u64 = 1 << 51;
     pub const SHADOW_DISTANCE: u64 = 1 << 52;
     pub const SHADOW_BIAS: u64 = 1 << 53;
+    pub const SKY_AMBIENT: u64 = 1 << 54;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 54;
+    pub const FIELD_COUNT: u32 = 55;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -207,6 +209,8 @@ impl PostFxSettings {
         shadow_strength: 0.0,
         shadow_distance: 40.0,
         shadow_bias: 0.05,
+        // Half of the flux the constant it replaces gave a surface, so a horizontal one matches.
+        sky_ambient: 0.06,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -278,6 +282,7 @@ impl PostFxSettings {
             "shadow_strength": self.shadow_strength,
             "shadow_distance": self.shadow_distance,
             "shadow_bias": self.shadow_bias,
+            "sky_ambient": self.sky_ambient,
         })
     }
 }
@@ -534,6 +539,7 @@ impl PostFxSettings {
             shadow_strength => SHADOW_STRENGTH,
             shadow_distance => SHADOW_DISTANCE,
             shadow_bias => SHADOW_BIAS,
+            sky_ambient => SKY_AMBIENT,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

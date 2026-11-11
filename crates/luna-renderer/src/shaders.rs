@@ -78,7 +78,7 @@ struct PostFx {
     dof_blur_range: vec4f,
     // fog density, distance fog starts at, height falloff, sun term of the sky
     fog: vec4f,
-    // fog colour, unused
+    // fog colour, and the strength of the sky's indirect light
     fog_color: vec4f,
 }
 
@@ -985,7 +985,18 @@ const LIGHTING: &str = r#"
 @group(0) @binding(6) var<storage, read> post: PostFx;
 @group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
 
-const AMBIENT: f32 = 0.03;
+// The ground bounces only what it receives: a fraction of the sky's irradiance, whatever colour the
+// atmosphere is.
+const GROUND_BOUNCE: f32 = 0.35;
+
+// Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
+// bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
+// or a screen-space bounce would replace.
+fn indirect(n: vec3f) -> vec3f {
+    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let ground = post.fog_color.rgb * GROUND_BOUNCE;
+    return post.fog_color.w * mix(ground, view.sky.rgb, up);
+}
 
 // Cook-Torrance GGX specular plus Lambert diffuse for one light.
 fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic: f32, roughness: f32) -> vec3f {
@@ -1043,7 +1054,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     let nr = textureLoad(normal_rough, gid.xy, 0);
     let n = normalize(nr.xyz);
     let v = normalize(view.eye.xyz - position);
-    var color = AMBIENT * am.rgb + textureLoad(emissive, gid.xy, 0).rgb;
+    var color = am.rgb * indirect(n) + textureLoad(emissive, gid.xy, 0).rgb;
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
         if light.position.w == 0.0 {

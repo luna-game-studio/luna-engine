@@ -2749,3 +2749,66 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
         );
     }
 }
+
+#[test]
+fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A white ball and no direct light: what is left is the indirect term alone.
+        let build = |sky_ambient: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.8,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut lights = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| lights.push(e));
+            for e in lights {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            set_fx(&mut app, |fx| {
+                fx.sky_ambient = sky_ambient;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let Some(mut lit) = build(0.06) else { continue };
+        let Some(mut dark) = build(0.0) else { continue };
+        let (with, without) = (frame(&mut lit), frame(&mut dark));
+        let (cx, cy) = pixel_of(0.5, 0.62);
+        let (fx, fy) = pixel_of(0.5, 0.38);
+        let (crown, foot) = (with.pixel(cx, cy), with.pixel(fx, fy));
+        println!("{backend:?}: crown {crown:?}, underside {foot:?}");
+        assert!(
+            luminance(crown) > luminance(foot) + 6,
+            "{backend:?}: the sky lights the crown more than the underside, {crown:?} against \
+             {foot:?}"
+        );
+        assert!(
+            crown[2] > crown[0] + 4,
+            "{backend:?}: the sky's blue reaches the crown, {crown:?}"
+        );
+        // With indirect light off, only emissive is left: the ball goes black.
+        assert!(
+            luminance(without.pixel(cx, cy)) < 12,
+            "{backend:?}: sky_ambient 0 leaves no indirect light, {:?}",
+            without.pixel(cx, cy)
+        );
+    }
+}

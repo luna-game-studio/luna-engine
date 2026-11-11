@@ -224,6 +224,21 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   measure pass and `exposure_ev`; FXAA after the tonemap into a transient `ldr` image; depth of
   field as a compute pass before bloom.
 
+## Indirect light
+
+`crates/luna-renderer/src/shaders.rs`, the `indirect` function in the lighting pass (ADR 0031).
+
+- **One term.** A lit pixel is direct light plus `indirect(normal)`, the irradiance the rest of the
+  scene sends it. It replaces the constant `AMBIENT * albedo` the pass started with, which was
+  neither coloured nor directional.
+- **Sky and ground.** `indirect` is a hemisphere: `view.sky.rgb` upward, the atmosphere's
+  `fog_color` times `GROUND_BOUNCE` (0.35, a ground receives a fraction of the sky's irradiance)
+  downward, mixed by `n.y` and scaled by `sky_ambient`. The default (0.06) gives an up-facing
+  surface `0.06 · sky`, so the total flux stays in the range the constant gave while things facing
+  the sky take a blue cast and things facing the ground lose it.
+- **The seam.** Ambient occlusion multiplies this term; a prefiltered sky cubemap and a
+  screen-space bounce replace the function's body. No call site changes.
+
 ## Directional shadows
 
 `crates/luna-renderer/src/gpu.rs`, sharing the fitting code with the debug overlay's shadow map

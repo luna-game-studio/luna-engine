@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Indirect Light**:
+What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one hemisphere term tinted by the sky above and the atmosphere below, scaled by `sky_ambient`. Ambient occlusion multiplies it, and a prefiltered sky or a screen-space bounce would replace it.
+_Avoid_: Ambient (it is a colour and a direction now), GI term
+
 **Directional Shadow Map**:
 The depth a view's visible triangles cast from the first directional light, fitted to the camera's frustum up to `shadow_distance` and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
 _Avoid_: Shadow atlas, cascades (there is one)

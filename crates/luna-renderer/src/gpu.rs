@@ -1158,7 +1158,7 @@ pub(crate) struct PostFxGpu {
     pub dof_blur_range: [f32; 4],
     /// Fog density, distance it starts at, height falloff, sky sun term.
     pub fog: [f32; 4],
-    /// Fog colour, unused.
+    /// Fog colour, and the strength of the sky's indirect light.
     pub fog_color: [f32; 4],
 }
 
@@ -1247,7 +1247,12 @@ impl PostFxGpu {
                 s.fog_height_falloff.max(0.0),
                 s.sky_sun.max(0.0),
             ],
-            fog_color: [s.fog_color[0], s.fog_color[1], s.fog_color[2], 0.0],
+            fog_color: [
+                s.fog_color[0],
+                s.fog_color[1],
+                s.fog_color[2],
+                s.sky_ambient.max(0.0),
+            ],
         }
     }
 
