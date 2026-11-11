@@ -3686,6 +3686,65 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 // them. That order is not depth order, but it must at least not change from frame to frame: a
 // transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
+fn a_point_light_lights_a_transparent_surface_through_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A green point light in front of a see-through ball, against the same light far away. No
+        // sun and no ambient, so any green at all comes from the point light.
+        let build = |light_z: f32| -> Option<App> {
+            let glass = Material {
+                base_color: [0.2, 0.2, 0.2, 0.6],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                glass,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            app.registry.spawn((
+                PointLight {
+                    color: [0.1, 0.9, 0.1],
+                    intensity: 4.0,
+                    range: 6.0,
+                },
+                Transform::from_translation([0.0, 0.0, light_z]),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut near), Some(mut far)) = (build(3.0), build(100.0)) else {
+            continue;
+        };
+        let lamps = stats(&mut near)["lights"].clone();
+        let (a, b) = (center(&frame(&mut near)), center(&frame(&mut far)));
+        println!("{backend:?}: {lamps} lights, near lamp {a:?}, far lamp {b:?}");
+        assert!(
+            a[1] > b[1] + 20,
+            "{backend:?}: the near lamp lights the glass green, {a:?} against {b:?}"
+        );
+    }
+}
+
+#[test]
 fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {

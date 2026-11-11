@@ -491,10 +491,12 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   `layout_split`'s `fragment_from` gives the bindings before it to the vertex stage and the ones from
   it on to the fragment stage alone — so the fragment stage has room for the light list and the
   post-process block, which is what it would take to light transparency with the point lights.
-  Today it does not: the first directional light's direction and colour ride in the view uniform,
-  and the sky's ambient rides with them, so a transparent surface is lit by the sun and the sky
-  only. Shadows and ambient occlusion are still out of reach, since the fragment stage cannot also
-  take four cascade maps and it reads no depth buffer.
+  It uses that room: the fragment stage binds the light list and the post-process block, and it runs
+  the same loop over the lights that the lighting pass does, with the same windowed inverse square
+  (`1 - d⁴/range⁴` squared, over `d²`) and the same `shade` call. So a lamp in front of a window
+  shows through it. The first directional light's direction and colour still ride in the view
+  uniform, which is what lets the loop skip it. Shadows and ambient occlusion are still out of
+  reach: the fragment stage has no room for four cascade maps, and it reads no depth buffer.
 - **The normal** comes from the screen-space derivatives of the world position, flipped towards the
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree

@@ -1471,11 +1471,12 @@ impl Pipelines {
                     vertex: "forward_vs",
                     fragment: Some("forward_fs"),
                     stages: VS | FS,
-                    // The geometry and the material it reads: the eight storage bindings a stage
-                    // allows. The light it shades with rides in the view uniform, because a ninth
-                    // storage buffer would not fit.
-                    fragment_from: None,
-                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ],
+                    // The vertex stage takes the geometry and the material, the fragment stage the
+                    // lights and the post-process block: two sets of bindings, one per stage.
+                    fragment_from: Some(9),
+                    kinds: &[
+                        UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ, READ, READ,
+                    ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
                         format: TextureFormat::Depth32Float,
@@ -4852,6 +4853,8 @@ impl Gpu {
                 .buffer(instances, Access::StorageRead(VS))
                 .buffer(meshes, Access::StorageRead(VS))
                 .buffer(materials, Access::StorageRead(VS))
+                .buffer(lights, Access::StorageRead(FS))
+                .buffer(fx_buffer, Access::StorageRead(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -4867,6 +4870,8 @@ impl Gpu {
                             instances,
                             meshes,
                             materials,
+                            lights,
+                            fx_buffer,
                         ];
                         let res = buffers(ctx, &ids);
                         ctx.push(Command::SetRenderPipeline(p.forward.1));

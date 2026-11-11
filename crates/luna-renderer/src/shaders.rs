@@ -1047,6 +1047,10 @@ const FORWARD: &str = r#"
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 @group(0) @binding(8) var<storage, read> materials: array<Material>;
+// The fragment stage's own two: the geometry above is the vertex stage's, and the two stages of a
+// pipeline may declare different bindings.
+@group(0) @binding(9) var<storage, read> lights: array<Light>;
+@group(0) @binding(10) var<storage, read> post: PostFx;
 
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
@@ -1122,6 +1126,28 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
             v_dir,
             -normalize(view.sun_direction.xyz),
             view.sun_colour.rgb,
+            in.color.rgb,
+            in.metal_rough.x,
+            in.metal_rough.y,
+        );
+    }
+    // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
+    // front of a window should show through it.
+    for (var i = 0u; i < view.counts.y; i++) {
+        let light = lights[i];
+        if light.position.w == 0.0 {
+            continue;
+        }
+        let to_light = light.position.xyz - in.world;
+        let d2 = max(dot(to_light, to_light), 1e-4);
+        let range = light.color.w;
+        let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+        let radiance = light.color.rgb * window * window / d2;
+        color += shade(
+            n,
+            v_dir,
+            to_light / sqrt(d2),
+            radiance,
             in.color.rgb,
             in.metal_rough.x,
             in.metal_rough.y,
