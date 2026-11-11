@@ -344,6 +344,8 @@ component! {
         pub backface_culling: bool,
         // Fraction of the target's size the frame is rendered at before the tonemap scales it up.
         pub render_scale: f32,
+        // Share of a cascade's own range over which it fades into the next one.
+        pub shadow_blend: f32,
     }
 }
 
@@ -355,6 +357,7 @@ impl Default for RenderSettings {
             occlusion: true,
             backface_culling: true,
             render_scale: 1.0,
+            shadow_blend: 0.1,
         }
     }
 }

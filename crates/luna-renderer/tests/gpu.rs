@@ -3656,6 +3656,121 @@ fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
 }
 
 #[test]
+fn a_cascade_fades_into_the_next_a_pixel_at_a_time_and_never_outside_a_band() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A floor of small balls running away from the camera, dense enough that some of them fall
+        // in a cascade's fade band. The cascades view names those pixels, so the fade is asserted
+        // where it is and not by guessing geometry: with the band off and on, those pixels change
+        // and no other pixel may.
+        let build = |blend: f32, view: DebugView| -> Option<App> {
+            let material = Material {
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                2.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let m = app.registry.spawn((material,));
+            for i in 1..26 {
+                let z = -0.5 * i as f32;
+                app.registry.spawn((
+                    Transform {
+                        translation: [0.0, 0.0, z],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        scale: [0.35, 0.35, 0.35],
+                    },
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(m),
+                    },
+                ));
+            }
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = 1.0;
+                fx.shadow_distance = 12.0;
+            });
+            set(&mut app, |s| {
+                s.debug_view = view as u32;
+                s.shadow_blend = blend;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut named), Some(mut cut), Some(mut faded)) = (
+            build(0.1, DebugView::Cascades),
+            build(0.0, DebugView::Lit),
+            build(0.1, DebugView::Lit),
+        ) else {
+            continue;
+        };
+        let band = frame(&mut named);
+        // Green is the share of the fade, shown as it was written, so any green above a few levels
+        // is a pixel inside a band.
+        let in_band = |x: u32, y: u32| band.pixel(x, y)[1] > 40;
+        let marked = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| in_band(x, y))
+            .count();
+        let (a, b) = (frame(&mut cut), frame(&mut faded));
+        let mut changed_in = 0;
+        let mut changed_out = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                if a.pixel(x, y) == b.pixel(x, y) {
+                    continue;
+                }
+                match in_band(x, y) {
+                    true => changed_in += 1,
+                    false => changed_out += 1,
+                }
+            }
+        }
+        // The fade weight itself is graded, which is what makes the switch from one cascade to the
+        // next a ramp: the bands hold many distinct values between 0 and full, not one. Where the two
+        // cascades agree the fade changes no pixel -- on these scenes they agree almost everywhere,
+        // because both maps hold the same casters and the filter hides the density difference -- so
+        // this asserts the weight and the reach, not a difference in the image.
+        let mut weights = std::collections::BTreeSet::new();
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                if in_band(x, y) {
+                    weights.insert(band.pixel(x, y)[1]);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: {marked} pixels in a band over {} weights, {changed_in} of them change \
+             with the fade, {changed_out} outside it",
+            weights.len()
+        );
+        assert!(
+            marked > 40,
+            "{backend:?}: some of the balls fall in a fade band, {marked} pixels"
+        );
+        assert!(
+            weights.len() > 16,
+            "{backend:?}: the fade is a ramp, {} weights",
+            weights.len()
+        );
+        // Turning the fade on must not reach anything outside the bands: a cascade's own range is
+        // what fades, so a pixel in no band is shaded exactly as it was.
+        assert_eq!(
+            changed_out, 0,
+            "{backend:?}: and nothing outside the bands changes"
+        );
+    }
+}
+
+#[test]
 fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
     let _gpu = one_at_a_time();
     for backend in backends() {

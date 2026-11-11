@@ -741,10 +741,10 @@ impl ViewState {
                 common.ambient.z,
                 fx.sky_ambient.max(0.0),
             ],
-            scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx),
-            scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx),
-            scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx),
-            scene_shadow_c3: shadow_params(scene_shadow.as_ref(), 3, fx),
+            scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx, settings.shadow_blend),
+            scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx, settings.shadow_blend),
+            scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx, settings.shadow_blend),
+            scene_shadow_c3: shadow_params(scene_shadow.as_ref(), 3, fx, settings.shadow_blend),
             scene_shadow_split: match scene_shadow.is_some() {
                 true => split,
                 false => [0.0; 4],
@@ -1901,11 +1901,13 @@ fn shadow_params(
     cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
     index: usize,
     fx: &PostFxSettings,
+    blend: f32,
 ) -> [f32; 4] {
     cascades.map_or([0.0; 4], |c| match c.get(index) {
         Some(c) => [
             fx.shadow_strength.clamp(0.0, 1.0),
-            0.0,
+            // The share of this cascade's range that fades into the next one.
+            blend.clamp(0.0, 0.9),
             c.texel,
             fx.shadow_bias.max(0.0),
         ],

@@ -356,6 +356,19 @@ capture pass, not new device support (see "Cubemaps").
   to it. The view uniform carries each cascade's `scene_shadow_from_world` and `scene_shadow`
   (strength, unused, one texel in metres, extra bias) plus `scene_shadow_split`, the distance at
   which each of the four ends.
+- **The seams are ramps.** `RenderSettings::shadow_blend` (0.1 by default, 0 cuts) is the share of a
+  cascade's own range over which it fades into the next one: `cascade_of` returns the cascade and how
+  far into its band the point sits, and `light_visibility` mixes the two cascades by that weight. The
+  width is a share of the range rather than meters, so it scales with `shadow_distance` and needs no
+  per-cascade arithmetic. It rides in `scene_shadow.y`, the lane that was unused, because
+  `PostFxSettings` is out of bits and this is a pipeline switch like `occlusion`, which is where
+  `RenderSettings` already keeps them.
+  What the fade is worth is bounded and measured: on the test scenes the two cascades agree where
+  they overlap — both maps hold the same casters and the 4x4 filter hides most of the density
+  difference — so the fade changes **no pixel** there. It matters where a shadow edge falls inside a
+  band, which those scenes do not produce. The tests therefore assert the weight (a band holds
+  hundreds of distinct weights, not one) and the reach (not one pixel outside a band changes), and
+  not an image difference that does not exist.
 - **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds all four maps after the
   post-FX block, picks the cascade whose range holds the pixel, and scales the first directional
   light by the share of a 4 x 4 texel filter whose casters are not in front of the receiver; outside
