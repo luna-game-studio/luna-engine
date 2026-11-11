@@ -448,18 +448,26 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   transparent surface behind an opaque one is hidden and transparent surfaces do not hide each
   other; the colour target blends source-alpha-over.
 - **Back to front, in depth slices.** Blending is order-dependent, so a gather pass sorts the
-  transparent triangles into sixteen slices of the projected depth and appends each to its own draw.
-  Reverse-Z puts 1 at the near plane, so slicing the depth gives thin slices near the eye and thick
-  ones far away, and drawing slice 0 first lays the farthest surfaces down before the near ones.
-  A triangle takes its depth from its cluster's cull sphere transformed to the eye, so a cluster —
-  a small piece of a mesh — is the unit of ordering. Sixteen draws replace the one indirect draw the
-  pass used to make, and a slice that fills up past 4096 triangles drops what does not fit.
-- **The ordering is not reliable yet**, and the limit is the slice: sixteen slices of the depth
-  buffer do not separate two surfaces a metre apart at four metres, so they share a slice and
-  resolve in the order the culling pass appended them. Finer slicing was tried and the forward pass
-  stopped drawing entirely, which is the actual blocker; both halves are filed as one ticket, and
-  the GPU test that measures the ordering is ignored until it lands. A frame with two overlapping
-  transparent surfaces draws them in list order.
+  transparent triangles into sixty-four slices of the projected depth and appends each to its own
+  draw. Reverse-Z puts 1 at the near plane, so slicing the depth gives thin slices near the eye and
+  thick ones far away, and drawing slice 0 first lays the farthest surfaces down before the near
+  ones. A triangle takes its depth from its cluster's cull sphere transformed to the eye, so a
+  cluster — a small piece of a mesh — is the unit of ordering. Sixty-four draws replace the one
+  indirect draw the pass used to make, and a slice that fills up past 1024 triangles drops what does
+  not fit.
+- **Each draw reads its own slice.** The forward vertex shader reads `transparent[vertex_index / 3]`
+  and a draw's `vertex_index` starts at the arguments' `first_vertex`, so the gather writes that
+  field for its slice: three vertices per triangle times the slice's capacity times the slice index.
+  Without it every draw read the first slice, which went unnoticed while there were sixteen slices
+  because the slices near the eye held most of the geometry — but with a hundred and twenty-eight
+  the first slice was empty and the forward pass drew nothing at all. That is what made finer
+  slicing look like it broke the pass; it had never been addressed correctly.
+- **The ordering is still coarse**, and the limit is now the slice again but for a different reason:
+  the depth comes from a cluster's centre, so a cluster whose triangles span a range of depth is one
+  slice, and two surfaces inside one slice resolve in the order the culling pass appended them. The
+  GPU test that measures the ordering is ignored until per-triangle depth lands. Per-triangle
+  slicing is not available as the pass stands: its gather stage already binds the eight storage
+  buffers a stage allows, so it cannot also read the vertices it would need.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
   shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
   no second cull exists.

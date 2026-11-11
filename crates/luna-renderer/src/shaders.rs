@@ -790,9 +790,9 @@ const TRANSPARENT: &str = r#"
 // The transparent triangles, sorted into depth slices so the forward pass can blend them back to
 // front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
 // the eye and thick ones far away, and drawing slice 0 first puts the farthest surfaces down first.
-const TRANSPARENT_BUCKETS: u32 = 16u;
+const TRANSPARENT_BUCKETS: u32 = 64u;
 // Triangles per slice: past this a slice drops what does not fit, and the surface does not blend.
-const TRANSPARENT_CAPACITY: u32 = 4096u;
+const TRANSPARENT_CAPACITY: u32 = 1024u;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> counters: CounterValues;
@@ -833,6 +833,10 @@ fn gather_slot(slot: u32, lane: u32) {
     // Three vertices per triangle and one instance: the draw reads the slice's own argument slot.
     atomicMax(&transparent_args[bucket * 4u], 3u * (at + 1u));
     atomicMax(&transparent_args[bucket * 4u + 1u], 1u);
+    // Where this slice starts in `transparent`, as a vertex ordinal: the forward pass reads
+    // `transparent[vertex_index / 3]`, and a draw's `vertex_index` begins at its `first_vertex`, so
+    // without this every draw would read the first slice. Many threads store the same value.
+    atomicStore(&transparent_args[bucket * 4u + 2u], 3u * TRANSPARENT_CAPACITY * bucket);
 }
 
 @compute @workgroup_size(128)

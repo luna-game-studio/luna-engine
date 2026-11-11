@@ -1854,9 +1854,9 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
 
 /// Depth slices the transparent triangles are sorted into. The gather shader declares the same
 /// number; `the_transparent_slicing_matches_the_shader` holds them together.
-pub(crate) const TRANSPARENT_BUCKETS: u32 = 16;
+pub(crate) const TRANSPARENT_BUCKETS: u32 = 64;
 /// Triangles per depth slice.
-pub(crate) const TRANSPARENT_CAPACITY: u32 = 4096;
+pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
 
 /// How many cascades the scene's directional shadow is split into.
 const SHADOW_CASCADES: usize = 4;
