@@ -2651,6 +2651,78 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
 }
 
 #[test]
+fn both_cascades_carry_the_shadow_the_single_map_carried() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same pair of balls, with the range chosen so they fall in the near cascade in one case
+        // and the far one in the other: both halves of the split have to draw the same shadow.
+        let build = |distance: f32, strength: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, 0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -1.8]),
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = distance;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        // The balls sit around four meters out, so a range of 30 splits at 15 and a range of 12 at 6:
+        // the pair is wholly inside one cascade either way, which is what the split has to keep
+        // shadowed with half the density.
+        let darkened = |a: &Image, b: &Image| {
+            (0..SIZE)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .filter(|&(x, y)| luminance(a.pixel(x, y)) + 25 < luminance(b.pixel(x, y)))
+                .count()
+        };
+        let (Some(mut near_on), Some(mut near_off), Some(mut far_on), Some(mut far_off)) = (
+            build(30.0, 1.0),
+            build(30.0, 0.0),
+            build(12.0, 1.0),
+            build(12.0, 0.0),
+        ) else {
+            continue;
+        };
+        let (on, off) = (frame(&mut near_on), frame(&mut near_off));
+        let (far_on, far_off) = (frame(&mut far_on), frame(&mut far_off));
+        let (near_pixels, far_pixels) = (darkened(&on, &off), darkened(&far_on, &far_off));
+        println!(
+            "{backend:?}: {near_pixels} pixels shadowed through the near cascade, {far_pixels} \
+             through the far one"
+        );
+        assert!(
+            near_pixels > 200,
+            "{backend:?}: the near cascade darkens what is behind the ball, {near_pixels} pixels"
+        );
+        assert!(
+            far_pixels > 200,
+            "{backend:?}: the far cascade darkens it too, {far_pixels} pixels"
+        );
+    }
+}
+
+#[test]
 fn a_near_mesh_casts_a_shadow_on_a_far_one() {
     let _gpu = one_at_a_time();
     for backend in backends() {

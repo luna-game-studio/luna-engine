@@ -70,6 +70,9 @@ struct ViewGpu {
     shadow: [f32; 4],
     scene_shadow_from_world: [f32; 16],
     scene_shadow: [f32; 4],
+    scene_shadow_far_from_world: [f32; 16],
+    scene_shadow_far: [f32; 4],
+    scene_shadow_split: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
     /// The first directional light: xyz the way it travels, w 1 when there is one.
@@ -648,13 +651,14 @@ impl ViewState {
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
         let shadow = common.shadow.as_ref();
-        // The scene's own directional shadow map, fitted to what this camera can see.
+        // The scene's own directional shadow, fitted to what this camera can see: a near cascade over
+        // the first half of the range and a far one over the rest, so the near half is twice as dense.
+        let reach = fx.shadow_distance.max(cam.near);
+        let split = cascade_split(reach);
         let scene_shadow = match (fx.shadow_strength > 0.0, common.sun) {
-            (true, Some(sun)) => Some(scene_shadow_view(
-                sun,
-                eye,
-                &clip_from_world,
-                fx.shadow_distance.max(cam.near),
+            (true, Some(sun)) => Some((
+                scene_shadow_view(sun, eye, &clip_from_world, (0.0, split)),
+                scene_shadow_view(sun, eye, &clip_from_world, (split, reach)),
             )),
             _ => None,
         };
@@ -696,7 +700,11 @@ impl ViewState {
             shadow: shadow.map_or([0.0; 4], |s| s.params),
             scene_shadow_from_world: scene_shadow
                 .as_ref()
-                .map_or(Mat4::IDENTITY, |fit| fit.shadow_from_world)
+                .map_or(Mat4::IDENTITY, |(near, _)| near.shadow_from_world)
+                .to_cols_array(),
+            scene_shadow_far_from_world: scene_shadow
+                .as_ref()
+                .map_or(Mat4::IDENTITY, |(_, far)| far.shadow_from_world)
                 .to_cols_array(),
             jitter: [
                 jitter.x,
@@ -716,14 +724,26 @@ impl ViewState {
                 common.ambient.z,
                 fx.sky_ambient.max(0.0),
             ],
-            scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |fit| {
+            scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |(near, _)| {
                 [
                     fx.shadow_strength.clamp(0.0, 1.0),
                     0.0,
-                    fit.texel,
+                    near.texel,
                     fx.shadow_bias.max(0.0),
                 ]
             }),
+            scene_shadow_far: scene_shadow.as_ref().map_or([0.0; 4], |(_, far)| {
+                [
+                    fx.shadow_strength.clamp(0.0, 1.0),
+                    0.0,
+                    far.texel,
+                    fx.shadow_bias.max(0.0),
+                ]
+            }),
+            scene_shadow_split: match scene_shadow.is_some() {
+                true => [split, 0.0, 0.0, 0.0],
+                false => [0.0; 4],
+            },
         };
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
@@ -1479,6 +1499,7 @@ impl Pipelines {
             lighting_scene_shadowed: {
                 let mut kinds = LIGHTING_KINDS.to_vec();
                 kinds.push(sampled(SampleType::Depth));
+                kinds.push(sampled(SampleType::Depth));
                 compute(
                     device,
                     v,
@@ -1763,20 +1784,27 @@ fn scene_shadow_view(
     sun: Vec3,
     eye: Vec3,
     clip_from_world: &Mat4,
-    distance: f32,
+    range: (f32, f32),
 ) -> crate::debug_draw::ShadowView {
     let world_from_clip = clip_from_world.inverse();
+    let (from, to) = range;
     let mut corners = Vec::with_capacity(8);
     for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        // Reverse-Z puts the near plane at z = 1; the far plane is at infinity, so the corner past
-        // the near one is found along its own ray instead of by unprojecting.
+        // Reverse-Z puts the near plane at z = 1; the far plane is at infinity, so the corners of a
+        // slice are found along each ray instead of by unprojecting.
         let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
         let near = near.truncate() / near.w;
         let ray = (near - eye).normalize_or(Vec3::NEG_Z);
-        corners.push(near);
-        corners.push(eye + ray * distance);
+        corners.push(eye + ray * from.max(0.0));
+        corners.push(eye + ray * to);
     }
     crate::debug_draw::shadow_view(sun, corners.into_iter())
+}
+
+/// Where the near cascade ends: half the range, in meters. The split is a fraction of the distance
+/// the shadows reach, so it does not move when geometry enters or leaves the view.
+fn cascade_split(distance: f32) -> f32 {
+    distance * 0.5
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
@@ -4480,8 +4508,18 @@ impl Gpu {
                     TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
                 ),
             );
+            // The far cascade, at the same resolution over twice the distance.
+            let far_map = g.create_texture(
+                "scene_shadow_map_far",
+                TextureDesc::d2(
+                    TextureFormat::Depth32Float,
+                    SHADOW_MAP_SIZE,
+                    SHADOW_MAP_SIZE,
+                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                ),
+            );
             let shadow =
-                |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool| {
+                |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool, map| {
                     let load = if second {
                         LoadOp::Load
                     } else {
@@ -4534,11 +4572,13 @@ impl Gpu {
                             }
                         });
                 };
-            shadow(g, "scene_shadow", 0, false);
+            shadow(g, "scene_shadow", 0, false, map);
+            shadow(g, "scene_shadow_far", 0, false, far_map);
             if f.occlusion {
-                shadow(g, "scene_shadow_2", 64, true);
+                shadow(g, "scene_shadow_2", 64, true, map);
+                shadow(g, "scene_shadow_far_2", 64, true, far_map);
             }
-            scene_shadow_map = Some(map);
+            scene_shadow_map = Some((map, far_map));
         }
 
         let debug = debug.map(|d| {
@@ -4556,9 +4596,11 @@ impl Gpu {
                 .as_ref()
                 .map_or(p.lighting, |(_, pipeline)| *pipeline),
         };
+        // The scene's own shadows are two cascades; the overlay's map is one, and its pipeline has one
+        // binding for it.
         let shadow_map = match scene_shadow_map {
-            Some(map) => Some(map),
-            None => shadow.map(|(map, _)| map),
+            Some((near, far)) => Some((near, Some(far))),
+            None => shadow.map(|(map, _)| (map, None)),
         };
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
@@ -4570,8 +4612,11 @@ impl Gpu {
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
-        if let Some(map) = shadow_map {
-            lighting_pass = lighting_pass.texture(map, Access::Sampled(CS));
+        if let Some((near, far)) = shadow_map {
+            lighting_pass = lighting_pass.texture(near, Access::Sampled(CS));
+            if let Some(far) = far {
+                lighting_pass = lighting_pass.texture(far, Access::Sampled(CS));
+            }
         }
         lighting_pass.record({
             let binder = binder.clone();
@@ -4583,8 +4628,11 @@ impl Gpu {
                 res.push(BindingResource::whole(ctx.buffer(lights)));
                 res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                 res.push(tex(ctx, hdr)?);
-                if let Some(map) = shadow_map {
-                    res.push(tex(ctx, map)?);
+                if let Some((near, far)) = shadow_map {
+                    res.push(tex(ctx, near)?);
+                    if let Some(far) = far {
+                        res.push(tex(ctx, far)?);
+                    }
                 }
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
@@ -5388,6 +5436,33 @@ mod fit_tests {
     use super::*;
 
     #[test]
+    fn the_near_cascade_is_twice_as_dense_as_the_single_map_was() {
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            f32::to_radians(60.0),
+            1.0,
+            0.1,
+        );
+        let eye = Vec3::new(0.0, 0.0, 5.0);
+        let clip = projection * glam::Mat4::from_translation(-eye);
+        let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
+        let reach = 40.0;
+        let split = cascade_split(reach);
+        let whole = scene_shadow_view(sun, eye, &clip, (0.0, reach));
+        let near = scene_shadow_view(sun, eye, &clip, (0.0, split));
+        let far = scene_shadow_view(sun, eye, &clip, (split, reach));
+        // Half the distance in the same map: a texel covers half as much ground.
+        assert!(
+            near.texel * 1.9 < whole.texel,
+            "the near cascade covers {:.4} m a texel against the single map's {:.4}",
+            near.texel,
+            whole.texel
+        );
+        // The two together still reach as far as the single map did, and meet at the split.
+        assert!((split - reach * 0.5).abs() < 1e-3);
+        assert!(far.texel > near.texel, "the far cascade is the coarser one");
+    }
+
+    #[test]
     fn the_scene_shadow_fit_is_finite_and_covers_the_view() {
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
             f32::to_radians(60.0),
@@ -5401,7 +5476,7 @@ mod fit_tests {
             Vec3::new(0.2, -0.1, -1.0).normalize(),
             eye,
             &clip_from_world,
-            30.0,
+            (0.0, 30.0),
         );
         assert!(
             fit.shadow_from_world
@@ -5443,7 +5518,7 @@ mod shadow_depth_tests {
     #[test]
     fn both_balls_land_inside_the_fitted_shadow_map() {
         let (clip_from_world, eye) = setup();
-        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, 30.0);
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0));
         for p in [Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8)] {
             let q = fit.shadow_from_world * p.extend(1.0);
             let (u, v) = (q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
@@ -5458,7 +5533,7 @@ mod shadow_depth_tests {
     #[test]
     fn the_far_ball_is_deeper_along_the_sun_and_inside_the_near_ones_shadow() {
         let (clip_from_world, eye) = setup();
-        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, 30.0);
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0));
         let (near, far) = (Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8));
         // The front of each ball, seen from the sun, is where the map stores its depth.
         let front = |p: Vec3| fit.shadow_from_world * (p - SUN.normalize() * 0.9).extend(1.0);

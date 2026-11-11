@@ -41,10 +41,15 @@ struct View {
     shadow_from_world: mat4x4f,
     // shadow map depth bias, receiver offset along its normal in meters, unused, unused
     shadow: vec4f,
-    // the scene's directional shadow map: clip space seen from the sun (depth 0 nearest)
+    // the near cascade of the scene's directional shadow, seen from the sun (depth 0 nearest)
     scene_shadow_from_world: mat4x4f,
     // scene shadow strength (0 turns it off), unused, texel in meters, extra bias in meters
     scene_shadow: vec4f,
+    // the far cascade: the same four lanes, over the half of the range past `scene_shadow_split`
+    scene_shadow_far_from_world: mat4x4f,
+    scene_shadow_far: vec4f,
+    // where the near cascade ends and the far one takes over, in meters from the eye
+    scene_shadow_split: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
     // the first directional light: xyz the way it travels, w 1 when there is one
@@ -1395,6 +1400,7 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 /// Lighting whose first directional light the scene's own shadow map can block.
 const SCENE_SHADOWED: &str = r#"
 @group(0) @binding(8) var scene_shadow_map: texture_depth_2d;
+@group(0) @binding(9) var scene_shadow_map_far: texture_depth_2d;
 
 // The share of the first directional light reaching `position`: a bilinear-weighted 4 x 4 filter of
 // the shadow map, mixed by the effect's strength so a low strength only darkens.
@@ -1402,12 +1408,19 @@ const SCENE_SHADOWED: &str = r#"
 // The bias has to grow where the surface grazes the light, or the surface shadows itself in stripes;
 // `scene_shadow_from_world`'s third row is linear in world space, so one world unit of offset along
 // it is `length` of the row, and the offset a texel needs is divided by the cosine.
-fn light_visibility(position: vec3f, n: vec3f) -> f32 {
-    let strength = clamp(view.scene_shadow.x, 0.0, 1.0);
+// One cascade's shadow test. `near` selects which of the two maps and their parameters.
+fn cascade_visibility(position: vec3f, n: vec3f, near: bool) -> f32 {
+    var settings = view.scene_shadow_far;
+    var m = view.scene_shadow_far_from_world;
+    if near {
+        settings = view.scene_shadow;
+        m = view.scene_shadow_from_world;
+    }
+    let strength = clamp(settings.x, 0.0, 1.0);
     if strength <= 0.0 {
         return 1.0;
     }
-    let m = view.scene_shadow_from_world;
+
     let gradient = vec3f(m[0].z, m[1].z, m[2].z);
     let depth_per_meter = length(gradient);
     if depth_per_meter <= 0.0 {
@@ -1415,15 +1428,18 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     }
     // Depth grows away from the light, so the gradient is the way the light travels.
     let away = gradient / depth_per_meter;
-    let texel = view.scene_shadow.z;
+    let texel = settings.z;
     let cosine = clamp(abs(dot(n, away)), 0.15, 1.0);
-    let bias = (view.scene_shadow.w + 2.0 * texel / cosine) * depth_per_meter;
+    let bias = (settings.w + 2.0 * texel / cosine) * depth_per_meter;
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
         return 1.0;
     }
-    let size = vec2i(textureDimensions(scene_shadow_map));
+    var size = vec2i(textureDimensions(scene_shadow_map));
+    if !near {
+        size = vec2i(textureDimensions(scene_shadow_map_far));
+    }
     let f = uv * vec2f(size) - 0.5;
     let base = vec2i(floor(f)) - 1;
     let t = fract(f);
@@ -1433,13 +1449,27 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
             let texel_at = clamp(base + vec2i(x, y), vec2i(0), size - 1);
-            let caster = textureLoad(scene_shadow_map, texel_at, 0);
+            var caster = textureLoad(scene_shadow_map, texel_at, 0);
+            if !near {
+                caster = textureLoad(scene_shadow_map_far, texel_at, 0);
+            }
             if caster >= 1.0 || p.z <= caster + bias {
                 lit += wx[x] * wy[y];
             }
         }
     }
     return mix(1.0, lit / 9.0, strength);
+}
+
+// The share of the first directional light reaching `position`: the cascade whose range holds the
+// pixel, which is the one fitted to that distance and so the sharpest that reaches it.
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let split = view.scene_shadow_split.x;
+    if split <= 0.0 {
+        return cascade_visibility(position, n, true);
+    }
+    let from_eye = length(position - view.eye.xyz);
+    return cascade_visibility(position, n, from_eye <= split);
 }
 "#;
 

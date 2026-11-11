@@ -1,0 +1,44 @@
+# Directional shadows are two cascades of the same map
+
+One shadow map fitted to the whole range has to serve two jobs it cannot both do: be sharp where
+the camera's own geometry is, and still reach the hillside behind it. Widening `shadow_distance`
+coarsens every texel; narrowing it drops the distance. Cascaded shadow maps are the standard answer
+and Flax splits the same light the same way.
+
+The split is the cheapest one that changes what a viewer sees: **two cascades, each the map the
+renderer already had**, fitted to half the range. The near half is then twice as dense as before,
+and the far half keeps exactly the density the single map used to give the whole range — so nothing
+gets worse, and the near field gets better. Four cascades would be denser still, and that is the
+next ticket rather than this one, because two is the smallest change that proves the mechanism.
+
+Three details are load-bearing.
+
+- **The split comes from `shadow_distance`, never from the scene.** Half of the range, always. A
+  split that followed the geometry would move whenever an object entered or left the view, and
+  every cascade boundary would crawl. Half is also trivially stable as the camera moves, since
+  `shadow_distance` is a setting and not a function of the frame.
+- **Each cascade is the same fit, over a slice.** `scene_shadow_view` already derived the frustum's
+  corners as rays from the eye, because an infinite reverse projection has no finite far plane. A
+  slice is those same rays taken between two distances, so nothing new had to be derived and the
+  near plane's own corners are simply the first slice's `from = 0`.
+- **The pixel picks its cascade by distance from the eye**, which is what the split is expressed in.
+  Expressing the split in the light's depth instead would need a different number per light
+  direction and would not match the number the fit was built from.
+
+A pixel is tested against exactly one cascade. That makes the boundary a visible seam where the
+density changes — a step of one texel's worth of bias. Blending across it is the ticket after the
+cascades themselves.
+
+## Considered options
+
+- **One map with a higher resolution.** Rejected: it buys the same improvement at four times the
+  memory for every frame, including frames whose shadows are off, and it still cannot cover a large
+  range without going soft at one end.
+- **A split that follows the scene's depth distribution.** Rejected: it makes the cascades move as
+  the camera looks around, and a shadow that changes density when an object walks past is worse than
+  a shadow that is uniformly a little softer than it could be.
+- **Per-object shadow maps.** Rejected: the light is directional and the receiver is the ground; the
+  fit has to be to the camera's frustum, not to what casts.
+- **Four cascades straight away.** Rejected for this ticket only: two proves the mechanism with one
+  extra map and one extra pass per raster pass, and the tests that pin the ordering and the density
+  are written against the two-cascade shape.

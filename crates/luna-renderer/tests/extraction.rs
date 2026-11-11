@@ -163,7 +163,7 @@ fn moving_the_camera_rewrites_only_its_view() {
         .translation = [0.0, 0.0, 30.0];
     app.update();
     let moved = uploaded(&mut app);
-    assert!(moved > 0 && moved <= 592, "the view uniform alone: {moved}");
+    assert!(moved > 0 && moved <= 688, "the view uniform alone: {moved}");
     // The next frame's view still holds this frame's position as the previous one; then nothing.
     app.update();
     app.update();

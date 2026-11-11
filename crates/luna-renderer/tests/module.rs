@@ -1147,10 +1147,16 @@ fn shadows_add_two_depth_passes_only_while_they_are_on() {
         .iter()
         .position(|p| p == "scene_shadow")
         .expect("a shadow pass");
+    // Two cascades, each drawn by both raster passes.
     assert_eq!(
-        with[first + 1],
-        "scene_shadow_2",
-        "both raster passes repeat"
+        &with[first..first + 4],
+        [
+            "scene_shadow",
+            "scene_shadow_far",
+            "scene_shadow_2",
+            "scene_shadow_far_2",
+        ],
+        "both cascades repeat for both raster passes"
     );
     // The list the pass draws is the one the raster pass just built.
     let raster = with

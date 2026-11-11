@@ -314,20 +314,28 @@ capture pass, not new device support (see "Cubemaps").
   nothing records nothing), `shadow_distance` (how far from the eye the map reaches) and
   `shadow_bias` (metres of depth offset). They are `PostFxSettings` fields like the rest, so
   volumes blend them per view.
-- **Map.** A transient 2048² `Depth32Float` per view, fitted by `scene_shadow_view` to the eight
-  corners of the camera frustum up to `shadow_distance`: the near plane's corners come from
-  `world_from_clip` at z = 1, and the far ones are their own rays from the eye, so an infinite
-  reverse projection (whose far plane has no finite corner) fits too. The fitting gives the texels
-  to what the camera sees instead of to one object, and the map's depth is 0 nearest the light.
-- **Pass.** `scene_shadow`, right after the raster passes and before `lighting`: the same visible
-  triangle list, drawn depth-only (`shadow_vs`) from the sun. Both faces are drawn so the nearest
-  surface wins the depth test — culling front faces would store the far side of a closed mesh and
-  shadow nothing. When occlusion culling is on there are two passes, `scene_shadow` and
-  `scene_shadow_2`, the first clearing the map. The view uniform carries
-  `scene_shadow_from_world` and `scene_shadow` (strength, unused, one texel in metres, extra bias).
-- **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds the map after the post-FX
-  block and scales the first directional light by the share of a 4 x 4 texel filter whose casters
-  are not in front of the receiver; outside the map, or where no caster wrote depth, it is lit. The
+- **Two cascades.** One map cannot be sharp near the eye and long at once, so the range is split in
+  half and each half gets the same 2048² map: the near cascade covers `0` to half `shadow_distance`
+  and is therefore twice as dense as a single map over the whole range, and the far cascade covers
+  the rest at the density the single map used to have. The split is a fraction of `shadow_distance`
+  alone, never of the scene's contents, so it does not jump when geometry enters or leaves.
+- **Map.** Two transient 2048² `Depth32Float` per view, fitted by `scene_shadow_view` to the eight
+  corners of a slice of the camera frustum: the corners come from `world_from_clip` at z = 1, taken
+  along their own rays from the eye at the slice's near and far distances, so an infinite reverse
+  projection (whose far plane has no finite corner) fits too. The fitting gives the texels to what
+  the camera sees instead of to one object, and each map's depth is 0 nearest the light.
+- **Passes.** `scene_shadow` and `scene_shadow_far`, right after the raster passes and before
+  `lighting`: the same visible triangle list, drawn depth-only (`shadow_vs`) from the sun into each
+  cascade's own map. Both faces are drawn so the nearest surface wins the depth test — culling front
+  faces would store the far side of a closed mesh and shadow nothing. When occlusion culling is on
+  each cascade is drawn twice, `scene_shadow`/`scene_shadow_2` and `scene_shadow_far`/
+  `scene_shadow_far_2`, the first pass of each clearing its map. The view uniform carries each
+  cascade's `scene_shadow_from_world` and `scene_shadow` (strength, unused, one texel in metres,
+  extra bias) plus `scene_shadow_split`, where the near cascade ends.
+- **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds both maps after the
+  post-FX block, picks the cascade whose range holds the pixel, and scales the first directional
+  light by the share of a 4 x 4 texel filter whose casters are not in front of the receiver; outside
+  the map, or where no caster wrote depth, it is lit. The
   bias grows with the cosine: `scene_shadow_from_world`'s third row is linear in world space, so one
   world unit along it is that row's length, and a texel's offset is divided by |cos| before it is
   converted to depth. A scene shadow takes precedence over the overlay's own map; the overlay keeps
