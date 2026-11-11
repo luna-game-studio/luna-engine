@@ -3686,6 +3686,55 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 // them. That order is not depth order, but it must at least not change from frame to frame: a
 // transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
+fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |sharpen: f32| -> Option<App> {
+            let material = Material {
+                base_color: [0.9, 0.2, 0.2, 1.0],
+                roughness: 0.6,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set(&mut app, |s| s.sharpen = sharpen);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut crisp)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut plain), frame(&mut crisp));
+        // The steepest step between neighbouring pixels along the row through the middle: an edge
+        // that gets sharper makes that step larger.
+        let steepest = |image: &Image| {
+            (1..SIZE - 1)
+                .map(|x| {
+                    let l = luminance(image.pixel(x - 1, SIZE / 2));
+                    let r = luminance(image.pixel(x + 1, SIZE / 2));
+                    l.abs_diff(r)
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let (before, after) = (steepest(&a), steepest(&b));
+        println!("{backend:?}: the steepest step is {before} unsharpened and {after} sharpened");
+        assert!(
+            after > before,
+            "{backend:?}: sharpening steepens the edge, {after} against {before}"
+        );
+    }
+}
+
+#[test]
 fn the_depth_view_shows_the_ball_brighter_nearer_and_the_sky_black() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -139,7 +139,7 @@ fields = [{name = width, type = u32}, {name = height, type = u32}]
 
 [entry luna-renderer::RenderSettings kind=component]
 summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
-details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes; `render_scale` is the fraction of the target's size the frame is drawn at, which the tonemap scales back up (1.0 draws at full size); `shadow_blend` is the share of a shadow cascade's own range over which it fades into the next one, so the change of density is a ramp rather than a step (0 cuts at the boundary)."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed meshes; `render_scale` is the fraction of the target's size the frame is drawn at, which the tonemap scales back up (1.0 draws at full size); `shadow_blend` is the share of a shadow cascade's own range over which it fades into the next one, so the change of density is a ramp rather than a step (0 cuts at the boundary); `sharpen` is how hard the lit image is sharpened before the tonemap, which steepens edges after antialiasing and 0 leaves it alone."
 fields = [
     {name = debug_view, type = u32},
     {name = lod_threshold_px, type = f32},
@@ -147,6 +147,7 @@ fields = [
     {name = backface_culling, type = bool},
     {name = render_scale, type = f32},
     {name = shadow_blend, type = f32},
+    {name = sharpen, type = f32},
 ]
 
 [example lang=eval title="Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"]

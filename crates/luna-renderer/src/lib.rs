@@ -350,6 +350,8 @@ component! {
         pub render_scale: f32,
         // Share of a cascade's own range over which it fades into the next one.
         pub shadow_blend: f32,
+        // How hard the lit image is sharpened before the tonemap, 0 to leave it alone.
+        pub sharpen: f32,
     }
 }
 
@@ -362,6 +364,7 @@ impl Default for RenderSettings {
             backface_culling: true,
             render_scale: 1.0,
             shadow_blend: 0.1,
+            sharpen: 0.0,
         }
     }
 }

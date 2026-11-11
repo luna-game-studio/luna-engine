@@ -773,6 +773,7 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
+            settings.sharpen,
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -1691,6 +1692,7 @@ impl PostFxGpu {
         time: f32,
         adapted_ev: f32,
         temporal: Temporal,
+        sharpened: f32,
     ) -> PostFxGpu {
         PostFxGpu {
             bloom: [
@@ -1754,7 +1756,7 @@ impl PostFxGpu {
                 s.gamma_midtones,
                 s.gain_midtones,
             ],
-            midtones_extra: [s.offset_midtones, 0.0, 0.0, 0.0],
+            midtones_extra: [s.offset_midtones, sharpened.max(0.0), 0.0, 0.0],
             highlights: [
                 s.saturation_highlights,
                 s.contrast_highlights,

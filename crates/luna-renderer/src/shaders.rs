@@ -2307,6 +2307,20 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
     var color = textureLoad(hdr, p, 0).rgb;
+    // Sharpening: the colour minus a blurred copy of it, added back. Four taps of the cross around
+    // the pixel are the blur, which is enough to bring an edge back without ringing around it. The
+    // amount is `render.sharpen` and 0 leaves the image alone.
+    let crisp = post.midtones_extra.y;
+    if crisp > 0.0 {
+        let span = vec2i(textureDimensions(hdr)) - vec2i(1);
+        let pi = vec2i(p);
+        let right = textureLoad(hdr, vec2u(clamp(pi + vec2i(1, 0), vec2i(0), span)), 0).rgb;
+        let left = textureLoad(hdr, vec2u(clamp(pi + vec2i(-1, 0), vec2i(0), span)), 0).rgb;
+        let down = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, 1), vec2i(0), span)), 0).rgb;
+        let up = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, -1), vec2i(0), span)), 0).rgb;
+        let blur = (right + left + down + up) * 0.25;
+        color += (color - blur) * crisp;
+    }
     if view.counts.z == 0u {
         // Chromatic aberration: the red and blue channels are read slightly apart, growing with
         // the distance from the middle of the image.
