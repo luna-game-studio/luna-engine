@@ -1025,6 +1025,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     post_fx(&mut app).auto_exposure = 1;
     app.update();
     let with = live_passes(&mut app);
+
     // The measurement sits between the post-process passes and the tonemap.
     let measure = with
         .iter()
@@ -1062,4 +1063,36 @@ fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
     post_fx(&mut app).dof_blur = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
+}
+
+#[test]
+fn shadows_add_two_depth_passes_only_while_they_are_on() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p.starts_with("scene_shadow")));
+    post_fx(&mut app).shadow_strength = 1.0;
+    app.update();
+    let with = live_passes(&mut app);
+    let first = with
+        .iter()
+        .position(|p| p == "scene_shadow")
+        .expect("a shadow pass");
+    assert_eq!(
+        with[first + 1],
+        "scene_shadow_2",
+        "both raster passes repeat"
+    );
+    // The list the pass draws is the one the raster pass just built.
+    let raster = with
+        .iter()
+        .position(|p| p == "raster")
+        .expect("a raster pass");
+    assert!(raster < first, "{with:?}");
+    assert!(
+        with.iter().position(|p| p == "lighting").unwrap() > first + 1,
+        "before the lighting that reads the map"
+    );
+    post_fx(&mut app).shadow_strength = 0.0;
+    app.update();
+    assert_eq!(live_passes(&mut app), without, "off again: no extra passes");
 }

@@ -622,7 +622,7 @@ pub(crate) struct DrawCall {
 }
 
 /// Edge of the shadow map, in texels.
-const SHADOW_MAP_SIZE: u32 = 2048;
+pub(crate) const SHADOW_MAP_SIZE: u32 = 2048;
 
 /// What the shadow pass of a frame draws and how lighting reads it.
 #[derive(Clone)]
@@ -649,11 +649,13 @@ pub(crate) struct DebugFrame {
 pub(crate) struct ShadowView {
     pub shadow_from_world: Mat4,
     pub params: [f32; 4],
+    /// One texel of the map, in meters.
+    pub texel: f32,
 }
 
 /// An orthographic view along `direction` (the way the light travels) enclosing `points`, with
 /// depth 0 nearest to the light.
-fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowView {
+pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowView {
     let up = if direction.y.abs() < 0.99 {
         Vec3::Y
     } else {
@@ -676,6 +678,7 @@ fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowVie
         shadow_from_world: projection * light_from_world,
         // A receiver lying on a caster (a debug shape drawn over its own mesh) stays lit.
         params: [0.03 / (max.z - min.z), 1.5 * texel, 0.0, 0.0],
+        texel,
     }
 }
 

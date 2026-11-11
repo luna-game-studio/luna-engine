@@ -2649,3 +2649,103 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
         );
     }
 }
+
+#[test]
+fn a_near_mesh_casts_a_shadow_on_a_far_one() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |strength: f32, far: bool| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            // A sun from behind the camera and the left, angled enough that the near ball's shadow
+            // lands on the far one while both stay in view.
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, 0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            if far {
+                let mut first = None;
+                app.registry
+                    .query::<&MeshInstance>()
+                    .for_each(&mut app.registry, |m| first = Some(*m));
+                app.registry.spawn((
+                    Transform::from_translation([1.1, 0.0, -1.8]),
+                    first.unwrap(),
+                ));
+            }
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 30.0;
+            });
+            app.update();
+            Some(app)
+        };
+        let count = |a: &Image, b: &Image| {
+            let (mut darker, mut brighter) = (0, 0);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let (p, q) = (luminance(a.pixel(x, y)), luminance(b.pixel(x, y)));
+                    if q + 25 < p {
+                        darker += 1;
+                    }
+                    if q > p + 25 {
+                        brighter += 1;
+                    }
+                }
+            }
+            (darker, brighter)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0, true), build(1.0, true)) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let (darker, brighter) = count(&without, &with);
+        // The same ball alone has nothing to cast onto: no shadow, and no self-shadow acne.
+        let (Some(mut alone), Some(mut lit)) = (build(0.0, false), build(1.0, false)) else {
+            continue;
+        };
+        let (acne, _) = count(&frame(&mut alone), &frame(&mut lit));
+        println!(
+            "{backend:?}: {darker} pixels in shadow, {brighter} brighter, {acne} changed by the \
+             effect alone"
+        );
+        assert!(
+            darker > 100,
+            "{backend:?}: the near ball shadows the far one, {darker} pixels darker"
+        );
+        assert_eq!(
+            brighter, 0,
+            "{backend:?}: a shadow only ever darkens, {brighter} brighter"
+        );
+        // With nothing to cast onto, the same ball is not shadowed by itself.
+        assert!(
+            acne < 40,
+            "{backend:?}: a lone ball casts no shadow on itself, {acne} pixels changed"
+        );
+        // The sky is behind every caster, so no shadow reaches it; and a shadowed pixel keeps the
+        // ambient light of the scene rather than turning into a hole.
+        assert_eq!(
+            without.pixel(2, 2),
+            with.pixel(2, 2),
+            "{backend:?}: the sky is not shadowed"
+        );
+        let darkest = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)))
+            .map(|(x, y)| luminance(with.pixel(x, y)))
+            .min()
+            .unwrap();
+        assert!(
+            darkest > 0,
+            "{backend:?}: a shadow leaves the surface's ambient light, not a hole"
+        );
+    }
+}

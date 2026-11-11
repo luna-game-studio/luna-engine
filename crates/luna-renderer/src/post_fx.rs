@@ -82,6 +82,9 @@ component! {
         pub dof_focus: f32,
         pub dof_range: f32,
         pub dof_blur: f32,
+        pub shadow_strength: f32,
+        pub shadow_distance: f32,
+        pub shadow_bias: f32,
     }
 }
 
@@ -138,8 +141,11 @@ impl PostFxSettings {
     pub const DOF_FOCUS: u64 = 1 << 48;
     pub const DOF_RANGE: u64 = 1 << 49;
     pub const DOF_BLUR: u64 = 1 << 50;
+    pub const SHADOW_STRENGTH: u64 = 1 << 51;
+    pub const SHADOW_DISTANCE: u64 = 1 << 52;
+    pub const SHADOW_BIAS: u64 = 1 << 53;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 51;
+    pub const FIELD_COUNT: u32 = 54;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -198,6 +204,9 @@ impl PostFxSettings {
         dof_focus: 10.0,
         dof_range: 5.0,
         dof_blur: 0.0,
+        shadow_strength: 0.0,
+        shadow_distance: 40.0,
+        shadow_bias: 0.05,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -266,6 +275,9 @@ impl PostFxSettings {
             "dof_focus": self.dof_focus,
             "dof_range": self.dof_range,
             "dof_blur": self.dof_blur,
+            "shadow_strength": self.shadow_strength,
+            "shadow_distance": self.shadow_distance,
+            "shadow_bias": self.shadow_bias,
         })
     }
 }
@@ -519,6 +531,9 @@ impl PostFxSettings {
             dof_focus => DOF_FOCUS,
             dof_range => DOF_RANGE,
             dof_blur => DOF_BLUR,
+            shadow_strength => SHADOW_STRENGTH,
+            shadow_distance => SHADOW_DISTANCE,
+            shadow_bias => SHADOW_BIAS,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

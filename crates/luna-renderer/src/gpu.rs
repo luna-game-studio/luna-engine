@@ -68,6 +68,8 @@ struct ViewGpu {
     extra: [u32; 4],
     shadow_from_world: [f32; 16],
     shadow: [f32; 4],
+    scene_shadow_from_world: [f32; 16],
+    scene_shadow: [f32; 4],
 }
 
 #[repr(C)]
@@ -284,6 +286,8 @@ struct ViewState {
     /// mip of each chain.
     bloom: Option<Bloom>,
     bloom_views: Vec<TextureViewHandle>,
+    /// Whether this frame's view fits a shadow map around its frustum.
+    shadow: bool,
 }
 
 impl ViewState {
@@ -307,6 +311,7 @@ impl ViewState {
             fx_written: None,
             bloom: None,
             bloom_views: vec![],
+            shadow: false,
         })
     }
 
@@ -450,6 +455,17 @@ impl ViewState {
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
         let shadow = common.shadow.as_ref();
+        // The scene's own directional shadow map, fitted to what this camera can see.
+        let scene_shadow = match (fx.shadow_strength > 0.0, common.sun) {
+            (true, Some(sun)) => Some(scene_shadow_view(
+                sun,
+                eye,
+                &clip_from_world,
+                fx.shadow_distance.max(cam.near),
+            )),
+            _ => None,
+        };
+        self.shadow = scene_shadow.is_some();
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
@@ -485,6 +501,18 @@ impl ViewState {
                 .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
                 .to_cols_array(),
             shadow: shadow.map_or([0.0; 4], |s| s.params),
+            scene_shadow_from_world: scene_shadow
+                .as_ref()
+                .map_or(Mat4::IDENTITY, |fit| fit.shadow_from_world)
+                .to_cols_array(),
+            scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |fit| {
+                [
+                    fx.shadow_strength.clamp(0.0, 1.0),
+                    0.0,
+                    fit.texel,
+                    fx.shadow_bias.max(0.0),
+                ]
+            }),
         };
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
@@ -595,6 +623,8 @@ struct ViewCommon {
     shadow: Option<crate::debug_draw::ShadowView>,
     /// Seconds since the renderer started; only the film grain's clock reads it.
     time: f32,
+    /// The way the first directional light travels, when there is one.
+    sun: Option<Vec3>,
 }
 
 /// Where a view's tonemapped image goes.
@@ -658,12 +688,20 @@ struct Pipelines {
     dof: Compute,
     /// Back faces culled.
     raster: Render,
+    /// The scene's shadow map: depth only, both faces drawn.
+    scene_shadow: Render,
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
     lighting: Compute,
+    /// Lighting whose first directional light the scene's own shadow map can block.
+    lighting_scene_shadowed: Compute,
     tonemap: Render,
 }
+
+/// Side of the scene's directional shadow map, in texels: the same map the fitting in
+/// `debug_draw` computes one texel of.
+const SHADOW_MAP_SIZE: u32 = crate::debug_draw::SHADOW_MAP_SIZE;
 
 const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
@@ -775,7 +813,7 @@ pub(crate) fn compute(
 struct RenderDesc<'s> {
     shader: fn(Variant) -> Shader,
     vertex: &'s str,
-    fragment: &'s str,
+    fragment: Option<&'s str>,
     stages: ShaderStages,
     kinds: &'s [BindingKind],
     target: TextureFormat,
@@ -790,7 +828,7 @@ fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Rend
         layout: pipeline_layout,
         vertex: ShaderEntry::new(module, d.vertex),
         vertex_buffers: vec![],
-        fragment: Some(ShaderEntry::new(module, d.fragment)),
+        fragment: d.fragment.map(|entry| ShaderEntry::new(module, entry)),
         color_targets: vec![ColorTarget {
             format: d.target,
             blend: BlendMode::Replace,
@@ -823,7 +861,7 @@ impl Pipelines {
                 RenderDesc {
                     shader: shaders::raster,
                     vertex: "raster_vs",
-                    fragment: "raster_fs",
+                    fragment: Some("raster_fs"),
                     stages: VS,
                     kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
                     target: TextureFormat::R32Uint,
@@ -929,7 +967,7 @@ impl Pipelines {
                 RenderDesc {
                     shader: shaders::fxaa,
                     vertex: "fullscreen",
-                    fragment: "fxaa",
+                    fragment: Some("fxaa"),
                     stages: FS,
                     kinds: &[sampled(SampleType::Float)],
                     target: OUTPUT_FORMAT,
@@ -939,6 +977,34 @@ impl Pipelines {
             )?,
             raster: raster(device, CullMode::Back)?,
             raster_all: raster(device, CullMode::None)?,
+            scene_shadow: {
+                let (module, layout, pipeline_layout) = v.layouts(
+                    device,
+                    shaders::shadow,
+                    ShaderStages::VERTEX,
+                    &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+                )?;
+                let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+                    layout: pipeline_layout,
+                    vertex: ShaderEntry::new(module, "shadow_vs"),
+                    vertex_buffers: vec![],
+                    fragment: None,
+                    color_targets: vec![],
+                    primitive: PrimitiveState {
+                        // Every face, so the nearest one to the sun wins the depth test: culling
+                        // the front faces would store the far side of a closed mesh and never
+                        // shadow anything.
+                        cull: CullMode::None,
+                        ..PrimitiveState::default()
+                    },
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        write: true,
+                        compare: CompareFn::Less,
+                    }),
+                })?;
+                (layout, pipeline)
+            },
             resolve: compute(
                 device,
                 v,
@@ -965,13 +1031,24 @@ impl Pipelines {
                 ],
             )?,
             lighting: compute(device, v, shaders::lighting, "lighting", &LIGHTING_KINDS)?,
+            lighting_scene_shadowed: {
+                let mut kinds = LIGHTING_KINDS.to_vec();
+                kinds.push(sampled(SampleType::Depth));
+                compute(
+                    device,
+                    v,
+                    shaders::lighting_scene_shadowed,
+                    "lighting",
+                    &kinds,
+                )?
+            },
             tonemap: render(
                 device,
                 v,
                 RenderDesc {
                     shader: shaders::tonemap,
                     vertex: "fullscreen",
-                    fragment: "tonemap",
+                    fragment: Some("tonemap"),
                     stages: FS,
                     kinds: &[
                         UNIFORM,
@@ -1178,6 +1255,28 @@ impl PostFxGpu {
     fn blooms(&self) -> bool {
         self.bloom[0] > 0.0
     }
+}
+
+/// The sun's view of everything a camera can see up to `distance`: an orthographic box around the
+/// camera's frustum, so the map spends its texels on what is on screen.
+fn scene_shadow_view(
+    sun: Vec3,
+    eye: Vec3,
+    clip_from_world: &Mat4,
+    distance: f32,
+) -> crate::debug_draw::ShadowView {
+    let world_from_clip = clip_from_world.inverse();
+    let mut corners = Vec::with_capacity(8);
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        // Reverse-Z puts the near plane at z = 1; the far plane is at infinity, so the corner past
+        // the near one is found along its own ray instead of by unprojecting.
+        let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
+        let near = near.truncate() / near.w;
+        let ray = (near - eye).normalize_or(Vec3::NEG_Z);
+        corners.push(near);
+        corners.push(eye + ray * distance);
+    }
+    crate::debug_draw::shadow_view(sun, corners.into_iter())
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
@@ -2577,11 +2676,11 @@ fn configure(
             RenderDesc {
                 shader: shaders::present,
                 vertex: "fullscreen",
-                fragment: if srgb {
+                fragment: Some(if srgb {
                     "present_srgb"
                 } else {
                     "present_linear"
-                },
+                }),
                 stages: FS,
                 kinds: &[sampled(SampleType::Float)],
                 target: format,
@@ -2746,6 +2845,7 @@ impl Gpu {
             materials: material_count,
             shadow: None,
             time: self.started.elapsed().as_secs_f32(),
+            sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
         };
         let wanted: Vec<_> = self
             .extract
@@ -3738,6 +3838,80 @@ impl Gpu {
         }
         let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
+        // The scene's shadow map: the same visible triangles, seen from the sun. Pass 1 clears the
+        // map, pass 2 (which only exists with occlusion culling on) adds to it.
+        let mut scene_shadow_map = None;
+        if state.shadow && plan.fx_settings.shadow_strength > 0.0 {
+            let map = g.create_texture(
+                "scene_shadow_map",
+                TextureDesc::d2(
+                    TextureFormat::Depth32Float,
+                    SHADOW_MAP_SIZE,
+                    SHADOW_MAP_SIZE,
+                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                ),
+            );
+            let shadow =
+                |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool| {
+                    let load = if second {
+                        LoadOp::Load
+                    } else {
+                        LoadOp::Clear(1.0)
+                    };
+                    g.add_pass(name, PassKind::Render)
+                        .buffer(args, Access::IndirectArgs)
+                        .buffer(view, Access::Uniform(VS))
+                        .buffer(visible_triangles, Access::StorageRead(VS))
+                        .buffer(visible, Access::StorageRead(VS))
+                        .buffer(clusters, Access::StorageRead(VS))
+                        .buffer(vertices, Access::StorageRead(VS))
+                        .buffer(triangles, Access::StorageRead(VS))
+                        .buffer(instances, Access::StorageRead(VS))
+                        .buffer(meshes, Access::StorageRead(VS))
+                        .depth_attachment(map, load, StoreOp::Store, true)
+                        .record({
+                            let binder = binder.clone();
+                            move |ctx| {
+                                let ids = [
+                                    view,
+                                    visible_triangles,
+                                    visible,
+                                    clusters,
+                                    vertices,
+                                    triangles,
+                                    instances,
+                                    meshes,
+                                ];
+                                let res = buffers(ctx, &ids);
+                                let buffer = ctx.buffer(args);
+                                ctx.push(Command::SetRenderPipeline(p.scene_shadow.1));
+                                binder.bind(ctx, p.scene_shadow.0, &res)?;
+                                ctx.push(if indirect_count {
+                                    Command::DrawIndirectCount {
+                                        buffer,
+                                        offset,
+                                        count_buffer: buffer,
+                                        count_offset: if second { 116 } else { 112 },
+                                        max_count: 1,
+                                    }
+                                } else {
+                                    Command::DrawIndirect {
+                                        buffer,
+                                        offset,
+                                        count: 1,
+                                    }
+                                });
+                                Ok(())
+                            }
+                        });
+                };
+            shadow(g, "scene_shadow", 0, false);
+            if f.occlusion {
+                shadow(g, "scene_shadow_2", 64, true);
+            }
+            scene_shadow_map = Some(map);
+        }
+
         let debug = debug.map(|d| {
             let buffers = d.import(g);
             (d, buffers)
@@ -3745,8 +3919,18 @@ impl Gpu {
         let shadow = debug
             .as_ref()
             .and_then(|(d, buffers)| d.add_shadow_pass(g, binder, view, *buffers));
-        let lighting = shadow.map_or(p.lighting, |(_, pipeline)| pipeline);
-        let shadow_map = shadow.map(|(map, _)| map);
+        // A view whose block asked for the scene's shadow reads its map; otherwise the overlay's
+        // casters keep their own, and a view with neither uses the plain pipeline.
+        let lighting = match scene_shadow_map {
+            Some(_) => p.lighting_scene_shadowed,
+            None => shadow
+                .as_ref()
+                .map_or(p.lighting, |(_, pipeline)| *pipeline),
+        };
+        let shadow_map = match scene_shadow_map {
+            Some(map) => Some(map),
+            None => shadow.map(|(map, _)| map),
+        };
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
             .buffer(view, Access::Uniform(CS))
@@ -4230,4 +4414,93 @@ fn enclosing(spheres: impl Iterator<Item = Vec4> + Clone) -> Vec4 {
     let center = (lo + hi) * 0.5;
     let radius = spheres.fold(0.0f32, |r, s| r.max(center.distance(s.truncate()) + s.w));
     center.extend(radius)
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    #[test]
+    fn the_scene_shadow_fit_is_finite_and_covers_the_view() {
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            f32::to_radians(60.0),
+            1.0,
+            0.1,
+        );
+        let eye = Vec3::new(0.0, 0.0, 5.0);
+        let clip_from_world =
+            projection * glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Z, Vec3::Y);
+        let fit = scene_shadow_view(
+            Vec3::new(0.2, -0.1, -1.0).normalize(),
+            eye,
+            &clip_from_world,
+            30.0,
+        );
+        assert!(
+            fit.shadow_from_world
+                .to_cols_array()
+                .iter()
+                .all(|v| v.is_finite()),
+            "{:?}",
+            fit.shadow_from_world
+        );
+        assert!(fit.texel.is_finite() && fit.texel > 0.0, "{}", fit.texel);
+        // The origin, in front of the camera, lands inside the map and closer than the far end.
+        let p = fit.shadow_from_world * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
+        let (u, v) = (p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        assert!(
+            (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
+            "{u} {v}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod shadow_depth_tests {
+    use super::*;
+
+    const SUN: Vec3 = Vec3::new(0.8, 0.0, -1.0);
+
+    fn setup() -> (Mat4, Vec3) {
+        let eye = Vec3::new(0.0, 0.0, 3.0);
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            f32::to_radians(60.0),
+            1.0,
+            0.1,
+        );
+        let clip_from_world =
+            projection * glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Z, Vec3::Y);
+        (clip_from_world, eye)
+    }
+
+    #[test]
+    fn both_balls_land_inside_the_fitted_shadow_map() {
+        let (clip_from_world, eye) = setup();
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, 30.0);
+        for p in [Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8)] {
+            let q = fit.shadow_from_world * p.extend(1.0);
+            let (u, v) = (q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+            assert!(
+                (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && (0.0..1.0).contains(&q.z),
+                "{p}: u {u} v {v} z {}",
+                q.z
+            );
+        }
+    }
+
+    #[test]
+    fn the_far_ball_is_deeper_along_the_sun_and_inside_the_near_ones_shadow() {
+        let (clip_from_world, eye) = setup();
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, 30.0);
+        let (near, far) = (Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8));
+        // The front of each ball, seen from the sun, is where the map stores its depth.
+        let front = |p: Vec3| fit.shadow_from_world * (p - SUN.normalize() * 0.9).extend(1.0);
+        let (a, b) = (front(near), front(far));
+        assert!(a.z < b.z, "the far ball is deeper: {} {}", a.z, b.z);
+        // The shadow lands within one ball radius of the far ball's centre, so the two really do
+        // line up along the sun.
+        let along = (near - far).dot(SUN.normalize());
+        let across = ((near - far) - SUN.normalize() * along).length();
+        assert!(across < 1.0, "{across}");
+    }
 }

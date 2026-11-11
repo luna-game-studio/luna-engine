@@ -41,6 +41,10 @@ struct View {
     shadow_from_world: mat4x4f,
     // shadow map depth bias, receiver offset along its normal in meters, unused, unused
     shadow: vec4f,
+    // the scene's directional shadow map: clip space seen from the sun (depth 0 nearest)
+    scene_shadow_from_world: mat4x4f,
+    // scene shadow strength (0 turns it off), unused, texel in meters, extra bias in meters
+    scene_shadow: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -810,6 +814,34 @@ fn raster_fs(in: RasterOut) -> @location(0) u32 {
 }
 "#;
 
+const SHADOW: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> visible_triangles: array<u32>;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
+@group(0) @binding(5) var<storage, read> triangles: array<u32>;
+@group(0) @binding(6) var<storage, read> instances: array<Instance>;
+@group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
+
+// The same triangles the raster pass draws, seen from the sun: depth only, no colour.
+@vertex
+fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let id = visible_triangles[index / 3u];
+    let v = visible[id >> 7u];
+    let inst = instances[v.x];
+    let m = inst.world_from_local;
+    // A mirroring transform reverses the winding; swapping two corners keeps front faces
+    // counter-clockwise for the front-face cull.
+    var k = index % 3u;
+    if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
+        k = 3u - k;
+    }
+    let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
+    return view.scene_shadow_from_world * (m * vec4f(p, 1.0));
+}
+"#;
+
 const RESOLVE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var vis: texture_2d<u32>;
@@ -1054,6 +1086,57 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
 const UNSHADOWED: &str = r#"
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     return 1.0;
+}
+"#;
+
+/// Lighting whose first directional light the scene's own shadow map can block.
+const SCENE_SHADOWED: &str = r#"
+@group(0) @binding(8) var scene_shadow_map: texture_depth_2d;
+
+// The share of the first directional light reaching `position`: a bilinear-weighted 4 x 4 filter of
+// the shadow map, mixed by the effect's strength so a low strength only darkens.
+//
+// The bias has to grow where the surface grazes the light, or the surface shadows itself in stripes;
+// `scene_shadow_from_world`'s third row is linear in world space, so one world unit of offset along
+// it is `length` of the row, and the offset a texel needs is divided by the cosine.
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let strength = clamp(view.scene_shadow.x, 0.0, 1.0);
+    if strength <= 0.0 {
+        return 1.0;
+    }
+    let m = view.scene_shadow_from_world;
+    let gradient = vec3f(m[0].z, m[1].z, m[2].z);
+    let depth_per_meter = length(gradient);
+    if depth_per_meter <= 0.0 {
+        return 1.0;
+    }
+    // Depth grows away from the light, so the gradient is the way the light travels.
+    let away = gradient / depth_per_meter;
+    let texel = view.scene_shadow.z;
+    let cosine = clamp(abs(dot(n, away)), 0.15, 1.0);
+    let bias = (view.scene_shadow.w + 2.0 * texel / cosine) * depth_per_meter;
+    let p = m * vec4f(position + 1.5 * texel * n, 1.0);
+    let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
+        return 1.0;
+    }
+    let size = vec2i(textureDimensions(scene_shadow_map));
+    let f = uv * vec2f(size) - 0.5;
+    let base = vec2i(floor(f)) - 1;
+    let t = fract(f);
+    var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
+    var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
+    var lit = 0.0;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let texel_at = clamp(base + vec2i(x, y), vec2i(0), size - 1);
+            let caster = textureLoad(scene_shadow_map, texel_at, 0);
+            if caster >= 1.0 || p.z <= caster + bias {
+                lit += wx[x] * wy[y];
+            }
+        }
+    }
+    return mix(1.0, lit / 9.0, strength);
 }
 "#;
 
@@ -2442,9 +2525,11 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
+const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
+const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SCENE_SHADOWED];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -2453,7 +2538,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 23] = [
+const ALL_PARTS: [&[&str]; 25] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2477,6 +2562,8 @@ const ALL_PARTS: [&[&str]; 23] = [
     EXPOSURE_MEASURE_PARTS,
     FXAA_PARTS,
     DOF_PARTS,
+    SHADOW_PARTS,
+    LIGHTING_SCENE_SHADOWED_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2529,6 +2616,12 @@ pub(crate) fn lighting(v: Variant) -> Shader {
 /// Lighting whose first directional light the debug shadow map can block.
 pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
     variant(v, LIGHTING_SHADOWED_PARTS)
+}
+pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
+    variant(v, LIGHTING_SCENE_SHADOWED_PARTS)
+}
+pub(crate) fn shadow(v: Variant) -> Shader {
+    variant(v, SHADOW_PARTS)
 }
 pub(crate) fn tonemap(v: Variant) -> Shader {
     variant(v, TONEMAP_PARTS)

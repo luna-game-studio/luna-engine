@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Directional Shadow Map**:
+The depth a view's visible triangles cast from the first directional light, fitted to the camera's frustum up to `shadow_distance` and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
+_Avoid_: Shadow atlas, cascades (there is one)
+
 **Post FX Block**:
 The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it, and no effect reads the volumes.
 _Avoid_: Settings stack (in prose)
