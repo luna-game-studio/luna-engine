@@ -401,9 +401,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   Reverse-Z puts 1 at the near plane, so slicing the depth gives thin slices near the eye and thick
   ones far away, and drawing slice 0 first lays the farthest surfaces down before the near ones.
   A triangle takes its depth from its cluster's cull sphere transformed to the eye, so a cluster —
-  a small piece of a mesh — is the unit of ordering, and two surfaces in the same slice still
-  resolve in list order. Sixteen draws replace the one indirect draw the pass used to make, and a
-  slice that fills up past 4096 triangles drops what does not fit.
+  a small piece of a mesh — is the unit of ordering. Sixteen draws replace the one indirect draw the
+  pass used to make, and a slice that fills up past 4096 triangles drops what does not fit.
+- **The ordering is not reliable yet**, and the limit is the slice: sixteen slices of the depth
+  buffer do not separate two surfaces a metre apart at four metres, so they share a slice and
+  resolve in the order the culling pass appended them. Finer slicing was tried and the forward pass
+  stopped drawing entirely, which is the actual blocker; both halves are filed as one ticket, and
+  the GPU test that measures the ordering is ignored until it lands. A frame with two overlapping
+  transparent surfaces draws them in list order.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
   shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
   no second cull exists.

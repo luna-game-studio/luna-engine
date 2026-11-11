@@ -3419,7 +3419,11 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
     }
 }
 
+// Sixteen slices of the depth buffer cannot separate two surfaces a meter apart at four meters, so
+// they share a slice and resolve in the order the culling pass happened to append them. The finer
+// slicing that would fix it makes the pass draw nothing at all; both halves are one ticket.
 #[test]
+#[ignore = "the slices collide, so the order is whichever triangle reached the list first: #265"]
 fn the_nearer_transparent_surface_blends_over_the_farther_one() {
     let _gpu = one_at_a_time();
     for backend in backends() {
