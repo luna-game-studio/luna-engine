@@ -94,6 +94,7 @@ component! {
         pub reflections: f32,
         pub reflection_distance: f32,
         pub reflection_roughness: f32,
+        pub reflection_temporal: f32,
     }
 }
 
@@ -162,10 +163,11 @@ impl PostFxSettings {
     pub const REFLECTIONS: u64 = 1 << 60;
     pub const REFLECTION_DISTANCE: u64 = 1 << 61;
     pub const REFLECTION_ROUGHNESS: u64 = 1 << 62;
+    pub const REFLECTION_TEMPORAL: u64 = 1 << 63;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 63;
+    pub const FIELD_COUNT: u32 = 64;
     /// Every field marked.
-    pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
+    pub const ALL: u64 = u64::MAX;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -235,6 +237,7 @@ impl PostFxSettings {
         reflections: 0.0,
         reflection_distance: 8.0,
         reflection_roughness: 0.3,
+        reflection_temporal: 0.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -315,6 +318,7 @@ impl PostFxSettings {
             "reflections": self.reflections,
             "reflection_distance": self.reflection_distance,
             "reflection_roughness": self.reflection_roughness,
+            "reflection_temporal": self.reflection_temporal,
         })
     }
 }
@@ -579,6 +583,7 @@ impl PostFxSettings {
             reflections => REFLECTIONS,
             reflection_distance => REFLECTION_DISTANCE,
             reflection_roughness => REFLECTION_ROUGHNESS,
+            reflection_temporal => REFLECTION_TEMPORAL,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

@@ -68,7 +68,7 @@ struct PostFx {
     grade: vec4f,
     // vignette shape, film grain, grain particle size, grain speed
     artifacts: vec4f,
-    // chromatic aberration, screen fade, time in seconds, unused
+    // chromatic aberration, screen fade, time in seconds, the frame's index while reflections sample
     lens: vec4f,
     // shadow range: saturation, contrast, gamma, gain
     shadows: vec4f,
@@ -91,7 +91,8 @@ struct PostFx {
     // motion blur strength (0 turns it off), its longest smear in pixels, whether the
     // temporal history is valid, how much of it to keep
     motion: vec4f,
-    // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, unused
+    // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
+    // much of the previous frame's reflection to keep
     reflections: vec4f,
 }
 
@@ -1539,6 +1540,36 @@ const SSR_STEPS: u32 = 24u;
 // A ray that passes behind a surface closer than this (in world units) has crossed it.
 const SSR_THICKNESS: f32 = 0.6;
 
+// A cheap integer hash: the pixel and the frame number seed this sample's direction, so successive
+// frames explore different parts of the lobe and their average is the reflection.
+fn noise(u: u32) -> u32 {
+    var x = u * 747796405u + 2891336453u;
+    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    return (x >> 22u) ^ x;
+}
+
+fn noise2(seed: u32) -> vec2f {
+    return vec2f(
+        f32(noise(seed)) * (1.0 / 4294967296.0),
+        f32(noise(seed ^ 0x9e3779b9u)) * (1.0 / 4294967296.0),
+    );
+}
+
+// A half-vector drawn from the surface's GGX lobe: a smooth surface reflects along the mirror
+// direction, a rough one spreads out, which is what the reflection of a rough surface is.
+fn ggx_half(n: vec3f, roughness: f32, u: vec2f) -> vec3f {
+    let a = max(roughness * roughness, 1e-3);
+    let phi = 2.0 * PI * u.x;
+    let cos_theta = sqrt(max((1.0 - u.y) / (1.0 + (a * a - 1.0) * u.y), 0.0));
+    let sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+    // A tangent frame around the normal, from whichever axis it is least parallel to.
+    let up = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(n.z) > 0.9);
+    let t = normalize(cross(up, n));
+    let b = cross(n, t);
+    let local = vec3f(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta);
+    return normalize(t * local.x + b * local.y + n * local.z);
+}
+
 fn world_at(uv: vec2f, z: f32) -> vec3f {
     let h = view.world_from_clip * vec4f(vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0), z, 1.0);
     return h.xyz / h.w;
@@ -1576,19 +1607,26 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let position = world_at(uv, z);
     let n = normalize(textureLoad(normal_rough, gid.xy, 0).xyz);
     let v = normalize(position - view.eye.xyz);
-    let ray = reflect(v, n);
-    // A ray pointing into the surface cannot reflect anything.
+    // One sample of the GGX lobe per pixel per frame, seeded by where the pixel is and which frame
+    // this is: the temporal resolve averages the frames into the lobe's reflection.
+    let seed = noise(gid.x * 1973u + gid.y * 9277u + u32(post.lens.w) * 26699u);
+    let u = noise2(seed);
+    let h = ggx_half(n, rough, u);
+    var ray = reflect(v, h);
+    // A sample that dips below the surface reflects along the mirror direction instead.
     if dot(ray, n) <= 0.0 {
-        textureStore(reflected, gid.xy, vec4f(0.0, 0.0, 0.0, 0.0));
-        return;
+        ray = reflect(v, n);
     }
     let reach = post.reflections.y;
     var hit = vec3f(0.0);
     var found = false;
     var travelled = 0.0;
+    // Each pixel starts at a different point of the first step, so the step boundaries do not line
+    // up across the screen.
+    let offset = u.x;
     for (var i = 1u; i <= SSR_STEPS; i++) {
         // Even steps in world space: a fixed count covering the whole reach.
-        let t = reach * f32(i) / f32(SSR_STEPS);
+        let t = reach * (f32(i) - 1.0 + offset) / f32(SSR_STEPS);
         let sample = position + ray * t;
         let suv = screen_uv(sample);
         if any(suv < vec2f(0.0)) || any(suv >= vec2f(1.0)) {
@@ -1638,6 +1676,40 @@ fn ssr_add(@builtin(global_invocation_id) gid: vec3u) {
     let base = textureLoad(lit, gid.xy, 0).rgb;
     let found = textureLoad(reflected, gid.xy, 0);
     textureStore(combined, gid.xy, vec4f(base + found.rgb, 1.0));
+}
+"#;
+
+const SSR_RESOLVE: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(2) var velocity: texture_2d<f32>;
+@group(0) @binding(3) var sample_now: texture_2d<f32>;
+@group(0) @binding(4) var history: texture_2d<f32>;
+@group(0) @binding(5) var resolved: texture_storage_2d<rgba16float, write>;
+
+// How far a pixel may move before its last reflection stops being a guide, in pixels.
+const REFLECTION_TRUST: f32 = 6.0;
+
+// One sample per frame is noise; the frames together are the reflection. The last frame's value is
+// taken where this pixel's surface was, which the velocity buffer gives, and is dropped as that
+// motion grows: a reflection that swept across is not the last frame's.
+@compute @workgroup_size(8, 8)
+fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(resolved);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let now = textureLoad(sample_now, gid.xy, 0);
+    let keep = post.reflections.w;
+    let moved = length(textureLoad(velocity, gid.xy, 0).xy * vec2f(size));
+    let trust = clamp(1.0 - moved / REFLECTION_TRUST, 0.0, 1.0) * keep;
+    // Where this pixel's surface was last frame: the reflection there is the one to keep.
+    let previous = vec2i(vec2f(gid.xy) - textureLoad(velocity, gid.xy, 0).xy * vec2f(size));
+    var past = vec4f(0.0);
+    if all(previous >= vec2i(0)) && all(previous < vec2i(size)) {
+        past = textureLoad(history, previous, 0);
+    }
+    textureStore(resolved, gid.xy, mix(now, past, trust));
 }
 "#;
 
@@ -3093,6 +3165,7 @@ const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
 const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR];
 const SSR_ADD_PARTS: &[&str] = &[PRELUDE, SSR_ADD];
+const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, SSR_RESOLVE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -3113,7 +3186,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 32] = [
+const ALL_PARTS: [&[&str]; 33] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -3146,6 +3219,7 @@ const ALL_PARTS: [&[&str]; 32] = [
     TAA_PARTS,
     SSR_PARTS,
     SSR_ADD_PARTS,
+    SSR_RESOLVE_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -3210,6 +3284,9 @@ pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)
+}
+pub(crate) fn ssr_resolve(v: Variant) -> Shader {
+    variant(v, SSR_RESOLVE_PARTS)
 }
 pub(crate) fn ssr_add(v: Variant) -> Shader {
     variant(v, SSR_ADD_PARTS)

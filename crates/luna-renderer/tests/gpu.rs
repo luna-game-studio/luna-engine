@@ -3270,6 +3270,78 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
 }
 
 #[test]
+fn averaging_frames_steadies_a_sampled_reflection() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rough metal ball reflects a lobe, one sample per pixel per frame. Without the resolve
+        // each frame draws a different sample; with it the frames average into the lobe.
+        let build = |temporal: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.5,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                fx.reflection_roughness = 0.9;
+                fx.reflection_distance = 12.0;
+                fx.reflection_temporal = temporal;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
+            for _ in 0..4 {
+                app.update();
+            }
+            Some(app)
+        };
+        // How much the reflection moves from one frame to the next, over the ball's pixels.
+        let change = |mut app: App| -> f64 {
+            let before = frame(&mut app);
+            app.update();
+            let after = frame(&mut app);
+            let mut total = 0.0f64;
+            let mut counted = 0.0f64;
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let (a, b) = (before.pixel(x, y), after.pixel(x, y));
+                    if luminance(a) < 8 && luminance(b) < 8 {
+                        continue;
+                    }
+                    total += (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>();
+                    counted += 1.0;
+                }
+            }
+            total / counted.max(1.0)
+        };
+        let (Some(off), Some(on)) = (build(0.0), build(0.9)) else {
+            continue;
+        };
+        let (sampled, averaged) = (change(off), change(on));
+        println!(
+            "{backend:?}: frame-to-frame reflection change {sampled:.3} sampled, {averaged:.3} averaged"
+        );
+        assert!(
+            sampled > 0.5,
+            "{backend:?}: one sample per frame is not still, {sampled:.3}"
+        );
+        assert!(
+            averaged * 2.0 < sampled,
+            "{backend:?}: averaging the frames steadies it, {averaged:.3} against {sampled:.3}"
+        );
+    }
+}
+
+#[test]
 fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
     let _gpu = one_at_a_time();
     for backend in backends() {

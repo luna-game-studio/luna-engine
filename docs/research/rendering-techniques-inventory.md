@@ -31,7 +31,7 @@ Unreal's equivalents are named in the fourth column where they differ.
 | 4 | Shadows | `ShadowsPass`: directional CSM, point/spot, static caching, distance-field shadows | CSM, VSM, ray-traced | **partly**: one frustum-fitted `Depth32Float` map from the first directional light, drawn from the frame's own visible triangle list, 4 x 4 texel filter and slope-scaled bias in the lighting pass (`shadow_strength` / `shadow_distance` / `shadow_bias`); no cascades, no point/spot shadows, no caching |
 | 5 | Direct lighting | `LightPass`: directional/point/spot, IES profiles, BRDF, clustered light lists (`Lighting/LightPass.cpp`, `Lighting/BRDF.hlsl`) | deferred lighting, clustered | **yes**, simpler: one flat loop over every light per pixel |
 | 6 | Ambient / indirect | sky light, environment probes, lightmaps, surface atlas, DDGI (`GI/`, `Reflections/`) | Lumen, SSGI, lightmaps | **partly**: one hemispheric irradiance term in the lighting pass — sky colour up, bounced atmosphere down, scaled by `sky_ambient`, occlusion multiplies it; no probes, no lightmaps, no DDGI |
-| 7 | Reflections | `ReflectionsPass` (probe cubemaps), `ScreenSpaceReflectionsPass` (`Reflections/SSR.hlsl`) | Lumen reflections, SSR, reflection captures | **partly**: screen-space reflections from a depth-buffer march, with an analytic sky fallback where the march misses and a `DebugView::Reflections` buffer; no probes, no captures, no DDGI |
+| 7 | Reflections | `ReflectionsPass` (probe cubemaps), `ScreenSpaceReflectionsPass` (`Reflections/SSR.hlsl`) | Lumen reflections, SSR, reflection captures | **partly**: screen-space reflections marching the depth buffer, one GGX-lobe sample per pixel per frame and a temporal resolve that averages the frames; an analytic sky fallback where the march misses, and a `DebugView::Reflections` buffer; no probes, no captures, no DDGI |
 | 8 | Ambient occlusion | `AmbientOcclusionPass` (`Lighting/SSAO.shader`) | SSAO/GTAO, RTAO | **partly**: screen-space ambient occlusion inside the lighting pass (8 golden-angle depth taps within `ao_radius`, indirect light only) |
 | 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **partly**: a constant sky colour with a sun glow, analytic distance + height fog in the lighting pass; no atmosphere scattering, no volumetric fog or clouds, no sky cubemap |
 | 10 | Transparency / translucency | `ForwardPass` with the translucency lighting modes, distortion | forward translucency, order-independent | **partly**: material alpha takes a triangle out of the deferred path, and a forward pass after lighting blends it source-alpha-over the scene depth, lit by the sun and the sky; back to front in sixteen depth slices, not per triangle; no translucency lighting modes, no distortion, no order independence |
@@ -48,12 +48,13 @@ Every row above that says "partly" is where the family is in and how far; nothin
 missing except the families below, each of which is a subsystem rather than a variation of a pass
 luna already has.
 
-1. **Reflections** (#7). Screen-space reflections landed; probes and captures need a probe component
-   and a capture pass, not new device support.
-2. **The temporal family** (#12 TAA/SMAA, #13 upscaling, #15 motion vectors and motion blur). One
-   dependency: per-object velocity plus a history buffer. That single piece unblocks four families.
+1. **Reflections** (#7). Screen-space reflections sample the lobe and average over frames; probes and
+   captures remain, and need a probe component and a capture pass, not new device support.
+2. **The temporal family** (#12 SMAA, #13 upscaling). Motion vectors, motion blur, TAA and the
+   reflection resolve are in, so what is left is a filter and a scaler, not a dependency.
 3. **Transparency, decals, particles, terrain, water** (#10, #11 and the geometry families around
-   them): each is its own pass and its own data model.
+   them): each is its own pass and its own data model. Transparency is in as far as blending and
+   depth-sliced ordering.
 4. **The missing post effects** (#14): lens flares need a cubemap renderer feature.
 
 ## What the temporal map (#249) took

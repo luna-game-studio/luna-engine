@@ -299,6 +299,10 @@ struct ViewState {
     shadow: bool,
     /// The resolved history of temporal anti-aliasing, and the frame it is on.
     taa: Option<Taa>,
+    /// The last frame's reflections, which the temporal resolve blends with this one's.
+    reflections: Option<Reflections>,
+    /// How many frames this view has drawn: the sampling effects seed their noise with it.
+    frame: u32,
 }
 
 /// Two resolved images that take turns: this frame reads one and writes the other, so a resolve
@@ -312,6 +316,35 @@ struct Taa {
     valid: bool,
     /// Index into the jitter sequence.
     frame: u32,
+}
+
+/// The two images a view keeps of its last reflections: the resolve reads one and writes the other,
+/// so it never reads what it writes.
+struct Reflections {
+    images: [(TextureHandle, TextureViewHandle); 2],
+    size: (u32, u32),
+    /// Which of the two the last frame wrote, and therefore what this one reads.
+    front: usize,
+    /// Set while the front image holds reflections this frame may blend with.
+    valid: bool,
+}
+
+impl Reflections {
+    fn read(&self) -> usize {
+        self.front
+    }
+
+    fn write(&self) -> usize {
+        self.front ^ 1
+    }
+
+    fn destroy(self, device: &mut Device) -> Result<()> {
+        for (colour, view) in self.images {
+            device.destroy(view)?;
+            device.destroy(colour)?;
+        }
+        Ok(())
+    }
 }
 
 impl Taa {
@@ -354,6 +387,8 @@ impl ViewState {
             bloom: None,
             bloom_views: vec![],
             taa: None,
+            reflections: None,
+            frame: 0,
             shadow: false,
         })
     }
@@ -446,6 +481,51 @@ impl ViewState {
         Ok(taa)
     }
 
+    /// The reflection history of a view, re-created (and emptied) on a resize.
+    fn ensure_reflections(
+        &mut self,
+        device: &mut Device,
+        (width, height): (u32, u32),
+        same_camera: bool,
+    ) -> Result<&mut Reflections> {
+        let stale = self
+            .reflections
+            .as_ref()
+            .is_none_or(|r| r.size != (width, height));
+        if stale {
+            if let Some(old) = self.reflections.take() {
+                old.destroy(device)?;
+            }
+            let mut images = Vec::with_capacity(2);
+            for _ in 0..2 {
+                let colour = device.create_texture(&TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    width,
+                    height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ))?;
+                let view = device.create_texture_view(&TextureViewDesc {
+                    texture: colour,
+                    dimension: ViewDimension::D2,
+                    range: TextureRange::ALL,
+                })?;
+                images.push((colour, view));
+            }
+            let images: [(TextureHandle, TextureViewHandle); 2] =
+                images.try_into().expect("two images");
+            self.reflections = Some(Reflections {
+                images,
+                size: (width, height),
+                front: 0,
+                valid: false,
+            });
+        }
+        let reflections = self.reflections.as_mut().expect("just created");
+        // A camera cut, or a history that was just made: this frame resolves to itself.
+        reflections.valid &= same_camera;
+        Ok(reflections)
+    }
+
     fn drop_bloom(&mut self, device: &mut Device) -> Result<()> {
         if let Some(bloom) = self.bloom.take() {
             for view in self.bloom_views.drain(..) {
@@ -513,6 +593,9 @@ impl ViewState {
         if let Some(taa) = self.taa.take() {
             taa.destroy(device)?;
         }
+        if let Some(reflections) = self.reflections.take() {
+            reflections.destroy(device)?;
+        }
         for b in [self.view, self.counters, self.args, self.exposure, self.fx] {
             b.destroy(device)?;
         }
@@ -532,6 +615,7 @@ impl ViewState {
         // The resolved block and the eye adaptation's shift, in EV.
         (fx, adapted_ev): (&PostFxSettings, f32),
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
+        self.frame = self.frame.wrapping_add(1);
         let settings = &common.settings;
         let (_, rotation, eye) = pose.to_scale_rotation_translation();
         let world_from_view = Mat4::from_rotation_translation(rotation, eye);
@@ -556,6 +640,10 @@ impl ViewState {
         let clip_from_world = Mat4::from_translation(jitter.extend(0.0)) * unjittered;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
+        // Reflections average over frames when asked: the history is what they average.
+        if fx.reflections > 0.0 && fx.reflection_temporal > 0.0 {
+            self.ensure_reflections(device, (width, height), camera == self.camera)?;
+        }
         let mut hzb = self.ensure_hzb(device, width, height)?;
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
@@ -654,7 +742,11 @@ impl ViewState {
             mips.max(1),
             common.time,
             adapted_ev,
-            self.taa.as_ref().is_some_and(|t| t.valid),
+            Temporal {
+                antialiasing: self.taa.as_ref().is_some_and(|t| t.valid),
+                reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
+                frame: self.frame,
+            },
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -849,6 +941,7 @@ struct Pipelines {
     ssr: Compute,
     /// Adding the reflection to the lit image.
     ssr_add: Compute,
+    ssr_resolve: Compute,
     tonemap: Render,
 }
 
@@ -1262,6 +1355,20 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
             )?,
+            ssr_resolve: compute(
+                device,
+                v,
+                shaders::ssr_resolve,
+                "ssr_resolve",
+                &[
+                    UNIFORM,
+                    READ,
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::Rgba16Float),
+                ],
+            )?,
             taa: compute(
                 device,
                 v,
@@ -1509,6 +1616,17 @@ pub(crate) struct PostFxGpu {
     pub reflections: [f32; 4],
 }
 
+/// What the temporal effects of a view have to work with this frame: each one's history, and the
+/// frame's index, which the sampling effects seed their noise with.
+#[derive(Clone, Copy)]
+struct Temporal {
+    /// Temporal anti-aliasing has a resolved frame to blend with.
+    antialiasing: bool,
+    /// Reflections have a frame to blend with.
+    reflections: bool,
+    frame: u32,
+}
+
 impl PostFxGpu {
     /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
     fn new(
@@ -1517,7 +1635,7 @@ impl PostFxGpu {
         mips: u32,
         time: f32,
         adapted_ev: f32,
-        history: bool,
+        temporal: Temporal,
     ) -> PostFxGpu {
         PostFxGpu {
             bloom: [
@@ -1555,7 +1673,13 @@ impl PostFxGpu {
                 s.chromatic_aberration.max(0.0),
                 s.fade.clamp(0.0, 1.0),
                 if s.grain > 0.0 { time } else { 0.0 },
-                0.0,
+                // A fresh sample every frame while reflections are on: the resolve averages them,
+                // and a block that never changed would sample one direction forever.
+                if s.reflections > 0.0 {
+                    temporal.frame as f32
+                } else {
+                    0.0
+                },
             ],
             shadows: [
                 s.saturation_shadows,
@@ -1610,14 +1734,19 @@ impl PostFxGpu {
                 s.motion_blur.clamp(0.0, 1.0),
                 s.motion_blur_max.max(1.0),
                 // Whether the resolve has a history to read, and how much of it to keep.
-                history as u8 as f32,
+                temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
             ],
             reflections: [
                 s.reflections.clamp(0.0, 1.0),
                 s.reflection_distance.max(0.1),
                 s.reflection_roughness.clamp(0.0, 1.0),
-                0.0,
+                // How much of the last frame's reflection to keep, and nothing at all when there is
+                // no frame to keep.
+                match temporal.reflections {
+                    true => s.reflection_temporal.clamp(0.0, 0.95),
+                    false => 0.0,
+                },
             ],
         }
     }
@@ -3465,6 +3594,13 @@ impl Gpu {
                 taa.front = taa.write();
                 taa.valid = true;
             }
+            if plan.fx_settings.reflections > 0.0
+                && plan.fx_settings.reflection_temporal > 0.0
+                && let Some(reflections) = state.reflections.as_mut()
+            {
+                reflections.front = reflections.write();
+                reflections.valid = true;
+            }
         }
         self.last_views = views;
         self.last_debug = debug;
@@ -4284,6 +4420,7 @@ impl Gpu {
         let wants_velocity = plan.fx_settings.motion_vectors != 0
             || plan.fx_settings.motion_blur > 0.0
             || plan.fx_settings.antialiasing == 2
+            || (plan.fx_settings.reflections > 0.0 && plan.fx_settings.reflection_temporal > 0.0)
             || plan.debug_view == DebugView::Velocity as u32;
         let mut velocity = None;
         if wants_velocity {
@@ -4583,6 +4720,7 @@ impl Gpu {
             let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
             let source = scene_hdr;
             let binder_add = binder.clone();
+            let binder_resolve = binder.clone();
             g.add_pass("ssr", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(fx_buffer, Access::StorageRead(CS))
@@ -4606,16 +4744,68 @@ impl Gpu {
                     ctx.push(Command::Dispatch { x, y, z: 1 });
                     Ok(())
                 });
+            // One sample per frame is noise until the frames are averaged: the resolve blends this
+            // frame's reflections with the last frame's, taken where this pixel's surface was.
+            let mut reflected = found;
+            if let Some(history) = state.reflections.as_ref()
+                && plan.fx_settings.reflection_temporal > 0.0
+                && let Some(map) = velocity
+            {
+                let desc = TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    history.size.0,
+                    history.size.1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                );
+                let (read, _) = history.images[history.read()];
+                let (written, _) = history.images[history.write()];
+                let past = g.import_texture(
+                    "ssr_history",
+                    read,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                let kept = g.import_texture(
+                    "ssr_history_out",
+                    written,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                g.add_pass("ssr_resolve", PassKind::Compute)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .texture(map, Access::Sampled(CS))
+                    .texture(found, Access::Sampled(CS))
+                    .texture(past, Access::Sampled(CS))
+                    .texture(kept, Access::StorageWrite(CS))
+                    .record(move |ctx| {
+                        let mut res = buffers(ctx, &[view]);
+                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                        res.push(tex(ctx, map)?);
+                        res.push(tex(ctx, found)?);
+                        res.push(tex(ctx, past)?);
+                        res.push(tex(ctx, kept)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
+                        binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    });
+                // What the resolve wrote is both the next frame's history and this frame's
+                // reflection.
+                reflected = kept;
+            }
             g.add_pass("ssr_add", PassKind::Compute)
                 .texture(source, Access::Sampled(CS))
-                .texture(found, Access::Sampled(CS))
+                .texture(reflected, Access::Sampled(CS))
                 .texture(combined, Access::StorageWrite(CS))
                 .side_effect()
                 .record({
                     move |ctx| {
                         let mut res = buffers(ctx, &[]);
                         res.push(tex(ctx, source)?);
-                        res.push(tex(ctx, found)?);
+                        res.push(tex(ctx, reflected)?);
                         res.push(tex(ctx, combined)?);
                         ctx.push(Command::SetComputePipeline(p.ssr_add.1));
                         binder_add.bind(ctx, p.ssr_add.0, &res)?;
@@ -4624,7 +4814,7 @@ impl Gpu {
                     }
                 });
             scene_hdr = combined;
-            reflection_buffer = Some(found);
+            reflection_buffer = Some(reflected);
         }
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the

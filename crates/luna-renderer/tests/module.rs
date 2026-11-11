@@ -936,6 +936,39 @@ fn post_fx(app: &mut App) -> &mut PostFxSettings {
 }
 
 #[test]
+fn reflections_resolve_over_frames_only_when_asked_to() {
+    let mut app = scene();
+    app.update();
+    assert!(
+        !live_passes(&mut app).iter().any(|p| p.starts_with("ssr")),
+        "nothing reflects with reflections off"
+    );
+    post_fx(&mut app).reflections = 1.0;
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(
+        passes.iter().any(|p| p == "ssr"),
+        "the march runs: {passes:?}"
+    );
+    assert!(
+        !passes.iter().any(|p| p == "ssr_resolve"),
+        "one sample per frame needs no resolve: {passes:?}"
+    );
+    post_fx(&mut app).reflection_temporal = 0.9;
+    app.update();
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(
+        passes.iter().any(|p| p == "ssr_resolve"),
+        "frames are averaged when asked: {passes:?}"
+    );
+    // The resolve sits between the march and the composite.
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert!(at("ssr_resolve") > at("ssr"));
+    assert!(at("ssr_resolve") < at("ssr_add"));
+}
+
+#[test]
 fn a_frame_of_opaque_materials_records_no_forward_pass() {
     let mut app = scene();
     assert!(

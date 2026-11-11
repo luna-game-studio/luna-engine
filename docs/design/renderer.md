@@ -266,21 +266,29 @@ reflections in one march, resolve and combine pass"), the screen-space half of F
 family — `ReflectionsPass` (cubemap probes) is the other half and needs a probe component plus a
 capture pass, not new device support (see "Cubemaps").
 
-- **One pass.** Flax splits stochastic SSR into ray trace, resolve, temporal blur and combine. A
-  deterministic march leaves no noise to resolve, so it needs none of that: the pass marches, samples
-  and adds, and writes the sum. The trade is banding instead of noise, which is what the next slice
-  (stochastic rays plus the TAA history machinery) is for.
+- **One sample per frame, averaged.** The direction a pixel reflects is drawn from the surface's own
+  GGX lobe, seeded by the pixel's position and the frame's index, so a smooth surface reflects along
+  the mirror direction and a rough one spreads out — and every pixel gets a different sample. With
+  `reflection_temporal` at 0 each frame stands alone and the result is noise; above 0 the frames are
+  averaged, and the average is the lobe's reflection. Flax splits the same work into ray trace,
+  resolve, temporal blur and combine; luna's resolve is one pass.
+- **The resolve** takes the previous frame's reflections where *this* pixel's surface was, which the
+  velocity buffer gives, and blends with a weight that falls to zero as that motion grows past six
+  pixels: a reflection that swept across is not the last frame's. Two history images take turns, so
+  the resolve never reads what it writes. A camera cut or a resize empties the history, and the
+  strength is forced to 0 until a frame has written one.
 - **What it marches.** From the depth buffer it rebuilds the world position and normal, reflects the
-  view ray and walks it in world space in 24 even steps up to `reflection_distance`, testing each
-  step's screen projection against the depth buffer with a thickness of 0.6 m. A hit samples the lit
-  image bilinearly.
+  view ray in the sampled half-vector and walks it in world space in 24 even steps up to
+  `reflection_distance`, testing each step's screen projection against the depth buffer with a
+  thickness of 0.6 m. The first step's offset is the sample's own, so the step boundaries do not line
+  up across the screen. A hit samples the lit image.
 - **What it weights.** Fresnel (a grazing surface reflects much more than a facing one), metalness,
   the setting, and the ray's own length, so a reflection does not reach across the scene. Surfaces
-  rougher than `reflection_roughness` are skipped outright: blurring a reflection per roughness is
-  the next slice's problem.
-- **Two passes, on purpose.** `ssr` writes the reflection and its confidence into a buffer of its
-  own; `ssr_add` adds that to the lit image. Separating them is what lets `DebugView::Reflections`
-  show the buffer directly and what a temporal denoise will work on without touching the image.
+  rougher than `reflection_roughness` are skipped outright.
+- **Separate passes, on purpose.** `ssr` writes the reflection and its confidence into a buffer of
+  its own, the resolve averages it, and `ssr_add` adds it to the lit image. Separating them is what
+  lets `DebugView::Reflections` show the buffer directly and what the resolve works on without
+  touching the image.
 - **What it falls back to.** A ray that leaves the screen or finds nothing takes the sky, which is a
   function of direction and needs no capture: the same `sky_colour` the lighting pass draws. That is
   the fallback Flax and Unreal take from a captured environment, done analytically. Off-screen
@@ -292,7 +300,10 @@ capture pass, not new device support (see "Cubemaps").
   exposed image — a lone metallic ball's 830 covered pixels all hold sky blue where the march found
   nothing, while a frame with reflections off holds none. Asserting on the buffer rather than the
   image is deliberate: an earlier attempt to read the fallback off the final image kept failing
-  because the mirror was already clipped to white there.
+  because the mirror was already clipped to white there. The temporal resolve is measured through the
+  same buffer: a rough mirror's frame-to-frame change falls from 1.679 to 0.178 out of 255 — a little
+  more than the 90% the setting keeps — and the null backend shows `ssr_resolve` exactly between
+  `ssr` and `ssr_add`, and only while `reflection_temporal` is on.
 
 ## Directional shadows
 
