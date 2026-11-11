@@ -216,6 +216,14 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   measure pass and `exposure_ev`; FXAA after the tonemap into a transient `ldr` image; depth of
   field as a compute pass before bloom. Custom screen effects stay where they are: `RenderPass`
   entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
+- **Decals are applied in the lighting pass.** A `Decal` entity is a box: its `Transform` gives the
+  centre and the half extents, and `color` is the rgb the surface becomes with how much of it is the
+  decal. The lighting pass already has the world position, the normal and the albedo of the pixel it
+  is shading, so it projects that position into each decal's unit cube — three comparisons — and
+  mixes the colour into the albedo before any light is applied. Doing it there means a decal changes
+  what a surface is *made of*, so it takes the same lighting as the surface would; it also costs no
+  pass and no texture write. `normal_threshold` keeps the box from painting the back of what it
+  covers: a surface facing further than that from the box's own axis keeps its colour.
 - **Render scale and where the scale-up happens.** `RenderSettings::render_scale` is the fraction of
   the target's size the frame is drawn at; the target keeps its own size, so a scale below one is
   what makes an upscale necessary. The seam is the tonemap's output: every pass before it reads its

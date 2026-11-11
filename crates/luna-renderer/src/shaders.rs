@@ -186,6 +186,17 @@ struct Material {
     pad2: u32,
 }
 
+// A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
+// into the box's own space, where the box is the unit cube, so the test is three comparisons.
+struct Decal {
+    local_from_world: mat4x4f,
+    // rgb the surface becomes, a how much of it is the decal rather than the surface
+    color: vec4f,
+    // xyz the box's outward axis in world space, w its half length: only surfaces facing the axis
+    // take the decal, which is what stops paint landing on the back of a wall
+    axis: vec4f,
+}
+
 struct Light {
     // directional: xyz direction the light travels, w = 0; point: xyz position, w = 1
     position: vec4f,
@@ -1367,7 +1378,8 @@ const LIGHTING: &str = r#"
 @group(0) @binding(4) var emissive: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
 @group(0) @binding(6) var<storage, read> post: PostFx;
-@group(0) @binding(7) var hdr: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var<storage, read> decals: array<Decal>;
+@group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
 
 
 @compute @workgroup_size(8, 8)
@@ -1394,9 +1406,25 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     );
     let h = view.world_from_clip * vec4f(ndc, z, 1.0);
     let position = h.xyz / h.w;
-    let am = textureLoad(albedo_metal, gid.xy, 0);
+    var am = textureLoad(albedo_metal, gid.xy, 0);
     let nr = textureLoad(normal_rough, gid.xy, 0);
     let n = normalize(nr.xyz);
+    // Decals repaint the surface here, where the lighting pass already has the world position, the
+    // normal and the albedo in hand: a decal changes what a surface is made of, so it has to land
+    // before the light does.
+    for (var i = 0u; i < arrayLength(&decals); i++) {
+        let d = decals[i];
+        let l = d.local_from_world * vec4f(position, 1.0);
+        if any(abs(l.xyz) > vec3f(1.0)) {
+            continue;
+        }
+        // The box is a projector, not paint: a surface facing away from its axis keeps its own
+        // colour, or the decal would show through onto the back of whatever it covers.
+        if dot(n, d.axis.xyz) < 0.0 {
+            continue;
+        }
+        am = vec4f(mix(am.rgb, d.color.rgb, clamp(d.color.a, 0.0, 1.0)), am.a);
+    }
     let v = normalize(view.eye.xyz - position);
     // Occlusion removes indirect light, never the emissive the surface gives off itself.
     var color = am.rgb * indirect(n) * ssao(position, n, vec2f(gid.xy))
@@ -1448,10 +1476,10 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 
 /// Lighting whose first directional light the scene's own shadow map can block.
 const SCENE_SHADOWED: &str = r#"
-@group(0) @binding(8) var scene_shadow_map: texture_depth_2d;
-@group(0) @binding(9) var scene_shadow_map_c1: texture_depth_2d;
-@group(0) @binding(10) var scene_shadow_map_c2: texture_depth_2d;
-@group(0) @binding(11) var scene_shadow_map_c3: texture_depth_2d;
+@group(0) @binding(9) var scene_shadow_map: texture_depth_2d;
+@group(0) @binding(10) var scene_shadow_map_c1: texture_depth_2d;
+@group(0) @binding(11) var scene_shadow_map_c2: texture_depth_2d;
+@group(0) @binding(12) var scene_shadow_map_c3: texture_depth_2d;
 
 // The share of the first directional light reaching `position`: a bilinear-weighted 4 x 4 filter of
 // the shadow map, mixed by the effect's strength so a low strength only darkens.
@@ -1549,7 +1577,7 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 
 /// Lighting with the first directional light blocked by the debug shadow casters.
 const SHADOWED: &str = r#"
-@group(0) @binding(8) var debug_shadow: texture_depth_2d;
+@group(0) @binding(9) var debug_shadow: texture_depth_2d;
 
 // The share of the first directional light reaching `position` past the shadow casters, from the
 // shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are

@@ -127,6 +127,11 @@ summary = "A list of materials for a mesh whose clusters use several material sl
 details = "An instance whose `luna-renderer::MeshInstance.material` names an entity holding `MaterialSlots` draws each cluster of its mesh with the material of the cluster's slot: slot `s` with `materials[s]`, none with the default material. Up to 16 slots; a slot past the last material draws whichever material the renderer placed after it. The glTF importer puts one on each mesh whose primitives use several materials."
 fields = [{name = materials, type = "entity[16]"}]
 
+[entry luna-renderer::Decal kind=component]
+summary = "A box that repaints the surfaces inside it, like a poster stamped onto what it covers."
+details = "An entity holding `Decal` and a `Transform` is a box: the translation is its centre and the scale its half extents, and it projects along the box's own +Z. The lighting pass projects each pixel's world position into the box and, where it lands inside the unit cube and the surface faces the box's axis within `normal_threshold`, mixes `color`'s rgb into the surface's albedo by `color.a` before any light is applied. A decal therefore changes what the surface is made of and takes the same lighting it would."
+fields = [{name = color, type = "f32[4]"}, {name = normal_threshold, type = f32}]
+
 [entry luna-renderer::Texture kind=component]
 summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
 details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its mips."

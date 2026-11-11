@@ -9,7 +9,7 @@ use glam::Vec3;
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::{Camera, DirectionalLight, PointLight};
+use crate::{Camera, Decal, DirectionalLight, PointLight};
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
@@ -18,6 +18,40 @@ pub(crate) struct LightGpu {
     pub position: [f32; 4],
     /// Radiance scale; w is a point light's range.
     pub color: [f32; 4],
+}
+
+/// A box that repaints what is inside it, as the lighting pass reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct DecalGpu {
+    /// A world point mapped into the box's own space, where the box is the unit cube.
+    pub local_from_world: [f32; 16],
+    /// rgb the surface becomes, a how much of it is the decal.
+    pub color: [f32; 4],
+    /// xyz the box's outward axis in world space, w how far a surface may face away from it.
+    pub axis: [f32; 4],
+}
+
+impl DecalGpu {
+    /// The box a decal's pose places, with its scale as the half extents.
+    pub fn of(pose: &GlobalTransform, decal: &Decal) -> Self {
+        let (scale, rotation, translation) = pose.to_scale_rotation_translation();
+        let half = scale.abs().max(glam::Vec3::splat(1e-4));
+        let world_from_local =
+            glam::Mat4::from_scale_rotation_translation(half, rotation, translation);
+        // The axis the decal projects along is the box's own +Z, in world space.
+        let axis = (rotation * glam::Vec3::Z).normalize_or(glam::Vec3::Z);
+        DecalGpu {
+            local_from_world: world_from_local.inverse().to_cols_array(),
+            color: decal.color,
+            axis: [
+                axis.x,
+                axis.y,
+                axis.z,
+                decal.normal_threshold.clamp(-1.0, 1.0),
+            ],
+        }
+    }
 }
 
 impl LightGpu {

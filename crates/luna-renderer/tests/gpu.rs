@@ -3656,6 +3656,83 @@ fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
 }
 
 #[test]
+fn a_decal_repaints_the_surface_inside_its_box_and_nothing_outside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A white ball four meters out with a decal box over it. The box is two and a half meters
+        // wide and two deep, centred on the ball, so it covers the part of the surface the camera
+        // sees and the pixel in the middle turns the decal's colour.
+        let build = |decal: Option<(Transform, [f32; 4])>| -> Option<App> {
+            let material = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.6,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            if let Some((pose, color)) = decal {
+                let e = app.registry.spawn((pose,));
+                app.registry.insert(
+                    e,
+                    (Decal {
+                        color,
+                        ..Decal::default()
+                    },),
+                );
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let box_at = |x: f32| Transform {
+            translation: [x, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.6, 1.6, 1.0],
+        };
+        let green = [0.1, 0.9, 0.1, 1.0];
+        let (Some(mut bare), Some(mut painted), Some(mut away), Some(mut clear)) = (
+            build(None),
+            build(Some((box_at(0.0), green))),
+            build(Some((box_at(40.0), green))),
+            build(Some((box_at(0.0), [0.1, 0.9, 0.1, 0.0]))),
+        ) else {
+            continue;
+        };
+        let (plain, tinted) = (frame(&mut bare), frame(&mut painted));
+        let (a, b) = (center(&plain), center(&tinted));
+        let (c, d) = (center(&frame(&mut away)), center(&frame(&mut clear)));
+        println!("{backend:?}: bare {a:?}, decal over it {b:?}, box away {c:?}, alpha 0 {d:?}");
+        assert!(
+            b[1] > b[0] + 40 && b[1] > b[2] + 40,
+            "{backend:?}: the surface inside the box turns the decal's colour, {b:?} against {a:?}"
+        );
+        assert_eq!(
+            c, a,
+            "{backend:?}: a box that misses the ball changes nothing"
+        );
+        assert_eq!(
+            d, a,
+            "{backend:?}: and a decal with no alpha leaves the surface as it was"
+        );
+        // The box is narrower than the ball, so the far side of the surface keeps its own colour:
+        // what is drawn is the box, not a tint over the whole mesh.
+        let outside = (SIZE / 2 + 14, SIZE / 2);
+        assert_eq!(
+            tinted.pixel(outside.0, outside.1),
+            plain.pixel(outside.0, outside.1),
+            "{backend:?}: the surface outside the box keeps its colour"
+        );
+    }
+}
+
+#[test]
 fn a_half_size_render_still_fills_the_target_and_shows_the_scene() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -218,6 +218,20 @@ impl Default for Material {
 pub const MAX_MATERIAL_SLOTS: usize = 16;
 
 component! {
+    /// A box in the world that repaints the surfaces inside it, like a poster stamped onto what it
+    /// covers. Its [`Transform`] places it: the translation is the box's centre and the scale its
+    /// half extents. `color` is the rgb the surface becomes and how much of it is the decal rather
+    /// than the surface; `normal_threshold` is how far a surface may face away from the box's own
+    /// axis and still take the decal (0 keeps it to surfaces that face it, and past 1 it is paint
+    /// through anything inside the box).
+    #[derive(Default)]
+    pub struct Decal {
+        pub color: [f32; 4],
+        pub normal_threshold: f32,
+    }
+}
+
+component! {
     /// A list of materials for meshes whose clusters use several material slots: an instance
     /// whose `MeshInstance.material` is this entity draws cluster slot `s` with `materials[s]`
     /// (none: the default material). An entity holding it is a list even when it also holds a

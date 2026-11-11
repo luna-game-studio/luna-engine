@@ -31,9 +31,9 @@ use crate::textures::{
     write_levels,
 };
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
-use crate::views::{LightGpu, SceneLights};
+use crate::views::{DecalGpu, LightGpu, SceneLights};
 use crate::{
-    Camera, DebugView, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
+    Camera, DebugView, Decal, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
     PIXELS_BLOB, PostFxSettings, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
@@ -279,6 +279,7 @@ struct Buffers {
     meshes: GpuBuffer,
     instances: GpuBuffer,
     lights: GpuBuffer,
+    decals: GpuBuffer,
     materials: GpuBuffer,
 }
 
@@ -1002,12 +1003,13 @@ const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
 };
 /// The bindings of the lighting shader.
-pub(crate) const LIGHTING_KINDS: [BindingKind; 8] = [
+pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     UNIFORM,
     sampled(SampleType::Depth),
     sampled(SampleType::Float),
     sampled(SampleType::Float),
     sampled(SampleType::Float),
+    READ,
     READ,
     READ,
     storage_texture(TextureFormat::Rgba16Float),
@@ -1833,6 +1835,15 @@ fn scene_shadow_view(
     crate::debug_draw::shadow_view(sun, corners.into_iter())
 }
 
+/// Every decal with the pose that places it.
+fn decals_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Decal)> {
+    let mut found = vec![];
+    registry
+        .query::<(&GlobalTransform, &Decal)>()
+        .for_each(registry, |(pose, decal)| found.push((*pose, *decal)));
+    found
+}
+
 /// The size the frame is drawn at: the target's size times `render_scale`, never empty. The tonemap
 /// writes the target at its own size, so a scale below one is what scales the frame back up.
 fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
@@ -2269,6 +2280,7 @@ impl Gpu {
             meshes: buffer(0, pool)?,
             instances: buffer(0, storage)?,
             lights: buffer(0, storage)?,
+            decals: buffer(0, storage)?,
             materials: buffer(0, storage)?,
         };
         Ok(Gpu {
@@ -3417,6 +3429,18 @@ impl Gpu {
             }
         }
         let light_count = lights.len() as u32;
+        // Decals are few and cheap to collect, so every frame writes them all rather than tracking
+        // which one moved.
+        let mut decals = vec![];
+        let decals_of = decals_of(registry);
+        for (pose, decal) in decals_of {
+            decals.push(DecalGpu::of(&pose, &decal));
+        }
+        if !decals.is_empty() {
+            self.buffers
+                .decals
+                .write(&mut self.device, bytemuck::cast_slice(&decals))?;
+        }
         let sun = lights.first().filter(|l| l.is_directional());
         let sun_light = sun.map(|l| {
             (
@@ -3960,6 +3984,7 @@ impl Gpu {
             node_bounds: b.node_bounds.import(&mut g, "node_bounds"),
             meshes: b.meshes.import(&mut g, "meshes"),
             lights: b.lights.import(&mut g, "lights"),
+            decals: b.decals.import(&mut g, "decals"),
             materials: b.materials.import(&mut g, "materials"),
         };
         let mut imports = Imports::default();
@@ -4083,6 +4108,7 @@ impl Gpu {
             node_bounds,
             meshes,
             lights,
+            decals,
             materials,
         } = *scene;
         let view = state.view.import(g, "view");
@@ -4736,6 +4762,7 @@ impl Gpu {
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::StorageRead(CS))
+            .buffer(decals, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(maps) = &shadow_map {
             for map in maps {
@@ -4751,6 +4778,7 @@ impl Gpu {
                 }
                 res.push(BindingResource::whole(ctx.buffer(lights)));
                 res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                res.push(BindingResource::whole(ctx.buffer(decals)));
                 res.push(tex(ctx, hdr)?);
                 if let Some(maps) = &shadow_map {
                     for map in maps {
@@ -5405,6 +5433,7 @@ struct Scene {
     node_bounds: BufferId,
     meshes: BufferId,
     lights: BufferId,
+    decals: BufferId,
     materials: BufferId,
 }
 
