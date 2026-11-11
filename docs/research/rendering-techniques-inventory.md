@@ -36,10 +36,10 @@ Unreal's equivalents are named in the fourth column where they differ.
 | 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **partly**: a constant sky colour with a sun glow, analytic distance + height fog in the lighting pass; no atmosphere scattering, no volumetric fog or clouds, no sky cubemap |
 | 10 | Transparency / translucency | `ForwardPass` with the translucency lighting modes, distortion | forward translucency, order-independent | **no** (dynamic meshes and strands are opaque) |
 | 11 | Decals | deferred decals in the forward/deferred passes | deferred decals, DBuffer | **no** |
-| 12 | Anti-aliasing | `FXAA`, `SMAA`, `TAA` + CAS sharpening (`AntiAliasing/`) | TSR, TAA, FXAA, MSAA | **partly**: FXAA after the tonemap; no SMAA, no TAA (needs motion vectors and history), and the nearest-neighbour upscale still aliases |
+| 12 | Anti-aliasing | `FXAA`, `SMAA`, `TAA` + CAS sharpening (`AntiAliasing/`) | TSR, TAA, FXAA, MSAA | **partly**: FXAA after the tonemap and TAA over a jittered history (Halton(2, 3), reprojected with motion vectors, neighbourhood-clamped); no SMAA, no MSAA |
 | 13 | Upscaling | `MultiScaler`, `RenderingUpscaleLocation` | TSR, DLSS/FSR/XeSS | **no** (render scale is not exposed) |
 | 14 | Post-processing | bloom, tone mapping, colour grading, eye adaptation, camera artifacts, lens flares, DoF, motion blur (`PostFX/`) | the same under post process volumes | **mostly**: bloom, exposure, eye adaptation, ACES/Neutral/None tone mapping, master + per-tonal-range grading, vignette, film grain, chromatic aberration, screen fade, depth of field, FXAA; missing lens flares (needs cubemaps) and motion blur (needs per-object velocity) |
-| 15 | Motion | motion vectors, `MotionBlurPass`, TAA reprojection | velocity pass | **no** |
+| 15 | Motion | motion vectors, `MotionBlurPass`, TAA reprojection | velocity pass | **partly**: motion vectors from the frame's previous transforms, and motion blur along them; velocity feeds TAA too |
 | 16 | Debug / editor views | debug view modes, quad overdraw, complexity, LOD preview | show flags, buffer visualization | **yes**: five debug views; no profiler-style views |
 
 ## Where the gap is, ranked by what a viewer notices
@@ -56,6 +56,14 @@ luna already has.
    them): each is its own pass and its own data model.
 4. **The missing post effects** (#14): lens flares need the cubemap path, motion blur needs #15.
 
+## What the temporal map (#249) took
+
+- **Motion vectors** (#250): one compute pass writing `current_ndc - previous_ndc` from the frame's
+  own previous transforms, behind `motion_vectors`.
+- **Motion blur** (#252): nine taps along that motion, motion-adaptive and depth-aware.
+- **TAA** (#251): a jittered projection resolved against a reprojected, neighbourhood-clamped
+  history, as `antialiasing` mode 2.
+
 ## What this map took
 
 All closed, with the shipped form recorded on each ticket:
@@ -71,8 +79,9 @@ All closed, with the shipped form recorded on each ticket:
 ## What is deliberately not taken, and what each waits for
 
 - **Reflections** (#7) wait on a cubemap path (probes, captures) or on the temporal family (SSR).
-- **TAA/SMAA, upscaling, motion vectors and motion blur** (#12, #13, #15) wait on per-object velocity
-  and a history buffer: one piece of data for four families.
+- **SMAA** (#12) is spatial and needs only its area/search textures; it is a small standalone ticket.
+- **A temporal upscaler** (#13) needs the history machinery this map built, plus its own resampling
+  and sharpening pass: the next family, not this one.
 - **Transparency, decals, particles, terrain, water** (#10, #11) are each a pass plus a data model.
 - **Lens flares** (#14) wait on the same cubemap path as reflections.
 - **Volumetric fog, sky atmosphere scattering, DDGI, light probes, lightmaps** (#6, #9) replace the
