@@ -28,32 +28,52 @@ Unreal's equivalents are named in the fourth column where they differ.
 | 1 | Geometry / rasterization | deferred G-buffer, forward pass for transparent and forward materials, terrain, skinned meshes, instancing (`Renderer/GBufferPass.cpp`, `ForwardPass.cpp`) | Nanite + base pass + forward translucency | **yes**, different shape: virtual geometry clusters into a visibility buffer, one raster pass (`docs/design/virtual-geometry-runtime.md`) |
 | 2 | Level of detail | model LODs, per-object | Nanite's cluster DAG, HLOD | **yes**: per-cluster LOD cut on the GPU by screen error |
 | 3 | Visibility / culling | frustum, distance, hardware + HZB occlusion (`Renderer/Culling/`) | HZB, per-primitive GPU culling | **yes**: instance/BVH/cluster culling with two-pass HZB occlusion |
-| 4 | Shadows | `ShadowsPass`: directional CSM, point/spot, static caching, distance-field shadows | CSM, VSM, ray-traced | **no** for the lit scene (`docs/design/renderer.md`: "The renderer has no shadow maps of its own"); only the debug overlay owns a small map for its own casters |
+| 4 | Shadows | `ShadowsPass`: directional CSM, point/spot, static caching, distance-field shadows | CSM, VSM, ray-traced | **partly**: one frustum-fitted `Depth32Float` map from the first directional light, drawn from the frame's own visible triangle list, 4 x 4 texel filter and slope-scaled bias in the lighting pass (`shadow_strength` / `shadow_distance` / `shadow_bias`); no cascades, no point/spot shadows, no caching |
 | 5 | Direct lighting | `LightPass`: directional/point/spot, IES profiles, BRDF, clustered light lists (`Lighting/LightPass.cpp`, `Lighting/BRDF.hlsl`) | deferred lighting, clustered | **yes**, simpler: one flat loop over every light per pixel |
-| 6 | Ambient / indirect | sky light, environment probes, lightmaps, surface atlas, DDGI (`GI/`, `Reflections/`) | Lumen, SSGI, lightmaps | **a constant**: `AMBIENT = 0.03` times albedo |
+| 6 | Ambient / indirect | sky light, environment probes, lightmaps, surface atlas, DDGI (`GI/`, `Reflections/`) | Lumen, SSGI, lightmaps | **partly**: one hemispheric irradiance term in the lighting pass — sky colour up, bounced atmosphere down, scaled by `sky_ambient`, occlusion multiplies it; no probes, no lightmaps, no DDGI |
 | 7 | Reflections | `ReflectionsPass` (probe cubemaps), `ScreenSpaceReflectionsPass` (`Reflections/SSR.hlsl`) | Lumen reflections, SSR, reflection captures | **no** |
-| 8 | Ambient occlusion | `AmbientOcclusionPass` (`Lighting/SSAO.shader`) | SSAO/GTAO, RTAO | **no** |
-| 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **a constant sky colour** (`SKY = [0.30, 0.50, 0.85]`) |
+| 8 | Ambient occlusion | `AmbientOcclusionPass` (`Lighting/SSAO.shader`) | SSAO/GTAO, RTAO | **partly**: screen-space ambient occlusion inside the lighting pass (8 golden-angle depth taps within `ao_radius`, indirect light only) |
+| 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **partly**: a constant sky colour with a sun glow, analytic distance + height fog in the lighting pass; no atmosphere scattering, no volumetric fog or clouds, no sky cubemap |
 | 10 | Transparency / translucency | `ForwardPass` with the translucency lighting modes, distortion | forward translucency, order-independent | **no** (dynamic meshes and strands are opaque) |
 | 11 | Decals | deferred decals in the forward/deferred passes | deferred decals, DBuffer | **no** |
-| 12 | Anti-aliasing | `FXAA`, `SMAA`, `TAA` + CAS sharpening (`AntiAliasing/`) | TSR, TAA, FXAA, MSAA | **no** (the nearest-neighbour upscale of a fixed-resolution frame aliases) |
+| 12 | Anti-aliasing | `FXAA`, `SMAA`, `TAA` + CAS sharpening (`AntiAliasing/`) | TSR, TAA, FXAA, MSAA | **partly**: FXAA after the tonemap; no SMAA, no TAA (needs motion vectors and history), and the nearest-neighbour upscale still aliases |
 | 13 | Upscaling | `MultiScaler`, `RenderingUpscaleLocation` | TSR, DLSS/FSR/XeSS | **no** (render scale is not exposed) |
-| 14 | Post-processing | bloom, tone mapping, colour grading, eye adaptation, camera artifacts, lens flares, DoF, motion blur (`PostFX/`) | the same under post process volumes | **partly**: bloom, exposure, tone mapping modes, master-range grading, vignette — the rest is what this map's tickets add |
+| 14 | Post-processing | bloom, tone mapping, colour grading, eye adaptation, camera artifacts, lens flares, DoF, motion blur (`PostFX/`) | the same under post process volumes | **mostly**: bloom, exposure, eye adaptation, ACES/Neutral/None tone mapping, master + per-tonal-range grading, vignette, film grain, chromatic aberration, screen fade, depth of field, FXAA; missing lens flares (needs cubemaps) and motion blur (needs per-object velocity) |
 | 15 | Motion | motion vectors, `MotionBlurPass`, TAA reprojection | velocity pass | **no** |
 | 16 | Debug / editor views | debug view modes, quad overdraw, complexity, LOD preview | show flags, buffer visualization | **yes**: five debug views; no profiler-style views |
 
 ## Where the gap is, ranked by what a viewer notices
 
-1. **Shadows** (#4). Nothing in the lit scene casts one, so every object floats. One directional map fitted to the view, PCF in the lighting pass, reusing the culling the frame already does, is the smallest honest version.
-2. **Atmosphere** (#9). The sky is one constant colour and there is no fog, so distance reads as depth only through LOD. Height + distance fog is a few lines in the lighting pass; a sky gradient with a sun term is a few more.
-3. **Indirect light** (#6). A single ambient constant is why surfaces facing away from the sun look flat; AO (#8) and reflections (#7) are only meaningful once there is an indirect term for them to modulate, which is why this map rules them out rather than shipping invisible effects.
-4. **Anti-aliasing** (#12). FXAA needs no history and no motion vectors — one image pass over the tonemapped frame, plus a second image because the tonemap writes the persistent output.
-5. **The rest of post-processing** (#14): tonal-range grading, film grain, chromatic aberration, screen fade, eye adaptation, DoF, motion blur.
-6. **Transparency, decals, particles, terrain, water** (#10, #11): each is a family with its own pass and its own data, and none is a variation of a pass luna has.
+Every row above that says "partly" is where the family is in and how far; nothing is left wholly
+missing except the families below, each of which is a subsystem rather than a variation of a pass
+luna already has.
 
-## What this map takes
+1. **Reflections** (#7). The only family with nothing at all now that indirect light exists: probes,
+   SSR and reflection captures all need either a cubemap path or the temporal family.
+2. **The temporal family** (#12 TAA/SMAA, #13 upscaling, #15 motion vectors and motion blur). One
+   dependency: per-object velocity plus a history buffer. That single piece unblocks four families.
+3. **Transparency, decals, particles, terrain, water** (#10, #11 and the geometry families around
+   them): each is its own pass and its own data model.
+4. **The missing post effects** (#14): lens flares need the cubemap path, motion blur needs #15.
 
-- The post-processing remainder that fits the current frame (#239–#243): tonal-range grading, the remaining camera artifacts, eye adaptation, FXAA, depth of field.
-- **Atmosphere** as the next family with a pass of its own: height and distance fog in the lighting pass, then a sky with a sun term.
-- Shadows as the family after that: one directional cascade fitted to the view, sampled with PCF, and the culling the frame already performs.
-- Ambient occlusion, reflections, GI, transparency, decals, motion blur, TAA/SMAA, upscaling and lens flares stay out with the reason each one waits on a family above it — mostly #6, which is a subsystem, not a pass.
+## What this map took
+
+All closed, with the shipped form recorded on each ticket:
+
+- The post-processing remainder (#239–#243): tonal-range grading, camera artifacts, eye adaptation,
+  FXAA, depth of field.
+- **Atmosphere** (#245): distance and height fog plus a sunlit sky, in the lighting pass.
+- **Shadows** (#246): one frustum-fitted directional map drawn from the frame's own visible triangle
+  list, filtered in the lighting pass.
+- **Indirect light and AO** (#247, #248): the constant ambient became one hemispheric irradiance
+  term, and screen-space occlusion multiplies it.
+
+## What is deliberately not taken, and what each waits for
+
+- **Reflections** (#7) wait on a cubemap path (probes, captures) or on the temporal family (SSR).
+- **TAA/SMAA, upscaling, motion vectors and motion blur** (#12, #13, #15) wait on per-object velocity
+  and a history buffer: one piece of data for four families.
+- **Transparency, decals, particles, terrain, water** (#10, #11) are each a pass plus a data model.
+- **Lens flares** (#14) wait on the same cubemap path as reflections.
+- **Volumetric fog, sky atmosphere scattering, DDGI, light probes, lightmaps** (#6, #9) replace the
+  body of `indirect` and the sky shader; they need a prefiltered environment or a probe system.

@@ -207,22 +207,20 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
   answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
   main view's `post_fx` block, `post_fx_volumes` and `bloom_passes`.
-- **Not here, and what each waits for.** Depth of field, motion blur, screen-space reflections and
-  temporal or SMAA anti-aliasing need motion vectors and a history buffer; eye adaptation needs a
-  luminance histogram and a value that survives frames; lens flares need cubemaps and lens textures;
-  colour-grading LUTs need a 3D LUT texture path; film grain and chromatic aberration are image
-  passes over the tonemapped frame. Ambient occlusion and global illumination belong to the lighting
-  pass, which has to consume the occlusion term. FXAA needs none of that — it is an image pass over
-  the tonemapped frame — but it needs a second full-size image per view, because the tonemap writes
-  the persistent output image and a pass cannot read what it writes. Custom screen effects stay
-  where they are: `RenderPass` entities in `Slot::AfterLighting`, `Slot::PostProcess` and
-  `Slot::Overlay`.
-- **What has landed since.** Tonal-range grading (`*_shadows`, `*_midtones`, `*_highlights` with
-  `shadows_max` / `highlights_min`), `grain` / `grain_size` / `grain_speed`,
+- **What landed after the first slice.** Tonal-range grading (`*_shadows`, `*_midtones`,
+  `*_highlights` with `shadows_max` / `highlights_min`), `grain` / `grain_size` / `grain_speed`,
   `chromatic_aberration` and `fade` in the tonemap; `fog_density` / `fog_start` /
   `fog_height_falloff` / `fog_color` and `sky_sun` in the lighting pass; `auto_exposure` with its
   measure pass and `exposure_ev`; FXAA after the tonemap into a transient `ldr` image; depth of
-  field as a compute pass before bloom.
+  field as a compute pass before bloom. Custom screen effects stay where they are: `RenderPass`
+  entities in `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
+- **Not here, and what each waits for.** Motion blur, screen-space reflections, temporal or SMAA
+  anti-aliasing and upscaling all need one thing this renderer does not have: per-object motion
+  vectors plus a history buffer. Lens flares and colour-grading LUTs need a cubemap path and a 3D
+  LUT texture path. Prefiltered sky light, light probes, lightmaps, DDGI and volumetric fog replace
+  the body of `indirect` (below) and the sky shader, and need a probe or environment-capture system.
+  Transparency, decals, particles, terrain and water are each a pass plus a data model rather than a
+  variation of one that exists.
 
 ## Indirect light
 
