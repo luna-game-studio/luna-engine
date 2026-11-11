@@ -485,12 +485,16 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
   shader sends every opaque instance off the clip volume, so one indirect draw covers the frame and
   no second cull exists.
-- **What it can light with.** A stage may declare eight storage buffers and this pass already needs
-  eight for geometry (triangles, clusters, vertices, indices, instances, meshes, materials,
-  visibility), so it binds neither the light list nor the post-process block. The first directional
-  light's direction and colour ride in the view uniform, and the sky's ambient rides with them; a
-  transparent surface is therefore lit by the sun and the sky only, while point lights, shadows and
-  ambient occlusion reach it once the sorted pass can bind the light list.
+- **What it can light with.** A stage may declare eight storage buffers and this pass needs all eight
+  for geometry in its **vertex** stage (triangles, clusters, vertices, indices, instances, meshes,
+  materials, visibility). The two sides of a pipeline may declare different ones —
+  `layout_split`'s `fragment_from` gives the bindings before it to the vertex stage and the ones from
+  it on to the fragment stage alone — so the fragment stage has room for the light list and the
+  post-process block, which is what it would take to light transparency with the point lights.
+  Today it does not: the first directional light's direction and colour ride in the view uniform,
+  and the sky's ambient rides with them, so a transparent surface is lit by the sun and the sky
+  only. Shadows and ambient occlusion are still out of reach, since the fragment stage cannot also
+  take four cascade maps and it reads no depth buffer.
 - **The normal** comes from the screen-space derivatives of the world position, flipped towards the
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree
@@ -499,7 +503,8 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   light is added, so the pixel is `base_color + emissive` and nothing else: a glow, a flame or a
   stained-glass window should show what it is made of and take nothing from the scene. 1 is the
   default and shades the surface. A third mode Flax has, lit and shadowed, waits for the shadow map
-  to reach this pass, which cannot happen while its eight storage bindings hold geometry.
+  to reach this pass: the fragment stage has the two bindings the light list and the post block
+  take, and the four cascade maps are four more.
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
   records exactly one. GPU, three backends: a transparent ball against the sky with the sun on and
   off and the ambient term at zero gives byte-identical pixels at `translucency` 0 and different
