@@ -702,6 +702,8 @@ struct Pipelines {
     lighting_scene_shadowed: Compute,
     /// Per-pixel motion between this frame and the last.
     velocity: Compute,
+    /// The smear along that motion.
+    motion_blur: Compute,
     tonemap: Render,
 }
 
@@ -997,6 +999,20 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rg32Float),
                 ],
             )?,
+            motion_blur: compute(
+                device,
+                v,
+                shaders::motion_blur,
+                "motion_blur",
+                &[
+                    UNIFORM,
+                    READ,
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::Rgba16Float),
+                ],
+            )?,
             scene_shadow: {
                 let (module, layout, pipeline_layout) = v.layouts(
                     device,
@@ -1181,6 +1197,8 @@ pub(crate) struct PostFxGpu {
     pub fog: [f32; 4],
     /// Fog colour, and the strength of the sky's indirect light.
     pub fog_color: [f32; 4],
+    /// Motion blur strength (0 turns it off), its longest smear in pixels, unused, unused.
+    pub motion: [f32; 4],
 }
 
 impl PostFxGpu {
@@ -1278,6 +1296,12 @@ impl PostFxGpu {
                 s.fog_color[1],
                 s.fog_color[2],
                 s.sky_ambient.max(0.0),
+            ],
+            motion: [
+                s.motion_blur.clamp(0.0, 1.0),
+                s.motion_blur_max.max(1.0),
+                0.0,
+                0.0,
             ],
         }
     }
@@ -2936,6 +2960,7 @@ impl Gpu {
                 fx_settings,
                 debug_view: settings.debug_view,
                 motion_vectors: (fx_settings.motion_vectors != 0
+                    || fx_settings.motion_blur > 0.0
                     || settings.debug_view == DebugView::Velocity as u32)
                     as u32,
             });
@@ -3880,8 +3905,9 @@ impl Gpu {
 
         // Motion between this frame and the last, for anything that reprojects: the debug view asks
         // for it directly, and a temporal effect will.
-        let wants_velocity =
-            plan.fx_settings.motion_vectors != 0 || plan.debug_view == DebugView::Velocity as u32;
+        let wants_velocity = plan.fx_settings.motion_vectors != 0
+            || plan.fx_settings.motion_blur > 0.0
+            || plan.debug_view == DebugView::Velocity as u32;
         let mut velocity = None;
         if wants_velocity {
             let map = g.create_texture(
@@ -4093,6 +4119,44 @@ impl Gpu {
                     Ok(())
                 });
             scene_hdr = blurred;
+        }
+
+        // Motion blur smears along the velocity, after DoF so a defocused background smears too.
+        if plan.fx_settings.motion_blur > 0.0
+            && let Some(map) = velocity
+        {
+            let smeared = g.create_texture(
+                "hdr_motion",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = scene_hdr;
+            g.add_pass("motion_blur", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::StorageRead(CS))
+                .texture(map, Access::Sampled(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
+                .texture(smeared, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    res.push(tex(ctx, map)?);
+                    res.push(tex(ctx, depth)?);
+                    res.push(tex(ctx, source)?);
+                    res.push(tex(ctx, smeared)?);
+                    ctx.push(Command::SetComputePipeline(p.motion_blur.1));
+                    binder.bind(ctx, p.motion_blur.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            scene_hdr = smeared;
         }
 
         // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an

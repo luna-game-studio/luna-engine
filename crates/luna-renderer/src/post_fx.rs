@@ -89,6 +89,8 @@ component! {
         pub ambient_occlusion: f32,
         pub ao_radius: f32,
         pub motion_vectors: u32,
+        pub motion_blur: f32,
+        pub motion_blur_max: f32,
     }
 }
 
@@ -152,8 +154,10 @@ impl PostFxSettings {
     pub const AMBIENT_OCCLUSION: u64 = 1 << 55;
     pub const AO_RADIUS: u64 = 1 << 56;
     pub const MOTION_VECTORS: u64 = 1 << 57;
+    pub const MOTION_BLUR: u64 = 1 << 58;
+    pub const MOTION_BLUR_MAX: u64 = 1 << 59;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 58;
+    pub const FIELD_COUNT: u32 = 60;
     /// Every field marked.
     pub const ALL: u64 = (1 << Self::FIELD_COUNT) - 1;
 
@@ -220,6 +224,8 @@ impl PostFxSettings {
         ambient_occlusion: 0.0,
         ao_radius: 1.0,
         motion_vectors: 0,
+        motion_blur: 0.0,
+        motion_blur_max: 24.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -295,6 +301,8 @@ impl PostFxSettings {
             "ambient_occlusion": self.ambient_occlusion,
             "ao_radius": self.ao_radius,
             "motion_vectors": self.motion_vectors,
+            "motion_blur": self.motion_blur,
+            "motion_blur_max": self.motion_blur_max,
         })
     }
 }
@@ -554,6 +562,8 @@ impl PostFxSettings {
             sky_ambient => SKY_AMBIENT,
             ambient_occlusion => AMBIENT_OCCLUSION,
             ao_radius => AO_RADIUS,
+            motion_blur => MOTION_BLUR,
+            motion_blur_max => MOTION_BLUR_MAX,
         );
         if other.overrides & Self::FOG_COLOR != 0 {
             for i in 0..3 {

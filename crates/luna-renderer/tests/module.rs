@@ -1117,3 +1117,34 @@ fn the_velocity_pass_runs_only_when_it_is_asked_for() {
         "off again: the frame it was"
     );
 }
+
+#[test]
+fn motion_blur_records_its_pass_and_the_velocity_it_reads() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p == "motion_blur"));
+    post_fx(&mut app).motion_blur = 1.0;
+    app.update();
+    let with = live_passes(&mut app);
+    let blur = with
+        .iter()
+        .position(|p| p == "motion_blur")
+        .expect("a motion blur pass");
+    // It reads the velocity map, so that pass comes first.
+    assert!(
+        with.iter().position(|p| p == "velocity").unwrap() < blur,
+        "{with:?}"
+    );
+    // And it runs before the tonemap reads what it wrote.
+    assert!(
+        with.iter().position(|p| p == "tonemap").unwrap() > blur,
+        "{with:?}"
+    );
+    post_fx(&mut app).motion_blur = 0.0;
+    app.update();
+    assert_eq!(
+        live_passes(&mut app),
+        without,
+        "off again: the frame it was"
+    );
+}

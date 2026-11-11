@@ -3007,3 +3007,87 @@ fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
         );
     }
 }
+
+#[test]
+fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_alone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |blur: f32| -> Option<App> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.motion_blur = blur;
+                fx.motion_blur_max = 40.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            Some(app)
+        };
+        // A still frame is the frame it was: no velocity, no smear.
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        off.update();
+        on.update();
+        let (plain, blurred) = (frame(&mut off), frame(&mut on));
+        let changed = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| plain.pixel(x, y) != blurred.pixel(x, y))
+            .count();
+        assert_eq!(changed, 0, "{backend:?}: a still frame is untouched");
+
+        // Now both balls slide left for one frame.
+        let (mut sharp, mut smear) = (build(0.0).unwrap(), build(1.0).unwrap());
+        for app in [&mut sharp, &mut smear] {
+            let mut instances = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, _)| instances.push(e));
+            app.registry
+                .get_mut::<Transform>(instances[0])
+                .unwrap()
+                .translation = [-0.45, 0.0, 0.0];
+            app.update();
+        }
+        let (sharp, smear) = (frame(&mut sharp), frame(&mut smear));
+        // The smear works along the direction of travel, so the horizontal edges of the ball get
+        // softer while the vertical ones stay: count steps across the ball's row and its column.
+        let row = SIZE / 2;
+        let steps = |image: &Image, along_x: bool| {
+            (1..SIZE as i32)
+                .filter(|&i| {
+                    let (a, b) = if along_x {
+                        (image.pixel(i as u32 - 1, row), image.pixel(i as u32, row))
+                    } else {
+                        (image.pixel(row, i as u32 - 1), image.pixel(row, i as u32))
+                    };
+                    luminance(a).abs_diff(luminance(b)) > 60
+                })
+                .count()
+        };
+        let (sharp_x, smear_x) = (steps(&sharp, true), steps(&smear, true));
+        let (sharp_y, smear_y) = (steps(&sharp, false), steps(&smear, false));
+        let changed = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| sharp.pixel(x, y) != smear.pixel(x, y))
+            .count();
+        println!(
+            "{backend:?}: hard steps across {sharp_x} -> {smear_x}, down {sharp_y} -> {smear_y}, \
+             {changed} pixels changed"
+        );
+        assert!(
+            changed > 100,
+            "{backend:?}: something moved, so something smeared, {changed} pixels"
+        );
+        // The silhouette's left edge is the one the smear blurs: the sharp ball keeps a hard jump
+        // there that the smeared one turns into a ramp.
+        assert!(
+            smear_x < sharp_x,
+            "{backend:?}: the smear softens the edges along its travel, {sharp_x} against {smear_x}"
+        );
+        assert_eq!(
+            sharp.pixel(2, 2),
+            smear.pixel(2, 2),
+            "{backend:?}: the sky did not move"
+        );
+    }
+}

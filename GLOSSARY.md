@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Motion Blur**:
+A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field, up to `motion_blur_max` pixels and scaled by `motion_blur`. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
+_Avoid_: Camera blur, trail
+
 **Motion Vector**:
 Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms.
 _Avoid_: Velocity buffer (in prose), optical flow

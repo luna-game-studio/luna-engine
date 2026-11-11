@@ -80,6 +80,8 @@ struct PostFx {
     fog: vec4f,
     // fog colour, and the strength of the sky's indirect light
     fog_color: vec4f,
+    // motion blur strength (0 turns it off), its longest smear in pixels, unused, unused
+    motion: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -1328,6 +1330,65 @@ fn main(@builtin(workgroup_id) block: vec3u) {
         atomicAdd(&measured[0], u32(average * 1024.0));
         atomicAdd(&measured[1], count);
     }
+}
+"#;
+
+const MOTION_BLUR: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(2) var velocity: texture_2d<f32>;
+@group(0) @binding(3) var scene_depth: texture_depth_2d;
+@group(0) @binding(4) var source: texture_2d<f32>;
+@group(0) @binding(5) var blurred: texture_storage_2d<rgba16float, write>;
+
+// Nine taps along the pixel's motion, weighted toward the middle so the smear fades out instead of
+// ending in a hard edge. A tap whose surface is much closer to the eye than this pixel's is the
+// foreground crossing the smear, and is skipped rather than dragged over the background.
+const MOTION_TAPS: u32 = 9u;
+
+@compute @workgroup_size(8, 8)
+fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(scene_depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let color = textureLoad(source, gid.xy, 0).rgb;
+    let strength = post.motion.x;
+    let z = textureLoad(scene_depth, gid.xy, 0);
+    if strength <= 0.0 || z <= 0.0 {
+        textureStore(blurred, gid.xy, vec4f(color, 1.0));
+        return;
+    }
+    // NDC velocity to pixels, pointing back along the way the surface came.
+    let v = textureLoad(velocity, gid.xy, 0).xy * vec2f(size) * 0.5;
+    let length_px = length(v);
+    if length_px < 0.5 {
+        textureStore(blurred, gid.xy, vec4f(color, 1.0));
+        return;
+    }
+    let smear = min(length_px, post.motion.y) * clamp(strength, 0.0, 1.0);
+    let step = -v / max(length_px, 1e-4) * (smear / f32(MOTION_TAPS - 1u));
+    let limit = (f32(MOTION_TAPS) - 1.0) * 0.5;
+    let eye = textureLoad(scene_depth, gid.xy, 0);
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < MOTION_TAPS; i++) {
+        let t = f32(i) - limit;
+        let p = vec2i(clamp(
+            vec2f(gid.xy) + step * t,
+            vec2f(0.0),
+            vec2f(size) - vec2f(1.0),
+        ));
+        let tap_depth = textureLoad(scene_depth, p, 0);
+        // A tap with no surface, or one behind this pixel, is not part of the smear.
+        if tap_depth <= 0.0 || tap_depth > eye {
+            continue;
+        }
+        let w = 1.0 - abs(t) / (limit + 1.0);
+        sum += textureLoad(source, p, 0).rgb * w;
+        weight += w;
+    }
+    textureStore(blurred, gid.xy, vec4f(sum / max(weight, 1e-4), 1.0));
 }
 "#;
 
@@ -2637,6 +2698,7 @@ const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
+const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2655,7 +2717,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 26] = [
+const ALL_PARTS: [&[&str]; 27] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2682,6 +2744,7 @@ const ALL_PARTS: [&[&str]; 26] = [
     SHADOW_PARTS,
     LIGHTING_SCENE_SHADOWED_PARTS,
     VELOCITY_PARTS,
+    MOTION_BLUR_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2737,6 +2800,9 @@ pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     variant(v, LIGHTING_SCENE_SHADOWED_PARTS)
+}
+pub(crate) fn motion_blur(v: Variant) -> Shader {
+    variant(v, MOTION_BLUR_PARTS)
 }
 pub(crate) fn shadow(v: Variant) -> Shader {
     variant(v, SHADOW_PARTS)
