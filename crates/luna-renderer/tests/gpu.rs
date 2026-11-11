@@ -3611,6 +3611,77 @@ fn the_nearer_transparent_surface_blends_over_the_farther_one() {
     }
 }
 
+// Two half-transparent balls far enough apart in depth to land in different slices, with the camera
+// well clear of both, so the nearer one blends over the farther one whichever way round they are.
+// A ball the camera sits on has a clip space w near zero, which says nothing about the sort.
+#[test]
+fn surfaces_in_different_slices_blend_back_to_front() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |blue_z: f32, red_z: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let blue = Material {
+                base_color: [0.0, 0.0, 0.9, 0.8],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let red = Material {
+                base_color: [0.9, 0.0, 0.0, 0.8],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                red,
+                Transform {
+                    translation: [0.0, 0.0, red_z],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((blue,));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, blue_z],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.8, 0.8, 0.8],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        // Three meters and six meters from a camera at four: buckets 8 and 4 of 256, and the camera
+        // sits outside both balls.
+        let (Some(mut blue_near), Some(mut blue_far)) = (build(1.0, -2.0), build(-2.0, 1.0)) else {
+            continue;
+        };
+        let near = frame(&mut blue_near).pixel(SIZE / 2, SIZE / 2);
+        let far = frame(&mut blue_far).pixel(SIZE / 2, SIZE / 2);
+        println!("{backend:?}: blue near {near:?}, blue far {far:?}");
+        assert!(
+            i32::from(near[2]) > i32::from(far[2]) + 12,
+            "{backend:?}: blue dominates when it is in front, {near:?} against {far:?}"
+        );
+        assert!(
+            i32::from(far[0]) > i32::from(near[0]) + 12,
+            "{backend:?}: red dominates when blue is behind, {far:?} against {near:?}"
+        );
+    }
+}
+
 #[test]
 fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
     let _gpu = one_at_a_time();

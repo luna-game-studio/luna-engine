@@ -464,10 +464,15 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   because the slices near the eye held most of the geometry — but with a hundred and twenty-eight
   the first slice was empty and the forward pass drew nothing at all. That is what made finer
   slicing look like it broke the pass; it had never been addressed correctly.
-- **The ordering is still coarse**, and the limit is now the slice again but for a different reason:
+- **What the slicing delivers, measured.** Two half-transparent balls three and six meters from a
+  camera at four land in different slices, and swapping their depths swaps the pixel exactly:
+  `[50, 13, 225]` with the blue one in front against `[225, 13, 51]` with it behind, identical on all
+  three backends. So the sort and the per-slice draw order are right when the surfaces are a slice
+  apart.
+- **The ordering is still coarse**, and the limit is the slice again but for a different reason:
   the depth comes from a cluster's centre, so a cluster whose triangles span a range of depth is one
   slice, and two surfaces inside one slice resolve in the order the culling pass appended them. The
-  GPU test that measures the ordering is ignored until per-triangle depth lands. Per-triangle
+  GPU test that measures that finer case is ignored until per-triangle depth lands. Per-triangle
   slicing is not available as the pass stands: its gather stage already binds the eight storage
   buffers a stage allows, so it cannot also read the vertices it would need.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does and the vertex
