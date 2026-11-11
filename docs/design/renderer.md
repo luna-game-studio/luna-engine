@@ -462,6 +462,11 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   because the slices near the eye held most of the geometry — but with a hundred and twenty-eight
   the first slice was empty and the forward pass drew nothing at all. That is what made finer
   slicing look like it broke the pass; it had never been addressed correctly.
+- **Sixty-four slices is a ceiling, not a choice.** Two hundred and fifty-six slices separate the
+  surfaces the ordering test uses, and the tinting test then fails **on the bindless backend only**
+  while the portable one passes: the transparent geometry is not drawn there at all. Why that backend
+  loses it above sixty-four is not known, so the count stays where all three agree rather than where
+  one is faster and another is wrong.
 - **The ordering is still coarse**, and the limit is now the slice again but for a different reason:
   the depth comes from a cluster's centre, so a cluster whose triangles span a range of depth is one
   slice, and two surfaces inside one slice resolve in the order the culling pass appended them. The

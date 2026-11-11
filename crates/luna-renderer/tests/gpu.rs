@@ -3536,11 +3536,12 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
     }
 }
 
-// Sixteen slices of the depth buffer cannot separate two surfaces a meter apart at four meters, so
-// they share a slice and resolve in the order the culling pass happened to append them. The finer
-// slicing that would fix it makes the pass draw nothing at all; both halves are one ticket.
+// A slice is chosen from a cluster's centre, so a cluster whose triangles span a range of depth is
+// one slice, and two surfaces inside one slice resolve in the order the culling pass appended them.
+// Two balls a metre apart at four metres are 0.006 apart in reverse-Z and need roughly 170 slices to
+// separate, so they still collide here.
 #[test]
-#[ignore = "the slices collide, so the order is whichever triangle reached the list first: #265"]
+#[ignore = "a slice comes from a cluster's centre, so these two still share one: #265"]
 fn the_nearer_transparent_surface_blends_over_the_farther_one() {
     let _gpu = one_at_a_time();
     for backend in backends() {
