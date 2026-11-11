@@ -3091,3 +3091,74 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
         );
     }
 }
+
+#[test]
+fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A few frames, so the jitter sequence has covered the pixel.
+        let settle = |app: &mut App| {
+            for _ in 0..8 {
+                app.update();
+            }
+        };
+        let build = |mode: u32| -> Option<App> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.antialiasing = mode;
+                fx.bloom_intensity = 0.0;
+            });
+            settle(&mut app);
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0), build(2)) else {
+            continue;
+        };
+        let (plain, smoothed) = (frame(&mut off), frame(&mut on));
+        // Whether the resolve sharpens or softens is a question for a bigger image than this one:
+        // a sphere's silhouette here is a single pixel wide. What this size does pin down is that
+        // the resolve runs and leaves the flat parts alone.
+        let (ix, iy) = (SIZE / 2, SIZE / 2);
+        let sky = (2, 2);
+        let close = |a: [u8; 4], b: [u8; 4]| luminance(a).abs_diff(luminance(b)) < 20;
+        assert!(
+            close(plain.pixel(ix, iy), smoothed.pixel(ix, iy)),
+            "{backend:?}: the middle of the ball is unchanged, {:?} against {:?}",
+            plain.pixel(ix, iy),
+            smoothed.pixel(ix, iy)
+        );
+        assert!(
+            close(plain.pixel(sky.0, sky.1), smoothed.pixel(sky.0, sky.1)),
+            "{backend:?}: the sky is unchanged, {:?} against {:?}",
+            plain.pixel(sky.0, sky.1),
+            smoothed.pixel(sky.0, sky.1)
+        );
+
+        // A ball that jumps left must not drag its old outline along. The same jump without
+        // anti-aliasing is the reference for what "the old place" looks like once it has moved.
+        let moved = |mode: u32| {
+            let mut app = build(mode).unwrap();
+            let mut instances = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, _)| instances.push(e));
+            app.registry
+                .get_mut::<Transform>(instances[0])
+                .unwrap()
+                .translation = [-0.6, 0.0, 0.0];
+            for _ in 0..6 {
+                app.update();
+            }
+            frame(&mut app)
+        };
+        let (moved_plain, moved_aa) = (moved(0), moved(2));
+        let (ox, oy) = pixel_of(0.72, 0.5);
+        let (reference, leftover) = (moved_plain.pixel(ox, oy), moved_aa.pixel(ox, oy));
+        println!("{backend:?}: where it used to be {reference:?} without, {leftover:?} with");
+        let drift = luminance(reference).abs_diff(luminance(leftover));
+        assert!(
+            drift < 40,
+            "{backend:?}: no ghost is left behind, {reference:?} against {leftover:?}"
+        );
+    }
+}

@@ -306,7 +306,16 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   the rest of the frame is untouched. GPU, three backends: a still scene reprojects onto itself in
   grey (the sky too); a camera that slides right gives the ball a negative x velocity and no y; a
   ball that moves left does the same, and a ball that stops returns to zero.
-- **Motion blur** is its first consumer: `motion_blur` (0 off) smears up to `motion_blur_max` pixels
+- **Temporal anti-aliasing** is the bigger consumer: `antialiasing` mode 2. Each frame's
+  projection is jittered by a fraction of a pixel (Halton(2, 3), eight samples then repeat), the
+  frame is resolved against the reprojected previous one and the result becomes the next frame's
+  history. Two history images take turns, so the resolve never reads what it writes. The previous
+  frame is clamped to the 3 x 3 neighbourhood of the new one, and the history weight falls to zero
+  as the pixel's motion grows past a few pixels — a silhouette that swept across does not trust the
+  past. A camera cut or a resize empties the history, so the first frame after one resolves to
+  itself. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
+  jitter delta, which is exactly the difference, so no second pair of matrices is needed.
+- **Motion blur**: `motion_blur` (0 off) smears up to `motion_blur_max` pixels
   along the velocity with nine weighted taps, after depth of field and before bloom, so a defocused
   background smears too. A tap whose surface is closer to the eye than the pixel's own is the
   foreground crossing the smear and is skipped, so a fast camera does not drag the background over

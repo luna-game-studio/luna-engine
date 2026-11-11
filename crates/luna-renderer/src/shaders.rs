@@ -45,6 +45,8 @@ struct View {
     scene_shadow_from_world: mat4x4f,
     // scene shadow strength (0 turns it off), unused, texel in meters, extra bias in meters
     scene_shadow: vec4f,
+    // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
+    jitter: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -879,7 +881,9 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
         let prev = view.prev_clip_from_world * (inst.prev_world_from_local * local);
         let now = view.clip_from_world * vec4f(world, 1.0);
         if prev.w > 0.0 && now.w > 0.0 {
-            v = now.xy / now.w - prev.xy / prev.w;
+            // The projection is jittered per frame for temporal anti-aliasing; the motion a consumer
+            // reprojects with is the one without that jitter, and it is exactly a difference.
+            v = now.xy / now.w - prev.xy / prev.w - view.jitter.zw;
         }
     }
     textureStore(velocity_out, gid.xy, vec4f(v, 0.0, 1.0));
@@ -1330,6 +1334,83 @@ fn main(@builtin(workgroup_id) block: vec3u) {
         atomicAdd(&measured[0], u32(average * 1024.0));
         atomicAdd(&measured[1], count);
     }
+}
+"#;
+
+const TAA: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(2) var velocity: texture_2d<f32>;
+@group(0) @binding(3) var current: texture_2d<f32>;
+@group(0) @binding(4) var history: texture_2d<f32>;
+@group(0) @binding(5) var resolved: texture_storage_2d<rgba16float, write>;
+
+fn fetch(view: texture_2d<f32>, uv: vec2f) -> vec3f {
+    let size = vec2i(textureDimensions(view));
+    let p = clamp(vec2i(uv * vec2f(size) - vec2f(0.5)), vec2i(0), size - vec2i(1));
+    return textureLoad(view, p, 0).rgb;
+}
+
+// Bilinear fetch of the previous frame, so a reprojection that lands between texels does not step.
+fn fetch_bilinear(uv: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(history));
+    let f = uv * size - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let last = vec2i(size) - vec2i(1);
+    let a = textureLoad(history, clamp(base, vec2i(0), last), 0).rgb;
+    let b = textureLoad(history, clamp(base + vec2i(1, 0), vec2i(0), last), 0).rgb;
+    let c = textureLoad(history, clamp(base + vec2i(0, 1), vec2i(0), last), 0).rgb;
+    let d = textureLoad(history, clamp(base + vec2i(1, 1), vec2i(0), last), 0).rgb;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+// Motion, in pixels, at which a pixel stops trusting its history at all.
+const MOTION_TRUST: f32 = 6.0;
+
+// Resolves one frame into the history: the previous frame, moved to where this pixel's surface was,
+// clamped to what this frame's neighbourhood allows so a wrong reprojection cannot smear a ghost
+// across the screen, blended with the new sample.
+@compute @workgroup_size(8, 8)
+fn taa(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(resolved);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let fresh = textureLoad(current, gid.xy, 0).rgb;
+    // History is off for the frame after a camera cut or a resize; `post.motion.z` says so.
+    if post.motion.z <= 0.0 {
+        textureStore(resolved, gid.xy, vec4f(fresh, 1.0));
+        return;
+    }
+    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
+    // The velocity points back along the way the surface came, so subtract it in uv space.
+    let past = uv - textureLoad(velocity, gid.xy, 0).xy * 0.5;
+    if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
+        textureStore(resolved, gid.xy, vec4f(fresh, 1.0));
+        return;
+    }
+    // What this frame allows the previous one to be: its own 3 x 3 neighbourhood.
+    var low = fresh;
+    var high = fresh;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let p = clamp(
+                vec2i(gid.xy) + vec2i(x, y),
+                vec2i(0),
+                vec2i(size) - vec2i(1),
+            );
+            let c = textureLoad(current, p, 0).rgb;
+            low = min(low, c);
+            high = max(high, c);
+        }
+    }
+    let previous = clamp(fetch_bilinear(past), low, high);
+    // A pixel that moved far trusts this frame more: its reprojection is the least reliable where a
+    // silhouette has swept across, and a still pixel is the one an eight-sample resolve is for.
+    let speed = length(textureLoad(velocity, gid.xy, 0).xy * 0.5 * vec2f(size));
+    let weight = clamp(post.motion.w, 0.0, 0.95) * (1.0 - clamp(speed / MOTION_TRUST, 0.0, 1.0));
+    textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), 1.0));
 }
 "#;
 
@@ -2699,6 +2780,7 @@ const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
+const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
@@ -2717,7 +2799,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 27] = [
+const ALL_PARTS: [&[&str]; 28] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -2745,6 +2827,7 @@ const ALL_PARTS: [&[&str]; 27] = [
     LIGHTING_SCENE_SHADOWED_PARTS,
     VELOCITY_PARTS,
     MOTION_BLUR_PARTS,
+    TAA_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -2800,6 +2883,9 @@ pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     variant(v, LIGHTING_SCENE_SHADOWED_PARTS)
+}
+pub(crate) fn taa(v: Variant) -> Shader {
+    variant(v, TAA_PARTS)
 }
 pub(crate) fn motion_blur(v: Variant) -> Shader {
     variant(v, MOTION_BLUR_PARTS)

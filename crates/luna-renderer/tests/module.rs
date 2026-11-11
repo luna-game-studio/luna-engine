@@ -1148,3 +1148,35 @@ fn motion_blur_records_its_pass_and_the_velocity_it_reads() {
         "off again: the frame it was"
     );
 }
+
+#[test]
+fn temporal_anti_aliasing_records_its_resolve_between_bloom_and_tonemap() {
+    let mut app = scene();
+    let without = live_passes(&mut app);
+    assert!(!without.iter().any(|p| p == "taa"));
+    // Mode 2 is the temporal one; FXAA (1) is a pass after the tonemap and records no resolve.
+    post_fx(&mut app).antialiasing = 2;
+    app.update();
+    let with = live_passes(&mut app);
+    let taa = with.iter().position(|p| p == "taa").expect("a resolve");
+    assert!(
+        with.iter().position(|p| p == "velocity").unwrap() < taa,
+        "it reprojects with the motion vectors: {with:?}"
+    );
+    assert!(
+        with.iter().position(|p| p == "tonemap").unwrap() > taa,
+        "the tonemap draws the resolved image: {with:?}"
+    );
+    post_fx(&mut app).antialiasing = 1;
+    app.update();
+    let fxaa = live_passes(&mut app);
+    assert!(!fxaa.iter().any(|p| p == "taa"), "{fxaa:?}");
+    assert!(fxaa.iter().any(|p| p == "fxaa"), "{fxaa:?}");
+    post_fx(&mut app).antialiasing = 0;
+    app.update();
+    assert_eq!(
+        live_passes(&mut app),
+        without,
+        "off again: the frame it was"
+    );
+}

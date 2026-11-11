@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
@@ -70,6 +70,8 @@ struct ViewGpu {
     shadow: [f32; 4],
     scene_shadow_from_world: [f32; 16],
     scene_shadow: [f32; 4],
+    /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
+    jitter: [f32; 4],
 }
 
 #[repr(C)]
@@ -288,6 +290,39 @@ struct ViewState {
     bloom_views: Vec<TextureViewHandle>,
     /// Whether this frame's view fits a shadow map around its frustum.
     shadow: bool,
+    /// The resolved history of temporal anti-aliasing, and the frame it is on.
+    taa: Option<Taa>,
+}
+
+/// Two resolved images that take turns: this frame reads one and writes the other, so a resolve
+/// never reads what it is writing.
+struct Taa {
+    images: [(TextureHandle, TextureViewHandle); 2],
+    size: (u32, u32),
+    /// Which of the two the last frame wrote, and therefore what this one reads.
+    front: usize,
+    /// Set while the front image holds a frame this one may blend with.
+    valid: bool,
+    /// Index into the jitter sequence.
+    frame: u32,
+}
+
+impl Taa {
+    fn destroy(self, device: &mut Device) -> Result<()> {
+        for (colour, view) in self.images {
+            device.destroy(view)?;
+            device.destroy(colour)?;
+        }
+        Ok(())
+    }
+
+    fn read(&self) -> usize {
+        self.front
+    }
+
+    fn write(&self) -> usize {
+        1 - self.front
+    }
 }
 
 impl ViewState {
@@ -311,6 +346,7 @@ impl ViewState {
             fx_written: None,
             bloom: None,
             bloom_views: vec![],
+            taa: None,
             shadow: false,
         })
     }
@@ -358,6 +394,49 @@ impl ViewState {
         }
         self.bloom = Some(bloom);
         Ok(bloom)
+    }
+
+    /// The history image of temporal anti-aliasing, re-created (and emptied) on a resize.
+    fn ensure_taa(
+        &mut self,
+        device: &mut Device,
+        (width, height): (u32, u32),
+        same_camera: bool,
+    ) -> Result<&mut Taa> {
+        let stale = self.taa.as_ref().is_none_or(|t| t.size != (width, height));
+        if stale {
+            if let Some(old) = self.taa.take() {
+                old.destroy(device)?;
+            }
+            let mut images = Vec::with_capacity(2);
+            for _ in 0..2 {
+                let colour = device.create_texture(&TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    width,
+                    height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ))?;
+                let view = device.create_texture_view(&TextureViewDesc {
+                    texture: colour,
+                    dimension: ViewDimension::D2,
+                    range: TextureRange::ALL,
+                })?;
+                images.push((colour, view));
+            }
+            let images: [(TextureHandle, TextureViewHandle); 2] =
+                images.try_into().expect("two images");
+            self.taa = Some(Taa {
+                images,
+                size: (width, height),
+                front: 0,
+                valid: false,
+                frame: 0,
+            });
+        }
+        let taa = self.taa.as_mut().expect("just created");
+        // A camera cut, or a history that was just made: this frame resolves to itself.
+        taa.valid &= same_camera;
+        Ok(taa)
     }
 
     fn drop_bloom(&mut self, device: &mut Device) -> Result<()> {
@@ -424,6 +503,9 @@ impl ViewState {
     fn destroy(mut self, device: &mut Device) -> Result<()> {
         self.drop_hzb(device)?;
         self.drop_bloom(device)?;
+        if let Some(taa) = self.taa.take() {
+            taa.destroy(device)?;
+        }
         for b in [self.view, self.counters, self.args, self.exposure, self.fx] {
             b.destroy(device)?;
         }
@@ -448,7 +530,23 @@ impl ViewState {
         let world_from_view = Mat4::from_rotation_translation(rotation, eye);
         let near = cam.near.max(1e-4);
         let (proj, fov_y) = perspective(cam.fov_y, width, height, near);
-        let clip_from_world = proj * world_from_view.inverse();
+        let unjittered = proj * world_from_view.inverse();
+        // Temporal anti-aliasing turns the frame by a fraction of a pixel each frame, which is what
+        // turns eight jittered samples into an anti-aliased image.
+        let (jitter, previous_jitter) = match fx.antialiasing {
+            2 => {
+                let taa = self.ensure_taa(device, (width, height), camera == self.camera)?;
+                let now = jitter_pixels(taa.frame);
+                taa.frame = taa.frame.wrapping_add(1);
+                let past = jitter_pixels(taa.frame.wrapping_sub(2));
+                (
+                    Vec2::new(now.0, now.1) * Vec2::new(2.0 / width as f32, 2.0 / height as f32),
+                    Vec2::new(past.0, past.1) * Vec2::new(2.0 / width as f32, 2.0 / height as f32),
+                )
+            }
+            _ => (Vec2::ZERO, Vec2::ZERO),
+        };
+        let clip_from_world = Mat4::from_translation(jitter.extend(0.0)) * unjittered;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         let mut hzb = self.ensure_hzb(device, width, height)?;
@@ -505,6 +603,12 @@ impl ViewState {
                 .as_ref()
                 .map_or(Mat4::IDENTITY, |fit| fit.shadow_from_world)
                 .to_cols_array(),
+            jitter: [
+                jitter.x,
+                jitter.y,
+                jitter.x - previous_jitter.x,
+                jitter.y - previous_jitter.y,
+            ],
             scene_shadow: scene_shadow.as_ref().map_or([0.0; 4], |fit| {
                 [
                     fx.shadow_strength.clamp(0.0, 1.0),
@@ -525,7 +629,14 @@ impl ViewState {
             true => self.ensure_bloom(device, width, height)?.desc.mip_count,
             false => 0,
         };
-        let fx = PostFxGpu::new(fx, bloom_width, mips.max(1), common.time, adapted_ev);
+        let fx = PostFxGpu::new(
+            fx,
+            bloom_width,
+            mips.max(1),
+            common.time,
+            adapted_ev,
+            self.taa.as_ref().is_some_and(|t| t.valid),
+        );
         let fx = match mips {
             0 => PostFxGpu {
                 bloom: [0.0; 4],
@@ -704,7 +815,29 @@ struct Pipelines {
     velocity: Compute,
     /// The smear along that motion.
     motion_blur: Compute,
+    /// The temporal anti-aliasing resolve.
+    taa: Compute,
     tonemap: Render,
+}
+
+/// How much of the resolved history a temporal anti-aliasing frame keeps.
+const TAA_HISTORY: f32 = 0.9;
+
+/// The jitter of frame `i` in pixels: a Halton(2, 3) sequence, which spreads eight samples evenly
+/// over a pixel and then repeats.
+fn jitter_pixels(i: u32) -> (f32, f32) {
+    fn halton(mut i: u32, base: u32) -> f32 {
+        let mut f = 1.0;
+        let mut r = 0.0;
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r
+    }
+    let i = i % 8 + 1;
+    (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
 }
 
 /// Side of the scene's directional shadow map, in texels: the same map the fitting in
@@ -999,6 +1132,20 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rg32Float),
                 ],
             )?,
+            taa: compute(
+                device,
+                v,
+                shaders::taa,
+                "taa",
+                &[
+                    UNIFORM,
+                    READ,
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::Rgba16Float),
+                ],
+            )?,
             motion_blur: compute(
                 device,
                 v,
@@ -1209,6 +1356,7 @@ impl PostFxGpu {
         mips: u32,
         time: f32,
         adapted_ev: f32,
+        history: bool,
     ) -> PostFxGpu {
         PostFxGpu {
             bloom: [
@@ -1300,8 +1448,9 @@ impl PostFxGpu {
             motion: [
                 s.motion_blur.clamp(0.0, 1.0),
                 s.motion_blur_max.max(1.0),
-                0.0,
-                0.0,
+                // Whether the resolve has a history to read, and how much of it to keep.
+                history as u8 as f32,
+                TAA_HISTORY,
             ],
         }
     }
@@ -2961,6 +3110,7 @@ impl Gpu {
                 debug_view: settings.debug_view,
                 motion_vectors: (fx_settings.motion_vectors != 0
                     || fx_settings.motion_blur > 0.0
+                    || fx_settings.antialiasing == 2
                     || settings.debug_view == DebugView::Velocity as u32)
                     as u32,
             });
@@ -3131,6 +3281,13 @@ impl Gpu {
                 }
             };
             state.rendered(plan.hzb, settings.occlusion, camera, clip);
+            // A frame that resolved a temporal image leaves one for the next to reproject.
+            if plan.fx_settings.antialiasing == 2
+                && let Some(taa) = state.taa.as_mut()
+            {
+                taa.front = taa.write();
+                taa.valid = true;
+            }
         }
         self.last_views = views;
         self.last_debug = debug;
@@ -3907,6 +4064,7 @@ impl Gpu {
         // for it directly, and a temporal effect will.
         let wants_velocity = plan.fx_settings.motion_vectors != 0
             || plan.fx_settings.motion_blur > 0.0
+            || plan.fx_settings.antialiasing == 2
             || plan.debug_view == DebugView::Velocity as u32;
         let mut velocity = None;
         if wants_velocity {
@@ -4157,6 +4315,60 @@ impl Gpu {
                     Ok(())
                 });
             scene_hdr = smeared;
+        }
+
+        // Temporal anti-aliasing: blend this frame with the reprojected last one. The two history
+        // images take turns, so the resolve never reads what it writes; `post.motion.z` says
+        // whether the one it reads holds a frame worth blending with.
+        if plan.fx_settings.antialiasing == 2
+            && let Some(taa) = state.taa.as_ref()
+            && let Some(map) = velocity
+        {
+            let desc = TextureDesc::d2(
+                TextureFormat::Rgba16Float,
+                taa.size.0,
+                taa.size.1,
+                TextureUsage::STORAGE | TextureUsage::SAMPLED,
+            );
+            let (read, read_view) = taa.images[taa.read()];
+            let (written, _) = taa.images[taa.write()];
+            let history = g.import_texture(
+                "taa_history",
+                read,
+                desc,
+                ResourceState::ShaderRead(CS),
+                ResourceState::ShaderRead(CS),
+            );
+            let resolved = g.import_texture(
+                "hdr_taa",
+                written,
+                desc,
+                ResourceState::ShaderRead(CS),
+                ResourceState::ShaderRead(CS),
+            );
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = scene_hdr;
+            g.add_pass("taa", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::StorageRead(CS))
+                .texture(map, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
+                .texture(history, Access::Sampled(CS))
+                .texture(resolved, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    res.push(tex(ctx, map)?);
+                    res.push(tex(ctx, source)?);
+                    res.push(BindingResource::TextureView(read_view));
+                    res.push(tex(ctx, resolved)?);
+                    ctx.push(Command::SetComputePipeline(p.taa.1));
+                    binder.bind(ctx, p.taa.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            scene_hdr = resolved;
         }
 
         // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an

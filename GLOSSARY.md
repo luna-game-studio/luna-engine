@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Temporal Anti-Aliasing**:
+`antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is clamped to the new frame's neighbourhood and dropped where the pixel moved far, so it never smears a ghost behind a silhouette.
+_Avoid_: TAA pass (it is a mode), accumulation buffer
+
 **Motion Blur**:
 A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field, up to `motion_blur_max` pixels and scaled by `motion_blur`. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
 _Avoid_: Camera blur, trail
