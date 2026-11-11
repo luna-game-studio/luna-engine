@@ -946,6 +946,7 @@ struct Pipelines {
     raster: Render,
     /// The scene's shadow map: depth only, both faces drawn.
     scene_shadow: Render,
+    scene_shadow_far: Render,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -1462,6 +1463,33 @@ impl Pipelines {
                         // Every face, so the nearest one to the sun wins the depth test: culling
                         // the front faces would store the far side of a closed mesh and never
                         // shadow anything.
+                        cull: CullMode::None,
+                        ..PrimitiveState::default()
+                    },
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        write: true,
+                        compare: CompareFn::Less,
+                    }),
+                })?;
+                (layout, pipeline)
+            },
+            scene_shadow_far: {
+                // The same pipeline, drawing the same triangles into the other map: only the entry
+                // point differs, so the far cascade projects with its own transform.
+                let (module, layout, pipeline_layout) = v.layouts(
+                    device,
+                    shaders::shadow,
+                    ShaderStages::VERTEX,
+                    &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+                )?;
+                let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+                    layout: pipeline_layout,
+                    vertex: ShaderEntry::new(module, "shadow_far_vs"),
+                    vertex_buffers: vec![],
+                    fragment: None,
+                    color_targets: vec![],
+                    primitive: PrimitiveState {
                         cull: CullMode::None,
                         ..PrimitiveState::default()
                     },
@@ -4523,65 +4551,73 @@ impl Gpu {
                     TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
                 ),
             );
-            let shadow =
-                |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool, map| {
-                    let load = if second {
-                        LoadOp::Load
-                    } else {
-                        LoadOp::Clear(1.0)
-                    };
-                    g.add_pass(name, PassKind::Render)
-                        .buffer(args, Access::IndirectArgs)
-                        .buffer(view, Access::Uniform(VS))
-                        .buffer(visible_triangles, Access::StorageRead(VS))
-                        .buffer(visible, Access::StorageRead(VS))
-                        .buffer(clusters, Access::StorageRead(VS))
-                        .buffer(vertices, Access::StorageRead(VS))
-                        .buffer(triangles, Access::StorageRead(VS))
-                        .buffer(instances, Access::StorageRead(VS))
-                        .buffer(meshes, Access::StorageRead(VS))
-                        .depth_attachment(map, load, StoreOp::Store, true)
-                        .record({
-                            let binder = binder.clone();
-                            move |ctx| {
-                                let ids = [
-                                    view,
-                                    visible_triangles,
-                                    visible,
-                                    clusters,
-                                    vertices,
-                                    triangles,
-                                    instances,
-                                    meshes,
-                                ];
-                                let res = buffers(ctx, &ids);
-                                let buffer = ctx.buffer(args);
-                                ctx.push(Command::SetRenderPipeline(p.scene_shadow.1));
-                                binder.bind(ctx, p.scene_shadow.0, &res)?;
-                                ctx.push(if indirect_count {
-                                    Command::DrawIndirectCount {
-                                        buffer,
-                                        offset,
-                                        count_buffer: buffer,
-                                        count_offset: if second { 116 } else { 112 },
-                                        max_count: 1,
-                                    }
-                                } else {
-                                    Command::DrawIndirect {
-                                        buffer,
-                                        offset,
-                                        count: 1,
-                                    }
-                                });
-                                Ok(())
-                            }
-                        });
+            let shadow = |g: &mut RenderGraph<'static>,
+                          name: &'static str,
+                          offset,
+                          second: bool,
+                          far: bool,
+                          map| {
+                let load = if second {
+                    LoadOp::Load
+                } else {
+                    LoadOp::Clear(1.0)
                 };
-            shadow(g, "scene_shadow", 0, false, map);
-            shadow(g, "scene_shadow_far", 0, false, far_map);
+                g.add_pass(name, PassKind::Render)
+                    .buffer(args, Access::IndirectArgs)
+                    .buffer(view, Access::Uniform(VS))
+                    .buffer(visible_triangles, Access::StorageRead(VS))
+                    .buffer(visible, Access::StorageRead(VS))
+                    .buffer(clusters, Access::StorageRead(VS))
+                    .buffer(vertices, Access::StorageRead(VS))
+                    .buffer(triangles, Access::StorageRead(VS))
+                    .buffer(instances, Access::StorageRead(VS))
+                    .buffer(meshes, Access::StorageRead(VS))
+                    .depth_attachment(map, load, StoreOp::Store, true)
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let ids = [
+                                view,
+                                visible_triangles,
+                                visible,
+                                clusters,
+                                vertices,
+                                triangles,
+                                instances,
+                                meshes,
+                            ];
+                            let res = buffers(ctx, &ids);
+                            let buffer = ctx.buffer(args);
+                            let shadow_pass = match far {
+                                true => p.scene_shadow_far,
+                                false => p.scene_shadow,
+                            };
+                            ctx.push(Command::SetRenderPipeline(shadow_pass.1));
+                            binder.bind(ctx, shadow_pass.0, &res)?;
+                            ctx.push(if indirect_count {
+                                Command::DrawIndirectCount {
+                                    buffer,
+                                    offset,
+                                    count_buffer: buffer,
+                                    count_offset: if second { 116 } else { 112 },
+                                    max_count: 1,
+                                }
+                            } else {
+                                Command::DrawIndirect {
+                                    buffer,
+                                    offset,
+                                    count: 1,
+                                }
+                            });
+                            Ok(())
+                        }
+                    });
+            };
+            shadow(g, "scene_shadow", 0, false, false, map);
+            shadow(g, "scene_shadow_far", 0, false, true, far_map);
             if f.occlusion {
-                shadow(g, "scene_shadow_2", 64, true, map);
-                shadow(g, "scene_shadow_far_2", 64, true, far_map);
+                shadow(g, "scene_shadow_2", 64, true, false, map);
+                shadow(g, "scene_shadow_far_2", 64, true, true, far_map);
             }
             scene_shadow_map = Some((map, far_map));
         }

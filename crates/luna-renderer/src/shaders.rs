@@ -928,9 +928,10 @@ const SHADOW: &str = r#"
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 
-// The same triangles the raster pass draws, seen from the sun: depth only, no colour.
-@vertex
-fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+// The same triangles the raster pass draws, seen from the sun: depth only, no colour. The two
+// cascades differ only in which of the frame's two transforms they project with, so each has its own
+// entry point rather than the pass changing the uniform between draws.
+fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
     let inst = instances[v.x];
@@ -942,7 +943,17 @@ fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
         k = 3u - k;
     }
     let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
-    return view.scene_shadow_from_world * (m * vec4f(p, 1.0));
+    return from_world * (m * vec4f(p, 1.0));
+}
+
+@vertex
+fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return shadow_position(index, view.scene_shadow_from_world);
+}
+
+@vertex
+fn shadow_far_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return shadow_position(index, view.scene_shadow_far_from_world);
 }
 "#;
 

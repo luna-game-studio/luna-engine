@@ -2652,6 +2652,62 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
 }
 
 #[test]
+fn a_pair_past_the_split_is_shadowed_by_the_far_cascade_alone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The balls sit near five meters out and the range is five, so the split falls at 2.5 and
+        // both are wholly past it: the shadow can only come out of the far map, drawn with the far
+        // transform. With the near transform reaching the far map, nothing lands where it should.
+        let build = |strength: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, -0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -3.0]),
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 5.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut on), Some(mut off)) = (build(1.0), build(0.0)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut on), frame(&mut off));
+        let darkened = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(a.pixel(x, y)) + 25 < luminance(b.pixel(x, y)))
+            .count();
+        println!("{backend:?}: {darkened} pixels shadowed through the far cascade alone");
+        // The near transform reaching the far map leaves a stray patch of about eleven pixels here,
+        // which is the whole defect: a hundred is what a shadow of this size comes to.
+        assert!(
+            darkened > 100,
+            "{backend:?}: the far cascade carries the shadow past the split, {darkened} pixels"
+        );
+    }
+}
+
+#[test]
 fn both_cascades_carry_the_shadow_the_single_map_carried() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -2688,9 +2744,9 @@ fn both_cascades_carry_the_shadow_the_single_map_carried() {
             app.update();
             Some(app)
         };
-        // The balls sit around four meters out, so a range of 30 splits at 15 and a range of 12 at 6:
-        // the pair is wholly inside one cascade either way, which is what the split has to keep
-        // shadowed with half the density.
+        // The balls sit three to four meters out, so a range of 30 splits at 15 and a range of 6 at 3:
+        // the pair is wholly inside the near cascade in the first case and wholly inside the far one
+        // in the second, which is what the split has to keep shadowed with half the density.
         let darkened = |a: &Image, b: &Image| {
             (0..SIZE)
                 .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
@@ -2700,8 +2756,8 @@ fn both_cascades_carry_the_shadow_the_single_map_carried() {
         let (Some(mut near_on), Some(mut near_off), Some(mut far_on), Some(mut far_off)) = (
             build(30.0, 1.0),
             build(30.0, 0.0),
-            build(12.0, 1.0),
-            build(12.0, 0.0),
+            build(6.0, 1.0),
+            build(6.0, 0.0),
         ) else {
             continue;
         };

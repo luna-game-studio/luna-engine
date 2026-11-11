@@ -24,6 +24,13 @@ Three details are load-bearing.
 - **The pixel picks its cascade by distance from the eye**, which is what the split is expressed in.
   Expressing the split in the light's depth instead would need a different number per light
   direction and would not match the number the fit was built from.
+- **Each cascade draws through its own entry point.** Both matrices already ride in the view
+  uniform, so the far map needs no binding of its own: `shadow_vs` projects with the near transform
+  and `shadow_far_vs` with the far one, and each pass sets its own pipeline. The alternative, the
+  pass swapping a per-cascade uniform between two draws in one command list, is the thing this
+  renderer cannot do — a resource's contents are fixed once recording starts. A first attempt that
+  put the two transforms behind one uniform drew the far map with the near transform and left
+  eleven stray pixels where a real shadow should be.
 
 A pixel is tested against exactly one cascade. That makes the boundary a visible seam where the
 density changes — a step of one texel's worth of bias. Blending across it is the ticket after the

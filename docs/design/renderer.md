@@ -325,8 +325,13 @@ capture pass, not new device support (see "Cubemaps").
   projection (whose far plane has no finite corner) fits too. The fitting gives the texels to what
   the camera sees instead of to one object, and each map's depth is 0 nearest the light.
 - **Passes.** `scene_shadow` and `scene_shadow_far`, right after the raster passes and before
-  `lighting`: the same visible triangle list, drawn depth-only (`shadow_vs`) from the sun into each
-  cascade's own map. Both faces are drawn so the nearest surface wins the depth test — culling front
+  `lighting`: the same visible triangle list, drawn depth-only from the sun into each cascade's own
+  map. Both matrices already ride in the view uniform, so the far map needs no binding of its own:
+  the near cascade draws through `shadow_vs` and the far one through `shadow_far_vs`, and each pass
+  sets its own pipeline. Swapping a per-cascade uniform between two draws in one command list is not
+  something this renderer can do — a resource's contents are fixed once recording starts — and a
+  first attempt that tried it drew the far map with the near transform. Both faces are drawn so the
+  nearest surface wins the depth test — culling front
   faces would store the far side of a closed mesh and shadow nothing. When occlusion culling is on
   each cascade is drawn twice, `scene_shadow`/`scene_shadow_2` and `scene_shadow_far`/
   `scene_shadow_far_2`, the first pass of each clearing its map. The view uniform carries each
@@ -346,7 +351,10 @@ capture pass, not new device support (see "Cubemaps").
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
   GPU (three backends): a near ball darkens 223 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
-  (no self-shadow acne).
+  (no self-shadow acne). For the two cascades: the same pair shadowed with `shadow_distance` 30, which
+  puts it in the near cascade, and 6, which puts it in the far one, gives 224 and 228 pixels — the
+  same shadow at half the density. And a pair wholly past the split is shadowed by the far cascade
+  alone, 136 pixels, which is 11 with the near transform reaching the far map.
 
 ## Motion vectors
 
