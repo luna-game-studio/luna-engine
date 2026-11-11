@@ -1854,7 +1854,7 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
 
 /// Depth slices the transparent triangles are sorted into. The gather shader declares the same
 /// number; `the_transparent_slicing_matches_the_shader` holds them together.
-pub(crate) const TRANSPARENT_BUCKETS: u32 = 64;
+pub(crate) const TRANSPARENT_BUCKETS: u32 = 256;
 /// Triangles per depth slice.
 pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
 

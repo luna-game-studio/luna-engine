@@ -790,8 +790,10 @@ const TRANSPARENT: &str = r#"
 // The transparent triangles, sorted into depth slices so the forward pass can blend them back to
 // front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
 // the eye and thick ones far away, and drawing slice 0 first puts the farthest surfaces down first.
-const TRANSPARENT_BUCKETS: u32 = 64u;
+const TRANSPARENT_BUCKETS: u32 = 256u;
 // Triangles per slice: past this a slice drops what does not fit, and the surface does not blend.
+// Sized by what a slice can actually hold, not by rounding: the count has to cover the clusters
+// nearest the eye, which are the ones packed into the first slices.
 const TRANSPARENT_CAPACITY: u32 = 1024u;
 
 @group(0) @binding(0) var<uniform> view: View;
