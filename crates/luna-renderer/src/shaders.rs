@@ -3824,6 +3824,26 @@ mod tests {
     }
 
     #[test]
+    fn the_gather_stage_is_at_its_storage_buffer_limit() {
+        // A stage may declare eight storage buffers and the transparent gather declares exactly
+        // that. It is worth a test because the next thing it needs -- a triangle's own depth, to
+        // slice by the triangle rather than by its cluster -- needs two more bindings (the vertices
+        // and the indices), and there is no room for them. Freeing the room means deciding
+        // transparency in the culling pass, which has two spare bindings, and giving the gather a
+        // list of clusters to walk instead of the cluster and material arrays. Reaching that work
+        // starts here, not by adding a ninth binding and wondering why the pipeline fails.
+        let storage = TRANSPARENT
+            .lines()
+            .filter(|l| l.contains("@binding") && l.contains("var<storage"))
+            .count();
+        assert_eq!(
+            storage, 8,
+            "the gather stage declares {storage} storage buffers; the eight a stage allows is the \
+             budget this shader is written against"
+        );
+    }
+
+    #[test]
     fn the_transparent_slicing_matches_the_shader() {
         // The gather shader indexes its own slices, and the renderer sizes the buffers from these
         // numbers. Changing one side alone indexes past the buffer, which does not fail loudly: the
