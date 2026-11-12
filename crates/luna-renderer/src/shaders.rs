@@ -3926,6 +3926,42 @@ mod tests {
     }
 
     #[test]
+    fn the_cluster_slot_and_lane_pack_into_one_word_consistently() {
+        // A cluster's entry is recorded as `(slot << 7u) | lane` in one word and read back as
+        // `visible[id >> 7u]` with `id & 127u`. Both halves have to be the same width, and the lane
+        // half has to hold a whole cluster: the counts field allows 255 triangles while
+        // meshoptimizer's clusters hold at most 128, which is exactly what 7 bits carry. Nothing
+        // else in the engine states that, so it is stated here. If the width moved on one side
+        // only, the lane would overwrite the slot and every consumer would read a neighbouring
+        // entry, silently, so each side is named by the literal it must use.
+        const LANE_BITS: u32 = 7;
+        let all: String = TRANSPARENT_PARTS
+            .iter()
+            .chain(RASTER_PARTS)
+            .chain(FORWARD_PARTS)
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            all.contains("<< 7u"),
+            "the gather shifts the slot past a {LANE_BITS}-bit lane"
+        );
+        assert!(
+            all.contains(">> 7u"),
+            "the forward pass shifts the slot back out of a {LANE_BITS}-bit lane"
+        );
+        assert!(
+            all.contains("& 127u"),
+            "the lane is masked with the {LANE_BITS} bits below the slot"
+        );
+        assert_eq!(
+            1u32 << LANE_BITS,
+            128,
+            "the lane field has to cover a meshoptimizer cluster, the largest one written"
+        );
+    }
+
+    #[test]
     fn every_storage_binding_fits_in_the_smallest_buffer_the_renderer_makes() {
         for (name, shader) in all(Variant::Portable) {
             let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
