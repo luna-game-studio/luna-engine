@@ -1565,6 +1565,7 @@ const RED_MATERIAL: Material = Material {
     base_color_tex: None,
     normal_tex: None,
     metal_rough_tex: None,
+    lightmap_tex: None,
     translucency: 1,
     distortion: 0.0,
 };
@@ -5364,6 +5365,63 @@ fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
         assert!(
             after > before,
             "{backend:?}: the scale-up sharpens the edge, {after} against {before}"
+        );
+    }
+}
+
+#[test]
+fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A surface nothing illuminates: no sun, and the ambient turned off. With a baked image it
+        // still shows the image, because light that was baked is not the lights' to compute.
+        let build = |lightmap: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let baked = match lightmap {
+                true => Some(spawn_texture(
+                    &mut app.registry,
+                    8,
+                    8,
+                    vec![[0u8, 200, 0, 255]; 8 * 8].concat(),
+                )),
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                // Unlit and white, so the baked image is the only thing that can light it.
+                Material {
+                    base_color: [1.0, 1.0, 1.0, 1.0],
+                    translucency: 0,
+                    lightmap_tex: baked,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+                fx.shadow_strength = 0.0;
+                // Well below the tonemap's clip point, so added light reads as added light.
+                fx.exposure = -4.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut lit)) = (build(false), build(true)) else {
+            continue;
+        };
+        let (a, b) = (
+            frame(&mut plain).pixel(SIZE / 2, SIZE / 2),
+            frame(&mut lit).pixel(SIZE / 2, SIZE / 2),
+        );
+        println!("{backend:?}: without a lightmap {a:?}, with one {b:?}");
+        assert!(
+            b[1] > a[1] + 20,
+            "{backend:?}: the baked image lights the surface, {b:?} against {a:?}"
         );
     }
 }

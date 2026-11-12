@@ -195,6 +195,10 @@ component! {
         pub base_color_tex: Option<Entity>,
         pub normal_tex: Option<Entity>,
         pub metal_rough_tex: Option<Entity>,
+        // Light baked into an image at the surface's own texture coordinates, added to what the
+        // surface gives off: the bake already accounts for what reached it, so occlusion must not
+        // take it away again.
+        pub lightmap_tex: Option<Entity>,
         // 0 unlit, 1 lit by the sun and the sky, 2 lit and transmitting: a surface the light also
         // reaches from the far side, as a leaf or a lampshade does.
         pub translucency: u32,
@@ -214,6 +218,7 @@ impl Default for Material {
             base_color_tex: None,
             normal_tex: None,
             metal_rough_tex: None,
+            lightmap_tex: None,
             translucency: 1,
             distortion: 0.0,
         }

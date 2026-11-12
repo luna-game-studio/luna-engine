@@ -247,6 +247,8 @@ fn build(
             metal_rough_tex: (pbr.metallic_roughness_texture()).and_then(|t| image_of(t.texture())),
             translucency: 1,
             distortion: 0.0,
+            // glTF has no lightmap channel; its occlusion texture is not one.
+            lightmap_tex: None,
         };
         let name = unique(m.name(), format!("material_{index}"), &mut taken);
         let g = group(w, asset, "materials", &mut group_at);

@@ -115,7 +115,9 @@ struct MaterialGpu {
     translucency: u32,
     /// How far the surface bends what is behind it; the shader's struct pads to 64 bytes.
     distortion: f32,
-    _pad: [u32; 2],
+    /// The baked light the surface carries, `NO_TEXTURE` for none.
+    lightmap_tex: u32,
+    _pad: u32,
 }
 
 /// What the cull pass counted, read back from the GPU.
@@ -3224,9 +3226,10 @@ impl Gpu {
             base_color_tex: texture(m.base_color_tex),
             normal_tex: texture(m.normal_tex),
             metal_rough_tex: texture(m.metal_rough_tex),
+            lightmap_tex: texture(m.lightmap_tex),
             translucency: m.translucency,
             distortion: m.distortion,
-            _pad: [0; 2],
+            _pad: 0,
         };
         let mut dirty = vec![];
         if first {
@@ -5865,9 +5868,14 @@ fn texels(registry: &Registry, e: Entity, blob: luna_ecs::BlobId) -> Option<(u32
 /// The texture entities a `Material` names.
 fn textures_of_material(m: &Material, out: &mut Vec<Entity>) {
     out.extend(
-        [m.base_color_tex, m.normal_tex, m.metal_rough_tex]
-            .into_iter()
-            .flatten(),
+        [
+            m.base_color_tex,
+            m.normal_tex,
+            m.metal_rough_tex,
+            m.lightmap_tex,
+        ]
+        .into_iter()
+        .flatten(),
     );
 }
 

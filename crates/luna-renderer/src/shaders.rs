@@ -188,7 +188,8 @@ struct Material {
     translucency: u32,
     // how far the surface bends what is behind it, as a fraction of the frame
     distortion: f32,
-    pad1: u32,
+    // light baked into an image at the surface's own texture coordinates, NO_TEXTURE when absent
+    lightmap_tex: u32,
     pad2: u32,
 }
 
@@ -1316,9 +1317,17 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     if m.normal_tex != NO_TEXTURE {
         normal = perturb(normal, p, uv, sample_material(m.normal_tex, t, ddx, ddy).xyz);
     }
+    // Light baked into an image is added to what the surface gives off, not to what the lights
+    // compute: the bake already counted what reached the surface, so the occlusion that removes
+    // indirect light must not remove it again. The diffuse response of baked radiance is that
+    // radiance times the albedo.
+    var baked = m.emissive;
+    if m.lightmap_tex != NO_TEXTURE {
+        baked += srgb_to_linear(sample_material(m.lightmap_tex, t, ddx, ddy).rgb) * base_color;
+    }
     textureStore(albedo_metal, gid.xy, vec4f(base_color, metallic));
     textureStore(normal_rough, gid.xy, vec4f(normal, roughness));
-    textureStore(emissive, gid.xy, vec4f(m.emissive, 0.0));
+    textureStore(emissive, gid.xy, vec4f(baked, 0.0));
 }
 "#;
 
