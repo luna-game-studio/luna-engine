@@ -162,6 +162,9 @@ struct Placeholders {
     read: BufferHandle,
     read_write: BufferHandle,
     sampled: TextureViewHandle,
+    /// A sampled array: one layer, because a partially bound array is legal and nothing reads a
+    /// placeholder. Its own view because a `D2` one cannot bind where a `D2Array` is declared.
+    sampled_array: TextureViewHandle,
     uint: TextureViewHandle,
     depth: TextureViewHandle,
     storage: Vec<(TextureFormat, ViewDimension, TextureViewHandle)>,
@@ -199,6 +202,11 @@ impl Placeholders {
             TextureUsage::SAMPLED,
             ViewDimension::D2,
         )?;
+        let sampled_array = view(
+            TextureFormat::Rgba8Unorm,
+            TextureUsage::SAMPLED,
+            ViewDimension::D2Array,
+        )?;
         let uint = view(
             TextureFormat::R32Uint,
             TextureUsage::SAMPLED,
@@ -226,6 +234,7 @@ impl Placeholders {
             read,
             read_write,
             sampled,
+            sampled_array,
             uint,
             depth,
             storage,
@@ -242,9 +251,13 @@ impl Placeholders {
             BindingKind::StorageBuffer { .. } | BindingKind::UniformBuffer { .. } => {
                 buffer(self.read_write)
             }
-            BindingKind::SampledTexture { sample_type, .. } => match sample_type {
-                SampleType::Uint | SampleType::Sint => view(self.uint),
-                SampleType::Depth => view(self.depth),
+            BindingKind::SampledTexture {
+                sample_type,
+                dimension,
+            } => match (sample_type, dimension) {
+                (_, ViewDimension::D2Array) => view(self.sampled_array),
+                (SampleType::Uint | SampleType::Sint, _) => view(self.uint),
+                (SampleType::Depth, _) => view(self.depth),
                 _ => view(self.sampled),
             },
             BindingKind::StorageTexture {
