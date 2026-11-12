@@ -1098,6 +1098,10 @@ struct ForwardOut {
     // How far the surface bends what is behind it; a flat interpolant because it is one value per
     // triangle's material, not something to blend across a face.
     @location(5) @interpolate(flat) distortion: f32,
+    // The surface's own texture coordinates, so the images its material names can be sampled.
+    @location(6) uv: vec2f,
+    // The base-colour image the material names, `NO_TEXTURE` when it has none.
+    @location(7) @interpolate(flat) base_color_tex: u32,
 }
 
 @vertex
@@ -1116,6 +1120,8 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             vec3f(0.0),
             1u,
             0.0,
+            vec2f(0.0),
+            NO_TEXTURE,
         );
     }
     let m = inst.world_from_local;
@@ -1136,11 +1142,21 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         // side, which is what a leaf held up to the sun looks like.
         min(material.translucency, 2u),
         material.distortion,
+        vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
+        material.base_color_tex,
     );
 }
 
 @fragment
 fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
+    // The base-colour image, rgb and alpha together: a see-through surface with art on it varies
+    // across itself instead of blending one flat colour. The derivatives are the screen-space ones
+    // of the coordinates, which is what a forward draw can know.
+    var base = in.color;
+    if in.base_color_tex != NO_TEXTURE {
+        let texel = sample_material(in.base_color_tex, in.uv, dpdx(in.uv), dpdy(in.uv));
+        base = vec4f(base.rgb * srgb_to_linear(texel.rgb), base.a * texel.a);
+    }
     // Towards the eye: the BRDF's specular takes the view direction with the surface's own facing.
     let v_dir = normalize(view.eye.xyz - in.world);
     // The face normal from the screen-space derivatives of the position: a forward draw has no
@@ -1163,13 +1179,13 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // are the sorted pass's job.
     // An unlit surface shows what it is made of and nothing of the scene's light.
     if in.unlit == 0u {
-        return vec4f(in.color.rgb + in.emissive, in.color.a);
+        return vec4f(base.rgb + in.emissive, base.a);
     }
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
         * view.ambient.w
         * (0.5 + 0.5 * n.y)
         * ssao(in.world, n, in.position.xy);
-    var color = in.color.rgb * ambient;
+    var color = base.rgb * ambient;
     if view.sun_direction.w > 0.0 {
         // The sun is the one light the scene's cascades can block, so it takes the visibility test
         // the lighting pass runs; with no shadow map bound it returns 1 and shades as before.
@@ -1179,7 +1195,7 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
                 v_dir,
                 -normalize(view.sun_direction.xyz),
                 view.sun_colour.rgb,
-                in.color.rgb,
+                base.rgb,
                 in.metal_rough.x,
                 in.metal_rough.y,
             );
@@ -1191,7 +1207,7 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     if in.unlit == 2u && view.sun_direction.w > 0.0 {
         let from_sun = -normalize(view.sun_direction.xyz);
         let through = max(dot(n, from_sun), 0.0);
-        color += in.color.rgb * view.sun_colour.rgb * through * light_visibility(in.world, n);
+        color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, n);
     }
     // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
     // front of a window should show through it.
@@ -1210,12 +1226,12 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
             v_dir,
             to_light / sqrt(d2),
             radiance,
-            in.color.rgb,
+            base.rgb,
             in.metal_rough.x,
             in.metal_rough.y,
         );
     }
-    return vec4f(color + in.emissive, in.color.a);
+    return vec4f(color + in.emissive, base.a);
 }
 "#;
 
@@ -1349,17 +1365,6 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(albedo_metal, gid.xy, vec4f(base_color, metallic));
     textureStore(normal_rough, gid.xy, vec4f(normal, roughness));
     textureStore(emissive, gid.xy, vec4f(baked, 0.0));
-}
-"#;
-
-/// Material texture fetch of the portable resolve: one 2D array texture with a layer per
-/// texture.
-const FETCH_PORTABLE: &str = r#"
-@group(0) @binding(12) var material_textures: texture_2d_array<f32>;
-@group(0) @binding(13) var material_sampler: sampler;
-
-fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {
-    return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx, ddy);
 }
 "#;
 
@@ -4016,7 +4021,7 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
-const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, AO, FORWARD, SCENE_SHADOWED];
+const FORWARD_PARTS: &[&str] = &[PRELUDE, SRGB, SHADE, GEOMETRY, AO, FORWARD, SCENE_SHADOWED];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
@@ -4131,16 +4136,27 @@ pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
 pub(crate) fn forward(v: Variant) -> Shader {
-    variant(v, FORWARD_PARTS)
+    let mut shader = variant(v, FORWARD_PARTS);
+    shader.source += &material_fetch(v, 17);
+    shader
 }
-pub(crate) fn raster(v: Variant) -> Shader {
-    variant(v, RASTER_PARTS)
-}
-/// Material resolve; only its texture fetch differs between the variants.
-pub(crate) fn resolve(v: Variant) -> Shader {
-    let mut shader = variant(v, RESOLVE_PARTS);
-    shader.source += &match v {
-        Variant::Portable => FETCH_PORTABLE.to_owned(),
+
+/// The material texture fetch a pass needs to sample the images a material names. Portable, a
+/// texture array with a layer per texture; bindless, the binding array the renderer writes once
+/// per uploaded texture. `first` is the portable binding the array takes; the sampler follows it.
+fn material_fetch(v: Variant, first: usize) -> String {
+    match v {
+        Variant::Portable => format!(
+            "
+@group(0) @binding({first}) var material_textures: texture_2d_array<f32>;
+@group(0) @binding({sampler}) var material_sampler: sampler;
+
+fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
+    return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx, ddy);
+}}
+",
+            sampler = first + 1
+        ),
         Variant::Bindless => format!(
             "
 @group(0) @binding({material}) var material_textures: binding_array<texture_2d<f32>, {MATERIAL_SLOTS}>;
@@ -4153,7 +4169,15 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
             material = material_binding(),
             sampler = material_binding() + 1,
         ),
-    };
+    }
+}
+pub(crate) fn raster(v: Variant) -> Shader {
+    variant(v, RASTER_PARTS)
+}
+/// Material resolve; only its texture fetch differs between the variants.
+pub(crate) fn resolve(v: Variant) -> Shader {
+    let mut shader = variant(v, RESOLVE_PARTS);
+    shader.source += &material_fetch(v, 12);
     shader
 }
 pub(crate) fn lighting(v: Variant) -> Shader {
@@ -4368,16 +4392,10 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
             other => panic!("no global array for {other:?}"),
         })
         .collect();
-    entries.push((
-        sampled(SampleType::Float),
-        ShaderStages::COMPUTE,
-        MATERIAL_SLOTS,
-    ));
-    entries.push((
-        BindingKind::Sampler(SamplerKind::Filtering),
-        ShaderStages::COMPUTE,
-        1,
-    ));
+    // Visible to every stage: the resolve samples materials in a compute pass, and the forward pass
+    // samples them in a fragment one.
+    entries.push((sampled(SampleType::Float), all, MATERIAL_SLOTS));
+    entries.push((BindingKind::Sampler(SamplerKind::Filtering), all, 1));
     entries
         .into_iter()
         .enumerate()

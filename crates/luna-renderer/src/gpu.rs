@@ -1581,6 +1581,13 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         // The scene before this pass drew, which a distorting surface bends.
                         sampled(SampleType::UnfilterableFloat),
+                        // The images the materials name, so a see-through surface can show its own
+                        // art instead of one flat colour.
+                        BindingKind::SampledTexture {
+                            sample_type: SampleType::Float,
+                            dimension: ViewDimension::D2Array,
+                        },
+                        BindingKind::Sampler(SamplerKind::Filtering),
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -5188,6 +5195,10 @@ impl Gpu {
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                         res.push(tex(ctx, depth_copy)?);
                         res.push(tex(ctx, behind)?);
+                        if let Some((view, sampler)) = material_fetch {
+                            res.push(BindingResource::TextureView(view));
+                            res.push(BindingResource::Sampler(sampler));
+                        }
                         ctx.push(Command::SetRenderPipeline(p.forward.1));
                         binder.bind(ctx, p.forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the

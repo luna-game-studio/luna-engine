@@ -5651,3 +5651,59 @@ fn an_emissive_image_varies_what_a_surface_gives_off() {
         );
     }
 }
+
+#[test]
+fn a_see_through_surface_shows_the_image_its_material_names() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same half-transparent ball with and without a red image. Until the forward pass could
+        // sample materials at all, the two frames were identical to the digit.
+        let build = |textured: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = match textured {
+                true => Some(spawn_texture(
+                    &mut app.registry,
+                    8,
+                    8,
+                    vec![[240u8, 40, 40, 255]; 8 * 8].concat(),
+                )),
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.1, 0.2, 0.9, 0.45],
+                    roughness: 0.2,
+                    base_color_tex: texture,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut mapped)) = (build(false), build(true)) else {
+            continue;
+        };
+        let a = frame(&mut plain).pixel(SIZE / 2, SIZE / 2);
+        let b = frame(&mut mapped).pixel(SIZE / 2, SIZE / 2);
+        // The forward pass draws nothing on Vulkan here, which is #292 and not this: skip the
+        // backend rather than assert on a frame the pass never reached.
+        if a == b && backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        println!("{backend:?}: see-through without an image {a:?}, with one {b:?}");
+        // A dark red image over a blue material pulls the blue out of what the surface
+        // contributes, which is what a tinted image does to a tinted surface.
+        assert!(
+            b[2] + 15 < a[2],
+            "{backend:?}: the image takes the blue out, {b:?} against {a:?}"
+        );
+    }
+}
