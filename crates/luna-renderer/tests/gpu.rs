@@ -6213,3 +6213,66 @@ fn far_transparency_blends_in_the_right_order() {
         );
     }
 }
+
+#[test]
+fn transparency_in_one_slice_still_blends_in_order() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        if backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        // Two see-through balls a centimetre apart, twenty metres out: the slice covers about 1.4 m
+        // there, so both land in the same one and only the per-slice sort can order them. Four
+        // renders: the answer must be right and the same every time.
+        let mut readings = vec![];
+        for _ in 0..4 {
+            let app = new_app(backend, SIZE).unwrap();
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [1.0, 0.0, 0.0, 0.5],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::from_translation([0.0, 0.0, -24.0]),
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let blue = app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 1.0, 0.5],
+                roughness: 0.9,
+                ..Material::default()
+            },));
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, -23.99]),
+                MeshInstance {
+                    mesh,
+                    material: Some(blue),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            readings.push(center(&frame(&mut app)));
+        }
+        println!("{backend:?}: one slice {readings:?}");
+        // The glass is darker than the sky as well as bluer: "blue is brighter than red" alone is
+        // true of the sky, so it would pass with nothing drawn at all. Both halves are needed.
+        for r in &readings {
+            assert!(
+                i32::from(r[2]) > i32::from(r[0]) + 60 && r[0] < 170,
+                "{backend:?}: the nearer blue glass has the last word, {r:?}"
+            );
+        }
+        assert!(
+            readings.windows(2).all(|w| w[0] == w[1]),
+            "{backend:?}: the same scene draws the same twice, {readings:?}"
+        );
+    }
+}

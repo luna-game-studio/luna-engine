@@ -869,6 +869,10 @@ fn gather_slot(slot: u32, lane: u32) {
         return;
     }
     transparent[bucket * TRANSPARENT_CAPACITY + at] = (slot << 7u) | lane;
+    // The depth goes in the second half of the same buffer: the append above puts the entry wherever
+    // the atomic happened to land, and a slice can only be ordered if each entry's depth is known.
+    let depth_at = TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY + bucket * TRANSPARENT_CAPACITY + at;
+    transparent[depth_at] = bitcast<u32>(depth);
     // Three vertices per triangle and one instance: the draw reads the slice's own argument slot.
     atomicMax(&transparent_args[bucket * 4u], 3u * (at + 1u));
     atomicMax(&transparent_args[bucket * 4u + 1u], 1u);
@@ -4205,6 +4209,54 @@ fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
 }
 "#;
 
+const SORT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, SORT_TRANSPARENT];
+
+/// One workgroup per depth slice, putting that slice's entries in depth order.
+///
+/// The gather appends with an atomic, so an entry sits wherever the atomics happened to resolve and
+/// blending is order-dependent -- which makes two runs of one scene differ from each other. This
+/// gives each entry a place counted from the entries themselves, so the order stops coming from the
+/// atomics.
+const SORT_TRANSPARENT: &str = r#"
+const SORT_BUCKETS: u32 = 256u;
+const SORT_CAPACITY: u32 = 1024u;
+
+// Read and written in place, and the counts read from the same buffer the gather keeps them in.
+@group(0) @binding(0) var<storage, read_write> slices: array<u32>;
+@group(0) @binding(1) var<storage, read> counts: array<u32>;
+
+var<workgroup> slice_depth: array<u32, 1024>;
+var<workgroup> slice_entry: array<u32, 1024>;
+
+@compute @workgroup_size(128)
+fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
+    let bucket = group.x;
+    let count = min(counts[4u * SORT_BUCKETS + bucket], SORT_CAPACITY);
+    if count < 2u {
+        return;
+    }
+    let base = bucket * SORT_CAPACITY;
+    let depths = SORT_BUCKETS * SORT_CAPACITY;
+    for (var i = local.x; i < count; i += 128u) {
+        slice_entry[i] = slices[base + i];
+        slice_depth[i] = slices[depths + base + i];
+    }
+    workgroupBarrier();
+    // Where this entry belongs: how many of the slice's entries sort before it. Depths are in
+    // [0, 1], so their bit patterns compare as the numbers they are. Ties break on the old place,
+    // which makes the order total and therefore the same every run.
+    for (var i = local.x; i < count; i += 128u) {
+        var rank = 0u;
+        for (var j = 0u; j < count; j++) {
+            if slice_depth[j] < slice_depth[i] || (slice_depth[j] == slice_depth[i] && j < i) {
+                rank += 1u;
+            }
+        }
+        slices[base + rank] = slice_entry[i];
+    }
+}
+"#;
+
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -4350,6 +4402,11 @@ pub(crate) fn motion_blur(v: Variant) -> Shader {
 }
 pub(crate) fn shadow(v: Variant) -> Shader {
     variant(v, SHADOW_PARTS)
+}
+/// Puts one depth slice's transparent entries in order, so blending does not depend on the order the
+/// gather's atomics produced.
+pub(crate) fn sort_transparent(v: Variant) -> Shader {
+    variant(v, SORT_TRANSPARENT_PARTS)
 }
 pub(crate) fn velocity(v: Variant) -> Shader {
     variant(v, VELOCITY_PARTS)

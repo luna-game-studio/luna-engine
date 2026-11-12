@@ -1007,6 +1007,8 @@ struct Pipelines {
     scene_shadow_c3: Render,
     /// The first spot light's shadow map: the same triangles, seen from that light down its cone.
     scene_shadow_spot: Render,
+    /// Puts a depth slice's transparent entries in order after the gather.
+    sort_transparent: Compute,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -1653,6 +1655,13 @@ impl Pipelines {
             scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
             scene_shadow_c3: shadow(device, "shadow_c3_vs")?,
             scene_shadow_spot: shadow(device, "shadow_spot_vs")?,
+            sort_transparent: compute(
+                device,
+                v,
+                shaders::sort_transparent,
+                "sort_slice",
+                &[WRITE, READ],
+            )?,
             resolve: compute(
                 device,
                 v,
@@ -4432,8 +4441,10 @@ impl Gpu {
         let buckets = u64::from(TRANSPARENT_BUCKETS);
         let transparent = g.create_buffer(
             "transparent",
+            // Twice the entries: the second half holds each entry's depth, so a slice can be put in
+            // order without a binding the gather's stage does not have.
             BufferDesc {
-                size: 4 * buckets * u64::from(TRANSPARENT_CAPACITY),
+                size: 8 * buckets * u64::from(TRANSPARENT_CAPACITY),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -5245,6 +5256,25 @@ impl Gpu {
             if f.occlusion {
                 gather(g, "transparent_gather_2", p.transparent_second, 48);
             }
+            // The slices hold their entries in the order the atomics landed, so put each one in
+            // depth order before anything blends it: one workgroup per slice.
+            g.add_pass("transparent_sort", PassKind::Compute)
+                .buffer(transparent, Access::StorageWrite(CS))
+                .buffer(transparent_args, Access::StorageRead(CS))
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &[transparent, transparent_args]);
+                        ctx.push(Command::SetComputePipeline(p.sort_transparent.1));
+                        binder.bind(ctx, p.sort_transparent.0, &res)?;
+                        ctx.push(Command::Dispatch {
+                            x: TRANSPARENT_BUCKETS,
+                            y: 1,
+                            z: 1,
+                        });
+                        Ok(())
+                    }
+                });
             // Occlusion taps by pixel and this pass attaches the depth, which a pass may not
             // sample even where it reads nothing, so the taps read a copy. With occlusion off the
             // binding names a 1 x 1 placeholder and nothing reads it.
