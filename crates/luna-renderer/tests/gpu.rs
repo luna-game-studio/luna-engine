@@ -3781,6 +3781,49 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
 }
 
 #[test]
+fn an_atmosphere_makes_the_zenith_bluer_than_the_horizon() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sky is drawn either as one colour or as light filtered through air. Air scatters the
+        // short wavelengths most and there is far more of it along the horizon, so the two readings
+        // are equal in the first case and differ in the second -- which a single flat colour cannot
+        // produce however it is tuned.
+        let sky = |atmosphere: bool| {
+            let mut app = scene(backend, 4.0, [0.0, 0.3, 1.0])?;
+            set(&mut app, |s| s.atmosphere = atmosphere);
+            set_fx(&mut app, |fx| {
+                fx.sky_sun = 1.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            // Blue minus red: what scattering changes, in a form that survives the tonemap.
+            let blueness = |x: u32, y: u32| {
+                let p = frame.pixel(x, y);
+                p[2] as i32 - p[0] as i32
+            };
+            Some((blueness(SIZE / 2, 2), blueness(SIZE / 2, SIZE - 3)))
+        };
+        let (Some((flat_top, flat_low)), Some((air_top, air_low))) = (sky(false), sky(true)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: flat sky blueness {flat_top} above and {flat_low} below, atmosphere {air_top} and {air_low}"
+        );
+        // The flat sky is not uniform either: the sun's own glow is a function of direction, and it
+        // is in both readings. What the atmosphere adds is a *steeper* gradient between the zenith
+        // and the horizon, so the comparison is between the two spreads rather than against zero.
+        let flat_spread = flat_top - flat_low;
+        let air_spread = air_top - air_low;
+        assert!(
+            air_spread > flat_spread + 8,
+            "{backend:?}: the atmosphere does not steepen the sky, {air_spread} against {flat_spread}"
+        );
+    }
+}
+
+#[test]
 fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -382,6 +382,9 @@ component! {
         pub shadow_blend: f32,
         // How hard the lit image is sharpened before the tonemap, 0 to leave it alone.
         pub sharpen: f32,
+        // Whether the sky is scattered through an atmosphere instead of being one colour. Off by
+        // default: the flat sky is what the rest of the renderer's look is tuned against.
+        pub atmosphere: bool,
         // How strongly the sun blooms in the lens, 0 for none: ghosts strung along the line from
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
@@ -399,6 +402,7 @@ impl Default for RenderSettings {
             render_scale: 1.0,
             shadow_blend: 0.1,
             sharpen: 0.0,
+            atmosphere: false,
             lens_flare: 0.0,
         }
     }

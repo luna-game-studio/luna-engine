@@ -713,7 +713,12 @@ impl ViewState {
                 common.node_capacity,
                 common.mesh_slots,
             ],
-            extra: [common.materials, settings.backface_culling as u32, 0, 0],
+            extra: [
+                common.materials,
+                settings.backface_culling as u32,
+                settings.atmosphere as u32,
+                0,
+            ],
             shadow_from_world: shadow
                 .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
                 .to_cols_array(),

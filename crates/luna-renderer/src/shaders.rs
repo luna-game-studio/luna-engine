@@ -1337,8 +1337,28 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {
 /// `lights` and `post`, which every part that includes it declares.
 const SKY: &str = r#"// The sky in a direction: the view's colour, brighter around the sun. The lighting pass draws it for
 // pixels no triangle covered, and a reflection that finds nothing on screen falls back to it.
+// Rayleigh and Mie scattering along the view ray, in the shape a sky has: the light that reaches the
+// eye is the sun's own colour, filtered by how much air it came through. Short wavelengths scatter
+// most, so the zenith is deep blue where the column is thin and the horizon pales where it is thick;
+// the Mie lobe puts the sun's own disc and its halo back in.
+fn scattered(direction: vec3f) -> vec3f {
+    if view.sun_direction.w == 0.0 {
+        return view.sky.rgb;
+    }
+    let to_sun = -normalize(view.sun_direction.xyz);
+    let mu = dot(direction, to_sun);
+    // How much air a ray passes through: one unit at the zenith, many at the horizon.
+    let air = 1.0 / (max(direction.y, 0.0) + 0.12);
+    let rayleigh = vec3f(0.22, 0.48, 1.0) * (1.0 + mu * mu) * air * 0.12;
+    let mie = vec3f(1.0, 0.98, 0.94) * pow(max(mu, 0.0), 8.0) * 0.9;
+    return (rayleigh + mie) * view.sun_colour.rgb * 0.25 + view.sky.rgb * 0.2;
+}
+
 fn sky_colour(direction: vec3f) -> vec3f {
     var sky = view.sky.rgb;
+    if view.extra.z == 1u {
+        sky = scattered(direction);
+    }
     if view.counts.y > 0u && lights[0].position.w == 0.0 {
         let sun = -normalize(lights[0].position.xyz);
         sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
