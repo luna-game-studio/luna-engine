@@ -6157,7 +6157,7 @@ fn far_transparency_blends_in_the_right_order() {
         // the same every time as well as right.
         let mut readings = vec![];
         for _ in 0..4 {
-            let mut app = new_app(backend, SIZE).unwrap();
+            let app = new_app(backend, SIZE).unwrap();
             let mut app = scene_in(
                 app,
                 sphere_mesh(),
