@@ -334,3 +334,24 @@ fn a_scene_references_an_imported_mesh_by_id() {
 fn the_import_module_documents_everything_it_registers() {
     luna_app::testing::check_docs(|| app("contract").0, RENDER_IMPORT).unwrap();
 }
+
+#[test]
+fn a_spot_light_survives_a_scene_round_trip() {
+    let (mut app, _root) = app("spot");
+    let scene = "[scene]\nSpotLight.color = [0.25, 1.0, 0.5]\nSpotLight.intensity = 30.0\nSpotLight.range = 7.0\nSpotLight.direction = [0.0, 0.0, -1.0]\nSpotLight.outer_angle = 0.6\nTransform\n";
+    let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
+    let e = entity(&root["root"]);
+    let loaded = app
+        .registry
+        .get::<SpotLight>(e)
+        .unwrap_or_else(|| panic!("the scene format does not know `SpotLight`"));
+    assert_eq!(loaded.outer_angle, 0.6, "{loaded:?}");
+    let saved = app
+        .invoke("scene.save", json!({ "root": e.to_bits() }))
+        .unwrap();
+    let text = saved.as_str().unwrap_or_default();
+    assert!(
+        text.contains("SpotLight"),
+        "the saved scene lost the light: {text}"
+    );
+}
