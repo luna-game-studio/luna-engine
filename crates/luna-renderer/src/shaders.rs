@@ -1434,28 +1434,6 @@ const GROUND_BOUNCE: f32 = 0.35;
 // Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
 // bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
 // or a screen-space bounce would replace.
-// The prefiltered sky in a direction: the face is the dominant axis and the texel comes from the
-// other two, which is the cube lookup a `D2Array` needs.
-fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
-    let a = abs(n);
-    var face = 0u;
-    var st = vec2f(0.0);
-    if a.x >= a.y && a.x >= a.z {
-        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
-        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
-    } else if a.y >= a.z {
-        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
-        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
-    } else {
-        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
-        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
-    }
-    let dims = vec2f(textureDimensions(sky_cube, mip));
-    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
-    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
-    return textureLoad(sky_cube, texel, face, mip).rgb;
-}
-
 fn indirect(n: vec3f) -> vec3f {
     let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ground = post.fog_color.rgb * GROUND_BOUNCE;
@@ -1637,6 +1615,35 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
 /// Lighting without shadows.
 // The prefiltered sky. It sits after the maps each lighting variant declares, so its binding
 // number is per variant: 9 with none, 10 with the overlay's one map, 13 after the four cascades.
+// The lookup a cube in a flat array needs: the dominant axis picks the face and the other two give
+// the texel. It reads `sky_cube`, which each shader that uses it declares for itself.
+const SKY_LOOKUP: &str = r#"// The prefiltered sky in a direction: the face is the dominant axis and the texel comes from the
+// other two, which is the cube lookup a `D2Array` needs.
+fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
+    let a = abs(n);
+    var face = 0u;
+    var st = vec2f(0.0);
+    if a.x >= a.y && a.x >= a.z {
+        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
+        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
+    } else if a.y >= a.z {
+        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
+        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
+    } else {
+        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
+        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
+    }
+    let dims = vec2f(textureDimensions(sky_cube, mip));
+    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
+    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
+    return textureLoad(sky_cube, texel, face, mip).rgb;
+}
+
+"#;
+
+const SKY_AT_8: &str = r#"@group(0) @binding(8) var sky_cube: texture_2d_array<f32>;
+"#;
+
 const SKY_AT_9: &str = r#"@group(0) @binding(9) var sky_cube: texture_2d_array<f32>;
 "#;
 
@@ -2003,7 +2010,11 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         // Nothing on screen along the ray: what a reflection sees there is the sky, which is a
         // function of direction, so it needs no capture. This is the fallback Flax and Unreal take
         // from a captured environment; an analytic sky is exact and costs no memory.
-        hit = sky_colour(ray);
+        // Where nothing is on screen a reflection sees the sky, and a rough surface sees it blurred:
+        // the mip its roughness stands for, so a mirror keeps the sun and a satin finish only the
+        // glow around it.
+        let lod = u32(round(rough * f32(SKY_MIPS - 1u)));
+        hit = sky_radiance(ray, lod);
     }
     // Fresnel: a surface facing the eye reflects little, a grazing one reflects a lot. The ray's
     // own length fades it out, so a reflection does not reach across the whole scene.
@@ -3597,7 +3608,7 @@ const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
-const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR];
+const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR, SKY_AT_8, SKY_LOOKUP];
 const SSR_ADD_PARTS: &[&str] = &[PRELUDE, SSR_ADD];
 const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, SSR_RESOLVE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
@@ -3609,10 +3620,10 @@ const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[
-    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED, SKY_AT_9,
+    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED, SKY_AT_9, SKY_LOOKUP,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
-    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED, SKY_AT_10,
+    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED, SKY_AT_10, SKY_LOOKUP,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -3623,6 +3634,7 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     LIGHTING,
     SCENE_SHADOWED,
     SKY_AT_13,
+    SKY_LOOKUP,
 ];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];

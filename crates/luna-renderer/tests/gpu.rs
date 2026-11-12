@@ -3683,6 +3683,66 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
 }
 
 #[test]
+fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The reflection buffer itself, so the sky behind the ball is not part of the reading. The
+        // sun term stays small on purpose: above the clip point the tonemap maps every bright value
+        // to the same white, and a peak that has clipped cannot show that a spot was spread out.
+        let peak = |roughness: f32| {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.1, 0.1, 0.1, 1.0],
+                metallic: 1.0,
+                roughness,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.5,
+                [0.0, 0.0, 1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                // Above its 0.3 default the pass does nothing at all, so a comparison at roughness
+                // 1 would measure a reflection against no reflection.
+                fx.reflection_roughness = 1.0;
+                fx.sky_sun = 0.35;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            set(&mut app, |s| s.debug_view = 6);
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            let mut hi = 0u32;
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    hi = hi.max(luminance(frame.pixel(x, y)));
+                }
+            }
+            Some(hi)
+        };
+        let (mirror, satin) = match (peak(0.0), peak(1.0)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        println!("{backend:?}: mirror peaks at {mirror}, satin peaks at {satin}");
+        assert!(
+            mirror < 760,
+            "{backend:?}: the reading clipped at {mirror}, so it cannot show a spread spot"
+        );
+        assert!(
+            satin + 2 < mirror,
+            "{backend:?}: a rough surface spreads the sun spot, {satin} against {mirror}"
+        );
+    }
+}
+
+#[test]
 fn indirect_light_follows_the_prefiltered_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {

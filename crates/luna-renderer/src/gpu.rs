@@ -1442,6 +1442,11 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
                     READ,
+                    // The prefiltered sky, its fallback where the ray leaves the screen.
+                    BindingKind::SampledTexture {
+                        sample_type: SampleType::UnfilterableFloat,
+                        dimension: ViewDimension::D2Array,
+                    },
                 ],
             )?,
             ssr_add: compute(
@@ -5132,6 +5137,7 @@ impl Gpu {
                 .texture(source, Access::Sampled(CS))
                 .texture(found, Access::StorageWrite(CS))
                 .buffer(lights, Access::StorageRead(CS))
+                .texture(sky_faces, Access::Sampled(CS))
                 .record(move |ctx| {
                     let mut res = buffers(ctx, &[view]);
                     res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -5141,6 +5147,12 @@ impl Gpu {
                     res.push(tex(ctx, source)?);
                     res.push(tex(ctx, found)?);
                     res.push(BindingResource::whole(ctx.buffer(lights)));
+                    // Every mip: the roughness picks one per pixel, so a single-mip view will not do.
+                    res.push(BindingResource::TextureView(ctx.texture_view(
+                        sky_faces,
+                        ViewDimension::D2Array,
+                        TextureRange::ALL,
+                    )?));
                     ctx.push(Command::SetComputePipeline(p.ssr.1));
                     binder.bind(ctx, p.ssr.0, &res)?;
                     ctx.push(Command::Dispatch { x, y, z: 1 });
