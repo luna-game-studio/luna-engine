@@ -1074,6 +1074,7 @@ struct ForwardOut {
     @location(1) @interpolate(flat) emissive: vec3f,
     @location(2) @interpolate(flat) metal_rough: vec2f,
     @location(3) world: vec3f,
+    // 0 unlit, 1 lit, 2 lit and transmitting; the name is what it was when there were two.
     @location(4) @interpolate(flat) unlit: u32,
     // How far the surface bends what is behind it; a flat interpolant because it is one value per
     // triangle's material, not something to blend across a face.
@@ -1111,8 +1112,10 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         material.emissive,
         vec2f(material.metallic, material.roughness),
         world.xyz,
-        // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's light.
-        select(0u, 1u, material.translucency != 0u),
+        // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's
+        // light. 1 takes it on the side facing the eye, and 2 also lets it through from the far
+        // side, which is what a leaf held up to the sun looks like.
+        min(material.translucency, 2u),
         material.distortion,
     );
 }
@@ -1161,6 +1164,15 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
                 in.metal_rough.x,
                 in.metal_rough.y,
             );
+    }
+    // A transmitting surface shows the light that reached its far side, which no amount of shading
+    // on the side facing the eye would put there: the sun through a leaf, a shaded lamp through its
+    // paper. The light travels towards the surface, so the facing that sees it is the one turned
+    // towards where it comes from -- which is the same facing the eye is on when the sun is behind.
+    if in.unlit == 2u && view.sun_direction.w > 0.0 {
+        let from_sun = -normalize(view.sun_direction.xyz);
+        let through = max(dot(n, from_sun), 0.0);
+        color += in.color.rgb * view.sun_colour.rgb * through * light_visibility(in.world, n);
     }
     // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
     // front of a window should show through it.

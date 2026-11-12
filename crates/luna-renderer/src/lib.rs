@@ -195,6 +195,8 @@ component! {
         pub base_color_tex: Option<Entity>,
         pub normal_tex: Option<Entity>,
         pub metal_rough_tex: Option<Entity>,
+        // 0 unlit, 1 lit by the sun and the sky, 2 lit and transmitting: a surface the light also
+        // reaches from the far side, as a leaf or a lampshade does.
         pub translucency: u32,
         // How far this material bends what is behind it, as a fraction of the frame: a transparent
         // surface with distortion set shows the scene shifted rather than straight through it.
