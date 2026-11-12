@@ -1354,14 +1354,62 @@ fn scattered(direction: vec3f) -> vec3f {
     return (rayleigh + mie) * view.sun_colour.rgb * 0.25 + view.sky.rgb * 0.2;
 }
 
+fn cloud_hash(p: vec2f) -> f32 {
+    var h = fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+    return h;
+}
+
+// Value noise on a square lattice, smoothed between the corners: enough to make a cloud layer out
+// of, and deterministic so a frame can be compared with another.
+fn cloud_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = cloud_hash(i);
+    let b = cloud_hash(i + vec2f(1.0, 0.0));
+    let c = cloud_hash(i + vec2f(0.0, 1.0));
+    let d = cloud_hash(i + vec2f(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+/// How much cloud covers a direction: a plane a fixed way up, projected along the ray, with the
+/// fractal noise a layer of cumulus has. Nothing below the horizon.
+fn cloud_cover(direction: vec3f) -> f32 {
+    if direction.y <= 0.03 {
+        return 0.0;
+    }
+    // The ray meets the layer at a distance that grows as it flattens, so the noise compresses
+    // towards the horizon the way real cloud does.
+    let p = direction.xz / direction.y * 1.6;
+    var n = 0.0;
+    var amp = 0.5;
+    var freq = 1.0;
+    for (var i = 0; i < 4; i++) {
+        n += amp * cloud_noise(p * freq);
+        amp *= 0.5;
+        freq *= 2.07;
+    }
+    return smoothstep(0.48, 0.72, n) * clamp(direction.y * 5.0, 0.0, 1.0);
+}
+
 fn sky_colour(direction: vec3f) -> vec3f {
     var sky = view.sky.rgb;
-    if view.extra.z == 1u {
+    if (view.extra.z & 1u) != 0u {
         sky = scattered(direction);
     }
     if view.counts.y > 0u && lights[0].position.w == 0.0 {
         let sun = -normalize(lights[0].position.xyz);
         sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
+    }
+    if (view.extra.z & 2u) != 0u {
+        // The cloud is lit by the sun it is between the eye and, so it takes the sun's colour and
+        // brightens towards it; below its own edge it thins out.
+        var cloud_shade = view.sky.rgb * 0.9 + vec3f(0.15);
+        if view.sun_direction.w > 0.0 {
+            let sun = -normalize(view.sun_direction.xyz);
+            cloud_shade += view.sun_colour.rgb * max(dot(direction, sun), 0.0) * 0.5;
+        }
+        sky = mix(sky, cloud_shade, cloud_cover(direction));
     }
     return sky;
 }

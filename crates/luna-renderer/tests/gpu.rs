@@ -5147,3 +5147,42 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
         );
     }
 }
+
+#[test]
+fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A row across the upper sky, away from the sun's own glow: without clouds the only
+        // variation along it is the glow, which is smooth; a layer of noise gives it structure.
+        let spread = |clouds: bool| -> Option<u32> {
+            let mut app = scene(backend, 4.0, [0.5, -0.2, 1.0])?;
+            set(&mut app, |s| s.clouds = clouds);
+            set_fx(&mut app, |fx| {
+                fx.sky_sun = 0.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            let row = 4;
+            let mut lo = u32::MAX;
+            let mut hi = 0;
+            for x in 2..SIZE - 2 {
+                let l = luminance(frame.pixel(x, row));
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+            Some(hi - lo)
+        };
+        let (Some(plain), Some(full)) = (spread(false), spread(true)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the upper sky varies by {plain} without clouds and {full} with them"
+        );
+        assert!(
+            full > plain + 20,
+            "{backend:?}: the clouds give the sky no structure, {full} against {plain}"
+        );
+    }
+}

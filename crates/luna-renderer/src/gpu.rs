@@ -716,7 +716,9 @@ impl ViewState {
             extra: [
                 common.materials,
                 settings.backface_culling as u32,
-                settings.atmosphere as u32,
+                // A bitfield: the sky's own switches, so they share one word. Bit 0 is the
+                // atmosphere and bit 1 the cloud layer.
+                settings.atmosphere as u32 | (settings.clouds as u32) << 1,
                 settings.fog_shadows as u32,
             ],
             shadow_from_world: shadow

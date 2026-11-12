@@ -389,6 +389,9 @@ component! {
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.
         pub fog_shadows: bool,
+        // Whether a layer of cloud crosses the sky. Needs no atmosphere: they are drawn into
+        // whatever the sky already is.
+        pub clouds: bool,
         // Whether the sky is scattered through an atmosphere instead of being one colour. Off by
         // default: the flat sky is what the rest of the renderer's look is tuned against.
         pub atmosphere: bool,
@@ -410,6 +413,7 @@ impl Default for RenderSettings {
             shadow_blend: 0.1,
             sharpen: 0.0,
             fog_shadows: true,
+            clouds: false,
             atmosphere: false,
             lens_flare: 0.0,
         }
