@@ -752,7 +752,13 @@ impl ViewState {
                 true => split,
                 false => [0.0; 4],
             },
-            output_size: [output.0.max(1) as f32, output.1.max(1) as f32, 0.0, 0.0],
+            // z is how strongly the lens flares; it is the only thing this slot carries.
+            output_size: [
+                output.0.max(1) as f32,
+                output.1.max(1) as f32,
+                settings.lens_flare.max(0.0),
+                0.0,
+            ],
         };
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;

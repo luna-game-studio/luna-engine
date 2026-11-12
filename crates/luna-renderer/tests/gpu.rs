@@ -3730,6 +3730,57 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
 }
 
 #[test]
+fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same scene with the lens flares off and on. With the sun in the frame the ghosts
+        // change the picture; with the sun behind the camera there is no spot to string them from,
+        // so almost nothing moves. That is the difference between the effect and a brightening.
+        let moved = |light: [f32; 3]| {
+            let shot = |flare: f32| {
+                let mut app = scene(backend, 4.0, light)?;
+                set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+                set(&mut app, |s| s.lens_flare = flare);
+                app.update();
+                app.update();
+                Some(frame(&mut app))
+            };
+            let (off, on) = match (shot(0.0), shot(1.0)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => return None,
+            };
+            let mut changed = 0u32;
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    if luminance(off.pixel(x, y)).abs_diff(luminance(on.pixel(x, y))) > 8 {
+                        changed += 1;
+                    }
+                }
+            }
+            Some(changed)
+        };
+        // The sun is tilted off the middle of the frame: straight down the view it would sit behind
+        // the ball, whose own pixel is solid, and the flare would be correctly suppressed -- the
+        // test would then be measuring the suppression instead of the ghosts.
+        let (in_frame, behind) = match (moved([0.55, 0.0, 1.0]), moved([0.55, 0.0, -1.0])) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        println!(
+            "{backend:?}: flares move {in_frame} pixels with the sun in frame, {behind} without"
+        );
+        assert!(
+            in_frame > 200,
+            "{backend:?}: the flares are not drawn at all, {in_frame} pixels"
+        );
+        assert!(
+            behind * 4 < in_frame,
+            "{backend:?}: the flares are drawn with the sun off screen, {behind} against {in_frame}"
+        );
+    }
+}
+
+#[test]
 fn fog_glows_with_the_sun_in_the_eye_and_not_against_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -382,6 +382,10 @@ component! {
         pub shadow_blend: f32,
         // How hard the lit image is sharpened before the tonemap, 0 to leave it alone.
         pub sharpen: f32,
+        // How strongly the sun blooms in the lens, 0 for none: ghosts strung along the line from
+        // the sun through the middle of the frame, drawn only while the sun is actually in view and
+        // nothing solid covers it.
+        pub lens_flare: f32,
     }
 }
 
@@ -395,6 +399,7 @@ impl Default for RenderSettings {
             render_scale: 1.0,
             shadow_blend: 0.1,
             sharpen: 0.0,
+            lens_flare: 0.0,
         }
     }
 }

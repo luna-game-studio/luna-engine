@@ -1563,7 +1563,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         );
         let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
         let direction = normalize(far.xyz / far.w - view.eye.xyz);
-        textureStore(hdr, gid.xy, vec4f(sky_colour(direction), 1.0));
+        // Alpha is the tonemap's marker for "nothing was drawn here": a pixel with geometry keeps
+        // 1.0, so the sun's own screen spot tells it whether the sun is covered. Sky is 0.
+        textureStore(hdr, gid.xy, vec4f(sky_colour(direction), 0.0));
         return;
     }
     let ndc = vec2f(
@@ -2577,6 +2579,34 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
     var color = textureLoad(hdr, p, 0).rgb;
+    // Lens flares: what the sun does inside the glass. Ghosts are strung along the line from the
+    // sun through the middle of the frame, each a copy of what is behind it, tinted and weaker than
+    // the last. Nothing is drawn while the sun is off the frame or covered -- the sky's pixels are
+    // the only ones whose alpha is zero, so the sun's own screen spot says whether it can be seen.
+    let flare = view.output_size.z;
+    if flare > 0.0 && view.counts.z == 0u && view.sun_direction.w > 0.0 {
+        let to_sun = -normalize(view.sun_direction.xyz);
+        let far = view.eye.xyz + to_sun * 4096.0;
+        let clip = view.clip_from_world * vec4f(far, 1.0);
+        if clip.w > 0.0 {
+            let sun_uv = vec2f(clip.x, -clip.y) / clip.w * 0.5 + vec2f(0.5);
+            if all(sun_uv > vec2f(0.0)) && all(sun_uv < vec2f(1.0)) {
+                let spot = textureLoad(hdr, vec2u(sun_uv * view.viewport.xy), 0);
+                if spot.a < 0.5 {
+                    let centre = vec2f(0.5);
+                    var ghost = vec3f(0.0);
+                    for (var i = 1u; i <= 5u; i++) {
+                        let at = centre + (sun_uv - centre) * (-f32(i) * 0.35);
+                        if all(at > vec2f(0.0)) && all(at < vec2f(1.0)) {
+                            let g = textureLoad(hdr, vec2u(at * view.viewport.xy), 0).rgb;
+                            ghost += g * (1.0 / f32(i)) * vec3f(0.8, 1.0, 1.2);
+                        }
+                    }
+                    color += ghost * flare * spot.rgb;
+                }
+            }
+        }
+    }
     // A debug view of the prefiltered sky: the left half is mip 0, the sky itself, and the right
     // half the last mip, its irradiance. A sky with the sun in frame varies across the left and is
     // flat across the right, which is what a lobe widening with the mip produces.
