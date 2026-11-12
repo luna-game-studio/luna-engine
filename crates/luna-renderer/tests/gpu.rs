@@ -5186,3 +5186,64 @@ fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
         );
     }
 }
+
+#[test]
+fn ambient_light_takes_the_probe_the_surface_stands_in() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same unlit-ish ball twice, once inside a red probe. The probe's radiance replaces the
+        // sky's own ambient, so the ball reads red where it read blue.
+        let mean = |probe: Option<[f32; 4]>| -> Option<(u32, u32)> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            if let Some(color) = probe {
+                let e = app.registry.spawn((Transform {
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [30.0, 30.0, 30.0],
+                },));
+                app.registry.insert(e, (Probe { color, blend: 1.0 },));
+            }
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            // The ball's own pixel: an average over the frame is mostly sky, which no probe lights.
+            let (x, y) = pixel_of(0.5, 0.5);
+            let p = frame.pixel(x, y);
+            Some((p[0] as u32, p[2] as u32))
+        };
+        let (Some((sky_r, sky_b)), Some((red_r, red_b))) =
+            (mean(None), mean(Some([1.0, 0.05, 0.05, 1.0])))
+        else {
+            continue;
+        };
+        println!(
+            "{backend:?}: ambient reads r{sky_r} b{sky_b} without a probe, r{red_r} b{red_b} inside one"
+        );
+        // The probe carries red and nothing else, so red rises and blue does not move: that also
+        // says the probe is replacing the *ambient* rather than being added to the whole frame.
+        assert!(
+            red_r > sky_r + 8,
+            "{backend:?}: the probe's red does not reach the ambient, {red_r} against {sky_r}"
+        );
+        assert!(
+            red_b == sky_b,
+            "{backend:?}: the probe tinted more than the ambient, blue {red_b} against {sky_b}"
+        );
+    }
+}

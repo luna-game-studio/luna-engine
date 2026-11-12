@@ -1045,9 +1045,11 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind]) -> Vec<BindingKind> {
     let mut kinds = LIGHTING_KINDS.to_vec();
     kinds.extend_from_slice(maps);
     kinds.push(SKY_KIND);
+    // The probes a surface may stand in, so the ambient term can take one.
+    kinds.push(READ);
     kinds
 }
-const READ: BindingKind = BindingKind::StorageBuffer {
+pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
     read_only: true,
     dynamic_offset: false,
 };
@@ -4951,6 +4953,7 @@ impl Gpu {
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
             .texture(sky_faces, Access::Sampled(CS))
+            .buffer(probes, Access::StorageRead(CS))
             .buffer(view, Access::Uniform(CS))
             .texture(depth, Access::Sampled(CS))
             .texture(albedo, Access::Sampled(CS))
@@ -4987,6 +4990,7 @@ impl Gpu {
                     ViewDimension::D2Array,
                     TextureRange::ALL,
                 )?));
+                res.push(BindingResource::whole(ctx.buffer(probes)));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });

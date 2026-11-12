@@ -1682,7 +1682,27 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     let v = normalize(view.eye.xyz - position);
     // Occlusion removes indirect light, never the emissive the surface gives off itself.
-    var color = am.rgb * indirect(n) * ssao(position, n, vec2f(gid.xy))
+    // A probe the surface stands in has measured what is around it, which the sky term cannot know:
+    // its radiance replaces the sky's own, mixed by how much of it there is.
+    var ambient = indirect(n);
+    if arrayLength(&probes) > 0u {
+        let found = probe_total(position);
+        if found.x > 0.0 {
+            var sum = vec3f(0.0);
+            for (var i = 0u; i < arrayLength(&probes); i++) {
+                let p = probes[i];
+                let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
+                if d >= 1.0 {
+                    continue;
+                }
+                let band = max(p.color.w, 1e-4);
+                let edge = clamp((1.0 - d) / band, 0.0, 1.0);
+                sum += p.color.rgb * edge * edge;
+            }
+            ambient = mix(ambient, sum / found.x, found.y);
+        }
+    }
+    var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
@@ -1778,6 +1798,42 @@ fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
     return textureLoad(sky_cube, texel, face, mip).rgb;
 }
 
+"#;
+
+const PROBE_LOOKUP: &str = r#"// A sphere carrying an environment. The same shape the reflection fallback reads, so the ambient
+// term can take one by the same rule: full at the centre, nothing at the radius, and `blend` narrows
+// the part of that fall which does the mixing.
+struct Probe {
+    centre: vec4f,
+    color: vec4f,
+}
+
+fn probe_total(point: vec3f) -> vec2f {
+    var total = 0.0;
+    var coverage = 0.0;
+    for (var i = 0u; i < arrayLength(&probes); i++) {
+        let p = probes[i];
+        let d = length(point - p.centre.xyz) / max(p.centre.w, 1e-4);
+        if d >= 1.0 {
+            continue;
+        }
+        let band = max(p.color.w, 1e-4);
+        let edge = clamp((1.0 - d) / band, 0.0, 1.0);
+        let weight = edge * edge;
+        total += weight;
+        coverage = max(coverage, weight);
+    }
+    return vec2f(total, coverage);
+}
+"#;
+
+const PROBE_AT_10: &str = r#"@group(0) @binding(10) var<storage, read> probes: array<Probe>;
+"#;
+
+const PROBE_AT_11: &str = r#"@group(0) @binding(11) var<storage, read> probes: array<Probe>;
+"#;
+
+const PROBE_AT_14: &str = r#"@group(0) @binding(14) var<storage, read> probes: array<Probe>;
 "#;
 
 const SKY_AT_8: &str = r#"@group(0) @binding(8) var sky_cube: texture_2d_array<f32>;
@@ -3841,10 +3897,30 @@ const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[
-    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED, SKY_AT_9, SKY_LOOKUP,
+    PRELUDE,
+    SHADE,
+    SKY,
+    SHADING,
+    AO,
+    LIGHTING,
+    UNSHADOWED,
+    SKY_AT_9,
+    SKY_LOOKUP,
+    PROBE_AT_10,
+    PROBE_LOOKUP,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
-    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED, SKY_AT_10, SKY_LOOKUP,
+    PRELUDE,
+    SHADE,
+    SKY,
+    SHADING,
+    AO,
+    LIGHTING,
+    SHADOWED,
+    SKY_AT_10,
+    SKY_LOOKUP,
+    PROBE_AT_11,
+    PROBE_LOOKUP,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -3856,6 +3932,8 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SCENE_SHADOWED,
     SKY_AT_13,
     SKY_LOOKUP,
+    PROBE_AT_14,
+    PROBE_LOOKUP,
 ];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];

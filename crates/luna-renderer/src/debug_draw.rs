@@ -808,6 +808,9 @@ impl DebugGpu {
         });
         // The overlay's one map comes first and the sky after it, which is what `SKY_AT_10` wants.
         lighting_kinds.push(SKY_KIND);
+        // The ambient term reads probes, so this layout carries one too even though the overlay
+        // never draws one: a pipeline's bindings are a property of the shader, not of the frame.
+        lighting_kinds.push(READ);
         let lighting_shadowed = compute(
             device,
             variants,
