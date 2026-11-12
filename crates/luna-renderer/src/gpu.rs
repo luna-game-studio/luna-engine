@@ -4940,55 +4940,6 @@ impl Gpu {
                     ),
                 ),
             };
-            // The sky prefiltered into six cube faces: one texture with a mip chain, mip 0 the sky
-            // itself and the last mip its irradiance. One pass writes every mip, each declared as
-            // its own subresource, so no barrier has to order one mip against another.
-            let sky_faces = g.create_texture(
-                "sky_faces",
-                TextureDesc {
-                    format: TextureFormat::Rgba16Float,
-                    dimension: TextureDimension::D2,
-                    width: shaders::SKY_FACE_SIZE,
-                    height: shaders::SKY_FACE_SIZE,
-                    depth_or_layers: shaders::SKY_FACES,
-                    mip_count: shaders::SKY_MIPS,
-                    usage: TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                },
-            );
-            let sky_range = |mip| TextureRange {
-                base_mip: mip,
-                mip_count: 1,
-                base_layer: 0,
-                layer_count: shaders::SKY_FACES,
-            };
-            let mut pass = g.add_pass("sky_prefilter", PassKind::Compute);
-            for mip in 0..shaders::SKY_MIPS {
-                pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
-            }
-            pass.record({
-                let binder = binder.clone();
-                move |ctx| {
-                    ctx.push(Command::SetComputePipeline(p.sky_prefilter.1));
-                    for mip in 0..shaders::SKY_MIPS {
-                        let dst =
-                            ctx.texture_view(sky_faces, ViewDimension::D2Array, sky_range(mip))?;
-                        let res = [
-                            BindingResource::whole(ctx.buffer(view)),
-                            BindingResource::whole(ctx.buffer(lights)),
-                            BindingResource::whole(ctx.buffer(fx_buffer)),
-                            BindingResource::TextureView(dst),
-                        ];
-                        binder.bind(ctx, p.sky_prefilter.0, &res)?;
-                        let size = (shaders::SKY_FACE_SIZE >> mip).max(1).div_ceil(8);
-                        ctx.push(Command::Dispatch {
-                            x: size,
-                            y: size,
-                            z: shaders::SKY_FACES,
-                        });
-                    }
-                    Ok(())
-                }
-            });
             g.add_pass("forward", PassKind::Render)
                 .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
@@ -5051,6 +5002,56 @@ impl Gpu {
         if let Some(strands) = strands {
             strands.add_pass(g, binder, view, lights, hdr, depth, imports);
         }
+
+        // The sky prefiltered into six cube faces: one texture with a mip chain, mip 0 the sky
+        // itself and the last mip its irradiance. One pass writes every mip, each declared as
+        // its own subresource, so no barrier has to order one mip against another.
+        let sky_faces = g.create_texture(
+            "sky_faces",
+            TextureDesc {
+                format: TextureFormat::Rgba16Float,
+                dimension: TextureDimension::D2,
+                width: shaders::SKY_FACE_SIZE,
+                height: shaders::SKY_FACE_SIZE,
+                depth_or_layers: shaders::SKY_FACES,
+                mip_count: shaders::SKY_MIPS,
+                usage: TextureUsage::STORAGE | TextureUsage::SAMPLED,
+            },
+        );
+        let sky_range = |mip| TextureRange {
+            base_mip: mip,
+            mip_count: 1,
+            base_layer: 0,
+            layer_count: shaders::SKY_FACES,
+        };
+        let mut pass = g.add_pass("sky_prefilter", PassKind::Compute);
+        for mip in 0..shaders::SKY_MIPS {
+            pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
+        }
+        pass.record({
+            let binder = binder.clone();
+            move |ctx| {
+                ctx.push(Command::SetComputePipeline(p.sky_prefilter.1));
+                for mip in 0..shaders::SKY_MIPS {
+                    let dst =
+                        ctx.texture_view(sky_faces, ViewDimension::D2Array, sky_range(mip))?;
+                    let res = [
+                        BindingResource::whole(ctx.buffer(view)),
+                        BindingResource::whole(ctx.buffer(lights)),
+                        BindingResource::whole(ctx.buffer(fx_buffer)),
+                        BindingResource::TextureView(dst),
+                    ];
+                    binder.bind(ctx, p.sky_prefilter.0, &res)?;
+                    let size = (shaders::SKY_FACE_SIZE >> mip).max(1).div_ceil(8);
+                    ctx.push(Command::Dispatch {
+                        x: size,
+                        y: size,
+                        z: shaders::SKY_FACES,
+                    });
+                }
+                Ok(())
+            }
+        });
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         let mut scene_hdr = hdr;
         // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
