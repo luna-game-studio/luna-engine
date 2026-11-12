@@ -5823,3 +5823,67 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
         );
     }
 }
+
+#[test]
+fn a_texture_with_transparency_makes_its_surface_see_through() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two balls in front of a red one. The front ball's own alpha is 1, so nothing about it
+        // says see-through; only the image it names does.
+        let build = |image_alpha: u8| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = spawn_texture(
+                &mut app.registry,
+                8,
+                8,
+                vec![[20u8, 20, 220, image_alpha]; 8 * 8].concat(),
+            );
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.2, 0.2, 1.0],
+                    roughness: 0.6,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, 1.0],
+                roughness: 0.4,
+                base_color_tex: Some(texture),
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.6, 1.6, 1.6],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut solid), Some(mut clear)) = (build(255), build(60)) else {
+            continue;
+        };
+        let a = frame(&mut solid).pixel(SIZE / 2, SIZE / 2);
+        let b = frame(&mut clear).pixel(SIZE / 2, SIZE / 2);
+        println!("{backend:?}: opaque image {a:?}, an image with alpha {b:?}");
+        // With an opaque image the front ball hides the red one, so red is low and blue high. With
+        // an alpha image the front ball blends and the red behind shows through.
+        assert!(
+            b[0] > a[0] + 20,
+            "{backend:?}: the red behind shows through the see-through image, {b:?} against {a:?}"
+        );
+    }
+}

@@ -2312,6 +2312,8 @@ pub(crate) struct Gpu {
     texture_refs: HashMap<Entity, ResourceRef>,
     /// Textures a material has named at least once: only these the policy evicts.
     known_material_textures: HashSet<Entity>,
+    /// Textures whose texels include transparency, so a material naming one is see-through.
+    textures_with_alpha: HashSet<Entity>,
     started: luna_platform::Instant,
     texture_uploads: u64,
     texture_evicted: u64,
@@ -2451,6 +2453,7 @@ impl Gpu {
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
             known_material_textures: HashSet::new(),
+            textures_with_alpha: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
             texture_evicted: 0,
@@ -2817,6 +2820,14 @@ impl Gpu {
         let bytes = flat
             .as_ref()
             .map_or_else(|| mip_chain_len(width, height) as u64, |b| b.len() as u64);
+        // Whether this image has any transparency at all. Which pass a triangle belongs to is
+        // decided from the material row before a texture is ever read, so the only way a texture's
+        // alpha can make a surface see-through is for the row to be told about it here, once per
+        // upload, rather than per pixel.
+        match rgba.as_chunks::<4>().0.iter().any(|texel| texel[3] < 255) {
+            true => self.textures_with_alpha.insert(e),
+            false => self.textures_with_alpha.remove(&e),
+        };
         let texture = if self.bindless() {
             let d = &mut self.device;
             let mips = mip_count(width, height);
@@ -3226,8 +3237,16 @@ impl Gpu {
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
+        // A material whose base-colour image has transparency is see-through, whatever its own
+        // alpha says: the alpha that matters is in the image, and this is the one place the row can
+        // be told about it.
+        let see_through = &self.textures_with_alpha;
+        let alpha = |m: &Material| match m.base_color_tex {
+            Some(t) if see_through.contains(&t) => m.base_color[3].min(0.999),
+            _ => m.base_color[3],
+        };
         let gpu_of = |m: &Material| MaterialGpu {
-            base_color: m.base_color,
+            base_color: [m.base_color[0], m.base_color[1], m.base_color[2], alpha(m)],
             emissive: m.emissive,
             metallic: m.metallic,
             roughness: m.roughness,
