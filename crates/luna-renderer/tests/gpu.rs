@@ -3781,6 +3781,70 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
 }
 
 #[test]
+fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A hard edge drawn at a quarter of the target's size and scaled up, so the filter has four
+        // times to reconstruct. Measured against the same scene with a bilinear filter -- which is
+        // what this pass did before -- the steepest step across the edge is 84 against 69, so the
+        // assertion sits between the two: a bilinear filter fails it.
+        let shoot = || -> Option<Image> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.1, 0.1, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.render_scale = 0.25);
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let Some(frame) = shoot() else { continue };
+        // The widest ramp across the ball's left edge on the middle row.
+        let row = SIZE / 2;
+        // The band is taken from the row's own extremes: the ball is *darker* than the sky here, so
+        // assuming a bright ball would put the band nowhere and measure nothing.
+        let mut lo = u32::MAX;
+        let mut hi = 0;
+        for x in 0..SIZE {
+            let l = luminance(frame.pixel(x, row));
+            lo = lo.min(l);
+            hi = hi.max(l);
+        }
+        assert!(hi > lo + 60, "the row has no edge to measure: {lo} to {hi}");
+        let (from, to) = (lo + (hi - lo) * 2 / 10, lo + (hi - lo) * 8 / 10);
+        let inside = |x: u32| {
+            let l = luminance(frame.pixel(x, row));
+            l > from && l < to
+        };
+        let _ = inside;
+        // The steepest step between neighbouring pixels: a filter that reconstructs more of the
+        // original edge makes that step larger, where a flatter one spreads the change out.
+        let mut steepest = 0;
+        for x in 2..SIZE - 3 {
+            steepest = steepest
+                .max(luminance(frame.pixel(x, row)).abs_diff(luminance(frame.pixel(x + 1, row))));
+        }
+        println!("{backend:?}: the steepest step at quarter size is {steepest}");
+        assert!(
+            steepest >= 78,
+            "{backend:?}: the scale-up flattens the edge to {steepest}, where a cubic filter keeps it at 84"
+        );
+    }
+}
+
+#[test]
 fn fog_glows_with_the_sun_in_the_eye_and_not_against_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {

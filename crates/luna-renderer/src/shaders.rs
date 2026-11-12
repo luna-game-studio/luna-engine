@@ -2381,16 +2381,39 @@ fn texel(p: vec2i) -> vec3f {
     return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
 }
 
+// Catmull-Rom through four texels: the weights for the ones before and after the span. A bilinear
+// filter is the two-tap case of this and leaves a ramp where a cubic reconstructs the edge, which
+// is what a frame drawn below the target's size needs.
+fn cubic(t: f32) -> vec4f {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return vec4f(
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2,
+    );
+}
+
 @fragment
 fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(src));
-    // The pixel's centre in the source's own texel grid.
+    // The pixel's centre in the source's own texel grid, and where it falls inside the span between
+    // two texels.
     let f = (frag.xy + vec2f(0.5)) * size / view.output_size.xy - vec2f(0.5);
     let base = vec2i(floor(f));
     let t = fract(f);
-    let top = mix(texel(base), texel(base + vec2i(1, 0)), t.x);
-    let bottom = mix(texel(base + vec2i(0, 1)), texel(base + vec2i(1, 1)), t.x);
-    return vec4f(mix(top, bottom, t.y), 1.0);
+    let wx = cubic(t.x);
+    let wy = cubic(t.y);
+    var colour = vec3f(0.0);
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            let at = base + vec2i(i - 1, j - 1);
+            let weight = wx[i] * wy[j];
+            colour += texel(at) * weight;
+        }
+    }
+    return vec4f(colour, 1.0);
 }
 "#;
 
