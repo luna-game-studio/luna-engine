@@ -4393,7 +4393,7 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
             app.registry.spawn((
                 PointLight {
                     color: [0.1, 0.9, 0.1],
-                    intensity: 4.0,
+                    intensity: 24.0,
                     range: 6.0,
                 },
                 Transform::from_translation([0.0, 0.0, light_z]),
