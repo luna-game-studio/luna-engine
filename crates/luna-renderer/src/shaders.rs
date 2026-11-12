@@ -1646,7 +1646,22 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             );
         }
         let amount = 1.0 - exp(-post.fog.x * density * travel);
-        color = mix(color, post.fog_color.rgb, amount);
+        // The medium is lit, so it scatters the sun as well as showing its own colour: looking
+        // towards it the fog glows, and looking away it does not. That is what makes it a volume
+        // rather than a colour mixed in by distance, and it is the one thing a distance fog cannot
+        // do however dense it is.
+        var lit = post.fog_color.rgb;
+        if view.sun_direction.w > 0.0 {
+            let to_sun = -normalize(view.sun_direction.xyz);
+            let cos_t = dot(normalize(position - view.eye.xyz), to_sun);
+            // Henyey-Greenstein, one lobe, forward: a droplet sends most of what it takes in on
+            // onwards, which is why fog is brightest with the sun in the eye.
+            let g = 0.6;
+            let gg = g * g;
+            let phase = (1.0 - gg) / (12.566371 * pow(max(1.0 + gg - 2.0 * g * cos_t, 1e-4), 1.5));
+            lit += view.sun_colour.rgb * phase;
+        }
+        color = mix(color, lit, amount);
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }

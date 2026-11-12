@@ -3730,6 +3730,46 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
 }
 
 #[test]
+fn fog_glows_with_the_sun_in_the_eye_and_not_against_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The fog is made opaque on purpose -- four metres at this density leaves nothing of the
+        // surface in the mix -- so what the pixel shows is the fog and only the fog. Comparing a
+        // dense fog with the sun in the eye against the same fog with it behind then reads the
+        // scattering alone.
+        //
+        // Two earlier versions of this test were unsound and passed with the scattering removed:
+        // the first used the default bright ball, whose own lighting differs hugely between the two
+        // sun directions, and the second only made the ball dark, which left 85 luminance of that
+        // difference in place.
+        let fog = |light: [f32; 3]| {
+            let mut app = scene(backend, 4.0, light)?;
+            set_fx(&mut app, |fx| {
+                fx.fog_density = 6.0;
+                // Fog starts ten metres out by default, and the ball is four away.
+                fx.fog_start = 0.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            let (x, y) = pixel_of(0.5, 0.5);
+            Some(luminance(frame.pixel(x, y)))
+        };
+        // The camera looks down -Z, so a sun travelling +Z is the one in the eye.
+        let (towards, away) = match (fog([0.0, 0.0, 1.0]), fog([0.0, 0.0, -1.0])) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        println!("{backend:?}: fog reads {towards} with the sun in the eye, {away} against it");
+        assert!(
+            towards > away + 2,
+            "{backend:?}: the fog does not scatter towards the sun, {towards} against {away}"
+        );
+    }
+}
+
+#[test]
 fn a_distorting_surface_bends_what_is_behind_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
