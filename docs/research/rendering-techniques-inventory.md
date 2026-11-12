@@ -30,12 +30,12 @@ Unreal's equivalents are named in the fourth column where they differ.
 | 3 | Visibility / culling | frustum, distance, hardware + HZB occlusion (`Renderer/Culling/`) | HZB, per-primitive GPU culling | **yes**: instance/BVH/cluster culling with two-pass HZB occlusion |
 | 4 | Shadows | `ShadowsPass`: directional CSM, point/spot, static caching, distance-field shadows | CSM, VSM, ray-traced | **partly**: four cascades of frustum-fitted `Depth32Float` maps from the first directional light, drawn from the frame's own visible triangle list, chosen per pixel by distance, 4 x 4 texel filter and slope-scaled bias in the lighting pass (`shadow_strength` / `shadow_distance` / `shadow_bias`); no boundary blend, no point/spot shadows, no caching |
 | 5 | Direct lighting | `LightPass`: directional/point/spot, IES profiles, BRDF, clustered light lists (`Lighting/LightPass.cpp`, `Lighting/BRDF.hlsl`) | deferred lighting, clustered | **yes**, simpler: one flat loop over every light per pixel |
-| 6 | Ambient / indirect | sky light, environment probes, lightmaps, surface atlas, DDGI (`GI/`, `Reflections/`) | Lumen, SSGI, lightmaps | **partly**: one hemispheric irradiance term in the lighting pass — sky colour up, bounced atmosphere down, scaled by `sky_ambient`, occlusion multiplies it; no probes, no lightmaps, no DDGI |
-| 7 | Reflections | `ReflectionsPass` (probe cubemaps), `ScreenSpaceReflectionsPass` (`Reflections/SSR.hlsl`) | Lumen reflections, SSR, reflection captures | **partly**: screen-space reflections marching the depth buffer, one GGX-lobe sample per pixel per frame and a temporal resolve that averages the frames; an analytic sky fallback where the march misses, and a `DebugView::Reflections` buffer; no probes, no captures, no DDGI |
+| 6 | Ambient / indirect | sky light, environment probes, lightmaps, surface atlas, DDGI (`GI/`, `Reflections/`) | Lumen, SSGI, lightmaps | **partly**: one irradiance term in the lighting pass — the sky's own irradiance read from the **last mip of the prefiltered six-face cube**, mixed with a ground bounce by the surface's facing and scaled by `sky_ambient`, which occlusion then multiplies; no lightmaps, no DDGI, and no probe light because nothing captures one yet (`Probe` exists and a reflection takes it, but its radiance is whatever its colour says) |
+| 7 | Reflections | `ReflectionsPass` (probe cubemaps), `ScreenSpaceReflectionsPass` (`Reflections/SSR.hlsl`) | Lumen reflections, SSR, reflection captures | **partly**: screen-space reflections marching the depth buffer, one GGX-lobe sample per pixel per frame and a temporal resolve that averages the frames; and where the march misses it takes the **prefiltered sky at the mip the surface's roughness stands for**, so a mirror keeps the sun and a satin finish only the glow around it; a `Probe` the surface stands in replaces that fallback, though **nothing captures a probe from the scene**; a `DebugView::Reflections` buffer shows the result; no DDGI |
 | 8 | Ambient occlusion | `AmbientOcclusionPass` (`Lighting/SSAO.shader`) | SSAO/GTAO, RTAO | **partly**: screen-space ambient occlusion inside the lighting pass (8 golden-angle depth taps within `ao_radius`, indirect light only) |
-| 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **partly**: a constant sky colour with a sun glow, analytic distance + height fog in the lighting pass; no atmosphere scattering, no volumetric fog or clouds, no sky cubemap |
+| 9 | Atmosphere, sky, fog | `AtmospherePreCompute`, `Sky.shader`, `VolumetricFogPass`, `ExponentialHeightFog.hlsl`, `Fog.shader` (`Lighting/`) | sky atmosphere, height fog, volumetric fog/clouds | **partly**: a constant sky colour with a sun glow, **prefiltered into six cube faces with a mip chain** whose last mip is the irradiance; analytic distance + height fog in the lighting pass; no atmosphere scattering, no volumetric fog or clouds |
 | 10 | Transparency / translucency | `ForwardPass` with the translucency lighting modes, distortion | forward translucency, order-independent | **partly**: material alpha takes a triangle out of the deferred path, and a forward pass after lighting blends it source-alpha-over the scene depth, lit by the sun and the sky or not at all (`Material::translucency`); back to front in sixteen depth slices, not per triangle; no distortion, no order independence, and no lit-and-shadowed mode because the forward pass holds no shadow map |
-| 11 | Decals | deferred decals in the forward/deferred passes | deferred decals, DBuffer | **partly**: a `Decal` box repaints the albedo of the surfaces inside it in the lighting pass, where the world position and normal already are; one base colour, no decal texture, no blend modes beyond a colour mix |
+| 11 | Decals | deferred decals in the forward/deferred passes | deferred decals, DBuffer | **partly**: a `Decal` box repaints the albedo of the surfaces inside it in the lighting pass, where the world position and normal already are; one base colour and **three blend modes** — `Decal::mode` mixes by the alpha as paint does, adds, or multiplies what is under it; no decal texture, so the decal is one flat colour across the surface |
 | 12 | Anti-aliasing | `FXAA`, `SMAA`, `TAA` + CAS sharpening (`AntiAliasing/`) | TSR, TAA, FXAA, MSAA | **partly**: FXAA after the tonemap and TAA over a jittered history (Halton(2, 3), reprojected with motion vectors, neighbourhood-clamped); no SMAA, no MSAA, and sharpening is an unsharp mask on the lit image before the tonemap rather than CAS after it |
 | 13 | Upscaling | `MultiScaler`, `RenderingUpscaleLocation` | TSR, DLSS/FSR/XeSS | **partly**: `RenderSettings::render_scale` draws the frame at a fraction of the target's size and a bilinear pass scales it up, placed at the tonemap's output as Flax's `RenderingUpscaleLocation` names; the filter is fixed, so no DLSS/FSR/XeSS and no temporal upscaler |
 | 14 | Post-processing | bloom, tone mapping, colour grading, eye adaptation, camera artifacts, lens flares, DoF, motion blur (`PostFX/`) | the same under post process volumes | **mostly**: bloom, exposure, eye adaptation, ACES/Neutral/None tone mapping, master + per-tonal-range grading, vignette, film grain, chromatic aberration, screen fade, depth of field, FXAA; missing lens flares (a cubemap renderer feature: the device support exists) |
@@ -100,12 +100,27 @@ The list above stops where the first map did. Since then, in the order it landed
   back up, at the seam Flax calls `RenderingUpscaleLocation`.
 - **Anti-aliasing** (#274): sharpening of the lit image, so antialiasing does not leave it soft.
 - **Debug views** (#269, #273): cascades and depth, both written by the lighting pass because the
-  tonemap binds no depth buffer.
+  tonemap binds no depth buffer; and the prefiltered sky, its finest mip on one half of the frame
+  and its coarsest on the other.
+- **A prefiltered sky** (#261): six cube faces with a mip chain in one `rgba16float` texture, written
+  by one compute pass that declares each mip as its own subresource and takes the face from the
+  invocation's z. Its last mip is the cosine-weighted average over the hemisphere, so it is the
+  irradiance over pi rather than the plain mean radiance.
+- **Indirect light from it** (#262): the ambient term reads that last mip in the surface's own
+  direction instead of one hemisphere colour, and keeps its magnitude.
+- **A roughness-aware reflection fallback** (#263): where a screen-space ray leaves the frame the
+  reflection reads the mip the surface's roughness stands for.
+- **Environment probes** (#264): a `Probe` component carrying a radiance and a blend band; a
+  reflection takes the probe the surface stands in, mixed by how much of it there is, and falls back
+  to the sky outside every probe. **The capture is not built** -- a probe is what its colour says.
+- **Decal blend modes** (#278): `Decal::mode` mixes, adds or multiplies, so the same colour and alpha
+  land three different ways.
 
-What that leaves at **partly** rather than **yes**, and why: no environment probes or captures
-(#260–#264, which is also where prefiltered sky light and a roughness-aware reflection fallback
-would come from), no point or spot shadows, no MSAA or SMAA, and no volumetric fog. Nothing is left
-at **no**.
+What that leaves at **partly** rather than **yes**, and why: **no capture of a probe from the
+scene**, though a `Probe` carries an environment and a reflection takes the one it stands in; no
+lightmaps or DDGI; no point or spot shadows; no MSAA or SMAA; no volumetric fog; and no decal
+texture. Nothing is left at **no**, and the prefiltered sky closed the gap that used to be the
+largest single one — the ambient term and the reflection fallback both read it now.
 
 Transparency sorts: two surfaces take their slice from the cluster they are in, so a pair whose
 clusters differ in depth draws back to front and a pair inside one cluster resolves in the order the
@@ -114,8 +129,10 @@ per object, not per triangle -- so it is a limit rather than a gap.
 
 ## What is deliberately not taken, and what each waits for
 
-- **Reflection probes and captures** (#7) wait on a probe component and a capture pass; the device
-  already has cube textures (see `docs/design/renderer.md`, "Cubemaps").
+- **Captures behind reflection probes** (#7) are the half of that work still open. A `Probe` and the
+  rule by which a reflection takes one landed; what a probe holds is still its own colour, because
+  rendering the scene into six faces from a probe's position needs **six views in one frame**, and
+  the frame builder builds one today. That is a design question before it is an implementation.
 - **SMAA** (#12) is spatial and needs only its area/search textures; it is a small standalone ticket.
 - **A temporal upscaler** (#13) needs the history machinery this map built, plus its own resampling
   and sharpening pass: the next family, not this one.
