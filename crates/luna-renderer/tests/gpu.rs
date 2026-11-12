@@ -6489,3 +6489,55 @@ fn a_still_scene_stops_redrawing_its_cascades() {
         );
     }
 }
+
+#[test]
+fn a_pixel_is_lit_by_the_lights_that_reach_it() {
+    // Three point lights strung along the frame's left, middle and right, each out of the others'
+    // range. What a pixel reads must be the same whether the shader walks every light or only the
+    // ones whose range covers it, so these readings are pinned: a clustering that drops a light
+    // that does reach, or keeps one that does not, changes them.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                roughness: 0.5,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        for x in [-2.4f32, 0.0, 2.4] {
+            let light = app
+                .registry
+                .spawn((Transform::from_translation([x, 0.0, 1.2]),));
+            app.registry.insert(
+                light,
+                (PointLight {
+                    color: [1.0, 0.9, 0.8],
+                    intensity: 24.0,
+                    range: 1.6,
+                },),
+            );
+        }
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let (left, mid, right) = (
+            luminance(image.pixel(SIZE / 4, SIZE / 2)),
+            luminance(image.pixel(SIZE / 2, SIZE / 2)),
+            luminance(image.pixel(3 * SIZE / 4, SIZE / 2)),
+        );
+        println!("{backend:?}: left {left} middle {mid} right {right}");
+        // Pinned, not merely ordered: walking every light and walking only the ones that reach it
+        // are the same shading, so these numbers must not move by one.
+        assert_eq!((left, mid, right), (610, 765, 610), "{backend:?}");
+    }
+}

@@ -1847,9 +1847,13 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             let range = light.color.w;
             let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
             let cone = spot_cone(light, to_light);
-            if window > 0.0 && cone > 0.0 {
-                reaching += 1u;
+            // A light whose range or cone does not cover this surface contributes nothing, and its
+            // radiance is exactly zero, so the shading below is skipped rather than multiplied by
+            // that zero: the BRDF is the most expensive thing this loop does.
+            if window <= 0.0 || cone <= 0.0 {
+                continue;
             }
+            reaching += 1u;
             let radiance = light.color.rgb * window * window / d2 * cone;
             color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a)
                 * spot_visibility(position, n);
