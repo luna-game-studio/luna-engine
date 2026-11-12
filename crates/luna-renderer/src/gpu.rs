@@ -1604,6 +1604,10 @@ impl Pipelines {
                         sampled(SampleType::Float),
                         sampled(SampleType::UnfilterableFloat),
                         sampled(SampleType::UnfilterableFloat),
+                        BindingKind::SampledTexture {
+                            sample_type: SampleType::UnfilterableFloat,
+                            dimension: ViewDimension::D2Array,
+                        },
                     ],
                     target: OUTPUT_FORMAT,
                     depth: None,
@@ -5476,6 +5480,7 @@ impl Gpu {
             false => out,
         };
         g.add_pass("tonemap", PassKind::Render)
+            .texture(sky_faces, Access::Sampled(FS))
             .buffer(view, Access::Uniform(FS))
             .buffer(fx_buffer, Access::StorageRead(FS))
             .texture(scene_hdr, Access::Sampled(FS))
@@ -5506,6 +5511,12 @@ impl Gpu {
                     // Last, matching the shader's bindings 10 and 11.
                     res.push(tex(ctx, velocity.unwrap_or(no_velocity_texture))?);
                     res.push(tex(ctx, reflection_buffer.unwrap_or(no_velocity_texture))?);
+                    // An explicit array view: `tex` makes a `D2` one, and binding 12 is a D2Array.
+                    res.push(BindingResource::TextureView(ctx.texture_view(
+                        sky_faces,
+                        ViewDimension::D2Array,
+                        TextureRange::ALL,
+                    )?));
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;
                     ctx.push(fullscreen());

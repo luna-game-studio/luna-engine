@@ -754,10 +754,16 @@ fn on_the_bindless_path_each_pass_binds_group_0_once_and_vulkan_binds_one_global
                     _ => None,
                 })
                 .collect();
-            assert_eq!(
-                sets.iter().map(|s| s.0).collect::<Vec<_>>(),
-                [0, 1],
-                "{backend:?}: group 0 (the arrays), then group 1 (the pass's slots)"
+            // Group 0 (the arrays) then group 1 (the pass's slots), once per dispatch: a pass that
+            // dispatches several times, one per subresource, rebinds for each.
+            let order: Vec<_> = sets.iter().map(|s| s.0).collect();
+            assert!(
+                !order.is_empty() && order.len() % 2 == 0,
+                "{backend:?}: two groups per dispatch, {order:?}"
+            );
+            assert!(
+                order.chunks(2).all(|pair| pair == [0, 1]),
+                "{backend:?}: group 0 (the arrays), then group 1 (the pass's slots), {order:?}"
             );
             groups.push(sets[0].1);
         }
@@ -3672,6 +3678,43 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
         assert!(
             darker > 40,
             "{backend:?}: the ball occludes the glass it rests in, {darker} pixels"
+        );
+    }
+}
+
+#[test]
+fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun is put in front of the camera, so the sky has a bright middle and dimmer edges.
+        // With the sun behind, the sky is one flat colour at every mip and the comparison is
+        // vacuous -- which is what earlier attempts measured without noticing. `sky_sun` also has
+        // to be set: at its 0 default the sun term is off altogether.
+        let Some(mut app) = scene(backend, 4.0, [0.0, 0.0, 1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.sky_sun = 2.0);
+        set(&mut app, |s| s.debug_view = 9);
+        app.update();
+        app.update();
+        let frame = frame(&mut app);
+        let spread = |left: u32, right: u32| {
+            let (mut lo, mut hi) = (u32::MAX, 0u32);
+            for y in 2..SIZE - 2 {
+                for x in left..right {
+                    let l = luminance(frame.pixel(x, y));
+                    lo = lo.min(l);
+                    hi = hi.max(l);
+                }
+            }
+            hi - lo
+        };
+        // The debug view puts the fine mip on the left half and the coarse one on the right.
+        let (fine, coarse) = (spread(2, SIZE / 2 - 2), spread(SIZE / 2 + 2, SIZE - 2));
+        println!("{backend:?}: mip 0 spreads {fine}, last mip spreads {coarse}");
+        assert!(
+            coarse + 4 < fine,
+            "{backend:?}: the coarse mip is flatter, {coarse} against {fine}"
         );
     }
 }

@@ -2331,6 +2331,30 @@ const TONEMAP: &str = r#"
 @group(0) @binding(10) var velocity: texture_2d<f32>;
 // What each pixel reflects, for the reflection debug view.
 @group(0) @binding(11) var reflected: texture_2d<f32>;
+// The prefiltered sky, six layers of a mip chain: read with `textureLoad`, so no sampler.
+@group(0) @binding(12) var sky: texture_2d_array<f32>;
+
+// The prefiltered sky in a direction at a mip: the face is the dominant axis and the texel comes
+// from the other two, which is the cube lookup a `D2Array` needs.
+fn sky_texel(direction: vec3f, mip: u32) -> vec3f {
+    let a = abs(direction);
+    var face = 0u;
+    var st = vec2f(0.0);
+    if a.x >= a.y && a.x >= a.z {
+        if direction.x > 0.0 { face = 0u; st = vec2f(-direction.z, -direction.y) / max(a.x, 1e-6); }
+        else { face = 1u; st = vec2f(direction.z, -direction.y) / max(a.x, 1e-6); }
+    } else if a.y >= a.z {
+        if direction.y > 0.0 { face = 2u; st = vec2f(direction.x, direction.z) / max(a.y, 1e-6); }
+        else { face = 3u; st = vec2f(direction.x, -direction.z) / max(a.y, 1e-6); }
+    } else {
+        if direction.z > 0.0 { face = 4u; st = vec2f(direction.x, -direction.y) / max(a.z, 1e-6); }
+        else { face = 5u; st = vec2f(-direction.x, -direction.y) / max(a.z, 1e-6); }
+    }
+    let dims = vec2f(textureDimensions(sky, mip));
+    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
+    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
+    return textureLoad(sky, texel, face, mip).rgb;
+}
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -2421,6 +2445,16 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
     var color = textureLoad(hdr, p, 0).rgb;
+    // A debug view of the prefiltered sky: the left half is mip 0, the sky itself, and the right
+    // half the last mip, its irradiance. A sky with the sun in frame varies across the left and is
+    // flat across the right, which is what a lobe widening with the mip produces.
+    if view.counts.z == 9u {
+        let ndc = vec2f(p) / view.viewport.xy * 2.0 - 1.0;
+        // Reverse-Z with an infinite far plane: at z 0 the point is at infinity, so the matrix
+        // product already is the direction and its w is 0 -- dividing by it collapses every ray.
+        let h = view.world_from_clip * vec4f(ndc.x, -ndc.y, 0.0, 1.0);
+        color = sky_texel(normalize(h.xyz), select(0u, 5u, ndc.x > 0.0));
+    }
     // Sharpening: the colour minus a blurred copy of it, added back. Four taps of the cross around
     // the pixel are the blur, which is enough to bring an edge back without ringing around it. The
     // amount is `render.sharpen` and 0 leaves the image alone.

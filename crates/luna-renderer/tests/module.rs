@@ -357,7 +357,12 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
         "raster_2",
     ]))
     .chain(hzb("next_hzb"))
-    .chain(names(&["material_resolve", "lighting", "tonemap"]))
+    .chain(names(&[
+        "material_resolve",
+        "lighting",
+        "sky_prefilter",
+        "tonemap",
+    ]))
     .collect();
     assert_eq!(live_passes(&mut app), expected);
 }
@@ -381,6 +386,7 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
             "raster",
             "material_resolve",
             "lighting",
+            "sky_prefilter",
             "tonemap"
         ]
     );
@@ -633,7 +639,10 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     let passes = live_passes(&mut few);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("strands"), at("lighting") + 1);
-    assert_eq!(at("tonemap"), at("strands") + 1);
+    // The prefiltered sky is built between the strands and the tonemap: it reads the view and the
+    // lights and nothing else the frame produces after lighting.
+    assert_eq!(at("sky_prefilter"), at("strands") + 1);
+    assert_eq!(at("tonemap"), at("sky_prefilter") + 1);
     assert_eq!(commands(&mut few), commands(&mut many));
     assert!(commands(&mut few) > commands(&mut plain));
     let s = stats(&mut many);
