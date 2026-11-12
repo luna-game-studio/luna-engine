@@ -1832,7 +1832,13 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // How many lights reach this pixel: the loop below runs over every light, so this is the work a
     // pixel pays for rather than a quantity it is shaded by.
     var reaching = 0u;
-    for (var i = 0u; i < view.counts.y; i++) {
+    // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
+    // light in the frame. A tile that could not list them all says so, and walking every light is
+    // still correct -- just what the frame did before there was a grid.
+    let here = view.clip_from_world * vec4f(position, 1.0);
+    let run = light_run(here.xy / max(here.w, 1e-6));
+    for (var k = 0u; k < light_count(run); k++) {
+        let i = light_at(run, k);
         let light = lights[i];
         if light.position.w == 0.0 {
             var visible = 1.0;
@@ -4294,6 +4300,78 @@ fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id)
 }
 "#;
 
+/// The grid the lighting pass walks instead of every light in the frame. Declared here as well as
+/// in the renderer because the shader source spells them.
+use crate::gpu::{LIGHT_CAP, LIGHT_TILES};
+
+/// The cluster grid, for the portable variant: two storage buffers at the bindings that variant's
+/// own kinds leave free. The bindless variant cannot take them -- its passes share one pipeline
+/// layout built once, and a pass cannot add a storage binding to it -- so it walks every light,
+/// which is the same shading and only the cost the grid exists to remove.
+fn light_grid(v: Variant, first: usize) -> String {
+    if v == Variant::Bindless {
+        return r#"
+const LIGHT_TILES: u32 = 16u;
+const LIGHT_CAP: u32 = 32u;
+const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
+
+// No grid here: the tile always says "every light".
+fn light_run(ndc: vec2f) -> vec2u {
+    return vec2u(0u, LIGHT_SENTINEL);
+}
+
+fn light_count(run: vec2u) -> u32 {
+    return view.counts.y;
+}
+
+fn light_at(run: vec2u, k: u32) -> u32 {
+    return k;
+}
+"#
+        .replace(
+            "LIGHT_TILES: u32 = 16u",
+            &format!("LIGHT_TILES: u32 = {LIGHT_TILES}u"),
+        )
+        .replace(
+            "LIGHT_CAP: u32 = 32u",
+            &format!("LIGHT_CAP: u32 = {LIGHT_CAP}u"),
+        );
+    }
+    let _ = v;
+    // Substituted rather than formatted, because the shader is full of braces.
+    let source = r#"
+const LIGHT_TILES: u32 = @TILES@u;
+const LIGHT_CAP: u32 = @CAP@u;
+// A tile holding this many lights holds too many to list, and says so.
+const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
+@group(0) @binding(@FIRST@) var<storage, read> light_counts: array<u32>;
+@group(0) @binding(@COUNTS@) var<storage, read> light_indices: array<u32>;
+
+// The lights that reach this pixel's tile: which tile, and how many it holds.
+fn light_run(ndc: vec2f) -> vec2u {
+    let t = floor((ndc * 0.5 + vec2f(0.5)) * f32(LIGHT_TILES));
+    let tile = vec2u(clamp(t, vec2f(0.0), vec2f(f32(LIGHT_TILES) - 1.0)));
+    let at = tile.y * LIGHT_TILES + tile.x;
+    return vec2u(at, light_counts[at]);
+}
+
+// How many lights this pixel walks, and which one is the k-th. A tile that could not list them
+// all says so, and the answer is every light in the frame.
+fn light_count(run: vec2u) -> u32 {
+    return select(run.y, view.counts.y, run.y == LIGHT_SENTINEL);
+}
+
+fn light_at(run: vec2u, k: u32) -> u32 {
+    return select(light_indices[run.x * LIGHT_CAP + k], k, run.y == LIGHT_SENTINEL);
+}
+"#;
+    source
+        .replace("@TILES@", &LIGHT_TILES.to_string())
+        .replace("@CAP@", &LIGHT_CAP.to_string())
+        .replace("@FIRST@", &first.to_string())
+        .replace("@COUNTS@", &(first + 1).to_string())
+}
+
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -4413,14 +4491,20 @@ pub(crate) fn resolve(v: Variant) -> Shader {
     shader
 }
 pub(crate) fn lighting(v: Variant) -> Shader {
-    variant(v, LIGHTING_PARTS)
+    let mut shader = variant(v, LIGHTING_PARTS);
+    shader.source += &light_grid(v, 11);
+    shader
 }
 /// Lighting whose first directional light the debug shadow map can block.
 pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
-    variant(v, LIGHTING_SHADOWED_PARTS)
+    let mut shader = variant(v, LIGHTING_SHADOWED_PARTS);
+    shader.source += &light_grid(v, 12);
+    shader
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
-    variant(v, LIGHTING_SCENE_SHADOWED_PARTS)
+    let mut shader = variant(v, LIGHTING_SCENE_SHADOWED_PARTS);
+    shader.source += &light_grid(v, 16);
+    shader
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)

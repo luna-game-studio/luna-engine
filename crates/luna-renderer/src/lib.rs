@@ -777,6 +777,8 @@ impl Renderer {
             "instances": s.instances,
             "uploaded_instances": s.uploaded_instances,
             "shadow_passes": s.shadow_passes,
+            "light_entries": s.light_entries,
+            "light_entries_flat": s.light_entries_flat,
             "scanned_instances": s.scanned_instances,
             "commands": s.commands,
             "visible_instances": count(|c| c.visible_instances),

@@ -26,6 +26,9 @@ fn stats(app: &mut App) -> Value {
     app.invoke("render.stats", json!({})).unwrap()
 }
 
+/// Bytes the per-view light grid holds: a count per tile, and an index per (tile, light slot).
+const GRID_BYTES: u64 = (16 * 16 + 16 * 16 * 16) as u64 * 4;
+
 fn uploaded(app: &mut App) -> u64 {
     stats(app)["uploaded_bytes"].as_u64().unwrap()
 }
@@ -114,7 +117,13 @@ fn moving_one_light_uploads_only_that_light() {
     // exact byte count, which fell behind when the light grew a field for a spot's cone; what the
     // test is for is that the other nineteen lights were not uploaded again.
     let one = uploaded(&mut app);
-    assert!(one > 0 && one <= 64, "one light: {one}");
+    // One light's worth, plus the light grid a moved light rebuilds: the grid is per view and
+    // every tile its range reaches is written again. What the test is for is that the other
+    // nineteen lights were not uploaded a second time.
+    assert!(
+        one > 0 && one <= 64 + GRID_BYTES,
+        "one light and its grid: {one}"
+    );
     app.update();
     assert_eq!(uploaded(&mut app), 0);
 }
@@ -170,9 +179,11 @@ fn moving_the_camera_rewrites_only_its_view() {
     // The view block alone, not the scene with it: a few hundred bytes. The exact number was
     // written down here once and fell behind when the view gained the spot shadow's transform, so
     // what is checked is that this is the block and not the world.
+    // The view block and the light grid, which is per view and depends on the projection, so a
+    // camera that moves rebuilds it. Still far under the scene.
     assert!(
-        moved > 0 && moved <= 2048,
-        "the view uniform alone: {moved}"
+        moved > 0 && moved <= 2048 + GRID_BYTES,
+        "the view uniform and its light grid: {moved}"
     );
     // The next frame's view still holds this frame's position as the previous one; then nothing.
     app.update();

@@ -300,6 +300,13 @@ struct ViewState {
     counters: GpuBuffer,
     args: GpuBuffer,
     hzb: Option<Hzb>,
+    /// How many lights reach each tile, and which ones, for this view.
+    light_counts: GpuBuffer,
+    light_indices: GpuBuffer,
+    /// What the grid holds: the light block it was built from and the projection it used.
+    light_grid_key: Option<(usize, u64, [u32; 2])>,
+    /// (cluster, light) pairs the grid holds, and what walking every light would have cost.
+    light_entries: (u32, u32),
     /// The four cascade maps, kept across frames.
     shadows: Option<ShadowMaps>,
     /// Whether this frame has to draw into them: false when nothing that feeds them changed.
@@ -408,6 +415,18 @@ impl ViewState {
             counters: GpuBuffer::new(device, 128, storage)?,
             args: GpuBuffer::new(device, 128, storage | BufferUsage::INDIRECT)?,
             hzb: None,
+            light_counts: GpuBuffer::new(
+                device,
+                u64::from(LIGHT_TILES * LIGHT_TILES) * 4,
+                storage,
+            )?,
+            light_indices: GpuBuffer::new(
+                device,
+                u64::from(LIGHT_TILES * LIGHT_TILES * LIGHT_CAP) * 4,
+                storage,
+            )?,
+            light_grid_key: None,
+            light_entries: (0, 0),
             shadows: None,
             redraw_shadows: true,
             shadows_drawn: false,
@@ -618,6 +637,125 @@ impl ViewState {
         Ok(hzb)
     }
 
+    /// Which lights reach each tile of this view, worked out here rather than on the GPU: the
+    /// assignment is a projection and a rectangle per light, and doing it on the CPU keeps it
+    /// unit-testable and off the second compute pass. Over-assignment is free -- the per-pixel
+    /// range and cone tests still run -- so the only thing that would be wrong is a *missing*
+    /// light, which is why a light that cannot be projected lands in every tile.
+    fn light_grid(
+        &mut self,
+        device: &mut Device,
+        lights: &[LightGpu],
+        clip_from_world: Mat4,
+    ) -> Result<()> {
+        let tiles = (LIGHT_TILES * LIGHT_TILES) as usize;
+        let mut counts = vec![0u32; tiles];
+        let mut indices = vec![LIGHT_SENTINEL; tiles * LIGHT_CAP as usize];
+        let mut push = |tile: usize, light: u32| {
+            let n = counts[tile];
+            if n == LIGHT_SENTINEL {
+                return;
+            }
+            if n >= LIGHT_CAP {
+                // Too many to list: the tile says so and the shader walks every light.
+                counts[tile] = LIGHT_SENTINEL;
+                return;
+            }
+            indices[tile * LIGHT_CAP as usize + n as usize] = light;
+            counts[tile] = n + 1;
+        };
+        for (i, light) in lights.iter().enumerate() {
+            let i = i as u32;
+            let (centre, radius) = match light.position[3] {
+                0.0 => {
+                    // A sun reaches every tile: there is no position to project.
+                    for tile in 0..tiles {
+                        push(tile, i);
+                    }
+                    continue;
+                }
+                _ => (
+                    Vec3::new(light.position[0], light.position[1], light.position[2]),
+                    light.color[3].max(1e-3),
+                ),
+            };
+            let mut lo = Vec2::splat(f32::INFINITY);
+            let mut hi = Vec2::splat(f32::NEG_INFINITY);
+            let mut behind = false;
+            for corner in 0..8 {
+                let offset = Vec3::new(
+                    if corner & 1 == 0 { -radius } else { radius },
+                    if corner & 2 == 0 { -radius } else { radius },
+                    if corner & 4 == 0 { -radius } else { radius },
+                );
+                let clip = clip_from_world * (centre + offset).extend(1.0);
+                if clip.w <= 1e-3 {
+                    // Straddling the eye: no rectangle describes it, so every tile has it.
+                    behind = true;
+                    break;
+                }
+                let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
+                lo = lo.min(ndc);
+                hi = hi.max(ndc);
+            }
+            if behind {
+                for tile in 0..tiles {
+                    push(tile, i);
+                }
+                continue;
+            }
+            let to_tile = |v: Vec2| {
+                let t = (v * 0.5 + Vec2::splat(0.5)) * LIGHT_TILES as f32;
+                let t = t
+                    .floor()
+                    .clamp(Vec2::ZERO, Vec2::splat(LIGHT_TILES as f32 - 1.0));
+                (t.x as u32, t.y as u32)
+            };
+            let (x0, y0) = to_tile(lo);
+            let (x1, y1) = to_tile(hi);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    push((y * LIGHT_TILES + x) as usize, i);
+                }
+            }
+        }
+        // Written only when the lights or the projection moved: a still frame reuses the grid.
+        // Every number the assignment reads goes into the key -- the whole projection, not just
+        // where the eye stands, because turning the camera moves every tile's rectangle.
+        const PRIME: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut key = lights.len() as u64;
+        let mut mix = |bits: u32| {
+            key = (key ^ u64::from(bits)).wrapping_mul(PRIME);
+        };
+        for f in clip_from_world.to_cols_array() {
+            mix(f.to_bits());
+        }
+        for l in lights {
+            for f in [l.position[0], l.position[1], l.position[2], l.position[3]] {
+                mix(f.to_bits());
+            }
+            // Only the range matters to the assignment, not the colour.
+            mix(l.color[3].to_bits());
+        }
+        let key = (lights.len(), key, [0u32; 2]);
+        self.light_entries = (
+            counts
+                .iter()
+                .map(|&n| if n == LIGHT_SENTINEL { 0 } else { n })
+                .sum(),
+            lights.len() as u32 * LIGHT_TILES * LIGHT_TILES,
+        );
+        if self.light_grid_key == Some(key) {
+            return Ok(());
+        }
+        self.light_grid_key = Some(key);
+        self.light_counts
+            .write(device, bytemuck::cast_slice(&counts))?;
+        self.light_indices
+            .write(device, bytemuck::cast_slice(&indices))?;
+        Ok(())
+    }
+
     /// The four cascade maps, made once and kept: a new set when there were none, otherwise the
     /// ones already holding the last frame's shadows.
     fn ensure_shadow_maps(&mut self, device: &mut Device) -> Result<ShadowMaps> {
@@ -670,7 +808,15 @@ impl ViewState {
         if let Some(reflections) = self.reflections.take() {
             reflections.destroy(device)?;
         }
-        for b in [self.view, self.counters, self.args, self.exposure, self.fx] {
+        for b in [
+            self.view,
+            self.counters,
+            self.args,
+            self.exposure,
+            self.fx,
+            self.light_counts,
+            self.light_indices,
+        ] {
             b.destroy(device)?;
         }
         Ok(())
@@ -694,6 +840,8 @@ impl ViewState {
         // Whether any instance or mesh reached the GPU this frame. Every position a shadow depends
         // on travels through the instance buffer, so a frame that wrote none cannot have moved one.
         geometry_changed: bool,
+        // The frame's lights, for which tile each reaches.
+        lights: &[LightGpu],
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         self.frame = self.frame.wrapping_add(1);
         // Made here so the frame has maps to draw into, whatever it decides about redrawing.
@@ -720,6 +868,9 @@ impl ViewState {
             _ => (Vec2::ZERO, Vec2::ZERO),
         };
         let clip_from_world = Mat4::from_translation(jitter.extend(0.0)) * unjittered;
+        // Which lights reach each tile of this view, from this view's own projection: the grid is
+        // per view because a light's screen extent depends on the camera looking at it.
+        self.light_grid(device, lights, clip_from_world)?;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
@@ -1170,6 +1321,10 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKin
     if spot {
         kinds.push(sampled(SampleType::Depth));
     }
+    // The cluster grid, last so every binding before it keeps its number: how many lights reach
+    // each tile and which ones, so the shader stops visiting every light in the frame.
+    kinds.push(READ);
+    kinds.push(READ);
     kinds
 }
 pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
@@ -2208,6 +2363,16 @@ const SPOT_SHADOW_SIZE: u32 = 1024;
 const SPOT_SHADOW_MAP_NAME: &str = "spot_shadow_map";
 const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
 
+/// Tiles the screen is split into across and down, for the lights that reach each of them. A tile
+/// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
+/// instead of every light in the frame.
+pub(crate) const LIGHT_TILES: u32 = 16;
+/// The most lights one tile may hold. A tile with more falls back to walking every light, which is
+/// what a frame did before there was a grid, rather than dropping one.
+pub(crate) const LIGHT_CAP: u32 = 16;
+/// A tile's count when it holds too many lights to list.
+pub(crate) const LIGHT_SENTINEL: u32 = u32::MAX;
+
 /// How many cascades the scene's directional shadow is split into.
 const SHADOW_CASCADES: usize = 4;
 
@@ -2402,6 +2567,10 @@ pub(crate) struct FrameStats {
     /// Cascade passes this frame recorded: four in a frame that redraws the maps, none in one that
     /// found them still right, which is the whole point of keeping them.
     pub shadow_passes: u32,
+    /// (cluster, light) pairs the light grid holds, and what walking every light at every tile
+    /// would have cost. The gap between them is what clustering buys.
+    pub light_entries: u32,
+    pub light_entries_flat: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
     pub debug_lines: u32,
@@ -3961,6 +4130,7 @@ impl Gpu {
                 &common,
                 (&fx_settings, self.exposure.ev),
                 geometry_changed,
+                lights,
             )?;
             views.push(ViewPlan {
                 f: Frame {
@@ -4005,6 +4175,7 @@ impl Gpu {
             &common,
             (&fx_settings, self.exposure.ev),
             geometry_changed,
+            lights,
         )?;
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
@@ -4197,6 +4368,8 @@ impl Gpu {
             scanned_instances: self.instances.scanned,
             commands,
             shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
+            light_entries: self.main.light_entries.0,
+            light_entries_flat: self.main.light_entries.1,
             lights: light_count,
             debug_lines: debug_counts[0],
             debug_triangles: debug_counts[1],
@@ -4518,6 +4691,7 @@ impl Gpu {
         let hzb_view = state.hzb_views[0];
         let mip_views = &state.hzb_views[1..];
         // The portable resolve binds the material array texture and its sampler.
+        let bindless = self.bindless();
         let material_fetch = match (binder, self.material_array) {
             (Binder::Portable, Some(a)) => Some((a.view, self.sampler)),
             _ => None,
@@ -4538,6 +4712,9 @@ impl Gpu {
             materials,
         } = *scene;
         let view = state.view.import(g, "view");
+        // This view's own light grid: built from its projection, so each camera has its own.
+        let light_counts = state.light_counts.import(g, "light_counts");
+        let light_indices = state.light_indices.import(g, "light_indices");
         // The post-process block the lighting (fog, sky) and tonemap passes read.
         let fx_buffer = state.fx.import(g, "post_fx");
         // Pass 1 queues each node at most once from 0; from `f.nodes` pass 1 leaves (or pass 2
@@ -5314,6 +5491,8 @@ impl Gpu {
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::StorageRead(CS))
             .buffer(decals, Access::StorageRead(CS))
+            .buffer(light_counts, Access::StorageRead(CS))
+            .buffer(light_indices, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(maps) = &shadow_map {
             for map in maps {
@@ -5348,6 +5527,13 @@ impl Gpu {
                 res.push(BindingResource::whole(ctx.buffer(probes)));
                 if scene_shadowed {
                     res.push(tex(ctx, spot_map)?);
+                }
+                // The cluster grid, after everything the variant already declared. Only the
+                // portable variant takes it: a bindless pass shares one pipeline layout and cannot
+                // add a storage binding to it, so its shader walks every light instead.
+                if !bindless {
+                    res.push(BindingResource::whole(ctx.buffer(light_counts)));
+                    res.push(BindingResource::whole(ctx.buffer(light_indices)));
                 }
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;

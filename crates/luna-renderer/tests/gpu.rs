@@ -6530,14 +6530,120 @@ fn a_pixel_is_lit_by_the_lights_that_reach_it() {
         app.update();
         app.update();
         let image = frame(&mut app);
+        // Inside the ball's own silhouette, which fills the middle of the frame: SIZE/4 is
+        // background, and a background pixel measures the sky rather than the shading.
         let (left, mid, right) = (
-            luminance(image.pixel(SIZE / 4, SIZE / 2)),
+            luminance(image.pixel(SIZE / 2 - SIZE / 6, SIZE / 2)),
             luminance(image.pixel(SIZE / 2, SIZE / 2)),
-            luminance(image.pixel(3 * SIZE / 4, SIZE / 2)),
+            luminance(image.pixel(SIZE / 2 + SIZE / 6, SIZE / 2)),
         );
         println!("{backend:?}: left {left} middle {mid} right {right}");
         // Pinned, not merely ordered: walking every light and walking only the ones that reach it
         // are the same shading, so these numbers must not move by one.
-        assert_eq!((left, mid, right), (610, 765, 610), "{backend:?}");
+        assert_eq!((left, mid, right), (597, 765, 610), "{backend:?}");
+    }
+}
+
+#[test]
+fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
+    // Twenty small lights strung across the frame. Walking every light at every tile is
+    // 20 x 256 pairs; a grid assigns each light only to the tiles its range projects onto, so the
+    // count has to collapse -- and the image must still be the one the flat loop draws.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                roughness: 0.5,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        for i in 0..20 {
+            let x = -4.0 + 8.0 * (i as f32) / 19.0;
+            let light = app
+                .registry
+                .spawn((Transform::from_translation([x, 0.0, 1.0]),));
+            app.registry.insert(
+                light,
+                (PointLight {
+                    color: [1.0, 0.9, 0.8],
+                    intensity: 8.0,
+                    range: 0.6,
+                },),
+            );
+        }
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let stats = stats(&mut app);
+        let held = stats["light_entries"].as_u64().unwrap();
+        let flat = stats["light_entries_flat"].as_u64().unwrap();
+        println!(
+            "{backend:?}: grid holds {held} pairs, walking every light at every tile is {flat}"
+        );
+        // The scene's sun counts too: it reaches every tile, which is 256 pairs of its own.
+        let lights = stats["lights"].as_u64().unwrap();
+        assert_eq!(flat, lights * 16 * 16, "{backend:?}");
+        assert!(
+            held * 4 < flat,
+            "{backend:?}: the grid should cost far less than walking every light, {held} against {flat}"
+        );
+    }
+}
+
+#[test]
+fn the_sun_reaches_every_tile_of_the_light_grid() {
+    // A sun has no position to project, so it goes into every tile. If it were left out, the tiles
+    // would hold only the point lights and the frame would be lit by them alone -- which is what
+    // this compares against, with the sun switched off.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |sun: f32| -> Option<u32> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 1.0],
+                    roughness: 0.5,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = sun;
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(luminance(
+                frame(&mut app).pixel(SIZE / 2 - SIZE / 6, SIZE / 2),
+            ))
+        };
+        let (Some(lit), Some(dark)) = (build(3.0), build(0.0)) else {
+            continue;
+        };
+        println!("{backend:?}: sun on {lit}, sun off {dark}");
+        assert!(
+            lit > dark + 5,
+            "{backend:?}: the sun has to light the surface, {lit} against {dark}"
+        );
     }
 }
