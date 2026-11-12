@@ -1314,6 +1314,12 @@ fn sky_colour(direction: vec3f) -> vec3f {
 
 /// The sky prefiltered into a cube face: one texel of face `face` at the mip the destination view
 /// is, holding the sky averaged over the lobe that mip's roughness stands for.
+/// The face's size in texels, the mip count of its chain, and how many faces a cube has: the shader
+/// declares the same three, and the guard test holds the first two together.
+pub(crate) const SKY_FACE_SIZE: u32 = 32;
+pub(crate) const SKY_MIPS: u32 = 6;
+pub(crate) const SKY_FACES: u32 = 6;
+
 const SKY_PREFILTER: &str = r#"// The face's size in texels and how many mips the chain has: a face's mip is read back from the
 // view's dimensions, so these are what turn a size into a mip index.
 const SKY_FACE_SIZE: f32 = 32.0;
@@ -3704,6 +3710,9 @@ pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
 pub(crate) fn ui(v: Variant) -> Shader {
     ui_material(v, "return f.color;")
 }
+pub(crate) fn sky_prefilter(v: Variant) -> Shader {
+    variant(v, SKY_PREFILTER_PARTS)
+}
 /// The UI shader whose material function `ui_material(f: UiFragment) -> vec4f` has `body`.
 /// The function comes first, so line `n` of `body` is line `n + 1` of the source.
 pub(crate) fn ui_material(v: Variant, body: &str) -> Shader {
@@ -3732,7 +3741,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("lighting_shadowed", lighting_shadowed(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
         ("ui", ui(v)),
-        ("sky_prefilter", variant(v, SKY_PREFILTER_PARTS)),
+        ("sky_prefilter", sky_prefilter(v)),
     ]
 }
 
@@ -3811,10 +3820,16 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
                     "texture_storage_2d<rg32float, write>" => TextureFormat::Rg32Float,
                     other => panic!("no global array for `{other}`"),
                 };
+                // One arm writes layers, the rest a single image; the dimension is what a bind
+                // group has to match against the view the pass binds.
+                let dimension = match storage {
+                    "texture_storage_2d_array<rgba16float, write>" => ViewDimension::D2Array,
+                    _ => ViewDimension::D2,
+                };
                 let kind = BindingKind::StorageTexture {
                     format,
                     access: StorageAccess::WriteOnly,
-                    dimension: ViewDimension::D2,
+                    dimension,
                 };
                 (kind, ShaderStages::COMPUTE, TEXTURE_SLOTS)
             }
