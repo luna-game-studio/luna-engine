@@ -1102,6 +1102,10 @@ struct ForwardOut {
     @location(6) uv: vec2f,
     // The base-colour image the material names, `NO_TEXTURE` when it has none.
     @location(7) @interpolate(flat) base_color_tex: u32,
+    // The metal-roughness and emission images, `NO_TEXTURE` where the material has none. The normal
+    // image is left out: perturbing it needs a tangent frame, which a forward draw has to build from
+    // derivatives, and that is a different piece of work.
+    @location(8) @interpolate(flat) extra_tex: vec2u,
 }
 
 @vertex
@@ -1122,6 +1126,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             0.0,
             vec2f(0.0),
             NO_TEXTURE,
+            vec2u(NO_TEXTURE, NO_TEXTURE),
         );
     }
     let m = inst.world_from_local;
@@ -1144,6 +1149,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         material.distortion,
         vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
         material.base_color_tex,
+        vec2u(material.metal_rough_tex, material.emissive_tex),
     );
 }
 
@@ -1153,9 +1159,21 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // across itself instead of blending one flat colour. The derivatives are the screen-space ones
     // of the coordinates, which is what a forward draw can know.
     var base = in.color;
+    var emissive = in.emissive;
+    var metal_rough = in.metal_rough;
+    let ddx = dpdx(in.uv);
+    let ddy = dpdy(in.uv);
     if in.base_color_tex != NO_TEXTURE {
-        let texel = sample_material(in.base_color_tex, in.uv, dpdx(in.uv), dpdy(in.uv));
+        let texel = sample_material(in.base_color_tex, in.uv, ddx, ddy);
         base = vec4f(base.rgb * srgb_to_linear(texel.rgb), base.a * texel.a);
+    }
+    if in.extra_tex.x != NO_TEXTURE {
+        // glTF channels: roughness in green, metalness in blue.
+        let mr = sample_material(in.extra_tex.x, in.uv, ddx, ddy);
+        metal_rough = metal_rough * vec2f(mr.g, mr.b);
+    }
+    if in.extra_tex.y != NO_TEXTURE {
+        emissive *= srgb_to_linear(sample_material(in.extra_tex.y, in.uv, ddx, ddy).rgb);
     }
     // Towards the eye: the BRDF's specular takes the view direction with the surface's own facing.
     let v_dir = normalize(view.eye.xyz - in.world);
@@ -1179,7 +1197,7 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // are the sorted pass's job.
     // An unlit surface shows what it is made of and nothing of the scene's light.
     if in.unlit == 0u {
-        return vec4f(base.rgb + in.emissive, base.a);
+        return vec4f(base.rgb + emissive, base.a);
     }
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
         * view.ambient.w
@@ -1196,8 +1214,8 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
                 -normalize(view.sun_direction.xyz),
                 view.sun_colour.rgb,
                 base.rgb,
-                in.metal_rough.x,
-                in.metal_rough.y,
+                metal_rough.x,
+                metal_rough.y,
             );
     }
     // A transmitting surface shows the light that reached its far side, which no amount of shading
@@ -1227,11 +1245,11 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
             to_light / sqrt(d2),
             radiance,
             base.rgb,
-            in.metal_rough.x,
-            in.metal_rough.y,
+            metal_rough.x,
+            metal_rough.y,
         );
     }
-    return vec4f(color + in.emissive, base.a);
+    return vec4f(color + emissive, base.a);
 }
 "#;
 

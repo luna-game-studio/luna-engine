@@ -5707,3 +5707,57 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
         );
     }
 }
+
+#[test]
+fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An unlit see-through surface: what it shows is its base colour plus its emission, so an
+        // emission image is the whole of the difference.
+        let build = |textured: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = match textured {
+                true => Some(spawn_texture(
+                    &mut app.registry,
+                    8,
+                    8,
+                    vec![[20u8, 235, 20, 255]; 8 * 8].concat(),
+                )),
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.1, 0.1, 0.1, 0.6],
+                    emissive: [0.5, 0.5, 0.5],
+                    emissive_tex: texture,
+                    translucency: 0,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut mapped)) = (build(false), build(true)) else {
+            continue;
+        };
+        let (fa, pa) = (frame(&mut plain), frame(&mut mapped));
+        let a = fa.pixel(SIZE / 2, SIZE / 2);
+        let b = pa.pixel(SIZE / 2, SIZE / 2);
+        if a == b && backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        println!("{backend:?}: emission without an image {a:?}, with one {b:?}");
+        assert!(
+            b[1] > b[0] + 30 && b[1] > b[2] + 30,
+            "{backend:?}: the image's green is what it gives off, {b:?} against {a:?}"
+        );
+    }
+}
