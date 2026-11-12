@@ -1312,6 +1312,77 @@ fn sky_colour(direction: vec3f) -> vec3f {
 }
 "#;
 
+/// The sky prefiltered into a cube face: one texel of face `face` at the mip the destination view
+/// is, holding the sky averaged over the lobe that mip's roughness stands for.
+const SKY_PREFILTER: &str = r#"// The face's size in texels and how many mips the chain has: a face's mip is read back from the
+// view's dimensions, so these are what turn a size into a mip index.
+const SKY_FACE_SIZE: f32 = 32.0;
+const SKY_MIPS: u32 = 6u;
+// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
+const SKY_PREFILTER_TAPS: u32 = 16u;
+
+struct FaceIndex {
+    face: u32,
+    pad: vec3u,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var<storage, read> post: PostFx;
+// One record per face: which face this dispatch writes, and nothing else. A second uniform is not
+// available -- the bindless variant gives every uniform binding 0 of group 1.
+@group(0) @binding(3) var<storage, read> face: FaceIndex;
+@group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
+
+// A cube face's own basis: `face` 0..5 are +X, -X, +Y, -Y, +Z, -Z, and `uv` is a normalised
+// texel coordinate in [-1, 1] on that face.
+fn face_direction(index: u32, uv: vec2f) -> vec3f {
+    switch index {
+        case 0u: { return normalize(vec3f(1.0, -uv.y, -uv.x)); }
+        case 1u: { return normalize(vec3f(-1.0, -uv.y, uv.x)); }
+        case 2u: { return normalize(vec3f(uv.x, 1.0, uv.y)); }
+        case 3u: { return normalize(vec3f(uv.x, -1.0, -uv.y)); }
+        case 4u: { return normalize(vec3f(uv.x, -uv.y, 1.0)); }
+        default: { return normalize(vec3f(-uv.x, -uv.y, -1.0)); }
+    }
+}
+
+// The sky over a cone: `spread` 0 is the direction alone, and 1 averages a hemisphere, which is the
+// irradiance the coarsest mip carries.
+fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
+    if spread <= 0.0 {
+        return sky_colour(direction);
+    }
+    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(direction.y) > 0.9);
+    let t = normalize(cross(up, direction));
+    let b = cross(direction, t);
+    let cone = spread * spread;
+    var sum = vec3f(0.0);
+    for (var i = 0u; i < SKY_PREFILTER_TAPS; i++) {
+        // A golden-angle spiral spreads the taps evenly however few there are.
+        let a = f32(i) * 2.3999632;
+        let r = sqrt((f32(i) + 0.5) / f32(SKY_PREFILTER_TAPS)) * cone;
+        let d = normalize(direction + (t * cos(a) + b * sin(a)) * r);
+        sum += sky_colour(d);
+    }
+    return sum / f32(SKY_PREFILTER_TAPS);
+}
+
+@compute @workgroup_size(8, 8)
+fn sky_prefilter(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(dst);
+    if any(gid.xy >= size) {
+        return;
+    }
+    // The mip is the view's own size against the face's base size, so nothing has to carry it.
+    let mip = u32(round(log2(f32(SKY_FACE_SIZE) / f32(size.x))));
+    let uv = (vec2f(gid.xy) + 0.5) / f32(size.x) * 2.0 - 1.0;
+    let spread = f32(mip) / f32(SKY_MIPS - 1u);
+    let colour = sky_lobe(face_direction(face.face, uv), spread);
+    textureStore(dst, gid.xy, vec4f(colour, 1.0));
+}
+"#;
+
 /// The BRDF, pure arithmetic with nothing bound, so the forward pass can shade without binding the
 /// light list the shading model needs.
 const SHADE: &str = r#"// Which cascade shades a point, and where in the last share of that cascade's range it sits: 0
@@ -3444,6 +3515,7 @@ const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
+const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
@@ -3470,7 +3542,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 34] = [
+const ALL_PARTS: [&[&str]; 35] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -3505,6 +3577,7 @@ const ALL_PARTS: [&[&str]; 34] = [
     SSR_ADD_PARTS,
     SSR_RESOLVE_PARTS,
     UPSCALE_PARTS,
+    SKY_PREFILTER_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -3656,6 +3729,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("lighting_shadowed", lighting_shadowed(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
         ("ui", ui(v)),
+        ("sky_prefilter", variant(v, SKY_PREFILTER_PARTS)),
     ]
 }
 
