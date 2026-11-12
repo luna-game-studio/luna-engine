@@ -232,6 +232,23 @@ component! {
 }
 
 component! {
+    /// A sphere in the world that records what its surroundings look like, so a reflection can be
+    /// taken from it instead of from the sky. Its [`Transform`] places it: the translation is the
+    /// centre and the largest scale component its radius.
+    ///
+    /// `color` is the radiance the probe carries; the capture that fills one from the scene is not
+    /// built yet, so a probe is what its `color` says it is. `blend` is how much of the radius
+    /// fades into a neighbour -- at 0 the probe holds its value up to its edge, and past 0 the last
+    /// `blend` of the radius mixes it with whatever else reaches the point, so a chain of probes has
+    /// no seam between them.
+    #[derive(Default)]
+    pub struct Probe {
+        pub color: [f32; 4],
+        pub blend: f32,
+    }
+}
+
+component! {
     /// A list of materials for meshes whose clusters use several material slots: an instance
     /// whose `MeshInstance.material` is this entity draws cluster slot `s` with `materials[s]`
     /// (none: the default material). An entity holding it is a list even when it also holds a

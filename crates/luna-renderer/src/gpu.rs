@@ -31,10 +31,10 @@ use crate::textures::{
     write_levels,
 };
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
-use crate::views::{DecalGpu, LightGpu, SceneLights};
+use crate::views::{DecalGpu, LightGpu, ProbeGpu, SceneLights};
 use crate::{
     Camera, DebugView, Decal, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
-    PIXELS_BLOB, PostFxSettings, RENDERER, RenderSettings, RendererConfig, Texture,
+    PIXELS_BLOB, PostFxSettings, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -280,6 +280,7 @@ struct Buffers {
     instances: GpuBuffer,
     lights: GpuBuffer,
     decals: GpuBuffer,
+    probes: GpuBuffer,
     materials: GpuBuffer,
 }
 
@@ -1447,6 +1448,8 @@ impl Pipelines {
                         sample_type: SampleType::UnfilterableFloat,
                         dimension: ViewDimension::D2Array,
                     },
+                    // The probes a surface may stand in.
+                    READ,
                 ],
             )?,
             ssr_add: compute(
@@ -1906,6 +1909,14 @@ fn scene_shadow_view(
 }
 
 /// Every decal with the pose that places it.
+fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)> {
+    let mut found = vec![];
+    registry
+        .query::<(&GlobalTransform, &Probe)>()
+        .for_each(registry, |(pose, probe)| found.push((*pose, *probe)));
+    found
+}
+
 fn decals_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Decal)> {
     let mut found = vec![];
     registry
@@ -2359,6 +2370,7 @@ impl Gpu {
             instances: buffer(0, storage)?,
             lights: buffer(0, storage)?,
             decals: buffer(0, storage)?,
+            probes: buffer(0, storage)?,
             materials: buffer(0, storage)?,
         };
         Ok(Gpu {
@@ -3519,6 +3531,16 @@ impl Gpu {
                 .decals
                 .write(&mut self.device, bytemuck::cast_slice(&decals))?;
         }
+        // Probes are few too, and a reflection that finds one needs it this frame.
+        let mut probes = vec![];
+        for (pose, probe) in probes_of(registry) {
+            probes.push(ProbeGpu::of(&pose, &probe));
+        }
+        if !probes.is_empty() {
+            self.buffers
+                .probes
+                .write(&mut self.device, bytemuck::cast_slice(&probes))?;
+        }
         let sun = lights.first().filter(|l| l.is_directional());
         let sun_light = sun.map(|l| {
             (
@@ -4063,6 +4085,7 @@ impl Gpu {
             meshes: b.meshes.import(&mut g, "meshes"),
             lights: b.lights.import(&mut g, "lights"),
             decals: b.decals.import(&mut g, "decals"),
+            probes: b.probes.import(&mut g, "probes"),
             materials: b.materials.import(&mut g, "materials"),
         };
         let mut imports = Imports::default();
@@ -4187,6 +4210,7 @@ impl Gpu {
             meshes,
             lights,
             decals,
+            probes,
             materials,
         } = *scene;
         let view = state.view.import(g, "view");
@@ -5138,6 +5162,7 @@ impl Gpu {
                 .texture(found, Access::StorageWrite(CS))
                 .buffer(lights, Access::StorageRead(CS))
                 .texture(sky_faces, Access::Sampled(CS))
+                .buffer(probes, Access::StorageRead(CS))
                 .record(move |ctx| {
                     let mut res = buffers(ctx, &[view]);
                     res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -5153,6 +5178,7 @@ impl Gpu {
                         ViewDimension::D2Array,
                         TextureRange::ALL,
                     )?));
+                    res.push(BindingResource::whole(ctx.buffer(probes)));
                     ctx.push(Command::SetComputePipeline(p.ssr.1));
                     binder.bind(ctx, p.ssr.0, &res)?;
                     ctx.push(Command::Dispatch { x, y, z: 1 });
@@ -5656,6 +5682,7 @@ struct Scene {
     meshes: BufferId,
     lights: BufferId,
     decals: BufferId,
+    probes: BufferId,
     materials: BufferId,
 }
 

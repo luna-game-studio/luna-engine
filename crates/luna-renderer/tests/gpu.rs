@@ -3683,6 +3683,77 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
 }
 
 #[test]
+fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same mirror sphere twice, once with a red probe around it. A reflection that finds
+        // the probe takes its radiance; one that finds nothing takes the sky, which is not red.
+        let mean = |probe: Option<[f32; 4]>| {
+            let material = Material {
+                base_color: [0.1, 0.1, 0.1, 1.0],
+                metallic: 1.0,
+                roughness: 0.0,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            if let Some(color) = probe {
+                let e = app.registry.spawn((Transform {
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    // Wide enough to hold the whole scene, with blend 1 so the middle is all probe.
+                    scale: [30.0, 30.0, 30.0],
+                },));
+                app.registry.insert(e, (Probe { color, blend: 1.0 },));
+            }
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+                fx.sky_sun = 0.0;
+            });
+            // The reflection buffer itself, so the sky behind the ball is not in the reading.
+            set(&mut app, |s| s.debug_view = 6);
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            let (mut r, mut b, mut n) = (0u64, 0u64, 0u64);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let p = frame.pixel(x, y);
+                    if p[0] as u32 + p[1] as u32 + p[2] as u32 == 0 {
+                        continue;
+                    }
+                    r += p[0] as u64;
+                    b += p[2] as u64;
+                    n += 1;
+                }
+            }
+            Some((r / n.max(1), b / n.max(1), n))
+        };
+        let (sky, probe) = match (mean(None), mean(Some([1.0, 0.0, 0.0, 1.0]))) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        println!(
+            "{backend:?}: sky reflection is r{} b{} over {} pixels, probe is r{} b{}",
+            sky.0, sky.1, sky.2, probe.0, probe.1
+        );
+        assert!(sky.2 > 0, "{backend:?}: nothing was reflected at all");
+        assert!(
+            probe.0 > sky.0 + 4 && probe.1 < probe.0,
+            "{backend:?}: the probe's red does not reach the reflection"
+        );
+    }
+}
+
+#[test]
 fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
     let _gpu = one_at_a_time();
     for backend in backends() {

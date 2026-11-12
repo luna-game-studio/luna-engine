@@ -1897,6 +1897,14 @@ const SSR: &str = r#"
 @group(0) @binding(6) var reflected: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<storage, read> lights: array<Light>;
 
+// A sphere that carries an environment: xyz its centre, w its radius, rgb the radiance it carries
+// and a how much of the radius fades into a neighbour.
+struct Probe {
+    centre: vec4f,
+    color: vec4f,
+}
+@group(0) @binding(9) var<storage, read> probes: array<Probe>;
+
 const SSR_STEPS: u32 = 24u;
 // A ray that passes behind a surface closer than this (in world units) has crossed it.
 const SSR_THICKNESS: f32 = 0.6;
@@ -2014,7 +2022,30 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         // the mip its roughness stands for, so a mirror keeps the sun and a satin finish only the
         // glow around it.
         let lod = u32(round(rough * f32(SKY_MIPS - 1u)));
-        hit = sky_radiance(ray, lod);
+        var env = sky_radiance(ray, lod);
+        // A probe the surface stands in has measured what is around it, which the sky cannot know:
+        // take it, mixed by how much of it there is. The rule here is the one `probe_environment`
+        // in `views.rs` carries, and that one is the version the tests measure.
+        var sum = vec3f(0.0);
+        var total = 0.0;
+        var coverage = 0.0;
+        for (var i = 0u; i < arrayLength(&probes); i++) {
+            let p = probes[i];
+            let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
+            if d >= 1.0 {
+                continue;
+            }
+            let band = max(p.color.w, 1e-4);
+            let edge = clamp((1.0 - d) / band, 0.0, 1.0);
+            let weight = edge * edge;
+            sum += p.color.rgb * weight;
+            total += weight;
+            coverage = max(coverage, weight);
+        }
+        if total > 0.0 {
+            env = mix(env, sum / total, coverage);
+        }
+        hit = env;
     }
     // Fresnel: a surface facing the eye reflects little, a grazing one reflects a lot. The ray's
     // own length fades it out, so a reflection does not reach across the whole scene.

@@ -9,7 +9,7 @@ use glam::Vec3;
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::{Camera, Decal, DirectionalLight, PointLight};
+use crate::{Camera, Decal, DirectionalLight, PointLight, Probe};
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
@@ -52,6 +52,75 @@ impl DecalGpu {
             ],
         }
     }
+}
+
+/// A sphere that carries an environment, as the reflection pass reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct ProbeGpu {
+    /// xyz the centre, w the radius.
+    pub centre: [f32; 4],
+    /// rgb the radiance it carries, a how much of the radius fades into a neighbour.
+    pub color: [f32; 4],
+}
+
+impl ProbeGpu {
+    pub fn of(pose: &GlobalTransform, probe: &Probe) -> Self {
+        let (scale, _, translation) = pose.to_scale_rotation_translation();
+        ProbeGpu {
+            centre: [
+                translation.x,
+                translation.y,
+                translation.z,
+                scale.max_element().abs().max(1e-4),
+            ],
+            color: [
+                probe.color[0],
+                probe.color[1],
+                probe.color[2],
+                probe.blend.clamp(0.0, 1.0),
+            ],
+        }
+    }
+}
+
+/// The environment a point sees from the probes around it: the colour, and how much of it there is
+/// against the sky it fades into. `None` outside every probe, where a reflection has only the sky.
+///
+/// A probe's weight is full at its centre and falls to zero at its radius, and `blend` narrows the
+/// part of that fall which does the mixing. The coverage is the largest weight, so a reflection that
+/// mixes the result with the sky sees a probe fade into it at the radius instead of stopping at it.
+///
+/// This is the reference the reflection shader mirrors. The shader cannot call it, so its own copy
+/// is what a frame runs and nothing checks the two agree -- which is why this one is kept and
+/// measured: the properties below are stated once, precisely, against code that can be tested.
+#[cfg(test)]
+pub(crate) fn probe_environment(probes: &[ProbeGpu], point: Vec3) -> Option<([f32; 3], f32)> {
+    let mut sum = Vec3::ZERO;
+    let mut total = 0.0f32;
+    let mut coverage = 0.0f32;
+    for p in probes {
+        let centre = Vec3::new(p.centre[0], p.centre[1], p.centre[2]);
+        let radius = p.centre[3].max(1e-4);
+        let d = (point - centre).length() / radius;
+        if d >= 1.0 {
+            continue;
+        }
+        let band = p.color[3].max(1e-4);
+        let edge = ((1.0 - d) / band).clamp(0.0, 1.0);
+        let weight = edge * edge;
+        if weight <= 0.0 {
+            continue;
+        }
+        sum += Vec3::new(p.color[0], p.color[1], p.color[2]) * weight;
+        total += weight;
+        coverage = coverage.max(weight);
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    let mixed = sum / total;
+    Some(([mixed.x, mixed.y, mixed.z], coverage))
 }
 
 impl LightGpu {
@@ -274,5 +343,83 @@ mod tests {
         l.take_dirty();
         l.set((e(2), Kind::Lamp), light(false, 2.0));
         assert!(l.take_dirty().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    fn probe(at: [f32; 3], radius: f32, colour: [f32; 3], blend: f32) -> ProbeGpu {
+        ProbeGpu {
+            centre: [at[0], at[1], at[2], radius],
+            color: [colour[0], colour[1], colour[2], blend],
+        }
+    }
+
+    /// What a reflection shows: the probe's colour where it is, faded towards the sky as the
+    /// coverage falls, so the result is continuous across the probe's own radius.
+    fn reflected(probes: &[ProbeGpu], point: Vec3, sky: [f32; 3]) -> [f32; 3] {
+        match probe_environment(probes, point) {
+            None => sky,
+            Some((c, w)) => [
+                c[0] * w + sky[0] * (1.0 - w),
+                c[1] * w + sky[1] * (1.0 - w),
+                c[2] * w + sky[2] * (1.0 - w),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_point_outside_every_probe_has_only_the_sky() {
+        let probes = [probe([0.0, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0], 1.0)];
+        assert_eq!(probe_environment(&probes, Vec3::new(2.0, 0.0, 0.0)), None);
+        assert_eq!(probe_environment(&[], Vec3::ZERO), None);
+    }
+
+    #[test]
+    fn a_point_at_a_probes_centre_takes_its_colour_whole() {
+        let probes = [probe([0.0, 0.0, 0.0], 1.0, [0.2, 0.4, 0.6], 0.5)];
+        let (colour, coverage) = probe_environment(&probes, Vec3::ZERO).unwrap();
+        assert!((colour[2] - 0.6).abs() < 1e-5, "{colour:?}");
+        assert!((coverage - 1.0).abs() < 1e-5, "{coverage}");
+    }
+
+    #[test]
+    fn two_probes_meeting_blend_across_the_boundary_between_them() {
+        // Red and blue a radius apart, so their spheres overlap and the midpoint is inside both.
+        let probes = [
+            probe([-0.5, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0], 1.0),
+            probe([0.5, 0.0, 0.0], 1.0, [0.0, 0.0, 1.0], 1.0),
+        ];
+        let (middle, _) = probe_environment(&probes, Vec3::ZERO).unwrap();
+        assert!(
+            middle[0] > 0.4 && middle[2] > 0.4,
+            "{middle:?} is not a mix"
+        );
+        let (near_red, _) = probe_environment(&probes, Vec3::new(-0.9, 0.0, 0.0)).unwrap();
+        assert!(near_red[0] > 0.9 && near_red[2] < 0.1, "{near_red:?}");
+    }
+
+    #[test]
+    fn a_probe_fades_into_the_sky_at_its_radius_without_a_step() {
+        // Walking out through the radius, the reflection goes from the probe's colour to the sky's
+        // in small increments. Without the blend band the coverage drops from one to zero between
+        // two samples, and the sphere has a hard edge against the sky. The walk has to cross the
+        // radius: an earlier version stopped at 0.9 of it and passed with no blend band at all.
+        let probes = [probe([0.0, 0.0, 0.0], 1.0, [1.0, 1.0, 1.0], 1.0)];
+        let sky = [0.0, 0.0, 0.0];
+        let mut last = reflected(&probes, Vec3::ZERO, sky)[0];
+        let mut biggest = 0.0f32;
+        for i in 0..=400u16 {
+            let d = 1.05 * f32::from(i) / 400.0;
+            let now = reflected(&probes, Vec3::new(d, 0.0, 0.0), sky)[0];
+            biggest = biggest.max((now - last).abs());
+            last = now;
+        }
+        assert!(
+            biggest < 0.05,
+            "the reflection steps by {biggest} at the radius"
+        );
     }
 }
