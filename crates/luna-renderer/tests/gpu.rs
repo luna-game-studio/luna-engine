@@ -5509,3 +5509,67 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
         );
     }
 }
+
+#[test]
+fn the_light_complexity_view_rises_where_more_lights_reach() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same scene with one lamp reaching the ball and with three. The view paints how many
+        // lights reach each pixel, so the average over the ball rises with the count -- and it is
+        // not the shading, because nothing about the lights themselves changes.
+        let build = |lamps: usize| -> Option<App> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.9, 0.9, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            for i in 0..lamps {
+                let x = (i as f32 - 1.0) * 1.2;
+                let e = app
+                    .registry
+                    .spawn((Transform::from_translation([x, 0.5, 2.5]),));
+                app.registry.insert(
+                    e,
+                    (PointLight {
+                        color: [1.0, 0.9, 0.8],
+                        intensity: 12.0,
+                        range: 8.0,
+                    },),
+                );
+            }
+            set(&mut app, |s| {
+                s.debug_view = DebugView::LightComplexity as u32;
+            });
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let brightness = |lamps: usize| -> Option<u32> {
+            let mut app = build(lamps)?;
+            let image = frame(&mut app);
+            let mut sum = 0u32;
+            for y in (SIZE / 3)..(2 * SIZE / 3) {
+                for x in (SIZE / 3)..(2 * SIZE / 3) {
+                    sum += luminance(image.pixel(x, y));
+                }
+            }
+            Some(sum)
+        };
+        let (Some(one), Some(three)) = (brightness(1), brightness(3)) else {
+            continue;
+        };
+        println!("{backend:?}: one lamp reads {one}, three read {three}");
+        assert!(
+            three > one,
+            "{backend:?}: more lights reach the ball, {three} against {one}"
+        );
+    }
+}

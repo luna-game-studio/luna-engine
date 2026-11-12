@@ -353,10 +353,13 @@ pub enum DebugView {
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
     Fog = 10,
+    /// How many lights reach each pixel, as a ramp from black through red and green to white: the
+    /// shading runs one loop over every light, so this is what a pixel pays for.
+    LightComplexity = 11,
 }
 
 impl DebugView {
-    pub const ALL: [DebugView; 9] = [
+    pub const ALL: [DebugView; 12] = [
         DebugView::Lit,
         DebugView::Albedo,
         DebugView::Normal,
@@ -366,6 +369,9 @@ impl DebugView {
         DebugView::Reflections,
         DebugView::Cascades,
         DebugView::Depth,
+        DebugView::Sky,
+        DebugView::Fog,
+        DebugView::LightComplexity,
     ];
 
     pub fn name(self) -> &'static str {
@@ -381,6 +387,7 @@ impl DebugView {
             DebugView::Depth => "depth",
             DebugView::Sky => "sky",
             DebugView::Fog => "fog",
+            DebugView::LightComplexity => "light complexity",
         }
     }
 

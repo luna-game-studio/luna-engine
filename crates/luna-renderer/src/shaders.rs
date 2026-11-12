@@ -1730,6 +1730,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
+    // How many lights reach this pixel: the loop below runs over every light, so this is the work a
+    // pixel pays for rather than a quantity it is shaded by.
+    var reaching = 0u;
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
         if light.position.w == 0.0 {
@@ -1737,13 +1740,18 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             if i == 0u {
                 visible = light_visibility(position, n);
             }
+            reaching += 1u;
             color += visible * shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
         } else {
             let to_light = light.position.xyz - position;
             let d2 = max(dot(to_light, to_light), 1e-4);
             let range = light.color.w;
             let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
+            let cone = spot_cone(light, to_light);
+            if window > 0.0 && cone > 0.0 {
+                reaching += 1u;
+            }
+            let radiance = light.color.rgb * window * window / d2 * cone;
             color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a);
         }
     }
@@ -1792,6 +1800,14 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         if view.counts.z == 10u {
             color = lit;
         }
+    }
+    // The count as a ramp, so a pixel no light reaches is black and a crowded one is white.
+    if view.counts.z == 11u {
+        // Out of a fixed eight rather than out of the lights there are: a scene where every light
+        // reaches every pixel would otherwise read the same however many lights it has.
+        let level = clamp(f32(reaching) / 8.0, 0.0, 1.0);
+        color = vec3f(level * 2.0, level * 2.0 - 1.0, level * 2.0 - 2.0);
+        color = clamp(color, vec3f(0.0), vec3f(1.0));
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }
