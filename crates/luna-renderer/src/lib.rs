@@ -299,6 +299,9 @@ pub enum DebugView {
     Cascades = 7,
     /// The scene's depth, brightest nearest the eye and black where nothing was drawn.
     Depth = 8,
+    /// The prefiltered sky: the left half of the frame is its finest mip, the sky itself, and the
+    /// right half its coarsest, the irradiance over pi.
+    Sky = 9,
 }
 
 impl DebugView {
@@ -325,6 +328,7 @@ impl DebugView {
             DebugView::Reflections => "reflections",
             DebugView::Cascades => "cascades",
             DebugView::Depth => "depth",
+            DebugView::Sky => "sky",
         }
     }
 
