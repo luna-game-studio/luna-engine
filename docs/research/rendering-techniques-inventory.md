@@ -118,14 +118,17 @@ The list above stops where the first map did. Since then, in the order it landed
 
 What that leaves at **partly** rather than **yes**, and why: **no capture of a probe from the
 scene**, though a `Probe` carries an environment and a reflection takes the one it stands in; no
-lightmaps or DDGI; no point or spot shadows; no MSAA or SMAA; no volumetric fog; and no decal
-texture. Nothing is left at **no**, and the prefiltered sky closed the gap that used to be the
+DDGI, though a `Material` takes a baked lightmap; **no point light shadows** (a spot light's cone does cast one, on the first
+spot light only); no MSAA or SMAA; no volumetric fog; and no decal texture. Static shadow caching
+and distance-field shadows are absent too, so a still scene's cascades are redrawn every frame. Nothing is left at **no**, and the prefiltered sky closed the gap that used to be the
 largest single one — the ambient term and the reflection fallback both read it now.
 
-Transparency sorts: two surfaces take their slice from the cluster they are in, so a pair whose
-clusters differ in depth draws back to front and a pair inside one cluster resolves in the order the
-culling pass appended them. That last case is the same position Flax takes -- its translucency sorts
-per object, not per triangle -- so it is a limit rather than a gap.
+Transparency sorts: a surface takes a slice from its depth, and a compute pass then puts each
+slice's entries in depth order, ranking every entry by how many of the slice's own entries sort
+before it, so the order comes from the data rather than from the atomics and a scene draws the same
+twice. Two surfaces closer together than one slice of 256 still blend in the order the ranking
+gives them, which is a total order, so the result is stable however close they are. What is not
+there is a per-triangle sort; that matches Flax, whose translucency sorts per object.
 
 ## What is deliberately not taken, and what each waits for
 
