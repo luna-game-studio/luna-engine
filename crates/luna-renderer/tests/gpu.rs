@@ -3538,9 +3538,10 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
 
 // A slice is chosen from a cluster's centre, so a cluster whose triangles span a range of depth is
 // one slice, and two surfaces inside one slice resolve in the order the culling pass appended them.
-// What the two arrangements show is that the order does not follow depth at all: the blue ball loses
-// the pixel whichever side it is put on, so it is drawn first both times. Which part of the slice
-// value causes that is what the ticket is for.
+// The two balls are 3.5 and 4.5 from the camera, which reverse-Z puts 0.0064 apart while a slice is
+// 0.0039 wide, so the order does follow depth -- by about one and a half slices. That is too little
+// to win the pixel, because the depth is taken from the cluster's cull sphere, whose centre sits
+// inside the mesh, so most of the resolution is spent on a point that is not the surface.
 #[test]
 #[ignore = "a slice comes from a cluster's centre, so these two still share one: #265"]
 fn the_nearer_transparent_surface_blends_over_the_farther_one() {
