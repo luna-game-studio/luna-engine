@@ -6146,3 +6146,70 @@ fn a_spot_light_casts_a_shadow() {
         );
     }
 }
+
+#[test]
+fn far_transparency_blends_in_the_right_order() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two see-through balls twenty metres out, the blue one nearer the camera. Slicing on
+        // reverse-Z depth alone put everything past 12.8 m in one unordered slice, so the two
+        // blended in whichever order the gather's atomics produced. Four runs: the answer has to be
+        // the same every time as well as right.
+        let mut readings = vec![];
+        for _ in 0..4 {
+            let mut app = new_app(backend, SIZE).unwrap();
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [1.0, 0.0, 0.0, 0.5],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::from_translation([0.0, 0.0, -24.0]),
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            // The same mesh again, a metre nearer, with its own see-through material.
+            let blue = app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 1.0, 0.5],
+                roughness: 0.9,
+                ..Material::default()
+            },));
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, -23.0]),
+                MeshInstance {
+                    mesh,
+                    material: Some(blue),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            readings.push(center(&frame(&mut app)));
+        }
+        println!("{backend:?}: far pair {readings:?}");
+        // The glass is drawn by the forward pass, which draws nothing on Vulkan (#292).
+        if backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        // The nearer ball is blue, so blue has to dominate: blending the other way would leave red
+        // the brighter of the two. And every run has to agree, which is what slicing on the raw
+        // reverse-Z depth could not do once the pair was past the last slice boundary.
+        for r in &readings {
+            assert!(
+                r[2] > r[0] + 40,
+                "{backend:?}: the nearer blue glass has the last word, {r:?}"
+            );
+        }
+        assert!(
+            readings.windows(2).all(|w| w[0] == w[1]),
+            "{backend:?}: the same scene draws the same twice, {readings:?}"
+        );
+    }
+}

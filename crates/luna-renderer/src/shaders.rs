@@ -857,8 +857,13 @@ fn gather_slot(slot: u32, lane: u32) {
     // depth orders its triangles as well as measuring them one by one would.
     let centre = inst.world_from_local * vec4f(clusters[v.y].cull_sphere.xyz, 1.0);
     let clip = view.clip_from_world * centre;
+    // Reverse-Z makes depth `near / distance`, so slicing on it straight would spend 255 of the
+    // 256 slices on the first 12.8 m and leave everything past that in one unordered slice. The
+    // fourth root is still monotonic -- order is what slicing is for -- but spreads the slices over
+    // the distances a scene actually has.
     let depth = clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0);
-    let bucket = min(u32(depth * f32(TRANSPARENT_BUCKETS)), TRANSPARENT_BUCKETS - 1u);
+    let spread = pow(depth, 0.25);
+    let bucket = min(u32(spread * f32(TRANSPARENT_BUCKETS)), TRANSPARENT_BUCKETS - 1u);
     let at = atomicAdd(&transparent_args[4u * TRANSPARENT_BUCKETS + bucket], 1u);
     if at >= TRANSPARENT_CAPACITY {
         return;
