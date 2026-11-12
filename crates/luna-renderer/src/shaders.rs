@@ -4041,6 +4041,36 @@ mod tests {
     }
 
     #[test]
+    fn the_sky_prefilter_face_has_exactly_the_mips_it_declares() {
+        // The prefilter reads a face's mip back out of the destination view's own dimensions
+        // (`log2(SKY_FACE_SIZE / size)`), which only gives a correct index while the chain really
+        // has SKY_MIPS levels: a face of 32 texels has 32, 16, 8, 4, 2 and 1, which is 6. If either
+        // number moved alone the widest mip would stop being the irradiance and the narrowest would
+        // stop being the sky, neither of which fails loudly.
+        let number = |name: &str| -> f32 {
+            let line = SKY_PREFILTER
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("const {name}")))
+                .unwrap_or_else(|| panic!("the prefilter declares no {name}"));
+            let value = line.split('=').nth(1).unwrap().trim();
+            value
+                .trim_end_matches(';')
+                .trim_end_matches('u')
+                .trim_end_matches(".0")
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} is not a number: {line}"))
+        };
+        let size = number("SKY_FACE_SIZE");
+        let mips = number("SKY_MIPS");
+        assert_eq!(
+            mips,
+            size.log2() + 1.0,
+            "a face of {size} texels has {} mips, not {mips}",
+            size.log2() + 1.0
+        );
+    }
+
+    #[test]
     fn every_storage_binding_fits_in_the_smallest_buffer_the_renderer_makes() {
         for (name, shader) in all(Variant::Portable) {
             let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
