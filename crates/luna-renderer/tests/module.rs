@@ -359,8 +359,8 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
     .chain(hzb("next_hzb"))
     .chain(names(&[
         "material_resolve",
-        "lighting",
         "sky_prefilter",
+        "lighting",
         "tonemap",
     ]))
     .collect();
@@ -385,8 +385,8 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
             "expand",
             "raster",
             "material_resolve",
-            "lighting",
             "sky_prefilter",
+            "lighting",
             "tonemap"
         ]
     );
@@ -639,10 +639,8 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     let passes = live_passes(&mut few);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("strands"), at("lighting") + 1);
-    // The prefiltered sky is built between the strands and the tonemap: it reads the view and the
-    // lights and nothing else the frame produces after lighting.
-    assert_eq!(at("sky_prefilter"), at("strands") + 1);
-    assert_eq!(at("tonemap"), at("sky_prefilter") + 1);
+    // The prefiltered sky is built before the lighting pass, which is what lets lighting read it.
+    assert_eq!(at("sky_prefilter"), at("lighting") - 1);
     assert_eq!(commands(&mut few), commands(&mut many));
     assert!(commands(&mut few) > commands(&mut plain));
     let s = stats(&mut many);
@@ -741,7 +739,9 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
     let passes = live_passes(&mut few);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("dynamic_meshes"), at("material_resolve") + 1);
-    assert_eq!(at("lighting"), at("dynamic_meshes") + 1);
+    // The prefiltered sky is built between the dynamic meshes and the lighting that reads it.
+    assert_eq!(at("sky_prefilter"), at("dynamic_meshes") + 1);
+    assert_eq!(at("lighting"), at("sky_prefilter") + 1);
     assert_eq!(commands(&mut few), commands(&mut many));
     assert!(commands(&mut few) > commands(&mut plain));
     let s = stats(&mut many);
@@ -834,7 +834,10 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
     app.update();
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
-    assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
+    // The overlay's shadow, then the prefiltered sky, then lighting: the prefilter reads only the
+    // view and the lights, so it may sit between the two.
+    assert_eq!(at("debug_shadow") + 1, at("sky_prefilter"), "{passes:?}");
+    assert_eq!(at("sky_prefilter") + 1, at("lighting"), "{passes:?}");
     // A batch draw casts too; without sets the frame is the plain frame again.
     let batch = spawn_debug_batch(
         &mut app.registry,
