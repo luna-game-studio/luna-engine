@@ -114,7 +114,7 @@ summary = "A mesh asset; its geometry is the entity's `luna-renderer::mesh` blob
 
 [entry luna-renderer::Material kind=component]
 summary = "Surface parameters and textures (Texture entities) for clusters drawn with this material entity."
-details = "`base_color` is linear rgba and its alpha decides which path draws the surface: at 1.0 it is opaque and the deferred passes shade it, below that it is see-through and the forward pass blends it over the frame in depth order. `metallic` and `roughness` feed the BRDF, and `roughness` also widens the reflection lobe. `emissive` is added after shading and is not lit. `base_color_tex`, `normal_tex` and `metal_rough_tex` name `Texture` entities that multiply or replace those parameters, a missing one meaning the parameter is used as written. `translucency` only affects a see-through surface: 0 shows the fragment's base colour and emissive and nothing the scene contributes, so it looks like a glow or a stained-glass window in its own colour; 1 lights it by every light and the sky, taking the sun's cascaded shadow and each point light's falloff the way an opaque surface does."
+details = "`base_color` is linear rgba and its alpha decides which path draws the surface: at 1.0 it is opaque and the deferred passes shade it, below that it is see-through and the forward pass blends it over the frame in depth order. `metallic` and `roughness` feed the BRDF, and `roughness` also widens the reflection lobe. `emissive` is added after shading and is not lit. `base_color_tex`, `normal_tex`, `metal_rough_tex` and `emissive_tex` name `Texture` entities that multiply or replace those parameters, a missing one meaning the parameter is used as written. `translucency` only affects a see-through surface: 0 shows the fragment's base colour and emissive and nothing the scene contributes, so it looks like a glow or a stained-glass window in its own colour; 1 lights it by every light and the sky, taking the sun's cascaded shadow and each point light's falloff the way an opaque surface does."
 fields = [
     {name = base_color, type = "f32[4]"},
     {name = metallic, type = f32},
@@ -124,6 +124,7 @@ fields = [
     {name = normal_tex, type = entity},
     {name = metal_rough_tex, type = entity},
     {name = lightmap_tex, type = entity},
+    {name = emissive_tex, type = entity},
     {name = translucency, type = u32},
 ]
 

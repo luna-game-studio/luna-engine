@@ -3,7 +3,8 @@
 ship.gltf with its buffer ship.bin, and ship.glb holding the same document with the buffer
 embedded. Both name the external image flag.png. Two meshes (`hull` with two primitives in two
 materials, `mast`), two materials, two images embedded in the buffer and one external, a camera,
-a sun, a lamp and a node tree with a duplicate and an unnamed node. Run from this directory.
+a sun, a lamp, a spot light and a node tree with a duplicate and an unnamed node. Run from this
+directory.
 """
 
 import io
@@ -72,11 +73,13 @@ doc = {
                 {"name": "sun", "type": "directional", "color": [1, 0.9, 0.8], "intensity": 3},
                 {"name": "lamp", "type": "point", "color": [1, 0.5, 0.25], "intensity": 20,
                  "range": 5},
+                {"name": "torch", "type": "spot", "color": [0.25, 1, 0.5], "intensity": 30,
+                 "range": 7, "spot": {"innerConeAngle": 0.2, "outerConeAngle": 0.6}},
             ]
         }
     },
     "scene": 0,
-    "scenes": [{"nodes": [0, 3, 5, 6, 7]}],
+    "scenes": [{"nodes": [0, 3, 5, 6, 7, 8]}],
     "nodes": [
         {"name": "hull", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2]},
         {"name": "mast", "mesh": 1, "translation": [0, 2, 0]},
@@ -88,6 +91,8 @@ doc = {
          "extensions": {"KHR_lights_punctual": {"light": 0}}},
         {"name": "lamp", "translation": [2, 3, 0],
          "extensions": {"KHR_lights_punctual": {"light": 1}}},
+        {"name": "torch", "translation": [0, 3, 4],
+         "extensions": {"KHR_lights_punctual": {"light": 2}}},
     ],
     "cameras": [{"type": "perspective",
                  "perspective": {"yfov": 0.8, "znear": 0.05, "zfar": 100, "aspectRatio": 1.5}}],
@@ -102,6 +107,7 @@ doc = {
                                   "baseColorTexture": {"index": 0},
                                   "metallicFactor": 0.1, "roughnessFactor": 0.35}},
         {"name": "flag", "emissiveFactor": [0.5, 0, 0],
+         "emissiveTexture": {"index": 2},
          "pbrMetallicRoughness": {"baseColorTexture": {"index": 2},
                                   "metallicFactor": 0, "roughnessFactor": 0.8}},
     ],

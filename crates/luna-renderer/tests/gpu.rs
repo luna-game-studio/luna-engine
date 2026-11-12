@@ -1566,6 +1566,7 @@ const RED_MATERIAL: Material = Material {
     normal_tex: None,
     metal_rough_tex: None,
     lightmap_tex: None,
+    emissive_tex: None,
     translucency: 1,
     distortion: 0.0,
 };
@@ -5570,6 +5571,83 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
         assert!(
             three > one,
             "{backend:?}: more lights reach the ball, {three} against {one}"
+        );
+    }
+}
+
+#[test]
+fn an_emissive_image_varies_what_a_surface_gives_off() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A surface with a dark emission and an image that is bright green on its left half and
+        // black on its right. The emission is added after shading and is not lit, so the two halves
+        // of the ball differ by exactly what the image carries.
+        let build = |image: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let half = |x: usize| -> [u8; 4] {
+                match x < 4 {
+                    true => [0, 255, 0, 255],
+                    false => [0, 0, 0, 255],
+                }
+            };
+            let texture = match image {
+                true => {
+                    let mut pixels = Vec::with_capacity(8 * 8 * 4);
+                    for _ in 0..8 {
+                        for x in 0..8 {
+                            pixels.extend_from_slice(&half(x));
+                        }
+                    }
+                    Some(spawn_texture(&mut app.registry, 8, 8, pixels))
+                }
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.0, 0.0, 0.0, 1.0],
+                    emissive: [0.4, 0.4, 0.4],
+                    emissive_tex: texture,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut flat), Some(mut painted)) = (build(false), build(true)) else {
+            continue;
+        };
+        let (fa, pa) = (frame(&mut flat), frame(&mut painted));
+        // Which part of the ball the image's green lands on depends on the sphere's own texture
+        // coordinates, so the reading is taken over the frame: the greenest pixel there is, with
+        // the image and without it.
+        let greenest = |image: &Image| -> i32 {
+            (0..SIZE)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let p = image.pixel(x, y);
+                    p[1] as i32 - (p[0] as i32 + p[2] as i32) / 2
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let (before, after) = (greenest(&fa), greenest(&pa));
+        println!(
+            "{backend:?}: the greenest pixel is {before} without an image and {after} with one"
+        );
+        assert!(
+            after > before + 60,
+            "{backend:?}: the image's green shows on the surface, {after} against {before}"
         );
     }
 }

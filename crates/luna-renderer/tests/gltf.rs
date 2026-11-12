@@ -129,6 +129,9 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
         (f.emissive, f.base_color_tex),
         ([0.5, 0.0, 0.0], Some(flag_png))
     );
+    // glTF names its emission image separately from the base colour one; ignoring it would make a
+    // glowing panel import as a plain surface with no sign that anything was dropped.
+    assert_eq!(f.emissive_tex, Some(flag_png));
 
     let hull = part(&app, ship, "meshes/hull");
     assert_eq!(

@@ -190,7 +190,8 @@ struct Material {
     distortion: f32,
     // light baked into an image at the surface's own texture coordinates, NO_TEXTURE when absent
     lightmap_tex: u32,
-    pad2: u32,
+    // an image multiplied into the emission, NO_TEXTURE when absent
+    emissive_tex: u32,
 }
 
 // A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
@@ -1339,6 +1340,9 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // indirect light must not remove it again. The diffuse response of baked radiance is that
     // radiance times the albedo.
     var baked = m.emissive;
+    if m.emissive_tex != NO_TEXTURE {
+        baked *= srgb_to_linear(sample_material(m.emissive_tex, t, ddx, ddy).rgb);
+    }
     if m.lightmap_tex != NO_TEXTURE {
         baked += srgb_to_linear(sample_material(m.lightmap_tex, t, ddx, ddy).rgb) * base_color;
     }

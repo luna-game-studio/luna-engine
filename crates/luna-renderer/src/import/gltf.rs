@@ -242,6 +242,7 @@ fn build(
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             emissive: m.emissive_factor(),
+            emissive_tex: m.emissive_texture().and_then(|t| image_of(t.texture())),
             base_color_tex: pbr.base_color_texture().and_then(|t| image_of(t.texture())),
             normal_tex: m.normal_texture().and_then(|t| image_of(t.texture())),
             metal_rough_tex: (pbr.metallic_roughness_texture()).and_then(|t| image_of(t.texture())),

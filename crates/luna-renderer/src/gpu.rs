@@ -117,7 +117,8 @@ struct MaterialGpu {
     distortion: f32,
     /// The baked light the surface carries, `NO_TEXTURE` for none.
     lightmap_tex: u32,
-    _pad: u32,
+    /// An image multiplied into the emission, `NO_TEXTURE` for none.
+    emissive_tex: u32,
 }
 
 /// What the cull pass counted, read back from the GPU.
@@ -3227,9 +3228,9 @@ impl Gpu {
             normal_tex: texture(m.normal_tex),
             metal_rough_tex: texture(m.metal_rough_tex),
             lightmap_tex: texture(m.lightmap_tex),
+            emissive_tex: texture(m.emissive_tex),
             translucency: m.translucency,
             distortion: m.distortion,
-            _pad: 0,
         };
         let mut dirty = vec![];
         if first {
@@ -5874,6 +5875,7 @@ fn textures_of_material(m: &Material, out: &mut Vec<Entity>) {
             m.normal_tex,
             m.metal_rough_tex,
             m.lightmap_tex,
+            m.emissive_tex,
         ]
         .into_iter()
         .flatten(),

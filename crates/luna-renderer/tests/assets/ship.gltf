@@ -243,6 +243,9 @@
     0,
     0
    ],
+   "emissiveTexture": {
+    "index": 2
+   },
    "pbrMetallicRoughness": {
     "baseColorTexture": {
      "index": 2
