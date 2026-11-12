@@ -1318,21 +1318,18 @@ const SKY_PREFILTER: &str = r#"// The face's size in texels and how many mips th
 // view's dimensions, so these are what turn a size into a mip index.
 const SKY_FACE_SIZE: f32 = 32.0;
 const SKY_MIPS: u32 = 6u;
+// One layer per cube face.
+const SKY_FACES: u32 = 6u;
 // Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
 const SKY_PREFILTER_TAPS: u32 = 16u;
-
-struct FaceIndex {
-    face: u32,
-    pad: vec3u,
-}
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
 @group(0) @binding(2) var<storage, read> post: PostFx;
-// One record per face: which face this dispatch writes, and nothing else. A second uniform is not
-// available -- the bindless variant gives every uniform binding 0 of group 1.
-@group(0) @binding(3) var<storage, read> face: FaceIndex;
-@group(0) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
+// Six layers, one per face, written in one dispatch: the layer is the invocation's z. A record per
+// face would be the other way, but a buffer's contents cannot be seeded from the frame builder and
+// a second uniform is not available either.
+@group(0) @binding(3) var dst: texture_storage_2d_array<rgba16float, write>;
 
 // A cube face's own basis: `face` 0..5 are +X, -X, +Y, -Y, +Z, -Z, and `uv` is a normalised
 // texel coordinate in [-1, 1] on that face.
@@ -1375,16 +1372,17 @@ fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
 
 @compute @workgroup_size(8, 8)
 fn sky_prefilter(@builtin(global_invocation_id) gid: vec3u) {
+    // A storage array reports only width and height, so the layer count is the constant.
     let size = textureDimensions(dst);
-    if any(gid.xy >= size) {
+    if any(gid.xy >= size) || gid.z >= SKY_FACES {
         return;
     }
     // The mip is the view's own size against the face's base size, so nothing has to carry it.
     let mip = u32(round(log2(f32(SKY_FACE_SIZE) / f32(size.x))));
     let uv = (vec2f(gid.xy) + 0.5) / f32(size.x) * 2.0 - 1.0;
     let spread = f32(mip) / f32(SKY_MIPS - 1u);
-    let colour = sky_lobe(face_direction(face.face, uv), spread);
-    textureStore(dst, gid.xy, vec4f(colour, 1.0));
+    let colour = sky_lobe(face_direction(gid.z, uv), spread);
+    textureStore(dst, gid.xy, gid.z, vec4f(colour, 1.0));
 }
 "#;
 
@@ -3806,6 +3804,7 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
             ("", "texture_depth_2d") => (sampled(SampleType::Depth), all, TEXTURE_SLOTS),
             ("", storage) => {
                 let format = match storage {
+                    "texture_storage_2d_array<rgba16float, write>" => TextureFormat::Rgba16Float,
                     "texture_storage_2d<rgba8unorm, write>" => TextureFormat::Rgba8Unorm,
                     "texture_storage_2d<rgba16float, write>" => TextureFormat::Rgba16Float,
                     "texture_storage_2d<r32float, write>" => TextureFormat::R32Float,
