@@ -200,6 +200,8 @@ struct Decal {
     // xyz the box's outward axis in world space, w its half length: only surfaces facing the axis
     // take the decal, which is what stops paint landing on the back of a wall
     axis: vec4f,
+    // x how the decal lands: 0 mixes by its alpha, 1 adds, 2 multiplies
+    params: vec4f,
 }
 
 struct Light {
@@ -1568,7 +1570,17 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         if dot(n, d.axis.xyz) < 0.0 {
             continue;
         }
-        am = vec4f(mix(am.rgb, d.color.rgb, clamp(d.color.a, 0.0, 1.0)), am.a);
+        // How it lands is the decal's own choice: paint moves the surface towards its colour, an
+        // additive decal puts light on it, and a multiplying one darkens what is there.
+        let a = clamp(d.color.a, 0.0, 1.0);
+        let mode = u32(d.params.x);
+        if mode == 1u {
+            am = vec4f(am.rgb + d.color.rgb * a, am.a);
+        } else if mode == 2u {
+            am = vec4f(am.rgb * mix(vec3f(1.0), d.color.rgb, a), am.a);
+        } else {
+            am = vec4f(mix(am.rgb, d.color.rgb, a), am.a);
+        }
     }
     let v = normalize(view.eye.xyz - position);
     // Occlusion removes indirect light, never the emissive the surface gives off itself.

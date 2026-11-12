@@ -3683,6 +3683,69 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
 }
 
 #[test]
+fn a_decal_lands_differently_under_each_blend_mode() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same grey decal, the same alpha, the same place: only the mode changes. Paint moves
+        // the surface to the grey, adding puts the grey on top of it, and multiplying darkens what
+        // it had. Every reading is one pixel of the ball's face.
+        let at = |mode: u32| {
+            let material = Material {
+                base_color: [0.6, 0.6, 0.6, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let e = app.registry.spawn((Transform {
+                translation: [0.0, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [6.0, 6.0, 6.0],
+            },));
+            app.registry.insert(
+                e,
+                (Decal {
+                    color: [0.5, 0.5, 0.5, 1.0],
+                    normal_threshold: 0.0,
+                    mode,
+                },),
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            let (x, y) = pixel_of(0.5, 0.5);
+            Some(luminance(frame.pixel(x, y)))
+        };
+        let plain = match at(0) {
+            Some(v) => v,
+            None => continue,
+        };
+        // Mix lands on the decal itself, which is the baseline every other mode is read against.
+        let added = at(1).unwrap();
+        let multiplied = at(2).unwrap();
+        println!("{backend:?}: mix {plain}, add {added}, multiply {multiplied}");
+        assert!(
+            added > plain + 2,
+            "{backend:?}: adding is brighter than painting, {added} against {plain}"
+        );
+        assert!(
+            multiplied + 2 < plain,
+            "{backend:?}: multiplying is darker than painting, {multiplied} against {plain}"
+        );
+    }
+}
+
+#[test]
 fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {

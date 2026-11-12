@@ -228,6 +228,9 @@ component! {
     pub struct Decal {
         pub color: [f32; 4],
         pub normal_threshold: f32,
+        // How the decal lands on what is under it: 0 mixes by the colour's alpha as paint does,
+        // 1 adds the colour scaled by that alpha, 2 multiplies what is there by it.
+        pub mode: u32,
     }
 }
 
