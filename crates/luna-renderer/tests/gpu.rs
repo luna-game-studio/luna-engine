@@ -3538,8 +3538,9 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
 
 // A slice is chosen from a cluster's centre, so a cluster whose triangles span a range of depth is
 // one slice, and two surfaces inside one slice resolve in the order the culling pass appended them.
-// Two balls a metre apart at four metres land in one cluster, so they are given the same depth to
-// the last bit and no number of slices separates them: the count is not what is short here.
+// What the two arrangements show is that the order does not follow depth at all: the blue ball loses
+// the pixel whichever side it is put on, so it is drawn first both times. Which part of the slice
+// value causes that is what the ticket is for.
 #[test]
 #[ignore = "a slice comes from a cluster's centre, so these two still share one: #265"]
 fn the_nearer_transparent_surface_blends_over_the_farther_one() {
