@@ -5247,3 +5247,67 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
         );
     }
 }
+
+#[test]
+fn the_morphological_pass_puts_intermediate_values_along_an_edge() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An antialiaser's whole job is to turn a step into a ramp: count the pixels whose
+        // luminance is strictly between the two sides of the ball's silhouette. With the pass off
+        // there are almost none, because a rasterised edge lands on one side or the other.
+        let ramped = |antialiasing: u32| -> Option<u32> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                // Emissive and black, so the ball is one flat tone: the only ramp in the frame is
+                // then the one the antialiaser makes at its silhouette. A lit ball has a gradient of
+                // its own across the whole surface, which swamps the count.
+                Material {
+                    base_color: [0.0, 0.0, 0.0, 1.0],
+                    emissive: [0.02, 0.02, 0.02],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.antialiasing = antialiasing;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            // The ball is dark and the sky bright: count the pixels that are neither.
+            let mut mid = 0;
+            for y in 2..SIZE - 2 {
+                for x in 2..SIZE - 2 {
+                    let l = luminance(frame.pixel(x, y));
+                    if l > 150 && l < 450 {
+                        mid += 1;
+                    }
+                }
+            }
+            Some(mid)
+        };
+        let (Some(off), Some(fxaa), Some(morpho)) = (ramped(0), ramped(1), ramped(3)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: {off} in-between pixels without antialiasing, {fxaa} with FXAA, {morpho} with the morphological pass"
+        );
+        // Both antialiasers put a ramp along the edge; what says the new one is actually chosen is
+        // that its ramp is not FXAA's. Comparing against no antialiasing alone would pass with FXAA,
+        // which is what the first version of this test did.
+        assert!(
+            morpho > off + 20,
+            "{backend:?}: the morphological pass adds no ramp, {morpho} against {off}"
+        );
+        assert!(
+            morpho != fxaa,
+            "{backend:?}: antialiasing 3 ran FXAA rather than its own pass, {morpho}"
+        );
+    }
+}

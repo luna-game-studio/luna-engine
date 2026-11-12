@@ -962,6 +962,8 @@ struct Pipelines {
     bloom_up: Compute,
     exposure_measure: Compute,
     fxaa: Render,
+    /// The morphological antialias, chosen by `antialiasing == 3`.
+    morpho: Render,
     dof: Compute,
     /// Back faces culled.
     raster: Render,
@@ -1413,6 +1415,22 @@ impl Pipelines {
                     sampled(SampleType::Float),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
+            )?,
+            morpho: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::morpho,
+                    vertex: "fullscreen",
+                    fragment: Some("morpho"),
+                    stages: FS,
+                    kinds: &[sampled(SampleType::Float)],
+                    target: OUTPUT_FORMAT,
+                    depth: None,
+                    cull: CullMode::None,
+                    blend: BlendMode::Replace,
+                    fragment_from: None,
+                },
             )?,
             fxaa: render(
                 device,
@@ -5659,13 +5677,19 @@ impl Gpu {
             };
             let binder = binder.clone();
             let source = filtered;
-            g.add_pass("fxaa", PassKind::Render)
+            // 3 is the morphological pass; 1 and 2 are FXAA and TAA, which this replaces at the
+            // same seam.
+            let chosen = match plan.fx_settings.antialiasing == 3 {
+                true => (p.morpho, "morpho"),
+                false => (p.fxaa, "fxaa"),
+            };
+            g.add_pass(chosen.1, PassKind::Render)
                 .texture(source, Access::Sampled(FS))
                 .color_attachment(next, LoadOp::Clear([0.0; 4]), StoreOp::Store)
                 .record(move |ctx| {
                     let res = [tex(ctx, source)?];
-                    ctx.push(Command::SetRenderPipeline(p.fxaa.1));
-                    binder.bind(ctx, p.fxaa.0, &res)?;
+                    ctx.push(Command::SetRenderPipeline(chosen.0.1));
+                    binder.bind(ctx, chosen.0.0, &res)?;
                     ctx.push(fullscreen());
                     Ok(())
                 });
