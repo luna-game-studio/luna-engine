@@ -85,8 +85,9 @@ The list above stops where the first map did. Since then, in the order it landed
   deferred path; a forward pass blends it source-alpha-over the scene depth, sorted back to front
   into 256 depth slices; an unlit mode shows a surface for what it is made of; and the fragment
   stage binds the light list and the four cascade maps, so glass takes the point lights and the sun's
-  shadow. Ambient occlusion still does not reach it — `ssao` compares taps against a depth buffer the
-  transparent fragment is not in, which is a different algorithm, not another binding.
+  shadow. Ambient occlusion reaches it too, through a copy of the scene depth taken before the
+  forward pass — a pass may not sample the depth it attaches — so the taps see the opaque geometry
+  that a see-through fragment is not itself part of.
 - **Shadows** (#267, #268, #269): four cascades ending at an eighth, a quarter, a half and all of
   `shadow_distance`, each drawn through its own entry point with its own transform, each fading into
   the next over a share of its own range. A `DebugView::Cascades` shows which one shades a pixel.
@@ -103,8 +104,8 @@ The list above stops where the first map did. Since then, in the order it landed
 
 What that leaves at **partly** rather than **yes**, and why: no environment probes or captures
 (#260–#264, which is also where prefiltered sky light and a roughness-aware reflection fallback
-would come from), no per-triangle transparency order, no ambient occlusion on transparency, no point
-or spot shadows, no MSAA or SMAA, and no volumetric fog. Nothing is left at **no**.
+would come from), no per-triangle transparency order, no point or spot shadows, no MSAA or SMAA,
+and no volumetric fog. Nothing is left at **no**.
 
 ## What is deliberately not taken, and what each waits for
 

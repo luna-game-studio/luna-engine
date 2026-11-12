@@ -503,8 +503,10 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   `light_visibility`, which is the lighting pass's own cascade test. A frame with no shadow map binds
   four 1 x 1 placeholders and the test returns 1, since the split is zero, so one pipeline serves
   both. That is what Flax calls the lit-and-shadowed translucency mode.
-  What is still out of reach is ambient occlusion and screen-space effects, which need a depth read
-  this stage does not have — a separate question from the binding budget.
+  Ambient occlusion reaches the stage as well, through a copy of the scene depth taken by a transfer
+  pass before the forward pass: a pass may not sample the depth it attaches, so the taps read the
+  copy while the pass still draws against the real one. The copy is bound beside the four cascade
+  maps, and with occlusion off it is a 1 x 1 placeholder nothing reads.
 - **The normal** comes from the screen-space derivatives of the world position, flipped towards the
   eye: a forward draw has no G-buffer to read a smooth normal from, and the geometry's own face is
   what it is. The BRDF is the same `shade` function the lighting pass calls, so the two paths agree
