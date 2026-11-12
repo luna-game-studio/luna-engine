@@ -17,7 +17,7 @@ use luna_vgeo::builder::SourceMesh;
 use super::{GltfImport, decode_image, fit, set_texture, settings};
 use crate::{
     Camera, DirectionalLight, MAX_MATERIAL_SLOTS, MESH_BLOB, Material, MaterialSlots, Mesh,
-    MeshInstance, PointLight,
+    MeshInstance, PointLight, SpotLight,
 };
 
 /// `luna.render_import.gltf`: entry 0 imports, entry 1 scans.
@@ -432,8 +432,25 @@ impl Nodes {
                     };
                     w.insert(e, (sun,));
                 }
-                // A spot light lights like a point light: luna has no cone.
-                _ => {
+                // A spot keeps its cone; the point light is the case with none.
+                gltf::khr_lights_punctual::Kind::Spot {
+                    inner_cone_angle,
+                    outer_cone_angle,
+                } => {
+                    let range = light.range().unwrap_or((intensity * 100.0).sqrt());
+                    // The cone softens over the last quarter of its outer angle here rather than
+                    // over the inner one glTF names, so `inner_cone_angle` has no field to go in.
+                    let _ = inner_cone_angle;
+                    let cone = SpotLight {
+                        color,
+                        intensity,
+                        range: range * self.s.scale,
+                        direction: (turn * Vec3::NEG_Z).to_array(),
+                        outer_angle: outer_cone_angle,
+                    };
+                    w.insert(e, (cone,));
+                }
+                gltf::khr_lights_punctual::Kind::Point => {
                     // Without a range, where the light falls below 0.01 per square metre.
                     let range = light.range().unwrap_or((intensity * 100.0).sqrt());
                     let lamp = PointLight {

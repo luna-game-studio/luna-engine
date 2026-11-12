@@ -150,7 +150,7 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     assert!(app.registry.get::<Prefab>(scene).is_some());
     assert_eq!(
         children(&app, scene),
-        ["hull", "rigging_helpers", "camera", "sun", "lamp"]
+        ["hull", "rigging_helpers", "camera", "sun", "lamp", "torch"]
     );
     let node = |path: &str| part(&app, scene, path);
     assert_eq!(children(&app, node("hull")), ["mast", "mast_1"]);
@@ -185,6 +185,27 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     assert_eq!(
         (lamp.color, lamp.intensity, lamp.range),
         ([1.0, 0.5, 0.25], 20.0, 5.0)
+    );
+    // A spot keeps its cone: importing it as a point light would throw the angle away, and nothing
+    // in the scene would say the light had changed shape.
+    let torch = app.registry.get::<SpotLight>(node("torch")).unwrap();
+    assert_eq!(
+        (torch.color, torch.intensity, torch.range),
+        ([0.25, 1.0, 0.5], 30.0, 7.0)
+    );
+    assert!(
+        (torch.outer_angle - 0.6).abs() < 1e-5,
+        "{}",
+        torch.outer_angle
+    );
+    assert!(
+        close(torch.direction, [0.0, 0.0, -1.0]),
+        "{:?}",
+        torch.direction
+    );
+    assert!(
+        app.registry.get::<PointLight>(node("torch")).is_none(),
+        "a spot is not also a point light"
     );
 }
 
