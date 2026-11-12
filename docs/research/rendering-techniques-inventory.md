@@ -77,6 +77,35 @@ All closed, with the shipped form recorded on each ticket:
 - **Indirect light and AO** (#247, #248): the constant ambient became one hemispheric irradiance
   term, and screen-space occlusion multiplies it.
 
+## What came after, family by family
+
+The list above stops where the first map did. Since then, in the order it landed:
+
+- **Transparency** (#258, #259, #265, #270, #275): material alpha takes a triangle out of the
+  deferred path; a forward pass blends it source-alpha-over the scene depth, sorted back to front
+  into 256 depth slices; an unlit mode shows a surface for what it is made of; and the fragment
+  stage binds the light list and the four cascade maps, so glass takes the point lights and the sun's
+  shadow. Ambient occlusion still does not reach it — `ssao` compares taps against a depth buffer the
+  transparent fragment is not in, which is a different algorithm, not another binding.
+- **Shadows** (#267, #268, #269): four cascades ending at an eighth, a quarter, a half and all of
+  `shadow_distance`, each drawn through its own entry point with its own transform, each fading into
+  the next over a share of its own range. A `DebugView::Cascades` shows which one shades a pixel.
+- **Temporal** (#250–#252) and the reflection resolve (#255): velocity, motion blur, TAA, and a
+  stochastic SSR resolved over frames.
+- **Screen-space reflections** (#254, #256): one GGX-lobe sample a pixel a frame, with an analytic
+  sky where the march misses.
+- **Decals** (#272): a box that repaints the albedo of the surfaces inside it, in the lighting pass.
+- **Upscaling** (#271): `render_scale` draws the frame below the target and a bilinear pass scales it
+  back up, at the seam Flax calls `RenderingUpscaleLocation`.
+- **Anti-aliasing** (#274): sharpening of the lit image, so antialiasing does not leave it soft.
+- **Debug views** (#269, #273): cascades and depth, both written by the lighting pass because the
+  tonemap binds no depth buffer.
+
+What that leaves at **partly** rather than **yes**, and why: no environment probes or captures
+(#260–#264, which is also where prefiltered sky light and a roughness-aware reflection fallback
+would come from), no per-triangle transparency order, no ambient occlusion on transparency, no point
+or spot shadows, no MSAA or SMAA, and no volumetric fog. Nothing is left at **no**.
+
 ## What is deliberately not taken, and what each waits for
 
 - **Reflection probes and captures** (#7) wait on a probe component and a capture pass; the device
