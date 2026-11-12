@@ -759,12 +759,13 @@ impl ViewState {
                 true => split,
                 false => [0.0; 4],
             },
-            // z is how strongly the lens flares; it is the only thing this slot carries.
+            // z is how strongly the lens flares, w how hard the scale-up sharpens: the two effects
+            // that live in the passes after this one.
             output_size: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
                 settings.lens_flare.max(0.0),
-                0.0,
+                settings.sharpen.max(0.0),
             ],
         };
         if self.written != Some(view) {
@@ -789,7 +790,13 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
-            settings.sharpen,
+            // The scale-up sharpens, so the tonemap must not: two passes steepening the same edge
+            // would overshoot. When the frame is drawn at the target's own size there is no
+            // scale-up pass, and the tonemap keeps the job.
+            match (width, height) == output {
+                true => settings.sharpen,
+                false => 0.0,
+            },
         );
         let fx = match mips {
             0 => PostFxGpu {

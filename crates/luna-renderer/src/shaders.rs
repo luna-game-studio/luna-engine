@@ -2551,6 +2551,23 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             colour += texel(at) * weight;
         }
     }
+    // Contrast-adaptive sharpening, after the scale-up rather than before the tonemap: the amount
+    // is the view's own fourth slot. The correction is limited to a fraction of the local contrast,
+    // so a flat area gains nothing and a strong edge gains only so much -- that limit is what keeps
+    // a sharpener from ringing, and it is why this is not simply "add the difference".
+    let amount = view.output_size.w;
+    if amount > 0.0 {
+        let here = texel(vec2i(floor(f + vec2f(0.5))));
+        let lo = min(colour, here);
+        let hi = max(colour, here);
+        let limit = (hi - lo) * 0.25;
+        let correction = colour * 4.0
+            - texel(vec2i(floor(f + vec2f(0.5))) + vec2i(1, 0))
+            - texel(vec2i(floor(f + vec2f(0.5))) - vec2i(1, 0))
+            - texel(vec2i(floor(f + vec2f(0.5))) + vec2i(0, 1))
+            - texel(vec2i(floor(f + vec2f(0.5))) - vec2i(0, 1));
+        colour += clamp(correction, -limit, limit) * amount;
+    }
     return vec4f(colour, 1.0);
 }
 "#;

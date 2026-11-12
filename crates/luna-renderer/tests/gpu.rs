@@ -5311,3 +5311,59 @@ fn the_morphological_pass_puts_intermediate_values_along_an_edge() {
         );
     }
 }
+
+#[test]
+fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The frame is drawn at a quarter of the target's size, so the scale-up pass runs and it is
+        // the pass that sharpens. Reading the same steepest step as the full-size test: if the
+        // amount never reached that pass the two images are identical and this is the test that
+        // says so.
+        let build = |sharpen: f32| -> Option<App> {
+            let material = Material {
+                base_color: [0.9, 0.2, 0.2, 1.0],
+                roughness: 0.6,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set(&mut app, |s| {
+                s.sharpen = sharpen;
+                s.render_scale = 0.25;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut crisp)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut plain), frame(&mut crisp));
+        let steepest = |image: &Image| {
+            (1..SIZE - 1)
+                .map(|x| {
+                    let l = luminance(image.pixel(x - 1, SIZE / 2));
+                    let r = luminance(image.pixel(x + 1, SIZE / 2));
+                    l.abs_diff(r)
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let (before, after) = (steepest(&a), steepest(&b));
+        println!(
+            "{backend:?}: scaled up, the steepest step is {before} plain and {after} sharpened"
+        );
+        assert!(
+            after > before,
+            "{backend:?}: the scale-up sharpens the edge, {after} against {before}"
+        );
+    }
+}
