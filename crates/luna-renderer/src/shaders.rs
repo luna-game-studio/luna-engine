@@ -3811,6 +3811,16 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
             ("", "texture_2d<f32>") => (sampled(SampleType::UnfilterableFloat), all, TEXTURE_SLOTS),
             ("", "texture_2d<u32>") => (sampled(SampleType::Uint), all, TEXTURE_SLOTS),
             ("", "texture_depth_2d") => (sampled(SampleType::Depth), all, TEXTURE_SLOTS),
+            // A sampled array: read with `textureLoad`, so unfilterable is enough and no sampler
+            // is needed -- the bindless variant has one sampler slot and it belongs to materials.
+            ("", "texture_2d_array<f32>") => (
+                BindingKind::SampledTexture {
+                    sample_type: SampleType::UnfilterableFloat,
+                    dimension: ViewDimension::D2Array,
+                },
+                all,
+                TEXTURE_SLOTS,
+            ),
             ("", storage) => {
                 let format = match storage {
                     "texture_storage_2d_array<rgba16float, write>" => TextureFormat::Rgba16Float,
