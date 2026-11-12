@@ -86,6 +86,10 @@ struct ViewGpu {
     sun_colour: [f32; 4],
     /// The sky the forward pass lights transparency with: xyz the sky's colour, w its strength.
     ambient: [f32; 4],
+    /// The first spot light's shadow map, seen from that light.
+    spot_shadow_from_world: [f32; 16],
+    /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
+    spot_shadow: [f32; 4],
 }
 
 #[repr(C)]
@@ -315,6 +319,8 @@ struct ViewState {
     bloom_views: Vec<TextureViewHandle>,
     /// Whether this frame's view fits a shadow map around its frustum.
     shadow: bool,
+    /// Whether a spot light casts a shadow in this frame's view.
+    spot: bool,
     /// The resolved history of temporal anti-aliasing, and the frame it is on.
     taa: Option<Taa>,
     /// The last frame's reflections, which the temporal resolve blends with this one's.
@@ -408,6 +414,7 @@ impl ViewState {
             reflections: None,
             frame: 0,
             shadow: false,
+            spot: false,
         })
     }
 
@@ -686,6 +693,7 @@ impl ViewState {
             _ => None,
         };
         self.shadow = scene_shadow.is_some();
+        self.spot = common.spot.is_some();
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
@@ -754,6 +762,18 @@ impl ViewState {
                 common.ambient.z,
                 fx.sky_ambient.max(0.0),
             ],
+            spot_shadow_from_world: common.spot.map_or([0.0; 16], |(m, ..)| m.to_cols_array()),
+            // A spot's shadow obeys the same strength and bias the sun's does, so one setting
+            // controls every shadow in the frame.
+            spot_shadow: match common.spot {
+                Some((_, texel, reach)) => [
+                    fx.shadow_strength.clamp(0.0, 1.0),
+                    reach,
+                    texel,
+                    fx.shadow_bias.max(0.0),
+                ],
+                None => [0.0; 4],
+            },
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx, settings.shadow_blend),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx, settings.shadow_blend),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx, settings.shadow_blend),
@@ -905,6 +925,9 @@ struct ViewCommon {
     sun_light: Option<(Vec3, Vec3)>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
+    /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
+    /// range, and that range.
+    spot: Option<(Mat4, f32, f32)>,
 }
 
 /// Where a view's tonemapped image goes.
@@ -982,6 +1005,8 @@ struct Pipelines {
     scene_shadow_far: Render,
     scene_shadow_c2: Render,
     scene_shadow_c3: Render,
+    /// The first spot light's shadow map: the same triangles, seen from that light down its cone.
+    scene_shadow_spot: Render,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
     /// Every triangle drawn, with back-face culling off.
@@ -1053,12 +1078,16 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
 
 /// The lighting layout of a variant: the common kinds, then the variant's own shadow maps, then
 /// the prefiltered sky -- so the sky's binding is 9 with no maps, 10 with one, 13 with four.
-pub(crate) fn lighting_kinds(maps: &[BindingKind]) -> Vec<BindingKind> {
+pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKind> {
     let mut kinds = LIGHTING_KINDS.to_vec();
     kinds.extend_from_slice(maps);
     kinds.push(SKY_KIND);
     // The probes a surface may stand in, so the ambient term can take one.
     kinds.push(READ);
+    // The first spot light's map, after the probes, so the bindings before it keep their numbers.
+    if spot {
+        kinds.push(sampled(SampleType::Depth));
+    }
     kinds
 }
 pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
@@ -1623,6 +1652,7 @@ impl Pipelines {
             scene_shadow_far: shadow(device, "shadow_far_vs")?,
             scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
             scene_shadow_c3: shadow(device, "shadow_c3_vs")?,
+            scene_shadow_spot: shadow(device, "shadow_spot_vs")?,
             resolve: compute(
                 device,
                 v,
@@ -1653,11 +1683,11 @@ impl Pipelines {
                 v,
                 shaders::lighting,
                 "lighting",
-                &lighting_kinds(&[]),
+                &lighting_kinds(&[], false),
             )?,
             lighting_scene_shadowed: {
                 let maps = vec![sampled(SampleType::Depth); SHADOW_CASCADES];
-                let kinds = lighting_kinds(&maps);
+                let kinds = lighting_kinds(&maps, true);
                 compute(
                     device,
                     v,
@@ -1980,6 +2010,31 @@ fn scene_shadow_view(
     crate::debug_draw::shadow_view(sun, corners.into_iter())
 }
 
+/// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
+/// light reaches is exactly what the map covers.
+fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
+    let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]).normalize_or(Vec3::NEG_Z);
+    let eye = Vec3::new(light.position[0], light.position[1], light.position[2]);
+    let half = light.cone[3].clamp(-1.0, 1.0).acos();
+    let fov = (2.0 * half).clamp(0.01, std::f32::consts::PI - 0.01);
+    let hint = match dir.y.abs() > 0.99 {
+        true => Vec3::Z,
+        false => Vec3::Y,
+    };
+    let forward = dir;
+    let right = forward.cross(hint).normalize_or(Vec3::X);
+    let up = right.cross(forward);
+    let view = Mat4::from_cols_array_2d(&[
+        [right.x, up.x, -forward.x, 0.0],
+        [right.y, up.y, -forward.y, 0.0],
+        [right.z, up.z, -forward.z, 0.0],
+        [-right.dot(eye), -up.dot(eye), forward.dot(eye), 1.0],
+    ]);
+    let reach = light.color[3].max(0.1);
+    let projection = glam::camera::rh::proj::directx::perspective(fov, 1.0, 0.05, reach);
+    projection * view
+}
+
 /// Every decal with the pose that places it.
 fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)> {
     let mut found = vec![];
@@ -2010,6 +2065,11 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
 pub(crate) const TRANSPARENT_BUCKETS: u32 = 256;
 /// Triangles per depth slice.
 pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
+
+/// The first spot light's shadow map: square, and fine enough to see the edge of what it lights.
+const SPOT_SHADOW_SIZE: u32 = 1024;
+const SPOT_SHADOW_MAP_NAME: &str = "spot_shadow_map";
+const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
 
 /// How many cascades the scene's directional shadow is split into.
 const SHADOW_CASCADES: usize = 4;
@@ -3642,6 +3702,14 @@ impl Gpu {
                 .probes
                 .write(&mut self.device, bytemuck::cast_slice(&probes))?;
         }
+        // A spot must be searched for: a directional light, when there is one, is moved to index 0,
+        // so `first` never finds a spot in a scene that also has a sun.
+        let spot = lights.iter().find(|l| l.is_spot()).map(|l| {
+            let reach = l.color[3].max(0.1);
+            let half = l.cone[3].clamp(-1.0, 1.0).acos();
+            let texel = 2.0 * half.tan() * reach / SPOT_SHADOW_SIZE as f32;
+            (spot_shadow_matrix(l), texel, reach)
+        });
         let sun = lights.first().filter(|l| l.is_directional());
         let sun_light = sun.map(|l| {
             (
@@ -3705,6 +3773,7 @@ impl Gpu {
             materials: material_count,
             shadow: None,
             time: self.started.elapsed().as_secs_f32(),
+            spot,
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
@@ -4836,13 +4905,27 @@ impl Gpu {
         // to it. Each cascade draws through its own entry point, so it projects with the transform
         // it was fitted to.
         let mut scene_shadow_map = None;
-        if state.shadow && plan.fx_settings.shadow_strength > 0.0 {
+        let mut spot_shadow_map = None;
+        // A frame that casts no sun shadow may still cast a spot one, so either opens this block.
+        if (state.shadow || state.spot) && plan.fx_settings.shadow_strength > 0.0 {
             let pipelines = [
                 p.scene_shadow,
                 p.scene_shadow_far,
                 p.scene_shadow_c2,
                 p.scene_shadow_c3,
             ];
+            let spot_map_early = match state.spot {
+                true => Some(g.create_texture(
+                    SPOT_SHADOW_MAP_NAME,
+                    TextureDesc::d2(
+                        TextureFormat::Depth32Float,
+                        SPOT_SHADOW_SIZE,
+                        SPOT_SHADOW_SIZE,
+                        TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                    ),
+                )),
+                false => None,
+            };
             let mut maps = Vec::with_capacity(SHADOW_CASCADES);
             for name in SHADOW_MAP_NAMES {
                 maps.push(g.create_texture(
@@ -4913,7 +4996,7 @@ impl Gpu {
                         }
                     });
             };
-            for (index, map) in maps.iter().enumerate() {
+            for (index, map) in maps.iter().enumerate().filter(|_| state.shadow) {
                 shadow(
                     g,
                     SHADOW_PASS_NAMES[index],
@@ -4922,6 +5005,18 @@ impl Gpu {
                     pipelines[index],
                     *map,
                 );
+                // The spot's map is drawn here, with the cascades: a pass added after this loop
+                // wrote nothing into a texture created before it.
+                if let (Some(spot_map), 3) = (spot_map_early, index) {
+                    shadow(
+                        g,
+                        SPOT_SHADOW_PASS_NAME,
+                        0,
+                        false,
+                        p.scene_shadow_spot,
+                        spot_map,
+                    );
+                }
                 if f.occlusion {
                     shadow(
                         g,
@@ -4934,6 +5029,7 @@ impl Gpu {
                 }
             }
             scene_shadow_map = Some(maps);
+            spot_shadow_map = spot_map_early;
         }
 
         // The forward pass declares the four cascade maps either way; with no shadow map bound it
@@ -4953,6 +5049,20 @@ impl Gpu {
                 [placeholder; 4]
             }
         };
+        // The lighting pass declares the spot map either way; a view with no spot light binds a
+        // 1 x 1 placeholder, whose strength is zero, which reads as fully lit.
+        let spot_map = match spot_shadow_map {
+            Some(map) => map,
+            None => g.create_texture(
+                "no_spot_shadow",
+                TextureDesc::d2(
+                    TextureFormat::Depth32Float,
+                    1,
+                    1,
+                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                ),
+            ),
+        };
         let debug = debug.map(|d| {
             let buffers = d.import(g);
             (d, buffers)
@@ -4962,6 +5072,7 @@ impl Gpu {
             .and_then(|(d, buffers)| d.add_shadow_pass(g, binder, view, *buffers));
         // A view whose block asked for the scene's shadow reads its map; otherwise the overlay's
         // casters keep their own, and a view with neither uses the plain pipeline.
+        let scene_shadowed = scene_shadow_map.is_some();
         let lighting = match scene_shadow_map {
             Some(_) => p.lighting_scene_shadowed,
             None => shadow
@@ -5053,6 +5164,9 @@ impl Gpu {
                 lighting_pass = lighting_pass.texture(*map, Access::Sampled(CS));
             }
         }
+        if scene_shadowed {
+            lighting_pass = lighting_pass.texture(spot_map, Access::Sampled(CS));
+        }
         lighting_pass.record({
             let binder = binder.clone();
             move |ctx| {
@@ -5076,6 +5190,9 @@ impl Gpu {
                     TextureRange::ALL,
                 )?));
                 res.push(BindingResource::whole(ctx.buffer(probes)));
+                if scene_shadowed {
+                    res.push(tex(ctx, spot_map)?);
+                }
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -6152,5 +6269,74 @@ mod shadow_depth_tests {
         let along = (near - far).dot(SUN.normalize());
         let across = ((near - far) - SUN.normalize() * along).length();
         assert!(across < 1.0, "{across}");
+    }
+}
+
+#[cfg(test)]
+mod spot_projection_tests {
+    use super::*;
+
+    fn spot() -> LightGpu {
+        LightGpu {
+            position: [2.0, 0.0, 2.0, 2.0],
+            color: [1.0, 1.0, 1.0, 20.0],
+            cone: [-2.0, 0.0, -1.0, 0.5f32.cos()],
+        }
+    }
+
+    fn ndc(m: &Mat4, p: Vec3) -> (f32, f32, f32) {
+        let c = *m * p.extend(1.0);
+        let n = c.truncate() / c.w;
+        (n.x, n.y, c.w)
+    }
+
+    #[test]
+    fn the_surface_the_camera_sees_lands_in_the_middle_of_the_map() {
+        // The camera sees the sphere's front at (0, 0, 1). Aiming the light at that point rather
+        // than at the sphere's centre is what makes a blocker in between shadow anything visible:
+        // the centre is inside the geometry, and a metre further from the camera.
+        let m = spot_shadow_matrix(&spot());
+        let (x, y, w) = ndc(&m, Vec3::new(0.0, 0.0, 1.0));
+        assert!(w > 0.0, "in front of the light, {w}");
+        assert!(x.abs() < 0.01 && y.abs() < 0.01, "in the middle, {x} {y}");
+    }
+
+    #[test]
+    fn the_spheres_centre_is_behind_the_surface_the_camera_sees() {
+        // Why the light is aimed at (0, 0, 1) and not at the origin: the origin is further away
+        // and inside the sphere, so a blocker on the way to it is never seen.
+        let m = spot_shadow_matrix(&spot());
+        let (.., centre) = ndc(&m, Vec3::ZERO);
+        let (.., surface) = ndc(&m, Vec3::new(0.0, 0.0, 1.0));
+        assert!(
+            centre > surface,
+            "the centre {centre} past the surface {surface}"
+        );
+    }
+
+    #[test]
+    fn the_map_and_the_lookup_agree_on_where_a_point_is() {
+        // The render pass projects with this matrix and the lookup reads the map with
+        // `x * 0.5 + 0.5` and `0.5 - y * 0.5`, so one choice of axes serves both.
+        let m = spot_shadow_matrix(&spot());
+        let p = Vec3::new(0.0, 0.0, 1.0);
+        let (x, y, _) = ndc(&m, p);
+        let u = x * 0.5 + 0.5;
+        let v = 0.5 - y * 0.5;
+        assert!(
+            (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
+            "{u} {v}"
+        );
+    }
+
+    #[test]
+    fn the_blocker_is_nearer_to_the_light_than_the_surface_it_shadows() {
+        let m = spot_shadow_matrix(&spot());
+        let (.., near) = ndc(&m, Vec3::new(1.0, 0.0, 1.5));
+        let (.., far) = ndc(&m, Vec3::new(0.0, 0.0, 1.0));
+        assert!(
+            near < far,
+            "the blocker {near} is nearer than the ball {far}"
+        );
     }
 }

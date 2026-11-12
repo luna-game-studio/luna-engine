@@ -3580,7 +3580,7 @@ fn surfaces_in_different_slices_blend_back_to_front() {
                 Transform {
                     translation: [0.0, 0.0, blue_z],
                     rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [0.8, 0.8, 0.8],
+                    scale: [0.45, 0.45, 0.45],
                 },
                 MeshInstance {
                     mesh: Some(mesh),
@@ -6020,5 +6020,83 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
                 "{backend:?}: a blended surface is in no G-buffer, {blended:?} against {cut:?}"
             );
         }
+    }
+}
+
+/// The luminance of every pixel of the frame: a shadow anywhere shows up in this.
+fn total(image: &Image) -> u64 {
+    let mut sum = 0;
+    for y in 0..image.height {
+        for x in 0..image.width {
+            sum += u64::from(luminance(image.pixel(x, y)));
+        }
+    }
+    sum
+}
+
+#[test]
+fn a_spot_light_casts_a_shadow() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun is pointed along the line from the blocker away from the ball, so the blocker's
+        // sun shadow falls away from what the camera sees and only the spot can darken the ball.
+        // The blocker itself is identical in both frames, so the difference is the shadow alone.
+        let build = |strength: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.9, 0.9, 1.0],
+                    roughness: 0.6,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [1.0, 0.0, 1.5],
+            );
+            let light = app
+                .registry
+                .spawn((Transform::from_translation([2.0, 0.0, 2.0]),));
+            app.registry.insert(
+                light,
+                (SpotLight {
+                    color: [1.0, 0.95, 0.9],
+                    intensity: 80.0,
+                    range: 20.0,
+                    direction: [-2.0, 0.0, -1.0],
+                    outer_angle: 0.5,
+                },),
+            );
+            // On the ray from the spot to the ball's visible front at (0, 0, 1), and inside the
+            // camera's view, because the shadow pass draws only the frame's visible triangles.
+            let blocker = spawn_mesh(&mut app.registry, &sphere_mesh());
+            app.registry.insert(
+                blocker,
+                (Transform {
+                    translation: [1.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.8, 0.8, 0.8],
+                },),
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 30.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut open), Some(mut cast)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let a = total(&frame(&mut open));
+        let b = total(&frame(&mut cast));
+        println!("{backend:?}: spot with no shadow {a}, with its shadow {b}");
+        assert!(
+            b < a,
+            "{backend:?}: the blocker darkens the ball, {b} against {a}"
+        );
     }
 }

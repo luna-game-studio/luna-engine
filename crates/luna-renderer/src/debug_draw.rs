@@ -810,10 +810,13 @@ impl DebugGpu {
             variants,
             shaders::lighting_shadowed,
             "lighting",
-            &lighting_kinds(&[BindingKind::SampledTexture {
-                sample_type: SampleType::Depth,
-                dimension: ViewDimension::D2,
-            }]),
+            &lighting_kinds(
+                &[BindingKind::SampledTexture {
+                    sample_type: SampleType::Depth,
+                    dimension: ViewDimension::D2,
+                }],
+                false,
+            ),
         )?;
         Ok(DebugGpu {
             layout,

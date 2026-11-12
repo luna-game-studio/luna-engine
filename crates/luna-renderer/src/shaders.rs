@@ -71,6 +71,10 @@ struct View {
     sun_colour: vec4f,
     // the sky ambient tint the forward pass uses, xyz, unused in w
     ambient: vec4f,
+    // the first spot light's shadow, seen from that light
+    spot_shadow_from_world: mat4x4f,
+    // strength (0 turns it off), its reach in metres, texel in meters, extra bias in meters
+    spot_shadow: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -1038,6 +1042,17 @@ fn shadow_c2_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 fn shadow_c3_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     return shadow_position(index, view.scene_shadow_c3_from_world);
 }
+
+@vertex
+fn shadow_spot_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let clip = shadow_position(index, view.spot_shadow_from_world);
+    // A perspective divide makes depth non-linear, so this map stores the distance from the light
+    // itself: the lookup then compares one linear number, and the nearer surface still wins the
+    // `Less` test.
+    let reach = max(view.spot_shadow.y, 0.001);
+    let linear = clamp(clip.w / reach, 0.0, 1.0);
+    return vec4f(clip.x, clip.y, linear * clip.w, clip.w);
+}
 "#;
 
 const VELOCITY: &str = r#"
@@ -1825,7 +1840,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
                 reaching += 1u;
             }
             let radiance = light.color.rgb * window * window / d2 * cone;
-            color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a);
+            color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a)
+                * spot_visibility(position, n);
         }
     }
     // Fog: optical depth along the ray to this pixel, thinned by height, then mixed in.
@@ -4101,6 +4117,7 @@ const LIGHTING_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_10,
     PROBE_LOOKUP,
+    SPOT_NONE,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -4114,6 +4131,7 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_11,
     PROBE_LOOKUP,
+    SPOT_NONE,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -4127,7 +4145,61 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_14,
     PROBE_LOOKUP,
+    SPOT_AT_15,
 ];
+/// A lighting variant that binds no spot map: nothing blocks a spot's light.
+const SPOT_NONE: &str = r#"
+fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
+    return 1.0;
+}
+"#;
+
+/// The first spot light's map, at the binding after the probes' own.
+const SPOT_AT_15: &str = r#"
+@group(0) @binding(15) var spot_shadow_map: texture_depth_2d;
+
+// The share of a spot's light reaching `position`, from the texels around it: the same 4 x 4 filter
+// the cascades use, in that light's own projection, where its cone was the field of view.
+fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
+    let settings = view.spot_shadow;
+    let strength = clamp(settings.x, 0.0, 1.0);
+    if strength <= 0.0 {
+        return 1.0;
+    }
+    let size = vec2i(textureDimensions(spot_shadow_map));
+    if size.x < 2 {
+        return 1.0;
+    }
+    let m = view.spot_shadow_from_world;
+    let texel = settings.z;
+    let reach = max(settings.y, 0.001);
+    let p = m * vec4f(position + 1.5 * texel * n, 1.0);
+    let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
+        return 1.0;
+    }
+    // The map holds distance from the light divided by its reach, so compare on that scale.
+    let distance = p.w / reach;
+    let bias = (settings.w + 2.0 * texel) / reach;
+    let f = uv * vec2f(size) - 0.5;
+    let base = vec2i(floor(f)) - 1;
+    let t = fract(f);
+    var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
+    var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
+    var lit = 0.0;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let at = clamp(base + vec2i(x, y), vec2i(0), size - 1);
+            let caster = textureLoad(spot_shadow_map, at, 0);
+            if caster >= 1.0 || distance <= caster + bias {
+                lit += wx[x] * wy[y];
+            }
+        }
+    }
+    return mix(1.0, lit / 9.0, strength);
+}
+"#;
+
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];

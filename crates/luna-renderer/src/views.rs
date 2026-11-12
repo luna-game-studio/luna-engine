@@ -145,6 +145,10 @@ impl LightGpu {
     pub fn is_directional(&self) -> bool {
         self.position[3] == 0.0
     }
+
+    pub fn is_spot(&self) -> bool {
+        self.position[3] == 2.0
+    }
 }
 
 /// A light of an entity: an entity may hold a directional, a point and a spot light.
