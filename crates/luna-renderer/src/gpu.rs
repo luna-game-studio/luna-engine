@@ -717,7 +717,7 @@ impl ViewState {
                 common.materials,
                 settings.backface_culling as u32,
                 settings.atmosphere as u32,
-                0,
+                settings.fog_shadows as u32,
             ],
             shadow_from_world: shadow
                 .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)

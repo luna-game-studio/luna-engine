@@ -1681,9 +1681,23 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             let g = 0.6;
             let gg = g * g;
             let phase = (1.0 - gg) / (12.566371 * pow(max(1.0 + gg - 2.0 * g * cos_t, 1e-4), 1.5));
-            lit += view.sun_colour.rgb * phase;
+            // The medium takes no sun where the sun cannot reach it, so the glow is shadowed with
+            // the surface it lies over: a beam through a gap is bright and the air behind a wall is
+            // not. One sample at the surface rather than a march along the ray -- the midpoint
+            // between the eye and the surface is out in front of everything in the way and is
+            // shadowed nowhere, which is why sampling there measured nothing at all.
+            var reach = 1.0;
+            if view.extra.w == 1u {
+                reach = light_visibility(position, n);
+            }
+            lit += view.sun_colour.rgb * phase * reach;
         }
         color = mix(color, lit, amount);
+        // The fog on its own, so what it carries can be read without the surface underneath it in
+        // the same number.
+        if view.counts.z == 10u {
+            color = lit;
+        }
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }

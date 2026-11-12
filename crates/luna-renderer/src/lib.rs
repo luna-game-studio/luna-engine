@@ -328,6 +328,9 @@ pub enum DebugView {
     /// The prefiltered sky: the left half of the frame is its finest mip, the sky itself, and the
     /// right half its coarsest, the irradiance over pi.
     Sky = 9,
+    /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
+    /// the sun cannot reach reads dimmer than one it can.
+    Fog = 10,
 }
 
 impl DebugView {
@@ -355,6 +358,7 @@ impl DebugView {
             DebugView::Cascades => "cascades",
             DebugView::Depth => "depth",
             DebugView::Sky => "sky",
+            DebugView::Fog => "fog",
         }
     }
 
@@ -382,6 +386,9 @@ component! {
         pub shadow_blend: f32,
         // How hard the lit image is sharpened before the tonemap, 0 to leave it alone.
         pub sharpen: f32,
+        // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
+        // default: a beam through a gap is bright and the air behind a wall is not.
+        pub fog_shadows: bool,
         // Whether the sky is scattered through an atmosphere instead of being one colour. Off by
         // default: the flat sky is what the rest of the renderer's look is tuned against.
         pub atmosphere: bool,
@@ -402,6 +409,7 @@ impl Default for RenderSettings {
             render_scale: 1.0,
             shadow_blend: 0.1,
             sharpen: 0.0,
+            fog_shadows: true,
             atmosphere: false,
             lens_flare: 0.0,
         }

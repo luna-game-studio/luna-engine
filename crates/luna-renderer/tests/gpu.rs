@@ -5067,3 +5067,83 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
         );
     }
 }
+
+#[test]
+fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // One pixel, read twice, differing only in whether the glow is shadowed. Two earlier
+        // attempts compared pixels across a row of the floor and their red checks did not fail: a
+        // row spans a range of view directions, so the phase function changes along it by itself,
+        // and that variation was the whole of what was being measured.
+        let radiance = |shadows: bool| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let mesh = sphere_mesh();
+            let mut app = scene_in(
+                app,
+                mesh,
+                Material {
+                    base_color: [0.7, 0.7, 0.7, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                5.0,
+                [0.2, -0.8, 1.0],
+            );
+            let floor = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let mut instance = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| instance = Some(*m));
+            let mut ground = instance.unwrap();
+            ground.mesh = Some(floor);
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, -1.4, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [8.0, 0.3, 8.0],
+                },
+                ground,
+            ));
+            set_fx(&mut app, |fx| {
+                fx.fog_density = 0.12;
+                fx.fog_start = 0.0;
+                // Almost black, so the sun's own scattering is what the fog carries.
+                fx.fog_color = [0.02, 0.02, 0.02];
+                // Shadows are off by default, so nothing is shadowed at all -- neither the floor nor
+                // the fog over it -- and the two readings would be identical for that reason alone.
+                fx.shadow_strength = 1.0;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| {
+                s.debug_view = 10;
+                s.fog_shadows = shadows;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(open), Some(shadowed)) = (radiance(false), radiance(true)) else {
+            continue;
+        };
+        // Where the shadow falls on the floor is the geometry's business, so the reading is the
+        // largest difference anywhere in the frame rather than a guessed pixel. A glow that is not
+        // shadowed at all gives zero here, wherever the shadow is.
+        let (mut worst, mut here) = (0u32, (0u32, 0u32));
+        for y in 2..SIZE - 2 {
+            for x in 2..SIZE - 2 {
+                let d = luminance(open.pixel(x, y)).abs_diff(luminance(shadowed.pixel(x, y)));
+                if d > worst {
+                    worst = d;
+                    here = (x, y);
+                }
+            }
+        }
+        println!("{backend:?}: shadowing the glow changes it by up to {worst} at {here:?}");
+        assert!(
+            worst > 8,
+            "{backend:?}: the glow is not shadowed anywhere ({worst})"
+        );
+    }
+}
