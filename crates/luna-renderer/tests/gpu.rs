@@ -3538,8 +3538,8 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
 
 // A slice is chosen from a cluster's centre, so a cluster whose triangles span a range of depth is
 // one slice, and two surfaces inside one slice resolve in the order the culling pass appended them.
-// Two balls a metre apart at four metres are 0.006 apart in reverse-Z and need roughly 170 slices to
-// separate, so they still collide here.
+// Two balls a metre apart at four metres land in one cluster, so they are given the same depth to
+// the last bit and no number of slices separates them: the count is not what is short here.
 #[test]
 #[ignore = "a slice comes from a cluster's centre, so these two still share one: #265"]
 fn the_nearer_transparent_surface_blends_over_the_farther_one() {
