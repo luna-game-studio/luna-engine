@@ -164,7 +164,7 @@ struct Placeholders {
     sampled: TextureViewHandle,
     uint: TextureViewHandle,
     depth: TextureViewHandle,
-    storage: Vec<(TextureFormat, TextureViewHandle)>,
+    storage: Vec<(TextureFormat, ViewDimension, TextureViewHandle)>,
 }
 
 impl Placeholders {
@@ -176,20 +176,50 @@ impl Placeholders {
             })
         };
         let (read, read_write) = (buffer()?, buffer()?);
-        let mut view = |format, usage| -> Result<TextureViewHandle> {
-            let texture = device.create_texture(&TextureDesc::d2(format, 1, 1, usage))?;
-            device.create_texture_view(&TextureViewDesc::whole(texture))
+        let mut view = |format, usage, dimension| -> Result<TextureViewHandle> {
+            // A storage array and a storage image of one format are two global arrays, so each
+            // needs its own placeholder: an array one needs a layer to be an array at all, which is
+            // enough because a partially bound array is legal and nothing reads a placeholder.
+            let desc = match dimension {
+                ViewDimension::D2Array => TextureDesc {
+                    depth_or_layers: 1,
+                    ..TextureDesc::d2(format, 1, 1, usage)
+                },
+                _ => TextureDesc::d2(format, 1, 1, usage),
+            };
+            let texture = device.create_texture(&desc)?;
+            device.create_texture_view(&TextureViewDesc {
+                texture,
+                dimension,
+                range: TextureRange::ALL,
+            })
         };
-        let sampled = view(TextureFormat::Rgba8Unorm, TextureUsage::SAMPLED)?;
-        let uint = view(TextureFormat::R32Uint, TextureUsage::SAMPLED)?;
+        let sampled = view(
+            TextureFormat::Rgba8Unorm,
+            TextureUsage::SAMPLED,
+            ViewDimension::D2,
+        )?;
+        let uint = view(
+            TextureFormat::R32Uint,
+            TextureUsage::SAMPLED,
+            ViewDimension::D2,
+        )?;
         let depth = view(
             TextureFormat::Depth32Float,
             TextureUsage::SAMPLED | TextureUsage::RENDER_TARGET,
+            ViewDimension::D2,
         )?;
         let mut storage = vec![];
         for e in layout {
-            if let BindingKind::StorageTexture { format, .. } = e.kind {
-                storage.push((format, view(format, TextureUsage::STORAGE)?));
+            if let BindingKind::StorageTexture {
+                format, dimension, ..
+            } = e.kind
+            {
+                storage.push((
+                    format,
+                    dimension,
+                    view(format, TextureUsage::STORAGE, dimension)?,
+                ));
             }
         }
         Ok(Placeholders {
@@ -217,9 +247,15 @@ impl Placeholders {
                 SampleType::Depth => view(self.depth),
                 _ => view(self.sampled),
             },
-            BindingKind::StorageTexture { format, .. } => {
-                view(self.storage.iter().find(|s| s.0 == format).unwrap().1)
-            }
+            BindingKind::StorageTexture {
+                format, dimension, ..
+            } => view(
+                self.storage
+                    .iter()
+                    .find(|s| s.0 == format && s.1 == dimension)
+                    .expect("a placeholder per storage format and dimension")
+                    .2,
+            ),
             BindingKind::Sampler(_) => unreachable!("the sampler array is always filled"),
         }
     }
