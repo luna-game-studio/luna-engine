@@ -813,12 +813,15 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
-            // The scale-up sharpens, so the tonemap must not: two passes steepening the same edge
-            // would overshoot. When the frame is drawn at the target's own size there is no
-            // scale-up pass, and the tonemap keeps the job.
-            match (width, height) == output {
-                true => settings.sharpen,
-                false => 0.0,
+            Look {
+                // The scale-up sharpens, so the tonemap must not: two passes steepening the same
+                // edge would overshoot. When the frame is drawn at the target's own size there is
+                // no scale-up pass, and the tonemap keeps the job.
+                sharpened: match (width, height) == output {
+                    true => settings.sharpen,
+                    false => 0.0,
+                },
+                white: [settings.white_temp, settings.white_tint],
             },
         );
         let fx = match mips {
@@ -1852,6 +1855,18 @@ pub(crate) struct PostFxGpu {
     pub motion: [f32; 4],
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at.
     pub reflections: [f32; 4],
+    /// The temperature the image is shown at in kelvin, its green-magenta tint, then unused.
+    pub white: [f32; 4],
+}
+
+/// What the tonemap pass is given that no other block holds: how hard the scale-up already steepened
+/// the edge, and the white point the image is shown at.
+#[derive(Clone, Copy)]
+struct Look {
+    /// How much the scale-up sharpened, which the tonemap's own mask stands down for.
+    sharpened: f32,
+    /// The white temperature in kelvin, and its green-magenta tint.
+    white: [f32; 2],
 }
 
 /// What the temporal effects of a view have to work with this frame: each one's history, and the
@@ -1874,7 +1889,7 @@ impl PostFxGpu {
         time: f32,
         adapted_ev: f32,
         temporal: Temporal,
-        sharpened: f32,
+        look: Look,
     ) -> PostFxGpu {
         PostFxGpu {
             bloom: [
@@ -1938,7 +1953,7 @@ impl PostFxGpu {
                 s.gamma_midtones,
                 s.gain_midtones,
             ],
-            midtones_extra: [s.offset_midtones, sharpened.max(0.0), 0.0, 0.0],
+            midtones_extra: [s.offset_midtones, look.sharpened.max(0.0), 0.0, 0.0],
             highlights: [
                 s.saturation_highlights,
                 s.contrast_highlights,
@@ -1975,6 +1990,12 @@ impl PostFxGpu {
                 // Whether the resolve has a history to read, and how much of it to keep.
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
+            ],
+            white: [
+                look.white[0].clamp(1000.0, 40000.0),
+                look.white[1].clamp(-1.0, 1.0),
+                0.0,
+                0.0,
             ],
             reflections: [
                 s.reflections.clamp(0.0, 1.0),

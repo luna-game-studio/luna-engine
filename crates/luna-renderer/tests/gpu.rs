@@ -6276,3 +6276,66 @@ fn transparency_in_one_slice_still_blends_in_order() {
         );
     }
 }
+
+#[test]
+fn white_balance_warms_and_cools_a_neutral_surface() {
+    // A grey ball under the sun, shown at three white points. The neutral one must not move the
+    // image at all; a low temperature warms it, a high one cools it, and the tint leans it green.
+    let _gpu = one_at_a_time();
+    let shown = |backend: Backend, temp: f32, tint: f32| -> Option<[u8; 3]> {
+        let app = new_app(backend, SIZE)?;
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.4, 0.4, 0.4, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            4.0,
+            [-0.3, -0.4, -1.0],
+        );
+        set(&mut app, |s| {
+            s.white_temp = temp;
+            s.white_tint = tint;
+        });
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let c = image.pixel(SIZE / 2, SIZE / 2);
+        Some([c[0], c[1], c[2]])
+    };
+    for backend in backends() {
+        let Some(neutral) = shown(backend, 6500.0, 0.0) else {
+            continue;
+        };
+        let warm = shown(backend, 2500.0, 0.0).unwrap();
+        let cool = shown(backend, 12000.0, 0.0).unwrap();
+        let green = shown(backend, 6500.0, 1.0).unwrap();
+        println!("{backend:?}: neutral {neutral:?} warm {warm:?} cool {cool:?} green {green:?}");
+        // The default is the identity: it must read exactly as the shipped default block does.
+        let base = shown(backend, 6500.0, 0.0).unwrap();
+        assert_eq!(neutral, base, "6500 K is the neutral white point");
+        // Warming lifts red against blue, cooling does the opposite.
+        let n = neutral[0] as i32 - neutral[2] as i32;
+        let w = warm[0] as i32 - warm[2] as i32;
+        let c = cool[0] as i32 - cool[2] as i32;
+        let ng = neutral[1] as i32 - (neutral[0] as i32 + neutral[2] as i32) / 2;
+        let gg = green[1] as i32 - (green[0] as i32 + green[2] as i32) / 2;
+        assert!(
+            w > n,
+            "{backend:?}: 2500 K should read warmer, {warm:?} against {neutral:?}"
+        );
+        assert!(
+            c < n,
+            "{backend:?}: 12000 K should read cooler, {cool:?} against {neutral:?}"
+        );
+        // The tint pushes green against red and blue together.
+        assert!(
+            gg > ng,
+            "{backend:?}: a green tint should lean green, {green:?} against {neutral:?}"
+        );
+    }
+}

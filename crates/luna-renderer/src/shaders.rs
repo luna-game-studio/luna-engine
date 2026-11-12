@@ -116,6 +116,8 @@ struct PostFx {
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
     reflections: vec4f,
+    // the temperature the image is shown at in kelvin, its green-magenta tint, then unused
+    white: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -2849,6 +2851,36 @@ fn correct(c: vec3f, sat: f32, contrast: f32, gamma: f32, gain: f32, offset: f32
 
 // The whole image first, then the shadow, midtone and highlight ranges blended by luma as Flax
 // does: neutral ranges leave the image untouched whatever the weights are.
+// A blackbody's colour at a temperature, from Helland's fit: red is at full below 6600 K and blue
+// at full above it, and green runs between the two.
+fn kelvin_rgb(temp: f32) -> vec3f {
+    let t = temp / 100.0;
+    var r = 255.0;
+    if t > 66.0 {
+        r = 329.698727446 * pow(t - 60.0, -0.1332047592);
+    }
+    var g = 288.1221695283 * pow(t - 60.0, -0.0755148492);
+    if t <= 66.0 {
+        g = 99.4708025861 * log(t) - 161.1195681661;
+    }
+    var b = 0.0;
+    if t >= 66.0 {
+        b = 255.0;
+    } else if t > 19.0 {
+        b = 138.5177312231 * log(t - 10.0) - 305.0447927307;
+    }
+    return clamp(vec3f(r, g, b), vec3f(0.0), vec3f(255.0)) / 255.0;
+}
+
+// The white point the image is shown at: a lower temperature warms it and a higher one cools it,
+// and the tint leans it green against magenta. Dividing by the default's own colour makes 6500 K
+// with no tint multiply by exactly one, so the neutral setting is not a near miss.
+fn white_balance() -> vec3f {
+    let white = kelvin_rgb(clamp(post.white.x, 1000.0, 40000.0)) / kelvin_rgb(6500.0);
+    let tint = clamp(post.white.y, -1.0, 1.0);
+    return white * vec3f(1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint);
+}
+
 fn grade(c: vec3f) -> vec3f {
     let x = correct(c, post.tone.z, post.tone.w, post.grade.x, post.grade.y, post.grade.z);
     let l = luminance(x);
@@ -2965,6 +2997,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
         }
         color *= exp2(post.tone.x);
+        color *= white_balance();
         color = grade(color);
         color = tone_map(color, u32(post.tone.y));
         let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;

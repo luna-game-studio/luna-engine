@@ -435,6 +435,11 @@ component! {
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
         pub lens_flare: f32,
+        // The temperature the image is shown at, in kelvin. 6500 is the neutral white a scene is
+        // lit and graded against; a lower value warms the image and a higher one cools it.
+        pub white_temp: f32,
+        // How far the white point leans green (positive) or magenta (negative), from -1 to 1.
+        pub white_tint: f32,
     }
 }
 
@@ -452,6 +457,8 @@ impl Default for RenderSettings {
             clouds: false,
             atmosphere: false,
             lens_flare: 0.0,
+            white_temp: 6500.0,
+            white_tint: 0.0,
         }
     }
 }
