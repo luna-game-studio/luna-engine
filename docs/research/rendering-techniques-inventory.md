@@ -104,8 +104,13 @@ The list above stops where the first map did. Since then, in the order it landed
 
 What that leaves at **partly** rather than **yes**, and why: no environment probes or captures
 (#260–#264, which is also where prefiltered sky light and a roughness-aware reflection fallback
-would come from), no per-triangle transparency order, no point or spot shadows, no MSAA or SMAA,
-and no volumetric fog. Nothing is left at **no**.
+would come from), no point or spot shadows, no MSAA or SMAA, and no volumetric fog. Nothing is left
+at **no**.
+
+Transparency sorts: two surfaces take their slice from the cluster they are in, so a pair whose
+clusters differ in depth draws back to front and a pair inside one cluster resolves in the order the
+culling pass appended them. That last case is the same position Flax takes -- its translucency sorts
+per object, not per triangle -- so it is a limit rather than a gap.
 
 ## What is deliberately not taken, and what each waits for
 
