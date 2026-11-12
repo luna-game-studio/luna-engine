@@ -178,7 +178,7 @@ struct Material {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    // 0 unlit, 1 lit by the sun and the sky, then padding to the struct's 64-byte size. Three plain
+    // 0 unlit, 1 lit by every light and the sky, then padding to the struct's 64-byte size. Three
     // integers rather than one `vec3u`: a vector aligns to 16, which would push the size to 80.
     translucency: u32,
     pad0: u32,

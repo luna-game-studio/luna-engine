@@ -111,7 +111,7 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    /// 0 unlit, 1 lit by the sun and the sky; the shader's struct pads to 64 bytes.
+    /// 0 unlit, 1 lit by every light and the sky; the shader's struct pads to 64 bytes.
     translucency: u32,
     _pad: [u32; 3],
 }
