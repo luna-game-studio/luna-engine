@@ -393,8 +393,12 @@ What a lit surface receives from the rest of the scene rather than from a light:
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Directional Shadow Map**:
-The depth a view's visible triangles cast from the first directional light, fitted to the camera's frustum up to `shadow_distance` and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
-_Avoid_: Shadow atlas, cascades (there is one)
+The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
+_Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
+
+**Cascade**:
+One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so a boundary never crawls as the camera moves.
+_Avoid_: Shadow level, shadow stage
 
 **Post FX Block**:
 The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it, and no effect reads the volumes.
