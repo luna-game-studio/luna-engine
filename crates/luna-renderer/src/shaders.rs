@@ -1358,14 +1358,19 @@ fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
     let b = cross(direction, t);
     let cone = spread * spread;
     var sum = vec3f(0.0);
+    var total = 0.0;
     for (var i = 0u; i < SKY_PREFILTER_TAPS; i++) {
         // A golden-angle spiral spreads the taps evenly however few there are.
         let a = f32(i) * 2.3999632;
         let r = sqrt((f32(i) + 0.5) / f32(SKY_PREFILTER_TAPS)) * cone;
         let d = normalize(direction + (t * cos(a) + b * sin(a)) * r);
-        sum += sky_colour(d);
+        // Cosine weighted, so the widest lobe is irradiance over pi and not the plain average of
+        // the hemisphere: a tap near the normal counts for more than one near the horizon.
+        let weight = max(dot(d, direction), 0.0);
+        sum += sky_colour(d) * weight;
+        total += weight;
     }
-    return sum / f32(SKY_PREFILTER_TAPS);
+    return sum / max(total, 1e-6);
 }
 
 @compute @workgroup_size(8, 8)
