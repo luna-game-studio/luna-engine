@@ -186,7 +186,8 @@ struct Material {
     // 0 unlit, 1 lit by every light and the sky, then padding to the struct's 64-byte size. Three
     // integers rather than one `vec3u`: a vector aligns to 16, which would push the size to 80.
     translucency: u32,
-    pad0: u32,
+    // how far the surface bends what is behind it, as a fraction of the frame
+    distortion: f32,
     pad1: u32,
     pad2: u32,
 }
@@ -1060,6 +1061,8 @@ const FORWARD: &str = r#"
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
 @group(0) @binding(14) var<storage, read> post: PostFx;
 @group(0) @binding(15) var depth: texture_depth_2d;
+// The scene as it was before this pass drew: what a distorting surface bends.
+@group(0) @binding(16) var behind: texture_2d<f32>;
 
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
@@ -1072,6 +1075,9 @@ struct ForwardOut {
     @location(2) @interpolate(flat) metal_rough: vec2f,
     @location(3) world: vec3f,
     @location(4) @interpolate(flat) unlit: u32,
+    // How far the surface bends what is behind it; a flat interpolant because it is one value per
+    // triangle's material, not something to blend across a face.
+    @location(5) @interpolate(flat) distortion: f32,
 }
 
 @vertex
@@ -1089,6 +1095,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             vec2f(0.0),
             vec3f(0.0),
             1u,
+            0.0,
         );
     }
     let m = inst.world_from_local;
@@ -1106,6 +1113,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         world.xyz,
         // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's light.
         select(0u, 1u, material.translucency != 0u),
+        material.distortion,
     );
 }
 
@@ -1119,6 +1127,14 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // Derivatives do not know which way the face points; the eye does.
     if dot(n, v_dir) < 0.0 {
         n = -n;
+    }
+    // A distorting surface shows the scene shifted, and the shift is the surface's own facing
+    // pushed out from the middle of the frame: what is behind a thick edge of glass moves more than
+    // what is behind its middle.
+    if in.distortion > 0.0 {
+        let uv = in.position.xy / view.viewport.xy;
+        let offset = vec2f(n.x, -n.y) * in.distortion;
+        return vec4f(textureLoad(behind, vec2i(clamp(uv + offset, vec2f(0.0), vec2f(1.0)) * view.viewport.xy), 0).rgb, 1.0);
     }
     // The sky's ambient arrives in the view uniform, and so does the first directional light: this
     // pass fills its eight storage bindings with geometry already, and point lights on transparency
@@ -3623,7 +3639,7 @@ pub(crate) const TEXTURE_SLOTS: u32 = 128;
 /// Material textures, addressed by the texture index the renderer gives each `Texture` entity.
 pub(crate) const MATERIAL_SLOTS: u32 = 1024;
 /// Entries of a pass's slot table: one per portable binding.
-pub(crate) const PASS_SLOTS: usize = 16;
+pub(crate) const PASS_SLOTS: usize = 20;
 
 fn variant(v: Variant, parts: &[&str]) -> Shader {
     let portable = parts.concat();
@@ -4011,11 +4027,13 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
 /// uniform moves to group 1.
 fn bindless(portable: &str) -> Shader {
     let globals = global_arrays();
-    let mut decls = String::from(
+    // The struct has to hold every slot, one word each, as four words per `vec4u`.
+    let mut decls = format!(
         "enable wgpu_binding_array;
-struct PassSlots { s: array<vec4u, 4> }
+struct PassSlots {{ s: array<vec4u, {}> }}
 @group(1) @binding(1) var<uniform> pass_slots: PassSlots;
 ",
+        PASS_SLOTS / 4
     );
     let mut body = String::new();
     let mut names = HashMap::new();

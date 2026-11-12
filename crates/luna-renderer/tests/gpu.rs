@@ -1566,6 +1566,7 @@ const RED_MATERIAL: Material = Material {
     normal_tex: None,
     metal_rough_tex: None,
     translucency: 1,
+    distortion: 0.0,
 };
 
 /// The camera and light of `scene`, with the unit sphere in red as
@@ -3678,6 +3679,79 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
         assert!(
             darker > 40,
             "{backend:?}: the ball occludes the glass it rests in, {darker} pixels"
+        );
+    }
+}
+
+#[test]
+fn a_distorting_surface_bends_what_is_behind_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An opaque ball with a hard edge against the sky, and a transparent one in front of it.
+        // Turning the distortion up must move what shows through: the edge behind shifts, so the
+        // pixels near it change by far more than a blend would move them.
+        let shot = |distortion: f32| {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.9, 0.9, 1.0],
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = sphere_mesh();
+            let glass = spawn_mesh(&mut app.registry, &mesh);
+            let mut instance = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| instance = Some(*m));
+            let mut front = instance.unwrap();
+            front.mesh = Some(glass);
+            // A material is an entity the instance names, not a component on the instance itself.
+            let material = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, 0.15],
+                distortion,
+                ..Material::default()
+            },));
+            front.material = Some(material);
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                front,
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (flat, bent) = match (shot(0.0), shot(0.3)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let mut biggest = 0u32;
+        let mut moved = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let d = luminance(flat.pixel(x, y)).abs_diff(luminance(bent.pixel(x, y)));
+                if d > 8 {
+                    moved += 1;
+                }
+                biggest = biggest.max(d);
+            }
+        }
+        println!("{backend:?}: distortion moves {moved} pixels, the largest by {biggest}");
+        assert!(
+            biggest > 24,
+            "{backend:?}: the surface does not bend what is behind it, largest change {biggest}"
         );
     }
 }

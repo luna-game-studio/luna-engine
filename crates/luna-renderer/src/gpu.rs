@@ -111,9 +111,11 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    /// 0 unlit, 1 lit by every light and the sky; the shader's struct pads to 64 bytes.
+    /// 0 unlit, 1 lit by every light and the sky.
     translucency: u32,
-    _pad: [u32; 3],
+    /// How far the surface bends what is behind it; the shader's struct pads to 64 bytes.
+    distortion: f32,
+    _pad: [u32; 2],
 }
 
 /// What the cull pass counted, read back from the GPU.
@@ -1534,6 +1536,8 @@ impl Pipelines {
                         READ,
                         READ,
                         sampled(SampleType::Depth),
+                        // The scene before this pass drew, which a distorting surface bends.
+                        sampled(SampleType::UnfilterableFloat),
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -3181,7 +3185,8 @@ impl Gpu {
             normal_tex: texture(m.normal_tex),
             metal_rough_tex: texture(m.metal_rough_tex),
             translucency: m.translucency,
-            _pad: [0; 3],
+            distortion: m.distortion,
+            _pad: [0; 2],
         };
         let mut dirty = vec![];
         if first {
@@ -4299,7 +4304,13 @@ impl Gpu {
         let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage | target);
         let emissive = texture("emissive", TextureFormat::Rgba16Float, storage | target);
         // Strands draw into it after lighting.
-        let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
+        // Copied so the transparent pass can read what it is about to draw over, which it cannot do
+        // from the attachment it writes.
+        let hdr = texture(
+            "hdr",
+            TextureFormat::Rgba16Float,
+            storage | target | TextureUsage::COPY_SRC,
+        );
         let (out, out_desc, output_view) = match plan.target {
             ViewTarget::Output(o) => (o.import(g), o.desc, Some(o.view)),
             ViewTarget::Texture(t) => (imports.texture(g, t), t.1, None),
@@ -5057,6 +5068,36 @@ impl Gpu {
                     ),
                 ),
             };
+            // The scene as the transparent pass finds it, copied before it draws: a distorting
+            // surface bends this, and the attachment it writes cannot be read.
+            let behind = {
+                let copy = g.create_texture(
+                    "behind",
+                    TextureDesc::d2(
+                        TextureFormat::Rgba16Float,
+                        f.width,
+                        f.height,
+                        TextureUsage::COPY_DST | TextureUsage::SAMPLED,
+                    ),
+                );
+                g.add_pass("behind_copy", PassKind::Transfer)
+                    .texture(hdr, Access::CopySrc)
+                    .texture(copy, Access::CopyDst)
+                    .record(move |ctx| {
+                        let region = |texture| TextureRegion {
+                            texture,
+                            mip: 0,
+                            origin: [0; 3],
+                            size: [f.width, f.height, 1],
+                        };
+                        ctx.push(Command::CopyTextureToTexture {
+                            src: region(ctx.texture(hdr)),
+                            dst: region(ctx.texture(copy)),
+                        });
+                        Ok(())
+                    });
+                copy
+            };
             g.add_pass("forward", PassKind::Render)
                 .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
@@ -5075,6 +5116,7 @@ impl Gpu {
                 .buffer(lights, Access::StorageRead(FS))
                 .buffer(fx_buffer, Access::StorageRead(FS))
                 .texture(depth_copy, Access::Sampled(FS))
+                .texture(behind, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -5098,6 +5140,7 @@ impl Gpu {
                         res.push(BindingResource::whole(ctx.buffer(lights)));
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                         res.push(tex(ctx, depth_copy)?);
+                        res.push(tex(ctx, behind)?);
                         ctx.push(Command::SetRenderPipeline(p.forward.1));
                         binder.bind(ctx, p.forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
