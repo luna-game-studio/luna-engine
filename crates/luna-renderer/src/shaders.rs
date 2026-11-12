@@ -1104,6 +1104,8 @@ struct ForwardOut {
     @location(7) @interpolate(flat) base_color_tex: u32,
     // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
     @location(8) @interpolate(flat) extra_tex: vec3u,
+    // Below this alpha a fragment is not drawn at all rather than blended: 0 draws everything.
+    @location(9) @interpolate(flat) alpha_cutoff: f32,
 }
 
 @vertex
@@ -1125,6 +1127,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             vec2f(0.0),
             NO_TEXTURE,
             vec3u(NO_TEXTURE, NO_TEXTURE, NO_TEXTURE),
+            0.0,
         );
     }
     let m = inst.world_from_local;
@@ -1143,7 +1146,8 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's
         // light. 1 takes it on the side facing the eye, and 2 also lets it through from the far
         // side, which is what a leaf held up to the sun looks like.
-        min(material.translucency, 2u),
+        // The low byte is the mode; the top byte is how strong the cutout is.
+        min(material.translucency & 0xffu, 2u),
         material.distortion,
         vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
         material.base_color_tex,
@@ -1152,6 +1156,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             material.emissive_tex,
             material.normal_tex,
         ),
+        f32(material.translucency >> 8u) / 255.0,
     );
 }
 
@@ -1168,6 +1173,11 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     if in.base_color_tex != NO_TEXTURE {
         let texel = sample_material(in.base_color_tex, in.uv, ddx, ddy);
         base = vec4f(base.rgb * srgb_to_linear(texel.rgb), base.a * texel.a);
+    }
+    // A cutout keeps its fragments or drops them; it does not blend. It has to be the last thing
+    // before shading, since everything after this point is work on a fragment that survives.
+    if base.a < in.alpha_cutoff {
+        discard;
     }
     if in.extra_tex.x != NO_TEXTURE {
         // glTF channels: roughness in green, metalness in blue.

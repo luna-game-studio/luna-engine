@@ -216,6 +216,9 @@ component! {
         pub lightmap_tex: Option<Entity>,
         // An image multiplied into `emissive`, so what a surface gives off can vary across it.
         pub emissive_tex: Option<Entity>,
+        // A cutout: a fragment whose alpha is below this is not drawn at all, rather than blended.
+        // 0 draws every fragment, which is what a material without a cutout wants.
+        pub alpha_cutoff: f32,
         // 0 unlit, 1 lit by the sun and the sky, 2 lit and transmitting: a surface the light also
         // reaches from the far side, as a leaf or a lampshade does.
         pub translucency: u32,
@@ -237,6 +240,7 @@ impl Default for Material {
             metal_rough_tex: None,
             lightmap_tex: None,
             emissive_tex: None,
+            alpha_cutoff: 0.0,
             translucency: 1,
             distortion: 0.0,
         }

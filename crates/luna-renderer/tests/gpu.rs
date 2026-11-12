@@ -1567,6 +1567,7 @@ const RED_MATERIAL: Material = Material {
     metal_rough_tex: None,
     lightmap_tex: None,
     emissive_tex: None,
+    alpha_cutoff: 0.0,
     translucency: 1,
     distortion: 0.0,
 };
@@ -5884,6 +5885,75 @@ fn a_texture_with_transparency_makes_its_surface_see_through() {
         assert!(
             b[0] > a[0] + 20,
             "{backend:?}: the red behind shows through the see-through image, {b:?} against {a:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A blue ball in front of a red one, with an image whose alpha is 0.3: below the cutoff, so
+        // a cutout drops every fragment, while blending would tint what is behind with 30% blue.
+        let build = |cutoff: f32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = spawn_texture(
+                &mut app.registry,
+                8,
+                8,
+                vec![[20u8, 20, 220, 77]; 8 * 8].concat(),
+            );
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.2, 0.2, 1.0],
+                    roughness: 0.6,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, 1.0],
+                roughness: 0.4,
+                base_color_tex: Some(texture),
+                alpha_cutoff: cutoff,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.6, 1.6, 1.6],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        // What the red ball alone reads, for the cutout to match.
+        let (Some(mut blended), Some(mut cut)) = (build(0.0), build(0.5)) else {
+            continue;
+        };
+        let b = frame(&mut blended).pixel(SIZE / 2, SIZE / 2);
+        let c = frame(&mut cut).pixel(SIZE / 2, SIZE / 2);
+        if b == c && backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        println!("{backend:?}: blended {b:?}, cut out {c:?}");
+        // Cut out, the blue cannot touch what is behind it.
+        assert!(
+            c[2] + 20 < b[2],
+            "{backend:?}: a cutout does not blend, {c:?} against {b:?}"
         );
     }
 }

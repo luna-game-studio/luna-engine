@@ -3255,7 +3255,11 @@ impl Gpu {
             metal_rough_tex: texture(m.metal_rough_tex),
             lightmap_tex: texture(m.lightmap_tex),
             emissive_tex: texture(m.emissive_tex),
-            translucency: m.translucency,
+            // The cutoff rides in the top byte of `translucency`, which uses only its low three
+            // values: the row has no spare slot, and a cutout is one number the shader needs
+            // beside the mode it shares a word with.
+            translucency: (m.translucency.min(2))
+                | ((m.alpha_cutoff.clamp(0.0, 1.0) * 255.0) as u32) << 8,
             distortion: m.distortion,
         };
         let mut dirty = vec![];
