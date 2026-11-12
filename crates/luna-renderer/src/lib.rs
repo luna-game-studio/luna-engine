@@ -138,6 +138,21 @@ component! {
     }
 }
 
+component! {
+    /// The same lamp as a [`PointLight`], but shining only inside a cone: `direction` is the way it
+    /// travels, and `outer_angle` the half-angle of the cone in radians. The edge of the cone is
+    /// softened over the last quarter of the angle, so it falls off rather than cutting.
+    pub struct SpotLight {
+        #[color(linear)]
+        pub color: [f32; 3],
+        pub intensity: f32,
+        #[unit(m)]
+        pub range: f32,
+        pub direction: [f32; 3],
+        pub outer_angle: f32,
+    }
+}
+
 /// Blob of a [`Mesh`] entity: the mesh as LVGM bytes (`luna_vgeo::VgMesh::to_bytes`).
 pub const MESH_BLOB: &str = "luna-renderer::mesh";
 /// Blob of a [`Texture`] entity: its RGBA8 texels, rows top to bottom.
@@ -862,6 +877,7 @@ impl Module for RendererModule {
                 "MeshInstance",
                 "DirectionalLight",
                 "PointLight",
+                "SpotLight",
                 "Mesh",
                 "Material",
                 "MaterialSlots",
@@ -906,6 +922,7 @@ impl Module for RendererModule {
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();
         registry.register::<PointLight>();
+        registry.register::<SpotLight>();
         registry.register::<Mesh>();
         registry.register::<Material>();
         registry.register::<MaterialSlots>();

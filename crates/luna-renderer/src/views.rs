@@ -9,15 +9,18 @@ use glam::Vec3;
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::{Camera, Decal, DirectionalLight, PointLight, Probe};
+use crate::{Camera, Decal, DirectionalLight, PointLight, Probe, SpotLight};
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
 pub(crate) struct LightGpu {
-    /// Direction the light travels with w = 0, or a point light's position with w = 1.
+    /// Direction the light travels with w = 0, or a point light's position with w = 1, or a spot's
+    /// position with w = 2.
     pub position: [f32; 4],
     /// Radiance scale; w is a point light's range.
     pub color: [f32; 4],
+    /// A spot light's direction with the cosine of its outer angle in w; zero for the others.
+    pub cone: [f32; 4],
 }
 
 /// A box that repaints what is inside it, as the lighting pass reads it.
@@ -144,11 +147,12 @@ impl LightGpu {
     }
 }
 
-/// A light of an entity: an entity may hold a directional and a point light.
+/// A light of an entity: an entity may hold a directional, a point and a spot light.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Kind {
     Sun,
     Lamp,
+    Cone,
 }
 
 /// The lights buffer as a dense array. A directional light, when there is one, sits at index 0:
@@ -258,6 +262,7 @@ impl SceneLights {
             registry.register::<Camera>(),
             registry.register::<DirectionalLight>(),
             registry.register::<PointLight>(),
+            registry.register::<SpotLight>(),
             registry.register::<GlobalTransform>(),
             registry.register::<RenderTransform>(),
             registry.register::<InheritedVisibility>(),
@@ -278,6 +283,9 @@ impl SceneLights {
                     .for_each(registry, |(e, _)| all.push(e));
                 registry
                     .query::<(Entity, &PointLight)>()
+                    .for_each(registry, |(e, _)| all.push(e));
+                registry
+                    .query::<(Entity, &SpotLight)>()
                     .for_each(registry, |(e, _)| all.push(e));
                 all.sort_unstable();
                 all.dedup();
@@ -303,6 +311,7 @@ impl SceneLights {
                 color: (Vec3::from_array(l.color) * l.illuminance)
                     .extend(0.0)
                     .to_array(),
+                cone: [0.0; 4],
             }
         });
         self.lights.set((e, Kind::Sun), sun);
@@ -315,8 +324,27 @@ impl SceneLights {
             color: (Vec3::from_array(l.color) * l.intensity)
                 .extend(l.range.max(1e-3))
                 .to_array(),
+            cone: [0.0; 4],
         });
         self.lights.set((e, Kind::Lamp), lamp);
+        // The cone's direction is the way it travels, and only the cosine of its outer angle has
+        // to reach the shader: the edge softens over the last quarter of the angle, which is a
+        // fraction rather than another setting.
+        let cone = registry
+            .get::<SpotLight>(e)
+            .filter(|_| visible)
+            .zip(pose())
+            .map(|(l, t)| LightGpu {
+                position: Vec3::from_array(t.translation).extend(2.0).to_array(),
+                color: (Vec3::from_array(l.color) * l.intensity)
+                    .extend(l.range.max(1e-3))
+                    .to_array(),
+                cone: Vec3::from_array(l.direction)
+                    .normalize_or(Vec3::NEG_Z)
+                    .extend(l.outer_angle.clamp(1e-3, std::f32::consts::FRAC_PI_2).cos())
+                    .to_array(),
+            });
+        self.lights.set((e, Kind::Cone), cone);
     }
 }
 
@@ -328,6 +356,7 @@ mod tests {
         Some(LightGpu {
             position: [x, 0.0, 0.0, if directional { 0.0 } else { 1.0 }],
             color: [1.0; 4],
+            cone: [0.0; 4],
         })
     }
 

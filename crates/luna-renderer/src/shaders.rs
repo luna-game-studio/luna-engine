@@ -207,10 +207,27 @@ struct Decal {
 }
 
 struct Light {
-    // directional: xyz direction the light travels, w = 0; point: xyz position, w = 1
+    // directional: xyz direction the light travels, w = 0; point: xyz position, w = 1; spot: xyz
+    // position, w = 2
     position: vec4f,
-    // rgb radiance scale, w = range (point lights)
+    // rgb radiance scale, w = range (point and spot lights)
     color: vec4f,
+    // a spot's xyz direction and the cosine of its outer angle in w; zero for the other kinds
+    cone: vec4f,
+}
+
+// How much of a spot's cone reaches a point: full inside, nothing outside, and softened over the
+// last quarter of the angle so the edge falls off rather than cutting. The inner cosine is a
+// fraction of the outer one rather than a second setting.
+fn spot_cone(light: Light, to_light: vec3f) -> f32 {
+    if light.position.w < 1.5 {
+        return 1.0;
+    }
+    let outer = light.cone.w;
+    let inner = mix(outer, 1.0, 0.25);
+    // The cone points the way the light travels, so the direction towards the light is reversed.
+    let cos_angle = dot(normalize(-to_light), light.cone.xyz);
+    return smoothstep(outer, inner, cos_angle);
 }
 
 struct CounterValues {
@@ -1186,7 +1203,7 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
         let d2 = max(dot(to_light, to_light), 1e-4);
         let range = light.color.w;
         let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-        let radiance = light.color.rgb * window * window / d2;
+        let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
         color += shade(
             n,
             v_dir,
@@ -1726,7 +1743,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             let d2 = max(dot(to_light, to_light), 1e-4);
             let range = light.color.w;
             let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let radiance = light.color.rgb * window * window / d2;
+            let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
             color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a);
         }
     }

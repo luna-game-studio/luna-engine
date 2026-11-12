@@ -5426,3 +5426,86 @@ fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
         );
     }
 }
+
+#[test]
+fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A lamp in front of a white ball, aimed either at it or well past it. A point light does
+        // not care which way it points; a spot light does, and that is the whole difference.
+        let build = |spot: bool, aimed: bool| -> Option<App> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.9, 0.9, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            // Three metres in front of the ball, shining back towards it or off to one side.
+            let pose = Transform::from_translation([0.0, 0.0, 2.5]);
+            let direction = match aimed {
+                true => [0.0, 0.0, -1.0],
+                false => [1.0, 0.0, 0.0],
+            };
+            let e = app.registry.spawn((pose,));
+            let color = [1.0, 0.85, 0.6];
+            if spot {
+                app.registry.insert(
+                    e,
+                    (SpotLight {
+                        color,
+                        intensity: 40.0,
+                        range: 12.0,
+                        direction,
+                        outer_angle: 0.35,
+                    },),
+                );
+            } else {
+                app.registry.insert(
+                    e,
+                    (PointLight {
+                        color,
+                        intensity: 40.0,
+                        range: 12.0,
+                    },),
+                );
+            }
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let pick =
+            |a: Option<App>| a.map(|mut app| luminance(frame(&mut app).pixel(SIZE / 2, SIZE / 2)));
+        let (Some(point_at), Some(point_away)) =
+            (pick(build(false, true)), pick(build(false, false)))
+        else {
+            continue;
+        };
+        let (Some(spot_at), Some(spot_away)) = (pick(build(true, true)), pick(build(true, false)))
+        else {
+            continue;
+        };
+        println!(
+            "{backend:?}: point aimed {point_at} past {point_away}, spot aimed {spot_at} past {spot_away}"
+        );
+        // A point light lights the ball whichever way it is turned...
+        assert!(
+            point_away.abs_diff(point_at) < 30,
+            "{backend:?}: a point light does not aim, {point_away} against {point_at}"
+        );
+        // ...and a spot light only while the ball is inside its cone.
+        assert!(
+            spot_away + 60 < spot_at,
+            "{backend:?}: a spot light lights only inside its cone, {spot_away} against {spot_at}"
+        );
+    }
+}
