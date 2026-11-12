@@ -1102,10 +1102,8 @@ struct ForwardOut {
     @location(6) uv: vec2f,
     // The base-colour image the material names, `NO_TEXTURE` when it has none.
     @location(7) @interpolate(flat) base_color_tex: u32,
-    // The metal-roughness and emission images, `NO_TEXTURE` where the material has none. The normal
-    // image is left out: perturbing it needs a tangent frame, which a forward draw has to build from
-    // derivatives, and that is a different piece of work.
-    @location(8) @interpolate(flat) extra_tex: vec2u,
+    // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
+    @location(8) @interpolate(flat) extra_tex: vec3u,
 }
 
 @vertex
@@ -1126,7 +1124,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             0.0,
             vec2f(0.0),
             NO_TEXTURE,
-            vec2u(NO_TEXTURE, NO_TEXTURE),
+            vec3u(NO_TEXTURE, NO_TEXTURE, NO_TEXTURE),
         );
     }
     let m = inst.world_from_local;
@@ -1149,7 +1147,11 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         material.distortion,
         vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
         material.base_color_tex,
-        vec2u(material.metal_rough_tex, material.emissive_tex),
+        vec3u(
+            material.metal_rough_tex,
+            material.emissive_tex,
+            material.normal_tex,
+        ),
     );
 }
 
@@ -1183,6 +1185,20 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // Derivatives do not know which way the face points; the eye does.
     if dot(n, v_dir) < 0.0 {
         n = -n;
+    }
+    // The normal image, in the tangent frame the coordinates imply. The deferred pass builds that
+    // frame from the triangle's three corners; here the same formula runs on the screen-space
+    // derivatives of the position and the coordinates, which is what one vertex can know.
+    if in.extra_tex.z != NO_TEXTURE {
+        let dp1 = dpdx(in.world);
+        let dp2 = dpdy(in.world);
+        let dp2perp = cross(dp2, n);
+        let dp1perp = cross(n, dp1);
+        let t = dp2perp * ddx.x + dp1perp * ddy.x;
+        let b = dp2perp * ddx.y + dp1perp * ddy.y;
+        let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+        let texel = sample_material(in.extra_tex.z, in.uv, ddx, ddy).xyz * 2.0 - 1.0;
+        n = normalize(t * scale * texel.x + b * scale * texel.y + n * texel.z);
     }
     // A distorting surface shows the scene shifted, and the shift is the surface's own facing
     // pushed out from the middle of the frame: what is behind a thick edge of glass moves more than

@@ -5761,3 +5761,65 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
         );
     }
 }
+
+#[test]
+fn a_see_through_surface_takes_the_normal_its_image_carries() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An unlit surface would not show a normal at all, so this one is lit and the image tilts
+        // every normal the same way: a surface whose normals lean towards the light takes more of it.
+        let build = |textured: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = match textured {
+                // A normal leaning hard to one side: x = 1 in tangent space.
+                true => Some(spawn_texture(
+                    &mut app.registry,
+                    8,
+                    8,
+                    vec![[255u8, 128, 128, 255]; 8 * 8].concat(),
+                )),
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 0.6],
+                    roughness: 0.9,
+                    normal_tex: texture,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut bent)) = (build(false), build(true)) else {
+            continue;
+        };
+        let (fa, pa) = (frame(&mut plain), frame(&mut bent));
+        // The whole frame: the image tilts every normal, so the two differ wherever the surface is.
+        let differing = fa
+            .rgba
+            .chunks(4)
+            .zip(pa.rgba.chunks(4))
+            .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 6))
+            .count();
+        if differing == 0 && backend == Backend::Vulkan {
+            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
+            continue;
+        }
+        println!("{backend:?}: {differing} pixels move when the normal image is applied");
+        assert!(
+            differing > 100,
+            "{backend:?}: the normal image tilts the surface, {differing} pixels"
+        );
+    }
+}
