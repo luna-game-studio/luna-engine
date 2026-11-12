@@ -15,7 +15,7 @@ use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
-use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, SKY_KIND, Variants, compute};
+use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, compute, lighting_kinds};
 use crate::shaders;
 
 /// Blob of a [`LineSet`]: line vertex pairs, 16 bytes per vertex (little-endian `f32` x, y, z,
@@ -800,23 +800,20 @@ impl DebugGpu {
             })
         };
         let shadow_pipelines = [shadow_pipeline(true)?, shadow_pipeline(false)?];
-        // The post-process block keeps its place; the map sits after it.
-        let mut lighting_kinds = LIGHTING_KINDS.to_vec();
-        lighting_kinds.push(BindingKind::SampledTexture {
-            sample_type: SampleType::Depth,
-            dimension: ViewDimension::D2,
-        });
-        // The overlay's one map comes first and the sky after it, which is what `SKY_AT_10` wants.
-        lighting_kinds.push(SKY_KIND);
-        // The ambient term reads probes, so this layout carries one too even though the overlay
-        // never draws one: a pipeline's bindings are a property of the shader, not of the frame.
-        lighting_kinds.push(READ);
+        // The same layout the frame builds for a view with one shadow map. This used to be written
+        // out here by hand, with the sky and the probes appended in the order the shader expects,
+        // and it fell out of step twice when the lighting layout grew -- both times as a faulted
+        // module that only showed up as an empty pass list. Asking the frame's own function means
+        // there is one place to change.
         let lighting_shadowed = compute(
             device,
             variants,
             shaders::lighting_shadowed,
             "lighting",
-            &lighting_kinds,
+            &lighting_kinds(&[BindingKind::SampledTexture {
+                sample_type: SampleType::Depth,
+                dimension: ViewDimension::D2,
+            }]),
         )?;
         Ok(DebugGpu {
             layout,
