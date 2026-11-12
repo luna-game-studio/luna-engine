@@ -597,3 +597,18 @@ _Avoid_: Draw command, quad
 **Glyph Atlas**:
 A texture page holding rasterized glyphs (coverage, colour or MSDF) that text is drawn from.
 _Avoid_: Font texture, glyph cache
+
+**Decal**:
+A box that repaints the surfaces it covers, in the lighting pass where the world position and the normal already are.
+Its `Decal::mode` says how it lands: mixing by the colour's alpha as paint does, adding, or multiplying what is under it.
+_Avoid_: Projector, deferred texture
+
+**Probe**:
+A sphere carrying an environment, so a reflection can be taken from it rather than from the sky.
+The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
+_Avoid_: Reflection capture, envmap, IBL probe
+
+**Prefiltered Sky**:
+The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.
+Indirect light reads that last mip in the surface's own direction, and a reflection whose ray leaves the frame reads the mip its roughness stands for.
+_Avoid_: Skybox, env cubemap, specular probe
