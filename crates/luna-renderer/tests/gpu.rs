@@ -3686,6 +3686,75 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 // them. That order is not depth order, but it must at least not change from frame to frame: a
 // transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
+fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A glass bowl with an opaque ball resting in it. The occlusion has to be found in the
+        // depth buffer, which holds the ball and not the glass, so the ball is what darkens the
+        // bowl around its foot.
+        let build = |strength: f32| -> Option<App> {
+            let ball = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.8,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                ball,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let bowl = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            let mut instance = first.unwrap();
+            instance.mesh = Some(bowl);
+            let glass = Material {
+                base_color: [0.85, 0.85, 0.85, 0.6],
+                roughness: 0.8,
+                translucency: 1,
+                ..Material::default()
+            };
+            instance.material = Some(app.registry.spawn((glass,)));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, -1.05, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [4.0, 0.55, 4.0],
+                },
+                instance,
+            ));
+            set_fx(&mut app, |fx| {
+                fx.ambient_occlusion = strength;
+                fx.ao_radius = 1.2;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let darker = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(with.pixel(x, y)) + 4 < luminance(without.pixel(x, y)))
+            .count();
+        println!("{backend:?}: occlusion darkens {darker} pixels of the bowl");
+        assert!(
+            darker > 40,
+            "{backend:?}: the ball occludes the glass it rests in, {darker} pixels"
+        );
+    }
+}
+
+#[test]
 fn a_transparent_surface_takes_the_suns_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -1052,6 +1052,7 @@ const FORWARD: &str = r#"
 // The light list and the post-process block sit after the four maps the shadowed part declares.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
 @group(0) @binding(14) var<storage, read> post: PostFx;
+@group(0) @binding(15) var depth: texture_depth_2d;
 
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
@@ -1119,7 +1120,10 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     if in.unlit == 0u {
         return vec4f(in.color.rgb + in.emissive, in.color.a);
     }
-    let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5) * view.ambient.w * (0.5 + 0.5 * n.y);
+    let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
+        * view.ambient.w
+        * (0.5 + 0.5 * n.y)
+        * ssao(in.world, n, in.position.xy);
     var color = in.color.rgb * ambient;
     if view.sun_direction.w > 0.0 {
         // The sun is the one light the scene's cascades can block, so it takes the visibility test
@@ -3450,7 +3454,7 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
-const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, FORWARD, SCENE_SHADOWED];
+const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, AO, FORWARD, SCENE_SHADOWED];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];

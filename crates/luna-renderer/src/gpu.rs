@@ -1491,6 +1491,7 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         READ,
                         READ,
+                        sampled(SampleType::Depth),
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -4217,7 +4218,11 @@ impl Gpu {
         let target = TextureUsage::RENDER_TARGET;
         let storage = TextureUsage::STORAGE;
         let vis = texture("vis", TextureFormat::R32Uint, target);
-        let depth = texture("depth", TextureFormat::Depth32Float, target);
+        let depth = texture(
+            "depth",
+            TextureFormat::Depth32Float,
+            target | TextureUsage::COPY_SRC,
+        );
         // Dynamic meshes draw into the G-buffer after the material resolve.
         let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage | target);
         let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage | target);
@@ -4874,6 +4879,48 @@ impl Gpu {
             if f.occlusion {
                 gather(g, "transparent_gather_2", p.transparent_second, 48);
             }
+            // Occlusion taps by pixel and this pass attaches the depth, which a pass may not
+            // sample even where it reads nothing, so the taps read a copy. With occlusion off the
+            // binding names a 1 x 1 placeholder and nothing reads it.
+            let depth_copy = match plan.fx_settings.ambient_occlusion > 0.0 {
+                true => {
+                    let copy = g.create_texture(
+                        "depth_copy",
+                        TextureDesc::d2(
+                            TextureFormat::Depth32Float,
+                            f.width,
+                            f.height,
+                            TextureUsage::COPY_DST | TextureUsage::SAMPLED,
+                        ),
+                    );
+                    g.add_pass("depth_copy", PassKind::Transfer)
+                        .texture(depth, Access::CopySrc)
+                        .texture(copy, Access::CopyDst)
+                        .record(move |ctx| {
+                            let region = |texture| TextureRegion {
+                                texture,
+                                mip: 0,
+                                origin: [0; 3],
+                                size: [f.width, f.height, 1],
+                            };
+                            ctx.push(Command::CopyTextureToTexture {
+                                src: region(ctx.texture(depth)),
+                                dst: region(ctx.texture(copy)),
+                            });
+                            Ok(())
+                        });
+                    copy
+                }
+                false => g.create_texture(
+                    "no_depth_copy",
+                    TextureDesc::d2(
+                        TextureFormat::Depth32Float,
+                        1,
+                        1,
+                        TextureUsage::COPY_DST | TextureUsage::SAMPLED,
+                    ),
+                ),
+            };
             g.add_pass("forward", PassKind::Render)
                 .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
@@ -4891,6 +4938,7 @@ impl Gpu {
                 .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
                 .buffer(fx_buffer, Access::StorageRead(FS))
+                .texture(depth_copy, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -4913,6 +4961,7 @@ impl Gpu {
                         }
                         res.push(BindingResource::whole(ctx.buffer(lights)));
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                        res.push(tex(ctx, depth_copy)?);
                         ctx.push(Command::SetRenderPipeline(p.forward.1));
                         binder.bind(ctx, p.forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
