@@ -400,6 +400,26 @@ _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so a boundary never crawls as the camera moves.
 _Avoid_: Shadow level, shadow stage
 
+**Decal**:
+A box in the world whose colour repaints the albedo of the surfaces inside it, applied in the lighting pass where the surface's position and normal are already in hand, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it.
+_Avoid_: Stamp, projector (nothing is projected; the box is tested per pixel)
+
+**Translucency**:
+How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes, and 1 for lit by every light and the sky, taking the sun's shadow and the point lights' falloff the way an opaque surface does.
+_Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
+
+**Render Scale**:
+The fraction of the target's own size a view is drawn at, with a filter pass after the tonemap and after antialiasing scaling it back up. Every pass that reads its sources by pixel index runs at the smaller size too, so the seam is the one place the two sizes meet.
+_Avoid_: Resolution scaling, upscale factor
+
+**Eye Adaptation**:
+The shift in exposure a frame applies because its luminance differs from the value it is settling towards, read from a downsampled pass over the frame and eased over several frames rather than snapped.
+_Avoid_: Auto exposure (Flax's name for the same thing; the engine says eye adaptation), tonemap exposure
+
+**Bloom**:
+The light that spreads past an edge because the frame's brightest pixels are blurred into it, added between the post-process block and the tonemap so it is measured in the scene's own values rather than the display's.
+_Avoid_: Glow, glare
+
 **Post FX Block**:
 The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it, and no effect reads the volumes.
 _Avoid_: Settings stack (in prose)
