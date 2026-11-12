@@ -3683,6 +3683,33 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
 }
 
 #[test]
+fn indirect_light_follows_the_prefiltered_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same scene twice, the sun term off and then on, with the sun overhead so the face
+        // the ball looks at is the one it lights. Direct light is identical between the runs, so
+        // the difference is the indirect term alone.
+        let lit = |sun: f32| {
+            let mut app = scene(backend, 4.0, [0.0, -1.0, 0.0])?;
+            set_fx(&mut app, |fx| fx.sky_sun = sun);
+            app.update();
+            app.update();
+            let frame = frame(&mut app);
+            Some(luminance(center(&frame)))
+        };
+        let (flat, bright) = match (lit(0.0), lit(3.0)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        println!("{backend:?}: indirect under a flat sky {flat}, under a sunlit sky {bright}");
+        assert!(
+            bright > flat + 2,
+            "{backend:?}: the ball takes more indirect light from a brighter sky, {bright} against {flat}"
+        );
+    }
+}
+
+#[test]
 fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
     let _gpu = one_at_a_time();
     for backend in backends() {

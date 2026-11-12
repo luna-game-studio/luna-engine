@@ -1005,6 +1005,12 @@ const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
 };
 /// The bindings of the lighting shader.
+/// The prefiltered sky, read at its last mip for the indirect term.
+pub(crate) const SKY_KIND: BindingKind = BindingKind::SampledTexture {
+    sample_type: SampleType::UnfilterableFloat,
+    dimension: ViewDimension::D2Array,
+};
+
 pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     UNIFORM,
     sampled(SampleType::Depth),
@@ -1016,6 +1022,15 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     READ,
     storage_texture(TextureFormat::Rgba16Float),
 ];
+
+/// The lighting layout of a variant: the common kinds, then the variant's own shadow maps, then
+/// the prefiltered sky -- so the sky's binding is 9 with no maps, 10 with one, 13 with four.
+pub(crate) fn lighting_kinds(maps: &[BindingKind]) -> Vec<BindingKind> {
+    let mut kinds = LIGHTING_KINDS.to_vec();
+    kinds.extend_from_slice(maps);
+    kinds.push(SKY_KIND);
+    kinds
+}
 const READ: BindingKind = BindingKind::StorageBuffer {
     read_only: true,
     dynamic_offset: false,
@@ -1553,12 +1568,16 @@ impl Pipelines {
                     BindingKind::Sampler(SamplerKind::Filtering),
                 ],
             )?,
-            lighting: compute(device, v, shaders::lighting, "lighting", &LIGHTING_KINDS)?,
+            lighting: compute(
+                device,
+                v,
+                shaders::lighting,
+                "lighting",
+                &lighting_kinds(&[]),
+            )?,
             lighting_scene_shadowed: {
-                let mut kinds = LIGHTING_KINDS.to_vec();
-                for _ in 0..SHADOW_CASCADES {
-                    kinds.push(sampled(SampleType::Depth));
-                }
+                let maps = vec![sampled(SampleType::Depth); SHADOW_CASCADES];
+                let kinds = lighting_kinds(&maps);
                 compute(
                     device,
                     v,
@@ -4878,6 +4897,7 @@ impl Gpu {
 
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
+            .texture(sky_faces, Access::Sampled(CS))
             .buffer(view, Access::Uniform(CS))
             .texture(depth, Access::Sampled(CS))
             .texture(albedo, Access::Sampled(CS))
@@ -4908,6 +4928,12 @@ impl Gpu {
                         res.push(tex(ctx, *map)?);
                     }
                 }
+                // After the maps, so the sky's binding matches the variant's layout.
+                res.push(BindingResource::TextureView(ctx.texture_view(
+                    sky_faces,
+                    ViewDimension::D2Array,
+                    TextureRange::ALL,
+                )?));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });

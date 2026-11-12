@@ -11,7 +11,12 @@ use luna_rhi::{
 };
 
 /// Structs mirroring the Rust GPU structs, and helpers that only take parameters.
-const PRELUDE: &str = r#"
+const PRELUDE: &str = r#"// The sky's face size in texels and how many mips its chain has: a mip is read back from the
+// view's dimensions, so these turn a size into a mip index. One layer per cube face.
+const SKY_FACE_SIZE: f32 = 32.0;
+const SKY_MIPS: u32 = 6u;
+const SKY_FACES: u32 = 6u;
+
 const PI: f32 = 3.14159265;
 const NO_TRIANGLE: u32 = 0xffffffffu;
 // What dynamic meshes write into the visibility buffer; no visible cluster id reaches it.
@@ -1320,13 +1325,7 @@ pub(crate) const SKY_FACE_SIZE: u32 = 32;
 pub(crate) const SKY_MIPS: u32 = 6;
 pub(crate) const SKY_FACES: u32 = 6;
 
-const SKY_PREFILTER: &str = r#"// The face's size in texels and how many mips the chain has: a face's mip is read back from the
-// view's dimensions, so these are what turn a size into a mip index.
-const SKY_FACE_SIZE: f32 = 32.0;
-const SKY_MIPS: u32 = 6u;
-// One layer per cube face.
-const SKY_FACES: u32 = 6u;
-// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
+const SKY_PREFILTER: &str = r#"// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
 const SKY_PREFILTER_TAPS: u32 = 16u;
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -1356,7 +1355,10 @@ fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
     if spread <= 0.0 {
         return sky_colour(direction);
     }
-    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(direction.y) > 0.9);
+    // The basis must not be parallel to the direction: near the pole the axis of reference is X,
+    // and everywhere else Y. Swapping these makes the cross product zero at the pole, which is
+    // exactly where the coarsest mip samples -- its texel centre is the face axis itself.
+    let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(direction.y) > 0.9);
     let t = normalize(cross(up, direction));
     let b = cross(direction, t);
     let cone = spread * spread;
@@ -1432,10 +1434,32 @@ const GROUND_BOUNCE: f32 = 0.35;
 // Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
 // bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
 // or a screen-space bounce would replace.
+// The prefiltered sky in a direction: the face is the dominant axis and the texel comes from the
+// other two, which is the cube lookup a `D2Array` needs.
+fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
+    let a = abs(n);
+    var face = 0u;
+    var st = vec2f(0.0);
+    if a.x >= a.y && a.x >= a.z {
+        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
+        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
+    } else if a.y >= a.z {
+        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
+        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
+    } else {
+        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
+        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
+    }
+    let dims = vec2f(textureDimensions(sky_cube, mip));
+    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
+    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
+    return textureLoad(sky_cube, texel, face, mip).rgb;
+}
+
 fn indirect(n: vec3f) -> vec3f {
     let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ground = post.fog_color.rgb * GROUND_BOUNCE;
-    return post.fog_color.w * mix(ground, view.sky.rgb, up);
+    return post.fog_color.w * mix(ground, sky_radiance(n, 5u), up);
 }
 
 
@@ -1611,6 +1635,17 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
 "#;
 
 /// Lighting without shadows.
+// The prefiltered sky. It sits after the maps each lighting variant declares, so its binding
+// number is per variant: 9 with none, 10 with the overlay's one map, 13 after the four cascades.
+const SKY_AT_9: &str = r#"@group(0) @binding(9) var sky_cube: texture_2d_array<f32>;
+"#;
+
+const SKY_AT_10: &str = r#"@group(0) @binding(10) var sky_cube: texture_2d_array<f32>;
+"#;
+
+const SKY_AT_13: &str = r#"@group(0) @binding(13) var sky_cube: texture_2d_array<f32>;
+"#;
+
 const UNSHADOWED: &str = r#"
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     return 1.0;
@@ -3573,10 +3608,22 @@ const FORWARD_PARTS: &[&str] = &[PRELUDE, SHADE, GEOMETRY, AO, FORWARD, SCENE_SH
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
-const LIGHTING_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED];
-const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED];
-const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] =
-    &[PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SCENE_SHADOWED];
+const LIGHTING_PARTS: &[&str] = &[
+    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, UNSHADOWED, SKY_AT_9,
+];
+const LIGHTING_SHADOWED_PARTS: &[&str] = &[
+    PRELUDE, SHADE, SKY, SHADING, AO, LIGHTING, SHADOWED, SKY_AT_10,
+];
+const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
+    PRELUDE,
+    SHADE,
+    SKY,
+    SHADING,
+    AO,
+    LIGHTING,
+    SCENE_SHADOWED,
+    SKY_AT_13,
+];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
@@ -4106,10 +4153,10 @@ mod tests {
         // number moved alone the widest mip would stop being the irradiance and the narrowest would
         // stop being the sky, neither of which fails loudly.
         let number = |name: &str| -> f32 {
-            let line = SKY_PREFILTER
+            let line = PRELUDE
                 .lines()
                 .find(|l| l.trim_start().starts_with(&format!("const {name}")))
-                .unwrap_or_else(|| panic!("the prefilter declares no {name}"));
+                .unwrap_or_else(|| panic!("the prelude declares no {name}"));
             let value = line.split('=').nth(1).unwrap().trim();
             value
                 .trim_end_matches(';')

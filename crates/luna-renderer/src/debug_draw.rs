@@ -15,7 +15,7 @@ use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
-use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, Variants, compute};
+use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, SKY_KIND, Variants, compute};
 use crate::shaders;
 
 /// Blob of a [`LineSet`]: line vertex pairs, 16 bytes per vertex (little-endian `f32` x, y, z,
@@ -806,6 +806,8 @@ impl DebugGpu {
             sample_type: SampleType::Depth,
             dimension: ViewDimension::D2,
         });
+        // The overlay's one map comes first and the sky after it, which is what `SKY_AT_10` wants.
+        lighting_kinds.push(SKY_KIND);
         let lighting_shadowed = compute(
             device,
             variants,
