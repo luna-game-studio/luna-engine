@@ -6339,3 +6339,153 @@ fn white_balance_warms_and_cools_a_neutral_surface() {
         );
     }
 }
+
+#[test]
+fn a_caster_that_moves_takes_its_shadow_with_it() {
+    // The cascade maps are kept between frames, so a frame that moves a caster has to redraw them.
+    // A caster slides from one side of the ball to the other, and the frame that results has to be
+    // the one a scene built with the caster already there gives: a stale map is a different image,
+    // not merely a changed one.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |at: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.85, 0.85, 0.85, 1.0],
+                    roughness: 0.7,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.7, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform {
+                    translation: [at, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.4, 0.4, 0.4],
+                },
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = 1.0;
+                fx.shadow_distance = 30.0;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut moving), Some(mut fresh)) = (build(-0.9), build(0.9)) else {
+            continue;
+        };
+        let caster = {
+            let mut found = vec![];
+            moving
+                .registry
+                .query::<(luna_ecs::Entity, &Transform)>()
+                .for_each(&mut moving.registry, |(e, t)| {
+                    if t.scale[0] < 0.5 {
+                        found.push(e);
+                    }
+                });
+            found[0]
+        };
+        moving
+            .registry
+            .get_mut::<Transform>(caster)
+            .unwrap()
+            .translation = [0.9, 0.0, 1.5];
+        moving.update();
+        moving.update();
+        let moved = frame(&mut moving);
+        let direct = frame(&mut fresh);
+        let mut differing = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                if moved.pixel(x, y) != direct.pixel(x, y) {
+                    differing += 1;
+                }
+            }
+        }
+        println!("{backend:?}: {differing} pixels differ from a scene built with it already there");
+        assert_eq!(
+            differing, 0,
+            "{backend:?}: the moved caster's shadow is not the one a fresh scene draws"
+        );
+    }
+}
+
+#[test]
+fn a_still_scene_stops_redrawing_its_cascades() {
+    // The cache has to hit, or it is dead code: a second frame with nothing moved must record no
+    // cascade passes and draw the same image. Moving the caster must bring them back.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            3.0,
+            [0.7, 0.0, -1.0],
+        );
+        let mut first = None;
+        app.registry
+            .query::<&MeshInstance>()
+            .for_each(&mut app.registry, |m| first = Some(*m));
+        let caster = app.registry.spawn((
+            Transform {
+                translation: [-0.9, 0.0, 1.5],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.4, 0.4, 0.4],
+            },
+            first.unwrap(),
+        ));
+        set_fx(&mut app, |fx| {
+            fx.shadow_strength = 1.0;
+            fx.shadow_distance = 30.0;
+            fx.bloom_intensity = 0.0;
+        });
+        app.update();
+        let drawn = stats(&mut app)["shadow_passes"].as_u64().unwrap();
+        let first_frame = frame(&mut app);
+        app.update();
+        let again = stats(&mut app)["shadow_passes"].as_u64().unwrap();
+        let second_frame = frame(&mut app);
+        app.registry
+            .get_mut::<Transform>(caster)
+            .unwrap()
+            .translation = [0.9, 0.0, 1.5];
+        app.update();
+        let after_move = stats(&mut app)["shadow_passes"].as_u64().unwrap();
+        println!(
+            "{backend:?}: {drawn} cascade passes, then {again}, then {after_move} after moving"
+        );
+        assert!(drawn > 0, "{backend:?}: the first frame has to draw them");
+        assert_eq!(again, 0, "{backend:?}: a still scene redrew its cascades");
+        assert!(
+            after_move > 0,
+            "{backend:?}: a moved caster must redraw them"
+        );
+        assert_eq!(
+            first_frame.pixel(SIZE / 2, SIZE / 2),
+            second_frame.pixel(SIZE / 2, SIZE / 2),
+            "{backend:?}: reusing the maps changed the image"
+        );
+    }
+}

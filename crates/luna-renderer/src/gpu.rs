@@ -300,6 +300,17 @@ struct ViewState {
     counters: GpuBuffer,
     args: GpuBuffer,
     hzb: Option<Hzb>,
+    /// The four cascade maps, kept across frames.
+    shadows: Option<ShadowMaps>,
+    /// Whether this frame has to draw into them: false when nothing that feeds them changed.
+    redraw_shadows: bool,
+    /// Whether any earlier frame has drawn into them.
+    shadows_drawn: bool,
+    /// Cascade passes this frame records, for `render.stats`.
+    shadow_passes: u32,
+    /// What `shadows_drawn` said before this frame decided to draw, which is what the graph build
+    /// needs: the barrier starts from nothing only on the first frame that writes.
+    shadows_drawn_before: bool,
     /// Views of the HZB: all mips, then each mip.
     hzb_views: Vec<TextureViewHandle>,
     /// What the HZB was rendered with: the last frame's camera and view.
@@ -397,6 +408,11 @@ impl ViewState {
             counters: GpuBuffer::new(device, 128, storage)?,
             args: GpuBuffer::new(device, 128, storage | BufferUsage::INDIRECT)?,
             hzb: None,
+            shadows: None,
+            redraw_shadows: true,
+            shadows_drawn: false,
+            shadows_drawn_before: false,
+            shadow_passes: 0,
             hzb_views: vec![],
             camera: None,
             prev_clip_from_world: Mat4::IDENTITY,
@@ -602,6 +618,38 @@ impl ViewState {
         Ok(hzb)
     }
 
+    /// The four cascade maps, made once and kept: a new set when there were none, otherwise the
+    /// ones already holding the last frame's shadows.
+    fn ensure_shadow_maps(&mut self, device: &mut Device) -> Result<ShadowMaps> {
+        if let Some(maps) = self.shadows {
+            return Ok(maps);
+        }
+        let desc = TextureDesc::d2(
+            TextureFormat::Depth32Float,
+            SHADOW_MAP_SIZE,
+            SHADOW_MAP_SIZE,
+            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+        );
+        let textures = [
+            device.create_texture(&desc)?,
+            device.create_texture(&desc)?,
+            device.create_texture(&desc)?,
+            device.create_texture(&desc)?,
+        ];
+        let maps = ShadowMaps { textures, desc };
+        self.shadows = Some(maps);
+        Ok(maps)
+    }
+
+    fn drop_shadow_maps(&mut self, device: &mut Device) -> Result<()> {
+        if let Some(maps) = self.shadows.take() {
+            for texture in maps.textures {
+                device.destroy(texture)?;
+            }
+        }
+        Ok(())
+    }
+
     fn drop_hzb(&mut self, device: &mut Device) -> Result<()> {
         if let Some(hzb) = self.hzb.take() {
             for view in self.hzb_views.drain(..) {
@@ -614,6 +662,7 @@ impl ViewState {
 
     fn destroy(mut self, device: &mut Device) -> Result<()> {
         self.drop_hzb(device)?;
+        self.drop_shadow_maps(device)?;
         self.drop_bloom(device)?;
         if let Some(taa) = self.taa.take() {
             taa.destroy(device)?;
@@ -642,8 +691,13 @@ impl ViewState {
         common: &ViewCommon,
         // The resolved block and the eye adaptation's shift, in EV.
         (fx, adapted_ev): (&PostFxSettings, f32),
+        // Whether any instance or mesh reached the GPU this frame. Every position a shadow depends
+        // on travels through the instance buffer, so a frame that wrote none cannot have moved one.
+        geometry_changed: bool,
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         self.frame = self.frame.wrapping_add(1);
+        // Made here so the frame has maps to draw into, whatever it decides about redrawing.
+        self.ensure_shadow_maps(device)?;
         let settings = &common.settings;
         let (_, rotation, eye) = pose.to_scale_rotation_translation();
         let world_from_view = Mat4::from_rotation_translation(rotation, eye);
@@ -791,6 +845,21 @@ impl ViewState {
                 settings.sharpen.max(0.0),
             ],
         };
+        // The cascades hold what the visible triangles looked like from the sun. They are still
+        // right when nothing that feeds them moved, which is a frame that wrote no geometry and
+        // whose whole view block -- the four fitted cascades included -- is the same as last
+        // frame's. Anything else redraws: a stale shadow is worse than a repeated pass.
+        self.redraw_shadows = geometry_changed || self.written != Some(view);
+        // What the graph build sees: whether the contents are already there.
+        self.shadows_drawn_before = self.shadows_drawn;
+        self.shadow_passes = match (self.redraw_shadows, self.shadow) {
+            (true, true) => SHADOW_CASCADES as u32,
+            _ => 0,
+        };
+        if self.redraw_shadows {
+            // The frame about to be built is the one that draws them.
+            self.shadows_drawn = true;
+        }
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
             self.written = Some(view);
@@ -967,6 +1036,14 @@ struct ViewPlan {
     debug_view: u32,
     /// 1 when the view recorded a motion-vector pass.
     motion_vectors: u32,
+    /// The four cascade maps this view keeps between frames.
+    shadows: Option<ShadowMaps>,
+    /// Whether this frame draws into them.
+    redraw_shadows: bool,
+    /// Whether an earlier frame already did, which the first barrier depends on.
+    shadows_drawn: bool,
+    /// Cascade passes the view records, for `render.stats`.
+    shadow_passes: u32,
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -1783,6 +1860,36 @@ impl Output {
     }
 }
 
+/// The four cascade maps, kept between frames so a still scene does not redraw what has not moved.
+/// `valid` says the contents still describe the frame about to be drawn.
+#[derive(Clone, Copy)]
+struct ShadowMaps {
+    textures: [TextureHandle; SHADOW_CASCADES],
+    desc: TextureDesc,
+}
+
+impl ShadowMaps {
+    /// Where the maps rest between frames: the lighting pass reads them.
+    const REST: ResourceState = ResourceState::ShaderRead(CS);
+
+    /// `drawn` is whether any earlier frame put depth in; until one has, the first barrier has to
+    /// start from nothing rather than from the state the texture rests in.
+    fn import(&self, graph: &mut RenderGraph<'static>, index: usize, drawn: bool) -> TextureId {
+        let initial = if drawn {
+            Self::REST
+        } else {
+            ResourceState::Undefined
+        };
+        graph.import_texture(
+            SHADOW_MAP_NAMES[index],
+            self.textures[index],
+            self.desc,
+            initial,
+            Self::REST,
+        )
+    }
+}
+
 /// The depth pyramid occlusion culling tests against: R32Float, half the output size at mip 0,
 /// down to 1 x 1. Between frames it holds the last frame's depth.
 #[derive(Clone, Copy)]
@@ -2292,6 +2399,9 @@ pub(crate) struct FrameStats {
     pub scanned_instances: u32,
     /// Commands the frame recorded; independent of the instance count.
     pub commands: u32,
+    /// Cascade passes this frame recorded: four in a frame that redraws the maps, none in one that
+    /// found them still right, which is the whole point of keeping them.
+    pub shadow_passes: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
     pub debug_lines: u32,
@@ -3688,6 +3798,9 @@ impl Gpu {
                 uploaded += r.len() as u32;
             }
         }
+        // What the cascade cache asks: a frame that wrote no instance and uploaded no mesh cannot
+        // have moved a shadow caster, and one that did has to redraw.
+        let geometry_changed = uploaded > 0 || self.mesh_uploads.0 > 0;
         let (mut node_capacity, mut cluster_capacity) = (0, 0);
         for (mesh, &n) in self.meshes.iter().zip(self.instances.per_mesh()) {
             node_capacity += n * mesh.node_count;
@@ -3847,6 +3960,7 @@ impl Gpu {
                 (desc.width, desc.height),
                 &common,
                 (&fx_settings, self.exposure.ev),
+                geometry_changed,
             )?;
             views.push(ViewPlan {
                 f: Frame {
@@ -3869,6 +3983,10 @@ impl Gpu {
                     || fx_settings.antialiasing == 2
                     || settings.debug_view == DebugView::Velocity as u32)
                     as u32,
+                shadows: view.shadows,
+                redraw_shadows: view.redraw_shadows,
+                shadows_drawn: view.shadows_drawn_before,
+                shadow_passes: view.shadow_passes,
             });
             clips.push(clip);
             slots.use_texture(target.0);
@@ -3886,6 +4004,7 @@ impl Gpu {
             (width, height),
             &common,
             (&fx_settings, self.exposure.ev),
+            geometry_changed,
         )?;
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
@@ -3905,6 +4024,10 @@ impl Gpu {
             fx_settings,
             debug_view: settings.debug_view,
             motion_vectors: 0,
+            shadows: self.main.shadows,
+            redraw_shadows: self.main.redraw_shadows,
+            shadows_drawn: self.main.shadows_drawn_before,
+            shadow_passes: self.main.shadow_passes,
         });
         clips.push(clip);
 
@@ -4073,6 +4196,7 @@ impl Gpu {
             uploaded_instances: uploaded,
             scanned_instances: self.instances.scanned,
             commands,
+            shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
             lights: light_count,
             debug_lines: debug_counts[0],
             debug_triangles: debug_counts[1],
@@ -4958,18 +5082,15 @@ impl Gpu {
                 )),
                 false => None,
             };
-            let mut maps = Vec::with_capacity(SHADOW_CASCADES);
-            for name in SHADOW_MAP_NAMES {
-                maps.push(g.create_texture(
-                    name,
-                    TextureDesc::d2(
-                        TextureFormat::Depth32Float,
-                        SHADOW_MAP_SIZE,
-                        SHADOW_MAP_SIZE,
-                        TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                    ),
-                ));
-            }
+            // The cascades are the view's own, kept between frames: a frame that has to draw them
+            // takes them as attachments, and one that does not takes the same textures and only
+            // reads them, so the lighting and forward passes see last frame's shadows.
+            let maps: Vec<TextureId> = match plan.shadows {
+                Some(cache) => (0..SHADOW_CASCADES)
+                    .map(|i| cache.import(g, i, plan.shadows_drawn))
+                    .collect(),
+                None => Vec::new(),
+            };
             let shadow = |g: &mut RenderGraph<'static>,
                           name: &'static str,
                           offset,
@@ -5029,14 +5150,17 @@ impl Gpu {
                     });
             };
             for (index, map) in maps.iter().enumerate().filter(|_| state.shadow) {
-                shadow(
-                    g,
-                    SHADOW_PASS_NAMES[index],
-                    0,
-                    false,
-                    pipelines[index],
-                    *map,
-                );
+                // A cascade is skipped while its map still holds what it would draw.
+                if plan.redraw_shadows {
+                    shadow(
+                        g,
+                        SHADOW_PASS_NAMES[index],
+                        0,
+                        false,
+                        pipelines[index],
+                        *map,
+                    );
+                }
                 // The spot's map is drawn here, with the cascades: a pass added after this loop
                 // wrote nothing into a texture created before it.
                 if let (Some(spot_map), 3) = (spot_map_early, index) {
@@ -5049,7 +5173,7 @@ impl Gpu {
                         spot_map,
                     );
                 }
-                if f.occlusion {
+                if f.occlusion && plan.redraw_shadows {
                     shadow(
                         g,
                         SHADOW_PASS_NAMES_CULL[index],
