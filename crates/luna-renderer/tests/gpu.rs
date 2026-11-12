@@ -4033,6 +4033,7 @@ fn a_decal_lands_differently_under_each_blend_mode() {
                     color: [0.5, 0.5, 0.5, 1.0],
                     normal_threshold: 0.0,
                     mode,
+                    texture: None,
                 },),
             );
             set_fx(&mut app, |fx| {

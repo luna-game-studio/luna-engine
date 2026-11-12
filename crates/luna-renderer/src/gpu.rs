@@ -3572,7 +3572,8 @@ impl Gpu {
         let mut decals = vec![];
         let decals_of = decals_of(registry);
         for (pose, decal) in decals_of {
-            decals.push(DecalGpu::of(&pose, &decal));
+            // The image array is not built yet, so every decal draws its flat colour.
+            decals.push(DecalGpu::of(&pose, &decal, u32::MAX));
         }
         if !decals.is_empty() {
             self.buffers

@@ -242,6 +242,8 @@ component! {
         // How the decal lands on what is under it: 0 mixes by the colour's alpha as paint does,
         // 1 adds the colour scaled by that alpha, 2 multiplies what is there by it.
         pub mode: u32,
+        // The image the decal projects through its box's own XY, or `None` for a flat colour.
+        pub texture: Option<Entity>,
     }
 }
 

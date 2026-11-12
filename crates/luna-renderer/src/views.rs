@@ -30,13 +30,17 @@ pub(crate) struct DecalGpu {
     pub color: [f32; 4],
     /// xyz the box's outward axis in world space, w how far a surface may face away from it.
     pub axis: [f32; 4],
-    /// x which [`crate::DecalMode`] the decal lands with; the rest are unused.
+    /// x which [`crate::DecalMode`] the decal lands with, y the image layer it projects, which is
+    /// `NO_LAYER` for a flat colour.
     pub params: [f32; 4],
 }
 
 impl DecalGpu {
-    /// The box a decal's pose places, with its scale as the half extents.
-    pub fn of(pose: &GlobalTransform, decal: &Decal) -> Self {
+    /// The box a decal's pose places, with its scale as the half extents. `layer` is the decal
+    /// image it projects, `NO_LAYER` when it is a flat colour.
+    pub fn of(pose: &GlobalTransform, decal: &Decal, layer: u32) -> Self {
+        // `NO_LAYER` is the same sentinel the material rows use for an absent texture.
+        const NO_LAYER: u32 = u32::MAX;
         let (scale, rotation, translation) = pose.to_scale_rotation_translation();
         let half = scale.abs().max(glam::Vec3::splat(1e-4));
         let world_from_local =
@@ -52,7 +56,15 @@ impl DecalGpu {
                 axis.z,
                 decal.normal_threshold.clamp(-1.0, 1.0),
             ],
-            params: [decal.mode.min(2) as f32, 0.0, 0.0, 0.0],
+            params: [
+                decal.mode.min(2) as f32,
+                match layer {
+                    NO_LAYER => -1.0,
+                    _ => layer as f32,
+                },
+                0.0,
+                0.0,
+            ],
         }
     }
 }
