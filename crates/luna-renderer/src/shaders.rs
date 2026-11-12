@@ -939,6 +939,8 @@ const RASTER: &str = r#"
 struct RasterOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) id: u32,
+    // The surface's own coordinates, so a cutout can read the alpha its image carries.
+    @location(1) uv: vec2f,
 }
 
 @vertex
@@ -954,7 +956,12 @@ fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
         k = 3u - k;
     }
     let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
-    return RasterOut(view.clip_from_world * (m * vec4f(p, 1.0)), id);
+    let corner = corner(clusters[v.y], id & 127u, k);
+    return RasterOut(
+        view.clip_from_world * (m * vec4f(p, 1.0)),
+        id,
+        vertex_uv(corner, meshes[inst.mesh]),
+    );
 }
 
 // A transparent triangle belongs to the forward pass, which blends it against what is behind it: it
@@ -963,6 +970,19 @@ fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
 fn raster_fs(in: RasterOut) -> @location(0) u32 {
     let v = visible[in.id >> 7u];
     let material = materials[instances[v.x].material];
+    // A cutout drops the fragments its image makes transparent and keeps the rest, so the surface
+    // stays in this pass and takes its shadows, its occlusion and its reflections. Doing this by
+    // blending in the forward pass instead would show the back of a leaf through the front.
+    let cutoff = f32(material.translucency >> 8u) / 255.0;
+    if cutoff > 0.0 && material.base_color_tex != NO_TEXTURE {
+        let ddx = dpdx(in.uv);
+        let ddy = dpdy(in.uv);
+        let a = sample_material(material.base_color_tex, in.uv, ddx, ddy).a * material.base_color.a;
+        if a < cutoff {
+            discard;
+        }
+        return in.id;
+    }
     if material.base_color.a < 1.0 {
         discard;
     }
@@ -4216,7 +4236,9 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
     }
 }
 pub(crate) fn raster(v: Variant) -> Shader {
-    variant(v, RASTER_PARTS)
+    let mut shader = variant(v, RASTER_PARTS);
+    shader.source += &material_fetch(v, 9);
+    shader
 }
 /// Material resolve; only its texture fetch differs between the variants.
 pub(crate) fn resolve(v: Variant) -> Shader {

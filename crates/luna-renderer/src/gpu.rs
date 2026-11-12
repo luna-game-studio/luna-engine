@@ -1293,7 +1293,25 @@ impl Pipelines {
                     // The fragment stage reads the instance and its material to discard transparent
                     // triangles, so both stages bind the same buffers.
                     stages: VS | FS,
-                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ, READ],
+                    // The images a material names, so a cutout can drop its transparent fragments
+                    // here and stay in the deferred path rather than being blended by the forward
+                    // one. Sampled, so they sit outside the eight storage bindings a stage has.
+                    kinds: &[
+                        UNIFORM,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        BindingKind::SampledTexture {
+                            sample_type: SampleType::Float,
+                            dimension: ViewDimension::D2Array,
+                        },
+                        BindingKind::Sampler(SamplerKind::Filtering),
+                    ],
                     target: TextureFormat::R32Uint,
                     blend: BlendMode::Replace,
                     fragment_from: None,
@@ -3242,6 +3260,9 @@ impl Gpu {
         // be told about it.
         let see_through = &self.textures_with_alpha;
         let alpha = |m: &Material| match m.base_color_tex {
+            // A cutout decides per fragment in the raster pass, so it keeps its own alpha and stays
+            // in the deferred path; everything else that carries a see-through image is blended.
+            Some(_) if m.alpha_cutoff > 0.0 => m.base_color[3],
             Some(t) if see_through.contains(&t) => m.base_color[3].min(0.999),
             _ => m.base_color[3],
         };
@@ -4608,9 +4629,9 @@ impl Gpu {
                 .buffer(clusters, Access::StorageRead(VS))
                 .buffer(vertices, Access::StorageRead(VS))
                 .buffer(triangles, Access::StorageRead(VS))
-                .buffer(instances, Access::StorageRead(VS))
+                .buffer(instances, Access::StorageRead(VS | FS))
                 .buffer(meshes, Access::StorageRead(VS))
-                .buffer(materials, Access::StorageRead(VS))
+                .buffer(materials, Access::StorageRead(VS | FS))
                 .color_attachment(vis, vis_load, StoreOp::Store)
                 .depth_attachment(depth, depth_load, StoreOp::Store, true)
                 .record({
@@ -4627,7 +4648,11 @@ impl Gpu {
                             meshes,
                             materials,
                         ];
-                        let res = buffers(ctx, &ids);
+                        let mut res = buffers(ctx, &ids);
+                        if let Some((view, sampler)) = material_fetch {
+                            res.push(BindingResource::TextureView(view));
+                            res.push(BindingResource::Sampler(sampler));
+                        }
                         let buffer = ctx.buffer(args);
                         ctx.push(Command::SetRenderPipeline(raster.1));
                         binder.bind(ctx, raster.0, &res)?;

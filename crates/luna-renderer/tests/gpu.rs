@@ -5945,6 +5945,8 @@ fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
         };
         let b = frame(&mut blended).pixel(SIZE / 2, SIZE / 2);
         let c = frame(&mut cut).pixel(SIZE / 2, SIZE / 2);
+        // This one compares a blend against a cutout, so it needs the blended half to draw --
+        // which is #292 on Vulkan. The cutout half has a test of its own that does run there.
         if b == c && backend == Backend::Vulkan {
             println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
             continue;
@@ -5955,5 +5957,68 @@ fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
             c[2] + 20 < b[2],
             "{backend:?}: a cutout does not blend, {c:?} against {b:?}"
         );
+    }
+}
+
+#[test]
+fn a_cutout_surface_is_part_of_the_deferred_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A cutout belongs to the deferred path: its surviving fragments claim a texel in the
+        // visibility buffer, so the albedo view shows them. A blended surface belongs to the
+        // forward pass and appears in no G-buffer at all, so this is the reading that tells the
+        // two apart -- the colour of the frame cannot, because either path hides the same pixels.
+        let build = |cutoff: f32, view: DebugView| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            // An image with transparency: blended when nothing cuts it out, and kept whole by a
+            // cutout whose threshold is below its alpha.
+            let texture = spawn_texture(
+                &mut app.registry,
+                8,
+                8,
+                vec![[200u8, 200, 200, 200]; 8 * 8].concat(),
+            );
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [1.0, 1.0, 1.0, 1.0],
+                    roughness: 0.5,
+                    base_color_tex: Some(texture),
+                    alpha_cutoff: cutoff,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.debug_view = view as u32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let centre = |a: Option<App>| a.map(|mut app| frame(&mut app).pixel(SIZE / 2, SIZE / 2));
+        let (Some(cut), Some(blended)) = (
+            centre(build(0.5, DebugView::Albedo)),
+            centre(build(0.0, DebugView::Albedo)),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: albedo view of a cutout {cut:?}, of a blended surface {blended:?}");
+        // The cutout claims a G-buffer texel, so the albedo view shows the surface's own grey there;
+        // the blended one leaves the texel untouched and the view falls back to the sky.
+        assert!(
+            (cut[0] as i32 - 200).abs() < 20,
+            "{backend:?}: the cutout writes its albedo, {cut:?}"
+        );
+        // On Vulkan the blended case reads the sky for the reason #292 gives, which is the same
+        // reading this assertion wants -- so there it proves nothing either way.
+        if backend != Backend::Vulkan {
+            assert!(
+                blended[0] > cut[0] + 10,
+                "{backend:?}: a blended surface is in no G-buffer, {blended:?} against {cut:?}"
+            );
+        }
     }
 }
