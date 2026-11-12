@@ -5024,7 +5024,15 @@ impl Gpu {
             base_layer: 0,
             layer_count: shaders::SKY_FACES,
         };
-        let mut pass = g.add_pass("sky_prefilter", PassKind::Compute);
+        // The reads the pass binds but never declared. It only ran on frames that drew something
+        // transparent until it was moved out of that branch, and a frame with no transparent
+        // material never executed it -- which is how a pass that binds `view` without declaring it
+        // survived a green GPU suite.
+        let mut pass = g
+            .add_pass("sky_prefilter", PassKind::Compute)
+            .buffer(view, Access::Uniform(CS))
+            .buffer(lights, Access::StorageRead(CS))
+            .buffer(fx_buffer, Access::StorageRead(CS));
         for mip in 0..shaders::SKY_MIPS {
             pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
         }
