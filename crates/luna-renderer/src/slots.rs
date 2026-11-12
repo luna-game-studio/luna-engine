@@ -67,6 +67,9 @@ impl GpuTexture {
     pub const R32F: u32 = 2;
     /// `r32uint`; sampled as `texture_2d<u32>`.
     pub const R32U: u32 = 3;
+    /// `depth32float`; sampled as `texture_depth_2d`, which is what a copy of the frame's own
+    /// depth is, since a pass may not sample the depth it attaches.
+    pub const DEPTH32: u32 = 4;
     pub const SAMPLED: u32 = 1;
     pub const STORAGE: u32 = 2;
     pub const RENDER_TARGET: u32 = 4;
@@ -318,6 +321,7 @@ fn texture_format(code: u32) -> Option<TextureFormat> {
         GpuTexture::RGBA16F => TextureFormat::Rgba16Float,
         GpuTexture::R32F => TextureFormat::R32Float,
         GpuTexture::R32U => TextureFormat::R32Uint,
+        GpuTexture::DEPTH32 => TextureFormat::Depth32Float,
         _ => return None,
     })
 }
@@ -997,6 +1001,7 @@ impl Slots {
                         sample_type == SampleType::Float
                     }
                     TextureFormat::R32Uint => sample_type == SampleType::Uint,
+                    TextureFormat::Depth32Float => sample_type == SampleType::Depth,
                     _ => false,
                 };
                 if !fits {

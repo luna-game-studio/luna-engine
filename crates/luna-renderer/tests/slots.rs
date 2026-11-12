@@ -63,6 +63,15 @@ fn scene() -> App {
     app
 }
 
+/// Writes the depth it samples into a buffer, so a depth texture can be seen to arrive.
+const DEPTH_QUANTISED: &str = "
+@group(0) @binding(0) var depth: texture_depth_2d;
+@group(0) @binding(1) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(1)
+fn main() {
+    out[0] = u32(textureLoad(depth, vec2i(0, 0), 0) * 1000.0);
+}";
+
 fn buffer(registry: &mut Registry, size: u32, usage: u32) -> Entity {
     registry.spawn((GpuBuffer { size, usage },))
 }
@@ -272,6 +281,42 @@ fn a_pass_whose_bindings_do_not_fit_its_shader_is_not_recorded() {
         error(&app, gbuffer).contains("target"),
         "{}",
         error(&app, gbuffer)
+    );
+}
+
+#[test]
+fn a_depth_texture_is_sampled_as_depth_and_nothing_else() {
+    let mut app = scene();
+    let depth = app.registry.spawn((GpuTexture {
+        width: 8,
+        height: 8,
+        format: GpuTexture::DEPTH32,
+        usage: GpuTexture::SAMPLED,
+    },));
+    let registry = &mut app.registry;
+    let out = buffer(registry, 4, GpuBuffer::STORAGE);
+    let reads_depth = pass(
+        registry,
+        Slot::Simulate,
+        RenderPass::COMPUTE,
+        DEPTH_QUANTISED,
+        &[Binding::Resource(depth), Binding::Resource(out)],
+    );
+    // The same texture where the shader declares colour: a depth format is not a colour format,
+    // and the pass has to say so rather than sample whatever the handle points at.
+    let as_colour = pass(
+        registry,
+        Slot::Simulate,
+        RenderPass::COMPUTE,
+        NO_RED,
+        &[Binding::Resource(depth), Binding::Resource(out)],
+    );
+    app.update();
+    assert_eq!(error(&app, reads_depth), "");
+    assert!(
+        error(&app, as_colour).contains("does not fit"),
+        "{}",
+        error(&app, as_colour)
     );
 }
 
