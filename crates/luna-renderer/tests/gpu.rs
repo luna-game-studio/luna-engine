@@ -6757,10 +6757,10 @@ fn striped_sheet(backend: Backend, size: u32, antialiasing: u32, render_scale: f
         3.0,
         [0.0, 0.0, -1.0],
     );
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.antialiasing = antialiasing;
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = 0.0;
     });
     set(&mut app, |s| s.render_scale = render_scale);
     app.update();
