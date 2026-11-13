@@ -49,7 +49,8 @@ other component, rather than a renderer-private list of actors.
   drew with and how many volumes blended into it, so an agent sees the answer without pixels.
 - `luna_renderer::post_fx_at` answers the same question for any point without a GPU, which is how the
   fold is tested.
-- A frame's cost follows the volumes that changed (change logs) and, per view, the volumes in reach.
+- A frame's cost follows the volumes that changed (change logs) and, per view, every volume there
+  is: the fold tests each one's box against the eye before it blends the ones in reach.
   A frame with no volume and no effect at a non-neutral value records exactly the passes it recorded
   before post-processing existed.
 - Effects are drawn from the block throughout the frame: in the lighting pass (fog, the shadow

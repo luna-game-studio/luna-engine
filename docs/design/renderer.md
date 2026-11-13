@@ -227,10 +227,12 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from a weight of
   0.5. `auto_exposure` is an amount, 0 to 1, and lerps: a volume a quarter of the way in takes a
   quarter of the adapted exposure. The volume list follows the change logs, so a frame reads only the volumes
-  that changed; the fold itself is O(volumes in reach) per view, which is the cost both reference
-  engines pay.
+  that changed. The fold itself tests every volume of the Registry against each view's eye (one
+  box test a volume a view), then sorts and blends the ones in reach: its cost follows the
+  number of volumes times the number of views, not the volumes in reach.
 - **Bloom.** One compute pass chain between the last `post_process` slot pass and `tonemap`, into a
-  half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize):
+  half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize, and
+  kept until then: a view that turns bloom off keeps its pair allocated):
   `bloom_bright` (13-tap Karis-weighted average of `hdr` times the eye adaptation's exposure,
   soft-knee threshold, clamp: the threshold and the clamp are levels of the adapted scene, so a
   scene the eye has adapted to blooms the same whatever its light) into mip 0,
@@ -271,7 +273,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
 - **Eye adaptation.** `auto_exposure` above 0 records `exposure_measure` for the main view, and
-  is the share of the adapted shift the view applies: one
+  is the share of the adapted shift the view applies. The pass reads the lit image as the
+  `post_process` slot left it, which is before reflections are added and before depth of field,
+  motion blur and the temporal resolve: one
   invocation per 8 × 8 block averages the block's luminance, each texel clamped at 16 so one
   firefly cannot swamp the mean, and the CPU reads the sum back some frames later. The exposure
   shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is

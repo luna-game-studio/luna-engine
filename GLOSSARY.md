@@ -423,11 +423,11 @@ The fraction of the target's own size a view is drawn at, with a filter pass aft
 _Avoid_: Resolution scaling, upscale factor
 
 **Eye Adaptation**:
-The shift in exposure a frame applies because its luminance differs from the value it is settling towards, measured as the mean luminance of the main view's frame and eased towards over time; only the first measurement is taken whole.
+The shift in exposure a frame applies because its luminance differs from the value it is settling towards, measured as the mean luminance of the main view's frame and eased towards over time; only the first measurement is taken whole. It multiplies the scene before the bloom threshold, apart from the artist's `exposure`, which multiplies after the bloom is added, and `auto_exposure` is how much of it a view takes.
 _Avoid_: Auto exposure (Flax's name for the same thing; the engine says eye adaptation), tonemap exposure
 
 **Bloom**:
-The light that spreads past an edge because the frame's brightest pixels are blurred into it, added between the post-process block and the tonemap so it is measured in the scene's own values rather than the display's.
+The light that spreads past an edge because the frame's brightest pixels are blurred into it, added between the post-process block and the tonemap. Its threshold is a level of the scene as the adapted eye sees it, not of the display and not of the scene's raw light, so a scene the eye has adapted to blooms the same however bright it is.
 _Avoid_: Glow, glare
 
 **Post FX Block**:

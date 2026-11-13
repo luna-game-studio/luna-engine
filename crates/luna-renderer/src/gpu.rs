@@ -6592,8 +6592,10 @@ impl Gpu {
             _ => None,
         };
 
-        // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
-        // frames later and the block's exposure follows. Only the main view's measurement is read.
+        // Eye adaptation measures the lit image as the post-process slot left it: before
+        // reflections are added to it, and before depth of field, motion blur and the temporal
+        // resolve. The CPU reads the mean back some frames later and the block's exposure follows.
+        // Only the main view's measurement is read.
         if plan.fx_settings.auto_exposure > 0.0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
             let binder = binder.clone();
             let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
