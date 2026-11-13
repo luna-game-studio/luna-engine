@@ -6244,7 +6244,8 @@ impl Gpu {
                         Ok(())
                     });
                 }
-                Some(state.bloom_views[1])
+                // A chain of one mip has nothing to upsample: the bright pass is the bloom.
+                Some(state.bloom_views[(mips > 1) as usize])
             }
             _ => None,
         };

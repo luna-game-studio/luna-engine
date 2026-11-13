@@ -3159,13 +3159,15 @@ fn tap_src(p: vec2i) -> vec3f {
     return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
 }
 
-// A 3 x 3 tent filter (weights 1, 2, 1 per axis).
+// A 4 x 4 tent filter (weights 1, 3, 3, 1 per axis) around the 2 x 2 block of `src` that starts at
+// `p`: that block is what one texel of the next mip covers, so the filter is centred on it.
 fn tent_src(p: vec2i) -> vec3f {
+    let weights = array<f32, 4>(1.0, 3.0, 3.0, 1.0);
     var sum = vec3f(0.0);
     var weight = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let w = f32((2 - abs(x)) * (2 - abs(y)));
+    for (var y = -1; y <= 2; y++) {
+        for (var x = -1; x <= 2; x++) {
+            let w = weights[x + 1] * weights[y + 1];
             sum += tap_src(p + vec2i(x, y)) * w;
             weight += w;
         }
@@ -3177,7 +3179,8 @@ fn tent_src(p: vec2i) -> vec3f {
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(dst);
     if (gid.x >= size.x || gid.y >= size.y) { return; }
-    textureStore(dst, gid.xy, vec4f(tent_src(vec2i(gid.xy)), 1.0));
+    // `src` is twice the size of `dst`.
+    textureStore(dst, gid.xy, vec4f(tent_src(vec2i(gid.xy) * 2), 1.0));
 }
 "#;
 
@@ -3209,6 +3212,16 @@ fn tap_coarse(p: vec2i) -> vec3f {
     return textureLoad(coarse, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
 }
 
+// `coarse` is half the size of `dst`: the bilinear fetch of it at the centre of `dst`'s texel `p`.
+fn upsampled_coarse(p: vec2i) -> vec3f {
+    let f = (vec2f(p) + vec2f(0.5)) * 0.5 - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let top = mix(tap_coarse(base), tap_coarse(base + vec2i(1, 0)), t.x);
+    let bottom = mix(tap_coarse(base + vec2i(0, 1)), tap_coarse(base + vec2i(1, 1)), t.x);
+    return mix(top, bottom, t.y);
+}
+
 // Upsamples the coarser bloom into `dst`, mixed by how high in the chain the mip sits: the base
 // mix reaches wide, the high mix keeps the tight core.
 @compute @workgroup_size(8, 8, 1)
@@ -3219,7 +3232,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let mips = max(post.bloom_mips.w, 1.0);
     let fade = select(0.0, mip / (mips - 1.0), mips > 1.0);
     let mip_weight = mix(post.bloom_mips.x, post.bloom_mips.y, fade);
-    let color = tent_fine(vec2i(gid.xy)) * mip_weight + tap_coarse(vec2i(gid.xy));
+    let color = tent_fine(vec2i(gid.xy)) * mip_weight + upsampled_coarse(vec2i(gid.xy));
     textureStore(dst, gid.xy, vec4f(color, 1.0));
 }
 "#;

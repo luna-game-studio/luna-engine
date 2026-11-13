@@ -2059,6 +2059,149 @@ fn bloom_bleeds_light_out_of_the_lit_sphere() {
 }
 
 #[test]
+fn bloom_spreads_evenly_around_a_small_light_away_from_the_corner() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A small glowing ball in the lower right quadrant, the only thing over the threshold: its
+        // glow has to come from the coarse mips, which only hold it if each one covers the whole
+        // image. Behind it a black wall lit from its back, so the glow is all there is to see
+        // around the ball and reads the same on every side.
+        let build = |intensity: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                emissive: [20.0; 3],
+                ..Material::default()
+            };
+            let ball = Transform {
+                translation: [1.2, -1.2, 0.0],
+                scale: [0.25; 3],
+                ..Transform::IDENTITY
+            };
+            let mut app = scene_in(app, sphere_mesh(), material, ball, 3.0, [0.0, 0.0, 1.0]);
+            let mut glowing = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| glowing = Some(*m));
+            let black = app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 0.0, 1.0],
+                roughness: 1.0,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, -4.0],
+                    scale: [20.0, 20.0, 0.05],
+                    ..Transform::IDENTITY
+                },
+                MeshInstance {
+                    material: Some(black),
+                    ..glowing.unwrap()
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.sky_ambient = 0.0;
+                fx.bloom_intensity = intensity;
+                fx.bloom_threshold = 4.0;
+                fx.bloom_threshold_knee = 0.0;
+                fx.bloom_base_mix = 1.0;
+                fx.bloom_high_mix = 1.0;
+            });
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(2.0)) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        // The ball's centre on screen, and how much a pixel gained from the glow.
+        let centre = SIZE / 2 + (1.2 / (3.0 * (FOV / 2.0).tan()) * SIZE as f32 / 2.0) as u32;
+        let gain = |x: u32, y: u32| {
+            luminance(with.pixel(x, y)) as i32 - luminance(without.pixel(x, y)) as i32
+        };
+        // Twelve pixels out is past what the finest mip alone can reach.
+        let (left, right) = (gain(centre - 12, centre), gain(centre + 12, centre));
+        let (above, below) = (gain(centre, centre - 12), gain(centre, centre + 12));
+        println!(
+            "{backend:?}: glow left {left}, right {right}, above {above}, below {below}, far {}",
+            gain(4, centre)
+        );
+        for (side, g) in [
+            ("left", left),
+            ("right", right),
+            ("above", above),
+            ("below", below),
+        ] {
+            assert!(
+                g > 8,
+                "{backend:?}: the glow reaches {side} of the ball, {g}"
+            );
+        }
+        // The glow as a whole sits on the ball. Single pixels at one distance cannot say so: a
+        // chain this short is made of visibly square steps.
+        let (mut total, mut sum_x, mut sum_y) = (0.0, 0.0, 0.0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let g = f64::from(gain(x, y));
+                total += g;
+                sum_x += g * (f64::from(x) + 0.5);
+                sum_y += g * (f64::from(y) + 0.5);
+            }
+        }
+        let (mid_x, mid_y) = (sum_x / total, sum_y / total);
+        let ball = f64::from(SIZE) / 2.0 * (1.0 + 1.2 / (3.0 * f64::from(FOV / 2.0).tan()));
+        println!(
+            "{backend:?}: the glow's middle is at {mid_x:.1}, {mid_y:.1}; the ball at {ball:.1}"
+        );
+        assert!(
+            (mid_x - ball).abs() < 1.5 && (mid_y - ball).abs() < 1.5,
+            "{backend:?}: the glow is centred on the ball at {ball:.1}: {mid_x:.1}, {mid_y:.1}"
+        );
+        assert_eq!(
+            with.pixel(4, centre),
+            without.pixel(4, centre),
+            "{backend:?}: and stays around it"
+        );
+    }
+}
+
+#[test]
+fn bloom_reaches_a_view_too_small_for_a_second_mip() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let small = 32;
+        let build = |intensity: f32| -> Option<App> {
+            let mut app = scene_with(
+                backend,
+                small,
+                sphere_mesh(),
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            )?;
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = intensity;
+                fx.bloom_threshold = 0.0;
+            });
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(2.0)) else {
+            continue;
+        };
+        let (a, b) = (
+            frame(&mut off).pixel(small / 2, small / 2),
+            frame(&mut on).pixel(small / 2, small / 2),
+        );
+        println!("{backend:?}: centre {a:?} -> {b:?}");
+        assert_eq!(stats(&mut on)["bloom_passes"], 1, "{backend:?}: one mip");
+        assert!(
+            luminance(b) > luminance(a) + 20,
+            "{backend:?}: bloom brightens the lit sphere: {a:?} -> {b:?}"
+        );
+    }
+}
+
+#[test]
 fn bloom_below_its_threshold_changes_no_pixel() {
     let _gpu = one_at_a_time();
     for backend in backends() {
