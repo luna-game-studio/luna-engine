@@ -288,6 +288,37 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
 }
 
 #[test]
+fn an_upload_over_the_budget_evicts_an_unused_texture_in_the_same_frame() {
+    let mut app = app();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    {
+        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
+        settings.idle_ms = 0;
+        settings.vram_budget_mb = 1;
+    }
+    // Three 256 x 256 chains are 1,048,572 bytes: four bytes under 1 MiB.
+    let mut materials = Vec::new();
+    for _ in 0..3 {
+        let tex = texture(&mut app, 256, 256);
+        materials.push(material(&mut app, Some(tex)));
+    }
+    app.update();
+    app.registry.despawn(materials[0]);
+    app.update();
+    assert_eq!(stats(&mut app)["texture_evicted"], 0, "under budget");
+
+    // A fourth takes the cache over its budget: the one nothing names goes now, not a sweep
+    // interval later.
+    let tex = texture(&mut app, 256, 256);
+    material(&mut app, Some(tex));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["texture_over_budget"], false, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+}
+
+#[test]
 fn the_budget_evicts_the_texture_let_go_longest_ago() {
     let mut app = app();
     // No idle eviction and no budget yet: nothing is evicted while the materials go.

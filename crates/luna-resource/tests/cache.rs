@@ -346,6 +346,33 @@ fn a_sweep_when_due_is_a_second_apart_when_idle_eviction_is_off() {
 }
 
 #[test]
+fn a_cache_over_its_budget_sweeps_at_once_while_a_sweep_could_free_something() {
+    let mut c = cache(10, 0);
+    let _ = c.insert(1, "a".into(), 6, 0);
+    assert!(c.sweep_when_due(0).is_some(), "the first call sweeps");
+    assert!(!c.sweep_due(1), "under budget: a second apart");
+    let b = c.insert(2, "b".into(), 6, 1);
+    let evicted = c.sweep_when_due(1).expect("over budget by an insert");
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].key, 1);
+    assert!(!c.sweep_due(2), "under budget again");
+
+    // Pinned entries alone hold it over budget: a sweep would free nothing, so it waits.
+    c.acquire(b, 2);
+    let d = c.insert(3, "c".into(), 6, 2);
+    c.acquire(d, 2);
+    assert!(!c.sweep_due(3));
+    // One of them is released, or the budget shrinks under an unpinned entry: at once.
+    c.release(d, 3);
+    assert!(c.sweep_due(3));
+    assert_eq!(c.sweep(3).len(), 1);
+    c.release(b, 4);
+    assert!(!c.sweep_due(4), "6 bytes under a budget of 10");
+    c.set_policy(5, 0);
+    assert!(c.sweep_due(4));
+}
+
+#[test]
 fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
     let mut c = cache(0, 1_000);
     let _ = c.insert(1, "a".into(), 10, 0);

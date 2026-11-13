@@ -382,11 +382,15 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
         out
     }
 
-    /// Whether the cache's interval since the last sweep has passed, so an owner can do its own
-    /// bookkeeping before sweeping, or not at all.
+    /// Whether a sweep is due, so an owner can do its own bookkeeping before sweeping, or not
+    /// at all: the cache's interval since the last sweep has passed, or the cache is over its
+    /// budget and holds an unpinned entry, which a sweep would evict now.
     pub fn sweep_due(&self, now: u64) -> bool {
-        self.swept
-            .is_none_or(|last| now.saturating_sub(last) >= self.sweep_interval())
+        let over_budget = self.budget_bytes > 0 && self.bytes > self.budget_bytes;
+        (over_budget && self.pinned < self.len())
+            || self
+                .swept
+                .is_none_or(|last| now.saturating_sub(last) >= self.sweep_interval())
     }
 
     /// Sweeps when [`ResourceCache::sweep_due`] says so. `None` says the cache was swept too
