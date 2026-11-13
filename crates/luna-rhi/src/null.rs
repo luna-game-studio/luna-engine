@@ -229,6 +229,12 @@ impl Backend for NullBackend {
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {
         // Check everything first so a rejected list has no effect.
+        validate::check_rects(list, |v| {
+            let view = self.views.get(v.0)?;
+            let texture = self.textures.get(view.texture.0)?;
+            let mip = view.range.base_mip;
+            Ok(validate::mip_size(texture.width, texture.height, mip))
+        })?;
         for command in &list.commands {
             self.check(command)?;
         }
@@ -372,7 +378,9 @@ impl NullBackend {
             Command::Draw { .. }
             | Command::DrawIndexed { .. }
             | Command::Dispatch { .. }
-            | Command::SetBlendConstant(_) => Ok(()),
+            | Command::SetBlendConstant(_)
+            | Command::SetViewport { .. }
+            | Command::SetScissor { .. } => Ok(()),
             Command::DrawIndirect {
                 buffer: b,
                 offset,

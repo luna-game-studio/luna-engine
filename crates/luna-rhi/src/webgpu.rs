@@ -82,7 +82,8 @@ pub struct WgpuBackend {
     queue: wgpu::Queue,
     buffers: Pool<wgpu::Buffer>,
     textures: Pool<wgpu::Texture>,
-    views: Pool<wgpu::TextureView>,
+    /// Each view with the width and height of its first mip.
+    views: Pool<(wgpu::TextureView, [u32; 2])>,
     samplers: Pool<wgpu::Sampler>,
     shaders: Pool<wgpu::ShaderModule>,
     bind_group_layouts: Pool<Layout>,
@@ -231,7 +232,7 @@ impl WgpuBackend {
                         .iter()
                         .map(|a| {
                             Ok(Some(wgpu::RenderPassColorAttachment {
-                                view: self.views.get(a.view.0)?,
+                                view: &self.views.get(a.view.0)?.0,
                                 depth_slice: None,
                                 resolve_target: None,
                                 ops: wgpu::Operations {
@@ -243,7 +244,7 @@ impl WgpuBackend {
                         .collect::<Result<Vec<_>>>()?;
                     let depth = match &desc.depth {
                         Some(d) => Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: self.views.get(d.view.0)?,
+                            view: &self.views.get(d.view.0)?.0,
                             depth_ops: Some(wgpu::Operations {
                                 load: load(d.load, |v| v),
                                 store: store(d.store),
@@ -339,6 +340,25 @@ impl WgpuBackend {
                         a: a as f64,
                     })
                 }
+                &Command::SetViewport {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => open(&mut render)?.set_viewport(
+                    x as f32,
+                    y as f32,
+                    width as f32,
+                    height as f32,
+                    0.0,
+                    1.0,
+                ),
+                &Command::SetScissor {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => open(&mut render)?.set_scissor_rect(x, y, width, height),
                 &Command::Draw {
                     vertex_count,
                     instance_count,
@@ -463,7 +483,7 @@ impl WgpuBackend {
                 size.and_then(std::num::NonZeroU64::new),
             ))
         };
-        let view = |v: &TextureViewHandle| Ok(Slot::View(self.views.get(v.0)?.clone()));
+        let view = |v: &TextureViewHandle| Ok(Slot::View(self.views.get(v.0)?.0.clone()));
         let sampler = |s: &SamplerHandle| Ok(Slot::Sampler(self.samplers.get(s.0)?.clone()));
         match resource {
             &BindingResource::Buffer {
@@ -854,7 +874,8 @@ impl Backend for WgpuBackend {
                 ..Default::default()
             })
         })?;
-        Ok(TextureViewHandle(self.views.insert(v)))
+        let size = validate::mip_size(texture.width(), texture.height(), desc.range.base_mip);
+        Ok(TextureViewHandle(self.views.insert((v, size))))
     }
 
     fn create_sampler(&mut self, desc: &SamplerDesc) -> Result<SamplerHandle> {
@@ -1239,6 +1260,7 @@ impl Backend for WgpuBackend {
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {
+        validate::check_rects(list, |v| Ok(self.views.get(v.0)?.1))?;
         let commands = self.scoped(|s| s.record(list))??;
         self.scoped(|s| {
             s.queue.submit([commands]);
@@ -1308,9 +1330,10 @@ impl Backend for WgpuBackend {
             }
         };
         let view = st.texture.create_view(&Default::default());
+        let size = [st.texture.width(), st.texture.height()];
         let frame = SurfaceFrame {
             texture: TextureHandle(self.textures.insert(st.texture.clone())),
-            view: TextureViewHandle(self.views.insert(view)),
+            view: TextureViewHandle(self.views.insert((view, size))),
         };
         self.surfaces.get_mut(surface.0)?.frame = Some((st, frame));
         Ok(frame)

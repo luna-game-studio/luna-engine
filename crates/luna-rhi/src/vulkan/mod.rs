@@ -2090,6 +2090,10 @@ impl Backend for VulkanBackend {
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {
+        validate::check_rects(list, |v| {
+            let extent = self.views.get(v.0)?.extent;
+            Ok([extent.width, extent.height])
+        })?;
         self.retire()?;
         let cb = self.begin_commands()?;
         match record::record(self, cb, list) {

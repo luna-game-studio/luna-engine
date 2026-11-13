@@ -96,6 +96,11 @@ fn render_triangle_to_texture() {
 }
 
 #[test]
+fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches() {
+    on_gpu(conformance::viewports_and_a_scissor_choose_the_texels_a_draw_reaches);
+}
+
+#[test]
 fn draw_indirect_pulls_vertices_from_storage() {
     on_gpu(conformance::draw_indirect_pulls_vertices_from_storage);
 }

@@ -116,6 +116,24 @@ pub enum Command {
     /// The constant `BlendMode::Constant` weighs the source by; zero at the start of every
     /// render pass.
     SetBlendConstant([f32; 4]),
+    /// The rectangle of texels that clip space maps onto, with depth 0 to 1: `x`, `y` is its
+    /// top-left texel, `y` counted down from the top row, and clip-space y points up inside it.
+    /// Triangles are clipped to it. It is not empty and lies inside the pass's attachments;
+    /// every render pass starts with the whole of them.
+    SetViewport {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// The rectangle of texels that draws may change, given as for `SetViewport` and under the
+    /// same rule; every render pass starts with the whole attachments.
+    SetScissor {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
 
     Draw {
         vertex_count: u32,

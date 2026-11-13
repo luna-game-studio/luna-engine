@@ -23,6 +23,10 @@ pub const ALL: &[(&str, Check)] = &[
     ),
     ("render_triangle_to_texture", render_triangle_to_texture),
     (
+        "viewports_and_a_scissor_choose_the_texels_a_draw_reaches",
+        viewports_and_a_scissor_choose_the_texels_a_draw_reaches,
+    ),
+    (
         "draw_indirect_pulls_vertices_from_storage",
         draw_indirect_pulls_vertices_from_storage,
     ),
@@ -791,6 +795,186 @@ pub fn render_triangle_to_texture(device: &mut Device) {
         [0, 0, 255, 255],
         "outside the triangle"
     );
+}
+
+/// Clip space lands on the viewport's rectangle with y up, wherever in the target it is, a
+/// triangle stops at the rectangle's edges, and a scissor keeps a draw off the texels outside
+/// it: two triangles land in the two halves of one target, a third in the part of a smaller
+/// viewport that a scissor leaves. The next render pass starts with both as the whole
+/// attachment and, loading, keeps the texels it does not draw. A rectangle that is empty or
+/// reaches outside the attachment, whose size is that of the attached mip, is refused as
+/// invalid. The null backend runs no shader, so there only the refusals are checked.
+pub fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches(device: &mut Device) {
+    let (texture, view) = target(device, TextureFormat::Rgba8Unorm);
+    // A triangle along the left and bottom edges of clip space and twice as wide: it covers a
+    // viewport below the line from its top-left corner to the middle of its right edge, and
+    // reaches past that edge. Its colour has the bits of the instance index: red, green and
+    // blue from the lowest bit up.
+    let shader = device
+        .create_shader(
+            "struct V { @builtin(position) p: vec4f, @location(0) @interpolate(flat) c: u32 }
+             @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) c: u32) -> V {
+                 var corners = array(vec2f(-1.0, 1.0), vec2f(-1.0, -1.0), vec2f(3.0, -1.0));
+                 return V(vec4f(corners[v], 0.0, 1.0), c);
+             }
+             @fragment fn fs(v: V) -> @location(0) vec4f {
+                 return vec4f(vec3f(vec3u(v.c, v.c >> 1u, v.c >> 2u) & vec3u(1u)), 1.0);
+             }",
+        )
+        .unwrap();
+    let layout = device.create_pipeline_layout(&[]).unwrap();
+    let pipeline = device
+        .create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(shader, "vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(shader, "fs")),
+            color_targets: vec![ColorTarget {
+                format: TextureFormat::Rgba8Unorm,
+                blend: BlendMode::Replace,
+            }],
+            primitive: PrimitiveState::default(),
+            depth: None,
+        })
+        .unwrap();
+    const RED: u32 = 1;
+    const GREEN: u32 = 2;
+    const YELLOW: u32 = 3;
+    const BLUE: u32 = 4;
+    const CYAN: u32 = 6;
+    let draw = |color| Command::Draw {
+        vertex_count: 3,
+        instance_count: 1,
+        first_vertex: 0,
+        first_instance: color,
+    };
+    let pass = |view, load| {
+        Command::BeginRenderPass(RenderPassDesc {
+            color: vec![ColorAttachment {
+                view,
+                load,
+                store: StoreOp::Store,
+            }],
+            ..Default::default()
+        })
+    };
+    let viewport = |x, y, width, height| Command::SetViewport {
+        x,
+        y,
+        width,
+        height,
+    };
+    let scissor = |x, y, width, height| Command::SetScissor {
+        x,
+        y,
+        width,
+        height,
+    };
+
+    let mut list = CommandList::new();
+    list.push(to_target(texture))
+        .push(pass(view, LoadOp::Clear([0.0, 0.0, 1.0, 1.0])))
+        .push(Command::SetRenderPipeline(pipeline))
+        .push(viewport(SIZE / 2, 0, SIZE / 2, SIZE))
+        .push(draw(GREEN))
+        .push(viewport(0, 0, SIZE / 2, SIZE))
+        .push(draw(RED))
+        .push(viewport(2, 4, 4, 4))
+        .push(scissor(3, 5, 4, 2))
+        .push(draw(YELLOW))
+        .push(Command::EndRenderPass);
+    let first = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture,
+            range: TextureRange::ALL,
+            before: ResourceState::CopySrc,
+            after: ResourceState::ColorTarget,
+        }],
+    })
+    .push(pass(view, LoadOp::Load))
+    .push(Command::SetRenderPipeline(pipeline))
+    .push(draw(CYAN))
+    .push(Command::EndRenderPass);
+    let second = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
+    device.submit(&list).unwrap();
+
+    if device.capabilities().backend != BackendKind::Null {
+        let rgba = |color: u32| [color, color >> 1, color >> 2, 1].map(|bit| 255 * (bit & 1) as u8);
+        for (x, y, color, what) in [
+            (0, 6, RED, "the triangle in the left viewport"),
+            (3, 1, BLUE, "above the triangle in the left viewport"),
+            (7, 6, GREEN, "the triangle in the right viewport"),
+            (7, 1, BLUE, "above the triangle in the right viewport"),
+            (5, 7, GREEN, "past the left viewport's right edge"),
+            (4, 6, YELLOW, "inside the third viewport and the scissor"),
+            (6, 6, GREEN, "past the third viewport's right edge"),
+            (2, 6, RED, "inside the third viewport, left of the scissor"),
+            (4, 7, GREEN, "inside the third viewport, below the scissor"),
+        ] {
+            assert_eq!(pixel(device, first, x, y), rgba(color), "{what}");
+        }
+        assert_eq!(
+            pixel(device, second, 7, 4),
+            rgba(CYAN),
+            "the next pass draws outside the last viewport and scissor"
+        );
+        assert_eq!(
+            pixel(device, second, 7, 1),
+            rgba(BLUE),
+            "a pass that loads keeps the texels it does not draw"
+        );
+    }
+
+    let mips = device
+        .create_texture(&TextureDesc {
+            mip_count: 2,
+            ..TextureDesc::d2(
+                TextureFormat::Rgba8Unorm,
+                SIZE,
+                SIZE,
+                TextureUsage::RENDER_TARGET,
+            )
+        })
+        .unwrap();
+    let half = device
+        .create_texture_view(&TextureViewDesc {
+            texture: mips,
+            dimension: ViewDimension::D2,
+            range: TextureRange::mip(1),
+        })
+        .unwrap();
+    // The result of a render pass over `view` that only sets `state`.
+    let set = |device: &mut Device, texture, view, state| {
+        let mut list = CommandList::new();
+        list.push(to_target(texture))
+            .push(pass(view, LoadOp::Clear([0.0; 4])))
+            .push(state)
+            .push(Command::EndRenderPass);
+        device.submit(&list)
+    };
+    assert_eq!(
+        set(device, mips, half, viewport(0, 0, SIZE / 2, SIZE / 2)),
+        Ok(()),
+        "a viewport over the whole of mip 1"
+    );
+    let (whole, mip_1) = ((texture, view), (mips, half));
+    for ((texture, view), state, what) in [
+        (whole, viewport(4, 0, 5, 8), "viewport past the right edge"),
+        (whole, scissor(0, 4, 8, 5), "scissor past the bottom edge"),
+        (whole, viewport(0, 0, 0, 8), "empty viewport"),
+        (whole, scissor(0, 0, 8, 0), "empty scissor"),
+        (whole, scissor(u32::MAX, 0, 2, 2), "overflowing far edge"),
+        (mip_1, viewport(0, 0, 8, 8), "viewport the size of mip 0"),
+        (mip_1, scissor(0, 0, 5, 4), "scissor wider than mip 1"),
+    ] {
+        let refused = set(device, texture, view, state);
+        assert!(
+            matches!(refused, Err(RhiError::Validation(_))),
+            "{what}: {refused:?}"
+        );
+    }
 }
 
 /// Multi-draw indirect with vertices pulled from a storage buffer by `vertex_index`; a draw with

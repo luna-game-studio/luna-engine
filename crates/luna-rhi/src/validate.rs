@@ -126,6 +126,60 @@ pub(crate) fn check_write<'l>(
     Ok(entry)
 }
 
+/// The width and height of mip `mip` of a `width` x `height` texture.
+pub(crate) fn mip_size(width: u32, height: u32, mip: u32) -> [u32; 2] {
+    [width, height].map(|size| size.checked_shr(mip).unwrap_or(0).max(1))
+}
+
+/// The rule every backend checks before it records a list: each viewport and scissor is a
+/// rectangle that is not empty and lies inside the attachments of its render pass (inside the
+/// smallest, when they differ). `extent` gives the width and height of a view.
+pub(crate) fn check_rects(
+    list: &CommandList,
+    extent: impl Fn(TextureViewHandle) -> Result<[u32; 2]>,
+) -> Result<()> {
+    let mut size = [u32::MAX; 2];
+    for (i, command) in list.commands.iter().enumerate() {
+        let (what, x, y, width, height) = match *command {
+            Command::BeginRenderPass(ref desc) => {
+                size = [u32::MAX; 2];
+                let depth = desc.depth.iter().map(|d| d.view);
+                for view in desc.color.iter().map(|c| c.view).chain(depth) {
+                    let [w, h] = extent(view)?;
+                    size = [size[0].min(w), size[1].min(h)];
+                }
+                continue;
+            }
+            Command::SetViewport {
+                x,
+                y,
+                width,
+                height,
+            } => ("viewport", x, y, width, height),
+            Command::SetScissor {
+                x,
+                y,
+                width,
+                height,
+            } => ("scissor", x, y, width, height),
+            _ => continue,
+        };
+        let inside = |start: u32, len: u32, size: u32| {
+            len > 0 && start.checked_add(len).is_some_and(|end| end <= size)
+        };
+        if !(inside(x, width, size[0]) && inside(y, height, size[1])) {
+            return fail(
+                i,
+                &format!(
+                    "a {width} x {height} {what} at ({x}, {y}) is empty or reaches outside the {} x {} attachment",
+                    size[0], size[1]
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 impl CommandList {
     /// Checks pass structure, pipeline state and capability use. `Device::submit` runs this.
     pub fn validate(&self, caps: &Capabilities) -> Result<()> {
@@ -185,6 +239,9 @@ impl CommandList {
                     needs(Pass::Render, "set vertex/index buffer")?
                 }
                 Command::SetBlendConstant(_) => needs(Pass::Render, "set blend constant")?,
+                Command::SetViewport { .. } | Command::SetScissor { .. } => {
+                    needs(Pass::Render, "set viewport or scissor")?
+                }
                 Command::Draw { .. }
                 | Command::DrawIndexed { .. }
                 | Command::DrawIndirect { .. }

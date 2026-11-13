@@ -38,6 +38,19 @@ fn one_draw_command(count: u32, multi_draw: Option<u32>) -> bool {
     multi_draw.is_some_and(|max| count <= max)
 }
 
+/// The viewport over a rectangle of texels whose top-left texel is (`x`, `y`). Its negative
+/// height makes clip-space y point up, as in WebGPU.
+fn viewport(x: u32, y: u32, width: u32, height: u32) -> vk::Viewport {
+    vk::Viewport {
+        x: x as f32,
+        y: (y + height) as f32,
+        width: width as f32,
+        height: -(height as f32),
+        min_depth: 0.0,
+        max_depth: 1.0,
+    }
+}
+
 struct BoundGroup<'a> {
     set: vk::DescriptorSet,
     offsets: &'a [u32],
@@ -227,15 +240,7 @@ impl<'a> Recorder<'a> {
         if let Some(depth) = &depth {
             info = info.depth_attachment(depth);
         }
-        // A negative viewport height makes clip-space y point up, as in WebGPU.
-        let viewport = vk::Viewport {
-            x: 0.0,
-            y: extent.height as f32,
-            width: extent.width as f32,
-            height: -(extent.height as f32),
-            min_depth: 0.0,
-            max_depth: 1.0,
-        };
+        let viewport = viewport(0, 0, extent.width, extent.height);
         unsafe {
             self.d().cmd_begin_rendering(self.cb, &info);
             self.d().cmd_set_viewport(self.cb, 0, &[viewport]);
@@ -428,6 +433,28 @@ impl<'a> Recorder<'a> {
                 )
             },
             Command::SetBlendConstant(c) => unsafe { d.cmd_set_blend_constants(cb, c) },
+            &Command::SetViewport {
+                x,
+                y,
+                width,
+                height,
+            } => unsafe { d.cmd_set_viewport(cb, 0, &[viewport(x, y, width, height)]) },
+            &Command::SetScissor {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                // Checked to lie inside the attachment, so the corner fits an `i32`.
+                let rect = vk::Rect2D {
+                    offset: vk::Offset2D {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    extent: vk::Extent2D { width, height },
+                };
+                unsafe { d.cmd_set_scissor(cb, 0, &[rect]) }
+            }
             &Command::Draw {
                 vertex_count,
                 instance_count,

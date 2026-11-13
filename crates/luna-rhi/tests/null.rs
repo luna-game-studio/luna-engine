@@ -368,6 +368,36 @@ fn the_blend_constant_is_set_inside_render_passes_only() {
 }
 
 #[test]
+fn viewport_and_scissor_are_set_inside_render_passes_only() {
+    for set in [
+        Command::SetViewport {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        Command::SetScissor {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+    ] {
+        assert!(rejected(vec![set.clone()]));
+        assert!(rejected(vec![
+            Command::BeginComputePass(ComputePassDesc::default()),
+            set,
+            Command::EndComputePass,
+        ]));
+    }
+}
+
+#[test]
+fn viewports_and_scissors_lie_inside_the_attachment() {
+    conformance::viewports_and_a_scissor_choose_the_texels_a_draw_reaches(&mut Device::null());
+}
+
+#[test]
 fn texture_copies_need_regions_of_one_size_live_textures_and_no_open_pass() {
     let mut device = Device::null();
     let usage = TextureUsage::COPY_SRC | TextureUsage::COPY_DST;
