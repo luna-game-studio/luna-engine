@@ -1190,6 +1190,37 @@ fn shadows_add_four_depth_passes_only_while_they_are_on() {
 }
 
 #[test]
+fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothing() {
+    let mut app = scene();
+    app.update();
+    let held = |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
+    // The state the first cascade map enters the frame in.
+    let enters = |app: &mut App| {
+        let frame = app.invoke("render.frame.describe", json!({})).unwrap();
+        let resources = frame["resources"].as_array().unwrap();
+        let map = resources.iter().find(|r| r["name"] == "scene_shadow_map");
+        map.expect("the first cascade map")["initial"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(held(&mut app), 0, "shadows off: no map is held");
+    post_fx(&mut app).shadow_strength = 1.0;
+    app.update();
+    assert_eq!(held(&mut app), 4, "shadows on: the four cascades");
+    // Nothing has been drawn into a new map, however many frames ran with the shadows off.
+    assert_eq!(enters(&mut app), "Undefined");
+    app.update();
+    assert!(enters(&mut app).starts_with("ShaderRead"), "then it is read");
+    post_fx(&mut app).shadow_strength = 0.0;
+    app.update();
+    assert_eq!(held(&mut app), 0, "off again: the maps are given back");
+    post_fx(&mut app).shadow_strength = 1.0;
+    app.update();
+    assert_eq!(enters(&mut app), "Undefined", "and the new ones start over");
+}
+
+#[test]
 fn the_velocity_pass_runs_only_when_it_is_asked_for() {
     let mut app = scene();
     let without = live_passes(&mut app);

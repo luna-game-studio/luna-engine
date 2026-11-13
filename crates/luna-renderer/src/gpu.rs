@@ -785,8 +785,6 @@ impl ViewState {
         lights: &[LightGpu],
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         self.frame = self.frame.wrapping_add(1);
-        // Made here so the frame has maps to draw into, whatever it decides about redrawing.
-        self.ensure_shadow_maps(device)?;
         let settings = &common.settings;
         let (_, rotation, eye) = pose.to_scale_rotation_translation();
         let world_from_view = Mat4::from_rotation_translation(rotation, eye);
@@ -842,6 +840,14 @@ impl ViewState {
         };
         self.shadow = scene_shadow.is_some();
         self.spot = common.spot.is_some();
+        // The four maps are held only while this view casts the sun's shadow: they are far too
+        // large to keep for an effect that is off, and new ones hold nothing yet.
+        if self.shadow {
+            self.ensure_shadow_maps(device)?;
+        } else {
+            self.drop_shadow_maps(device)?;
+            self.shadows_drawn = false;
+        }
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
@@ -962,8 +968,9 @@ impl ViewState {
             (true, true) => SHADOW_CASCADES as u32,
             _ => 0,
         };
-        if self.redraw_shadows {
-            // The frame about to be built is the one that draws them.
+        if self.redraw_shadows && self.shadow {
+            // The frame about to be built is the one that draws them. A frame with the shadows
+            // off records no cascade pass, so it leaves the maps as they were.
             self.shadows_drawn = true;
         }
         if self.written != Some(view) {
@@ -2673,6 +2680,8 @@ pub(crate) struct FrameStats {
     /// Cascade passes this frame recorded: four in a frame that redraws the maps, none in one that
     /// found them still right, which is the whole point of keeping them.
     pub shadow_passes: u32,
+    /// Cascade maps the frame's views hold: four for a view whose shadows are on, none otherwise.
+    pub shadow_maps: u32,
     /// (cluster, light) pairs the light grid holds, and what walking every light at every tile
     /// would have cost. The gap between them is what clustering buys.
     pub light_entries: u32,
@@ -4473,6 +4482,9 @@ impl Gpu {
             scanned_instances: self.instances.scanned,
             commands,
             shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
+            shadow_maps: (self.last_views.iter())
+                .map(|v| v.shadows.map_or(0, |maps| maps.textures.len() as u32))
+                .sum(),
             light_entries: self.main.light_entries.0,
             light_entries_flat: self.main.light_entries.1,
             light_entries_tiles: self.main.light_entries.2,
@@ -5374,7 +5386,20 @@ impl Gpu {
                 Some(cache) => (0..SHADOW_CASCADES)
                     .map(|i| cache.import(g, i, plan.shadows_drawn))
                     .collect(),
-                None => Vec::new(),
+                // A spot with no sun: the lighting pass still declares four cascade maps, and
+                // with the split at zero it reads none of them.
+                None => {
+                    let placeholder = g.create_texture(
+                        "no_scene_shadow",
+                        TextureDesc::d2(
+                            TextureFormat::Depth32Float,
+                            1,
+                            1,
+                            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+                        ),
+                    );
+                    vec![placeholder; SHADOW_CASCADES]
+                }
             };
             let shadow = |g: &mut RenderGraph<'static>,
                           name: &'static str,
