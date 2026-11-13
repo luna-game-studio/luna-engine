@@ -203,6 +203,7 @@ fn stats(app: &mut App) -> serde_json::Value {
         ("occluded_nodes", c.occluded_nodes),
         ("occluded_instances", c.occluded_instances),
         ("backfacing_clusters", c.backfacing_clusters),
+        ("blended_clusters", c.blended_clusters),
         (
             "dropped_transparent_triangles",
             c.dropped_transparent_triangles,
@@ -4298,13 +4299,27 @@ fn box_mesh() -> VgMesh {
 /// is as the renderer starts. A light travelling along (1, -0.6, 0) puts the slab's shadow on a
 /// strip of floor 5 cm wide past that edge: six pixels wide, down the middle of the frame.
 fn thin_slab(backend: Backend, strength: f32, light: impl FnOnce(&mut App)) -> Option<Image> {
+    let (mut app, _) = thin_slab_of(backend, strength, 1.0, light)?;
+    Some(frame(&mut app))
+}
+
+/// The scene of `thin_slab` and the slab's own material, whose alpha is `alpha`: at 1 it is the
+/// floor's material again, below it the slab is a see-through pane.
+fn thin_slab_of(
+    backend: Backend,
+    strength: f32,
+    alpha: f32,
+    light: impl FnOnce(&mut App),
+) -> Option<(App, luna_ecs::Entity)> {
     let mut app = new_app(backend, SIZE)?;
     let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
-    let material = Some(app.registry.spawn((Material {
-        base_color: [0.85, 0.85, 0.85, 1.0],
+    let grey = |alpha: f32| Material {
+        base_color: [0.85, 0.85, 0.85, alpha],
         roughness: 0.7,
         ..Material::default()
-    },)));
+    };
+    let floor = app.registry.spawn((grey(1.0),));
+    let slab = app.registry.spawn((grey(alpha),));
     let half = std::f32::consts::FRAC_1_SQRT_2;
     app.registry.spawn((
         Transform {
@@ -4320,9 +4335,9 @@ fn thin_slab(backend: Backend, strength: f32, light: impl FnOnce(&mut App)) -> O
             target: None,
         },
     ));
-    for (translation, scale) in [
-        ([0.0, -0.5, 0.0], [10.0, 0.5, 10.0]),
-        ([0.0, 0.015, 0.0], [0.3, 0.015, 0.3]),
+    for (translation, scale, material) in [
+        ([0.0, -0.5, 0.0], [10.0, 0.5, 10.0], Some(floor)),
+        ([0.0, 0.015, 0.0], [0.3, 0.015, 0.3], Some(slab)),
     ] {
         app.registry.spawn((
             Transform {
@@ -4340,7 +4355,7 @@ fn thin_slab(backend: Backend, strength: f32, light: impl FnOnce(&mut App)) -> O
     });
     app.update();
     app.update();
-    Some(frame(&mut app))
+    Some((app, slab))
 }
 
 /// Pixels the shadows darken in the thin slab's frame: in the columns its shadow can fall on, and
@@ -4390,6 +4405,76 @@ fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts
             stray, 0,
             "{backend:?}: the floor and the slab's top do not shadow themselves"
         );
+    }
+}
+
+/// The sun of the thin slab's tests, and the spot that stands in for it.
+fn slab_sun(app: &mut App) {
+    app.registry.spawn((DirectionalLight {
+        direction: [1.0, -0.6, 0.0],
+        color: [1.0; 3],
+        illuminance: 3.0,
+    },));
+}
+
+fn slab_spot(app: &mut App) {
+    app.registry.spawn((
+        Transform::from_translation([-1.39, 1.03, 0.0]),
+        SpotLight {
+            color: [1.0; 3],
+            intensity: 40.0,
+            range: 40.0,
+            direction: [1.0, -0.6, 0.0],
+            outer_angle: 0.35,
+        },
+    ));
+}
+
+#[test]
+fn a_see_through_pane_casts_no_shadow_and_a_slab_made_see_through_stops_casting() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for (name, light) in [("the sun", slab_sun as fn(&mut App)), ("a spot", slab_spot)] {
+            // The slab as a pane that lets 95 percent through: with the shadows off, with them
+            // on, and the opaque slab, which casts.
+            let (Some((mut open, _)), Some((mut pane, _)), Some((mut solid, material))) = (
+                thin_slab_of(backend, 0.0, 0.05, light),
+                thin_slab_of(backend, 1.0, 0.05, light),
+                thin_slab_of(backend, 1.0, 1.0, light),
+            ) else {
+                continue;
+            };
+            let open = frame(&mut open);
+            let cast = thin_slab_shadow(&open, &frame(&mut solid));
+            let none = thin_slab_shadow(&open, &frame(&mut pane));
+            // The opaque slab's own material becomes the pane's, in the App that drew its shadow.
+            solid
+                .registry
+                .get_mut::<Material>(material)
+                .unwrap()
+                .base_color[3] = 0.05;
+            solid.update();
+            solid.update();
+            let edited = thin_slab_shadow(&open, &frame(&mut solid));
+            println!(
+                "{backend:?}, {name}: the opaque slab darkens {cast:?} pixels (beside it, \
+                 elsewhere), the pane {none:?}, the slab made a pane {edited:?}"
+            );
+            assert!(
+                cast.0 > 100,
+                "{backend:?}, {name}: the opaque slab shadows the floor beside it, {cast:?}"
+            );
+            assert_eq!(
+                none,
+                (0, 0),
+                "{backend:?}, {name}: a pane that lets 95 percent through darkens no pixel"
+            );
+            assert_eq!(
+                edited,
+                (0, 0),
+                "{backend:?}, {name}: a slab whose material became see-through casts no longer"
+            );
+        }
     }
 }
 
@@ -11579,6 +11664,78 @@ fn render_stats_count_the_transparent_triangles_a_full_slice_drops() {
             "{backend:?}: a slice past its capacity reports what it dropped"
         );
         assert_eq!(near, 0, "{backend:?}: a slice with room drops nothing");
+    }
+}
+
+#[test]
+fn the_gather_runs_over_the_clusters_of_what_is_blended_and_no_others() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A small glass ball, alone and then in front of a hundred opaque ones. The gather is
+        // dispatched over the clusters the cull listed as blended, which is what is counted.
+        let counts = |crowd: bool| -> Option<(u64, u64, u64)> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.2, 0.4, 0.9, 0.5],
+                    ..Material::default()
+                },
+                Transform {
+                    translation: [0.0, 0.0, 2.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.3; 3],
+                },
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            if crowd {
+                let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+                let material = Some(app.registry.spawn((Material::default(),)));
+                for i in 0..100 {
+                    let (x, y) = ((i % 10) as f32 - 4.5, (i / 10) as f32 - 4.5);
+                    app.registry.spawn((
+                        Transform {
+                            translation: [x, y, -2.0],
+                            rotation: [0.0, 0.0, 0.0, 1.0],
+                            scale: [0.45; 3],
+                        },
+                        MeshInstance { mesh, material },
+                    ));
+                }
+            }
+            app.update();
+            app.update();
+            let s = stats(&mut app);
+            Some((
+                count(&s, "blended_clusters"),
+                count(&s, "visible_clusters"),
+                count(&s, "visible_triangles"),
+            ))
+        };
+        let (Some(alone), Some(crowded)) = (counts(false), counts(true)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: (blended clusters, visible clusters, triangles of the visibility pass) \
+             {alone:?} for the glass ball alone, {crowded:?} in front of a hundred opaque balls"
+        );
+        assert!(
+            alone.0 > 0 && alone.0 == alone.1,
+            "{backend:?}: every cluster of a glass ball alone is listed as blended, {alone:?}"
+        );
+        assert_eq!(
+            alone.2, 0,
+            "{backend:?}: a blended cluster puts no triangle in the visibility pass"
+        );
+        assert_eq!(
+            crowded.0, alone.0,
+            "{backend:?}: the opaque balls add nothing to the blended list"
+        );
+        assert!(
+            crowded.1 >= crowded.0 + 100 && crowded.2 > 0,
+            "{backend:?}: each opaque ball is at least a cluster of the frame, {crowded:?}"
+        );
     }
 }
 

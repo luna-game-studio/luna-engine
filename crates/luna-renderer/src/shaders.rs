@@ -22,6 +22,11 @@ const NO_TRIANGLE: u32 = 0xffffffffu;
 // What dynamic meshes write into the visibility buffer; no visible cluster id reaches it.
 const DYNAMIC_MESH: u32 = 0xfffffffeu;
 const NO_TEXTURE: u32 = 0xffffffffu;
+// The blended clusters a view lists for the gather, which runs one workgroup for each: as many
+// as one dimension of a dispatch holds, so the dispatch covers the list and nothing past it.
+// shortcut: a view with more blended clusters in sight drops the rest and counts them as dropped
+// clusters; dispatch a grid and bound it once the slices can hold that many triangles.
+const BLENDED_CLUSTERS: u32 = 65535u;
 
 struct View {
     clip_from_world: mat4x4f,
@@ -209,10 +214,15 @@ struct Material {
     emissive_tex: u32,
 }
 
+// Whether this material is a cutout: it carries a cutoff, so the raster pass keeps or drops each
+// fragment and nothing of it is blended.
+fn cutout(m: Material) -> bool {
+    return (m.translucency >> 8u) != 0u;
+}
+
 // Whether the forward pass blends this material: its alpha says see-through and it is no cutout.
-// A cutout keeps or drops each fragment in the raster pass and is never blended.
 fn blended(m: Material) -> bool {
-    return m.base_color.a < 1.0 && (m.translucency >> 8u) == 0u;
+    return m.base_color.a < 1.0 && !cutout(m);
 }
 
 // A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
@@ -273,8 +283,8 @@ fn local_light(light: Light, position: vec3f) -> Arriving {
 }
 
 struct CounterValues {
-    // visible cluster slots taken, reserved triangles, kept triangles, dropped clusters and
-    // triangles, clusters culled by occlusion
+    // visible cluster slots taken, reserved triangles, kept opaque triangles, dropped clusters
+    // and triangles, clusters culled by occlusion
     clusters: u32,
     reserved: u32,
     triangles: u32,
@@ -306,7 +316,12 @@ struct CounterValues {
     backfacing: u32,
     // transparent triangles their depth slice had no room for, written by the slice sort
     dropped_transparent: u32,
-    pad: array<u32, 9>,
+    // blended clusters listed for the gather, kept cutout triangles, and those of pass 1,
+    // written after it
+    blended: u32,
+    cutouts: u32,
+    first_cutouts: u32,
+    pad: array<u32, 6>,
 }
 
 fn triangle_count(c: Cluster) -> u32 {
@@ -392,7 +407,10 @@ struct Counters {
     occluded_instances: atomic<u32>,
     backfacing: atomic<u32>,
     dropped_transparent: u32,
-    pad: array<u32, 9>,
+    blended: atomic<u32>,
+    cutouts: atomic<u32>,
+    first_cutouts: u32,
+    pad: array<u32, 6>,
 }
 
 fn hzb_depth(p: vec2u, mip: u32) -> f32 {
@@ -632,12 +650,15 @@ const CULL: &str = r#"
 @group(0) @binding(3) var<storage, read> instances: array<Instance>;
 // (instance, cluster) queued by the traversal, then the clusters pass 1 left for pass 2
 @group(0) @binding(4) var<storage, read_write> work: array<vec2u>;
-// (instance, cluster, first triangle slot, triangle count)
+// (instance, cluster, first triangle slot, triangle count): the clusters the visibility pass
+// draws from slot 0, and after the budget of those the blended ones, which the gather reads
 @group(0) @binding(5) var<storage, read_write> visible: array<vec4u>;
 @group(0) @binding(6) var<storage, read_write> counters: Counters;
 // R32Float depth pyramid: texel (x, y) of mip m holds the farthest (smallest reverse-Z) depth of
 // the pixels [x, x + 1] * 2^(m + 1) by [y, y + 1] * 2^(m + 1)
 @group(0) @binding(7) var hzb: texture_2d<f32>;
+// What tells which path a cluster's surface takes.
+@group(0) @binding(8) var<storage, read> materials: array<Material>;
 
 // Whether the cluster is in the LOD cut and its cull sphere touches the frustum.
 fn in_cut_and_frustum(inst: Instance, c: Cluster) -> bool {
@@ -659,23 +680,40 @@ fn faces_away(inst: Instance, c: Cluster) -> bool {
     return dot(d, cone.xyz) >= cone.w * length(d) + c.cull_sphere.w;
 }
 
-fn draw(item: vec2u, c: Cluster) {
+// Sends a cluster that passed every test down the path its instance's material takes. A blended
+// one joins the list the gather reads and reserves no triangle, so it reaches neither the
+// visibility buffer nor a shadow map. Any other takes a slot and a range of the triangle list:
+// an opaque one from the front of the list, drawn by the stage that only writes the id, a cutout
+// from its end, drawn by the stage that samples the material's image and drops fragments.
+fn draw(item: vec2u, c: Cluster, material: Material) {
     let n = triangle_count(c);
+    if blended(material) {
+        let listed = atomicAdd(&counters.blended, 1u);
+        if listed >= BLENDED_CLUSTERS {
+            atomicAdd(&counters.dropped_clusters, 1u);
+            atomicAdd(&counters.dropped_triangles, n);
+            return;
+        }
+        visible[view.counts.w + listed] = vec4u(item, 0u, n);
+        return;
+    }
     let slot = atomicAdd(&counters.clusters, 1u);
     if slot >= view.counts.w {
         atomicAdd(&counters.dropped_clusters, 1u);
         atomicAdd(&counters.dropped_triangles, n);
         return;
     }
-    // Reservations past the budget fail from the first failing one on, so kept triangles stay
-    // contiguous from slot 0.
-    let first = atomicAdd(&counters.reserved, n);
+    // The two ranges share the budget. A reservation past it fails and so does every later one,
+    // so what was reserved before fits, and each range is contiguous from its own end.
+    var first = 0u;
     var kept = n;
-    if first + n > view.budgets.x {
+    if atomicAdd(&counters.reserved, n) + n > view.budgets.x {
         atomicAdd(&counters.dropped_triangles, n);
         kept = 0u;
+    } else if cutout(material) {
+        first = view.budgets.x - n - atomicAdd(&counters.cutouts, n);
     } else {
-        atomicAdd(&counters.triangles, n);
+        first = atomicAdd(&counters.triangles, n);
     }
     visible[slot] = vec4u(item, first, kept);
 }
@@ -705,7 +743,7 @@ fn cull_first(
         work[atomicAdd(&counters.work, 1u)] = item;
         return;
     }
-    draw(item, c);
+    draw(item, c, materials[inst.material]);
 }
 
 // Pass 2: the clusters pass 1 left and those of the subtrees it left, against the HZB of what
@@ -734,7 +772,7 @@ fn cull_second(
         atomicAdd(&counters.occluded, 1u);
         return;
     }
-    draw(item, c);
+    draw(item, c, materials[inst.material]);
 }
 "#;
 
@@ -745,8 +783,9 @@ const FINALIZE: &str = r#"
 // u32 offsets: 0 pass 1 draw (vertex count, instance count, first vertex, first instance),
 // 4 pass 1 expand, 8 cluster cull, 12 pass 2 expand, 20 traversal and 24 pass 2 instance cull
 // dispatches (x, y, z, unused), 16 pass 2 draw, 28 and 29 the draw record counts of passes 1
-// and 2 (for draws with a GPU count), 32 a dispatch over the visible clusters of both passes
-@group(0) @binding(2) var<storage, read_write> args: array<u32, 36>;
+// and 2 (for draws with a GPU count), 32 a dispatch over the blended clusters of both passes,
+// 36 and 40 the cutout draws of passes 1 and 2, 30 and 31 their record counts
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 44>;
 
 // The draw record at `base`, counted at `count` when it draws anything.
 fn draw_args(base: u32, count: u32, first_triangle: u32, triangles: u32) {
@@ -803,21 +842,38 @@ fn instance_args() {
     dispatch_args(24u, (counters.instance_candidates + 63u) / 64u);
 }
 
+// The gather's dispatch: a workgroup for each blended cluster listed so far, in one dimension.
+fn gather_args() {
+    args[32] = min(counters.blended, BLENDED_CLUSTERS);
+    args[33] = 1u;
+    args[34] = 1u;
+}
+
+// Cutouts fill the triangle list from its end down, so a pass's cutouts start where the list of
+// them now ends.
+fn cutout_args(base: u32, count: u32, triangles: u32) {
+    draw_args(base, count, view.budgets.x - counters.cutouts, triangles);
+}
+
 @compute @workgroup_size(1)
 fn finalize_first() {
     let n = min(counters.clusters, view.counts.w);
     counters.first_clusters = n;
     counters.first_triangles = counters.triangles;
+    counters.first_cutouts = counters.cutouts;
     draw_args(0u, 28u, 0u, counters.triangles);
+    cutout_args(36u, 30u, counters.cutouts);
     dispatch_args(4u, n);
+    gather_args();
 }
 
 @compute @workgroup_size(1)
 fn finalize_second() {
     let n = min(counters.clusters, view.counts.w);
     dispatch_args(12u, n - counters.first_clusters);
-    dispatch_args(32u, n);
+    gather_args();
     draw_args(16u, 29u, counters.first_triangles, counters.triangles - counters.first_triangles);
+    cutout_args(40u, 31u, counters.cutouts - counters.first_cutouts);
 }
 "#;
 
@@ -857,7 +913,7 @@ fn expand_second(
 }
 "#;
 
-/// The depth slices of the transparent triangles, for both stages of the gather.
+/// The depth slices of the transparent triangles, for the gather.
 const TRANSPARENT_SLICES: &str = r#"
 // The transparent triangles, sorted into depth slices so the forward pass can blend them back to
 // front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
@@ -868,48 +924,10 @@ const TRANSPARENT_BUCKETS: u32 = 256u;
 // the count has to cover the triangles nearest the eye, which are the ones packed into the first
 // slices.
 const TRANSPARENT_CAPACITY: u32 = 1024u;
-// Where the transparent buffer keeps which clusters are blended, after its three regions of slices:
-// one word per visible cluster's slot, 1 for a blended cluster and 0 for any other.
-const TRANSPARENT_CLUSTER_LIST: u32 = 3u * TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY;
 "#;
 
-/// Which visible clusters are blended: the first stage of the gather. Telling takes the counters
-/// and the materials, and a triangle's own depth takes the three geometry pools, which together
-/// are more storage buffers than one stage may declare; so this stage leaves a list of clusters
-/// and the gather reads that in place of the counters and the materials.
-const TRANSPARENT_CLUSTERS: &str = r#"
-@group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> counters: CounterValues;
-@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
-@group(0) @binding(3) var<storage, read> instances: array<Instance>;
-@group(0) @binding(4) var<storage, read> materials: array<Material>;
-@group(0) @binding(5) var<storage, read_write> transparent: array<u32>;
-
-// One workgroup per cluster slot, in the dispatch the two stages share. Every workgroup writes, so
-// the gather never reads what an earlier frame left.
-@compute @workgroup_size(1)
-fn transparent_clusters(
-    @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
-) {
-    let slot = workgroup_index(wg, groups_count);
-    // A dispatch past 65535 workgroups is a grid, which can run past the slots there are.
-    if slot >= view.counts.w {
-        return;
-    }
-    var listed = 0u;
-    if slot < counters.clusters {
-        // Opaque geometry and cutouts are the deferred path's; only what is blended is listed.
-        if blended(materials[instances[visible[slot].x].material]) {
-            listed = 1u;
-        }
-    }
-    transparent[TRANSPARENT_CLUSTER_LIST + slot] = listed;
-}
-"#;
-
-/// The transparent triangles, sorted into depth slices: the second stage of the gather, and the
-/// gathering half of the forward pass.
+/// The triangles of the blended clusters the cull listed, sorted into depth slices: the gathering
+/// half of the forward pass.
 const TRANSPARENT: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> visible: array<vec4u>;
@@ -919,25 +937,21 @@ const TRANSPARENT: &str = r#"
 @group(0) @binding(5) var<storage, read> instances: array<Instance>;
 @group(0) @binding(6) var<storage, read> meshes: array<Mesh>;
 // One slice after another: `bucket * TRANSPARENT_CAPACITY` is where a slice starts. Three regions
-// of that shape: the entries as they arrived, their depths, and the entries in order. Then which
-// clusters the first stage found blended.
+// of that shape: the entries as they arrived, their depths, and the entries in order.
 @group(0) @binding(7) var<storage, read_write> transparent: array<u32>;
 // A draw's four arguments per slice, then how many triangles each slice holds: the counts start at
 // `4 * TRANSPARENT_BUCKETS`, one buffer because a stage may declare only eight storage buffers and
 // this one declares all eight.
 @group(0) @binding(8) var<storage, read_write> transparent_args: array<atomic<u32>>;
 
-// One workgroup per cluster slot, one thread per triangle of the cluster.
+// One workgroup per blended cluster, one thread per triangle of the cluster. The dispatch is as
+// long as the list the cull left after the slots of what the visibility pass draws.
 @compute @workgroup_size(128)
 fn transparent_gather(
     @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let slot = workgroup_index(wg, groups_count);
-    if slot >= view.counts.w || transparent[TRANSPARENT_CLUSTER_LIST + slot] == 0u {
-        return;
-    }
+    let slot = view.counts.w + wg.x;
     let v = visible[slot];
     if lane >= v.w {
         return;
@@ -1032,12 +1046,24 @@ const RASTER: &str = r#"
 struct RasterOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) id: u32,
+}
+
+struct CutoutOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) id: u32,
     // The surface's own coordinates, so a cutout can read the alpha its image carries.
     @location(1) uv: vec2f,
 }
 
-@vertex
-fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
+// The corner of a visible triangle that a vertex index names.
+struct Pulled {
+    position: vec4f,
+    id: u32,
+    corner: Vertex,
+    mesh: u32,
+}
+
+fn pull(index: u32) -> Pulled {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
     let inst = instances[v.x];
@@ -1048,39 +1074,46 @@ fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
     if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
         k = 3u - k;
     }
-    let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
-    let corner = corner(clusters[v.y], id & 127u, k);
-    return RasterOut(
-        view.clip_from_world * (m * vec4f(p, 1.0)),
-        id,
-        vertex_uv(corner, meshes[inst.mesh]),
-    );
+    let vert = corner(clusters[v.y], id & 127u, k);
+    let p = vertex_position(vert, meshes[inst.mesh]);
+    return Pulled(view.clip_from_world * (m * vec4f(p, 1.0)), id, vert, inst.mesh);
 }
 
-// A transparent triangle belongs to the forward pass, which blends it against what is behind it: it
-// must not claim a G-buffer texel or write depth here, or it would hide the surface it should sit on.
+// The opaque range of the triangle list: the cull put no blended cluster and no cutout in it, so
+// the fragment stage writes the id and nothing else, and the depth test runs before it.
+@vertex
+fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
+    let p = pull(index);
+    return RasterOut(p.position, p.id);
+}
+
 @fragment
 fn raster_fs(in: RasterOut) -> @location(0) u32 {
+    return in.id;
+}
+
+// The cutout range, which the cull filled with the clusters of materials that carry a cutoff.
+@vertex
+fn cutout_vs(@builtin(vertex_index) index: u32) -> CutoutOut {
+    let p = pull(index);
+    return CutoutOut(p.position, p.id, vertex_uv(p.corner, meshes[p.mesh]));
+}
+
+// A cutout drops the fragments its image makes transparent and keeps the rest, so the surface
+// stays in this pass and takes its shadows, its occlusion and its reflections. Doing this by
+// blending in the forward pass instead would show the back of a leaf through the front.
+@fragment
+fn cutout_fs(in: CutoutOut) -> @location(0) u32 {
     let v = visible[in.id >> 7u];
     let material = materials[instances[v.x].material];
-    // A cutout drops the fragments its image makes transparent and keeps the rest, so the surface
-    // stays in this pass and takes its shadows, its occlusion and its reflections. Doing this by
-    // blending in the forward pass instead would show the back of a leaf through the front.
-    let cutoff = f32(material.translucency >> 8u) / 255.0;
-    if cutoff > 0.0 {
-        // The material's own alpha, times its image's where it has one.
-        var a = material.base_color.a;
-        if material.base_color_tex != NO_TEXTURE {
-            let ddx = dpdx(in.uv);
-            let ddy = dpdy(in.uv);
-            a *= sample_material(material.base_color_tex, in.uv, ddx, ddy).a;
-        }
-        if a < cutoff {
-            discard;
-        }
-        return in.id;
+    // The material's own alpha, times its image's where it has one.
+    var a = material.base_color.a;
+    if material.base_color_tex != NO_TEXTURE {
+        let ddx = dpdx(in.uv);
+        let ddy = dpdy(in.uv);
+        a *= sample_material(material.base_color_tex, in.uv, ddx, ddy).a;
     }
-    if material.base_color.a < 1.0 {
+    if a < f32(material.translucency >> 8u) / 255.0 {
         discard;
     }
     return in.id;
@@ -1098,9 +1131,11 @@ const SHADOW: &str = r#"
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 
-// The same triangles the raster pass draws, seen from a light: depth only, no colour. The cascades
-// and the spot differ only in which of the frame's transforms they project with, so each has its
-// own entry point rather than the pass changing the uniform between draws.
+// The triangles the raster pass draws, both its ranges, seen from a light: depth only, no colour.
+// A blended cluster reserved no triangle, so a see-through surface casts no shadow; a cutout
+// casts the shadow of its whole triangles. The cascades and the spot differ only in which of the
+// frame's transforms they project with, so each has its own entry point rather than the pass
+// changing the uniform between draws.
 fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
@@ -1231,10 +1266,9 @@ const FORWARD: &str = r#"
 // The scene as it was before this pass drew: what a distorting surface bends.
 @group(0) @binding(16) var behind: texture_2d<f32>;
 
-// The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
-// sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
-// it hands the fragment stage the material it read: the fragment stage then binds only the lights
-// as storage buffers, which keeps the pass under the eight a stage allows.
+// The forward pass: the triangles of the clusters the cull listed as blended, which no other pass
+// draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
+// binds only the lights as storage buffers, which keeps the pass under the eight a stage allows.
 struct ForwardOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) color: vec4f,
@@ -1262,22 +1296,6 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     let v = visible[id >> 7u];
     let inst = instances[v.x];
     let material = materials[inst.material];
-    // Opaque geometry and cutouts are the deferred pass's job: off the clip volume draws nothing.
-    if !blended(material) {
-        return ForwardOut(
-            vec4f(0.0, 0.0, -2.0, 1.0),
-            vec4f(0.0),
-            vec3f(0.0),
-            vec2f(0.0),
-            vec3f(0.0),
-            1u,
-            0.0,
-            vec2f(0.0),
-            NO_TEXTURE,
-            vec3u(NO_TEXTURE, NO_TEXTURE, NO_TEXTURE),
-            vec3f(0.0),
-        );
-    }
     let m = inst.world_from_local;
     var k = index % 3u;
     if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
@@ -4456,7 +4474,6 @@ const TRAVERSE_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, TRAVERSE];
 const CULL_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, CULL];
 const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
 const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
-const TRANSPARENT_CLUSTERS_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, TRANSPARENT_CLUSTERS];
 const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, GEOMETRY, TRANSPARENT];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
@@ -4774,9 +4791,6 @@ pub(crate) fn finalize(v: Variant) -> Shader {
 }
 pub(crate) fn expand(v: Variant) -> Shader {
     variant(v, EXPAND_PARTS)
-}
-pub(crate) fn transparent_clusters(v: Variant) -> Shader {
-    variant(v, TRANSPARENT_CLUSTERS_PARTS)
 }
 pub(crate) fn transparent(v: Variant) -> Shader {
     variant(v, TRANSPARENT_PARTS)
@@ -5200,20 +5214,66 @@ mod tests {
     }
 
     #[test]
-    fn each_gather_stage_declares_no_more_storage_buffers_than_a_stage_may() {
-        // A stage may declare eight storage buffers. Slicing by a triangle's own depth takes the
-        // vertices, the indices and the meshes on top of what telling a blended cluster takes, so
-        // the gather is two stages: the second declares all eight, and another buffer in either
-        // has to come out of the other.
-        for (stage, source) in [("first", TRANSPARENT_CLUSTERS), ("second", TRANSPARENT)] {
+    fn the_cull_and_the_gather_declare_no_more_storage_buffers_than_a_stage_may() {
+        // A stage may declare eight storage buffers. The cluster cull reads the materials to tell
+        // which path a cluster takes, and the gather declares all eight for the geometry a
+        // triangle's own depth takes: another buffer in either does not fit.
+        for (stage, source) in [("cluster cull", CULL), ("gather", TRANSPARENT)] {
             let storage = source
                 .lines()
                 .filter(|l| l.contains("@binding") && l.contains("var<storage"))
                 .count();
             assert!(
                 storage <= 8,
-                "the {stage} gather stage declares {storage} storage buffers; a stage may \
-                 declare eight"
+                "the {stage} stage declares {storage} storage buffers; a stage may declare eight"
+            );
+        }
+        assert!(
+            CULL.contains("var<storage, read> materials: array<Material>;"),
+            "the cluster cull reads the materials"
+        );
+    }
+
+    /// The text of the function `name` of `source`, from its signature to its closing brace.
+    fn function<'s>(source: &'s str, name: &str) -> &'s str {
+        let start = source
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("no function {name}"));
+        let end = source[start..].find("\n}\n").unwrap();
+        &source[start..start + end]
+    }
+
+    #[test]
+    fn the_opaque_fragment_stage_writes_the_id_and_reads_nothing_else() {
+        // Without a `discard` the depth test runs before the stage, and without a load it costs
+        // nothing per fragment: which path a surface takes is settled when its cluster is culled.
+        let stage = function(RASTER, "raster_fs");
+        for word in [
+            "discard",
+            "materials",
+            "instances",
+            "visible",
+            "sample_material",
+        ] {
+            assert!(
+                !stage.contains(word),
+                "the opaque fragment stage names `{word}`:\n{stage}"
+            );
+        }
+        // The stage that samples and drops is the cutouts' own.
+        assert!(function(RASTER, "cutout_fs").contains("discard"));
+    }
+
+    #[test]
+    fn only_the_cluster_cull_asks_whether_a_material_is_blended() {
+        // The cull lists blended clusters apart, so no later stage tells them from the rest again:
+        // the rule is the prelude's, and its one caller is the routing.
+        for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
+            let calls = part.matches("blended(").count() - part.matches("fn blended(").count();
+            assert_eq!(
+                calls,
+                usize::from(*part == CULL),
+                "a part other than the cluster cull calls `blended`:\n{part}"
             );
         }
     }
@@ -5259,6 +5319,15 @@ mod tests {
             declared("TRANSPARENT_CAPACITY"),
             crate::gpu::TRANSPARENT_CAPACITY,
             "the shader's slice capacity and the buffer's agree"
+        );
+        // The cull writes the blended clusters after the visible ones, in room the renderer adds
+        // to that buffer.
+        assert!(
+            PRELUDE.contains(&format!(
+                "const BLENDED_CLUSTERS: u32 = {}u;",
+                crate::gpu::BLENDED_CLUSTERS
+            )),
+            "the shader's list of blended clusters and the buffer's room for it agree"
         );
     }
 

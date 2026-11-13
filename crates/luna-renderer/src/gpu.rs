@@ -136,7 +136,10 @@ struct MaterialGpu {
 /// What the cull pass counted, read back from the GPU.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GpuCounters {
+    /// Clusters that passed every test, the blended ones among them.
     pub visible_clusters: u32,
+    /// Triangles the visibility and shadow passes draw: those of the opaque clusters and the
+    /// cutouts. A blended cluster's are drawn by the forward pass alone and are not counted.
     pub visible_triangles: u32,
     pub dropped_clusters: u32,
     pub dropped_triangles: u32,
@@ -154,6 +157,8 @@ pub struct GpuCounters {
     pub backfacing_clusters: u32,
     /// Transparent triangles not drawn because their depth slice was full.
     pub dropped_transparent_triangles: u32,
+    /// Visible clusters whose material is blended: what the transparent gather runs over.
+    pub blended_clusters: u32,
 }
 
 /// A material texture field that names no texture.
@@ -430,7 +435,7 @@ impl ViewState {
         Ok(ViewState {
             view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
             counters: GpuBuffer::new(device, 128, storage)?,
-            args: GpuBuffer::new(device, 144, storage | BufferUsage::INDIRECT)?,
+            args: GpuBuffer::new(device, 176, storage | BufferUsage::INDIRECT)?,
             hzb: None,
             light_counts: GpuBuffer::new(device, u64::from(LIGHT_CLUSTERS) * 4, storage)?,
             light_indices: GpuBuffer::new(
@@ -1251,9 +1256,7 @@ struct Pipelines {
     finalize_second: Compute,
     expand_first: Compute,
     expand_second: Compute,
-    /// Tells the gather which visible clusters are blended.
-    transparent_clusters: Compute,
-    /// Puts the triangles of those clusters into depth slices.
+    /// Puts the triangles of the clusters the cull listed as blended into depth slices.
     transparent_gather: Compute,
     hzb_from_depth: Compute,
     sky_prefilter: Compute,
@@ -1264,8 +1267,12 @@ struct Pipelines {
     exposure_measure: Compute,
     fxaa: Render,
     dof: Compute,
-    /// Back faces culled.
+    /// The opaque range of the visible triangles, back faces culled.
     raster: Render,
+    /// The cutout range: the stage that samples the material's image and drops fragments.
+    raster_cutout: Render,
+    /// The cutout range with back-face culling off.
+    raster_cutout_all: Render,
     /// The scene's shadow map: depth only, both faces drawn.
     scene_shadow: Render,
     scene_shadow_far: Render,
@@ -1547,7 +1554,8 @@ impl Pipelines {
     fn new(device: &mut Device, v: Variants) -> Result<Self> {
         let hzb = sampled(SampleType::UnfilterableFloat);
         let traverse = [UNIFORM, READ, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
-        let cull = [UNIFORM, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
+        // The materials come last: the cull reads them to tell which path a cluster takes.
+        let cull = [UNIFORM, READ, READ, READ, WRITE, WRITE, WRITE, hzb, READ];
         let bloom_mip = storage_texture(TextureFormat::Rgba16Float);
         let hzb_mip = storage_texture(TextureFormat::R32Float);
         let finalize = [UNIFORM, WRITE, WRITE];
@@ -1585,16 +1593,18 @@ impl Pipelines {
             })?;
             Ok((layout, pipeline))
         };
-        let raster = |device: &mut Device, cull| {
+        // The visibility pass has a pipeline for each range of the visible triangles, over one set
+        // of bindings: the opaque one's stages read the geometry alone.
+        let raster = |device: &mut Device, vertex, fragment, cull| {
             render(
                 device,
                 v,
                 RenderDesc {
                     shader: shaders::raster,
-                    vertex: "raster_vs",
-                    fragment: Some("raster_fs"),
-                    // The fragment stage reads the instance and its material to discard transparent
-                    // triangles, so both stages bind the same buffers.
+                    vertex,
+                    fragment: Some(fragment),
+                    // A cutout's fragment stage reads the instance and its material to drop
+                    // fragments, so both stages bind the same buffers.
                     stages: VS | FS,
                     // The images a material names, so a cutout can drop its transparent fragments
                     // here and stay in the deferred path rather than being blended by the forward
@@ -1717,14 +1727,6 @@ impl Pipelines {
                 "expand_second",
                 &[UNIFORM, READ, READ, WRITE],
             )?,
-            // The view, then the four lists it reads, then the one it writes.
-            transparent_clusters: compute(
-                device,
-                v,
-                shaders::transparent_clusters,
-                "transparent_clusters",
-                &[UNIFORM, READ, READ, READ, READ, WRITE],
-            )?,
             // The view, then the six lists it reads, then the two it writes.
             transparent_gather: compute(
                 device,
@@ -1821,8 +1823,10 @@ impl Pipelines {
                     fragment_from: None,
                 },
             )?,
-            raster: raster(device, CullMode::Back)?,
-            raster_all: raster(device, CullMode::None)?,
+            raster: raster(device, "raster_vs", "raster_fs", CullMode::Back)?,
+            raster_all: raster(device, "raster_vs", "raster_fs", CullMode::None)?,
+            raster_cutout: raster(device, "cutout_vs", "cutout_fs", CullMode::Back)?,
+            raster_cutout_all: raster(device, "cutout_vs", "cutout_fs", CullMode::None)?,
             velocity: compute(
                 device,
                 v,
@@ -2713,6 +2717,9 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
 pub(crate) const TRANSPARENT_BUCKETS: u32 = 256;
 /// Triangles per depth slice.
 pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
+/// Blended clusters a view lists for the gather, after its visible clusters; the shaders declare
+/// the same number.
+pub(crate) const BLENDED_CLUSTERS: u32 = 65535;
 
 /// The first spot light's shadow map: square, and fine enough to see the edge of what it lights.
 const SPOT_SHADOW_SIZE: u32 = 1024;
@@ -3201,6 +3208,8 @@ pub(crate) struct Gpu {
     bvh_depth: u32,
     /// Meshes and geometry bytes uploaded this frame.
     mesh_uploads: (u32, u64),
+    /// Whether this frame wrote a material row: a row decides whether its surfaces cast.
+    material_rows_written: bool,
     /// What the materials buffer holds (the default material first, at index 0); empty before
     /// the first upload.
     materials: Vec<MaterialGpu>,
@@ -3352,6 +3361,7 @@ impl Gpu {
             mesh_logs: ChangeFeed::default(),
             bvh_depth: 0,
             mesh_uploads: (0, 0),
+            material_rows_written: false,
             materials: vec![],
             material_index: HashMap::new(),
             material_ranges: RangeAlloc::default(),
@@ -3384,7 +3394,11 @@ impl Gpu {
             recent_counters: None,
             // A visible cluster index must fit in 25 bits of the visibility buffer, below the
             // ids that mark no triangle and dynamic meshes.
-            max_clusters: config.max_visible_clusters.clamp(1, (1 << 25) - 1),
+            // A cluster's slot shares a word with a triangle's 7 bits, and the blended clusters'
+            // slots follow these.
+            max_clusters: config
+                .max_visible_clusters
+                .clamp(1, (1 << 25) - BLENDED_CLUSTERS),
             max_triangles: config.max_visible_triangles.max(1),
             debug: None,
             last_debug: None,
@@ -4195,6 +4209,7 @@ impl Gpu {
         if moved {
             self.instances.invalidate();
         }
+        self.material_rows_written = !dirty.is_empty();
         let bytes = size_of::<MaterialGpu>() as u64;
         let b = &mut self.buffers.materials;
         if bytes * self.materials.len() as u64 > b.desc.size {
@@ -4442,9 +4457,11 @@ impl Gpu {
                 uploaded += r.len() as u32;
             }
         }
-        // What the cascade cache asks: a frame that wrote no instance and uploaded no mesh cannot
-        // have moved a shadow caster, and one that did has to redraw.
-        let geometry_changed = uploaded > 0 || self.mesh_uploads.0 > 0;
+        // What the cascade cache asks: a frame that wrote no instance, uploaded no mesh and
+        // wrote no material row cannot have moved a shadow caster or made one see-through, and
+        // one that did has to redraw.
+        let geometry_changed =
+            uploaded > 0 || self.mesh_uploads.0 > 0 || self.material_rows_written;
         let (mut node_capacity, mut cluster_capacity) = (0, 0);
         for (mesh, &n) in self.meshes.iter().zip(self.instances.per_mesh()) {
             node_capacity += n * mesh.node_count;
@@ -4979,9 +4996,11 @@ impl Gpu {
 
     fn parse_counters(&self, bytes: &[u8]) -> GpuCounters {
         let c: [u32; 32] = bytemuck::pod_read_unaligned(bytes);
+        let blended_clusters = c[23].min(BLENDED_CLUSTERS);
         GpuCounters {
-            visible_clusters: c[0].min(self.max_clusters),
-            visible_triangles: c[2],
+            visible_clusters: c[0].min(self.max_clusters) + blended_clusters,
+            // The opaque range and the cutout range.
+            visible_triangles: c[2] + c[24],
             dropped_clusters: c[3],
             dropped_triangles: c[4],
             occluded_clusters: c[5],
@@ -4991,6 +5010,7 @@ impl Gpu {
             visible_instances: c[18],
             backfacing_clusters: c[21],
             dropped_transparent_triangles: c[22],
+            blended_clusters,
         }
     }
 
@@ -5240,10 +5260,11 @@ impl Gpu {
         );
         let counters = state.counters.import(g, "counters");
         let args = state.args.import(g, "args");
+        // The clusters the visibility pass draws, then the blended ones the gather reads.
         let visible = g.create_buffer(
             "visible_clusters",
             BufferDesc {
-                size: 16 * u64::from(self.max_clusters),
+                size: 16 * u64::from(self.max_clusters + BLENDED_CLUSTERS),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -5270,11 +5291,9 @@ impl Gpu {
             "transparent",
             // Three times the entries: the second region holds each entry's depth, so a slice can
             // be put in order without a binding the gather's stage does not have, and the third
-            // the entries in order, which is the one the forward pass draws from. After them, a
-            // word per visible cluster, which says whether the cluster is blended.
+            // the entries in order, which is the one the forward pass draws from.
             BufferDesc {
-                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY)
-                    + 4 * u64::from(self.max_clusters),
+                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -5372,12 +5391,14 @@ impl Gpu {
                 .buffer(visible, Access::StorageWrite(CS))
                 .buffer(counters, Access::StorageWrite(CS))
                 .texture(hzb, Access::Sampled(CS))
+                .buffer(materials, Access::StorageRead(CS))
                 .record({
                     let binder = binder.clone();
                     move |ctx| {
                         let ids = [view, clusters, groups, instances, work, visible, counters];
                         let mut res = buffers(ctx, &ids);
                         res.push(BindingResource::TextureView(hzb_view));
+                        res.push(BindingResource::whole(ctx.buffer(materials)));
                         let buffer = ctx.buffer(args);
                         ctx.push(Command::SetComputePipeline(pipeline.1));
                         binder.bind(ctx, pipeline.0, &res)?;
@@ -5516,13 +5537,39 @@ impl Gpu {
                     });
             };
 
-        let raster = if f.backface_culling {
-            p.raster
+        let (raster, cutout) = if f.backface_culling {
+            (p.raster, p.raster_cutout)
         } else {
-            p.raster_all
+            (p.raster_all, p.raster_cutout_all)
+        };
+        // One draw record per range of the visible triangles, counted on the GPU where draws can
+        // be: where `second` picks the records of the second cull pass, `cutout` those of the
+        // cutout range.
+        let draw_range = move |buffer, second: bool, cutout: bool| {
+            let (offset, count_offset) = match (cutout, second) {
+                (false, false) => (0, 112),
+                (false, true) => (64, 116),
+                (true, false) => (144, 120),
+                (true, true) => (160, 124),
+            };
+            if indirect_count {
+                Command::DrawIndirectCount {
+                    buffer,
+                    offset,
+                    count_buffer: buffer,
+                    count_offset,
+                    max_count: 1,
+                }
+            } else {
+                Command::DrawIndirect {
+                    buffer,
+                    offset,
+                    count: 1,
+                }
+            }
         };
         // Pass 2 draws on top of pass 1.
-        let raster = |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool| {
+        let raster = |g: &mut RenderGraph<'static>, name: &'static str, second: bool| {
             let (vis_load, depth_load) = if second {
                 (LoadOp::Load, LoadOp::Load)
             } else {
@@ -5564,24 +5611,13 @@ impl Gpu {
                             res.push(BindingResource::Sampler(sampler));
                         }
                         let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetRenderPipeline(raster.1));
-                        binder.bind(ctx, raster.0, &res)?;
-                        // One draw record per raster bin, counted on the GPU where draws can be.
-                        ctx.push(if indirect_count {
-                            Command::DrawIndirectCount {
-                                buffer,
-                                offset,
-                                count_buffer: buffer,
-                                count_offset: if second { 116 } else { 112 },
-                                max_count: 1,
-                            }
-                        } else {
-                            Command::DrawIndirect {
-                                buffer,
-                                offset,
-                                count: 1,
-                            }
-                        });
+                        // The opaque range, whose fragment stage only writes the id, then the
+                        // cutouts, whose stage samples and drops.
+                        for (pipeline, cutouts) in [(raster, false), (cutout, true)] {
+                            ctx.push(Command::SetRenderPipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(draw_range(buffer, second, cutouts));
+                        }
                         Ok(())
                     }
                 });
@@ -5625,7 +5661,7 @@ impl Gpu {
         cull(g, "cluster_cull", p.cull_first);
         finalize(g, "finalize_args".into(), p.finalize_first);
         expand(g, "expand", p.expand_first, 16);
-        raster(g, "raster", 0, false);
+        raster(g, "raster", false);
         if f.occlusion {
             build_hzb(g, "hzb_");
             finalize(g, "instance_args_2".into(), p.instance_args);
@@ -5639,7 +5675,7 @@ impl Gpu {
             cull(g, "cluster_cull_2", p.cull_second);
             finalize(g, "finalize_args_2".into(), p.finalize_second);
             expand(g, "expand_2", p.expand_second, 48);
-            raster(g, "raster_2", 64, true);
+            raster(g, "raster_2", true);
             // What the next frame's pass 1 tests against.
             build_hzb(g, "next_hzb_");
         }
@@ -5786,7 +5822,6 @@ impl Gpu {
             };
             let shadow = |g: &mut RenderGraph<'static>,
                           name: &'static str,
-                          offset,
                           second: bool,
                           pipeline: Render,
                           map| {
@@ -5823,21 +5858,10 @@ impl Gpu {
                             let buffer = ctx.buffer(args);
                             ctx.push(Command::SetRenderPipeline(pipeline.1));
                             binder.bind(ctx, pipeline.0, &res)?;
-                            ctx.push(if indirect_count {
-                                Command::DrawIndirectCount {
-                                    buffer,
-                                    offset,
-                                    count_buffer: buffer,
-                                    count_offset: if second { 116 } else { 112 },
-                                    max_count: 1,
-                                }
-                            } else {
-                                Command::DrawIndirect {
-                                    buffer,
-                                    offset,
-                                    count: 1,
-                                }
-                            });
+                            // Both ranges, the cutouts as whole triangles: this stage reads no
+                            // material. A blended cluster is in neither.
+                            ctx.push(draw_range(buffer, second, false));
+                            ctx.push(draw_range(buffer, second, true));
                             Ok(())
                         }
                     });
@@ -5845,20 +5869,12 @@ impl Gpu {
             for (index, map) in maps.iter().enumerate().filter(|_| state.shadow) {
                 // A cascade is skipped while its map still holds what it would draw.
                 if plan.redraw_shadows {
-                    shadow(
-                        g,
-                        SHADOW_PASS_NAMES[index],
-                        0,
-                        false,
-                        pipelines[index],
-                        *map,
-                    );
+                    shadow(g, SHADOW_PASS_NAMES[index], false, pipelines[index], *map);
                 }
                 if f.occlusion && plan.redraw_shadows {
                     shadow(
                         g,
                         SHADOW_PASS_NAMES_CULL[index],
-                        64,
                         true,
                         pipelines[index],
                         *map,
@@ -5870,7 +5886,6 @@ impl Gpu {
                 shadow(
                     g,
                     SPOT_SHADOW_PASS_NAME,
-                    0,
                     false,
                     p.scene_shadow_spot,
                     spot_map,
@@ -5880,7 +5895,6 @@ impl Gpu {
                     shadow(
                         g,
                         SPOT_SHADOW_PASS_NAME_CULL,
-                        64,
                         true,
                         p.scene_shadow_spot,
                         spot_map,
@@ -6190,11 +6204,11 @@ impl Gpu {
             hdr
         };
 
-        // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
-        // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
-        // only transparent geometry; a frame adds these passes only while an instance is drawn
-        // with a material the shaders blend: alpha below 1 and no cutoff, by the row as the shader
-        // reads it. A see-through material nothing names, or a cutout, adds none.
+        // Transparency: the triangles of the clusters the cull listed as blended, which no pass
+        // before this drew, blended onto what the lighting pass wrote. A frame adds these passes
+        // only while an instance is drawn with a material the cull lists: alpha below 1 and no
+        // cutoff, by the row as the shader reads it. A see-through material nothing names, or a
+        // cutout, adds none.
         let any_transparent = self.materials.iter().enumerate().any(|(index, m)| {
             m.base_color[3] < 1.0
                 && m.translucency >> 8 == 0
@@ -6202,57 +6216,45 @@ impl Gpu {
         });
         if any_transparent {
             // Gather the transparent triangles into their depth slices, once both culling passes
-            // have filled `visible`. Two stages over one dispatch, a workgroup per visible
-            // cluster: the first tells which clusters are blended, the second slices their
-            // triangles, each by its own depth. `reads` are the buffers a stage only reads and
-            // `writes` the rest, in the order its shader declares them after the view.
-            let stage = |g: &mut RenderGraph<'static>,
-                         name: &'static str,
-                         pipeline: Compute,
-                         reads: &[BufferId],
-                         writes: &[BufferId]| {
-                let mut pass = g
-                    .add_pass(name, PassKind::Compute)
-                    .buffer(args, Access::IndirectArgs)
-                    .buffer(view, Access::Uniform(CS));
-                for &read in reads {
-                    pass = pass.buffer(read, Access::StorageRead(CS));
-                }
-                for &write in writes {
-                    pass = pass.buffer(write, Access::StorageWrite(CS));
-                }
-                let ids = [&[view][..], reads, writes].concat();
-                // Pass 1's dispatch covers every cluster when no second cull pass adds any.
-                let offset = if f.occlusion { 128 } else { 16 };
-                pass.record({
+            // have listed the blended clusters after the visible ones: a workgroup per listed
+            // cluster, each triangle sliced by its own depth. The last finalize pass sized the
+            // dispatch.
+            g.add_pass("transparent_gather", PassKind::Compute)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(clusters, Access::StorageRead(CS))
+                .buffer(vertices, Access::StorageRead(CS))
+                .buffer(triangles, Access::StorageRead(CS))
+                .buffer(instances, Access::StorageRead(CS))
+                .buffer(meshes, Access::StorageRead(CS))
+                .buffer(transparent, Access::StorageWrite(CS))
+                .buffer(transparent_args, Access::StorageWrite(CS))
+                .record({
                     let binder = binder.clone();
                     move |ctx| {
+                        let ids = [
+                            view,
+                            visible,
+                            clusters,
+                            vertices,
+                            triangles,
+                            instances,
+                            meshes,
+                            transparent,
+                            transparent_args,
+                        ];
                         let res = buffers(ctx, &ids);
                         let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        binder.bind(ctx, pipeline.0, &res)?;
-                        ctx.push(Command::DispatchIndirect { buffer, offset });
+                        ctx.push(Command::SetComputePipeline(p.transparent_gather.1));
+                        binder.bind(ctx, p.transparent_gather.0, &res)?;
+                        ctx.push(Command::DispatchIndirect {
+                            buffer,
+                            offset: 128,
+                        });
                         Ok(())
                     }
                 });
-            };
-            let blended = [counters, visible, instances, materials];
-            stage(
-                g,
-                "transparent_clusters",
-                p.transparent_clusters,
-                &blended,
-                &[transparent],
-            );
-            let geometry = [visible, clusters, vertices, triangles, instances, meshes];
-            let sliced = [transparent, transparent_args];
-            stage(
-                g,
-                "transparent_gather",
-                p.transparent_gather,
-                &geometry,
-                &sliced,
-            );
             // The slices hold their entries in the order the atomics landed, so put each one in
             // depth order before anything blends it: one workgroup per slice. Equal depths are
             // ordered by what `visible` says each entry is, and the counters take what a full

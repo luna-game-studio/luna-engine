@@ -1063,7 +1063,6 @@ fn the_transparent_passes_are_recorded_only_while_an_instance_is_blended() {
     assert_eq!(
         transparent_passes(&mut app),
         [
-            "transparent_clusters",
             "transparent_gather",
             "transparent_sort",
             "behind_copy",

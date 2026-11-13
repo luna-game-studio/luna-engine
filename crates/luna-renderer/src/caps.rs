@@ -68,7 +68,9 @@ pub(crate) fn register(
                  closer geometry; `backfacing_clusters` were in the LOD cut and the frustum but \
                  faced away from the eye; `dropped_*` exceeded the per-frame budgets, and \
                  `dropped_transparent_triangles` were not blended because their depth slice was \
-                 full. \
+                 full. `blended_clusters` of the `visible_clusters` are drawn with a blended \
+                 material: the forward pass draws them, and `visible_triangles` counts only the \
+                 triangles of the others, which the visibility and shadow passes draw. \
                  `uploaded_instances` were written to the GPU this frame (only changed ones), \
                  `scanned_instances` the instance entities the CPU looked at (only changed ones), \
                  `commands` is the frame's recorded command count. `bindless` tells whether \
