@@ -5883,6 +5883,99 @@ fn a_distorting_surface_bends_the_same_whichever_way_the_camera_faces() {
 }
 
 #[test]
+fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A wall that gives off one white, a red see-through sheet before it, and before that a
+        // small ball that bends and has next to no colour of its own. Wall and sheet are each one
+        // colour all over, so shifting them shows the same thing: through the ball the frame
+        // reads as it does when the ball does not bend, which is the wall through red.
+        let shot = |distortion: f32| -> Option<Image> {
+            let wall = Material {
+                base_color: [0.0, 0.0, 0.0, 1.0],
+                emissive: [0.8; 3],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let slab = |z: f32, depth: f32| Transform {
+                translation: [0.0, 0.0, z],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [8.0, 8.0, depth],
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                box_mesh(),
+                wall,
+                slab(-3.0, 0.1),
+                4.0,
+                // From behind the wall, so nothing but what the wall gives off is in the frame.
+                [0.0, 0.0, 1.0],
+            );
+            let sheet = spawn_mesh(&mut app.registry, &box_mesh());
+            let red = app.registry.spawn((Material {
+                base_color: [0.9, 0.1, 0.1, 0.75],
+                translucency: 0,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                slab(-1.0, 0.02),
+                MeshInstance {
+                    mesh: Some(sheet),
+                    material: Some(red),
+                },
+            ));
+            let ball = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let bending = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, 0.02],
+                translucency: 0,
+                distortion,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.6; 3],
+                },
+                MeshInstance {
+                    mesh: Some(ball),
+                    material: Some(bending),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(flat), Some(bent)) = (shot(0.0), shot(0.3)) else {
+            continue;
+        };
+        // Off the ball's middle, where it faces the eye and shifts nothing, and inside its
+        // silhouette, eleven pixels from its middle to its rim.
+        for (x, y) in [
+            (SIZE / 2 + 5, SIZE / 2),
+            (SIZE / 2, SIZE / 2 + 5),
+            (SIZE / 2 - 4, SIZE / 2 - 4),
+        ] {
+            let (a, b) = (flat.pixel(x, y), bent.pixel(x, y));
+            println!("{backend:?}: at ({x}, {y}) {a:?} without the bend and {b:?} with it");
+            assert!(
+                i32::from(a[0]) > i32::from(a[1]) + 40,
+                "{backend:?}: the wall shows through red, {a:?}"
+            );
+            assert!(
+                (0..3).all(|c| a[c].abs_diff(b[c]) <= 4),
+                "{backend:?}: the bend loses the red sheet behind it, {b:?} against {a:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
     let _gpu = one_at_a_time();
     for backend in backends() {

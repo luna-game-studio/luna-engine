@@ -1669,7 +1669,9 @@ impl Pipelines {
                         compare: CompareFn::GreaterEqual,
                     }),
                     cull,
-                    blend: BlendMode::Alpha,
+                    // The fragment stage multiplies by its alpha itself: a surface that bends the
+                    // scene weighs what it adds and what it keeps of the attachment separately.
+                    blend: BlendMode::PremultipliedAlpha,
                 },
             )
         };

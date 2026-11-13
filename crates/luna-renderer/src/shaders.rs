@@ -1301,13 +1301,13 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     );
 }
 
-// What a surface that bends the scene shows: `shaded` laid over the scene read a little to one
-// side, instead of over the scene straight behind it. The shift is the surface's facing as the eye
-// sees it, so the rim of a ball moves what is behind it further than its middle does. The scene is
-// the one from before this pass drew: a see-through surface behind a bending one is not in it.
+// What the fragment hands the blend, which adds it to what the attachment holds times one minus
+// its alpha: `shaded` laid over what is behind it, and for a surface that bends the scene, over the
+// scene read a little to one side. The shift is the surface's facing as the eye sees it, so the rim
+// of a ball moves what is behind it further than its middle does.
 fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -> vec4f {
     if distortion <= 0.0 {
-        return shaded;
+        return vec4f(shaded.rgb * shaded.a, shaded.a);
     }
     // A direction through the projection, with the projection's own scale taken back out, is the
     // direction in view space.
@@ -1315,9 +1315,22 @@ fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -
     let shift = vec2f(facing.x, -facing.y) * distortion * view.viewport.xy;
     // A shift past the frame reads the frame's own last pixel.
     let at = clamp(vec2i(pixel + shift), vec2i(0), vec2i(view.viewport.xy) - 1);
-    // Blended here and written whole, because the blend is with the shifted scene and not with
-    // what the attachment holds.
-    return vec4f(mix(textureLoad(behind, at, 0).rgb, shaded.rgb, shaded.a), 1.0);
+    // The scene from before this pass drew, at the shifted point and at the fragment's own. The
+    // attachment holds `own` under whatever see-through surfaces were drawn behind this one, and
+    // they have to stay: so `own` is not replaced but changed into `bent`, by keeping the share of
+    // it `bent` still holds and adding what `bent` has beyond that. With nothing see-through
+    // behind, that is exactly `bent`. Neither part is negative, so no pixel ends below zero.
+    // shortcut: a see-through surface in between is dimmed with `own` where the shift lands on
+    // something darker and lets the excess through whole where it lands on something brighter; a
+    // pass of its own over the bending surfaces, copying the frame after the others, when that
+    // shows.
+    let bent = textureLoad(behind, at, 0).rgb;
+    let own = textureLoad(behind, vec2i(pixel), 0).rgb;
+    let shares = select(bent / max(own, vec3f(1e-6)), vec3f(1.0), bent >= own);
+    let kept = min(shares.x, min(shares.y, shares.z));
+    let through = 1.0 - shaded.a;
+    let added = shaded.rgb * shaded.a + through * max(bent - kept * own, vec3f(0.0));
+    return vec4f(added, 1.0 - through * kept);
 }
 
 // What a transmitting surface shows of a light on its far side: the light that fell there, spread
