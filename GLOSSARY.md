@@ -361,7 +361,7 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
 **Post FX Settings**:
-The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, fog, shadows, indirect light, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. The mask is full, so a look setting added since is a `RenderSettings` field that no volume blends.
+The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, fog, shadows, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. The mask is full, so a look setting added since is a `RenderSettings` field that no volume blends.
 _Avoid_: Post-process material, effects list
 
 **Post FX Volume**:
@@ -389,7 +389,7 @@ How much of the hemisphere above a surface nearby geometry leaves open, estimate
 _Avoid_: Contact shadow (a light's shadow at small scale, found by a short ray towards the light through the depth buffer; this renderer has none, and occlusion never dims direct light), SSAO (the technique, not the term), AO pass (it has no pass of its own)
 
 **Indirect Light**:
-What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, two terms scaled by `sky_ambient`, the share the surface scatters, which mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, and the share it reflects, the Environment Specular. A probe the surface stands in replaces the sky in both by how much of the probe there is, and ambient occlusion multiplies both.
+What a lit surface receives from the rest of the scene rather than from a light, at the radiance the Sky is drawn with: the share the surface scatters, `indirect`, which mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce of the sky and is the one function the lighting pass, the forward pass and the strands all call, and in the lighting pass the share it reflects, the Environment Specular. A probe the surface stands in replaces the sky in both by how much of the probe there is, and ambient occlusion multiplies both.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Sun**:
@@ -419,6 +419,10 @@ _Avoid_: Stamp, projector (the term is Decal; it does project, along its box's o
 A sphere carrying an environment, so the reflection and the indirect light of a surface inside it can be taken from it rather than from the sky.
 The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
 _Avoid_: Reflection capture, envmap, IBL probe
+
+**Sky**:
+The scene's `Sky` component, what is drawn where no surface is: a horizon-to-zenith gradient, an atmosphere scattering the Sun's light, the Sun's disc and a drifting cloud layer. One per scene, the lowest entity's; a scene with none has the default one. It lights every surface at the radiance it is drawn with, through the Prefiltered Sky, which holds all of it but the disc.
+_Avoid_: Skybox, sky light, environment map
 
 **Prefiltered Sky**:
 The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.

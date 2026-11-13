@@ -61,3 +61,10 @@ Amended 2026-11-12.
 - The bodies the third point deferred have arrived, in a different shape. The prefiltered sky is `indirect`'s sky source: its coarsest mip, a hemisphere of sky around each cube face's axis, mixed over the three faces the normal leans towards, replaces the flat sky colour. A probe the surface stands in replaces the term by its coverage, scaled by `sky_ambient` as the sky is. Screen-space reflections are passes of their own after the lighting pass, not a term inside `indirect` (ADR 0032).
 - Indirect light is two terms, not one: beside the irradiance `indirect` returns, which the surface scatters, the lighting pass adds the environment specular, the sky (or a probe) along the mirror direction weighted by an analytic environment BRDF, and the scattered share loses what the surface reflects and, for a metal, all of it. Both are scaled by `sky_ambient` and multiplied by the occlusion. Screen-space reflections replace the environment specular where they are confident (ADR 0032).
 - Baked light (`Material::lightmap_tex`) does not go through `indirect`: it is added with the emissive radiance, after the occlusion, because the bake already counted what reached the surface.
+
+Amended 2026-11-13.
+
+- Indirect light is one function for every surface, not for the lighting pass alone: `indirect(normal)` is what the lighting pass, the forward pass (see-through surfaces) and the strands pass (hair) each call, and each binds the prefiltered sky it reads.
+- There is no strength. The sky lights at the radiance it is drawn with: `sky_ambient` is removed, and so a mirror under any sky shows that sky as it is drawn, and a black sky turns indirect light off. The default exposure is set so a sunlit wall under the default sky reads what it read when the term was 6 % of the sky's radiance.
+- The ground half no longer reuses `fog_color`, as the second consequence said: the ground bounces a fraction of the irradiance the sky sends straight down, so a fog colour, with fog on or off, tints nothing it does not fog.
+- The sky the term reads is a `Sky` component with its own colours, atmosphere and clouds, not the view's constant colour.

@@ -178,7 +178,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 `crates/luna-renderer/src/strands.rs` (added with the ticket "Hair state and strand rendering"). Strands, such as GPU simulated hair, drawn as camera-facing ribbons straight from GPU buffers on the renderer's device, without reading anything back. Strand sets are Registry data since R11-34.
 
 - **API.** A `StrandSet { positions, segments, world_from_local, color, width }` entity draws every frame until it changes or is despawned: `positions` and `segments` name `GpuBuffer` entities with `STORAGE` usage (`positions` packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per segment, the first of the two consecutive vertices it joins; the segment count is its size / 4), `world_from_local` is a column-major matrix, `color` linear RGB, `width` meters. A set whose buffers are not (yet) there is skipped. `luna.physics_hair` names per groom its render positions buffer, which its `simulate` passes write, and a segments buffer with a `data` blob (since R11-40; before, `Renderer::share_buffer` shared a buffer the hair made on the renderer's device under an entity).
-- **Pass.** One render pass `strands` after `lighting`, before `tonemap`: it draws into `hdr` (which gained `RENDER_TARGET`) with the scene `depth` as its depth attachment, tested `GreaterEqual` and written, so tonemapping, debug views and the overlay see strands like the scene. Each strand set is one `Draw` of 6 vertices per segment with `first_instance` = its item; the vertex shader pulls both ends of its segment, transforms them by the item's matrix and offsets the corner sideways by half the width along `cross(tangent, to_eye)`, never less than 1.5 pixels wide. The fragment shader lights with Kajiya-Kay per light (diffuse `sin(t, l)` times albedo / π, specular `sin(t, h)^80` times 0.08) plus an ambient 0.06 times albedo; a point or spot light arrives by the rule every pass shares (`local_light`, see "Lights"), so a spot lights a strand only inside its cone. `GpuBuffer` entities come in and leave in the shader-read state they rest in, imported once per frame with the slot passes' imports, so the graph puts the barriers after `simulate` passes that wrote them. Same WGSL for the bindless variant (`strand_positions: array<f32>` and the item array add global arrays); each draw binds its own buffers (one `binder.bind` per draw).
+- **Pass.** One render pass `strands` after `lighting`, before `tonemap`: it draws into `hdr` (which gained `RENDER_TARGET`) with the scene `depth` as its depth attachment, tested `GreaterEqual` and written, so tonemapping, debug views and the overlay see strands like the scene. Each strand set is one `Draw` of 6 vertices per segment with `first_instance` = its item; the vertex shader pulls both ends of its segment, transforms them by the item's matrix and offsets the corner sideways by half the width along `cross(tangent, to_eye)`, never less than 1.5 pixels wide. The fragment shader lights with Kajiya-Kay per light (diffuse `sin(t, l)` times albedo / π, specular `sin(t, h)^80` times 0.08) plus the albedo times `indirect` around the direction to the eye across the strand, the indirect light every lit surface takes ("Indirect light"), with the prefiltered sky bound after the strand buffers; a point or spot light arrives by the rule every pass shares (`local_light`, see "Lights"), so a spot lights a strand only inside its cone. `GpuBuffer` entities come in and leave in the shader-read state they rest in, imported once per frame with the slot passes' imports, so the graph puts the barriers after `simulate` passes that wrote them. Same WGSL for the bindless variant (`strand_positions: array<f32>` and the item array add global arrays); each draw binds its own buffers (one `binder.bind` per draw).
 - **Cost (R5.3).** No strand sets: no pass, no pipeline (made on the first frame with strands), nothing uploaded. With sets, CPU work and commands follow the number of strand sets, never their strand or segment count: per set one 80-byte item (matrix, color, width) is uploaded per frame.
 - **Tests.** Naga validation of both variants. Null backend: the pass sits between `lighting` and `tonemap`, 10 and 100 000 segments from `GpuBuffer` entities record the same commands, `strand_segments` reports them, and despawning the set returns to the plain command count; a set naming an entity without a `GpuBuffer` draws once it has one and stops when it is removed. GPU (96 px; wgpu, wgpu with binding arrays, Vulkan; B580 and lavapipe; no validation errors): a vertical 0.3 m strand from `GpuBuffer` entities 1.5 m from the eye is brown at the view center over the lit sphere and leaves the sphere 8 pixels to the side unchanged; behind the sphere it is hidden at the center and shows above it.
 - Not done: self-shadowing, shadows, transparency or thickness falloff, per-vertex colors or widths, anti-aliasing of thin ribbons. Soft bodies are drawn as dynamic meshes (below).
@@ -205,17 +205,17 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `bloom_high_mix`), `exposure` in EV, `tonemap` (0 ACES, 1 Neutral, 2 None), grading
   (`saturation`, `contrast`, `gamma`, `gain`, `offset`, and the same five per tonal range), and
   `vignette` / `vignette_shape`, then the fields of the families that came after: grain, chromatic
-  aberration and fade, fog and the sky's sun term, eye adaptation, `antialiasing`, depth of
-  field, `sky_ambient`, ambient occlusion, motion vectors and motion blur, and
-  reflections. Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
+  aberration and fade, fog, eye adaptation, `antialiasing`, depth of field, ambient occlusion,
+  motion vectors and motion blur, and reflections. Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
   `REFLECTION_TEMPORAL`, `ALL`), so a holder changes only what it means to change. On the
   `luna.renderer` singleton the block is the project's look and its mask is ignored; on an entity
   with a `PostFxVolume` it is that volume's contribution.
-  The mask is a `u64` with 61 bits taken. The settings that are not a view's look are
+  The mask is a `u64` with 59 bits taken. The settings that are not a view's look are
   `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
-  `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`, `clouds`,
-  `atmosphere`, `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's
-  ("Directional shadows"), so no volume blends them either.
+  `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`,
+  `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's ("Directional
+  shadows") and the sky's are its `Sky` component's ("Sky, atmosphere and fog"), so no volume
+  blends them either.
 - **Volumes.** `PostFxVolume { half_extents, priority, blend_radius, blend_weight, bounded }` over
   the entity's own pose (`GlobalTransform`, else `RenderTransform`), so a rotated, scaled or
   parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
@@ -270,7 +270,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   size in pixels) / `grain_speed`, `chromatic_aberration` (the red and blue channels read apart,
   growing from the middle of the image; a fraction of a pixel still fringes, since the fetches are
   bilinear) and `fade` in the tonemap; `fog_density` / `fog_start` / `fog_height_falloff` /
-  `fog_color` and `sky_sun` in the lighting pass ("Sky, atmosphere and fog"); depth of field
+  `fog_color` in the lighting pass ("Sky, atmosphere and fog"); depth of field
   (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
@@ -554,26 +554,38 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
 
 ## Indirect light
 
-`crates/luna-renderer/src/shaders.rs`, the `indirect` and `environment` functions in the lighting
-pass (ADR 0031).
+`crates/luna-renderer/src/shaders.rs`, the `indirect` and `environment` functions (ADR 0031).
 
 - **Two terms, split as direct light is.** A lit pixel is direct light plus what the environment
   sends it: the share the surface reflects along its mirror direction, the *environment
   specular*, and what it does not reflect scattered, the albedo times `indirect(normal)`, the
   irradiance the rest of the scene sends it: a colour and a direction, not a constant. A metal
   scatters nothing, so its diffuse share goes to zero as its metalness goes to one.
+- **One function for every surface.** `indirect(n)` is what every pass that lights a surface
+  calls: the lighting pass for the opaque scene, the forward pass for see-through surfaces and the
+  strands pass for hair, which has no normal and takes it around the direction to the eye across
+  the strand. Each binds the prefiltered sky it reads.
 - **Sky and ground.** `indirect` mixes two sources by how far the normal faces up
   (`n.y · 0.5 + 0.5`): the sky's irradiance around the normal, from the last mip of the
-  prefiltered sky (`sky_irradiance`, "Sky, atmosphere and fog"), and the atmosphere's `fog_color`
-  times `GROUND_BOUNCE` (0.35, a ground receives a fraction of the sky's irradiance). The result is scaled by `sky_ambient`,
-  0.06 by default; 0 turns indirect light off.
-- **Probes.** A surface inside a probe takes the probe's radiance, scaled by `sky_ambient` like
-  the sky's, in place of that term, by the probe's coverage there ("Probes").
+  prefiltered sky (`sky_irradiance`, "Sky, atmosphere and fog"), and the ground's bounce of the
+  sky, the irradiance from straight up times `GROUND_BOUNCE` (0.35, the ground's albedo). It is
+  the sky's light at the radiance the sky is drawn with, with no strength to scale it: a black
+  sky turns indirect light off and leaves emissive as the only unlit source. Fog's colour is no
+  part of it.
+- **The exposure that goes with it.** The default `exposure` is −0.6 EV (`PostFxSettings::default()`; `NEUTRAL` keeps 0): a grey wall (base
+  colour 0.5) lit at 45 degrees by a sun of illuminance 3 under the default sky then reads
+  [174, 183, 196] at 96 pixels, where it read [184, 184, 185] with indirect light at 6% of the sky's
+  radiance and exposure 0, within 6 of 765 in the three channels' sum; the light the sky
+  adds is blue, so the wall is bluer than it was. The sky above it reads [148, 183, 211] where it read
+  [177, 206, 227]: a sky that lights as bright as it looks has to look darker for a sunlit wall to
+  keep its brightness.
+- **Probes.** A surface inside a probe takes the probe's radiance in place of that term, by the
+  probe's coverage there ("Probes"). Only the lighting pass reads the probes: the forward pass and
+  the strands take the sky.
 - **The environment specular.** `environment(position, mirror, roughness)` is the light that
   arrives along the mirror direction: a mirror reads `sky_colour` itself, a rougher surface the
   prefiltered sky at the place along its mips the roughness stands for (the rule "Reflections"
-  describes), and a probe the surface stands in replaces that by its coverage; the result is
-  scaled by `sky_ambient`, because it is indirect light like the diffuse term. It is weighted by
+  describes), and a probe the surface stands in replaces that by its coverage. It is weighted by
   `environment_brdf(f0, roughness, n·v)`, Karis's analytic fit of the GGX specular integrated
   over the hemisphere ("for mobile"): a reflectance and a bias from the roughness and the view
   angle, with `f0` the one direct light uses, 0.04 for a dielectric and the base colour for a
@@ -583,7 +595,7 @@ pass (ADR 0031).
   probe of one radiance shows that radiance at every angle (0 of 255 off it is measured, 2 is
   allowed), and a white dielectric floor of roughness 0.5 seen at 45° reads the same as with the
   diffuse term alone, to the last of 255 levels in every channel, under the flat sky and under
-  the atmosphere, at `sky_ambient` 0.06 and 1: what it gains is its Fresnel share of the
+  the atmosphere: what it gains is its Fresnel share of the
   difference between the sky along its mirror direction and its irradiance. A ball of base colour
   0.8 and roughness 0.5 lit by point lights gains 2 of 765 (the three channels' sum) at a pixel a
   third of the way to its rim, nothing at its middle. The environment specular is always on: `reflections` at 0 turns off only the
@@ -604,6 +616,11 @@ pass (ADR 0031).
   coordinates — the mesh has one set, so a lightmapped mesh is unwrapped for the bake. The
   lighting pass adds that radiance after the occlusion: the bake already counted what reached the
   surface.
+- **Tests of the one term.** GPU, three backends: under the sky alone a red wall, a ribbon of
+  strands and a glass ball each read above 30 of 765, and under a black sky each reads at most 3;
+  a ball's underside reads the same with a red fog colour and a blue one while fog is off; a
+  chrome wall under the default sky reads within 2 levels of the sky above it in each channel; the
+  sunlit wall above reads within 6 of its tuned brightness.
 - **The seam.** `indirect` and `environment` are the functions ambient occlusion multiplies; a
   screen-space bounce or a probe grid would replace their bodies. No call site changes.
 - **Not here.** Indirect light that answers to the scene's own geometry (DDGI, a screen-space
@@ -611,29 +628,59 @@ pass (ADR 0031).
 
 ## Sky, atmosphere and fog
 
-`crates/luna-renderer/src/shaders.rs`: `sky_colour` and `sky_prefilter`, and the fog at the end of
-the `lighting` function.
+`Sky` in `src/lib.rs`; `sky_colour`, `sun_disc` and `sky_prefilter` in
+`crates/luna-renderer/src/shaders.rs`, and the fog at the end of the `lighting` function.
 
-- **The sky is a function of direction.** `sky_colour` is the view's sky colour, one constant,
-  plus `sky_sun` times that colour around the sun (the cosine to it). The
-  lighting pass draws it where no triangle was drawn.
-- **Atmosphere.** `RenderSettings::atmosphere` (off by default) replaces the constant with light
-  scattered along the view ray: a Rayleigh term weighted towards blue that grows with the air the
-  ray crosses, about one unit at the zenith and about eight at the horizon, and a Mie lobe around the
-  sun, both in the sun's colour, over a fifth of the constant. It is evaluated per direction with
-  no precomputed table; without a directional light the sky stays the constant.
-- **Clouds.** `RenderSettings::clouds` mixes a cloud layer over whichever sky that is: four
-  octaves of value noise on a plane, projected along the ray so it compresses towards the horizon,
-  nothing below the horizon, shaded by the sky colour and brightened by the sun's colour towards
-  the sun. The layer does not move, so two frames of one scene are equal.
+- **The sky is a component.** A `Sky` holds what the sky is: `zenith` and `horizon` colours,
+  `atmosphere`, `sun_disc`, `cloud_coverage`, `cloud_scale` and `cloud_speed`. One per scene:
+  the lowest entity's is drawn and lights, the tie-break the sun has, and a scene with none has
+  `Sky::default()`, one light blue (0.30, 0.50, 0.85) with no atmosphere, disc or cloud. The sun
+  is not part of it: the sky follows the sun of "Lights", the brightest directional light. The
+  frame copies the sky into the view block (zenith and atmosphere, horizon, the disc's radius, the
+  cloud lanes), so every pass that includes the sky function reads it from there.
+- **The sky is a function of direction.** `sky_colour` runs from `horizon`, at and below the
+  horizon, to `zenith` straight up, by the direction's height. The lighting pass draws it where no
+  triangle was drawn, with the sun's disc over it.
+- **Atmosphere.** `atmosphere` (0 to 1) mixes that gradient towards light scattered along the
+  view ray: a Rayleigh term weighted towards blue that grows with the air the ray crosses, about
+  one unit at the zenith and about eight at the horizon, and a Mie lobe around the sun, both in
+  the light the sun has where it reaches the sky (`sunlight`), over a fifth of the gradient. That
+  light crossed `1 / (h + 0.03)` units of air on its way in, `h` the sun's height, less the one
+  unit it crosses from overhead, losing `(0.22, 0.48, 1) · 0.1` of itself per unit: a high sun
+  keeps its colour, one a few degrees up reaches the sky orange and one on the horizon red. It
+  fades out as the sun sinks from 0.02 to −0.1 of height, so a set sun leaves the fifth of the
+  gradient alone. Evaluated per direction with no precomputed table; without a directional light
+  the sky is the gradient.
+- **The sun's disc.** `sun_disc` is its angular radius in radians, 0 for none. The lighting pass
+  adds it to the sky pixels it draws, at 50 times the light the sun has where it reaches the sky,
+  its edge softened over the outer tenth of the radius. It is not part of `sky_colour`, so the
+  prefiltered sky, the indirect light and the environment a surface reflects hold none of it: the
+  sun's light reaches a surface as a light, and a mirror shows the sun as that light's highlight.
+  The disc is a fixed multiple of the sun's illuminance rather than that illuminance spread over
+  the disc's solid angle, which overflows a half float at the sun's real size.
+- **Clouds.** `cloud_coverage` above 0 mixes a cloud layer over whichever sky that is: four
+  octaves of value noise on a plane, projected along the ray so it compresses towards the
+  horizon, nothing below it. The noise lies between 0 and 0.94, and a direction is cloud over a
+  band 0.24 wide above `0.95 − 1.2 · coverage`, so 0 has none and 1 is overcast. `cloud_scale`
+  divides the plane's coordinates (2 makes clouds twice as large), and the layer drifts along +X
+  by `cloud_speed` times the elapsed seconds of `luna_ecs::Time` on the `luna.core` singleton, so
+  a paused clock holds it still and a scene without one never moves it. A cloud is grey in the
+  horizon's light (that colour taken 80% of the way to its luminance, times 1.2), and brighter
+  towards the sun in the light the sun has there: an overcast night is dark.
 - **The prefiltered sky.** The `sky_prefilter` compute pass writes `sky_faces`, an
   `Rgba16Float` texture the renderer keeps, of six 16 × 16 layers, one per cube face, with five
   mips: one dispatch per mip, each mip declared as its own subresource, the face taken from the
   invocation's z. The prefilter reads nothing of a camera, so the views of a frame share the
-  texture, and the pass runs only in a view that finds another sky in it than its own: what the
-  sky is made of is the sun, the sky's colour, the atmosphere and cloud switches and `sky_sun`
-  (`SkyKey`). A still frame records no prefilter, a frame whose sun moved records one for all its
-  views, and two views that differ in `sky_sun` each make theirs before their lighting. The sky with no blur is `sky_colour`, which whoever wants it calls, so the chain holds none:
+  texture, and the pass runs only in a view that finds another sky in it than the texture holds:
+  what the sky is made of is the sun's direction and colour and the sky's lanes of the view block
+  (`SkyKey`). None of that belongs to a view, so the views of a frame agree and the sky is made
+  once a frame at most, before the first view's lighting: a still frame records no prefilter, a
+  frame whose sun moved records one for all its views, and a drifting cloud layer, whose lanes
+  change with the clock, records one every frame. Its cost then is 2 046 texels of 16 taps each,
+  five dispatches: a 256 × 256 frame read back every frame took 0.23 ms longer with the clouds
+  drifting than with them still on Vulkan (1.13 against 1.36 ms) and 0.72 ms longer on wgpu
+  (2.52 against 3.24 ms), on the build machine. The sky with no blur is `sky_colour`, which whoever wants it calls, so the chain
+  holds none:
   each mip averages `sky_colour` over a cone, a fifth of the way to the hemisphere wider than the
   mip before it — 16 taps on a golden-angle spiral, spread so that their plain mean is the
   cosine-weighted mean — up to the last, one texel per face, which is the whole hemisphere around
@@ -645,6 +692,16 @@ the `lighting` function.
   `sky_irradiance` reads the last mip for `indirect`: it mixes the three faces the normal leans
   towards by the squares of the normal's components, so the term has no step where the normal
   passes from one face to the next. `DebugView::Sky` shows the first mip and the last.
+- **Tests.** Null backend: the sky is prefiltered once for both views of a frame and only when it
+  changed (the sun, the atmosphere, the clouds, the horizon; not the disc); a second `Sky` on a
+  later entity changes nothing until the first goes; a drifting cloud layer is prefiltered once a
+  frame, for both views, while the clock moves and not once it stops. GPU, three backends: a night
+  sky darkens the sky and a ball it alone lights to under a quarter, and an overcast one turns both
+  grey; a low sun reddens the atmosphere above the horizon (red minus blue up by more than 20) and
+  a set one darkens it by more than a third; the sun's disc is white where the sun is and changes
+  no pixel of the ball or of the sky away from it; the upper sky changes between two frames a
+  second apart with a wind and not without one; a cloud layer gives the sky structure; the
+  atmosphere's colour changes from the zenith to the horizon where a flat sky's does not.
 - **Fog.** `fog_density` (0 off) fogs every lit surface in the lighting pass by the optical depth
   along the ray from the eye, starting `fog_start` meters out and thinned with height by
   `fog_height_falloff` (the exponential's integral between the eye's height and the surface's).
@@ -662,7 +719,8 @@ the `lighting` function.
   opaque surface, so only the sun lights it, the sky's own pixels take none, and see-through
   surfaces are not fogged. The device support exists (`compute_writes_3d_storage_texture` in the
   RHI conformance suite writes a 3D storage texture in one compute pass and reads it in the next).
-  Volumetric clouds, and a precomputed atmosphere.
+  Volumetric clouds, a precomputed atmosphere, and a cloud layer's height or seed: every sky's
+  clouds are the same noise.
 
 ## Probes
 
@@ -677,7 +735,7 @@ the `lighting` function.
   and with `blend` at 0 full up to the edge. Where probes overlap their radiances are averaged
   by weight, and the *coverage* is the largest weight.
 - **Where it is read.** The lighting pass mixes both indirect terms towards the probes' radiance
-  times `sky_ambient` by the coverage at the surface: `indirect` and the sky the environment
+  by the coverage at the surface: `indirect` and the sky the environment
   specular reads along the mirror direction ("Indirect light"). Outside every probe both keep the
   sky.
 - **Cost.** The frame's probes are written to one buffer and counted in the view block, so a
@@ -795,7 +853,7 @@ probe from the scene.
   reads `sky_colour` itself, which is exact where the prefiltered copy is 16 texels a face, a
   surface up to 0.2 mixes that with the first mip, and a rougher one reads the two mips around its
   place, so the blur grows with the roughness and never steps, and a satin finish keeps only the
-  glow around the sun. A probe the surface stands in replaces that by its coverage ("Probes").
+  broad shape of the sky. A probe the surface stands in replaces that by its coverage ("Probes").
   That is what Flax and Unreal take from a captured environment. Off-screen *geometry* does not
   appear in a reflection, and a reflection of the reflector itself is limited by the depth
   buffer's one layer.
@@ -1491,8 +1549,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   pass (`depth_copy`) before the forward pass: a pass may not sample the depth it attaches, so the
   taps read the copy while the pass still draws against the real one. The copy is bound after the
   post block, and with occlusion off it is a 1 x 1 placeholder nothing reads.
-  Its ambient term is the view's flat sky colour scaled by `sky_ambient`, by how far the normal
-  faces up and by that occlusion: not the prefiltered sky, and not the probes.
+  Its ambient term is `indirect`, the one every lit surface takes ("Indirect light"), from the
+  prefiltered sky bound after the scene behind, times that occlusion: not the probes, and no
+  environment specular.
 - **The material's images.** The fragment stage samples the base-colour image (rgb and alpha
   together, so a see-through surface varies across itself), the metal-roughness image (roughness
   in green and metalness in blue, as the deferred path reads it), the emissive image and the
@@ -1549,7 +1608,7 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   section's passes, an instance drawn with the see-through material records them, and they go
   when it does. GPU, on wgpu, wgpu with binding arrays and (with `--features vulkan`)
   Vulkan, every assertion on every backend: a transparent ball against the sky with the sun on and
-  off and the ambient term at zero gives byte-identical pixels at `translucency` 0 and different
+  off under a black sky gives byte-identical pixels at `translucency` 0 and different
   ones at 1. A half-transparent blue ball in front of a red one lets the red through and pushes
   the pixel past the bare red ball towards blue; the same ball at alpha 1 hides it completely; the
   same ball placed behind the red one changes nothing; and alpha 0 also changes nothing. Two
