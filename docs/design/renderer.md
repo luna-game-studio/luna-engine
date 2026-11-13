@@ -229,7 +229,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   engines pay.
 - **Bloom.** One compute pass chain between the last `post_process` slot pass and `tonemap`, into a
   half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize):
-  `bloom_bright` (13-tap Karis-weighted average of `hdr`, soft-knee threshold, clamp) into mip 0,
+  `bloom_bright` (13-tap Karis-weighted average of `hdr` times the eye adaptation's exposure,
+  soft-knee threshold, clamp: the threshold and the clamp are levels of the adapted scene, so a
+  scene the eye has adapted to blooms the same whatever its light) into mip 0,
   `bloom_down_<i>` (a 4×4 tent centred on the 2×2 block of the finer mip that one texel covers)
   down the chain, `bloom_up_<i>` (`tent(fine) · lerp(base_mix, high_mix, mip/(mips−1)) + coarse`,
   the coarser mip fetched bilinearly at the finer texel's centre) back up into the second texture.
@@ -239,8 +241,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   module-scope globals in the WGSL, never function parameters: a texture parameter makes the
   bindless variant's SPIR-V call types disagree and `spirv-val` rejects it.
 - **Tonemap.** The `tonemap` pass applies, in order and only for the lit view: the lens flare,
-  sharpening (in a frame with no scale-up; see "Render scale"), chromatic aberration,
-  `+ bloom·intensity`, `· 2^exposure`, white balance, grading (in linear light, Flax's order and
+  sharpening (in a frame with no scale-up; see "Render scale"), chromatic aberration, the eye
+  adaptation's exposure, `+ bloom·intensity`, `· 2^exposure` (the artist's), white balance, grading (in linear light, Flax's order and
   its 0.18 middle-grey contrast pivot; the whole image, then the shadow, midtone and highlight
   ranges blended by luma), the tone mapping mode, vignette, grain, fade, then the sRGB encode.
   Debug views keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect
@@ -264,8 +266,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is
   the target; the shift starts at the first measurement's target and then approaches each new one
   exponentially, at `adapt_up` while the exposure rises (the scene got darker) and `adapt_down`
-  while it falls. Only the main view is measured and only it renders with the shift: a view into
-  a texture adds none to its `exposure`. `render.stats` reports the shift as `exposure_ev`.
+  while it falls. The shift multiplies the scene before the bloom threshold and before the bloom
+  is added; `exposure`, the artist's own, multiplies after. Only the main view is measured and
+  only it renders with the shift: a view into a texture has none. `render.stats` reports the
+  two together as `exposure_ev`.
 - **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"), 3 the
   morphological pass. FXAA and the morphological pass each run after the tonemap, reading a
   transient `ldr` image at the frame's size; the temporal resolve runs before bloom and adds no

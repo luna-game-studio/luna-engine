@@ -89,7 +89,8 @@ struct PostFx {
     bloom: vec4f,
     // base mip mix, high mip mix, mip 0 width, mip count
     bloom_mips: vec4f,
-    // exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), saturation, contrast
+    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), saturation,
+    // contrast
     tone: vec4f,
     // gamma, gain, offset, vignette intensity
     grade: vec4f,
@@ -122,7 +123,8 @@ struct PostFx {
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
     reflections: vec4f,
-    // the temperature the image is shown at in kelvin, its green-magenta tint, then unused
+    // the temperature the image is shown at in kelvin, its green-magenta tint, what the eye
+    // adaptation multiplies the scene by (1 while it is off), unused
     white: vec4f,
 }
 
@@ -3199,6 +3201,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             let offset = uv * post.lens.x * 8.0;
             color = vec3f(hdr_between(vec2f(p) + offset).r, color.g, hdr_between(vec2f(p) - offset).b);
         }
+        // The eye's adaptation comes before the bloom, which was collected from the adapted
+        // scene, and the artist's exposure after it.
+        color *= post.white.z;
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
@@ -3259,9 +3264,11 @@ const BLOOM_BRIGHT: &str = r#"
 @group(0) @binding(1) var hdr: texture_2d<f32>;
 @group(0) @binding(2) var bloom: texture_storage_2d<rgba16float, write>;
 
+// The scene as the adapted eye sees it: the threshold and the clamp are levels of that image, so a
+// scene the eye has adapted to blooms the same however bright its light is.
 fn tap_hdr(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(hdr));
-    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * post.white.z;
 }
 
 // Bright pass into mip 0 at half the view's resolution: a 13-tap average weighted by the inverse

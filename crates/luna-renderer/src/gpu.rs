@@ -2127,7 +2127,7 @@ pub(crate) struct PostFxGpu {
     pub bloom: [f32; 4],
     /// Base mip mix, high mip mix, mip 0 width, mip count.
     pub bloom_mips: [f32; 4],
-    /// Exposure in EV, tone mapping mode, saturation, contrast.
+    /// The artist's exposure in EV, tone mapping mode, saturation, contrast.
     pub tone: [f32; 4],
     /// Gamma, gain, offset, vignette intensity.
     pub grade: [f32; 4],
@@ -2160,7 +2160,8 @@ pub(crate) struct PostFxGpu {
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
     pub reflections: [f32; 4],
-    /// The temperature the image is shown at in kelvin, its green-magenta tint, then unused.
+    /// The temperature the image is shown at in kelvin, its green-magenta tint, what the eye
+    /// adaptation multiplies the scene by (1 while it is off), unused.
     pub white: [f32; 4],
 }
 
@@ -2209,17 +2210,7 @@ impl PostFxGpu {
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
-            // The artist's exposure shift plus what the eye adaptation added, in EV.
-            tone: [
-                s.exposure
-                    + match s.auto_exposure != 0 {
-                        true => adapted_ev,
-                        false => 0.0,
-                    },
-                s.tonemap as f32,
-                s.saturation,
-                s.contrast,
-            ],
+            tone: [s.exposure, s.tonemap as f32, s.saturation, s.contrast],
             grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
             artifacts: [
                 s.vignette_shape,
@@ -2301,7 +2292,12 @@ impl PostFxGpu {
             white: [
                 look.white[0].clamp(1000.0, 40000.0),
                 look.white[1].clamp(-1.0, 1.0),
-                0.0,
+                // Apart from the artist's exposure: the bloom's threshold is a level of the
+                // adapted scene, so this one is applied before it and that one after.
+                match s.auto_exposure != 0 {
+                    true => adapted_ev.exp2(),
+                    false => 1.0,
+                },
                 0.0,
             ],
             reflections: [
@@ -2321,6 +2317,11 @@ impl PostFxGpu {
     /// Whether this view collects a bloom chain at all.
     fn blooms(&self) -> bool {
         self.bloom[0] > 0.0
+    }
+
+    /// The exposure the view draws with, in EV: the artist's plus what the eye adaptation added.
+    fn exposure_ev(&self) -> f32 {
+        self.tone[0] + self.white[2].log2()
     }
 }
 
@@ -4457,7 +4458,7 @@ impl Gpu {
                     true => bloom_mips(size.0, size.1),
                     false => 0,
                 },
-                exposure_ev: fx.tone[0],
+                exposure_ev: fx.exposure_ev(),
                 fx_settings,
                 debug_view: settings.debug_view,
                 motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
@@ -4499,7 +4500,7 @@ impl Gpu {
                 true => bloom_mips(size.0, size.1),
                 false => 0,
             },
-            exposure_ev: fx.tone[0],
+            exposure_ev: fx.exposure_ev(),
             fx_settings,
             debug_view: settings.debug_view,
             motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,

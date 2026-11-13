@@ -2785,6 +2785,92 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
     }
 }
 
+/// The lit sphere with every HDR value multiplied by `light`, blooming and adapting to it.
+fn adapted_bloom_scene(backend: Backend, light: f32) -> Option<App> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    let scaled = format!(
+        "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+    let c = textureLoad(hdr, vec2i(p.xy), 0);
+    return vec4f(c.rgb * {light:.1}, c.a);
+}}"
+    );
+    slot_pass(
+        &mut app,
+        Slot::PostProcess,
+        RenderPass::FULLSCREEN,
+        &scaled,
+        &[Binding::Target(FrameTarget::Hdr)],
+    );
+    set_fx(&mut app, |fx| {
+        fx.auto_exposure = 1;
+        fx.adapt_up = 200.0;
+        fx.adapt_down = 200.0;
+        fx.bloom_intensity = 1.0;
+        fx.bloom_threshold = 0.3;
+    });
+    Some(app)
+}
+
+#[test]
+fn a_scene_eight_times_brighter_looks_the_same_once_the_eye_has_adapted() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(mut dim), Some(mut bright)) = (
+            adapted_bloom_scene(backend, 1.0),
+            adapted_bloom_scene(backend, 8.0),
+        ) else {
+            continue;
+        };
+        let mut ev = [0.0; 2];
+        for _ in 0..40 {
+            for (app, ev) in [&mut dim, &mut bright].into_iter().zip(&mut ev) {
+                app.update();
+                *ev = stats(app)["exposure_ev"].as_f64().unwrap();
+            }
+        }
+        assert!(
+            (ev[0] - ev[1] - 3.0).abs() < 0.05,
+            "{backend:?}: eight times the light is three stops less exposure: {ev:?}"
+        );
+        assert!(
+            stats(&mut dim)["bloom_passes"].as_u64().unwrap() > 0,
+            "{backend:?}"
+        );
+        let (a, b) = (frame(&mut dim), frame(&mut bright));
+        let mut worst = (0, 0, 0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+                let off = (0..3).map(|c| p[c].abs_diff(q[c])).max().unwrap();
+                if off > worst.0 {
+                    worst = (off, x, y);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: {:.2} and {:.2} EV, centre {:?} and {:?}, the worst pixel is {} apart at {}, {}",
+            ev[0],
+            ev[1],
+            center(&a),
+            center(&b),
+            worst.0,
+            worst.1,
+            worst.2
+        );
+        // What is left is the rounding of the half-float images the two frames went through.
+        assert!(
+            worst.0 <= 3,
+            "{backend:?}: the bright scene blooms as the dim one does: pixel {}, {} is {} apart",
+            worst.1,
+            worst.2,
+            worst.0
+        );
+    }
+}
+
 #[test]
 fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
     let _gpu = one_at_a_time();
