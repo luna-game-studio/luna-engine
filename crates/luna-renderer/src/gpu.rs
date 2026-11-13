@@ -3475,7 +3475,7 @@ impl Gpu {
             let Some((width, height, rgba)) = texels else {
                 continue;
             };
-            self.upload_texture(e, width, height, rgba, &ram)?;
+            self.upload_texture(registry, e, width, height, rgba)?;
             any = true;
         }
         Ok(any)
@@ -3487,14 +3487,14 @@ impl Gpu {
     /// must have no slot yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
+        registry: &Registry,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         let slot = self.texture_slots.insert(e);
-        let uploaded = self.upload_texture_at(slot, e, width, height, rgba, ram);
+        let uploaded = self.upload_texture_at(registry, slot, e, width, height, rgba);
         if uploaded.is_err() {
             // A texture that is not on the GPU holds no index for a material row to point at.
             self.texture_slots.remove(e);
@@ -3504,17 +3504,17 @@ impl Gpu {
 
     fn upload_texture_at(
         &mut self,
+        registry: &Registry,
         slot: u32,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let mut flat: Option<Vec<u8>> = None;
-        if let Some(store) = ram {
+        if let Some(store) = luna_resource::ram(registry) {
             let mut store = store.lock().unwrap();
             let key = e.to_bits();
             if let Some(r) = store.find(&key)
@@ -3617,12 +3617,7 @@ impl Gpu {
 
     /// Makes the material textures `e` names resident, uploading an evicted texture from its
     /// blob. Returns whether anything was uploaded.
-    fn ensure_textures(
-        &mut self,
-        registry: &mut Registry,
-        textures: &[Entity],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
-    ) -> Result<bool> {
+    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<bool> {
         if textures.is_empty() {
             return Ok(false);
         }
@@ -3645,7 +3640,7 @@ impl Gpu {
             if self.texture_slots.get(e).is_some() {
                 self.free_texture(e)?;
             }
-            self.upload_texture(e, width, height, rgba, ram)?;
+            self.upload_texture(registry, e, width, height, rgba)?;
             uploaded = true;
         }
         Ok(uploaded)
@@ -3657,7 +3652,7 @@ impl Gpu {
     /// which makes material rows and the portable array stale.
     fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let policy = luna_resource::settings(registry);
         // Set first: the idle time decides how often the cache is swept.
         self.textures
@@ -3905,7 +3900,6 @@ impl Gpu {
         // A material names its textures; a texture the policy evicted while no material named it
         // is uploaded again before the row pointing at it is written, so a reference never sees a
         // hole.
-        let ram = luna_resource::ram(registry);
         let mut needed: Vec<Entity> = changed
             .iter()
             .flat_map(|&e| material_textures_of(registry, e))
@@ -3914,7 +3908,7 @@ impl Gpu {
         needed.dedup();
         let mut uploaded = false;
         for e in needed {
-            uploaded |= self.ensure_textures(registry, &[e], &ram)?;
+            uploaded |= self.ensure_textures(registry, &[e])?;
             self.known_material_textures.insert(e);
         }
         let slots = &self.texture_slots;

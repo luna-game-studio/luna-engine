@@ -7,6 +7,7 @@
 //! entries. The renderer owns its VRAM cache because only it can free GPU objects, and reads the
 //! same settings.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_ecs::{Registry, component};
@@ -79,12 +80,27 @@ pub fn settings(registry: &Registry) -> ResourceSettings {
         .unwrap_or_default()
 }
 
-/// Milliseconds on the clock of the engine's resource caches. Whoever stamps an entry and
+/// How far each Registry's clock was moved ahead, while `luna.resource` is loaded there.
+pub(crate) static CLOCKS: luna_app::ModuleCache<AtomicU64> = luna_app::ModuleCache::new();
+
+/// Milliseconds on the clock of `registry`'s resource caches. Whoever stamps an entry and
 /// whoever sweeps it read this one clock, so they agree on how long the entry has been idle
 /// whenever each of them started.
-pub fn now_ms() -> u64 {
+pub fn now_ms(registry: &Registry) -> u64 {
     static STARTED: OnceLock<Instant> = OnceLock::new();
-    STARTED.get_or_init(Instant::now).elapsed().as_millis() as u64
+    let ahead = CLOCKS
+        .get(registry)
+        .map_or(0, |ahead| ahead.load(Ordering::Relaxed));
+    STARTED.get_or_init(Instant::now).elapsed().as_millis() as u64 + ahead
+}
+
+/// Moves the clock of `registry`'s resource caches `ms` ahead, so a test passes an idle time
+/// or a sweep interval without waiting, and without moving any other Registry's clock. Does
+/// nothing while `luna.resource` is not loaded there.
+pub fn advance_clock(registry: &Registry, ms: u64) {
+    if let Some(ahead) = CLOCKS.get(registry) {
+        ahead.fetch_add(ms, Ordering::Relaxed);
+    }
 }
 
 /// The RAM cache's statistics for `registry`, zeroed when the module is not loaded.
@@ -94,22 +110,32 @@ pub fn ram_stats(registry: &Registry) -> CacheStats {
         .unwrap_or_default()
 }
 
-/// Evicts from the module's RAM cache by its policy, now: the caller decides when. The module's
-/// own sweep system asks the cache whether its interval has passed; a consumer that wants the
-/// bytes back sooner sweeps here, with `now_ms` read from [`now_ms`]. Owners of evicted bytes
-/// free them; the module's entries are plain bytes, so it only reports them. Never evicts a
-/// pinned entry.
-pub fn sweep(registry: &Registry, now_ms: u64) -> u64 {
+/// Evicts from the module's RAM cache by its policy, now: the module's own sweep system waits
+/// for the cache's interval, a consumer that wants the bytes back sooner sweeps here. Returns
+/// the bytes evicted. The module's entries are plain bytes, so nobody has to free them. Never
+/// evicts a pinned entry.
+pub fn sweep(registry: &Registry) -> u64 {
+    sweep_ram(registry, false)
+}
+
+/// Sweeps the module's RAM cache by the Registry's policy and clock: at once, or only
+/// `when_due` by the cache's interval. Returns the bytes evicted.
+pub(crate) fn sweep_ram(registry: &Registry, when_due: bool) -> u64 {
     let Some(cache) = ram(registry) else {
         return 0;
     };
     let settings = settings(registry);
+    let now = now_ms(registry);
     let mut cache = cache.lock().unwrap();
+    // Set first: the idle time decides how often the cache is swept.
     cache.set_policy(settings.ram_budget_bytes(), u64::from(settings.idle_ms));
-    let evicted = cache.sweep(now_ms);
-    let bytes: u64 = evicted.iter().map(|e| e.bytes).sum();
-    if !evicted.is_empty() {
-        log::debug!("luna.resource: swept {} bytes from the RAM cache", bytes);
+    let evicted = match when_due {
+        true => cache.sweep_when_due(now),
+        false => Some(cache.sweep(now)),
+    };
+    let bytes: u64 = evicted.iter().flatten().map(|e| e.bytes).sum();
+    if bytes > 0 {
+        log::debug!("luna.resource: swept {bytes} bytes from the RAM cache");
     }
     bytes
 }

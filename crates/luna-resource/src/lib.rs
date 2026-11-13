@@ -12,7 +12,7 @@ pub use cache::{CacheStats, EvictReason, Evicted, ResourceCache, ResourceRef};
 mod contract;
 pub use contract::{
     DEFAULT_IDLE_MS, DEFAULT_RAM_BUDGET_MB, DEFAULT_VRAM_BUDGET_MB, RESOURCE, RamCache,
-    ResourceSettings, now_ms, ram, ram_stats, settings, sweep,
+    ResourceSettings, advance_clock, now_ms, ram, ram_stats, settings, sweep,
 };
 
 #[cfg(feature = "module")]

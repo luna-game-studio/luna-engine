@@ -935,7 +935,7 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
             .unwrap()
             .base_color_tex = None;
         for _ in 0..2 {
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            luna_resource::advance_clock(&app.registry, 150);
             app.update();
         }
         let (b, r, s) = cells(&mut app, "evicted");

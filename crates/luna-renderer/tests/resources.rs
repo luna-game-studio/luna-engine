@@ -1,14 +1,12 @@
 //! The VRAM and RAM resource caches: pinning by live materials, idle eviction, reload.
 //! Runs on the null backend, so it is deterministic and needs no GPU.
 
-use std::time::Duration;
-
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{
     Backend, Material, RENDERER, RendererConfig, RendererModule, Target, spawn_texture,
 };
-use luna_resource::{RESOURCE, ResourceModule, ResourceSettings};
+use luna_resource::{RESOURCE, ResourceModule, ResourceSettings, advance_clock};
 use luna_scene::SceneModule;
 use serde_json::{Value, json};
 
@@ -59,9 +57,9 @@ fn stats(app: &mut App) -> Value {
     app.invoke("render.stats", json!({})).unwrap()
 }
 
-/// Waits past the cache's sweep interval (100 ms) and renders one frame.
+/// Moves the caches' clock past the sweep interval (100 ms) and renders one frame.
 fn settle(app: &mut App) {
-    std::thread::sleep(Duration::from_millis(150));
+    advance_clock(&app.registry, 150);
     app.update();
 }
 
@@ -139,7 +137,7 @@ fn resident_textures_do_not_keep_the_ram_cache_over_its_budget() {
         material(&mut app, Some(tex));
     }
     app.update();
-    std::thread::sleep(Duration::from_millis(1_050));
+    advance_clock(&app.registry, 1_050);
     app.update();
     let s = app.invoke("resource.stats", json!({})).unwrap();
     assert!(s["ram"]["bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
@@ -162,7 +160,7 @@ fn a_chain_uploaded_long_after_the_resource_module_loaded_is_not_idle_at_once() 
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(ResourceModule::default()).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    advance_clock(&app.registry, 300);
     app.add_module(RendererModule::new(RendererConfig {
         target: Target::Offscreen {
             width: 8,
@@ -237,7 +235,7 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
         let tex = texture(&mut app, 256, 256);
         materials.push(material(&mut app, Some(tex)));
     }
-    std::thread::sleep(Duration::from_millis(1_050));
+    advance_clock(&app.registry, 1_050);
     app.update();
     // Everything a material names is pinned: over budget, but nothing can go.
     let s = stats(&mut app);
@@ -248,7 +246,7 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
     // Two materials go: their textures are the oldest unpinned entries.
     app.registry.despawn(materials[0]);
     app.registry.despawn(materials[1]);
-    std::thread::sleep(Duration::from_millis(1_050));
+    advance_clock(&app.registry, 1_050);
     app.update();
     let s = stats(&mut app);
     // Four 256 x 256 chains are 1,398,096 bytes; one eviction brings them under 1 MiB.
@@ -276,7 +274,7 @@ fn the_budget_evicts_the_texture_let_go_longest_ago() {
         materials.push(material(&mut app, Some(tex)));
     }
     let sweep = |app: &mut App| {
-        std::thread::sleep(Duration::from_millis(1_050));
+        advance_clock(&app.registry, 1_050);
         app.update();
     };
     app.update();
@@ -355,10 +353,10 @@ fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
     let tex = texture(&mut app, 4, 4);
     let mat = material(&mut app, Some(tex));
     app.update();
-    std::thread::sleep(Duration::from_millis(1_050));
+    advance_clock(&app.registry, 1_050);
     app.update();
     app.registry.despawn(mat);
-    std::thread::sleep(Duration::from_millis(1_050));
+    advance_clock(&app.registry, 1_050);
     app.update();
     let s = stats(&mut app);
     assert_eq!(s["texture_evicted"], 1, "{s}");

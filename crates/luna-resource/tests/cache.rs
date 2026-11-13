@@ -390,14 +390,10 @@ fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
 }
 
 #[test]
-fn a_sweep_is_due_when_the_clock_reads_earlier_than_the_last_sweep() {
+fn a_clock_reading_earlier_than_the_last_sweep_waits_for_the_interval_from_that_sweep() {
     let mut c = cache(0, 1_000);
-    c.sweep(1_000_000);
-    assert!(
-        c.sweep_due(10),
-        "a time before the last sweep is another clock, not a short wait"
-    );
-    c.sweep(10);
-    assert!(!c.sweep_due(20));
-    assert!(c.sweep_due(510));
+    c.sweep(1_000);
+    assert!(!c.sweep_due(10));
+    assert!(!c.sweep_due(1_499));
+    assert!(c.sweep_due(1_500));
 }

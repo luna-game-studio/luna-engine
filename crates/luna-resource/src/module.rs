@@ -1,6 +1,7 @@
 //! The running `luna.resource` module: its settings registration, the shared RAM cache, its
 //! sweep system and the `resource.stats` capability.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
@@ -10,7 +11,9 @@ use luna_app::{
 use luna_ecs::{Registry, Stage};
 use serde_json::json;
 
-use crate::contract::{CACHES, RESOURCE, RamCache, ResourceSettings, now_ms, ram_stats, settings};
+use crate::contract::{
+    CACHES, CLOCKS, RESOURCE, RamCache, ResourceSettings, ram_stats, settings, sweep_ram,
+};
 
 fn stats(app: &App) -> Result<serde_json::Value, CapError> {
     let settings = settings(&app.registry);
@@ -34,9 +37,11 @@ fn stats(app: &App) -> Result<serde_json::Value, CapError> {
     }))
 }
 
-/// What the module remembers across a Registry: its RAM cache.
+/// What the module remembers across a Registry: its RAM cache, and how far its clock was
+/// moved ahead.
 pub struct ResourceModule {
     cache: Arc<Mutex<RamCache>>,
+    clock: Arc<AtomicU64>,
 }
 
 impl Default for ResourceModule {
@@ -47,6 +52,7 @@ impl Default for ResourceModule {
                 settings.ram_budget_bytes(),
                 u64::from(settings.idle_ms),
             ))),
+            clock: Arc::default(),
         }
     }
 }
@@ -93,19 +99,9 @@ impl Module for ResourceModule {
             }
         }
         CACHES.set(registry, &self.cache);
-        let cache = self.cache.clone();
-        ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
-            let settings = settings(registry);
-            let now = now_ms();
-            let mut cache = cache.lock().unwrap();
-            cache.set_policy(settings.ram_budget_bytes(), u64::from(settings.idle_ms));
-            let Some(evicted) = cache.sweep_when_due(now) else {
-                return;
-            };
-            if !evicted.is_empty() {
-                let bytes: u64 = evicted.iter().map(|e| e.bytes).sum();
-                log::debug!("luna.resource: swept {bytes} bytes from the RAM cache");
-            }
+        CLOCKS.set(registry, &self.clock);
+        ctx.add_system(Stage::Last, "luna.resource.sweep", |registry| {
+            sweep_ram(registry, true);
         });
         ctx.capability(
             CapabilityDesc {
@@ -144,6 +140,7 @@ impl Module for ResourceModule {
 
     fn unload(&mut self, registry: &mut Registry) {
         CACHES.clear(registry);
+        CLOCKS.clear(registry);
         // The module's bytes are its own; a Registry that disables it does not keep them.
         self.cache.lock().unwrap().clear();
     }
