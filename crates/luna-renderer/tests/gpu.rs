@@ -14926,86 +14926,277 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
     }
 }
 
+/// A vertical ribbon of strands 0.3 m wide through `at`, from 2 m below it to 2 m above.
+fn spawn_strand(app: &mut App, at: Vec3) {
+    let data = app.registry.register_blob(DATA_BLOB);
+    let mut buffer = |bytes: &[u8]| {
+        let size = bytes.len() as u32;
+        let usage = GpuBuffer::STORAGE;
+        let e = app.registry.spawn((GpuBuffer { size, usage },));
+        app.registry.set_blob(e, data, bytes);
+        Some(e)
+    };
+    let points: Vec<[f32; 3]> = (0..9).map(|i| [0.0, -2.0 + 0.5 * i as f32, 0.0]).collect();
+    let positions = buffer(bytemuck::cast_slice(&points));
+    let segments = buffer(bytemuck::cast_slice(&(0..8u32).collect::<Vec<_>>()));
+    app.registry.spawn((StrandSet {
+        positions,
+        segments,
+        world_from_local: glam::Mat4::from_translation(at).to_cols_array(),
+        color: [0.6, 0.5, 0.4],
+        width: 0.3,
+    },));
+}
+
 #[test]
-fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of_them() {
-    // Twenty small lights strung across the frame, one around the eye that reaches the ball, and
-    // the sun. The second scene adds seventeen lights that give off nothing and cover everything,
-    // one more than a cluster lists, so every pixel of it walks every light: the image a grid has
-    // to reproduce while walking far fewer.
+fn twenty_lights_overlapping_in_one_cluster_are_each_walked_once_there() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let build = |every_light: bool, view: DebugView| -> Option<Image> {
-            let app = new_app(backend, SIZE)?;
+        // Twenty lamps in front of the eye, all reaching the middle of the frame, and ten behind
+        // the eye that reach nothing it sees. The middle pixel's cluster lists the sun and the
+        // twenty, so its loop walks twenty-one lights and every one of them reaches it: walking
+        // every light in the frame would show thirty-one. The same holds for an opaque ball, a
+        // see-through one and a strand in front of the opaque one.
+        let build = |surface: &str| -> Option<[u8; 4]> {
+            let alpha = if surface == "see-through" { 0.6 } else { 1.0 };
             let mut app = scene_in(
-                app,
+                new_app(backend, SIZE)?,
                 sphere_mesh(),
                 Material {
-                    base_color: [0.8, 0.8, 0.8, 1.0],
-                    roughness: 0.5,
+                    base_color: [0.9, 0.9, 0.9, alpha],
+                    roughness: 0.9,
                     ..Material::default()
                 },
                 Transform::IDENTITY,
-                3.0,
+                4.0,
                 [0.0, 0.0, -1.0],
             );
-            let small = (0..20).map(|i| ([-4.0 + 8.0 * (i as f32) / 19.0, 0.0, 1.0], 8.0, 0.6));
-            let around = [([0.3, 0.2, 3.5], 6.0, 4.0)];
-            let dark = (0..17).map(|_| ([0.0, 0.0, 1.0], 0.0, 4000.0));
-            let lights = small.chain(around).chain(dark.filter(|_| every_light));
-            for (at, intensity, range) in lights {
-                let light = app.registry.spawn((Transform::from_translation(at),));
-                app.registry.insert(
-                    light,
-                    (PointLight {
-                        color: [1.0, 0.9, 0.8],
-                        intensity,
-                        range,
-                    },),
-                );
+            if surface == "strand" {
+                spawn_strand(&mut app, Vec3::new(0.0, 0.0, 2.0));
             }
-            set(&mut app, |s| s.debug_view = view as u32);
+            for i in 0..20 {
+                let x = (i as f32 / 19.0 - 0.5) * 2.4;
+                app.registry.spawn((
+                    Transform::from_translation([x, 0.5, 3.0]),
+                    PointLight {
+                        color: [1.0, 0.9, 0.8],
+                        intensity: 1.0,
+                        range: 8.0,
+                    },
+                ));
+            }
+            for i in 0..10 {
+                app.registry.spawn((
+                    Transform::from_translation([i as f32, 0.0, 20.0]),
+                    PointLight {
+                        color: [1.0; 3],
+                        intensity: 1.0,
+                        range: 1.0,
+                    },
+                ));
+            }
+            set(&mut app, |s| {
+                s.debug_view = DebugView::LightComplexity as u32;
+            });
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
-            Some(frame(&mut app))
+            let stats = stats(&mut app);
+            assert_eq!(
+                (&stats["lights"], &stats["light_overflow"]),
+                (&json!(31), &json!(0)),
+                "{backend:?}"
+            );
+            Some(center(&frame(&mut app)))
         };
-        let (Some(lit), Some(lit_by_all), Some(walked), Some(walked_all)) = (
-            build(false, DebugView::Lit),
-            build(true, DebugView::Lit),
-            build(false, DebugView::LightComplexity),
-            build(true, DebugView::LightComplexity),
-        ) else {
+        for surface in ["opaque", "see-through", "strand"] {
+            let Some(shown) = build(surface) else {
+                continue;
+            };
+            println!("{backend:?}: the {surface} middle shows {shown:?}");
+            assert_eq!(
+                (lights_shown(shown[0]), lights_shown(shown[1]), shown[2]),
+                (21, 21, 0),
+                "{backend:?}: on the {surface} surface the sun and the twenty lamps are walked \
+                 and reach, {shown:?}"
+            );
+        }
+    }
+}
+
+/// A wall, a see-through ball and a strand among 64 small lamps and a dim sun, seen from 4 m, in a
+/// `size` square frame. `light_grid` false walks every light at every pixel.
+fn among_small_lights(
+    backend: Backend,
+    size: u32,
+    light_grid: bool,
+    view: DebugView,
+) -> Option<App> {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: size,
+            height: size,
+        },
+        backend,
+        light_grid,
+        ..RendererConfig::default()
+    };
+    match app.add_module(RendererModule::new(config)) {
+        Ok(()) => {}
+        Err(ModuleError::Failed(e)) if e.contains("adapter") => {
+            println!("skipping {backend:?}: {e}");
+            return None;
+        }
+        Err(e) => panic!("{backend:?}: {e}"),
+    }
+    let mut app = scene_in(
+        app,
+        box_mesh(),
+        Material {
+            base_color: [0.9, 0.9, 0.9, 1.0],
+            roughness: 0.8,
+            ..Material::default()
+        },
+        Transform {
+            translation: [0.0, 0.0, -1.1],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [8.0, 8.0, 0.1],
+        },
+        4.0,
+        [0.2, -0.3, -1.0],
+    );
+    each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.3);
+    let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let glass = Some(app.registry.spawn((Material {
+        base_color: [0.8, 0.8, 0.8, 0.5],
+        roughness: 0.4,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform {
+            scale: [0.8; 3],
+            ..Transform::from_translation([-1.2, 0.0, 0.0])
+        },
+        MeshInstance {
+            mesh: ball,
+            material: glass,
+        },
+    ));
+    spawn_strand(&mut app, Vec3::new(1.2, 0.0, 0.5));
+    // Eight rows of eight, a metre apart: the even rows just in front of the wall, the odd ones in
+    // front of the ball and the strand.
+    for row in 0..8 {
+        for column in 0..8 {
+            let (x, y) = (column as f32 - 3.5, row as f32 - 3.5);
+            let z = if row % 2 == 0 { -0.6 } else { 1.0 };
+            app.registry.spawn((
+                Transform::from_translation([x, y, z]),
+                PointLight {
+                    color: [0.3 + 0.1 * column as f32, 0.5, 1.0 - 0.1 * row as f32],
+                    intensity: 2.0,
+                    range: 0.7,
+                },
+            ));
+        }
+    }
+    set(&mut app, |s| s.debug_view = view as u32);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+#[test]
+fn among_many_small_lights_each_loop_walks_few_and_shades_as_walking_every_light() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The light complexity view at a pixel of the wall, of the see-through ball and of the
+        // strand: each loop walks only the few lamps around it and the sun, of 65 lights. Walking
+        // every light shows a full 32, the most the view counts.
+        let eye = Vec3::new(0.0, 0.0, 4.0);
+        let points = [
+            ("opaque", Vec3::new(-2.6, 2.4, -1.0)),
+            ("see-through", Vec3::new(-1.2, 0.0, 0.8)),
+            ("strand", Vec3::new(1.2, 0.3, 0.5)),
+        ];
+        let walked = |light_grid: bool| -> Option<Vec<(u32, u32, u8)>> {
+            let mut app =
+                among_small_lights(backend, SIZE, light_grid, DebugView::LightComplexity)?;
+            assert_eq!(stats(&mut app)["lights"], 65, "{backend:?}");
+            let image = frame(&mut app);
+            Some(
+                points
+                    .iter()
+                    .map(|&(_, p)| {
+                        let (x, y) = pixel_from(eye, glam::Quat::IDENTITY, p);
+                        let shown = image.pixel(x, y);
+                        (lights_shown(shown[0]), lights_shown(shown[1]), shown[2])
+                    })
+                    .collect(),
+            )
+        };
+        let (Some(grid), Some(every)) = (walked(true), walked(false)) else {
             continue;
         };
-        let few = lights_shown(center(&walked)[0]);
-        let all = lights_shown(center(&walked_all)[0]);
-        let changed = differing(&lit, &lit_by_all);
+        for ((&(surface, _), &(walks, reach, blue)), &(all, _, _)) in
+            points.iter().zip(&grid).zip(&every)
+        {
+            println!(
+                "{backend:?}: the {surface} pixel walks {walks} with the grid ({reach} reach it) \
+                 and {all} walking every light"
+            );
+            assert!(
+                (1..12).contains(&walks) && reach <= walks && blue == 0,
+                "{backend:?}: the {surface} pixel walks a few lights of 65, {walks} ({reach} reach)"
+            );
+            assert_eq!(
+                all, 32,
+                "{backend:?}: walking every light, the {surface} pixel shows all"
+            );
+        }
+        // And the image is the one walking every light gives, to the bit: a light the grid leaves
+        // out of a cluster adds exactly nothing there.
+        let lit = |light_grid: bool| -> Option<Image> {
+            Some(frame(&mut among_small_lights(
+                backend,
+                SIZE,
+                light_grid,
+                DebugView::Lit,
+            )?))
+        };
+        let (grid, every) = (lit(true).unwrap(), lit(false).unwrap());
+        let changed = differing(&grid, &every);
+        // The wall behind a lamp of the first row, and where four lamps' ranges all stop short.
+        let at = |p: Vec3| {
+            let (x, y) = pixel_from(eye, glam::Quat::IDENTITY, p);
+            luminance(grid.pixel(x, y))
+        };
+        let (lit_by, between) = (
+            at(Vec3::new(-2.5, -3.5, -1.0)),
+            at(Vec3::new(-3.0, -3.0, -1.0)),
+        );
         println!(
-            "{backend:?}: of 22 lights the middle pixel walks {few}; of 39 with every cluster \
-             full it walks {all} or more; {changed} pixels differ between the two lit frames"
-        );
-        assert!(
-            few < 22,
-            "{backend:?}: the middle pixel walks {few} of 22 lights"
-        );
-        // The view stops counting at 32.
-        assert_eq!(
-            all, 32,
-            "{backend:?}: a pixel whose cluster is too full walks every light"
+            "{backend:?}: {changed} pixels differ from walking every light; the wall reads \
+             {lit_by} behind a lamp and {between} between lamps"
         );
         assert_eq!(
             changed, 0,
-            "{backend:?}: walking the near lights only changed {changed} pixels"
+            "{backend:?}: the grid's frame is the full walk's"
+        );
+        assert!(
+            lit_by > between + 30,
+            "{backend:?}: the lamps light the wall, {lit_by} against {between}"
         );
     }
 }
 
 #[test]
-fn a_cluster_too_full_to_list_its_lights_still_shades_with_all_of_them() {
-    // Seventeen lights in one place are one more than a cluster lists. Sixteen of them give off
-    // nothing, so the frame has to be exactly the one the seventeenth draws alone -- whether that
-    // one comes first or last in the list, since a cluster that dropped what did not fit would
-    // drop one end or the other.
+fn a_crowded_cluster_shades_with_all_of_its_lights_whichever_comes_first() {
+    // Seventeen lights in one place, all in the same clusters. Sixteen of them give off nothing,
+    // so the frame has to be exactly the one the seventeenth draws alone -- whether that one comes
+    // first or last in the list, since a cluster that dropped what did not fit would drop one end
+    // or the other.
     let _gpu = one_at_a_time();
     for backend in backends() {
         let build = |dark_before: usize, dark_after: usize| -> Option<Image> {
@@ -15073,7 +15264,7 @@ fn a_cluster_too_full_to_list_its_lights_still_shades_with_all_of_them() {
         assert_eq!(
             (last, first),
             (0, 0),
-            "{backend:?}: a full cluster lost a light"
+            "{backend:?}: a crowded cluster lost a light"
         );
     }
 }

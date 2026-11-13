@@ -95,7 +95,8 @@ impl StrandGpu {
             device,
             shaders::strands,
             ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-            &[UNIFORM, READ, READ, READ, READ],
+            // The view, the lights, the items, the positions and segments, the light grid's two.
+            &[UNIFORM, READ, READ, READ, READ, READ, READ],
         )?;
         let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
             layout: pipeline_layout,
@@ -149,7 +150,8 @@ impl StrandFrame {
         (self.draws.len() as u32, segments)
     }
 
-    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`. One draw per
+    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`, lit by `lights`
+    /// through the view's light grid (each cluster's run, and the list). One draw per
     /// strand set, whatever its strand count. Strand buffers come in and leave in the state
     /// they rest in, imported once per frame through `imports`.
     #[allow(clippy::too_many_arguments)]
@@ -158,7 +160,7 @@ impl StrandFrame {
         g: &mut RenderGraph<'static>,
         binder: &Binder,
         view: BufferId,
-        lights: BufferId,
+        (lights, (runs, list)): (BufferId, (BufferId, BufferId)),
         hdr: TextureId,
         depth: TextureId,
         imports: &mut Imports,
@@ -190,6 +192,8 @@ impl StrandFrame {
             .add_pass("strands", PassKind::Render)
             .buffer(view, Access::Uniform(VS | FS))
             .buffer(lights, Access::StorageRead(FS))
+            .buffer(runs, Access::StorageRead(FS))
+            .buffer(list, Access::StorageRead(FS))
             .buffer(items, Access::StorageRead(VS | FS));
         for &id in imported.values() {
             pass = pass.buffer(id, Access::StorageRead(VS));
@@ -200,7 +204,7 @@ impl StrandFrame {
             .record(move |ctx| {
                 ctx.push(Command::SetRenderPipeline(self.pipeline));
                 for (i, (d, (positions, segments))) in self.draws.iter().zip(&buffers).enumerate() {
-                    let ids = [view, lights, items, *positions, *segments];
+                    let ids = [view, lights, items, *positions, *segments, runs, list];
                     let res: Vec<_> = ids
                         .iter()
                         .map(|&id| BindingResource::whole(ctx.buffer(id)))

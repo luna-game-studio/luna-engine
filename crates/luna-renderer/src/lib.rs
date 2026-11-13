@@ -596,6 +596,9 @@ pub struct RendererConfig {
     /// Use the bindless path when the device has binding arrays; false keeps per-pass bind
     /// groups everywhere.
     pub bindless: bool,
+    /// Walk only the lights each light cluster lists; false walks every light at every pixel, the
+    /// baseline the grid is measured against.
+    pub light_grid: bool,
 }
 
 impl Default for RendererConfig {
@@ -606,6 +609,7 @@ impl Default for RendererConfig {
             max_visible_clusters: 1 << 20,
             max_visible_triangles: 1 << 24,
             bindless: true,
+            light_grid: true,
         }
     }
 }
@@ -895,6 +899,7 @@ impl Renderer {
             "light_entries_flat": s.light_entries_flat,
             "light_entries_tiles": s.light_entries_tiles,
             "light_occupied": s.light_occupied,
+            "light_overflow": s.light_overflow,
             "light_grid_writes": s.light_grid_writes,
             "scanned_instances": s.scanned_instances,
             "commands": s.commands,

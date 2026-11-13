@@ -327,14 +327,17 @@ struct ViewState {
     counters: GpuBuffer,
     args: GpuBuffer,
     hzb: Option<Hzb>,
-    /// How many lights reach each tile, and which ones, for this view.
-    light_counts: GpuBuffer,
+    /// Where each cluster's lights start in the list and how many there are, and the list, for
+    /// this view.
+    light_runs: GpuBuffer,
     light_indices: GpuBuffer,
     /// What the grid holds: the light block it was built from and the projection it used.
     light_grid_key: Option<(usize, u64, [u32; 2])>,
     /// (cluster, light) pairs the grid holds, what walking every light would cost, and what the
     /// same grid would give with one depth slice -- the last is how the slices are measured.
     light_entries: (u32, u32, u32, u32),
+    /// Clusters the list had no room for, which walk every light.
+    light_overflow: u32,
     /// Whether this frame built the grid and wrote it, for `render.stats`: 1 or 0.
     light_grid_writes: u32,
     /// The four cascade maps, kept across frames.
@@ -460,14 +463,11 @@ impl ViewState {
             counters: GpuBuffer::new(device, 128, storage)?,
             args: GpuBuffer::new(device, 176, storage | BufferUsage::INDIRECT)?,
             hzb: None,
-            light_counts: GpuBuffer::new(device, u64::from(LIGHT_CLUSTERS) * 4, storage)?,
-            light_indices: GpuBuffer::new(
-                device,
-                u64::from(LIGHT_CLUSTERS * LIGHT_CAP) * 4,
-                storage,
-            )?,
+            light_runs: GpuBuffer::new(device, u64::from(LIGHT_CLUSTERS) * 8, storage)?,
+            light_indices: GpuBuffer::new(device, u64::from(LIGHT_LIST) * 4, storage)?,
             light_grid_key: None,
             light_entries: (0, 0, 0, 0),
+            light_overflow: 0,
             light_grid_writes: 0,
             shadows: None,
             redraw_shadows: true,
@@ -697,12 +697,14 @@ impl ViewState {
     }
 
     /// Brings this view's light grid up to date with `lights` seen through `clip_from_world`, and
-    /// with it the numbers `render.stats` reports.
+    /// with it the numbers `render.stats` reports. Without `listed`, every cluster walks every
+    /// light.
     fn light_grid(
         &mut self,
         device: &mut Device,
         lights: &[LightGpu],
         clip_from_world: Mat4,
+        listed: bool,
     ) -> Result<()> {
         self.light_grid_writes = 0;
         // Built and written only when the lights or the projection moved: a still frame reuses the
@@ -727,12 +729,16 @@ impl ViewState {
         if self.light_grid_key == Some(key) {
             return Ok(());
         }
-        let grid = LightGrid::assign(lights, clip_from_world);
+        let grid = match listed {
+            true => LightGrid::assign(lights, clip_from_world),
+            false => LightGrid::every_light(),
+        };
         self.light_entries = grid.entries(lights.len() as u32);
+        self.light_overflow = grid.overflow;
         self.light_grid_key = Some(key);
         self.light_grid_writes = 1;
-        self.light_counts
-            .write(device, bytemuck::cast_slice(&grid.counts))?;
+        self.light_runs
+            .write(device, bytemuck::cast_slice(&grid.runs))?;
         self.light_indices
             .write(device, bytemuck::cast_slice(&grid.indices))?;
         Ok(())
@@ -814,7 +820,7 @@ impl ViewState {
             self.args,
             self.exposure,
             self.fx,
-            self.light_counts,
+            self.light_runs,
             self.light_indices,
             self.sun_view,
             self.sun_counters,
@@ -896,7 +902,7 @@ impl ViewState {
         // Which lights reach each tile of this view, from this view's own projection: the grid is
         // per view because a light's screen extent depends on the camera looking at it. Without
         // the jitter, which moves no light to another tile and would rebuild the grid every frame.
-        self.light_grid(device, lights, unjittered)?;
+        self.light_grid(device, lights, unjittered, common.light_grid)?;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
@@ -1258,6 +1264,8 @@ mod exposure_tests {
 /// What every view's uniform shares in a frame.
 struct ViewCommon {
     settings: RenderSettings,
+    /// Whether the views walk only the lights each cluster lists.
+    light_grid: bool,
     instance_slots: u32,
     lights: u32,
     max_clusters: u32,
@@ -1825,7 +1833,11 @@ impl Pipelines {
                     // The vertex stage takes the geometry and the material, the fragment stage the
                     // lights and the post-process block: two sets of bindings, one per stage.
                     fragment_from: Some(9),
-                    // The four cascade maps, then the light list and the post-process block.
+                    // The four cascade maps, then the light list and the post-process block. The
+                    // vertex stage binds eight storage buffers of the eight a stage may, the
+                    // fragment stage three: the lights and the light grid's two. Bindless, the
+                    // pass's slot table holds bindings 0 to 18 of its 20; the material images are
+                    // the global arrays' own.
                     kinds: &[
                         UNIFORM,
                         READ,
@@ -1845,6 +1857,9 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         // The scene before this pass drew, which a distorting surface bends.
                         sampled(SampleType::UnfilterableFloat),
+                        // The light grid: each cluster's run, and the list.
+                        READ,
+                        READ,
                         // The images the materials name, so a see-through surface can show its own
                         // art instead of one flat colour.
                         BindingKind::SampledTexture {
@@ -2977,9 +2992,11 @@ pub(crate) const LIGHT_TILES: u32 = 16;
 /// Depth slices each tile is cut into. Without them a light far behind a surface in the same tile
 /// is still visited.
 pub(crate) const LIGHT_SLICES: u32 = 8;
-/// The most lights one cluster may hold. A cluster with more falls back to walking every light,
-/// which is what a frame did before there was a grid, rather than dropping one.
-pub(crate) const LIGHT_CAP: u32 = 16;
+/// Entries of a view's light list, which holds every cluster's lights end to end: 65 536 of them,
+/// 256 KB, which is 32 lights in every cluster at once. A cluster lists as many lights as reach
+/// it while the list has room; one whose lights no longer fit walks every light instead of
+/// dropping one, and `render.stats` counts it.
+pub(crate) const LIGHT_LIST: u32 = 65536;
 /// Octaves of view depth the slices span, starting at one metre: slice boundaries at 1, 2.8, 8, 22,
 /// 64, 181, 512 and 1448 m. Both sides derive a slice from `log2(distance)` with this one number,
 /// so they cannot disagree.
@@ -2994,15 +3011,18 @@ pub(crate) fn light_slice(distance: f32) -> u32 {
 
 /// How many clusters the grid holds.
 pub(crate) const LIGHT_CLUSTERS: u32 = LIGHT_TILES * LIGHT_TILES * LIGHT_SLICES;
-/// A tile's count when it holds too many lights to list.
+/// A cluster's count when the light list had no room for its lights.
 pub(crate) const LIGHT_SENTINEL: u32 = u32::MAX;
 
-/// Which lights reach each cluster of a view: how many each cluster lists, then the lists.
+/// Which lights reach each cluster of a view: where each cluster's run starts in the list and how
+/// many lights it holds, then the list.
 struct LightGrid {
-    counts: Vec<u32>,
+    runs: Vec<[u32; 2]>,
     indices: Vec<u32>,
     /// What one depth slice would have held: each light counted once per tile it covers.
     tile_only: u32,
+    /// Clusters the list had no room for, which walk every light.
+    overflow: u32,
 }
 
 impl LightGrid {
@@ -3014,22 +3034,9 @@ impl LightGrid {
     /// reaches.
     fn assign(lights: &[LightGpu], clip_from_world: Mat4) -> Self {
         let tiles = LIGHT_CLUSTERS as usize;
-        let mut counts = vec![0u32; tiles];
+        let mut lists = vec![vec![]; tiles];
         let mut tile_only = 0u32;
-        let mut indices = vec![LIGHT_SENTINEL; tiles * LIGHT_CAP as usize];
-        let mut push = |tile: usize, light: u32| {
-            let n = counts[tile];
-            if n == LIGHT_SENTINEL {
-                return;
-            }
-            if n >= LIGHT_CAP {
-                // Too many to list: the tile says so and the shader walks every light.
-                counts[tile] = LIGHT_SENTINEL;
-                return;
-            }
-            indices[tile * LIGHT_CAP as usize + n as usize] = light;
-            counts[tile] = n + 1;
-        };
+        let mut push = |tile: usize, light: u32| lists[tile].push(light);
         for (i, light) in lights.iter().enumerate() {
             let i = i as u32;
             let (centre, radius) = match light.position[3] {
@@ -3098,10 +3105,36 @@ impl LightGrid {
                 }
             }
         }
+        // The runs end to end, in cluster order. shortcut: the clusters after the list is full
+        // walk every light whatever their own count, nearest slices first; hand out the room by
+        // count, or grow the list, when a scene shows it.
+        let mut runs = Vec::with_capacity(tiles);
+        let mut indices = vec![];
+        let mut overflow = 0;
+        for list in lists {
+            if indices.len() + list.len() > LIGHT_LIST as usize {
+                runs.push([0, LIGHT_SENTINEL]);
+                overflow += 1;
+                continue;
+            }
+            runs.push([indices.len() as u32, list.len() as u32]);
+            indices.extend(list);
+        }
         Self {
-            counts,
+            runs,
             indices,
             tile_only,
+            overflow,
+        }
+    }
+
+    /// A grid every cluster of which walks every light: the baseline the grid is measured against.
+    fn every_light() -> Self {
+        Self {
+            runs: vec![[0, LIGHT_SENTINEL]; LIGHT_CLUSTERS as usize],
+            indices: vec![],
+            tile_only: 0,
+            overflow: 0,
         }
     }
 
@@ -3112,14 +3145,14 @@ impl LightGrid {
     /// scenes; the last is the divisor for how many lights a pixel walks.
     fn entries(&self, lights: u32) -> (u32, u32, u32, u32) {
         (
-            // A cluster too full to list its lights walks every one of them.
-            self.counts
+            // A cluster the list had no room for walks every light.
+            self.runs
                 .iter()
-                .map(|&n| if n == LIGHT_SENTINEL { lights } else { n })
+                .map(|&[_, n]| if n == LIGHT_SENTINEL { lights } else { n })
                 .sum(),
             lights * LIGHT_CLUSTERS,
             self.tile_only,
-            self.counts.iter().filter(|&&n| n != 0).count() as u32,
+            self.runs.iter().filter(|&&[_, n]| n != 0).count() as u32,
         )
     }
 }
@@ -3363,6 +3396,8 @@ pub(crate) struct FrameStats {
     pub light_entries_tiles: u32,
     /// Clusters holding at least one light, so the pairs divide into what a pixel walks.
     pub light_occupied: u32,
+    /// Clusters the light list had no room for, which walk every light.
+    pub light_overflow: u32,
     /// Light grids built and written this frame: none in a frame whose lights and camera stood
     /// still.
     pub light_grid_writes: u32,
@@ -3558,6 +3593,8 @@ pub(crate) struct Gpu {
     pub recent_shadow_counters: Option<GpuCounters>,
     max_clusters: u32,
     max_triangles: u32,
+    /// Whether the views walk only the lights each cluster lists: `RendererConfig::light_grid`.
+    light_grid: bool,
     /// The debug draw overlay, made on the first frame that draws something.
     debug: Option<DebugGpu>,
     /// What the last frame's overlay drew; `None` when it drew nothing.
@@ -3702,6 +3739,7 @@ impl Gpu {
                 .max_visible_clusters
                 .clamp(1, (1 << 25) - BLENDED_CLUSTERS),
             max_triangles: config.max_visible_triangles.max(1),
+            light_grid: config.light_grid,
             debug: None,
             last_debug: None,
             strands: None,
@@ -5005,6 +5043,7 @@ impl Gpu {
         };
         let mut common = ViewCommon {
             settings,
+            light_grid: self.light_grid,
             instance_slots: self.instances.slot_count(),
             lights: light_count,
             max_clusters: self.max_clusters,
@@ -5319,6 +5358,7 @@ impl Gpu {
             light_entries_flat: self.main.light_entries.1,
             light_entries_tiles: self.main.light_entries.2,
             light_occupied: self.main.light_entries.3,
+            light_overflow: self.main.light_overflow,
             light_grid_writes: self.main.light_grid_writes,
             lights: light_count,
             debug_lines: debug_counts[0],
@@ -5697,7 +5737,7 @@ impl Gpu {
         } = *scene;
         let view = state.view.import(g, "view");
         // This view's own light grid: built from its projection, so each camera has its own.
-        let light_counts = state.light_counts.import(g, "light_counts");
+        let light_runs = state.light_runs.import(g, "light_runs");
         let light_indices = state.light_indices.import(g, "light_indices");
         // The post-process block the lighting (fog, sky) and tonemap passes read.
         let fx_buffer = state.fx.import(g, "post_fx");
@@ -6598,7 +6638,7 @@ impl Gpu {
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::Uniform(CS))
             .buffer(decals, Access::StorageRead(CS))
-            .buffer(light_counts, Access::StorageRead(CS))
+            .buffer(light_runs, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(maps) = &shadow_map {
@@ -6636,7 +6676,7 @@ impl Gpu {
                     res.push(tex(ctx, spot_map)?);
                 }
                 // The cluster grid, after everything the variant already declared.
-                res.push(BindingResource::whole(ctx.buffer(light_counts)));
+                res.push(BindingResource::whole(ctx.buffer(light_runs)));
                 res.push(BindingResource::whole(ctx.buffer(light_indices)));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
@@ -7014,6 +7054,8 @@ impl Gpu {
                 .buffer(fx_buffer, Access::Uniform(FS))
                 .texture(depth_copy, Access::Sampled(FS))
                 .texture(behind, Access::Sampled(FS))
+                .buffer(light_runs, Access::StorageRead(FS))
+                .buffer(light_indices, Access::StorageRead(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -7038,6 +7080,8 @@ impl Gpu {
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
                         res.push(tex(ctx, depth_copy)?);
                         res.push(tex(ctx, behind)?);
+                        res.push(BindingResource::whole(ctx.buffer(light_runs)));
+                        res.push(BindingResource::whole(ctx.buffer(light_indices)));
                         if let Some((view, sampler)) = material_fetch {
                             res.push(BindingResource::TextureView(view));
                             res.push(BindingResource::Sampler(sampler));
@@ -7059,7 +7103,8 @@ impl Gpu {
 
         let [.., hdr, _] = slot(g, Slot::AfterLighting, &mut targets, imports);
         if let Some(strands) = strands {
-            strands.add_pass(g, binder, view, lights, hdr, depth, imports);
+            let grid = (light_runs, light_indices);
+            strands.add_pass(g, binder, view, (lights, grid), hdr, depth, imports);
         }
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
@@ -7770,10 +7815,10 @@ mod light_grid_tests {
         let grid = LightGrid::assign(&[lamp()], clip());
         for cluster in 0..LIGHT_CLUSTERS as usize {
             let expected = u32::from(reached().contains(&cluster));
-            assert_eq!(grid.counts[cluster], expected, "cluster {cluster}");
+            assert_eq!(grid.runs[cluster][1], expected, "cluster {cluster}");
         }
         for cluster in reached() {
-            assert_eq!(grid.indices[cluster * LIGHT_CAP as usize], 0);
+            assert_eq!(grid.indices[grid.runs[cluster][0] as usize], 0);
         }
         assert_eq!(grid.entries(1), (4, LIGHT_CLUSTERS, 4, 4));
     }
@@ -7796,11 +7841,11 @@ mod light_grid_tests {
         let grid = LightGrid::assign(&[sun, around], clip());
         let first = (LIGHT_TILES * LIGHT_TILES) as usize;
         assert!(
-            grid.counts[..first].iter().all(|&n| n == 2),
+            grid.runs[..first].iter().all(|&[_, n]| n == 2),
             "the slice it reaches"
         );
         assert!(
-            grid.counts[first..].iter().all(|&n| n == 1),
+            grid.runs[first..].iter().all(|&[_, n]| n == 1),
             "the slices past it"
         );
     }
@@ -7812,24 +7857,45 @@ mod light_grid_tests {
             ..lamp()
         };
         let grid = LightGrid::assign(&[behind], clip());
-        let listed = grid.counts.iter().filter(|&&n| n != 0).count();
+        let listed = grid.runs.iter().filter(|&&[_, n]| n != 0).count();
         assert_eq!(listed, 0, "clusters that list it");
         assert_eq!(grid.entries(1), (0, LIGHT_CLUSTERS, 0, 0));
     }
 
     #[test]
-    fn a_cluster_with_more_lights_than_it_can_list_counts_as_walking_every_light() {
-        let lights = vec![lamp(); LIGHT_CAP as usize + 1];
+    fn twenty_lights_overlapping_in_one_cluster_are_each_listed_there_once() {
+        let lights = vec![lamp(); 20];
         let grid = LightGrid::assign(&lights, clip());
         for cluster in reached() {
-            assert_eq!(grid.counts[cluster], LIGHT_SENTINEL, "cluster {cluster}");
+            let [first, count] = grid.runs[cluster];
+            let listed = &grid.indices[first as usize..(first + count) as usize];
+            assert_eq!(listed, (0..20).collect::<Vec<_>>(), "cluster {cluster}");
         }
-        // Each of the four clusters walks all seventeen, which is more than sixteen listed lights
-        // would have cost: a full cluster must never look cheaper than one a light short of full.
-        let (held, _, _, occupied) = grid.entries(lights.len() as u32);
-        let full = LightGrid::assign(&lights[1..], clip()).entries(LIGHT_CAP);
-        assert_eq!((held, occupied), (4 * (LIGHT_CAP + 1), 4));
-        assert!(held > full.0, "{held} against {}", full.0);
+        assert_eq!(grid.overflow, 0);
+        assert_eq!(grid.entries(20), (4 * 20, 20 * LIGHT_CLUSTERS, 4 * 20, 4));
+    }
+
+    #[test]
+    fn the_clusters_a_full_list_has_no_room_for_walk_every_light_and_are_counted() {
+        // Suns reach every cluster: one more than the list holds in every cluster at once leaves
+        // the last clusters without room, and each of those walks every light instead.
+        let sun = LightGpu {
+            position: [0.0, -1.0, 0.0, 0.0],
+            ..lamp()
+        };
+        let n = LIGHT_LIST / LIGHT_CLUSTERS + 1;
+        let grid = LightGrid::assign(&vec![sun; n as usize], clip());
+        let fit = LIGHT_LIST / n;
+        assert_eq!(grid.overflow, LIGHT_CLUSTERS - fit);
+        for (cluster, &[first, count]) in grid.runs.iter().enumerate() {
+            match (cluster as u32) < fit {
+                true => assert_eq!((first, count), (cluster as u32 * n, n), "cluster {cluster}"),
+                false => assert_eq!(count, LIGHT_SENTINEL, "cluster {cluster}"),
+            }
+        }
+        assert_eq!(grid.indices.len() as u32, fit * n);
+        // A cluster that walks every light costs every light.
+        assert_eq!(grid.entries(n).0, n * LIGHT_CLUSTERS);
     }
 }
 

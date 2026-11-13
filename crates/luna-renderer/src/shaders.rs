@@ -1525,8 +1525,12 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         let texel = sample_material(in.extra_tex.z, in.uv, ddx, ddy).xyz * 2.0 - 1.0;
         n = normalize(t * scale * texel.x + b * scale * texel.y + n * texel.z);
     }
-    // An unlit surface shows what it is made of and nothing of the scene's light.
+    // An unlit surface shows what it is made of and nothing of the scene's light. It walks no
+    // light, so the light complexity view shows what is behind it.
     if in.unlit == 0u {
+        if view.counts.z == 11u {
+            return vec4f(0.0);
+        }
         return over_the_bent_scene(vec4f(base.rgb + emissive, base.a), n, in.position.xy, in.distortion);
     }
     // The sky's ambient and the sun arrive in the view uniform; every other
@@ -1559,19 +1563,29 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         color += transmitted(n, to_sun, view.sun_colour.rgb, base.rgb)
             * light_visibility(in.world, -n);
     }
-    // Every other light, by the rule the lighting pass shades it by: a lamp in front of a window
-    // should show through it, and a second directional light lights glass as it lights a wall.
-    for (var i = 0u; i < view.counts.y; i++) {
+    // Every other light of the surface's cluster, by the rule the lighting pass shades it by: a
+    // lamp in front of a window should show through it, and a second directional light lights
+    // glass as it lights a wall.
+    let run = light_run(in.world);
+    var reaching = 0u;
+    for (var k = 0u; k < light_count(run); k++) {
+        let i = light_at(run, k);
         let light = lights[i];
         var towards = -normalize(light.position.xyz);
         var radiance = light.color.rgb;
         if light.position.w == 0.0 {
+            reaching += 1u;
             // The light at the head of the list is the sun, shaded above with its shadow.
             if i == 0u {
                 continue;
             }
         } else {
             let arriving = local_light(light, in.world);
+            // Out of range or cone: nothing to shade, as in the lighting pass.
+            if all(arriving.radiance <= vec3f(0.0)) {
+                continue;
+            }
+            reaching += 1u;
             towards = arriving.towards;
             radiance = arriving.radiance;
         }
@@ -1579,6 +1593,10 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         if in.unlit == 2u {
             color += transmitted(n, towards, radiance, base.rgb);
         }
+    }
+    // The light complexity view shows this surface's own loop, over whatever is behind it.
+    if view.counts.z == 11u {
+        return vec4f(light_complexity(light_count(run), reaching), 1.0);
     }
     return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
 }
@@ -2093,12 +2111,10 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
     // by, which the light complexity view shows beside the ones the loop walked.
     var reaching = 0u;
-    // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
-    // light in the frame. A tile that could not list them all says so, and walking every light is
-    // still correct -- just what the frame did before there was a grid.
-    // The grid was built without the frame's sub-pixel jitter, so the tile is found without it.
-    let here = view.clip_from_world * vec4f(position, 1.0);
-    let run = light_run(here.xy / max(here.w, 1e-6) - view.jitter.xy, here.w);
+    // Only the lights that reach this pixel's cluster, which is what stops the loop paying for
+    // every light in the frame. A cluster the list had no room for says so, and walking every light
+    // is still correct.
+    let run = light_run(position);
     for (var k = 0u; k < light_count(run); k++) {
         let i = light_at(run, k);
         let light = lights[i];
@@ -2188,16 +2204,10 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             color = lit;
         }
     }
-    // Two counts: red is how many lights this pixel's loop walked, which is what it paid, and green
-    // how many of them reached it, which is what it is shaded by. A pixel that pays for lights that
-    // do not reach it is red; one shaded by every light it walked is yellow.
+    // A pixel that pays for lights that do not reach it is red; one shaded by every light it
+    // walked is yellow.
     if view.counts.z == 11u {
-        // Out of twice what a cluster lists rather than out of the lights there are, so the counts
-        // read the same in every scene and a cluster too full to list its lights, which walks
-        // every one, stands above a full one.
-        let most = f32(2u * LIGHT_CAP);
-        let counts = vec2f(f32(light_count(run)), f32(reaching)) / most;
-        color = vec3f(clamp(counts, vec2f(0.0), vec2f(1.0)), 0.0);
+        color = light_complexity(light_count(run), reaching);
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }
@@ -4554,14 +4564,25 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     let t = normalize(in.tangent);
     let v = normalize(view.eye.xyz - in.world);
     var color = HAIR_AMBIENT * albedo;
-    for (var i = 0u; i < view.counts.y; i++) {
-        let light = lights[i];
+    // The lights of the strand's cluster, as the lighting pass walks them.
+    let run = light_run(in.world);
+    var reaching = 0u;
+    for (var k = 0u; k < light_count(run); k++) {
+        let light = lights[light_at(run, k)];
         if light.position.w == 0.0 {
+            reaching += 1u;
             color += kajiya_kay(t, v, -normalize(light.position.xyz), light.color.rgb, albedo);
         } else {
             let arriving = local_light(light, in.world);
+            if all(arriving.radiance <= vec3f(0.0)) {
+                continue;
+            }
+            reaching += 1u;
             color += kajiya_kay(t, v, arriving.towards, arriving.radiance, albedo);
         }
+    }
+    if view.counts.z == 11u {
+        return vec4f(light_complexity(light_count(run), reaching), 1.0);
     }
     return vec4f(color, 1.0);
 }
@@ -5010,49 +5031,61 @@ fn transparent_sort(@builtin(global_invocation_id) id: vec3u) {
 }
 "#;
 
-/// The grid the lighting pass walks instead of every light in the frame. Declared here as well as
+/// The grid every light loop walks instead of every light in the frame. Declared here as well as
 /// in the renderer because the shader source spells them.
-use crate::gpu::{LIGHT_CAP, LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
+use crate::gpu::{LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
 
-/// The cluster grid of a lighting pass: two storage buffers at `first` and the binding after it,
-/// which are the two after everything else that pass binds.
+/// The cluster grid of a pass that walks lights: two storage buffers at `first` and the binding
+/// after it.
 fn light_grid(first: usize) -> String {
     // Substituted rather than formatted, because the shader is full of braces.
     let source = r#"
 const LIGHT_TILES: u32 = @TILES@u;
-const LIGHT_CAP: u32 = @CAP@u;
 const LIGHT_SLICES: u32 = @SLICES@u;
 const LIGHT_OCTAVES: f32 = @OCTAVES@;
-// A tile holding this many lights holds too many to list, and says so.
+// A cluster's count when the list had no room for its lights.
 const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
-@group(0) @binding(@FIRST@) var<storage, read> light_counts: array<u32>;
+// Per cluster, where its lights start in the list and how many there are.
+@group(0) @binding(@FIRST@) var<storage, read> light_runs: array<u32>;
 @group(0) @binding(@COUNTS@) var<storage, read> light_indices: array<u32>;
 
-// The lights that reach this pixel's cluster: which cluster, and how many it holds. A cluster is a
-// tile of the screen and a slice of the view's depth, so a light far behind the surface is not
-// visited just because it lands in the same part of the screen.
-fn light_run(ndc: vec2f, distance: f32) -> vec2u {
+// The lights that reach the cluster `position` falls in: where they start in the list, and how
+// many there are. A cluster is a tile of the screen and a slice of the view's depth, so a light
+// far behind the surface is not visited just because it lands in the same part of the screen.
+// The grid was built without the frame's sub-pixel jitter, so the tile is found without it.
+fn light_run(position: vec3f) -> vec2u {
+    let here = view.clip_from_world * vec4f(position, 1.0);
+    let ndc = here.xy / max(here.w, 1e-6) - view.jitter.xy;
     let t = floor((ndc * 0.5 + vec2f(0.5)) * f32(LIGHT_TILES));
     let tile = vec2u(clamp(t, vec2f(0.0), vec2f(f32(LIGHT_TILES) - 1.0)));
-    let along = log2(max(distance, 1.0)) / LIGHT_OCTAVES * f32(LIGHT_SLICES);
+    let along = log2(max(here.w, 1.0)) / LIGHT_OCTAVES * f32(LIGHT_SLICES);
     let s = min(u32(floor(along)), LIGHT_SLICES - 1u);
     let at = (s * LIGHT_TILES + tile.y) * LIGHT_TILES + tile.x;
-    return vec2u(at, light_counts[at]);
+    return vec2u(light_runs[2u * at], light_runs[2u * at + 1u]);
 }
 
-// How many lights this pixel walks, and which one is the k-th. A tile that could not list them
-// all says so, and the answer is every light in the frame.
+// How many lights this pixel walks, and which one is the k-th. A cluster the list had no room
+// for says so, and the answer is every light in the frame.
 fn light_count(run: vec2u) -> u32 {
     return select(run.y, view.counts.y, run.y == LIGHT_SENTINEL);
 }
 
 fn light_at(run: vec2u, k: u32) -> u32 {
-    return select(light_indices[run.x * LIGHT_CAP + k], k, run.y == LIGHT_SENTINEL);
+    if run.y == LIGHT_SENTINEL {
+        return k;
+    }
+    return light_indices[run.x + k];
+}
+
+// What the light complexity view shows for a loop: red how many lights it walked, which is what it
+// paid, and green how many of them reached the surface, which is what it is shaded by. Out of 32
+// rather than out of the lights there are, so the counts read the same in every scene.
+fn light_complexity(walked: u32, reaching: u32) -> vec3f {
+    return vec3f(clamp(vec2f(f32(walked), f32(reaching)) / 32.0, vec2f(0.0), vec2f(1.0)), 0.0);
 }
 "#;
     source
         .replace("@TILES@", &LIGHT_TILES.to_string())
-        .replace("@CAP@", &LIGHT_CAP.to_string())
         .replace("@SLICES@", &LIGHT_SLICES.to_string())
         .replace("@OCTAVES@", &format!("{LIGHT_OCTAVES:?}"))
         .replace("@FIRST@", &first.to_string())
@@ -5130,9 +5163,11 @@ pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
 pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
+/// The forward pass: the light grid at 17 and 18, then the material images, so on the bindless
+/// path the slot table ends at 18.
 pub(crate) fn forward(v: Variant) -> Shader {
-    let mut shader = variant(v, FORWARD_PARTS);
-    shader.source += &material_fetch(v, 17);
+    let mut shader = lit(v, FORWARD_PARTS, 17);
+    shader.source += &material_fetch(v, 19);
     shader
 }
 
@@ -5179,7 +5214,7 @@ pub(crate) fn resolve(v: Variant) -> Shader {
     shader.source += &material_fetch(v, 12);
     shader
 }
-/// A lighting pass's shader: its parts, then the light grid at `grid` and the binding after it.
+/// A shader that walks lights: its parts, then the light grid at `grid` and the binding after it.
 fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     let grid = light_grid(grid);
     let mut parts = parts.to_vec();
@@ -5265,7 +5300,7 @@ pub(crate) fn debug_draw(v: Variant) -> Shader {
     variant(v, DEBUG_DRAW_PARTS)
 }
 pub(crate) fn strands(v: Variant) -> Shader {
-    variant(v, STRANDS_PARTS)
+    lit(v, STRANDS_PARTS, 5)
 }
 pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
     variant(v, DYNAMIC_MESHES_PARTS)
