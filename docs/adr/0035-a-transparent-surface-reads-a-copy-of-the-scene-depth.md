@@ -23,10 +23,18 @@ Three consequences fall out.
 - **The depth format had to exist as a scene resource.** `GpuTexture` had no depth format and the
   sampler gate that decides whether a texture fits its declared sample type had no depth arm, so
   nothing could author or bind a depth texture. Both are part of this decision rather than of the copy.
-- **The copy sits beside the four cascade maps**, at the binding after them. Names do not depend on
-  binding numbers, so `SCENE_SHADOWED` is reused unchanged: the maps are sampled depths too, and the
-  fragment stage already had room for one more.
+- **The copy sits beside the four cascade maps**, after them. Names do not depend on
+  binding numbers, so the lighting pass's shadow parts are reused unchanged: the maps are sampled
+  depths too, and the fragment stage already had room for one more.
 - **What it can see is what is opaque and near.** A glass bowl darkens around the opaque ball resting
   in it and not around anything behind it, because only the ball is in the depth buffer. That is the
   effect being correct, and it is why the test that measures it is a bowl with a ball in it rather
   than the first scenes tried, which put the eye inside the sphere and measured nothing.
+
+## Status
+
+Amended 2026-11-12.
+
+- The shader part this record named `SCENE_SHADOWED` was split into `SCENE_SHADOW_MAPS`, the four declarations, and `CASCADE_BODIES`, the functions that read them. The forward pass includes both.
+- The depth copy is bound at 15: the cascade maps are at 9 to 12, the light list at 13 and the post-process block at 14.
+- The forward pass takes a second copy for the same reason. A pass may not read the colour it attaches either, so a transfer pass copies the lit image before the pass draws, and a distorting surface reads that copy, bound at 16.

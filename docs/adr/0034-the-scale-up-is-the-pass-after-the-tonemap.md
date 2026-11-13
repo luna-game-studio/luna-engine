@@ -16,7 +16,7 @@ Two consequences fall out of that and are worth stating.
 
 - **FXAA stays on the frame's side.** It also reads by pixel index, so it runs against the
   frame-sized intermediate and the scale-up is last. The order is tonemap, antialiasing, scale-up.
-- **The filter writes itself.** The pass makes its bilinear weights from four `textureLoad`s instead
+- **The filter writes itself.** The pass makes its filter weights from `textureLoad`s instead
   of binding a sampler, which keeps it identical on the portable and the bindless paths — a sampler
   has no global array to be rewritten into on the bindless path.
 
@@ -33,3 +33,12 @@ filtering problem and no filtering change fixes it.
   chooses it per frame as the load changes.
 - **A temporal upscaler instead.** Not attempted: it needs jittered history and motion vectors at
   the frame's resolution, which is a different and much larger piece of work.
+
+## Status
+
+Amended 2026-11-12.
+
+- The filter is Catmull-Rom over four texels on each axis, sixteen loads, where this record first described bilinear weights from four. The reason for loads rather than a sampler is unchanged.
+- The pass also sharpens, by `RenderSettings::sharpen`, after its filter, limited by the contrast of the source texels around the pixel; in a frame that is scaled up the tonemap's own sharpening stands down, so one edge is not steepened twice.
+- The morphological antialias (`antialiasing` 3) reads by pixel index like FXAA and stays on the frame's side of the seam with it.
+- An output pixel's centre maps to the same place in the source, so the scaled image stays where it was drawn.

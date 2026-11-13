@@ -52,14 +52,19 @@ other component, rather than a renderer-private list of actors.
 - A frame's cost follows the volumes that changed (change logs) and, per view, the volumes in reach.
   A frame with no volume and no effect at a non-neutral value records exactly the passes it recorded
   before post-processing existed.
-- Effects are drawn from the block in two places: a bloom chain between the last `post_process` slot
-  pass and the tonemap, and the tonemap itself (exposure, tone mapping mode, grading, vignette). A new
-  effect that is not a full-screen pass over `hdr` needs a new decision, not just a field.
-- The settings block is where a deferred effect lands once its pass exists. What each waits for is
-  written in the design doc: motion vectors and a history buffer for depth of field, motion blur,
-  screen-space reflections and temporal anti-aliasing, a 3D LUT path for colour-grading LUTs, a
-  cubemap for lens flares, and — for FXAA, which needs none of those — a second full-size image per
-  view, since the tonemap writes the persistent output image.
+- Effects are drawn from the block throughout the frame: in the lighting pass (fog, the shadow
+  settings, indirect light and ambient occlusion), in the passes between it and the tonemap
+  (reflections, depth of field, motion blur, the temporal resolve, the bloom chain), in the tonemap
+  itself (exposure, tone mapping mode, grading, vignette, grain, chromatic aberration, fade), and in
+  FXAA or the morphological pass after it.
+- The settings block is where an effect lands once its pass exists. Of the effects this record
+  first listed as waiting, only colour-grading LUTs still wait, for a 3D LUT path.
 - Grading happens in linear light in the display primaries, without Flax's sRGB→ACEScg round trip, so
   saturated colours grade slightly differently at the edges of the gamut. A LUT pipeline is the place
   to fix that, and it is out of scope for this map.
+
+## Status
+
+Amended 2026-11-12. "Nothing else decides an effect's parameters" held until the block's 64-bit override mask filled. A setting added after that has no bit to blend by, so it is a `luna-renderer::RenderSettings` field on the `luna.renderer` singleton, the same for every view, and no volume changes it: `render_scale`, `shadow_blend`, `sharpen`, `fog_shadows`, `clouds`, `atmosphere`, `lens_flare`, `white_temp` and `white_tint`. Widening the mask would bring them back under this decision.
+
+The two consequences about where effects are drawn and what waits were rewritten on the same date. They had said that effects are drawn in two places, the bloom chain and the tonemap, and that depth of field, motion blur, screen-space reflections, temporal anti-aliasing, lens flares and FXAA waited for motion vectors, a history buffer, a cubemap or a second image; all of those are built.

@@ -16,8 +16,8 @@ Three things follow from choosing the lighting pass as the home.
 - **Ambient occlusion multiplies that term.** AO is a screen-space estimate of how much of the
   hemisphere a pixel can see. It is meaningless applied to direct light and invisible applied to
   nothing, so it needs exactly the term above: `indirect(normal) * ao`. AO therefore arrives as a
-  pass that writes an occlusion factor from the depth and normal the G-buffer already has, and the
-  lighting pass multiplies the indirect term by it. No new geometry data, no new buffers on the
+  function of the lighting pass that estimates an occlusion factor from the depth and normal the
+  G-buffer already has, and the pass multiplies the indirect term by it. No new geometry data, no new buffers on the
   cluster side.
 - **Reflections and a prefiltered sky are later bodies of the same function.** A sky cubemap
   replaces `indirect`'s body with a texture fetch, and screen-space reflections add a term inside
@@ -52,3 +52,11 @@ Three things follow from choosing the lighting pass as the home.
   setting fewer is one fewer thing to keep consistent.
 - Tests that pinned an ambient-only pixel's exact value move with the term they measure; tests that
   compare a lit pixel against a shadowed one, or off against on, do not.
+
+## Status
+
+Amended 2026-11-12.
+
+- Ambient occlusion is not a pass, as the second point first said: `ssao` is a function the lighting pass calls, reading the depth texture that pass already binds. The reason the third considered option gives against a separate indirect-light pass applies to it too.
+- The bodies the third point deferred have arrived, in a different shape. The prefiltered sky is `indirect`'s sky source: its coarsest mip, a hemisphere of sky around each cube face's axis, mixed over the three faces the normal leans towards, replaces the flat sky colour. A probe the surface stands in replaces the term by its coverage, scaled by `sky_ambient` as the sky is. Screen-space reflections are passes of their own after the lighting pass, not a term inside `indirect` (ADR 0032).
+- Baked light (`Material::lightmap_tex`) does not go through `indirect`: it is added with the emissive radiance, after the occlusion, because the bake already counted what reached the surface.

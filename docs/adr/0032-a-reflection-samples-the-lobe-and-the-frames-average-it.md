@@ -45,3 +45,12 @@ resolves to itself.
 - **Sample more than once per frame and skip the history.** Rejected as the default: a rough surface
   needs tens of samples to converge, so it trades one kind of cost for a much larger one. It stays
   available by leaving `reflection_temporal` at 0.
+
+## Status
+
+Amended 2026-11-12.
+
+- With `reflection_temporal` at 0 the ray follows the mirror direction, the same one every frame, so the reflection is still. The record said such a scene gets a reflection that is "noisy but exact, frame by frame", and that sampling without the history "stays available by leaving `reflection_temporal` at 0": one sample of the lobe with nothing to average it is noise that never settles, so the lobe is sampled only while the frames are averaged.
+- The history is emptied by a camera cut, a resize, and any frame drawn without the resolve; a surface that came in from outside the frame keeps only what this frame found.
+- A ray that finds nothing on screen reads the sky: the sky function itself for a mirror, and for a rougher surface the prefiltered sky at the mip its roughness stands for. A probe the surface stands in replaces that.
+- Still absent: a spatial denoise, a clamp of the history against the new frame's neighbourhood, and refinement of a hit between two steps of the march.

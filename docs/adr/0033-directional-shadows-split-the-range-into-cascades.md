@@ -13,12 +13,12 @@ exactly the density that map gave the whole range — so nothing gets worse, and
 much better. Two cascades proved the mechanism first and are what this document was written for;
 four is the same rule with a longer ladder, and the arithmetic is the only thing that changed.
 
-Three details are load-bearing.
+Four details are load-bearing.
 
-- **The split comes from `shadow_distance`, never from the scene.** Half of the range, always. A
-  split that followed the geometry would move whenever an object entered or left the view, and
-  every cascade boundary would crawl. Half is also trivially stable as the camera moves, since
-  `shadow_distance` is a setting and not a function of the frame.
+- **The split comes from `shadow_distance`, never from the scene.** Fixed fractions of the range,
+  always. A split that followed the geometry would move whenever an object entered or left the
+  view, and every cascade boundary would crawl. A fixed fraction is also trivially stable as the
+  camera moves, since `shadow_distance` is a setting and not a function of the frame.
 - **Each cascade is the same fit, over a slice.** `scene_shadow_view` already derived the frustum's
   corners as rays from the eye, because an infinite reverse projection has no finite far plane. A
   slice is those same rays taken between two distances, so nothing new had to be derived and the
@@ -49,6 +49,20 @@ cascades themselves.
   a shadow that is uniformly a little softer than it could be.
 - **Per-object shadow maps.** Rejected: the light is directional and the receiver is the ground; the
   fit has to be to the camera's frustum, not to what casts.
-- **Four cascades straight away.** Rejected for this ticket only: two proves the mechanism with one
-  extra map and one extra pass per raster pass, and the tests that pin the ordering and the density
-  are written against the two-cascade shape.
+- **Four cascades straight away.** Rejected for the first ticket only, and taken since, as the
+  second paragraph says: two proved the mechanism with one extra map and one extra pass per raster
+  pass, and the first tests that pinned the ordering and the density were written against the
+  two-cascade shape.
+
+## Status
+
+Supersedes the single map of ADR 0030.
+
+Amended 2026-11-12. The record was written for two cascades and half the range; three places that still said so were corrected to the four cascades and the fixed fractions the second paragraph describes.
+
+- A pixel is no longer tested against exactly one cascade. Over the last `RenderSettings::shadow_blend` of a cascade's range it is mixed with the next cascade, and a point its own cascade's map does not hold is answered by the next cascade that holds it.
+- A cascade's box holds every visible point whose distance from the eye is its split or less, which is the distance a pixel picks its cascade by: its far corners lie further out along the frustum's corner rays than the split. The maps are a little larger, and so a little less dense, than a slice cut between two distances.
+- Casters standing between a cascade's box and the sun are flattened onto the front of the box instead of being clipped away.
+- The maps are kept between frames and redrawn only when geometry or the view block changed, with the temporal jitter left out of that comparison; a view holds them only while its shadows are on.
+- `shadow_distance` is never taken as less than 0.8 m.
+- "Stable as the camera moves" holds for the split distances only. The boxes turn with the camera and are not snapped to their texels, so shadow edges still crawl.

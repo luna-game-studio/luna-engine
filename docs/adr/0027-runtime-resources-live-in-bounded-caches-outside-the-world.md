@@ -21,4 +21,10 @@ We chose this because the renderer kept every derived GPU object until its entit
 - Only textures a material has named are subject to the policy. Textures no material names (UI images, render targets) stay with their entities, because the cache cannot see every consumer; those consumers' own lifetimes still apply.
 - On the portable path (WebGPU without binding arrays) textures share one array texture, so evicting one frees its index but not the array; the byte budget is obeyed in what the cache reports, not in the array's allocation. A later slice can compact the array or bind per texture.
 - Mesh pools, fonts, video frames and physics shapes are not covered yet; their slices reuse the same cache and reference model.
-- Asset payloads do not move; a later map that moves them can reuse `ResourceRef` for the World-side handle, which is why the handle is POD and generation-checked now.
+- Asset payloads do not move; a later map that moves them can reuse `ResourceRef` for the Registry-side handle, which is why the handle is POD and generation-checked now.
+
+## Status
+
+Amended 2026-11-12. "World" in the title is the ECS container, which the engine names Registry; the file keeps its name so links to it hold.
+
+Two rules were made exact after the decision. An entry's idle time and its place in the LRU order run from its last use, which includes the release of its last reference, and every cache is stamped and swept on one clock (`luna_resource::now_ms()`). A texture's mip chain in the RAM cache is not pinned by its GPU texture: the chain is kept only as long as the RAM budget and idle time allow, so resident textures cannot hold the RAM cache over its budget.
