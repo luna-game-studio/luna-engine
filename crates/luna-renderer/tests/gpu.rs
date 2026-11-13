@@ -2554,6 +2554,65 @@ fn chromatic_aberration_shifts_the_colour_channels_apart() {
 }
 
 #[test]
+fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |aberration: f32, flare: f32, sharpen: f32| {
+            let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.chromatic_aberration = aberration;
+            });
+            set(&mut app, |s| {
+                s.lens_flare = flare;
+                s.sharpen = sharpen;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(plain), Some(plain_flare), Some(split), Some(split_flare), Some(split_sharp)) = (
+            shot(0.0, 0.0, 0.0),
+            shot(0.0, 1.0, 0.0),
+            shot(0.2, 0.0, 0.0),
+            shot(0.2, 1.0, 0.0),
+            shot(0.2, 0.0, 1.0),
+        ) else {
+            continue;
+        };
+        // The middle of the second ghost, over flat sky: the aberration has nothing to shift
+        // there, so what the flare adds is the same with it and without it.
+        // The sun is 0.55 / tan(FOV / 2) of half the frame left of the middle, and that ghost 0.7
+        // times as far to the right.
+        let x = (SIZE as f32 * (0.5 + 0.7 * 0.5 * 0.55 / (FOV / 2.0).tan())) as u32;
+        let y = SIZE / 2;
+        let gain = |a: &Image, b: &Image| {
+            let (a, b) = (a.pixel(x, y), b.pixel(x, y));
+            [0, 1, 2].map(|c| b[c] as i32 - a[c] as i32)
+        };
+        let (without, with) = (gain(&plain, &plain_flare), gain(&split, &split_flare));
+        println!("{backend:?}: the flare adds {without:?}, and {with:?} under aberration");
+        assert!(without[0] > 8 && without[2] > 4, "{backend:?}: {without:?}");
+        for c in 0..3 {
+            assert!(
+                (without[c] - with[c]).abs() <= 2,
+                "{backend:?}: the aberration changes what the flare adds: {without:?} to {with:?}"
+            );
+        }
+        // Sharpening steepens the ball's edge in every channel, the two the aberration reads
+        // apart included.
+        let red = (0..SIZE * SIZE)
+            .filter(|i| split.pixel(i % SIZE, i / SIZE)[0] != split_sharp.pixel(i % SIZE, i / SIZE)[0])
+            .count();
+        println!("{backend:?}: sharpening moves the red of {red} pixels under aberration");
+        assert!(
+            red > 20,
+            "{backend:?}: the aberration drops the sharpening's red, {red} pixels"
+        );
+    }
+}
+
+#[test]
 fn a_screen_fade_takes_the_frame_to_black() {
     let _gpu = one_at_a_time();
     for backend in backends() {

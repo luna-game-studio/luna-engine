@@ -240,8 +240,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   shader derives its mip from `textureDimensions`, so one uniform serves every pass. Textures are
   module-scope globals in the WGSL, never function parameters: a texture parameter makes the
   bindless variant's SPIR-V call types disagree and `spirv-val` rejects it.
-- **Tonemap.** The `tonemap` pass applies, in order and only for the lit view: the lens flare,
-  sharpening (in a frame with no scale-up; see "Render scale"), chromatic aberration, the eye
+- **Tonemap.** The `tonemap` pass applies, in order and only for the lit view: chromatic
+  aberration (it reads the scene, so what the next two add is kept in every channel), the lens
+  flare, sharpening (in a frame with no scale-up; see "Render scale"), the eye
   adaptation's exposure, `+ bloom·intensity`, `· 2^exposure` (the artist's), white balance, grading (in linear light, Flax's order and
   its 0.18 middle-grey contrast pivot; the whole image, then the shadow, midtone and highlight
   ranges blended by luma), the tone mapping mode, vignette, grain, fade, then the sRGB encode.

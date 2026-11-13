@@ -3139,7 +3139,17 @@ fn hdr_between(at: vec2f) -> vec3f {
 fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
-    var color = textureLoad(hdr, p, 0).rgb;
+    let here = textureLoad(hdr, p, 0).rgb;
+    var color = here;
+    // Chromatic aberration: the red and blue channels are read slightly apart, growing with the
+    // distance from the middle of the image. It reads the scene, so it comes before what the lens
+    // and the sharpening add to it.
+    if view.counts.z == 0u && post.lens.x > 0.0 {
+        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
+        // A fraction of a pixel near the middle, so the fetches are between texels.
+        let offset = uv * post.lens.x * 8.0;
+        color = vec3f(hdr_between(vec2f(p) + offset).r, here.g, hdr_between(vec2f(p) - offset).b);
+    }
     // Lens flares: what the sun does inside the glass. Five ghosts are strung along the line from
     // the sun through the middle of the frame, each a soft disc of the sun's own colour on screen,
     // tinted, larger and weaker than the last. Nothing is drawn while the sun is off the frame or
@@ -3193,17 +3203,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let down = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, 1), vec2i(0), span)), 0).rgb;
         let up = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, -1), vec2i(0), span)), 0).rgb;
         let blur = (right + left + down + up) * 0.25;
-        color += (color - blur) * crisp;
+        color += (here - blur) * crisp;
     }
     if view.counts.z == 0u {
-        // Chromatic aberration: the red and blue channels are read slightly apart, growing with
-        // the distance from the middle of the image.
-        if post.lens.x > 0.0 {
-            let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
-            // A fraction of a pixel near the middle, so the fetches are between texels.
-            let offset = uv * post.lens.x * 8.0;
-            color = vec3f(hdr_between(vec2f(p) + offset).r, color.g, hdr_between(vec2f(p) - offset).b);
-        }
         // The eye's adaptation comes before the bloom, which was collected from the adapted
         // scene, and the artist's exposure after it.
         color *= post.white.z;
