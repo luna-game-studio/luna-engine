@@ -2736,12 +2736,11 @@ const SSR_RESOLVE: &str = r#"
 @group(0) @binding(4) var history: texture_2d<f32>;
 @group(0) @binding(5) var resolved: texture_storage_2d<rgba16float, write>;
 
-// How far a pixel may move before its last reflection stops being a guide, in pixels.
-const REFLECTION_TRUST: f32 = 6.0;
-
 // One sample per frame is noise; the frames together are the reflection. The last frame's value is
-// taken where this pixel's surface was, which the velocity buffer gives, and is dropped as that
-// motion grows: a reflection that swept across is not the last frame's.
+// taken where this pixel's surface was, which the velocity buffer gives, and loses its weight as
+// that motion grows past what a pan gives. A still reflector keeps its place in the history while
+// what it reflects moves on, so the history is also held to what this frame's neighbourhood
+// shows: the image of something that has left is not among it.
 @compute @workgroup_size(8, 8)
 fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(resolved);
@@ -2749,15 +2748,34 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let now = textureLoad(sample_now, gid.xy, 0);
-    let keep = post.reflections.w;
+    // A pixel that reflects nothing, the sky or a rough surface, has no reflection to keep: its
+    // weight, in the alpha, is zero.
+    if now.a <= 0.0 {
+        textureStore(resolved, gid.xy, now);
+        return;
+    }
     let motion = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
-    let trust = clamp(1.0 - length(motion) / REFLECTION_TRUST, 0.0, 1.0) * keep;
+    let trust = motion_trust(motion, vec2f(size)) * post.reflections.w;
     // Where this pixel's surface was last frame: the reflection there is the one to keep. A surface
     // that came in from outside the frame has none, and keeps only what this frame found.
     let previous = vec2i(floor(vec2f(gid.xy) + vec2f(0.5) - motion));
     var kept = now;
     if all(previous >= vec2i(0)) && all(previous < vec2i(size)) {
-        kept = mix(now, textureLoad(history, previous, 0), trust);
+        // What this frame allows the last one to be: the reflections of its own 3 x 3
+        // neighbourhood. A neighbour that reflects nothing says nothing about it.
+        var low = now;
+        var high = now;
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let p = clamp(vec2i(gid.xy) + vec2i(x, y), vec2i(0), vec2i(size) - vec2i(1));
+                let c = textureLoad(sample_now, p, 0);
+                if c.a > 0.0 {
+                    low = min(low, c);
+                    high = max(high, c);
+                }
+            }
+        }
+        kept = mix(now, clamp(textureLoad(history, previous, 0), low, high), trust);
     }
     textureStore(resolved, gid.xy, kept);
 }

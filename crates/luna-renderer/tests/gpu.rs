@@ -5557,6 +5557,106 @@ fn a_reflection_keeps_its_history_under_a_camera_moving_any_way() {
     }
 }
 
+/// The ball of `ball_on_a_floor`.
+fn ball_of(app: &mut App) -> luna_ecs::Entity {
+    let mut balls = vec![];
+    app.registry
+        .query::<(luna_ecs::Entity, &MeshInstance, &Transform)>()
+        .for_each(&mut app.registry, |(e, _, t)| {
+            if t.scale == [1.0; 3] {
+                balls.push(e)
+            }
+        });
+    balls[0]
+}
+
+#[test]
+fn a_reflection_leaves_no_trail_behind_a_reflected_object_that_moves() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A still mirror floor and a ball rolling across it. The floor does not move, so each of
+        // its pixels keeps its place in the history, and what the history holds there is the
+        // ball's image from a frame ago: the frame itself has to say that image is gone.
+        let rolled = |temporal: f32| -> Option<Image> {
+            let mut app = ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| {
+                fx.reflection_temporal = temporal
+            })?;
+            let ball = ball_of(&mut app);
+            let mut x = -1.2;
+            for _ in 0..6 {
+                x += 0.3;
+                app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+                app.update();
+            }
+            Some(frame(&mut app))
+        };
+        let (Some(plain), Some(averaged)) = (rolled(0.0), rolled(0.9)) else {
+            continue;
+        };
+        // The ball's image as the frame with no history shows it, and the pixels outside it that
+        // the averaged frame still paints red.
+        let pixels = || (0..WALL_SIZE).flat_map(|y| (0..WALL_SIZE).map(move |x| (x, y)));
+        let image = pixels()
+            .filter(|&(x, y)| plain.pixel(x, y)[0] > plain.pixel(x, y)[2].saturating_add(40))
+            .count();
+        let trail = pixels()
+            .filter(|&(x, y)| averaged.pixel(x, y)[0] > plain.pixel(x, y)[0].saturating_add(40))
+            .count();
+        println!("{backend:?}: the ball's image covers {image} pixels, its trail {trail}");
+        assert!(image > 500, "{backend:?}: the floor shows the ball, {image}");
+        assert!(
+            trail * 10 < image,
+            "{backend:?}: {trail} pixels of trail behind an image of {image}"
+        );
+    }
+}
+
+/// How much a reflection buffer changes from one pixel to the next along its rows: its grain.
+fn grain(image: &Image) -> f64 {
+    let mut total = 0.0f64;
+    for y in 0..image.height {
+        for x in 1..image.width {
+            let (a, b) = (image.pixel(x - 1, y), image.pixel(x, y));
+            total += (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>();
+        }
+    }
+    total / f64::from(image.width * image.height)
+}
+
+#[test]
+fn a_reflection_keeps_averaging_while_the_camera_crosses_ten_pixels_a_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rough floor under a camera that slides a tenth of a meter a frame, which is ten
+        // pixels of the floor here: an ordinary pan. The floor's pixels know where they were, so
+        // the frames still average, and the reflection is far less grainy than one sample is.
+        let panned = |temporal: f32| -> Option<f64> {
+            let mut app = ball_on_a_floor(backend, EDGE_SIZE, 0.5, |fx| {
+                fx.reflection_temporal = temporal
+            })?;
+            let camera = camera_of(&mut app);
+            let mut x = -0.5;
+            for _ in 0..10 {
+                x += 0.1;
+                app.registry
+                    .get_mut::<Transform>(camera)
+                    .unwrap()
+                    .translation = [x, 0.0, 3.0];
+                app.update();
+            }
+            Some(grain(&frame(&mut app)))
+        };
+        let (Some(sampled), Some(averaged)) = (panned(0.01), panned(0.9)) else {
+            continue;
+        };
+        println!("{backend:?}: panning, grain {sampled:.2} sampled and {averaged:.2} averaged");
+        assert!(
+            averaged * 2.0 < sampled,
+            "{backend:?}: the pan loses the average, {averaged:.2} against {sampled:.2}"
+        );
+    }
+}
+
 #[test]
 fn a_reflection_that_comes_in_from_outside_the_frame_is_not_darkened_by_its_missing_history() {
     let _gpu = one_at_a_time();

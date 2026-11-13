@@ -538,9 +538,13 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   the mirror direction too. Flax splits the same work into ray trace, resolve, temporal blur and
   combine; luna's resolve is one pass.
 - **The resolve** takes the previous frame's reflections where *this* pixel's surface was, which the
-  velocity buffer gives, and blends with a weight that falls to zero as that motion grows past six
-  pixels: a reflection that swept across is not the last frame's. Two history images take turns, so
-  the resolve never reads what it writes. A surface that came in from outside the frame has no
+  velocity buffer gives, and blends with a weight that holds up to a motion of a fiftieth of the
+  view's height in one frame and falls to zero at a fifth of it (`motion_trust`, the rule
+  temporal anti-aliasing uses), so a pan keeps averaging. A still reflector keeps its place in
+  the history while what it reflects moves on, so the history is clamped to the reflections of
+  this frame's 3 x 3 neighbourhood: the image of something that has left is not among them, and
+  leaves no trail. A pixel that reflects nothing keeps nothing and has no say in a neighbour's
+  clamp. Two history images take turns, so the resolve never reads what it writes. A surface that came in from outside the frame has no
   history there and keeps what this frame found. A camera cut or a resize empties the history, and
   the weight kept is forced to 0 until a frame has written one. A frame drawn without the resolve
   releases the two images, as the cascade maps are released: `render.stats` counts what the views
@@ -581,8 +585,7 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   in replaces that by its coverage ("Probes"). That is the fallback Flax and Unreal take from a
   captured environment. Off-screen *geometry* still does not appear in a reflection, and a
   reflection of the reflector itself is limited by the depth buffer's one layer.
-- **Not here.** A spatial denoise and a clamp of the history against the new frame's
-  neighbourhood.
+- **Not here.** A spatial denoise where the history is rejected.
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
   all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
   it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the
