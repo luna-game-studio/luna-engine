@@ -460,6 +460,7 @@ impl Nodes {
                         color,
                         intensity,
                         range: range * self.s.scale,
+                        ..PointLight::default()
                     };
                     w.insert(e, (lamp,));
                 }

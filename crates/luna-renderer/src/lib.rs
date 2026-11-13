@@ -168,12 +168,32 @@ component! {
     /// at distance `d` it is `intensity` over `d` squared, inside a window
     /// `(1 - (d / range)^4)^2` that takes it to exactly zero at `range`. A glTF light's candela
     /// are taken as `intensity` unchanged.
+    ///
+    /// `cast_shadows`, `shadow_strength` and `shadow_bias` are a [`DirectionalLight`]'s, for the
+    /// shadow this light casts every way around it.
     pub struct PointLight {
         #[color(linear)]
         pub color: [f32; 3],
         pub intensity: f32,
         #[unit(m)]
         pub range: f32,
+        pub cast_shadows: bool,
+        pub shadow_strength: f32,
+        #[unit(m)]
+        pub shadow_bias: f32,
+    }
+}
+
+impl Default for PointLight {
+    fn default() -> Self {
+        PointLight {
+            color: [1.0; 3],
+            intensity: 1.0,
+            range: 10.0,
+            cast_shadows: true,
+            shadow_strength: 1.0,
+            shadow_bias: 0.0,
+        }
     }
 }
 

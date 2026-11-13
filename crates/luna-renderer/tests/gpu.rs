@@ -9699,6 +9699,7 @@ fn a_lamp_behind_a_transmitting_surface_lights_its_near_side() {
                     color: [0.1, 0.9, 0.1],
                     intensity: 24.0,
                     range: 8.0,
+                    ..PointLight::default()
                 },
                 Transform::from_translation([0.0, 0.0, -2.0]),
             ));
@@ -11206,6 +11207,7 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
                     color: [0.1, 0.9, 0.1],
                     intensity: 24.0,
                     range: 6.0,
+                    ..PointLight::default()
                 },
                 Transform::from_translation([0.0, 0.0, light_z]),
             ));
@@ -13257,6 +13259,7 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
                         color,
                         intensity: 40.0,
                         range: 12.0,
+                        ..PointLight::default()
                     },),
                 );
             }
@@ -13469,6 +13472,7 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
                         color: [1.0, 0.9, 0.8],
                         intensity: 12.0,
                         range: 8.0,
+                        ..PointLight::default()
                     },),
                 );
             }
@@ -14389,6 +14393,7 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
                 color: [1.0; 3],
                 intensity: 40.0,
                 range: 20.0,
+                ..PointLight::default()
             },),
         );
     }
@@ -15030,10 +15035,47 @@ fn three_spots_each_cast_their_own_shadow_in_one_frame_and_darken_only_their_own
 
 #[test]
 fn a_see_through_pane_in_a_spots_shadow_is_darker_than_beside_it() {
+    check_pane_in_shadow(|app, strength| {
+        app.registry.spawn((
+            Transform {
+                translation: [0.5, 2.5, 0.0],
+                ..Transform::looking_along([0.0, -1.0, 0.0])
+            },
+            SpotLight {
+                color: [1.0; 3],
+                intensity: 20.0,
+                range: 10.0,
+                inner_angle: soft_edge(0.8),
+                outer_angle: 0.8,
+                shadow_strength: strength,
+                ..SpotLight::default()
+            },
+        ));
+    });
+}
+
+#[test]
+fn a_see_through_pane_in_a_point_lights_shadow_is_darker_than_beside_it() {
+    check_pane_in_shadow(|app, strength| {
+        app.registry.spawn((
+            Transform::from_translation([0.5, 2.5, 0.0]),
+            PointLight {
+                color: [1.0; 3],
+                intensity: 20.0,
+                range: 10.0,
+                shadow_strength: strength,
+                ..PointLight::default()
+            },
+        ));
+    });
+}
+
+/// A pane that lets half through, lying flat with nothing under it but the sky, a ball over part
+/// of it and the light `light` spawns with its shadow at a strength over the ball: only the pane
+/// can show the ball's shadow.
+fn check_pane_in_shadow(light: impl Fn(&mut App, f32)) {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A pane that lets half through, lying flat with nothing under it but the sky, a ball
-        // over part of it and a spot over the ball: only the pane can show the ball's shadow.
         let build = |strength: f32| {
             let mut app = new_app(backend, SIZE)?;
             let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
@@ -15073,21 +15115,7 @@ fn a_see_through_pane_in_a_spots_shadow_is_darker_than_beside_it() {
                     MeshInstance { mesh, material },
                 ));
             }
-            app.registry.spawn((
-                Transform {
-                    translation: [0.5, 2.5, 0.0],
-                    ..Transform::looking_along([0.0, -1.0, 0.0])
-                },
-                SpotLight {
-                    color: [1.0; 3],
-                    intensity: 20.0,
-                    range: 10.0,
-                    inner_angle: soft_edge(0.8),
-                    outer_angle: 0.8,
-                    shadow_strength: strength,
-                    ..SpotLight::default()
-                },
-            ));
+            light(&mut app, strength);
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
@@ -15106,11 +15134,236 @@ fn a_see_through_pane_in_a_spots_shadow_is_darker_than_beside_it() {
         );
         assert!(
             shadowed > 30,
-            "{backend:?}: the pane darkens in the spot's shadow, {shadowed} pixels"
+            "{backend:?}: the pane darkens in the light's shadow, {shadowed} pixels"
         );
         assert!(
             shadowed * 2 < pane,
             "{backend:?}: and stays lit beside it, {shadowed} of {pane} pixels"
+        );
+    }
+}
+
+/// A point light at the origin, a wall facing it three meters `towards`, and a camera between the
+/// two looking at the wall, with a ball between the light and the camera when `blocker`: the wall
+/// as the light leaves it with no shadow, and with its shadow. `None` when the backend has no
+/// device here.
+fn point_light_wall(backend: Backend, towards: Vec3, blocker: bool) -> Option<(Image, Image)> {
+    let mut app = new_app(backend, SIZE)?;
+    let sphere = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let slab = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform {
+            translation: (towards * 1.6).to_array(),
+            ..Transform::looking_along(towards.to_array())
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    // Two meters either side of its middle, five centimetres thick.
+    let thickness = Vec3::splat(2.0) - towards.abs() * 1.95;
+    app.registry.spawn((
+        Transform {
+            translation: (towards * 3.0).to_array(),
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: thickness.to_array(),
+        },
+        MeshInstance {
+            mesh: slab,
+            material,
+        },
+    ));
+    if blocker {
+        app.registry.spawn((
+            Transform {
+                translation: (towards * 1.2).to_array(),
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.25; 3],
+            },
+            MeshInstance {
+                mesh: sphere,
+                material,
+            },
+        ));
+    }
+    let lamp = app.registry.spawn((
+        Transform::IDENTITY,
+        PointLight {
+            color: [1.0; 3],
+            intensity: 12.0,
+            range: 10.0,
+            ..PointLight::default()
+        },
+    ));
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    let mut lit = |strength: f32| {
+        app.registry
+            .get_mut::<PointLight>(lamp)
+            .unwrap()
+            .shadow_strength = strength;
+        app.update();
+        app.update();
+        frame(&mut app)
+    };
+    Some((lit(0.0), lit(1.0)))
+}
+
+#[test]
+fn a_point_light_shadows_the_wall_behind_a_blocker_in_each_of_the_six_directions() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for towards in [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::NEG_Y,
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ] {
+            let (Some((open, cast)), Some((bare, bare_cast))) = (
+                point_light_wall(backend, towards, true),
+                point_light_wall(backend, towards, false),
+            ) else {
+                continue;
+            };
+            let (shadowed, stray) = (darkened(&open, &cast), darkened(&bare, &bare_cast));
+            let (was, is) = (luminance(center(&open)), luminance(center(&cast)));
+            println!(
+                "{backend:?}, {towards}: {shadowed} pixels in the ball's shadow, the middle \
+                 {was} -> {is}, {stray} darkened with nothing to block"
+            );
+            assert_eq!(
+                stray, 0,
+                "{backend:?}, {towards}: with nothing between the light and the wall, no pixel \
+                 is shadowed"
+            );
+            assert!(
+                is + 25 < was,
+                "{backend:?}, {towards}: the middle of the wall is in the ball's shadow, {was} -> \
+                 {is}"
+            );
+            assert!(
+                (300..4000).contains(&shadowed),
+                "{backend:?}, {towards}: the shadow is a disc the size of the ball's, {shadowed} \
+                 pixels"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_point_lights_shadow_edge_that_crosses_from_one_face_to_the_next_has_no_step_at_the_seam() {
+    let _gpu = one_at_a_time();
+    const SEAM: u32 = 256;
+    for backend in backends() {
+        // A point light a meter over a floor, and a plate half a meter over it whose straight edge
+        // runs at 45 degrees across x = 0.5: the edge of its shadow runs at 45 degrees across
+        // x = 1, which is where the faces looking down and along +X meet on the floor. The camera
+        // looks straight down at that crossing from two meters, twelve centimetres across, so a
+        // pixel is a quarter of a texel and the filter's soft edge is many pixels wide.
+        let Some(mut app) = new_app(backend, SEAM) else {
+            continue;
+        };
+        let slab = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+        let material = Some(app.registry.spawn((Material {
+            base_color: [0.85, 0.85, 0.85, 1.0],
+            roughness: 0.7,
+            ..Material::default()
+        },)));
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        app.registry.spawn((
+            Transform {
+                translation: [1.0, 1.0, 0.6],
+                // Looking straight down, with +X to the right of the frame.
+                rotation: [-half, 0.0, 0.0, half],
+                scale: [1.0; 3],
+            },
+            Camera {
+                fov_y: 0.06,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        // An eighth of a turn about -Y takes the plate's long side along (1, 0, 1); its edge
+        // passes (0.5, -0.5, 0.3).
+        let turn = (-std::f32::consts::FRAC_PI_8).sin_cos();
+        let across = Vec3::new(-half, 0.0, half);
+        for (translation, rotation, scale) in [
+            ([0.0, -1.05, 0.0], [0.0, 0.0, 0.0, 1.0], [5.0, 0.05, 5.0]),
+            (
+                (Vec3::new(0.5, -0.5, 0.3) + across * 0.5).to_array(),
+                [0.0, turn.0, 0.0, turn.1],
+                [1.5, 0.01, 0.5],
+            ),
+        ] {
+            app.registry.spawn((
+                Transform {
+                    translation,
+                    rotation,
+                    scale,
+                },
+                MeshInstance {
+                    mesh: slab,
+                    material,
+                },
+            ));
+        }
+        app.registry.spawn((
+            Transform::IDENTITY,
+            PointLight {
+                color: [1.0; 3],
+                intensity: 3.0,
+                range: 10.0,
+                ..PointLight::default()
+            },
+        ));
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // The largest step between neighbours along each row, in the columns around the seam
+        // (which the offset off the floor moves a few pixels left of the middle) and in those
+        // well away from it on either side.
+        let middle = SEAM as i64 / 2;
+        let (mut at_seam, mut away) = (0, 0);
+        let (mut darkest, mut lightest) = (u32::MAX, 0);
+        for y in 0..SEAM {
+            for x in 0..SEAM - 1 {
+                let (a, b) = (
+                    luminance(image.pixel(x, y)),
+                    luminance(image.pixel(x + 1, y)),
+                );
+                let step = a.abs_diff(b);
+                match (x as i64 - middle).abs() {
+                    0..24 => at_seam = at_seam.max(step),
+                    40.. => away = away.max(step),
+                    _ => {}
+                }
+                darkest = darkest.min(a);
+                lightest = lightest.max(a);
+            }
+        }
+        println!(
+            "{backend:?}: from {darkest} to {lightest}, the largest step along a row {at_seam} \
+             at the seam and {away} away from it"
+        );
+        assert!(
+            lightest > darkest + 150,
+            "{backend:?}: the frame holds the lit floor and its shadow, {darkest} to {lightest}"
+        );
+        assert!(
+            at_seam <= away + 3,
+            "{backend:?}: the edge crosses the seam with no step larger than the filter's own, \
+             {at_seam} against {away}"
         );
     }
 }
@@ -15894,6 +16147,7 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
                 color: [1.0; 3],
                 intensity: 8.0,
                 range: 2.0,
+                ..PointLight::default()
             },),
         );
         set_shadow_strength(&mut app, 1.0);
@@ -15967,6 +16221,7 @@ fn a_pixel_is_lit_by_the_lights_that_reach_it() {
                     color: [1.0, 0.9, 0.8],
                     intensity: 24.0,
                     range: 1.6,
+                    ..PointLight::default()
                 },),
             );
         }
@@ -16021,6 +16276,7 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
                     color: [1.0, 0.9, 0.8],
                     intensity: 8.0,
                     range: 0.6,
+                    ..PointLight::default()
                 },),
             );
         }
@@ -16100,6 +16356,7 @@ fn twenty_lights_overlapping_in_one_cluster_are_each_walked_once_there() {
                         color: [1.0, 0.9, 0.8],
                         intensity: 1.0,
                         range: 8.0,
+                        ..PointLight::default()
                     },
                 ));
             }
@@ -16110,6 +16367,7 @@ fn twenty_lights_overlapping_in_one_cluster_are_each_walked_once_there() {
                         color: [1.0; 3],
                         intensity: 1.0,
                         range: 1.0,
+                        ..PointLight::default()
                     },
                 ));
             }
@@ -16200,6 +16458,7 @@ fn among_small_lights(
                     color: [0.3 + 0.1 * column as f32, 0.5, 1.0 - 0.1 * row as f32],
                     intensity: 2.0,
                     range: 0.7,
+                    ..PointLight::default()
                 },
             ));
         }
@@ -16336,6 +16595,7 @@ fn a_crowded_cluster_shades_with_all_of_its_lights_whichever_comes_first() {
                         color: [1.0, 0.9, 0.8],
                         intensity,
                         range: 1.2,
+                        ..PointLight::default()
                     },),
                 );
             }
@@ -16455,6 +16715,7 @@ fn depth_slices_separate_lights_that_share_a_tile() {
                 color: [1.0, 0.9, 0.8],
                 intensity: 8.0,
                 range: 0.5,
+                ..PointLight::default()
             },),
         );
     }

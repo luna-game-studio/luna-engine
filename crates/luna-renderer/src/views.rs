@@ -9,6 +9,7 @@ use glam::Vec3;
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
+use crate::shaders::{ATLAS_COLUMNS, POINT_FACE_TILES};
 use crate::{Camera, Decal, DirectionalLight, PointLight, Probe, SpotLight};
 
 #[repr(C)]
@@ -178,8 +179,8 @@ impl LightGpu {
 }
 
 /// A light of an entity: an entity may hold a directional, a point and a spot light.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Kind {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) enum Kind {
     Sun,
     Lamp,
     Cone,
@@ -259,42 +260,62 @@ impl Lights {
             .map(|i| i as u32)
     }
 
-    /// Gives the shadow atlas's tiles to the spots that cast, and writes each record's tile lane.
-    /// `held` is which light holds each tile, kept between frames; `size` how large a light's
-    /// reach looks from the nearest view, `None` when no view sees it. The casters a view sees
-    /// are ranked by that size, the lower entity id of two as large, so neither the order of the
-    /// list nor a light that leaves it decides who casts. The first `held.len()` hold tiles, and
-    /// one that held a tile keeps the same one, so the depth cached in it stays good. Returns how
-    /// many casters a view sees were left without a tile.
+    /// Gives the shadow atlas's tiles to the point and spot lights that cast, and writes each
+    /// record's tile lane. `held` is which light holds each tile, kept between frames; `size` how
+    /// large a light's reach looks from the nearest view, `None` when no view sees it. The casters
+    /// a view sees are ranked by that size, the lower entity id of two as large, so neither the
+    /// order of the list nor a light that leaves it decides who casts. A spot takes one tile and a
+    /// point six, a block of `POINT_FACE_TILES`; down the ranking each caster is in while `held`
+    /// has that many tiles left, a point that then finds no free block is left out, and those
+    /// below it go on taking theirs. One that held tiles keeps the same ones, so the depth cached
+    /// in them stays good. Returns how many casters a view sees were left without tiles.
     pub fn assign_tiles(
         &mut self,
-        held: &mut [Option<Entity>],
+        held: &mut [Option<(Entity, Kind)>],
         size: impl Fn(&LightGpu) -> Option<f32>,
     ) -> u32 {
-        let mut ranked: Vec<(f32, Entity, usize)> = (0..self.gpu.len())
-            .filter(|&i| self.gpu[i].is_spot() && self.gpu[i].casts_shadows())
-            .filter_map(|i| Some((size(&self.gpu[i])?, self.owners[i].0, i)))
+        let mut ranked: Vec<(f32, (Entity, Kind), usize)> = (0..self.gpu.len())
+            .filter(|&i| !self.gpu[i].is_directional() && self.gpu[i].casts_shadows())
+            .filter_map(|i| Some((size(&self.gpu[i])?, self.owners[i], i)))
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let left_out = ranked.len().saturating_sub(held.len()) as u32;
-        ranked.truncate(held.len());
-        for holder in held.iter_mut() {
-            if holder.is_some_and(|e| ranked.iter().all(|r| r.1 != e)) {
-                *holder = None;
-            }
-        }
-        let mut lanes = vec![0.0; self.gpu.len()];
-        for &(_, light, i) in &ranked {
-            let tile = match held.iter().position(|h| *h == Some(light)) {
-                Some(tile) => tile,
-                None => {
-                    // As many casters as tiles at most, so a tile is free.
-                    let tile = held.iter().position(Option::is_none).unwrap();
-                    held[tile] = Some(light);
-                    tile
+        let point = |i: usize| !self.gpu[i].is_spot();
+        // Points that found no free block: the ranking is walked again without them.
+        let mut blocked = vec![];
+        let (chosen, next) = 'walk: loop {
+            let mut room = held.len();
+            let mut chosen = vec![];
+            for r in ranked.iter().filter(|r| !blocked.contains(&r.1)) {
+                let need = if point(r.2) {
+                    POINT_FACE_TILES.len()
+                } else {
+                    1
+                };
+                if need <= room {
+                    room -= need;
+                    chosen.push(*r);
                 }
-            };
-            lanes[i] = tile as f32 + 1.0;
+            }
+            let mut next = held.to_vec();
+            for holder in next.iter_mut() {
+                if holder.is_some_and(|h| chosen.iter().all(|r| r.1 != h)) {
+                    *holder = None;
+                }
+            }
+            for r in &chosen {
+                if !next.contains(&Some(r.1)) && !take_tiles(&mut next, r.1, point(r.2)) {
+                    blocked.push(r.1);
+                    continue 'walk;
+                }
+            }
+            break (chosen, next);
+        };
+        held.copy_from_slice(&next);
+        let mut lanes = vec![0.0; self.gpu.len()];
+        for &(_, light, i) in &chosen {
+            // A point's block is named by its first tile, the lowest.
+            let first = held.iter().position(|h| *h == Some(light)).unwrap();
+            lanes[i] = first as f32 + 1.0;
         }
         for (i, lane) in lanes.into_iter().enumerate() {
             if self.gpu[i].shadow[3] != lane {
@@ -302,7 +323,7 @@ impl Lights {
                 self.dirty.push(i as u32);
             }
         }
-        left_out
+        (ranked.len() - chosen.len()) as u32
     }
 
     fn swap(&mut self, i: u32, j: u32) {
@@ -315,6 +336,41 @@ impl Lights {
         self.index.insert(self.owners[j as usize], j);
         self.dirty.extend([i, j]);
     }
+}
+
+/// Puts `light` into free tiles of `held`, false when it finds none: a point light into a block of
+/// `POINT_FACE_TILES`, the one furthest right that is free, and a spot into one tile, from the
+/// atlas's first column and then its last before the ones between, so the spots leave a point's
+/// block room. shortcut: holders never move, so spots left in both outer columns keep a point out
+/// while six tiles are free; move a spot's tile when scenes show it.
+fn take_tiles(held: &mut [Option<(Entity, Kind)>], light: (Entity, Kind), point: bool) -> bool {
+    let columns = ATLAS_COLUMNS as usize;
+    let free = |held: &[Option<(Entity, Kind)>], t: usize| held.get(t).is_some_and(Option::is_none);
+    let tiles: Vec<usize> = match point {
+        true => match (0..=columns - 3)
+            .rev()
+            .find(|&first| POINT_FACE_TILES.iter().all(|o| free(held, first + o)))
+        {
+            Some(first) => POINT_FACE_TILES.iter().map(|o| first + o).collect(),
+            None => return false,
+        },
+        false => {
+            let mut order: Vec<usize> = (0..held.len()).collect();
+            order.sort_by_key(|t| match t % columns {
+                0 => 0,
+                c if c == columns - 1 => 1,
+                c => 1 + c,
+            });
+            match order.into_iter().find(|&t| free(held, t)) {
+                Some(t) => vec![t],
+                None => return false,
+            }
+        }
+    };
+    for t in tiles {
+        held[t] = Some(light);
+    }
+    true
 }
 
 /// The renderer's copy of the Registry's cameras, by entity.
@@ -426,13 +482,17 @@ impl SceneLights {
         });
         self.lights.set((e, Kind::Sun), sun);
         let lamp = registry.get::<PointLight>(e).filter(|_| visible);
-        let lamp = lamp.zip(pose()).map(|(l, t)| LightGpu {
-            position: Vec3::from_array(t.translation).extend(1.0).to_array(),
-            color: (Vec3::from_array(l.color) * l.intensity)
-                .extend(l.range.max(1e-3))
-                .to_array(),
-            cone: [0.0; 4],
-            shadow: [0.0; 4],
+        let lamp = lamp.zip(pose()).map(|(l, t)| {
+            let [strength, bias] =
+                LightGpu::shadow_of(l.cast_shadows, l.shadow_strength, l.shadow_bias);
+            LightGpu {
+                position: Vec3::from_array(t.translation).extend(1.0).to_array(),
+                color: (Vec3::from_array(l.color) * l.intensity)
+                    .extend(l.range.max(1e-3))
+                    .to_array(),
+                cone: [0.0; 4],
+                shadow: [strength, bias, 0.0, 0.0],
+            }
         });
         self.lights.set((e, Kind::Lamp), lamp);
         // The cone's direction is the way it travels, and its two angles reach the shader as
@@ -564,10 +624,34 @@ mod tests {
         (l.position[0] >= 0.0).then_some(l.position[0])
     }
 
+    /// A point light marked `x` whose reach looks `x` large from the nearest view, casting or not.
+    fn lamp(x: f32, casts: bool) -> Option<LightGpu> {
+        Some(LightGpu {
+            position: [x, 0.0, 0.0, 1.0],
+            ..sun(x, 1.0, casts).unwrap()
+        })
+    }
+
     /// The tile the spot of entity `owner` holds, as its record says.
     fn tile(l: &Lights, owner: u64) -> Option<usize> {
-        let lane = l.gpu()[l.index[&(e(owner), Kind::Cone)] as usize].shadow[3];
+        lane(l, owner, Kind::Cone)
+    }
+
+    /// The first tile the light of entity `owner` holds, as its record says.
+    fn lane(l: &Lights, owner: u64, kind: Kind) -> Option<usize> {
+        let lane = l.gpu()[l.index[&(e(owner), kind)] as usize].shadow[3];
         (lane > 0.0).then(|| lane as usize - 1)
+    }
+
+    /// The tiles the point light of entity `owner` holds, which its record names by the first.
+    fn block(l: &Lights, held: &[Option<(Entity, Kind)>], owner: u64) -> Vec<usize> {
+        let tiles: Vec<usize> = (0..held.len())
+            .filter(|&t| held[t] == Some((e(owner), Kind::Lamp)))
+            .collect();
+        if let Some(&first) = tiles.first() {
+            assert_eq!(lane(l, owner, Kind::Lamp), Some(first));
+        }
+        tiles
     }
 
     #[test]
@@ -579,7 +663,7 @@ mod tests {
             [4, 1, 7, 2, 6, 3, 5],
         ] {
             let mut l = Lights::default();
-            l.set((e(9), Kind::Lamp), light(false, 9.0));
+            l.set((e(9), Kind::Lamp), lamp(9.0, false));
             for i in order {
                 // 1 casts none and 2 is in no view; 3 and 4 look as large, 5, 6 and 7 larger.
                 let light = match i {
@@ -617,7 +701,7 @@ mod tests {
                 "{order:?}: a lamp holds no tile"
             );
             for (t, holder) in held.iter().enumerate() {
-                let i = holder.unwrap().to_bits() & 0xffff_ffff;
+                let i = holder.unwrap().0.to_bits() & 0xffff_ffff;
                 assert_eq!(tile(&l, i), Some(t), "{order:?}");
             }
             found.push(tiles);
@@ -628,7 +712,7 @@ mod tests {
     #[test]
     fn a_caster_keeps_its_tile_while_other_lights_come_and_go() {
         let mut l = Lights::default();
-        l.set((e(8), Kind::Lamp), light(false, 8.0));
+        l.set((e(8), Kind::Lamp), lamp(8.0, false));
         for i in 1..=5u64 {
             l.set((e(i), Kind::Cone), spot(i as f32, true));
         }
@@ -658,6 +742,85 @@ mod tests {
         // Moving a light's record keeps the tile it holds.
         l.set((e(4), Kind::Cone), spot(4.5, true));
         assert_eq!(tile(&l, 4), before[3]);
+    }
+
+    #[test]
+    fn a_point_light_keeps_its_block_of_six_tiles_while_spots_come_and_go() {
+        let mut l = Lights::default();
+        let mut held = [None; 8];
+        l.set((e(1), Kind::Lamp), lamp(5.0, true));
+        l.set((e(2), Kind::Cone), spot(3.0, true));
+        assert_eq!(l.assign_tiles(&mut held, size), 0);
+        let first = block(&l, &held, 1)[0];
+        // Three tiles across and two down.
+        let tiles = [0, 1, 2, 4, 5, 6].map(|t| first + t);
+        assert_eq!(block(&l, &held, 1), tiles);
+        // One point and two spots fill the atlas; a third spot that ranks below them is left out.
+        l.set((e(3), Kind::Cone), spot(2.0, true));
+        l.set((e(4), Kind::Cone), spot(1.0, true));
+        assert_eq!(l.assign_tiles(&mut held, size), 1);
+        let spots = (tile(&l, 2), tile(&l, 3));
+        assert!(spots.0.is_some() && spots.1.is_some(), "{held:?}");
+        assert_eq!(tile(&l, 4), None);
+        assert_eq!(block(&l, &held, 1), tiles);
+        // A spot that ranks above the point takes the lowest spot's tile; the point keeps its
+        // block.
+        l.set((e(5), Kind::Cone), spot(6.0, true));
+        assert_eq!(l.assign_tiles(&mut held, size), 2);
+        assert_eq!(tile(&l, 5), spots.1);
+        assert_eq!((tile(&l, 2), tile(&l, 3)), (spots.0, None));
+        assert_eq!(block(&l, &held, 1), tiles);
+        // A holder stops casting: the largest spot left out takes its tile.
+        l.set((e(2), Kind::Cone), spot(3.0, false));
+        assert_eq!(l.assign_tiles(&mut held, size), 1);
+        assert_eq!(tile(&l, 3), spots.0);
+        assert_eq!(block(&l, &held, 1), tiles);
+        // Nothing changed: no record is written.
+        l.take_dirty();
+        assert_eq!(l.assign_tiles(&mut held, size), 1);
+        assert!(l.take_dirty().is_empty());
+    }
+
+    #[test]
+    fn a_point_light_that_finds_no_block_is_left_out_and_the_spots_below_it_take_tiles() {
+        let mut l = Lights::default();
+        let mut held = [None; 8];
+        // Two points rank above three spots: the first takes a block, the second finds six tiles
+        // too many for what is left, and the spots below it take the two that are.
+        l.set((e(1), Kind::Lamp), lamp(9.0, true));
+        l.set((e(2), Kind::Lamp), lamp(8.0, true));
+        for i in 3..=5u64 {
+            l.set((e(i), Kind::Cone), spot(i as f32 - 2.0, true));
+        }
+        assert_eq!(l.assign_tiles(&mut held, size), 2);
+        assert_eq!(block(&l, &held, 1).len(), 6);
+        assert!(block(&l, &held, 2).is_empty());
+        assert_eq!(lane(&l, 2, Kind::Lamp), None);
+        assert!(tile(&l, 4).is_some() && tile(&l, 5).is_some());
+        assert_eq!(tile(&l, 3), None);
+        // The points go, and spots hold tiles in both outer columns of the atlas: six tiles are
+        // free, but no three across and two down.
+        l.set((e(1), Kind::Lamp), None);
+        l.set((e(2), Kind::Lamp), None);
+        for i in 6..=7u64 {
+            l.set((e(i), Kind::Cone), spot(i as f32 - 2.0, true));
+        }
+        assert_eq!(l.assign_tiles(&mut held, size), 0);
+        for i in [3, 4, 6] {
+            l.set((e(i), Kind::Cone), None);
+        }
+        assert_eq!(l.assign_tiles(&mut held, size), 0);
+        let columns: Vec<usize> = [5, 7].map(|i| tile(&l, i).unwrap() % 4).into();
+        assert!(columns.contains(&0) && columns.contains(&3), "{held:?}");
+        // A point that ranks above them all finds no block: it is left out, counted, and a spot
+        // that ranks below it still takes a tile; the holders keep theirs.
+        let before = [5, 7].map(|i| tile(&l, i));
+        l.set((e(8), Kind::Lamp), lamp(9.0, true));
+        l.set((e(9), Kind::Cone), spot(0.5, true));
+        assert_eq!(l.assign_tiles(&mut held, size), 1);
+        assert!(block(&l, &held, 8).is_empty());
+        assert!(tile(&l, 9).is_some());
+        assert_eq!([5, 7].map(|i| tile(&l, i)), before);
     }
 }
 

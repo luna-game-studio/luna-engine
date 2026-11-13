@@ -4959,6 +4959,20 @@ fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
 pub(crate) const ATLAS_TILE: u32 = 1024;
 pub(crate) const ATLAS_COLUMNS: u32 = 4;
 pub(crate) const ATLAS_ROWS: u32 = 2;
+/// Where a point light's six faces lie from the first tile of its block, three across and two
+/// down: the faces looking down +X, -X, +Y, -Y, +Z and -Z.
+pub(crate) const POINT_FACE_TILES: [usize; 6] = {
+    let c = ATLAS_COLUMNS as usize;
+    [0, 1, 2, c, c + 1, c + 2]
+};
+/// The tangent of half the field of view a point light's face is drawn with: a quarter turn and
+/// `POINT_FACE_GUARD` texels more on every side, so the filter's taps around any direction the face
+/// is chosen for lie inside its own tile.
+pub(crate) const POINT_FACE_TAN: f32 =
+    ATLAS_TILE as f32 / (ATLAS_TILE - 2 * POINT_FACE_GUARD) as f32;
+/// Texels drawn past each edge of a point light's face: the filter reads two beyond the texel a
+/// surface falls in.
+const POINT_FACE_GUARD: u32 = 4;
 
 /// The shadow atlas at portable binding `binding`, and the lookup of a local light in the tile it
 /// holds. The pass binds the light list as `lights`.
@@ -4968,38 +4982,62 @@ fn local_shadows(binding: usize) -> String {
 
 const ATLAS_TILE: i32 = @TILE@;
 const ATLAS_COLUMNS: i32 = @COLUMNS@;
+const POINT_FACE_TAN: f32 = @FACE_TAN@;
 
 // The share of light `index` reaching `position`, from the texels around it in the tile the light
-// holds: the cascades' 4 x 4 filter, in the light's own projection, whose field of view is its
-// cone. A light that holds no tile arrives whole.
+// holds: the cascades' 4 x 4 filter, in the light's own projection, whose field of view is a
+// spot's cone or a point light's face. A light that holds no tile arrives whole.
 fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     let light = lights[index];
-    let tile = i32(light.shadow.w) - 1;
+    var tile = i32(light.shadow.w) - 1;
     let strength = clamp(light.shadow.x, 0.0, 1.0);
     if tile < 0 || strength <= 0.0 || textureDimensions(shadow_atlas).x < 2u {
         return 1.0;
     }
-    // The frame the tile was drawn in, built from the record as the renderer builds it: down the
-    // cone's axis, half the field of view its outer angle, never more than eighty degrees.
-    let forward = light.cone.xyz;
+    // The frame the tile was drawn in, built from the record as the renderer builds it: a spot's
+    // down the cone's axis, half the field of view its outer angle, never more than eighty
+    // degrees; a point light's down the axis of the face the surface lies in.
+    let point = light.position.w < 1.5;
+    let d = position - light.position.xyz;
+    var forward = light.cone.xyz;
+    var tan_half = tan(clamp(acos(clamp(light.cone.w, -1.0, 1.0)), 0.005, radians(80.0)));
+    // A texel of the tile is as wide as the view is where the surface stands, so the offsets that
+    // keep the surface out of its own shadow are taken at its distance from the light: taken at
+    // the end of the range they would hide the shadow of anything thin and near.
+    var along = max(dot(d, forward), 0.0);
+    if point {
+        tan_half = POINT_FACE_TAN;
+        along = max(max(abs(d.x), abs(d.y)), abs(d.z));
+    }
+    let reach = max(light.color.w, 0.1);
+    let texel = 2.0 * tan_half / f32(ATLAS_TILE) * along;
+    // The tile's casters are cut to the light's level of detail and this surface to the eye's,
+    // which may be coarser: a coarser cut of a rounded surface lies inside the finer one by up to
+    // the error the eye's cut allows here, so the surface is moved out by that much as well.
+    let slack = view.viewport.w * max(length(position - view.eye.xyz), view.eye.w) / view.viewport.z;
+    let p = d + (1.5 * texel + slack) * n;
+    // A point light's face is the dominant axis of the moved point, its tile that face's place in
+    // the block.
+    if point {
+        let a = abs(p);
+        var axis = 2;
+        if a.x >= a.y && a.x >= a.z {
+            axis = 0;
+        } else if a.y >= a.z {
+            axis = 1;
+        }
+        let positive = p[axis] >= 0.0;
+        forward = vec3f(0.0);
+        forward[axis] = select(-1.0, 1.0, positive);
+        let face = 2 * axis + select(1, 0, positive);
+        tile += face % 3 + face / 3 * ATLAS_COLUMNS;
+    }
     var hint = vec3f(0.0, 1.0, 0.0);
     if abs(forward.y) > 0.99 {
         hint = vec3f(0.0, 0.0, 1.0);
     }
     let right = normalize(cross(forward, hint));
     let up = cross(right, forward);
-    let tan_half = tan(clamp(acos(clamp(light.cone.w, -1.0, 1.0)), 0.005, radians(80.0)));
-    let reach = max(light.color.w, 0.1);
-    // A texel of the tile is as wide as the cone is where the surface stands, so the offsets that
-    // keep the surface out of its own shadow are taken at its distance from the light: taken at
-    // the end of the range they would hide the shadow of anything thin and near.
-    let along = max(dot(position - light.position.xyz, forward), 0.0);
-    let texel = 2.0 * tan_half / f32(ATLAS_TILE) * along;
-    // The tile's casters are cut to the light's level of detail and this surface to the eye's,
-    // which may be coarser: a coarser cut of a rounded surface lies inside the finer one by up to
-    // the error the eye's cut allows here, so the surface is moved out by that much as well.
-    let slack = view.viewport.w * max(length(position - view.eye.xyz), view.eye.w) / view.viewport.z;
-    let p = position + (1.5 * texel + slack) * n - light.position.xyz;
     let ahead = dot(p, forward);
     // Behind the light there is nothing to read.
     if ahead <= 0.0 {
@@ -5040,6 +5078,7 @@ fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     .replace("@BINDING@", &binding.to_string())
     .replace("@TILE@", &ATLAS_TILE.to_string())
     .replace("@COLUMNS@", &ATLAS_COLUMNS.to_string())
+    .replace("@FACE_TAN@", &format!("{POINT_FACE_TAN:?}"))
 }
 
 const ORDER_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, ORDER_TRANSPARENT];

@@ -1651,6 +1651,8 @@ fn more_casters_than_tiles_keep_their_tiles_and_the_rest_are_counted() {
             color: [1.0; 3],
             intensity: 1.0,
             range: 5.0,
+            cast_shadows: false,
+            ..PointLight::default()
         },
     ));
     app.update();
@@ -1658,6 +1660,33 @@ fn more_casters_than_tiles_keep_their_tiles_and_the_rest_are_counted() {
     app.registry.despawn(lamp);
     app.update();
     assert_eq!(tiles(&mut app), (8, 0, 2));
+}
+
+#[test]
+fn a_point_light_draws_a_block_of_six_tiles_and_two_spots_fit_beside_it() {
+    let mut app = scene();
+    let lamp = app.registry.spawn((
+        Transform::from_translation([0.0, 1.5, 1.0]),
+        PointLight {
+            intensity: 10.0,
+            ..PointLight::default()
+        },
+    ));
+    app.update();
+    assert_eq!(tiles(&mut app), (6, 6, 0), "a face a tile, drawn");
+    assert_eq!(passes_named(&mut app, "tile_cluster_cull"), 6);
+    spot(&mut app, [-1.0, 1.0, 1.0]);
+    spot(&mut app, [1.0, 1.0, 1.0]);
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 2, 0), "the point keeps its six");
+    // Further from the camera than the rest, so it ranks last: no tile is left for it.
+    spot(&mut app, [0.0, 1.0, -4.0]);
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 0, 1));
+    // The point light moves: its six faces are drawn again, and nothing else.
+    app.registry.get_mut::<Transform>(lamp).unwrap().translation[1] = 1.6;
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 6, 1));
 }
 
 #[test]

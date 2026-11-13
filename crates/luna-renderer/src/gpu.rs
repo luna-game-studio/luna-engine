@@ -2377,16 +2377,17 @@ const ATLAS_TILES: usize = (shaders::ATLAS_COLUMNS * shaders::ATLAS_ROWS) as usi
 
 /// The local lights' shadow atlas: one depth texture of the renderer's, which every view of a frame
 /// reads, cut into tiles of `ATLAS_TILE` texels a side, `ATLAS_COLUMNS` across and `ATLAS_ROWS`
-/// down. Each shadow-casting spot a view sees holds a tile while it ranks inside the budget and
-/// keeps the same tile (`Lights::assign_tiles`), so what is drawn into a tile is kept between
-/// frames and drawn again only when what it was drawn from changed.
+/// down. Each shadow-casting spot a view sees holds a tile, and each point light a block of six,
+/// while it ranks inside the budget, and keeps the same tiles (`Lights::assign_tiles`), so what is
+/// drawn into a tile is kept between frames and drawn again only when what it was drawn from
+/// changed.
 struct ShadowAtlas {
     /// Held while a light holds a tile.
     texture: Option<TextureHandle>,
     /// Whether the texture was made this frame, so it holds nothing yet.
     fresh: bool,
-    /// The light holding each tile.
-    holders: [Option<Entity>; ATLAS_TILES],
+    /// The light holding each tile: a point light holds the six of its block.
+    holders: [Option<(Entity, crate::views::Kind)>; ATLAS_TILES],
     /// Each tile's view block, which its cull chain and its draw read, and what the tile was drawn
     /// with; none for a tile that holds nothing.
     views: Vec<(GpuBuffer, Option<ViewGpu>)>,
@@ -2466,15 +2467,19 @@ impl ShadowAtlas {
         // shortcut: any geometry written redraws every held tile; test what was written against
         // each tile's frustum when scenes with many tiles and moving objects show the cost.
         for light in lights.iter().filter(|l| l.shadow[3] > 0.0) {
-            let tile = light.shadow[3] as usize - 1;
-            let block = tile_view(light, template);
-            let (buffer, drawn) = &mut self.views[tile];
-            if geometry_changed || *drawn != Some(block) {
-                self.redraw.push(tile);
-            }
-            if *drawn != Some(block) {
-                buffer.write(device, bytemuck::bytes_of(&block))?;
-                *drawn = Some(block);
+            let first = light.shadow[3] as usize - 1;
+            let faces = if light.is_spot() { 1 } else { 6 };
+            for (face, offset) in shaders::POINT_FACE_TILES[..faces].iter().enumerate() {
+                let tile = first + offset;
+                let block = tile_view(light, face, template);
+                let (buffer, drawn) = &mut self.views[tile];
+                if geometry_changed || *drawn != Some(block) {
+                    self.redraw.push(tile);
+                }
+                if *drawn != Some(block) {
+                    buffer.write(device, bytemuck::bytes_of(&block))?;
+                    *drawn = Some(block);
+                }
             }
         }
         self.redraw.sort_unstable();
@@ -2496,11 +2501,13 @@ impl ShadowAtlas {
     }
 }
 
-/// The view block a spot's tile is drawn with, and its casters culled with: the light's projection
-/// and the planes of its frustum, out to its range; its level of detail cut from the light, for a
-/// tile's texels across its field of view; the sun's chain's switches, budgets and lists.
-fn tile_view(light: &LightGpu, template: &ViewGpu) -> ViewGpu {
-    let projection = spot_shadow_matrix(light);
+/// The view block a local light's tile `face` is drawn with, and its casters culled with: the
+/// light's projection and the planes of its frustum, out to its range; its level of detail cut
+/// from the light, for a tile's texels across its field of view; the sun's chain's switches,
+/// budgets and lists.
+fn tile_view(light: &LightGpu, face: usize, template: &ViewGpu) -> ViewGpu {
+    let (forward, tan_half) = shadow_face(light, face);
+    let projection = shadow_face_matrix(light, forward, tan_half);
     let tile = shaders::ATLAS_TILE as f32;
     ViewGpu {
         clip_from_world: projection.to_cols_array(),
@@ -2511,12 +2518,7 @@ fn tile_view(light: &LightGpu, template: &ViewGpu) -> ViewGpu {
             light.position[2],
             SPOT_NEAR,
         ],
-        viewport: [
-            tile,
-            tile,
-            tile / (2.0 * spot_shadow_half_angle(light).tan()),
-            template.viewport[3],
-        ],
+        viewport: [tile, tile, tile / (2.0 * tan_half), template.viewport[3]],
         tile_reach: light.color[3].max(0.1),
         ..*template
     }
@@ -3082,17 +3084,33 @@ fn spot_shadow_half_angle(light: &LightGpu) -> f32 {
     half.clamp(0.005, 80f32.to_radians())
 }
 
-/// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
-/// light reaches is what the map covers, up to the widest view a map is drawn with.
-fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
-    let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]).normalize_or(Vec3::NEG_Z);
+/// The direction a local light's tile `face` looks down and the tangent of half its field of
+/// view. A spot's one tile looks down its cone, which is the field of view, so what the light
+/// reaches is what the tile covers, up to the widest view a tile is drawn with. A point light's six
+/// look down the axes in the order of `POINT_FACE_TILES`, each a quarter turn wide and a little
+/// more: the filter's texels past a face's edge are in its own tile.
+fn shadow_face(light: &LightGpu, face: usize) -> (Vec3, f32) {
+    if light.is_spot() {
+        let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]);
+        return (
+            dir.normalize_or(Vec3::NEG_Z),
+            spot_shadow_half_angle(light).tan(),
+        );
+    }
+    let mut axis = Vec3::ZERO;
+    axis[face / 2] = if face % 2 == 0 { 1.0 } else { -1.0 };
+    (axis, shaders::POINT_FACE_TAN)
+}
+
+/// The projection a local light's tile draws with: from the light, looking down `forward`, with
+/// `tan_half` the tangent of half its field of view, out to the light's range.
+fn shadow_face_matrix(light: &LightGpu, forward: Vec3, tan_half: f32) -> Mat4 {
     let eye = Vec3::new(light.position[0], light.position[1], light.position[2]);
-    let fov = 2.0 * spot_shadow_half_angle(light);
-    let hint = match dir.y.abs() > 0.99 {
+    let fov = 2.0 * tan_half.atan();
+    let hint = match forward.y.abs() > 0.99 {
         true => Vec3::Z,
         false => Vec3::Y,
     };
-    let forward = dir;
     let right = forward.cross(hint).normalize_or(Vec3::X);
     let up = right.cross(forward);
     let view = Mat4::from_cols_array_2d(&[
@@ -5168,9 +5186,9 @@ impl Gpu {
             cluster_capacity += n * mesh.cluster_count;
         }
 
-        // The shadow atlas's tiles go to the spots that cast and that a view sees, by how large
-        // their reach looks from the nearest such view, before the lights are written: a record
-        // carries the tile its light holds.
+        // The shadow atlas's tiles go to the local lights that cast and that a view sees, by how
+        // large their reach looks from the nearest such view, before the lights are written: a
+        // record carries the first tile its light holds.
         let eyes: Vec<Vec3> = (wanted.iter().map(|(_, t, ..)| t))
             .chain([&cam_t])
             .map(|t| t.to_scale_rotation_translation().2)
@@ -8629,6 +8647,12 @@ mod spot_projection_tests {
             cone: [-2.0, 0.0, -1.0, 0.5f32.cos()],
             shadow: [1.0, 0.0, 1.0, 0.0],
         }
+    }
+
+    /// The projection the spot's one tile draws with.
+    fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
+        let (forward, tan_half) = shadow_face(light, 0);
+        shadow_face_matrix(light, forward, tan_half)
     }
 
     fn ndc(m: &Mat4, p: Vec3) -> (f32, f32, f32) {

@@ -79,6 +79,8 @@ fn scene(instances: u32, lights: u32) -> (App, Scene) {
                     color: [1.0; 3],
                     intensity: 5.0,
                     range: 4.0,
+                    cast_shadows: false,
+                    ..PointLight::default()
                 },
             ))
         })
@@ -152,6 +154,8 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
             color: [1.0; 3],
             intensity: 1.0,
             range: 1.0,
+            cast_shadows: false,
+            ..PointLight::default()
         },
     ));
     app.update();
