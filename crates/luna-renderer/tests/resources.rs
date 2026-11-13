@@ -112,7 +112,8 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
 fn the_ram_chain_is_a_resource_too() {
     let mut app = app();
     no_idle_eviction(&mut app);
-    texture(&mut app, 4, 4);
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
     app.update();
     let s = app.invoke("resource.stats", json!({})).unwrap();
     // A 4 x 4 RGBA8 chain is 4*4*4 + 2*2*4 + 1*1*4 bytes.
@@ -175,7 +176,8 @@ fn a_chain_uploaded_long_after_the_resource_module_loaded_is_not_idle_at_once() 
         .get_mut::<ResourceSettings>(singleton)
         .unwrap()
         .idle_ms = 250;
-    texture(&mut app, 4, 4);
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
     app.update();
     app.update();
     let s = app.invoke("resource.stats", json!({})).unwrap();
@@ -209,15 +211,44 @@ fn a_shortened_idle_time_shortens_the_wait_for_the_next_sweep() {
 }
 
 #[test]
-fn a_texture_no_material_names_is_left_to_its_consumer() {
+fn a_texture_is_uploaded_when_a_material_first_names_it() {
     let mut app = app();
-    texture(&mut app, 4, 4);
+    no_idle_eviction(&mut app);
+    // An image only the UI shows, or one waiting for its material, holds nothing here.
+    let tex = texture(&mut app, 4, 4);
     app.update();
-    settle(&mut app);
-    settle(&mut app);
     let s = stats(&mut app);
-    assert_eq!(s["texture_evicted"], 0, "{s}");
-    assert!(s["texture_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(s["texture_uploads"], 0, "{s}");
+    assert_eq!(s["texture_bytes"], 0, "{s}");
+    assert_eq!(app.invoke("resource.stats", json!({})).unwrap()["ram"]["entries"], 0);
+
+    let mat = material(&mut app, None);
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 0);
+    app.registry
+        .get_mut::<Material>(mat)
+        .unwrap()
+        .base_color_tex = Some(tex);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_uploads"], 1, "{s}");
+    assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
+}
+
+#[test]
+fn texels_that_arrive_after_a_material_named_their_texture_are_uploaded() {
+    let mut app = app();
+    let tex = app.registry.spawn((luna_renderer::Texture {
+        width: 2,
+        height: 2,
+    },));
+    material(&mut app, Some(tex));
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 0);
+    let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
+    app.registry.set_blob(tex, blob, vec![9; 16]);
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 1);
 }
 
 #[test]
@@ -362,7 +393,8 @@ fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
     assert_eq!(s["texture_evicted"], 1, "{s}");
     assert_eq!(s["texture_bytes"], 4 * BIG, "{s}");
 
-    // Its chain is still in RAM when the entity gets a 2 x 2 image.
+    // Its chain is still in RAM when the entity gets a 2 x 2 image and a material names it
+    // again.
     let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
     app.registry.insert(
         tex,
@@ -372,6 +404,7 @@ fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
         },),
     );
     app.registry.set_blob(tex, blob, vec![9; 16]);
+    material(&mut app, Some(tex));
     app.update();
 
     let s = stats(&mut app);
@@ -394,7 +427,8 @@ fn without_the_resource_module_the_renderer_still_draws_and_accounts() {
         ..RendererConfig::default()
     }))
     .unwrap();
-    texture(&mut app, 4, 4);
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
     app.update();
     let s = stats(&mut app);
     assert_eq!(s["textures"], 1);

@@ -1146,6 +1146,33 @@ fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
 }
 
 #[test]
+fn a_render_target_is_copied_for_materials_only_once_one_names_it() {
+    let mut app = scene();
+    let target = app.registry.spawn((GpuTexture {
+        width: 32,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.update();
+    let copied = |app: &mut App| live_passes(app).iter().any(|p| p == "material_layers");
+    assert!(!copied(&mut app), "no material samples it");
+    app.registry.spawn((Material {
+        base_color_tex: Some(target),
+        ..Material::default()
+    },));
+    app.update();
+    assert!(copied(&mut app), "a material samples it");
+}
+
+#[test]
 fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     let mut app = scene();
     let fx = post_fx(&mut app);

@@ -3013,8 +3013,6 @@ pub(crate) struct Gpu {
     /// Material textures resident in the VRAM cache and the references live materials pin.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
-    /// Textures a material has named at least once: only these the policy evicts.
-    known_material_textures: HashSet<Entity>,
     /// Textures whose texels include transparency, so a material naming one is see-through.
     textures_with_alpha: HashSet<Entity>,
     started: luna_platform::Instant,
@@ -3153,7 +3151,6 @@ impl Gpu {
             texture_logs: ChangeFeed::default(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
-            known_material_textures: HashSet::new(),
             textures_with_alpha: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
@@ -3420,10 +3417,10 @@ impl Gpu {
             .sum()
     }
 
-    /// Gives each `Texture` entity with valid texels a texture index and uploads them into the
-    /// resource cache: bindless, each into its own mipmapped texture at its index of the material
-    /// array; portable, the array texture is rebuilt by [`Gpu::sync_assets`] from the texels.
-    /// Changed or removed textures are freed first. Returns whether anything changed.
+    /// Frees the textures whose `Texture`, texels or `GpuTexture` changed or are gone. A texture
+    /// gets its index, and its texels their upload, when the row of a material that names it is
+    /// written: an image no material names holds nothing here. Returns whether material rows
+    /// have to be looked at again.
     fn sync_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let (texture, blob) = (
             registry.register::<Texture>(),
@@ -3459,24 +3456,16 @@ impl Gpu {
             // reused, whether or not the texture is on the GPU now.
             Self::forget_ram(&ram, e);
             if render_target(registry, e) {
-                // Drawn on the GPU: bound or copied into its layer every frame.
-                if self.texture_slots.get(e).is_none() {
-                    self.texture_slots.insert(e);
-                    any = true;
-                }
+                // Drawn on the GPU: one that has an index is bound or copied into its layer
+                // every frame, whatever changed about it.
+                any |= self.texture_slots.get(e).is_none();
                 continue;
             }
-            let texels = texels(registry, e, blob);
             let resident = self.texture_slots.get(e).is_some() || self.textures.find(&e).is_some();
             if resident {
                 self.free_texture(e)?;
-                any = true;
             }
-            let Some((width, height, rgba)) = texels else {
-                continue;
-            };
-            self.upload_texture(registry, e, width, height, rgba)?;
-            any = true;
+            any |= resident || texels(registry, e, blob).is_some();
         }
         Ok(any)
     }
@@ -3615,7 +3604,8 @@ impl Gpu {
         }
     }
 
-    /// Makes the material textures `e` names resident, uploading an evicted texture from its
+    /// Makes `textures`, which a material names, resident: a render target gets its index, any
+    /// other texture not in the cache (never named before, or evicted) is uploaded from its
     /// blob. Returns whether anything was uploaded.
     fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<bool> {
         if textures.is_empty() {
@@ -3646,10 +3636,9 @@ impl Gpu {
         Ok(uploaded)
     }
 
-    /// Once per idle interval, pins the textures live materials name, releases the rest, and
-    /// evicts unpinned textures by the resource policy. Textures no material ever named (UI
-    /// images and render targets) stay out of the policy. Returns whether a texture was freed,
-    /// which makes material rows and the portable array stale.
+    /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
+    /// and evicts unpinned textures by the resource policy. Returns whether a texture was freed,
+    /// which makes material rows stale.
     fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms(registry);
@@ -3672,7 +3661,6 @@ impl Gpu {
             self.texture_refs.remove(&e);
         }
         for &e in &used {
-            self.known_material_textures.insert(e);
             if self.texture_refs.contains_key(&e) {
                 continue;
             }
@@ -3682,14 +3670,7 @@ impl Gpu {
                 self.texture_refs.insert(e, r);
             }
         }
-        // A texture that is gone is no material's any more.
-        self.known_material_textures
-            .retain(|e| registry.contains(*e));
-        // Textures that are not a material's are outside the policy while they live: their
-        // consumers (the UI's images, render targets) decide when they go.
-        let named = &self.known_material_textures;
-        let keep = |_: luna_resource::ResourceRef, e: &Entity| !named.contains(e);
-        let evicted = self.textures.sweep_where(now, keep);
+        let evicted = self.textures.sweep(now);
         if evicted.is_empty() {
             return Ok(false);
         }
@@ -3909,7 +3890,6 @@ impl Gpu {
         let mut uploaded = false;
         for e in needed {
             uploaded |= self.ensure_textures(registry, &[e])?;
-            self.known_material_textures.insert(e);
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
