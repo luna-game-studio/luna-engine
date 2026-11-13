@@ -561,8 +561,10 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   its own, the resolve averages it, and `ssr_add` adds it to the lit image. Separating them is what
   lets `DebugView::Reflections` show the buffer directly and what the resolve works on without
   touching the image.
-- **What it falls back to.** A ray that leaves the screen or finds nothing reads the sky in its
-  own direction. The roughness is a place along the prefiltered chain (`roughness · 5`, the
+- **What it falls back to.** A ray that leaves the screen or finds nothing reads the sky along
+  the mirror direction, not along the frame's sample of the lobe: the prefiltered sky is the lobe
+  already, and reading it along a sample would put the sample's noise back into it. The
+  roughness is a place along the prefiltered chain (`roughness · 5`, the
   first mip standing for 0.2 and the last for 1): a mirror reads `sky_colour` itself, which is
   exact where the prefiltered copy is 16 texels a face, a surface up to 0.2 mixes that with the
   first mip, and a rougher one reads the two mips around its place, so the blur grows with the

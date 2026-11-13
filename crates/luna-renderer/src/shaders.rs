@@ -2582,11 +2582,14 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         // prefiltered copy is a few texels a face, and a rough surface sees it blurred: the
         // roughness is a place along the mip chain, whose first mip stands for a roughness of one
         // mip's share and whose last for 1. Below the first mip the sky itself is mixed in, so
-        // the blur grows with the roughness from a mirror on and never steps.
+        // the blur grows with the roughness from a mirror on and never steps. That blur is the
+        // lobe already, so it is read along the mirror direction and not along this frame's
+        // sample of the lobe, which would put the sample's noise back into it.
+        let mirror = reflect(v, n);
         let level = rough * f32(SKY_MIPS);
-        var env = sky_radiance(ray, level - 1.0);
+        var env = sky_radiance(mirror, level - 1.0);
         if level < 1.0 {
-            env = mix(sky_colour(ray), env, level);
+            env = mix(sky_colour(mirror), env, level);
         }
         // A probe the surface stands in has measured what is around it, which the sky cannot know:
         // take it, mixed by how much of it there is. The rule here is the one `probe_environment`

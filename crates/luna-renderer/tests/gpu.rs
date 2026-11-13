@@ -5147,67 +5147,96 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
     }
 }
 
+/// A glowing red ball of radius one standing on a metal floor of `roughness`, seen from three
+/// meters away and a meter above the floor through the reflections debug view. The ball itself is
+/// too rough to reflect, so the frame holds what the floor reflects and nothing else: the ball
+/// where a ray meets it and the sky everywhere else.
+fn ball_on_a_floor(
+    backend: Backend,
+    size: u32,
+    roughness: f32,
+    f: impl FnOnce(&mut PostFxSettings),
+) -> Option<App> {
+    let ball = Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [1.5, 0.1, 0.1],
+        roughness: 1.0,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, size)?,
+        sphere_mesh(),
+        ball,
+        Transform::IDENTITY,
+        3.0,
+        [0.3, -1.0, -0.5],
+    );
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: GREY,
+        metallic: 1.0,
+        roughness,
+        ..Material::default()
+    },)));
+    let floor = Transform {
+        translation: [0.0, -1.05, 0.0],
+        scale: [6.0, 0.05, 6.0],
+        ..Transform::IDENTITY
+    };
+    app.registry.spawn((floor, MeshInstance { mesh, material }));
+    set_fx(&mut app, |fx| {
+        fx.reflections = 1.0;
+        fx.reflection_roughness = 0.9;
+        fx.bloom_intensity = 0.0;
+        f(fx);
+    });
+    set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// How much the reflection buffer moves from one frame to the next, over the pixels that reflect.
+fn reflection_change(mut app: App) -> f64 {
+    for _ in 0..4 {
+        app.update();
+    }
+    let before = frame(&mut app);
+    app.update();
+    let after = frame(&mut app);
+    let mut total = 0.0f64;
+    let mut counted = 0.0f64;
+    for y in 0..before.height {
+        for x in 0..before.width {
+            let (a, b) = (before.pixel(x, y), after.pixel(x, y));
+            if luminance(a) < 8 && luminance(b) < 8 {
+                continue;
+            }
+            total += (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>();
+            counted += 1.0;
+        }
+    }
+    total / counted.max(1.0)
+}
+
 #[test]
 fn averaging_frames_steadies_a_sampled_reflection() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A rough metal ball reflects a lobe, one sample per pixel per frame. With hardly any of
-        // the last frame kept each frame shows a different sample; with most of it kept the
-        // frames average into the lobe.
-        let build = |temporal: f32| -> Option<App> {
-            let app = new_app(backend, SIZE)?;
-            let material = Material {
-                base_color: [0.9, 0.9, 0.9, 1.0],
-                metallic: 1.0,
-                roughness: 0.5,
-                ..Material::default()
-            };
-            let mut app = scene_in(
-                app,
-                sphere_mesh(),
-                material,
-                Transform::IDENTITY,
-                3.0,
-                [0.0, 0.0, -1.0],
-            );
-            set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.reflection_roughness = 0.9;
-                fx.reflection_distance = 12.0;
-                fx.reflection_temporal = temporal;
-                fx.bloom_intensity = 0.0;
-            });
-            set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
-            for _ in 0..4 {
-                app.update();
-            }
-            Some(app)
-        };
-        // How much the reflection moves from one frame to the next, over the ball's pixels.
-        let change = |mut app: App| -> f64 {
-            let before = frame(&mut app);
-            app.update();
-            let after = frame(&mut app);
-            let mut total = 0.0f64;
-            let mut counted = 0.0f64;
-            for y in 0..SIZE {
-                for x in 0..SIZE {
-                    let (a, b) = (before.pixel(x, y), after.pixel(x, y));
-                    if luminance(a) < 8 && luminance(b) < 8 {
-                        continue;
-                    }
-                    total += (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>();
-                    counted += 1.0;
-                }
-            }
-            total / counted.max(1.0)
+        // A rough metal floor reflects a lobe, one sample per pixel per frame: around the ball's
+        // image some samples meet the ball and some pass it. With hardly any of the last frame
+        // kept each frame shows a different sample; with most of it kept the frames average into
+        // the lobe.
+        let change = |temporal: f32| -> Option<f64> {
+            let app = ball_on_a_floor(backend, SIZE, 0.5, |fx| fx.reflection_temporal = temporal)?;
+            Some(reflection_change(app))
         };
         // Keeping next to nothing of the last frame is one sample per frame; keeping nothing at
         // all is not sampling the lobe, since no frames would ever average it.
-        let (Some(off), Some(barely), Some(on)) = (build(0.0), build(0.01), build(0.9)) else {
+        let (Some(still), Some(sampled), Some(averaged)) = (change(0.0), change(0.01), change(0.9))
+        else {
             continue;
         };
-        let (still, sampled, averaged) = (change(off), change(barely), change(on));
         println!(
             "{backend:?}: frame-to-frame reflection change {still:.3} with no history, \
              {sampled:.3} sampled, {averaged:.3} averaged"
@@ -5223,6 +5252,59 @@ fn averaging_frames_steadies_a_sampled_reflection() {
         assert!(
             averaged * 2.0 < sampled,
             "{backend:?}: averaging the frames steadies it, {averaged:.3} against {sampled:.3}"
+        );
+    }
+}
+
+#[test]
+fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rough metal wall that fills the frame and faces the eye, under a sky that changes
+        // with the direction: every ray comes back past the eye and misses, and what a miss reads
+        // is the sky already blurred for the surface's roughness, along the mirror direction. The
+        // sample of the lobe has no part in it, so the frames do not differ whether or not they
+        // are averaged.
+        let change = |temporal: f32| -> Option<f64> {
+            let material = Material {
+                base_color: GREY,
+                metallic: 1.0,
+                roughness: 0.5,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                material,
+                FACING_WALL,
+                3.0,
+                [0.3, -0.5, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                fx.reflection_roughness = 0.9;
+                fx.reflection_temporal = temporal;
+                fx.sky_sun = 1.0;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| {
+                s.atmosphere = true;
+                s.debug_view = DebugView::Reflections as u32;
+            });
+            Some(reflection_change(app))
+        };
+        let (Some(still), Some(sampled), Some(averaged)) = (change(0.0), change(0.01), change(0.9))
+        else {
+            continue;
+        };
+        println!(
+            "{backend:?}: frame-to-frame change of the sky's reflection {still:.3} with no \
+             history, {sampled:.3} sampled, {averaged:.3} averaged"
+        );
+        assert_eq!(
+            (still, sampled, averaged),
+            (0.0, 0.0, 0.0),
+            "{backend:?}: the sky's reflection carries the lobe's noise"
         );
     }
 }
