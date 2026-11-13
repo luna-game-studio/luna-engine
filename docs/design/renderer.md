@@ -84,11 +84,11 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; `upscale`; then the debug overlay, the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
 
 ### Debug views
 
-`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, morphological pass, bloom or exposure measurement, the projection is not jittered, and the tonemap applies no grading.
+`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, bloom or exposure measurement, the projection is not jittered, the tonemap applies no grading, nothing is sharpened, and a frame drawn below the target's size is scaled up by the nearest texel instead of the cubic, so no pixel holds a value between two that stands for neither.
 
 | View | Shows |
 |---|---|
@@ -97,9 +97,9 @@ The effect families described below add passes around these eight. A frame with 
 | 3 `clusters`, 4 `lod` | one colour per cluster, one per LOD DAG depth (dynamic meshes show their albedo) |
 | 5 `velocity` | the motion vectors: grey is still, red is motion to the right, green upward ("Motion vectors") |
 | 6 `reflections` | the reflection buffer before it is added to the image ("Reflections") |
-| 7 `cascades` | red is the cascade index over three, green the share of the fade into the next cascade ("Directional shadows") |
-| 8 `depth` | the reverse-Z depth as it is: brightest nearest the eye, black where nothing was drawn |
-| 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame, its coarsest on the right ("Sky, atmosphere and fog") |
+| 7 `cascades` | red is the cascade index plus one over four, so the nearest cascade is a quarter red and the fourth full red; green the share of the fade into the next cascade ("Directional shadows") |
+| 8 `depth` | the fourth root of the reverse-Z depth (the near plane over the distance): white at the near plane, a mid grey a meter away, still grey at a hundred meters, black where nothing was drawn |
+| 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame; on the right the irradiance the lighting reads from its coarsest mip, by the same lookup, around each direction as a normal ("Sky, atmosphere and fog") |
 | 10 `fog` | with fog on, the fog's own radiance at each surface, before it is mixed into the colour |
 | 11 `light complexity` | two counts, each out of 32: red is how many lights the pixel's loop walks, green how many of them reach it, so red without green is a light walked for nothing ("Lights") |
 
@@ -125,7 +125,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
 | `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
-| `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_uploads`, `texture_evicted`, `texture_over_budget` (`docs/design/resources.md`) |
+| `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
 | `render.occlusion.set` | mutating | two-pass HZB occlusion culling on or off |
@@ -144,7 +144,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 
 `crates/luna-renderer`. What the code does where it differs from or adds to the plan above:
 
-- **Configuration.** `RendererModule::new(RendererConfig { target, backend, max_visible_clusters, max_visible_triangles, bindless })`. `Target::Offscreen { width, height }` or `Target::Window`; `Backend::Auto | WebGpu | WebGpuExtended | Vulkan | Null` (`WebGpuExtended`: wgpu with binding arrays where the native adapter has them). `bindless` (default true) takes the bindless path when the device supports it. The crate feature `vulkan` enables `luna-rhi/vulkan`. `Auto` tries Vulkan (with the feature), then wgpu, then falls back to the null backend with a warning, so headless runs without a GPU still record and validate frames. `Vulkan` without the feature uses wgpu.
+- **Configuration.** `RendererModule::new(RendererConfig { target, backend, max_visible_clusters, max_visible_triangles, bindless })`. `Target::Offscreen { width, height }` or `Target::Window`; `Backend::Auto | WebGpu | WebGpuExtended | Vulkan | Null | NullExtended` (`WebGpuExtended`: wgpu with binding arrays where the native adapter has them; `NullExtended`: the null backend reporting binding arrays, so the bindless path is recorded and validated without a GPU). `bindless` (default true) takes the bindless path when the device supports it. The crate feature `vulkan` enables `luna-rhi/vulkan`. `Auto` tries Vulkan (with the feature), then wgpu, then falls back to the null backend with a warning, so headless runs without a GPU still record and validate frames. `Vulkan` without the feature uses wgpu.
 - **Window.** With `Target::Window` the renderer presents to the platform's window: the window of the `PlatformHost` the runner attaches, read with `luna_platform_module::main_window(registry)` (the renderer depends on `luna-platform-module`'s `contract` feature for it). Frames are skipped while it is missing or the window has zero size. Native windows (U12b): each `luna-platform-module::NativeWindow` entity with a `present` texture whose OS window is open (`Services::native_window`) gets its own surface, and a `present_native` pass after the UI target passes copies that texture into it; all surfaces are presented after the frame. On wasm32 the device is created asynchronously and the first frames are skipped until it exists. A browser can leave the WebGPU adapter request pending forever: after 10 s without a device the renderer logs `no GPU device after 10 s: ...` once and `render.stats` reports it as `error` (with `backend: null`); frames stay skipped, the rest of the App keeps running, and a device that still arrives later is taken. Natively the adapter request does not wait (wgpu answers it synchronously, Vulkan has no asynchronous step), so there is no timeout there.
 - **Module cache (R11-24).** `Renderer` (the `luna_rhi::Device`, the transient pool, the pipelines, every GPU buffer and what was uploaded from the Registry) is the module's cache: `RendererModule` owns it behind a `RendererHandle` (`Arc<Mutex<Option<Renderer>>>`, `with(|r| ..)`) that its render system and capabilities capture, so a frame takes no Registry lookup and takes nothing out of the Registry. Disabling the module drops it, which releases every GPU object; enabling builds an empty cache that the first frame fills from the Registry with one full pass over `Mesh`, `Texture` and `Material` entities and every instance (tested: after disable/enable the mesh and the instance are uploaded again and the LOD threshold set before is kept). While enabled, `luna_renderer::renderer_handle(registry)` finds the handle from the Registry (a `luna_app::ModuleCache` keyed by the Registry) for Rust code that reads frames back (tests, `ui.screenshot`; until R11-40 also GPU hair, which recorded on the renderer's device); `RendererModule::handle()` gives it before the module is added. The manifest lists the module's components and blobs as its contract and `check_module` passes. `RenderSettings` is a component on the `luna.renderer` singleton (inserted with defaults when missing) and read every frame, so `ecs.get` shows it and `ecs.set` changes the next frame like the `render.set_*` capabilities do.
 - **Pools.** Pool copies of `VgCluster`/`VgGroup`/`VgBvhNode` get global vertex, triangle, group, cluster and node offsets at upload, so shaders need no per-mesh offsets. Two pools are added at upload: `node_bounds` (per node, a mesh-space sphere around the cull spheres of every cluster below it, since node LOD spheres do not bound geometry) and `meshes` (`{ bounds, node_offset, level_count, position_min, position_extent, uv }` per mesh slot; `bounds` encloses every cluster cull sphere, the rest is the mesh's `VgQuantization`). Raster and material resolve decode vertices through their instance's mesh (`vertex_position`, `vertex_uv` in the prelude, on both shader variants). The CPU keeps per mesh slot its entity, its node and cluster counts, its tree height and its range in each pool, and the tallest tree of all meshes.
@@ -219,30 +219,44 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
   bounded one is collected while the eye is inside the box or within `blend_radius` of it, fading
   in with the distance outside. That distance is in meters on every axis, however the entity's
-  scale stretches the box.
+  scale stretches the box. The default radius is 1 m: measured outside the box as Unreal's is,
+  and Unreal's default.
 - **Fold.** Per view, ascending `priority`, then the larger box, then the older entity: the tighter
   volume wins, and the answer is deterministic. Each collected volume lerps its marked fields from
   the running block by its weight (`blend_weight` × the radius fade); the modes (`tonemap`,
-  `auto_exposure`, `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from
-  a weight of 0.5. The volume list follows the change logs, so a frame reads only the volumes
-  that changed; the fold itself is O(volumes in reach) per view, which is the cost both reference
-  engines pay.
+  `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from a weight of
+  0.5. `auto_exposure` is an amount, 0 to 1, and lerps: a volume a quarter of the way in takes a
+  quarter of the adapted exposure. The volume list follows the change logs, so a frame reads only the volumes
+  that changed. The fold itself tests every volume of the Registry against each view's eye (one
+  box test a volume a view), then sorts and blends the ones in reach: its cost follows the
+  number of volumes times the number of views, not the volumes in reach.
 - **Bloom.** One compute pass chain between the last `post_process` slot pass and `tonemap`, into a
-  half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize):
-  `bloom_bright` (13-tap Karis-weighted average of `hdr`, soft-knee threshold, clamp) into mip 0,
+  half-resolution `Rgba16Float` pair of textures in the view's state (re-created on resize, and
+  kept until then: a view that turns bloom off keeps its pair allocated):
+  `bloom_bright` (13-tap Karis-weighted average of `hdr` times the eye adaptation's exposure,
+  soft-knee threshold, clamp: the threshold and the clamp are levels of the adapted scene, so a
+  scene the eye has adapted to blooms the same whatever its light) into mip 0,
   `bloom_down_<i>` (a 4×4 tent centred on the 2×2 block of the finer mip that one texel covers)
   down the chain, `bloom_up_<i>` (`tent(fine) · lerp(base_mix, high_mix, mip/(mips−1)) + coarse`,
   the coarser mip fetched bilinearly at the finer texel's centre) back up into the second texture.
   Every mip covers the whole image. Mips: half the view, halved until the smaller dimension is 16,
-  at most 6; a view too small for a second mip has one, and the bright pass is its bloom. The
+  however many that takes, which is Flax's rule: the widest mip covers the same share of a frame
+  of any size. A view too small for a second mip has one, and the bright pass is its bloom. The
   shader derives its mip from `textureDimensions`, so one uniform serves every pass. Textures are
   module-scope globals in the WGSL, never function parameters: a texture parameter makes the
   bindless variant's SPIR-V call types disagree and `spirv-val` rejects it.
-- **Tonemap.** The `tonemap` pass applies, in order and only for the lit view: the lens flare,
-  sharpening (in a frame with no scale-up; see "Render scale"), chromatic aberration,
-  `+ bloom·intensity`, `· 2^exposure`, white balance, grading (in linear light, Flax's order and
-  its 0.18 middle-grey contrast pivot; the whole image, then the shadow, midtone and highlight
-  ranges blended by luma), the tone mapping mode, vignette, grain, fade, then the sRGB encode.
+- **Tonemap.** The `tonemap` pass applies, in order and only for the lit view: chromatic
+  aberration (it reads the scene, so what the next two add is kept in every channel), the lens
+  flare, the eye
+  adaptation's exposure, `+ bloom·intensity`, `· 2^exposure` (the artist's), white balance, grading (in linear light, Flax's order and
+  its 0.18 middle-grey contrast pivot: the shadow, midtone and highlight ranges, each corrected
+  once and blended by the luma of the image as it arrives), the tone mapping mode, vignette,
+  grain, fade, then the sRGB encode. The CPU prepares what is the same for every pixel: the
+  white balance arrives as the three numbers the image is multiplied by, and the grade of the
+  whole image is multiplied into each tonal range (its offset added), so a gain over the whole
+  image scales what a range does and never moves a pixel into another range. A block whose
+  white balance and grading are all neutral sets a flag instead, and the shader then skips both
+  rather than computing an identity; a vignette of 0 is skipped the same way.
   Debug views keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect
   at its neutral value records the scene passes and `sky_prefilter` only.
 - **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
@@ -258,55 +272,62 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
-- **Eye adaptation.** `auto_exposure` records `exposure_measure` for the main view: one
+- **Eye adaptation.** `auto_exposure` above 0 records `exposure_measure` for the main view, and
+  is the share of the adapted shift the view applies. The pass reads the lit image as the
+  `post_process` slot left it, which is with the reflections in it and before depth of field,
+  motion blur and the temporal resolve: one
   invocation per 8 × 8 block averages the block's luminance, each texel clamped at 16 so one
   firefly cannot swamp the mean, and the CPU reads the sum back some frames later. The exposure
   shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is
   the target; the shift starts at the first measurement's target and then approaches each new one
-  exponentially, at `adapt_up` while the exposure rises (the scene got darker) and `adapt_down`
-  while it falls. Only the main view is measured and only it renders with the shift: a view into
-  a texture adds none to its `exposure`. `render.stats` reports the shift as `exposure_ev`.
-- **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"), 3 the
-  morphological pass. FXAA and the morphological pass each run after the tonemap, reading a
-  transient `ldr` image at the frame's size; the temporal resolve runs before bloom and adds no
-  pass after the tonemap. The morphological pass (`morpho`) has the shape SMAA has without its
-  precomputed area and search textures: where the luma differs across a pixel by 0.06 or more,
-  the edge runs across the larger of the two differences (left to right, or above to below), and
-  the pixel is mixed with the mean of its two neighbours *along* the edge, by half of how much
-  those two differ relative to the difference across. Along a straight edge the two neighbours
-  are alike and the pixel keeps its colour; where the edge steps, each of the step's two pixels
-  takes a quarter of the far side, which makes a ramp of it.
+  exponentially, at `adapt_to_bright` while the scene got brighter (the exposure falls, default
+  3 per second) and `adapt_to_dark` while it got darker (the exposure rises, default 10): the
+  directions and defaults of Flax's `SpeedUp` and `SpeedDown`. The shift multiplies the scene before the bloom threshold and before the bloom
+  is added; `exposure`, the artist's own, multiplies after. Only the main view is measured and
+  only it renders with the shift: a view into a texture has none. `render.stats` reports the
+  two together as `exposure_ev`.
+- **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"); any
+  other value is off. FXAA runs after the tonemap, reading a transient `ldr` image at the
+  frame's size; the temporal resolve runs before bloom and adds no pass after the tonemap. SMAA
+  is not built: one spatial mode and one temporal mode are what the family asks for.
 - **Lens flare.** `RenderSettings::lens_flare` (0 off) adds, in the tonemap, five ghosts strung
-  along the line from the sun's place on screen through the middle of the frame, each a copy of the
-  image there, tinted and weaker than the last, scaled by the sun's own pixel. They are drawn only
+  along the line from the sun's place on screen through the middle of the frame, on the far side
+  of the middle: each a soft disc of the colour of the sun's own pixel, tinted, larger and weaker
+  than the last (radius 0.03 + 0.025·i of the frame's height, weight 0.5 / i). A pixel outside
+  every disc is unchanged. They are drawn only
   while the first directional light is in the frame and its pixel is sky: the lighting pass
   writes alpha 0 for sky and 1 for geometry, and every pass between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve) carries that alpha through.
-- **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral) and `white_tint` (−1
-  magenta to 1 green) multiply the exposed image before grading by a blackbody fit of the
-  temperature divided by its own value at 6500 K, so the neutral setting multiplies by exactly one.
+- **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral, from 2000) and
+  `white_tint` (−1 to 1) are the white the image is balanced for: the colour of the light that
+  should come out white, which is what the two settings of these names are in Flax and Unreal.
+  The exposed image is multiplied before grading by a blackbody fit's value at 6500 K divided by
+  its value at `white_temp` (computed once a frame on the CPU), the latter leaned green by a positive tint, so a higher temperature
+  warms the image, a positive tint leans it magenta, and the neutral setting multiplies by
+  exactly one. It is an RGB gain, not a chromatic adaptation through a cone space.
 - **Render scale and where the scale-up happens.** `RenderSettings::render_scale` (0.05 to 1) is
   the fraction of the target's size the frame is drawn at; the target keeps its own size, so a
   scale below one is what makes an upscale necessary. The seam is the tonemap's output: every pass
   before it reads its sources by *pixel index* (`textureLoad(hdr, p, 0)`), so it must run where the
   frame is, and the `upscale` pass after it is the first thing that reads by normalised coordinate
-  and writes the target. FXAA and the morphological pass, which also read by pixel index, stay on
-  the frame's side of the seam and the scale-up is the last pass; the view uniform carries
-  `output_size` for it.
+  and writes the target. FXAA, which also reads by pixel index, stays on
+  the frame's side of the seam. So do the debug overlay and the `overlay` slot's passes: they
+  draw into the frame-sized image with the frame's own depth, so an overlay item lands where the
+  scene put it at every scale. The scale-up is the last pass before the UI; the view uniform
+  carries the target's size in `output` for it.
   The filter is Catmull-Rom over four texels on each axis, sixteen loads rather than a sampler, so
   the pass needs no sampler binding and is the same on the bindless path. A bilinear filter leaves
   a ramp where the cubic reconstructs the edge. An output pixel's centre is mapped to the same
   place in the source, so the scaled image stays where it was drawn. This is spatial upscaling, not a temporal one, so
   it cannot recover detail the way TSR or DLSS/FSR do.
-- **Sharpening.** `RenderSettings::sharpen` (0 off) is applied once per frame, by whichever pass
-  is last to filter the image. In a frame drawn at the target's size the tonemap does it, on the
-  HDR image before grading: the colour plus `sharpen` times its difference from the mean of the
-  four texels around it. In a frame that is scaled up the `upscale` pass does it instead, after
-  its filter, and the tonemap's amount is zero for that frame so one edge is not steepened twice:
-  the correction is four times the filtered colour minus the four source texels around the
-  nearest one, limited to a quarter of the local contrast — the spread between the least and the
-  greatest of that texel and those four — so a flat area gains nothing and a strong edge gains
-  only so much.
+- **Sharpening.** `RenderSettings::sharpen` (0 off) is one filter at every render scale, in the
+  `upscale` pass after its own filter: the correction is four times the filtered colour minus
+  the four source texels around the nearest one, limited to a quarter of the local contrast —
+  the spread between the least and the greatest of that texel and those four — so a flat area
+  gains nothing and a strong edge gains only so much. A frame drawn at the target's own size
+  records `upscale` for the sharpening alone, each pixel reading its own texel in place of the
+  cubic; with `sharpen` at 0 such a frame records no `upscale`. The tonemap sharpens nothing, and
+  a debug view is not sharpened.
 - **Not here, and what each waits for.** Colour-grading LUTs wait for a 3D LUT texture path in the
   renderer. A temporal upscaler needs its own resampling over the history the temporal resolve
   keeps. Particles, terrain and water are each a pass plus a data model rather than a variation of
@@ -1016,7 +1037,7 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 `crates/luna-renderer/src/debug_draw.rs`. Debug tools (physics debug drawing, gizmos) draw world-space lines, triangles, text and retained triangle batches over the lit frame.
 
 - **API (Registry data since R11-34).** A `LineSet { depth_test, cast_shadow }` entity draws every frame until it changes or is despawned, from four blobs (all little-endian, any of them may be missing or empty): `luna-renderer::lines` vertex pairs and `luna-renderer::triangles` vertex triples (16 bytes per vertex: `f32` x, y, z, then sRGB RGBA8; counter clockwise is the front, both sides are drawn), `luna-renderer::text` records (`f32` x, y, z of the lower left corner, RGBA8, `f32` height, `u32` byte length, the UTF-8 bytes padded to 4; camera facing, characters outside printable ASCII show as `?`) and `luna-renderer::batch_draws` (80 bytes each: `u64` bits of a `DebugBatch` entity, 16 `f32` of a column-major `world_from_local`, RGBA8 multiplied into the vertex colors, `u32` flags: cull in bits 0 and 1 as none, back, front, wireframe in bit 2). `depth_test` hides the set's items behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow and draws no lines. A `DebugBatch` entity keeps triangles in local space: blobs `luna-renderer::batch_vertices` (vertices as in `lines`) and `luna-renderer::batch_indices` (`u32`, three per triangle; a batch with an index past its vertices is not drawn); despawning it frees it, and a draw of a missing batch draws nothing. Agents draw with `ecs.spawn` (tested: a line set spawned with a `lines` blob draws until `ecs.despawn`). In Rust, `DebugDraw` builds geometry with `line(from, to, color, depth_test)`, `triangle`, `triangle_casting_shadow`, `text`, `text_depth_tested`, `draw_batch(batch, world_from_local, color, DebugCull::{Back, Front, None}, wireframe, depth_test)` and `draw_batch_casting_shadow`, and `write(registry, &mut sets)` writes it into line set entities, one per (depth test, cast shadow) mode in use, reusing the entities of `sets` and despawning those left over; `spawn_debug_batch(registry, &vertices, &indices)` spawns a batch (out-of-range indices panic). Colors are sRGB RGBA8, alpha blended; a batch draw's color multiplies its vertex colors. The renderer reads every line set each frame in entity order and merges them per depth mode, so the draw count follows the modes in use, not the number of sets.
-- **Pass.** One render pass `debug_draw` right after `tonemap` (before `present`): `color_attachment(output, Load)` and the frame's scene `depth` as a read-only depth attachment. Depth-tested items compare reverse-Z `GreaterEqual`, the others `Always`; nothing writes depth. One shader (`debug_vs`, `debug_line_fs`, `debug_triangle_fs`) pulls vertices from storage buffers, written once in portable form, so the bindless variant comes from the same text and the pass binds through `Binder` like every other pass (one `SetBindGroup` for group 0, one slot table). It reads four buffers, all of existing global array types: batch vertices (`array<vec4u>`: position bits and color), batch indices (`array<u32>`: triangles, then the edges of each triangle for wireframe draws, made at `create_batch`), draw items (`array<vec4u>`, five per draw: the model matrix bits and `(color, first index or none, first vertex, unlit)`) and immediate vertices (`array<vec4u>`, already in world space). Each draw is one `Draw` with `first_instance` = its item: immediate lines and immediate triangles one draw per depth mode, text one draw per depth mode, each batch draw one draw. Triangles are shaded flat by `|cos|` of their face normal (from screen-space derivatives) and the view direction (`0.45 + 0.55 |cos|`); lines and text are unlit. The 8 pipelines (lines, and triangles per cull mode, each with and without depth test), the 2 shadow pipelines and the shadowed lighting pipeline are made on the first frame that draws something. Text is CPU-made: each lit pixel of a built-in 5 x 7 font (printable ASCII, other characters show as `?`) becomes a quad `height / 7` square in the plane of the camera's right and up axes, glyphs 6 cells apart.
+- **Pass.** One render pass `debug_draw` after `tonemap` and antialiasing and before `upscale`: `color_attachment(Load)` on the tonemapped image at the frame's own size, which is the output itself in a frame with no scale-up, and the frame's scene `depth` as a read-only depth attachment, so the two attachments are always the same size. Depth-tested items compare reverse-Z `GreaterEqual`, the others `Always`; nothing writes depth. One shader (`debug_vs`, `debug_line_fs`, `debug_triangle_fs`) pulls vertices from storage buffers, written once in portable form, so the bindless variant comes from the same text and the pass binds through `Binder` like every other pass (one `SetBindGroup` for group 0, one slot table). It reads four buffers, all of existing global array types: batch vertices (`array<vec4u>`: position bits and color), batch indices (`array<u32>`: triangles, then the edges of each triangle for wireframe draws, made at `create_batch`), draw items (`array<vec4u>`, five per draw: the model matrix bits and `(color, first index or none, first vertex, unlit)`) and immediate vertices (`array<vec4u>`, already in world space). Each draw is one `Draw` with `first_instance` = its item: immediate lines and immediate triangles one draw per depth mode, text one draw per depth mode, each batch draw one draw. Triangles are shaded flat by `|cos|` of their face normal (from screen-space derivatives) and the view direction (`0.45 + 0.55 |cos|`); lines and text are unlit. The 8 pipelines (lines, and triangles per cull mode, each with and without depth test), the 2 shadow pipelines and the shadowed lighting pipeline are made on the first frame that draws something. Text is CPU-made: each lit pixel of a built-in 5 x 7 font (printable ASCII, other characters show as `?`) becomes a quad `height / 7` square in the plane of the camera's right and up axes, glyphs 6 cells apart.
 - **Shadows.** The overlay brings the smallest shadow map that is correct for its own casters (the scene has its own, see "Directional shadows"): when something casts a shadow and a `DirectionalLight` exists, a depth-only render pass `debug_shadow` (right before `lighting`) draws the shadow casters into a transient 2048² `Depth32Float` map with an orthographic view along the first directional light, fitted to the casters' bounds (immediate triangles, the transformed local bounds of batch draws). It uses the overlay's buffers and items with a second vertex entry (`debug_shadow_vs`) and two depth-only pipelines (triangles, lines), so it is portable and bindless like the overlay pass. `lighting` then runs a second variant of the lighting shader (`lighting_shadowed`, made with the overlay's pipelines) that binds the map and scales the first directional light by the share of 4 x 4 texels (a 3 x 3 filter with bilinear edges) whose casters are not in front of the receiver; outside the map, or where no caster wrote depth, it is lit. The view uniform carries `shadow_from_world` and a depth bias of 3 cm plus a receiver offset of 1.5 texels along its normal, so a debug shape drawn over its own mesh does not shadow it. The plain lighting variant multiplies by 1.0, so frames without shadow casters are bit-identical to before. Shadows fall on the lit scene only, not on overlay items (they are drawn after tonemapping, unlit).
 - **Cost (R5.3).** No line sets, or only empty ones, add nothing: no pass, no upload, no pipelines; the frame records the same commands as without the overlay (tested on the null backend). Overlay items that cast no shadow add no shadow pass and keep the plain lighting pipeline. When something is drawn, CPU work and commands follow what is drawn (it is a debug tool): every set's blobs are read and uploaded each frame. Batch pools follow the change logs of `DebugBatch` and its two blobs and are append-only: a new or changed batch is written after the others (only its bytes), a despawned one is only forgotten, and the pools are written again, compacted, only when new batches do not fit (the pool buffer doubles) or freed batches take more than half of either pool.
 - **Tests.** CPU: geometry written into line sets reads back the same with one set per mode, writing less reuses the first set and despawns the rest, wireframe edge lists, out-of-range indices rejected by `spawn_debug_batch` and a batch entity with them not loaded, text quads (2 triangles per lit pixel, `I` has 11, placement of `|` from the lower left corner, the second glyph 6 cells over, unknown characters as `?`). Null backend: an empty line set leaves the pass list and command count unchanged; a line, text and a batch draw add `debug_draw` after `tonemap` every frame until their sets are despawned, then the frame is back to the plain command count and the batch is kept; a line set spawned with `ecs.spawn` draws until `ecs.despawn`. GPU (96 px, wgpu, wgpu with binding arrays, Vulkan, each portable and bindless; B580 and lavapipe; no Vulkan validation errors): a depth-tested blue triangle in front of the lit sphere covers the center (`[0, 0, 255]`); a green quad behind the sphere leaves the sphere's pixels unchanged but shows beside it, and shows over it without depth test; a triangle batch moved to x = 1 is green at its centroid and leaves the left half of the image sky, drawn as wireframe its centroid is sky and it covers 46 instead of 128 pixels; a 2 m line covers 32 pixels and the text `LUNA` 0.4 m tall 52 pixels; depth-tested text behind the sphere is hidden while the same text otherwise shows; batches made and destroyed over three frames (an append, then a compaction) each draw their own vertex colors; a debug wall casting a shadow between a side light and the sphere leaves only ambient light on the lit side (203 → 35 gray), while the same wall not casting leaves every pixel outside it unchanged, on the portable and bindless paths. Null backend: shadow casters add `debug_shadow` right before `lighting` while they are written, not without casters or without a directional light; spawning a batch uploads only its 84 bytes and despawning one uploads nothing.
@@ -1028,7 +1049,7 @@ GPU work from other modules is data (`docs/design/paradigm.md` §16.1, ADR 0017)
 
 - **GPU data.** `GpuBuffer { size, usage }` (`STORAGE`, `UNIFORM`, `INDIRECT` or-ed) starts zeroed; its blob `luna-renderer::data` is uploaded from offset 0 whenever it is set (whole: the Registry logs no byte ranges). `GpuTexture { width, height, format, usage }` (`RGBA8`, `RGBA16F`, `R32F`, `R32U`, `DEPTH32`; `SAMPLED`, `STORAGE`, `RENDER_TARGET`) uploads its `luna-renderer::pixels` blob when it has exactly `width * height` texels. `DEPTH32` is `depth32float`, declared as `texture_depth_2d` and nothing else — a colour shader that names it is refused rather than handed the view, since a pass may not sample the depth it attaches and a copy of the frame's depth is the one way a pass reads it. A changed size, format or usage makes a new object; a despawned entity frees it. `GpuReadback { source, offset, size }` starts an asynchronous copy of the source buffer after every frame's submit (at most three in flight per readback) and sets blob `luna-renderer::readback` to the newest copy that arrived, so it trails the frame by a few frames and works in the browser.
 - **Passes.** `RenderPass { shader, args, target, slot, kind, order, groups, args_offset }`. `slot` is the symbol of a slot name; `kind` is `COMPUTE` (entry `main`; `groups` workgroups, or `DispatchIndirect` from `args` at `args_offset`), `FULLSCREEN` (entry `fs_main`; the renderer appends the vertex entry and draws one triangle) or `INDIRECT_DRAW` (entries `vs_main`, `fs_main`; one `DrawIndirect` from `args`). Draws go into `GpuTexture` `target` or the slot's frame image: `hdr` in `after_lighting` and `post_process`, `output` in `overlay` and `ui`; `simulate` and `after_gbuffer` need a `target`. The shader entity's `luna-renderer::wgsl` blob holds the WGSL; the pass's `luna-renderer::bindings` blob holds one little-endian `u64` per group 0 binding: a `GpuBuffer` or `GpuTexture` entity's bits, `FRAME_TARGET | n` for frame image `n` (`depth`, `albedo_metal`, `normal_rough`, `emissive`, `hdr`, `output`), or 0 for a sampler (the renderer's linear, clamped one). Rust has `spawn_shader`, `set_pass_bindings`, `Slot`, `FrameTarget` and `Binding`, `read_gpu_buffer(registry, e)` (what a `STORAGE` `GpuBuffer` holds after the frames rendered so far; blocking, native only; tested on the null backend) and `gpu_backend(registry)` (the device's backend, `None` before there is one).
-- **Where slots run.** `simulate` before `clear` (the first pass), `after_gbuffer` after the material resolve and dynamic meshes, `after_lighting` after `lighting`, the reflections and the forward pass and before the strands, `post_process` after strands and before `tonemap`, `overlay` after the debug overlay, `ui` after the UI pass. Within a slot passes run by `order`, then entity. Pass names in `render.frame.describe` are `<slot>.<entity bits>`. Frame images exist from the slot that produces them (`hdr` from `after_lighting`, `output` from `overlay`).
+- **Where slots run.** `simulate` before `clear` (the first pass), `after_gbuffer` after the material resolve and dynamic meshes, `after_lighting` after `lighting`, the reflections and the forward pass and before the strands, `post_process` after strands and before `tonemap`, `overlay` after the debug overlay and before `upscale` (its `output` is the tonemapped image at the frame's own size, the size of the frame images it can read), `ui` after the UI pass. Within a slot passes run by `order`, then entity. Pass names in `render.frame.describe` are `<slot>.<entity bits>`. Frame images exist from the slot that produces them (`hdr` from `after_lighting`, `output` from `overlay`).
 - **Compiling.** Each shader is validated with naga, and its group 0 read from the module (uniform and storage buffers, `texture_2d<f32|u32|i32>`, `texture_depth_2d`, write-only storage textures of the four formats, filtering samplers; bindings numbered from 0 without gaps) to build its bind group layout, so the bindings blob needs no kinds. Pipelines are cached per (shader entity, kind, target format) and dropped when the shader's WGSL blob is set again or the entity despawned. Pass shaders always bind a group 0 of their own, also on the bindless path.
 - **Checking.** Every frame each pass is resolved against what it binds: the right kind of entity with the right usage, buffers at least the size the shader's type needs, texture formats that fit the sample type, frame images that exist at the slot, one use per resource. A pass that does not fit records nothing and its blob `luna-renderer::error` says why (emptied when it records again, and logged once); the frame goes on. A pass that samples the transient frame image it draws into draws into a fresh image that replaces it for later passes (`output` cannot, it is persistent).
 - **Grant.** The manifest lists the four components in `contract.gpu`, so a module granted `gpu` writes them without `registry_write = ["luna.renderer"]`. Blobs are not checked against owners yet.

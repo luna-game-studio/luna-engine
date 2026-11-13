@@ -17,6 +17,19 @@ fn invalid<T>(msg: String) -> Result<T> {
     Err(RhiError::Validation(msg))
 }
 
+/// The size rule every backend checks when creating a texture, so one that is too large fails
+/// the same way everywhere instead of reaching a driver.
+pub(crate) fn check_texture(caps: &Capabilities, desc: &TextureDesc) -> Result<()> {
+    let limit = caps.limits.max_texture_dimension_2d;
+    if desc.dimension == TextureDimension::D2 && desc.width.max(desc.height) > limit {
+        return invalid(format!(
+            "a {} x {} texture exceeds the limit of {limit} texels per side",
+            desc.width, desc.height
+        ));
+    }
+    Ok(())
+}
+
 /// Binding array rules every backend checks when creating a bind group layout.
 pub(crate) fn check_layout(caps: &Capabilities, entries: &[BindGroupLayoutEntry]) -> Result<()> {
     let has_array = entries.iter().any(|e| e.count.is_some());

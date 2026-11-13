@@ -320,10 +320,11 @@ component! {
 
 component! {
     /// A `width` x `height` RGBA8 material texture; its texels are the entity's [`PIXELS_BLOB`]
-    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its
-    /// mips and keeps the GPU texture while a `Material` names it; after the idle time of
-    /// `luna-resource::ResourceSettings` with no material naming it, it is freed and uploaded
-    /// again from the blob the next time one does.
+    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it
+    /// and builds its mips when a `Material` first names it and keeps the GPU texture while a
+    /// live one does; after the idle time of `luna-resource::ResourceSettings` with no material
+    /// naming it (or sooner over the VRAM budget), it is freed and uploaded again from the blob
+    /// the next time one does.
     pub struct Texture {
         pub width: u32,
         pub height: u32,
@@ -369,13 +370,16 @@ pub enum DebugView {
     Velocity = 5,
     /// What each pixel reflects, before it is added to the image: black means it reflected nothing.
     Reflections = 6,
-    /// Which of the four directional-shadow cascades shades each pixel, red through to white as
-    /// the cascade index rises, and green for the part of a cascade that fades into the next one.
+    /// Which of the four directional-shadow cascades shades each pixel: red rises with the cascade
+    /// index, a quarter for the nearest and full for the fourth, and green is how far the pixel is
+    /// into its cascade's fade into the next one.
     Cascades = 7,
-    /// The scene's depth, brightest nearest the eye and black where nothing was drawn.
+    /// The scene's depth as the fourth root of the near plane over the distance: brightest nearest
+    /// the eye, still grey a hundred meters away, and black where nothing was drawn.
     Depth = 8,
     /// The prefiltered sky: the left half of the frame is its finest mip, the sky itself, and the
-    /// right half its coarsest, the irradiance over pi.
+    /// right half the irradiance over pi the lighting reads from its coarsest, around each
+    /// direction as a normal.
     Sky = 9,
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
@@ -439,12 +443,13 @@ component! {
         pub occlusion: bool,
         pub backface_culling: bool,
         // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
-        // the tonemap brings it back to the target's size.
+        // the tonemap, antialiasing and the debug overlay brings it back to the target's size.
         pub render_scale: f32,
         // Share of a cascade's own range over which it fades into the next one.
         pub shadow_blend: f32,
-        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass when the
-        // frame is rendered below the target's size, and by the tonemap when it is not.
+        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass, with one
+        // filter at every render scale, limited by the contrast around each pixel. A frame
+        // rendered at the target's size runs that pass for the sharpening alone.
         pub sharpen: f32,
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.
@@ -459,10 +464,12 @@ component! {
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
         pub lens_flare: f32,
-        // The temperature the image is shown at, in kelvin. 6500 is the neutral white a scene is
-        // lit and graded against; a lower value warms the image and a higher one cools it.
+        // The white the image is balanced for, in kelvin, as the setting of this name is in Flax
+        // and Unreal: the temperature of the light that should come out white. 6500 is neutral; a
+        // higher value warms the image and a lower one cools it, from 2000 up.
         pub white_temp: f32,
-        // How far the white point leans green (positive) or magenta (negative), from -1 to 1.
+        // How far that white leans green (positive) or magenta (negative), from -1 to 1: balancing
+        // for a greener light leans the image magenta.
         pub white_tint: f32,
     }
 }
@@ -511,6 +518,8 @@ pub enum Backend {
     Vulkan,
     /// No GPU: frames are recorded and validated, nothing is drawn.
     Null,
+    /// As `Null`, reporting binding arrays, so the bindless path is recorded and validated.
+    NullExtended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,6 +610,14 @@ async fn create_device(backend: Backend) -> Result<Device, String> {
     let webgpu = async || Device::webgpu().await.map_err(|e| e.to_string());
     match backend {
         Backend::Null => Ok(Device::null()),
+        Backend::NullExtended => {
+            let mut caps = luna_rhi::Capabilities::baseline(BackendKind::Null, "null");
+            caps.bindless = true;
+            caps.limits.max_binding_array_elements = shaders::MATERIAL_SLOTS;
+            caps.limits.max_binding_array_sampler_elements = 1;
+            let null = luna_rhi::NullBackend::with_capabilities(caps);
+            Ok(Device::new(Box::new(null)))
+        }
         Backend::WebGpu => webgpu().await,
         Backend::WebGpuExtended => Device::webgpu_native_extended()
             .await
@@ -839,8 +856,11 @@ impl Renderer {
             "textures": s.textures,
             "texture_bytes": s.texture_bytes,
             "texture_budget_bytes": s.texture_budget_bytes,
+            "texture_pinned": s.texture_pinned,
             "texture_uploads": s.texture_uploads,
             "texture_evicted": s.texture_evicted,
+            "texture_evicted_idle": s.texture_evicted_idle,
+            "texture_evicted_budget": s.texture_evicted_budget,
             "texture_over_budget": s.texture_over_budget,
             "slot_passes": s.slot_passes,
             "compiled_slot_passes": s.compiled_slot_passes,

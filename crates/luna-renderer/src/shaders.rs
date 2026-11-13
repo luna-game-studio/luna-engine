@@ -62,9 +62,10 @@ struct View {
     scene_shadow_c3: vec4f,
     // where each cascade ends, in meters from the eye: reaching 0 means the shadows are off
     scene_shadow_split: vec4f,
-    // the size of the image being written, which the scale-up pass divides by; the frame itself is
-    // drawn at `viewport.xy`, so a smaller viewport is what makes that pass necessary
-    output_size: vec4f,
+    // the image being written: its width and height, which the scale-up pass divides by (the frame
+    // itself is drawn at `viewport.xy`, so a smaller viewport is what makes that pass necessary),
+    // then how strongly the lens flares and how hard the scale-up sharpens
+    output: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
     // the first directional light: xyz the way it travels, w 1 when there is one
@@ -89,24 +90,26 @@ struct PostFx {
     bloom: vec4f,
     // base mip mix, high mip mix, mip 0 width, mip count
     bloom_mips: vec4f,
-    // exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), saturation, contrast
+    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), what the eye
+    // adaptation multiplies the scene by (1 while it is off), nonzero when the image is balanced or
+    // graded at all
     tone: vec4f,
-    // gamma, gain, offset, vignette intensity
-    grade: vec4f,
+    // what the white balance multiplies the image by, and the vignette's intensity
+    white: vec4f,
     // vignette shape, film grain, grain particle size, grain speed
     artifacts: vec4f,
     // chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
     // reflections do not sample)
     lens: vec4f,
-    // shadow range: saturation, contrast, gamma, gain
+    // shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain
     shadows: vec4f,
     // shadow range: offset, luma where shadows end, ambient occlusion strength, its radius
     shadows_end: vec4f,
-    // midtone range: saturation, contrast, gamma, gain
+    // midtone range, folded the same way: saturation, contrast, gamma, gain
     midtones: vec4f,
-    // midtone range: offset, how much the tonemap sharpens, unused, unused
+    // midtone range: offset, then unused
     midtones_extra: vec4f,
-    // highlight range: saturation, contrast, gamma, gain
+    // highlight range, folded the same way: saturation, contrast, gamma, gain
     highlights: vec4f,
     // highlight range: offset, luma where highlights start, unused, unused
     highlights_start: vec4f,
@@ -122,8 +125,6 @@ struct PostFx {
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
     reflections: vec4f,
-    // the temperature the image is shown at in kelvin, its green-magenta tint, then unused
-    white: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -1220,7 +1221,7 @@ const FORWARD: &str = r#"
 // pipeline may declare different bindings.
 // The light list and the post-process block sit after the four maps the shadowed part declares.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
-@group(0) @binding(14) var<storage, read> post: PostFx;
+@group(0) @binding(14) var<uniform> post: PostFx;
 @group(0) @binding(15) var depth: texture_depth_2d;
 // The scene as it was before this pass drew: what a distorting surface bends.
 @group(0) @binding(16) var behind: texture_2d<f32>;
@@ -1228,7 +1229,7 @@ const FORWARD: &str = r#"
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
 // it hands the fragment stage the material it read: the fragment stage then binds only the lights
-// and the post-process block, which keeps the pass under the eight storage buffers a stage allows.
+// as storage buffers, which keeps the pass under the eight a stage allows.
 struct ForwardOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) color: vec4f,
@@ -1673,10 +1674,10 @@ const SKY_PREFILTER_TAPS: u32 = 16u;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
-@group(0) @binding(2) var<storage, read> post: PostFx;
+@group(0) @binding(2) var<uniform> post: PostFx;
 // Six layers, one per face, written in one dispatch: the layer is the invocation's z. A record per
 // face would be the other way, but a buffer's contents cannot be seeded from the frame builder and
-// a second uniform is not available either.
+// a pass has no uniform of its own either.
 @group(0) @binding(3) var dst: texture_storage_2d_array<rgba16float, write>;
 
 // A cube face's own basis: `face` 0..5 are +X, -X, +Y, -Y, +Z, -Z, and `uv` is a normalised
@@ -1853,7 +1854,7 @@ const LIGHTING: &str = r#"
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var emissive: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
-@group(0) @binding(6) var<storage, read> post: PostFx;
+@group(0) @binding(6) var<uniform> post: PostFx;
 @group(0) @binding(7) var<storage, read> decals: array<Decal>;
 @group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
 
@@ -1866,9 +1867,12 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     let z = textureLoad(depth, gid.xy, 0);
     if view.counts.z == 8u {
-        // Depth is reverse-Z, so the near plane is 1: shown as it is, the image is brightest where
-        // the geometry is closest and black where nothing was drawn.
-        textureStore(hdr, gid.xy, vec4f(z, z, z, 1.0));
+        // Depth is reverse-Z, the near plane over the distance, which is a few 255ths from a meter
+        // on. Shown as its fourth root, so the image is brightest where the geometry is closest,
+        // a surface a hundred meters away is still a grey apart from the sky, and what was not
+        // drawn is black.
+        let shown = sqrt(sqrt(z));
+        textureStore(hdr, gid.xy, vec4f(shown, shown, shown, 1.0));
         return;
     }
     if z <= 0.0 {
@@ -1895,7 +1899,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // buffers this one leaves behind.
     if view.counts.z == 7u {
         let chosen = cascade_of(position);
-        let red = f32(chosen.index) / 3.0;
+        // A quarter of red a cascade, so the nearest one is not the black of an unlit pixel.
+        let red = f32(chosen.index + 1u) / 4.0;
         textureStore(hdr, gid.xy, vec4f(red, chosen.fade, 0.0, 1.0));
         return;
     }
@@ -2427,7 +2432,7 @@ fn main(@builtin(workgroup_id) block: vec3u) {
 
 const SSR: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var scene_depth: texture_depth_2d;
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var albedo_metal: texture_2d<f32>;
@@ -2651,7 +2656,7 @@ fn motion_pixels(ndc: vec2f, size: vec2f) -> vec2f {
 
 const SSR_RESOLVE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var sample_now: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
@@ -2686,7 +2691,7 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
 
 const TAA: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var current: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
@@ -2766,7 +2771,7 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
 
 const MOTION_BLUR: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var source: texture_2d<f32>;
@@ -2827,7 +2832,7 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
 
 const DOF: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var hdr: texture_2d<f32>;
 @group(0) @binding(4) var out: texture_storage_2d<rgba16float, write>;
@@ -2897,10 +2902,10 @@ const UPSCALE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var src: texture_2d<f32>;
 
-// The frame was drawn smaller than the image it goes into. The tonemap reads its sources by pixel
-// index, so it has to write at the frame's own size; this pass is the seam where that size becomes
-// the target's. The filter is made of plain loads, so the pass needs no sampler and is the same on
-// both paths.
+// The frame was drawn smaller than the image it goes into, or is to be sharpened. The tonemap reads
+// its sources by pixel index, so it has to write at the frame's own size; this pass is the seam
+// where that size becomes the target's, and the one place a frame is sharpened whatever its size.
+// The filter is made of plain loads, so the pass needs no sampler and is the same on both paths.
 fn texel(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(src));
     return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
@@ -2925,29 +2930,39 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(src));
     // The pixel's centre, which is what `frag` already is, in the source's own texel grid, and
     // where it falls inside the span between two texels.
-    let f = frag.xy * size / view.output_size.xy - vec2f(0.5);
+    let f = frag.xy * size / view.output.xy - vec2f(0.5);
     let base = vec2i(floor(f));
     let t = fract(f);
-    let wx = cubic(t.x);
-    let wy = cubic(t.y);
+    // The texel nearest the pixel's centre.
+    let near = vec2i(floor(f + vec2f(0.5)));
     var colour = vec3f(0.0);
-    for (var j = 0; j < 4; j++) {
-        for (var i = 0; i < 4; i++) {
-            let at = base + vec2i(i - 1, j - 1);
-            let weight = wx[i] * wy[j];
-            colour += texel(at) * weight;
+    if all(size == view.output.xy) || view.counts.z != 0u {
+        // A frame drawn at the target's own size is here only to be sharpened: a pixel is its
+        // texel. A debug view shows data, and takes the nearest texel too: a filter would put a
+        // value between two that stands for neither.
+        colour = texel(near);
+    } else {
+        let wx = cubic(t.x);
+        let wy = cubic(t.y);
+        for (var j = 0; j < 4; j++) {
+            for (var i = 0; i < 4; i++) {
+                let at = base + vec2i(i - 1, j - 1);
+                let weight = wx[i] * wy[j];
+                colour += texel(at) * weight;
+            }
         }
     }
     // Contrast-adaptive sharpening, after the scale-up rather than before the tonemap: the amount
     // is the view's own fourth slot. The correction is limited to a fraction of the local contrast,
     // so a flat area gains nothing and a strong edge gains only so much -- that limit is what keeps
-    // a sharpener from ringing, and it is why this is not simply "add the difference".
-    let amount = view.output_size.w;
+    // a sharpener from ringing, and it is why this is not simply "add the difference". It is the
+    // same filter at every render scale, so the image does not change character as the scale
+    // crosses one.
+    let amount = view.output.w;
     if amount > 0.0 {
         // The nearest texel and the cross around it. The contrast is the spread of those five, not
         // the distance between the filtered colour and the nearest texel: that is zero for a pixel
         // on a texel's centre, which would then never be sharpened.
-        let near = vec2i(floor(f + vec2f(0.5)));
         let here = texel(near);
         let right = texel(near + vec2i(1, 0));
         let left = texel(near - vec2i(1, 0));
@@ -3028,36 +3043,14 @@ const TONEMAP: &str = r#"
 @group(0) @binding(5) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(6) var<storage, read> clusters: array<Cluster>;
 @group(0) @binding(7) var<storage, read> groups: array<Group>;
-@group(0) @binding(8) var<storage, read> post: PostFx;
+@group(0) @binding(8) var<uniform> post: PostFx;
 @group(0) @binding(9) var bloom: texture_2d<f32>;
 // Where each pixel was in the previous frame, for the motion debug view.
 @group(0) @binding(10) var velocity: texture_2d<f32>;
 // What each pixel reflects, for the reflection debug view.
 @group(0) @binding(11) var reflected: texture_2d<f32>;
 // The prefiltered sky, six layers of a mip chain: read with `textureLoad`, so no sampler.
-@group(0) @binding(12) var sky: texture_2d_array<f32>;
-
-// The prefiltered sky in a direction at a mip: the face is the dominant axis and the texel comes
-// from the other two, which is the cube lookup a `D2Array` needs.
-fn sky_texel(direction: vec3f, mip: u32) -> vec3f {
-    let a = abs(direction);
-    var face = 0u;
-    var st = vec2f(0.0);
-    if a.x >= a.y && a.x >= a.z {
-        if direction.x > 0.0 { face = 0u; st = vec2f(-direction.z, -direction.y) / max(a.x, 1e-6); }
-        else { face = 1u; st = vec2f(direction.z, -direction.y) / max(a.x, 1e-6); }
-    } else if a.y >= a.z {
-        if direction.y > 0.0 { face = 2u; st = vec2f(direction.x, direction.z) / max(a.y, 1e-6); }
-        else { face = 3u; st = vec2f(direction.x, -direction.z) / max(a.y, 1e-6); }
-    } else {
-        if direction.z > 0.0 { face = 4u; st = vec2f(direction.x, -direction.y) / max(a.z, 1e-6); }
-        else { face = 5u; st = vec2f(-direction.x, -direction.y) / max(a.z, 1e-6); }
-    }
-    let dims = vec2f(textureDimensions(sky, mip));
-    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
-    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
-    return textureLoad(sky, texel, face, mip).rgb;
-}
+@group(0) @binding(12) var sky_cube: texture_2d_array<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -3088,58 +3081,27 @@ fn tone_map(x: vec3f, mode: u32) -> vec3f {
     }
 }
 
-// One tonal range's colour correction in linear light: saturation about the luma, contrast about
-// middle grey, then gamma, gain and offset.
-fn correct(c: vec3f, sat: f32, contrast: f32, gamma: f32, gain: f32, offset: f32) -> vec3f {
-    let l = luminance(c);
-    var x = max(mix(vec3f(l), c, sat), vec3f(0.0));
-    x = pow(x * (1.0 / 0.18), vec3f(contrast)) * 0.18;
-    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(gamma, 1e-4)));
-    return x * gain + offset;
+// One tonal range's colour correction in linear light: saturation about the luma `l`, contrast
+// about middle grey, then gamma, gain and offset. `range` holds the first four.
+fn correct(c: vec3f, l: f32, range: vec4f, offset: f32) -> vec3f {
+    var x = max(mix(vec3f(l), c, range.x), vec3f(0.0));
+    x = pow(x * (1.0 / 0.18), vec3f(range.y)) * 0.18;
+    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(range.z, 1e-4)));
+    return x * range.w + offset;
 }
 
-// The whole image first, then the shadow, midtone and highlight ranges blended by luma as Flax
-// does: neutral ranges leave the image untouched whatever the weights are.
-// A blackbody's colour at a temperature, from Helland's fit: red is at full below 6600 K and blue
-// at full above it, and green runs between the two.
-fn kelvin_rgb(temp: f32) -> vec3f {
-    let t = temp / 100.0;
-    var r = 255.0;
-    if t > 66.0 {
-        r = 329.698727446 * pow(t - 60.0, -0.1332047592);
-    }
-    var g = 288.1221695283 * pow(t - 60.0, -0.0755148492);
-    if t <= 66.0 {
-        g = 99.4708025861 * log(t) - 161.1195681661;
-    }
-    var b = 0.0;
-    if t >= 66.0 {
-        b = 255.0;
-    } else if t > 19.0 {
-        b = 138.5177312231 * log(t - 10.0) - 305.0447927307;
-    }
-    return clamp(vec3f(r, g, b), vec3f(0.0), vec3f(255.0)) / 255.0;
-}
-
-// The white point the image is shown at: a lower temperature warms it and a higher one cools it,
-// and the tint leans it green against magenta. Dividing by the default's own colour makes 6500 K
-// with no tint multiply by exactly one, so the neutral setting is not a near miss.
-fn white_balance() -> vec3f {
-    let white = kelvin_rgb(clamp(post.white.x, 1000.0, 40000.0)) / kelvin_rgb(6500.0);
-    let tint = clamp(post.white.y, -1.0, 1.0);
-    return white * vec3f(1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint);
-}
-
+// The shadow, midtone and highlight ranges, blended by the luma of the image as it arrives, as
+// Flax does. The grade of the whole image is already folded into each range, so it changes what a
+// range does and never which range does it.
 fn grade(c: vec3f) -> vec3f {
-    let x = correct(c, post.tone.z, post.tone.w, post.grade.x, post.grade.y, post.grade.z);
-    let l = luminance(x);
+    let l = luminance(c);
     let w_shadows = 1.0 - smoothstep(0.0, max(post.shadows_end.y, 1e-3), l);
     // Kept below 1: a smoothstep between two equal edges is undefined.
     let w_highlights = smoothstep(min(post.highlights_start.y, 1.0 - 1e-3), 1.0, l);
     let w_midtones = max(1.0 - w_shadows - w_highlights, 0.0);
-    let shadows = correct(x, post.shadows.x, post.shadows.y, post.shadows.z, post.shadows.w, post.shadows_end.x);
-    let midtones = correct(x, post.midtones.x, post.midtones.y, post.midtones.z, post.midtones.w, post.midtones_extra.x);
-    let highlights = correct(x, post.highlights.x, post.highlights.y, post.highlights.z, post.highlights.w, post.highlights_start.x);
+    let shadows = correct(c, l, post.shadows, post.shadows_end.x);
+    let midtones = correct(c, l, post.midtones, post.midtones_extra.x);
+    let highlights = correct(c, l, post.highlights, post.highlights_start.x);
     return shadows * w_shadows + midtones * w_midtones + highlights * w_highlights;
 }
 
@@ -3163,7 +3125,7 @@ fn grain(c: vec3f, px: vec2f) -> vec3f {
 fn vignette(uv: vec2f) -> f32 {
     let c = uv * (vec2f(1.0) - uv);
     let shape = pow(max(c.x * c.y * 16.0, 0.0), max(post.artifacts.x, 1e-3));
-    return mix(1.0, shape, clamp(post.grade.w, 0.0, 1.0));
+    return mix(1.0, shape, clamp(post.white.w, 0.0, 1.0));
 }
 
 fn hash_color(x: u32) -> vec3f {
@@ -3192,12 +3154,23 @@ fn hdr_between(at: vec2f) -> vec3f {
 fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
-    var color = textureLoad(hdr, p, 0).rgb;
-    // Lens flares: what the sun does inside the glass. Ghosts are strung along the line from the
-    // sun through the middle of the frame, each a copy of what is behind it, tinted and weaker than
-    // the last. Nothing is drawn while the sun is off the frame or covered -- the sky's pixels are
-    // the only ones whose alpha is zero, so the sun's own screen spot says whether it can be seen.
-    let flare = view.output_size.z;
+    let here = textureLoad(hdr, p, 0).rgb;
+    var color = here;
+    // Chromatic aberration: the red and blue channels are read slightly apart, growing with the
+    // distance from the middle of the image. It reads the scene, so it comes before what the lens
+    // adds to it.
+    if view.counts.z == 0u && post.lens.x > 0.0 {
+        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
+        // A fraction of a pixel near the middle, so the fetches are between texels.
+        let offset = uv * post.lens.x * 8.0;
+        color = vec3f(hdr_between(vec2f(p) + offset).r, here.g, hdr_between(vec2f(p) - offset).b);
+    }
+    // Lens flares: what the sun does inside the glass. Five ghosts are strung along the line from
+    // the sun through the middle of the frame, each a soft disc of the sun's own colour on screen,
+    // tinted, larger and weaker than the last. Nothing is drawn while the sun is off the frame or
+    // covered -- the sky's pixels are the only ones whose alpha is zero, so the sun's own screen
+    // spot says whether it can be seen.
+    let flare = view.output.z;
     if flare > 0.0 && view.counts.z == 0u && view.sun_direction.w > 0.0 {
         let to_sun = -normalize(view.sun_direction.xyz);
         let far = view.eye.xyz + to_sun * 4096.0;
@@ -3208,62 +3181,54 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
                 let spot = textureLoad(hdr, vec2u(sun_uv * view.viewport.xy), 0);
                 if spot.a < 0.5 {
                     let centre = vec2f(0.5);
-                    var ghost = vec3f(0.0);
+                    let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
+                    // Distances in frame heights, so a ghost is round whatever the frame's shape.
+                    let aspect = vec2f(view.viewport.x / view.viewport.y, 1.0);
+                    var ghosts = 0.0;
                     for (var i = 1u; i <= 5u; i++) {
                         let at = centre + (sun_uv - centre) * (-f32(i) * 0.35);
-                        if all(at > vec2f(0.0)) && all(at < vec2f(1.0)) {
-                            let g = textureLoad(hdr, vec2u(at * view.viewport.xy), 0).rgb;
-                            ghost += g * (1.0 / f32(i)) * vec3f(0.8, 1.0, 1.2);
-                        }
+                        let radius = 0.03 + 0.025 * f32(i);
+                        let d = length((uv - at) * aspect);
+                        ghosts += (0.5 / f32(i)) * (1.0 - smoothstep(0.6 * radius, radius, d));
                     }
-                    color += ghost * flare * spot.rgb;
+                    color += ghosts * vec3f(0.8, 1.0, 1.2) * flare * spot.rgb;
                 }
             }
         }
     }
     // A debug view of the prefiltered sky: the left half is mip 0, the sky itself, and the right
-    // half the last mip, its irradiance. A sky with the sun in frame varies across the left and is
-    // flat across the right, which is what a lobe widening with the mip produces.
+    // half its irradiance, read around each direction as the lighting reads it around a normal. A
+    // sky with the sun in frame varies across the left and turns slowly across the right, which is
+    // what a lobe widening with the mip produces.
     if view.counts.z == 9u {
         let ndc = vec2f(p) / view.viewport.xy * 2.0 - 1.0;
         // Reverse-Z with an infinite far plane: at z 0 the point is at infinity, so the matrix
         // product already is the direction and its w is 0 -- dividing by it collapses every ray.
         let h = view.world_from_clip * vec4f(ndc.x, -ndc.y, 0.0, 1.0);
-        color = sky_texel(normalize(h.xyz), select(0u, SKY_MIPS - 1u, ndc.x > 0.0));
-    }
-    // Sharpening: the colour minus a blurred copy of it, added back. Four taps of the cross around
-    // the pixel are the blur, which is enough to bring an edge back without ringing around it. The
-    // amount is `render.sharpen` and 0 leaves the image alone.
-    let crisp = post.midtones_extra.y;
-    if crisp > 0.0 {
-        let span = vec2i(textureDimensions(hdr)) - vec2i(1);
-        let pi = vec2i(p);
-        let right = textureLoad(hdr, vec2u(clamp(pi + vec2i(1, 0), vec2i(0), span)), 0).rgb;
-        let left = textureLoad(hdr, vec2u(clamp(pi + vec2i(-1, 0), vec2i(0), span)), 0).rgb;
-        let down = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, 1), vec2i(0), span)), 0).rgb;
-        let up = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, -1), vec2i(0), span)), 0).rgb;
-        let blur = (right + left + down + up) * 0.25;
-        color += (color - blur) * crisp;
+        let direction = normalize(h.xyz);
+        if ndc.x > 0.0 {
+            color = sky_irradiance(direction);
+        } else {
+            color = sky_radiance(direction, 0u);
+        }
     }
     if view.counts.z == 0u {
-        // Chromatic aberration: the red and blue channels are read slightly apart, growing with
-        // the distance from the middle of the image.
-        if post.lens.x > 0.0 {
-            let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
-            // A fraction of a pixel near the middle, so the fetches are between texels.
-            let offset = uv * post.lens.x * 8.0;
-            color = vec3f(hdr_between(vec2f(p) + offset).r, color.g, hdr_between(vec2f(p) - offset).b);
-        }
+        // The eye's adaptation comes before the bloom, which was collected from the adapted
+        // scene, and the artist's exposure after it.
+        color *= post.tone.z;
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
         }
         color *= exp2(post.tone.x);
-        color *= white_balance();
-        color = grade(color);
+        // A neutral look is no pass over the image, rather than one that multiplies it by one.
+        if post.tone.w != 0.0 {
+            color = grade(color * post.white.rgb);
+        }
         color = tone_map(color, u32(post.tone.y));
-        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
-        color *= vignette(uv);
+        if post.white.w > 0.0 {
+            color *= vignette((vec2f(p) + vec2f(0.5)) / view.viewport.xy);
+        }
         color = grain(color, vec2f(p));
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
@@ -3303,7 +3268,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 "#;
 
 const BLOOM: &str = r#"
-@group(0) @binding(0) var<storage, read> post: PostFx;
+@group(0) @binding(0) var<uniform> post: PostFx;
 "#;
 
 // The bloom passes read their textures as module-scope globals, never as function parameters: a
@@ -3314,9 +3279,11 @@ const BLOOM_BRIGHT: &str = r#"
 @group(0) @binding(1) var hdr: texture_2d<f32>;
 @group(0) @binding(2) var bloom: texture_storage_2d<rgba16float, write>;
 
+// The scene as the adapted eye sees it: the threshold and the clamp are levels of that image, so a
+// scene the eye has adapted to blooms the same however bright its light is.
 fn tap_hdr(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(hdr));
-    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
+    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * post.tone.z;
 }
 
 // Bright pass into mip 0 at half the view's resolution: a 13-tap average weighted by the inverse
@@ -4340,68 +4307,6 @@ const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, GEOMETRY, TRAN
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
-const MORPHO_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, MORPHO];
-const MORPHO: &str = r#"
-@group(0) @binding(0) var src: texture_2d<f32>;
-
-// A morphological antialias: the shape SMAA has, without its precomputed tables. The pass asks
-// which way the edge through a pixel runs, then blends along it rather than across it, so a
-// staircase loses its steps without the whole image softening.
-fn texel(p: vec2i) -> vec3f {
-    let size = vec2i(textureDimensions(src));
-    return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
-}
-
-fn fetch(p: vec2f) -> vec3f {
-    let f = p - vec2f(0.5);
-    let base = vec2i(floor(f));
-    let t = fract(f);
-    let top = mix(texel(base), texel(base + vec2i(1, 0)), t.x);
-    let bottom = mix(texel(base + vec2i(0, 1)), texel(base + vec2i(1, 1)), t.x);
-    return mix(top, bottom, t.y);
-}
-
-fn luma(p: vec2f) -> f32 {
-    return luminance(fetch(p));
-}
-
-@fragment
-fn morpho(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-    let here = frag.xy;
-    // The differences across the pixel each way: an edge runs across the larger one.
-    let left = luma(here - vec2f(1.0, 0.0));
-    let right = luma(here + vec2f(1.0, 0.0));
-    let up = luma(here + vec2f(0.0, 1.0));
-    let down = luma(here - vec2f(0.0, 1.0));
-    let across_x = abs(left - right);
-    let across_y = abs(up - down);
-    let strongest = max(across_x, across_y);
-    // Nothing to do where the neighbourhood is flat.
-    if strongest < 0.06 {
-        return vec4f(fetch(here), 1.0);
-    }
-    // Blend along the edge, so a step is shared with its neighbours instead of sitting on one
-    // pixel.
-    var along = vec2f(0.0);
-    if across_x < across_y {
-        // The rows above and below differ most, so the edge runs level: blend left and right.
-        along = vec2f(1.0, 0.0);
-    } else {
-        along = vec2f(0.0, 1.0);
-    }
-    // Along a straight edge the two neighbours are alike and the pixel keeps its colour. Where
-    // the edge steps they differ by as much as its two sides do, and the pixel takes half of
-    // their mean: a quarter of the far side, which with the same on the other pixel of the step
-    // makes a ramp of it.
-    let a = luma(here + along);
-    let b = luma(here - along);
-    let weight = clamp(abs(a - b) / (strongest + 1e-4), 0.0, 1.0) * 0.5;
-    let mine = fetch(here);
-    let neighbour = (fetch(here + along) + fetch(here - along)) * 0.5;
-    return vec4f(mix(mine, neighbour, weight), 1.0);
-}
-"#;
-
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
@@ -4655,7 +4560,7 @@ fn light_at(run: vec2u, k: u32) -> u32 {
         .replace("@COUNTS@", &(first + 1).to_string())
 }
 
-const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
+const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
@@ -4663,7 +4568,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 36] = [
+const ALL_PARTS: [&[&str]; 35] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -4688,7 +4593,6 @@ const ALL_PARTS: [&[&str]; 36] = [
     BLOOM_UP_PARTS,
     EXPOSURE_MEASURE_PARTS,
     FXAA_PARTS,
-    MORPHO_PARTS,
     DOF_PARTS,
     SHADOW_PARTS,
     LIGHTING_SCENE_SHADOWED_PARTS,
@@ -4841,9 +4745,6 @@ pub(crate) fn upscale(v: Variant) -> Shader {
 pub(crate) fn fxaa(v: Variant) -> Shader {
     variant(v, FXAA_PARTS)
 }
-pub(crate) fn morpho(v: Variant) -> Shader {
-    variant(v, MORPHO_PARTS)
-}
 pub(crate) fn dof(v: Variant) -> Shader {
     variant(v, DOF_PARTS)
 }
@@ -4894,7 +4795,6 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("dynamic_meshes", dynamic_meshes(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
-        ("morpho", morpho(v)),
         ("fxaa", fxaa(v)),
     ]
 }
@@ -4923,15 +4823,28 @@ fn parse_decl(line: &str) -> Option<Decl<'_>> {
     })
 }
 
+/// The address space a portable declaration has in the bindless variant. The view is the one
+/// uniform a pass group carries; any other uniform is there to stay out of the portable variant's
+/// eight storage buffers a stage, which the global arrays do not have, so it is read from the
+/// buffer array like a storage buffer.
+fn global_space<'a>(d: &Decl<'a>) -> &'a str {
+    match (d.space, d.name) {
+        ("uniform", "view") => "uniform",
+        ("uniform", _) => "storage, read",
+        (space, _) => space,
+    }
+}
+
 /// The global arrays: one per distinct (address space, type) that portable shaders bind, except
-/// uniforms, in order of first use. naga allows one variable per binding in an entry point, so
+/// the view, in order of first use. naga allows one variable per binding in an entry point, so
 /// resources of one type share an array and differ by slot.
 fn global_arrays() -> Vec<(&'static str, &'static str)> {
     let mut arrays = vec![];
     for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
         for d in part.lines().filter_map(parse_decl) {
-            if d.space != "uniform" && !arrays.contains(&(d.space, d.ty)) {
-                arrays.push((d.space, d.ty));
+            let space = global_space(&d);
+            if space != "uniform" && !arrays.contains(&(space, d.ty)) {
+                arrays.push((space, d.ty));
             }
         }
     }
@@ -5050,16 +4963,17 @@ struct PassSlots {{ s: array<vec4u, {}> }}
         if arrays.len() <= d.binding {
             arrays.resize(d.binding + 1, None);
         }
-        if d.space == "uniform" {
+        let space = global_space(&d);
+        if space == "uniform" {
             decls += &format!("@group(1) @binding(0) var<uniform> {}: {};\n", d.name, d.ty);
             continue;
         }
-        let array = globals.iter().position(|&g| g == (d.space, d.ty)).unwrap();
+        let array = globals.iter().position(|&g| g == (space, d.ty)).unwrap();
         arrays[d.binding] = Some(array as u32);
         let slot = format!("pass_slots.s[{}][{}]", d.binding / 4, d.binding % 4);
         let var = format!("bindless_{array}");
         let first = declared.insert(array);
-        if d.space.is_empty() {
+        if space.is_empty() {
             if first {
                 decls += &format!(
                     "@group(0) @binding({array}) var {var}: binding_array<{}, {TEXTURE_SLOTS}>;\n",
@@ -5070,8 +4984,8 @@ struct PassSlots {{ s: array<vec4u, {}> }}
         } else {
             if first {
                 decls += &format!(
-                    "struct Bindless{array} {{ v: {} }}\n@group(0) @binding({array}) var<{}> {var}: binding_array<Bindless{array}, {BUFFER_SLOTS}>;\n",
-                    d.ty, d.space
+                    "struct Bindless{array} {{ v: {} }}\n@group(0) @binding({array}) var<{space}> {var}: binding_array<Bindless{array}, {BUFFER_SLOTS}>;\n",
+                    d.ty
                 );
             }
             names.insert(d.name, format!("{var}[{slot}].v"));
@@ -5148,6 +5062,21 @@ mod tests {
                  declare eight"
             );
         }
+    }
+
+    #[test]
+    fn every_portable_shader_binds_the_post_process_block_as_a_uniform() {
+        // A stage may declare eight storage buffers, and the block is one small struct: it does
+        // not have to be one of them.
+        let mut bound = 0;
+        for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
+            let blocks = part.lines().filter_map(parse_decl);
+            for d in blocks.filter(|d| d.ty == "PostFx") {
+                bound += 1;
+                assert_eq!(d.space, "uniform", "binding {} of:\n{part}", d.binding);
+            }
+        }
+        assert!(bound >= 10, "{bound} shaders read the block");
     }
 
     #[test]

@@ -52,6 +52,8 @@ const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
 pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
+/// The renderer's entries of the RAM cache: a texture's flattened mip chain, by texture entity.
+const MIP_CHAINS: &str = "luna-renderer.mip_chains";
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -77,7 +79,7 @@ struct ViewGpu {
     scene_shadow_c3_from_world: [f32; 16],
     scene_shadow_c3: [f32; 4],
     scene_shadow_split: [f32; 4],
-    output_size: [f32; 4],
+    output: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
     /// The first directional light: xyz the way it travels, w 1 when there is one.
@@ -196,7 +198,7 @@ pub(crate) struct GpuBuffer {
 /// Smallest buffer size: a storage binding must hold at least one element of the array the
 /// shader declares, also while its pool is empty. The post-process block is the biggest struct any
 /// shader binds whole, so this follows it.
-pub(crate) const MIN_BUFFER_SIZE: u64 = 288;
+pub(crate) const MIN_BUFFER_SIZE: u64 = 272;
 
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
@@ -454,7 +456,13 @@ impl ViewState {
                 8,
                 BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
             )?,
-            fx: GpuBuffer::new(device, size_of::<PostFxGpu>() as u64, BufferUsage::STORAGE)?,
+            // A uniform on the portable path, where a stage's storage buffers are counted, and
+            // an element of the buffer array on the bindless one.
+            fx: GpuBuffer::new(
+                device,
+                size_of::<PostFxGpu>() as u64,
+                BufferUsage::UNIFORM | BufferUsage::STORAGE,
+            )?,
             fx_written: None,
             bloom: None,
             bloom_views: vec![],
@@ -949,12 +957,16 @@ impl ViewState {
                 false => [0.0; 4],
             },
             // z is how strongly the lens flares, w how hard the scale-up sharpens: the two effects
-            // that live in the passes after this one.
-            output_size: [
+            // that live in the passes after this one. A debug view shows data, which is not
+            // sharpened.
+            output: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
                 settings.lens_flare.max(0.0),
-                settings.sharpen.max(0.0),
+                match lit {
+                    true => settings.sharpen.max(0.0),
+                    false => 0.0,
+                },
             ],
         };
         // The cascades hold what the visible triangles looked like from the sun. They are still
@@ -1005,16 +1017,7 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
-            Look {
-                // The scale-up sharpens, so the tonemap must not: two passes steepening the same
-                // edge would overshoot. When the frame is drawn at the target's own size there is
-                // no scale-up pass, and the tonemap keeps the job.
-                sharpened: match (width, height) == output {
-                    true => settings.sharpen,
-                    false => 0.0,
-                },
-                white: [settings.white_temp, settings.white_tint],
-            },
+            [settings.white_temp, settings.white_tint],
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -1079,7 +1082,8 @@ impl Exposure {
             self.adapting = true;
             self.ev = target;
         }
-        self.ev = crate::post_fx::adapt_exposure(self.ev, target, s.adapt_up, s.adapt_down, dt);
+        self.ev =
+            crate::post_fx::adapt_exposure(self.ev, target, s.adapt_to_bright, s.adapt_to_dark, dt);
     }
 
     /// Takes the reads that arrived.
@@ -1192,6 +1196,8 @@ struct ViewPlan {
     exposure_ev: f32,
     /// The debug view this frame draws, so a pass that only serves one can skip itself.
     debug_view: u32,
+    /// Whether the renderer sharpens, which a lit view does in the scale-up pass.
+    sharpens: bool,
     /// 1 when the view recorded a motion-vector pass.
     motion_vectors: u32,
     /// The four cascade maps this view keeps between frames.
@@ -1253,8 +1259,6 @@ struct Pipelines {
     bloom_up: Compute,
     exposure_measure: Compute,
     fxaa: Render,
-    /// The morphological antialias, chosen by `antialiasing == 3`.
-    morpho: Render,
     dof: Compute,
     /// Back faces culled.
     raster: Render,
@@ -1333,7 +1337,7 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     sampled(SampleType::Float),
     sampled(SampleType::Float),
     READ,
-    READ,
+    UNIFORM,
     READ,
     storage_texture(TextureFormat::Rgba16Float),
 ];
@@ -1649,7 +1653,7 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         sampled(SampleType::Depth),
                         READ,
-                        READ,
+                        UNIFORM,
                         sampled(SampleType::Depth),
                         // The scene before this pass drew, which a distorting surface bends.
                         sampled(SampleType::UnfilterableFloat),
@@ -1742,7 +1746,7 @@ impl Pipelines {
                 &[
                     UNIFORM,
                     READ,
-                    READ,
+                    UNIFORM,
                     BindingKind::StorageTexture {
                         format: TextureFormat::Rgba16Float,
                         access: StorageAccess::WriteOnly,
@@ -1756,14 +1760,14 @@ impl Pipelines {
                 v,
                 shaders::bloom_bright,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_down: compute(
                 device,
                 v,
                 shaders::bloom_down,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_up: compute(
                 device,
@@ -1771,7 +1775,7 @@ impl Pipelines {
                 shaders::bloom_up,
                 "main",
                 &[
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Float),
                     sampled(SampleType::Float),
                     bloom_mip,
@@ -1791,27 +1795,11 @@ impl Pipelines {
                 "dof",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::Float),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
-            )?,
-            morpho: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::morpho,
-                    vertex: "fullscreen",
-                    fragment: Some("morpho"),
-                    stages: FS,
-                    kinds: &[sampled(SampleType::Float)],
-                    target: OUTPUT_FORMAT,
-                    depth: None,
-                    cull: CullMode::None,
-                    blend: BlendMode::Replace,
-                    fragment_from: None,
-                },
             )?,
             fxaa: render(
                 device,
@@ -1852,7 +1840,7 @@ impl Pipelines {
                 "ssr",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1886,7 +1874,7 @@ impl Pipelines {
                 "ssr_resolve",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1900,7 +1888,7 @@ impl Pipelines {
                 "taa",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1914,7 +1902,7 @@ impl Pipelines {
                 "motion_blur",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
@@ -2011,7 +1999,7 @@ impl Pipelines {
                         READ,
                         READ,
                         READ,
-                        READ,
+                        UNIFORM,
                         sampled(SampleType::Float),
                         sampled(SampleType::UnfilterableFloat),
                         sampled(SampleType::UnfilterableFloat),
@@ -2124,24 +2112,25 @@ pub(crate) struct PostFxGpu {
     pub bloom: [f32; 4],
     /// Base mip mix, high mip mix, mip 0 width, mip count.
     pub bloom_mips: [f32; 4],
-    /// Exposure in EV, tone mapping mode, saturation, contrast.
+    /// The artist's exposure in EV, tone mapping mode, what the eye adaptation multiplies the scene
+    /// by (1 while it is off), 1 when the image is balanced or graded at all and 0 when it is not.
     pub tone: [f32; 4],
-    /// Gamma, gain, offset, vignette intensity.
-    pub grade: [f32; 4],
+    /// What the white balance multiplies the image by, and the vignette's intensity.
+    pub white: [f32; 4],
     /// Vignette shape, film grain, grain particle size, grain speed.
     pub artifacts: [f32; 4],
     /// Chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
     /// reflections do not sample).
     pub lens: [f32; 4],
-    /// Shadow range: saturation, contrast, gamma, gain.
+    /// Shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain.
     pub shadows: [f32; 4],
     /// Shadow range: offset, luma where shadows end, ambient occlusion strength, its radius.
     pub shadows_end: [f32; 4],
-    /// Midtone range: saturation, contrast, gamma, gain.
+    /// Midtone range, folded the same way: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
-    /// Midtone range: offset, how much the tonemap sharpens, unused, unused.
+    /// Midtone range: offset, then unused.
     pub midtones_extra: [f32; 4],
-    /// Highlight range: saturation, contrast, gamma, gain.
+    /// Highlight range, folded the same way: saturation, contrast, gamma, gain.
     pub highlights: [f32; 4],
     /// Highlight range: offset, luma where highlights start, unused, unused.
     pub highlights_start: [f32; 4],
@@ -2157,18 +2146,39 @@ pub(crate) struct PostFxGpu {
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
     pub reflections: [f32; 4],
-    /// The temperature the image is shown at in kelvin, its green-magenta tint, then unused.
-    pub white: [f32; 4],
 }
 
-/// What the tonemap pass is given that no other block holds: how hard the scale-up already steepened
-/// the edge, and the white point the image is shown at.
-#[derive(Clone, Copy)]
-struct Look {
-    /// How much the scale-up sharpened, which the tonemap's own mask stands down for.
-    sharpened: f32,
-    /// The white temperature in kelvin, and its green-magenta tint.
-    white: [f32; 2],
+/// A blackbody's colour at a temperature in kelvin, from Helland's fit: red is at full below
+/// 6600 K and blue at full above it, and green runs between the two.
+fn kelvin_rgb(temp: f32) -> [f32; 3] {
+    let t = temp / 100.0;
+    let r = match t > 66.0 {
+        true => 329.698_73 * (t - 60.0).powf(-0.133_204_76),
+        false => 255.0,
+    };
+    let g = match t > 66.0 {
+        true => 288.122_17 * (t - 60.0).powf(-0.075_514_85),
+        false => 99.470_8 * t.ln() - 161.119_57,
+    };
+    let b = match t {
+        t if t >= 66.0 => 255.0,
+        t if t > 19.0 => 138.517_73 * (t - 10.0).ln() - 305.044_8,
+        _ => 0.0,
+    };
+    [r, g, b].map(|c| c.clamp(0.0, 255.0) / 255.0)
+}
+
+/// What the white balance multiplies the image by. `temp` and `tint` are the white the image is
+/// balanced for, as the settings are in Flax and Unreal: the colour of the light that should come
+/// out white. Balancing for a hotter, bluer light warms the image, for a cooler one cools it, and
+/// for a greener one (a positive tint) leans it magenta. The default's own colour over itself
+/// makes 6500 K with no tint exactly one. Below 2000 K the fit has no blue left to divide by.
+fn white_balance(temp: f32, tint: f32) -> [f32; 3] {
+    let tint = tint.clamp(-1.0, 1.0);
+    let lean = [1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint];
+    let neutral = kelvin_rgb(6500.0);
+    let white = kelvin_rgb(temp.clamp(2000.0, 40000.0));
+    std::array::from_fn(|i| neutral[i] / (white[i] * lean[i]))
 }
 
 /// What the temporal effects of a view have to work with this frame: each one's history, and the
@@ -2183,7 +2193,9 @@ struct Temporal {
 }
 
 impl PostFxGpu {
-    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
+    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long. `white` is
+    /// the temperature in kelvin of the white the image is balanced for, and its green-magenta
+    /// tint.
     fn new(
         s: &PostFxSettings,
         bloom_width: u32,
@@ -2191,8 +2203,44 @@ impl PostFxGpu {
         time: f32,
         adapted_ev: f32,
         temporal: Temporal,
-        look: Look,
+        white: [f32; 2],
     ) -> PostFxGpu {
+        // The grade of the whole image is multiplied into each tonal range here, and its offset
+        // added, as Flax does: the shader then corrects each range once, and a gain over the whole
+        // image cannot move a pixel from one range into another.
+        let range = |saturation: f32, contrast: f32, gamma: f32, gain: f32| {
+            [
+                s.saturation * saturation,
+                s.contrast * contrast,
+                s.gamma * gamma,
+                s.gain * gain,
+            ]
+        };
+        let ranges = [
+            range(
+                s.saturation_shadows,
+                s.contrast_shadows,
+                s.gamma_shadows,
+                s.gain_shadows,
+            ),
+            range(
+                s.saturation_midtones,
+                s.contrast_midtones,
+                s.gamma_midtones,
+                s.gain_midtones,
+            ),
+            range(
+                s.saturation_highlights,
+                s.contrast_highlights,
+                s.gamma_highlights,
+                s.gain_highlights,
+            ),
+        ];
+        let offsets =
+            [s.offset_shadows, s.offset_midtones, s.offset_highlights].map(|o| s.offset + o);
+        let white = white_balance(white[0], white[1]);
+        // A look that changes nothing is skipped in the shader instead of being computed.
+        let graded = white != [1.0; 3] || ranges != [[1.0; 4]; 3] || offsets != [0.0; 3];
         PostFxGpu {
             bloom: [
                 s.bloom_intensity.max(0.0),
@@ -2206,18 +2254,16 @@ impl PostFxGpu {
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
-            // The artist's exposure shift plus what the eye adaptation added, in EV.
             tone: [
-                s.exposure
-                    + match s.auto_exposure != 0 {
-                        true => adapted_ev,
-                        false => 0.0,
-                    },
+                s.exposure,
                 s.tonemap as f32,
-                s.saturation,
-                s.contrast,
+                // Apart from the artist's exposure: the bloom's threshold is a level of the
+                // adapted scene, so this one is applied before it and that one after. As much of
+                // the adaptation as `auto_exposure` says, so a volume fades it in.
+                (adapted_ev * s.auto_exposure.clamp(0.0, 1.0)).exp2(),
+                graded as u8 as f32,
             ],
-            grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
+            white: [white[0], white[1], white[2], s.vignette.clamp(0.0, 1.0)],
             artifacts: [
                 s.vignette_shape,
                 s.grain.max(0.0),
@@ -2239,37 +2285,17 @@ impl PostFxGpu {
                     0.0
                 },
             ],
-            shadows: [
-                s.saturation_shadows,
-                s.contrast_shadows,
-                s.gamma_shadows,
-                s.gain_shadows,
-            ],
+            shadows: ranges[0],
             shadows_end: [
-                s.offset_shadows,
+                offsets[0],
                 s.shadows_max.max(1e-3),
                 s.ambient_occlusion.clamp(0.0, 1.0),
                 s.ao_radius.max(1e-3),
             ],
-            midtones: [
-                s.saturation_midtones,
-                s.contrast_midtones,
-                s.gamma_midtones,
-                s.gain_midtones,
-            ],
-            midtones_extra: [s.offset_midtones, look.sharpened.max(0.0), 0.0, 0.0],
-            highlights: [
-                s.saturation_highlights,
-                s.contrast_highlights,
-                s.gamma_highlights,
-                s.gain_highlights,
-            ],
-            highlights_start: [
-                s.offset_highlights,
-                s.highlights_min.clamp(0.0, 1.0),
-                0.0,
-                0.0,
-            ],
+            midtones: ranges[1],
+            midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
+            highlights: ranges[2],
+            highlights_start: [offsets[2], s.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
             dof_blur_range: [
                 s.dof_focus.max(0.0),
                 s.dof_range.max(1e-3),
@@ -2295,12 +2321,6 @@ impl PostFxGpu {
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
             ],
-            white: [
-                look.white[0].clamp(1000.0, 40000.0),
-                look.white[1].clamp(-1.0, 1.0),
-                0.0,
-                0.0,
-            ],
             reflections: [
                 s.reflections.clamp(0.0, 1.0),
                 s.reflection_distance.max(0.1),
@@ -2319,6 +2339,11 @@ impl PostFxGpu {
     fn blooms(&self) -> bool {
         self.bloom[0] > 0.0
     }
+
+    /// The exposure the view draws with, in EV: the artist's plus what the eye adaptation added.
+    fn exposure_ev(&self) -> f32 {
+        self.tone[0] + self.tone[2].log2()
+    }
 }
 
 #[cfg(test)]
@@ -2331,8 +2356,8 @@ mod post_fx_block_tests {
     const NOT_IN_THE_BLOCK: [&str; 9] = [
         "exposure_min",
         "exposure_max",
-        "adapt_up",
-        "adapt_down",
+        "adapt_to_bright",
+        "adapt_to_dark",
         "antialiasing",
         "motion_vectors",
         "shadow_strength",
@@ -2346,11 +2371,7 @@ mod post_fx_block_tests {
             reflections: true,
             frame,
         };
-        let look = Look {
-            sharpened: 0.0,
-            white: [6500.0, 0.0],
-        };
-        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, look)
+        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, [6500.0, 0.0])
     }
 
     #[test]
@@ -2397,6 +2418,106 @@ mod post_fx_block_tests {
                 "`{name}` and the block the shaders read"
             );
         }
+    }
+
+    #[test]
+    fn a_neutral_block_asks_for_no_grading_and_any_grading_setting_asks_for_it() {
+        let neutral = PostFxSettings::NEUTRAL;
+        assert_eq!(block(&neutral, 0).tone[3], 0.0);
+        let graded = [
+            PostFxSettings {
+                saturation: 0.5,
+                ..neutral
+            },
+            PostFxSettings {
+                offset: 0.1,
+                ..neutral
+            },
+            PostFxSettings {
+                gamma_shadows: 2.0,
+                ..neutral
+            },
+            PostFxSettings {
+                contrast_midtones: 1.5,
+                ..neutral
+            },
+            PostFxSettings {
+                gain_highlights: 0.5,
+                ..neutral
+            },
+        ];
+        for settings in graded {
+            assert_eq!(block(&settings, 0).tone[3], 1.0, "{settings:?}");
+        }
+        // The cutoffs between the ranges grade nothing by themselves.
+        let cut = PostFxSettings {
+            shadows_max: 0.3,
+            highlights_min: 0.7,
+            ..neutral
+        };
+        assert_eq!(block(&cut, 0).tone[3], 0.0);
+    }
+
+    #[test]
+    fn the_block_takes_as_much_of_the_adapted_exposure_as_the_settings_ask_for() {
+        // `block` adapts by one stop.
+        let with = |auto_exposure: f32| {
+            let settings = PostFxSettings {
+                auto_exposure,
+                ..PostFxSettings::NEUTRAL
+            };
+            block(&settings, 0).tone[2]
+        };
+        assert_eq!(with(0.0), 1.0);
+        assert_eq!(with(1.0), 2.0);
+        assert_eq!(with(0.5), 0.5f32.exp2());
+        assert_eq!(with(3.0), 2.0, "an amount above one is all of it");
+    }
+
+    #[test]
+    fn the_white_balance_reaches_the_block_as_what_it_multiplies_the_image_by() {
+        let with = |white: [f32; 2]| {
+            let temporal = Temporal {
+                antialiasing: false,
+                reflections: false,
+                frame: 0,
+            };
+            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, white)
+        };
+        let neutral = with([6500.0, 0.0]);
+        assert_eq!(neutral.white[..3], [1.0; 3], "the neutral white is exact");
+        assert_eq!(neutral.tone[3], 0.0, "and asks for no pass over the image");
+        // Balanced for a hotter light the image warms: red up against blue.
+        let warm = with([12000.0, 0.0]);
+        assert!(warm.white[0] > warm.white[2], "{:?}", warm.white);
+        assert_eq!(warm.tone[3], 1.0);
+        // Balanced for a greener one it leans magenta: red and blue up against green.
+        let magenta = with([6500.0, 1.0]);
+        assert_eq!(magenta.white[..3], [2.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn the_master_grade_is_folded_into_each_tonal_range() {
+        let settings = PostFxSettings {
+            saturation: 0.5,
+            contrast: 1.5,
+            gamma: 2.0,
+            gain: 4.0,
+            offset: 0.1,
+            saturation_shadows: 0.5,
+            contrast_midtones: 2.0,
+            gamma_highlights: 0.5,
+            gain_shadows: 0.5,
+            offset_midtones: 0.2,
+            ..PostFxSettings::NEUTRAL
+        };
+        let b = block(&settings, 0);
+        assert_eq!(b.shadows, [0.25, 1.5, 2.0, 2.0]);
+        assert_eq!(b.midtones, [0.5, 3.0, 2.0, 4.0]);
+        assert_eq!(b.highlights, [0.5, 1.5, 1.0, 4.0]);
+        assert_eq!(b.shadows_end[0], 0.1);
+        assert_eq!(b.midtones_extra[0], 0.1 + 0.2);
+        assert_eq!(b.highlights_start[0], 0.1);
     }
 
     #[test]
@@ -2752,12 +2873,12 @@ fn shadow_params(
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
-/// most 16 pixels, and never more than 6.
+/// most 16 pixels, so the widest mip covers the same share of a frame of any size.
 fn bloom_mips(width: u32, height: u32) -> u32 {
     // The chain starts at half the view, so its mip 0 is half the smaller dimension.
     let mut smallest = width.div_ceil(2).max(1).min(height.div_ceil(2).max(1));
     let mut mips = 1;
-    while smallest > 16 && mips < 6 {
+    while smallest > 16 {
         smallest /= 2;
         mips += 1;
     }
@@ -2917,13 +3038,19 @@ pub(crate) struct FrameStats {
     /// Geometry pool bytes up to the last mesh in use.
     pub mesh_pool_bytes: u64,
     pub materials: u32,
+    /// Texture indices in use: the material textures resident in the VRAM cache and the
+    /// render targets a material samples.
     pub textures: u32,
-    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, and the
-    /// uploads and evictions since the renderer started.
+    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, how
+    /// many of them a live material pins, and the uploads and evictions since the renderer
+    /// started, with the evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
+    pub texture_pinned: u64,
     pub texture_uploads: u64,
     pub texture_evicted: u64,
+    pub texture_evicted_idle: u64,
+    pub texture_evicted_budget: u64,
     /// Whether the resident textures weigh more than the budget.
     pub texture_over_budget: bool,
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
@@ -3020,15 +3147,10 @@ pub(crate) struct Gpu {
     /// Material textures resident in the VRAM cache and the references live materials pin.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
-    /// Textures a material has named at least once: only these the policy evicts.
-    known_material_textures: HashSet<Entity>,
     /// Textures whose texels include transparency, so a material naming one is see-through.
     textures_with_alpha: HashSet<Entity>,
     started: luna_platform::Instant,
     texture_uploads: u64,
-    texture_evicted: u64,
-    /// Bindless: the texture at each texture index; a freed index keeps its texture until reused.
-    material_textures: Vec<Option<(TextureHandle, TextureViewHandle)>>,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
@@ -3162,12 +3284,9 @@ impl Gpu {
             texture_logs: ChangeFeed::default(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
-            known_material_textures: HashSet::new(),
             textures_with_alpha: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
-            texture_evicted: 0,
-            material_textures: vec![],
             material_array: None,
             sampler,
             output: None,
@@ -3215,15 +3334,13 @@ impl Gpu {
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
-        let mut textures_changed = self.sync_textures(registry)?;
-        textures_changed |= self.sync_materials(registry, textures_changed)?;
-        // Evicting a texture changes the texture indices material rows hold, so materials are
-        // written again, and the portable path rebuilds its array.
-        if self.sweep_textures(registry)? {
-            self.sync_materials(registry, true)?;
-            textures_changed = true;
-        }
-        if textures_changed && !self.bindless() {
+        let rows_stale = self.sync_textures(registry)?;
+        let uploaded = self.sync_materials(registry, rows_stale)?;
+        // No live material names a texture the sweep evicts, so no row changes.
+        self.sweep_textures(registry)?;
+        // The portable array is built again when a texture got an index. A texture that left
+        // (evicted, despawned) leaves a layer no row points at.
+        if !self.bindless() && (uploaded || self.material_array.is_none()) {
             let blob = registry.register_blob(PIXELS_BLOB);
             self.rebuild_material_array(registry, blob)?;
         }
@@ -3430,10 +3547,10 @@ impl Gpu {
             .sum()
     }
 
-    /// Gives each `Texture` entity with valid texels a texture index and uploads them into the
-    /// resource cache: bindless, each into its own mipmapped texture at its index of the material
-    /// array; portable, the array texture is rebuilt by [`Gpu::sync_assets`] from the texels.
-    /// Changed or removed textures are freed first. Returns whether anything changed.
+    /// Frees the textures whose `Texture`, texels or `GpuTexture` changed or are gone. A texture
+    /// gets its index, and its texels their upload, when the row of a material that names it is
+    /// written: an image no material names holds nothing here. Returns whether material rows
+    /// have to be looked at again.
     fn sync_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let (texture, blob) = (
             registry.register::<Texture>(),
@@ -3462,49 +3579,41 @@ impl Gpu {
                 all
             }
         };
-        let mut any = !self.bindless() && self.material_array.is_none();
+        let mut any = false;
         let ram = luna_resource::ram(registry);
         for e in changed {
             // The texels changed, or are gone: a cached mip chain of the old ones must not be
             // reused, whether or not the texture is on the GPU now.
             Self::forget_ram(&ram, e);
             if render_target(registry, e) {
-                // Drawn on the GPU: bound or copied into its layer every frame.
-                if self.texture_slots.get(e).is_none() {
-                    self.texture_slots.insert(e);
-                    any = true;
-                }
+                // Drawn on the GPU: one that has an index is bound or copied into its layer
+                // every frame, whatever changed about it.
+                any |= self.texture_slots.get(e).is_none();
                 continue;
             }
-            let texels = texels(registry, e, blob);
             let resident = self.texture_slots.get(e).is_some() || self.textures.find(&e).is_some();
             if resident {
                 self.free_texture(e)?;
-                any = true;
             }
-            let Some((width, height, rgba)) = texels else {
-                continue;
-            };
-            self.upload_texture(e, width, height, rgba, &ram)?;
-            any = true;
+            any |= resident || texels(registry, e, blob).is_some();
         }
         Ok(any)
     }
 
-    /// Uploads texture `e` and inserts it into the resource cache, leaving its flattened mip
-    /// chain in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's budget
-    /// and idle time decide how long a later upload can skip making the chain again. The entity
-    /// must have no slot yet, and has none again when the upload fails.
+    /// Uploads texture `e` and inserts it into the resource cache. Bindless, its flattened mip
+    /// chain is left in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's
+    /// budget and idle time decide how long a later upload can skip making the chain again.
+    /// The entity must have no slot yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
+        registry: &Registry,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         let slot = self.texture_slots.insert(e);
-        let uploaded = self.upload_texture_at(slot, e, width, height, rgba, ram);
+        let uploaded = self.upload_texture_at(registry, slot, e, width, height, rgba);
         if uploaded.is_err() {
             // A texture that is not on the GPU holds no index for a material row to point at.
             self.texture_slots.remove(e);
@@ -3514,19 +3623,22 @@ impl Gpu {
 
     fn upload_texture_at(
         &mut self,
+        registry: &Registry,
         slot: u32,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let mut flat: Option<Vec<u8>> = None;
-        if let Some(store) = ram {
+        // The portable array scales the texels into its layer and never reads their chain.
+        if self.bindless()
+            && let Some(store) = luna_resource::ram(registry)
+        {
             let mut store = store.lock().unwrap();
-            let key = e.to_bits();
+            let key = (MIP_CHAINS, e.to_bits());
             if let Some(r) = store.find(&key)
                 && let Some(bytes) = store.get(r)
             {
@@ -3544,9 +3656,11 @@ impl Gpu {
                 flat = Some(bytes);
             }
         }
-        let bytes = flat
-            .as_ref()
-            .map_or_else(|| mip_chain_len(width, height) as u64, |b| b.len() as u64);
+        // What the texture holds on the GPU: its own chain, or its layer of the portable array.
+        let bytes = match self.bindless() {
+            true => mip_chain_len(width, height),
+            false => mip_chain_len(LAYER_SIZE, LAYER_SIZE),
+        } as u64;
         // Whether this image has any transparency at all. Which pass a triangle belongs to is
         // decided from the material row before a texture is ever read, so the only way a texture's
         // alpha can make a surface see-through is for the row to be told about it here, once per
@@ -3573,23 +3687,12 @@ impl Gpu {
             }
             ready_for_sampling(d, &[texture])?;
             let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
-            let i = slot as usize;
-            if self.material_textures.len() <= i {
-                self.material_textures.resize(i + 1, None);
-            }
-            if let Some((old, old_view)) = self.material_textures[i].take() {
-                // Frames in flight may still sample the texture this index held.
-                d.wait_idle()?;
-                d.destroy(old_view)?;
-                d.destroy(old)?;
-            }
             if let Binder::Bindless(bindless) = &self.binder {
                 bindless
                     .lock()
                     .unwrap()
                     .set_material_texture(d, slot, view)?;
             }
-            self.material_textures[i] = Some((texture, view));
             Some((texture, view))
         } else {
             None
@@ -3605,34 +3708,41 @@ impl Gpu {
         self.texture_refs.remove(&e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
-            && let Some((texture, view)) = res.texture
+            && let Some(texture) = res.texture
         {
-            self.device.wait_idle()?;
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
-            if let Some(t) = self.material_textures.get_mut(res.slot as usize) {
-                *t = None;
-            }
+            self.destroy_texture(res.slot, texture)?;
         }
         self.texture_slots.remove(e);
         Ok(())
     }
 
+    /// Destroys the GPU objects of the material texture at index `slot`, which no frame binds
+    /// from here on.
+    fn destroy_texture(
+        &mut self,
+        slot: u32,
+        (texture, view): (TextureHandle, TextureViewHandle),
+    ) -> Result<()> {
+        if let Binder::Bindless(bindless) = &self.binder {
+            bindless.lock().unwrap().clear_material_texture(slot, view);
+        }
+        // Frames in flight may still sample it.
+        self.device.wait_idle()?;
+        self.device.destroy(view)?;
+        self.device.destroy(texture)
+    }
+
     /// Drops the RAM mip chain of `e` when its texels changed.
     fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
         if let Some(store) = ram {
-            store.lock().unwrap().remove_key(&e.to_bits());
+            store.lock().unwrap().remove_key(&(MIP_CHAINS, e.to_bits()));
         }
     }
 
-    /// Makes the material textures `e` names resident, uploading an evicted texture from its
+    /// Makes `textures`, which a material names, resident: a render target gets its index, any
+    /// other texture not in the cache (never named before, or evicted) is uploaded from its
     /// blob. Returns whether anything was uploaded.
-    fn ensure_textures(
-        &mut self,
-        registry: &mut Registry,
-        textures: &[Entity],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
-    ) -> Result<bool> {
+    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<bool> {
         if textures.is_empty() {
             return Ok(false);
         }
@@ -3655,25 +3765,23 @@ impl Gpu {
             if self.texture_slots.get(e).is_some() {
                 self.free_texture(e)?;
             }
-            self.upload_texture(e, width, height, rgba, ram)?;
+            self.upload_texture(registry, e, width, height, rgba)?;
             uploaded = true;
         }
         Ok(uploaded)
     }
 
-    /// Once per idle interval, pins the textures live materials name, releases the rest, and
-    /// evicts unpinned textures by the resource policy. Textures no material ever named (UI
-    /// images and render targets) stay out of the policy. Returns whether a texture was freed,
-    /// which makes material rows and the portable array stale.
-    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
+    /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
+    /// and evicts unpinned textures by the resource policy.
+    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let policy = luna_resource::settings(registry);
         // Set first: the idle time decides how often the cache is swept.
         self.textures
             .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
         if !self.textures.sweep_due(now) {
-            return Ok(false);
+            return Ok(());
         }
         let used = material_textures(registry);
         let unused: Vec<(Entity, luna_resource::ResourceRef)> = self
@@ -3687,7 +3795,6 @@ impl Gpu {
             self.texture_refs.remove(&e);
         }
         for &e in &used {
-            self.known_material_textures.insert(e);
             if self.texture_refs.contains_key(&e) {
                 continue;
             }
@@ -3697,33 +3804,14 @@ impl Gpu {
                 self.texture_refs.insert(e, r);
             }
         }
-        // A texture that is gone is no material's any more.
-        self.known_material_textures
-            .retain(|e| registry.contains(*e));
-        // Textures that are not a material's are outside the policy while they live: their
-        // consumers (the UI's images, render targets) decide when they go.
-        let named = &self.known_material_textures;
-        let keep = |_: luna_resource::ResourceRef, e: &Entity| !named.contains(e);
-        let evicted = self.textures.sweep_where(now, keep);
-        if evicted.is_empty() {
-            return Ok(false);
-        }
-        self.texture_evicted += evicted.len() as u64;
-        let mut any = false;
-        for luna_resource::Evicted { key: e, value, .. } in evicted {
-            if let Some((texture, view)) = value.texture {
-                self.device.wait_idle()?;
-                self.device.destroy(view)?;
-                self.device.destroy(texture)?;
-                if let Some(t) = self.material_textures.get_mut(value.slot as usize) {
-                    *t = None;
-                }
+        for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
+            if let Some(texture) = value.texture {
+                self.destroy_texture(value.slot, texture)?;
             }
             self.texture_slots.remove(e);
             self.texture_refs.remove(&e);
-            any = true;
         }
-        Ok(any)
+        Ok(())
     }
 
     /// Finds the material texture indices render targets hold this frame and marks their
@@ -3780,12 +3868,8 @@ impl Gpu {
             };
             self.target_copies.insert(slot, copy);
         }
-        if !copies.is_empty() {
-            self.device.wait_idle()?;
-        }
-        for (_, (_, texture, view, _)) in copies {
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
+        for (slot, (_, texture, view, _)) in copies {
+            self.destroy_texture(slot, (texture, view))?;
         }
         if !self.bindless() && !self.target_slots.is_empty() && self.layer_copy.is_none() {
             let d = &mut self.device;
@@ -3924,7 +4008,6 @@ impl Gpu {
         // A material names its textures; a texture the policy evicted while no material named it
         // is uploaded again before the row pointing at it is written, so a reference never sees a
         // hole.
-        let ram = luna_resource::ram(registry);
         let mut needed: Vec<Entity> = changed
             .iter()
             .flat_map(|&e| material_textures_of(registry, e))
@@ -3933,8 +4016,7 @@ impl Gpu {
         needed.dedup();
         let mut uploaded = false;
         for e in needed {
-            uploaded |= self.ensure_textures(registry, &[e], &ram)?;
-            self.known_material_textures.insert(e);
+            uploaded |= self.ensure_textures(registry, &[e])?;
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
@@ -4462,9 +4544,10 @@ impl Gpu {
                     true => bloom_mips(size.0, size.1),
                     false => 0,
                 },
-                exposure_ev: fx.tone[0],
+                exposure_ev: fx.exposure_ev(),
                 fx_settings,
                 debug_view: settings.debug_view,
+                sharpens: settings.sharpen > 0.0,
                 motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
                 shadows: view.shadows,
                 redraw_shadows: view.redraw_shadows,
@@ -4504,9 +4587,10 @@ impl Gpu {
                 true => bloom_mips(size.0, size.1),
                 false => 0,
             },
-            exposure_ev: fx.tone[0],
+            exposure_ev: fx.exposure_ev(),
             fx_settings,
             debug_view: settings.debug_view,
+            sharpens: settings.sharpen > 0.0,
             motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
             shadows: self.main.shadows,
             redraw_shadows: self.main.redraw_shadows,
@@ -4631,7 +4715,7 @@ impl Gpu {
         // measured for drives the next step's limits and speeds.
         if let Some(view) = views.last() {
             self.exposure.settings = view.fx_settings;
-            if view.fx_settings.auto_exposure != 0 {
+            if view.fx_settings.auto_exposure > 0.0 {
                 let buffer = self.main.exposure.handle;
                 self.exposure.read(&mut self.device, buffer);
             }
@@ -4672,6 +4756,8 @@ impl Gpu {
         self.last_ui = ui;
         let slot_passes = slots.passes();
         self.last_slots = slots;
+        let cache = self.textures.stats();
+        let budget = luna_resource::settings(registry).vram_budget_bytes();
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -4710,14 +4796,14 @@ impl Gpu {
             mesh_pool_bytes: self.mesh_pool_bytes(),
             materials: self.material_index.len() as u32,
             textures: self.texture_slots.len(),
-            texture_bytes: self.textures.bytes(),
-            texture_budget_bytes: luna_resource::settings(registry).vram_budget_bytes(),
+            texture_bytes: cache.bytes,
+            texture_budget_bytes: budget,
+            texture_pinned: cache.pinned,
             texture_uploads: self.texture_uploads,
-            texture_evicted: self.texture_evicted,
-            texture_over_budget: {
-                let budget = luna_resource::settings(registry).vram_budget_bytes();
-                budget > 0 && self.textures.bytes() > budget
-            },
+            texture_evicted: cache.evicted,
+            texture_evicted_idle: cache.evicted_idle,
+            texture_evicted_budget: cache.evicted_budget,
+            texture_over_budget: budget > 0 && cache.bytes > budget,
             slot_passes,
             compiled_slot_passes: self.slots.compiled,
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
@@ -5791,7 +5877,7 @@ impl Gpu {
             .add_pass("sky_prefilter", PassKind::Compute)
             .buffer(view, Access::Uniform(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .buffer(fx_buffer, Access::StorageRead(CS));
+            .buffer(fx_buffer, Access::Uniform(CS));
         for mip in 0..shaders::SKY_MIPS {
             pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
         }
@@ -5830,7 +5916,7 @@ impl Gpu {
             .texture(normal, Access::Sampled(CS))
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .buffer(fx_buffer, Access::StorageRead(CS))
+            .buffer(fx_buffer, Access::Uniform(CS))
             .buffer(decals, Access::StorageRead(CS))
             .buffer(light_counts, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
@@ -5909,7 +5995,7 @@ impl Gpu {
             let binder_resolve = binder.clone();
             g.add_pass("ssr", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(normal, Access::Sampled(CS))
                 .texture(albedo, Access::Sampled(CS))
@@ -5970,7 +6056,7 @@ impl Gpu {
                 );
                 g.add_pass("ssr_resolve", PassKind::Compute)
                     .buffer(view, Access::Uniform(CS))
-                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
                     .texture(map, Access::Sampled(CS))
                     .texture(found, Access::Sampled(CS))
                     .texture(past, Access::Sampled(CS))
@@ -6197,7 +6283,7 @@ impl Gpu {
                 .texture(forward_maps[2], Access::Sampled(FS))
                 .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
-                .buffer(fx_buffer, Access::StorageRead(FS))
+                .buffer(fx_buffer, Access::Uniform(FS))
                 .texture(depth_copy, Access::Sampled(FS))
                 .texture(behind, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
@@ -6270,7 +6356,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("dof", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(blurred, Access::StorageWrite(CS))
@@ -6309,7 +6395,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("motion_blur", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
@@ -6364,7 +6450,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("taa", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(history, Access::Sampled(CS))
@@ -6396,7 +6482,7 @@ impl Gpu {
                 let (w, h) = (bloom.desc.width, bloom.desc.height);
                 let bright = g
                     .add_pass("bloom_bright", PassKind::Compute)
-                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
                     .texture(scene_hdr, Access::Sampled(CS))
                     .subresource(down, TextureRange::mip(0), Access::StorageWrite(CS));
                 let dst = mip[0];
@@ -6422,7 +6508,7 @@ impl Gpu {
                     let (src, dst) = (mip[m - 1], mip[m]);
                     let pass = g
                         .add_pass(Name::indexed("bloom_down_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(down, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6451,7 +6537,7 @@ impl Gpu {
                     };
                     let pass = g
                         .add_pass(Name::indexed("bloom_up_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(up, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6476,9 +6562,10 @@ impl Gpu {
             _ => None,
         };
 
-        // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
-        // frames later and the block's exposure follows. Only the main view's measurement is read.
-        if plan.fx_settings.auto_exposure != 0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
+        // Eye adaptation measures the lit image as the post-process slot left it: with the
+        // reflections in it, and before depth of field, motion blur and the temporal resolve. The CPU reads the mean back some frames later and the block's exposure follows.
+        // Only the main view's measurement is read.
+        if plan.fx_settings.auto_exposure > 0.0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
             let binder = binder.clone();
             let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
             g.add_pass("exposure_measure", PassKind::Compute)
@@ -6501,12 +6588,13 @@ impl Gpu {
         // transient and the pass that follows fills the output. A frame drawn below the target's size
         // needs that second image for the same reason -- it is where the scale-up happens, since the
         // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
-        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height);
-        // 1 is FXAA and 3 the morphological pass, both after the tonemap; 2 is the temporal
-        // resolve before it, which needs no pass here.
+        // The same pass sharpens, so a sharpened frame runs it at the target's own size too.
+        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height)
+            || (plan.sharpens && plan.lit());
+        // 1 is FXAA, after the tonemap; 2 is the temporal resolve before it, which needs no pass
+        // here; every other value is off.
         let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
             (1, true) => Some((p.fxaa, "fxaa")),
-            (3, true) => Some((p.morpho, "morpho")),
             _ => None,
         };
         // A frame with no motion vectors or reflections still binds maps of the right type; the
@@ -6535,17 +6623,13 @@ impl Gpu {
         });
         // The tonemap reads its sources by pixel index, so it writes at the frame's own size; the
         // pass after it is the seam where that size becomes the target's.
-        let intermediate = |g: &mut RenderGraph<'static>, name| {
-            g.create_texture(
-                name,
-                TextureDesc::d2(
-                    OUTPUT_FORMAT,
-                    f.width,
-                    f.height,
-                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                ),
-            )
-        };
+        let ldr_desc = TextureDesc::d2(
+            OUTPUT_FORMAT,
+            f.width,
+            f.height,
+            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+        );
+        let intermediate = |g: &mut RenderGraph<'static>, name| g.create_texture(name, ldr_desc);
         let tonemap_target = match smoothing.is_some() || upscaled {
             true => intermediate(g, "ldr"),
             false => out,
@@ -6553,7 +6637,7 @@ impl Gpu {
         g.add_pass("tonemap", PassKind::Render)
             .texture(sky_faces, Access::Sampled(FS))
             .buffer(view, Access::Uniform(FS))
-            .buffer(fx_buffer, Access::StorageRead(FS))
+            .buffer(fx_buffer, Access::Uniform(FS))
             .texture(scene_hdr, Access::Sampled(FS))
             .texture(albedo, Access::Sampled(FS))
             .texture(normal, Access::Sampled(FS))
@@ -6617,9 +6701,21 @@ impl Gpu {
                 });
             filtered = next;
         }
+        // The debug overlay and the overlay slot draw where the depth they test against is: into
+        // the image at the frame's own size, before the scale-up, so they land where the scene
+        // put them.
+        targets[FrameTarget::Output as usize] = Some(match upscaled {
+            true => (filtered, ldr_desc),
+            false => (out, out_desc),
+        });
+        if let Some((debug, buffers)) = debug {
+            debug.add_pass(g, binder, view, buffers, filtered, depth);
+        }
+        let [.., overlaid] = slot(g, Slot::Overlay, &mut targets, imports);
+        targets[FrameTarget::Output as usize] = Some((out, out_desc));
         if upscaled {
             let binder = binder.clone();
-            let source = filtered;
+            let source = overlaid;
             g.add_pass("upscale", PassKind::Render)
                 .buffer(view, Access::Uniform(FS))
                 .texture(source, Access::Sampled(FS))
@@ -6633,11 +6729,6 @@ impl Gpu {
                     Ok(())
                 });
         }
-
-        if let Some((debug, buffers)) = debug {
-            debug.add_pass(g, binder, view, buffers, out, depth);
-        }
-        slot(g, Slot::Overlay, &mut targets, imports);
 
         if let Some((ui, imported)) = ui {
             ui.add_passes(g, binder, &imported, (out, out_desc));

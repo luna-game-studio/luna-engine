@@ -73,11 +73,11 @@ component! {
         pub fog_height_falloff: f32,
         pub fog_color: [f32; 3],
         pub sky_sun: f32,
-        pub auto_exposure: u32,
+        pub auto_exposure: f32,
         pub exposure_min: f32,
         pub exposure_max: f32,
-        pub adapt_up: f32,
-        pub adapt_down: f32,
+        pub adapt_to_bright: f32,
+        pub adapt_to_dark: f32,
         pub antialiasing: u32,
         pub dof_focus: f32,
         pub dof_range: f32,
@@ -145,8 +145,8 @@ impl PostFxSettings {
     pub const AUTO_EXPOSURE: u64 = 1 << 42;
     pub const EXPOSURE_MIN: u64 = 1 << 43;
     pub const EXPOSURE_MAX: u64 = 1 << 44;
-    pub const ADAPT_UP: u64 = 1 << 45;
-    pub const ADAPT_DOWN: u64 = 1 << 46;
+    pub const ADAPT_TO_BRIGHT: u64 = 1 << 45;
+    pub const ADAPT_TO_DARK: u64 = 1 << 46;
     pub const ANTIALIASING: u64 = 1 << 47;
     pub const DOF_FOCUS: u64 = 1 << 48;
     pub const DOF_RANGE: u64 = 1 << 49;
@@ -215,11 +215,11 @@ impl PostFxSettings {
         fog_height_falloff: 0.0,
         fog_color: [0.6, 0.7, 0.8],
         sky_sun: 0.0,
-        auto_exposure: 0,
+        auto_exposure: 0.0,
         exposure_min: -6.0,
         exposure_max: 8.0,
-        adapt_up: 3.0,
-        adapt_down: 10.0,
+        adapt_to_bright: 3.0,
+        adapt_to_dark: 10.0,
         antialiasing: 0,
         dof_focus: 10.0,
         dof_range: 5.0,
@@ -302,8 +302,8 @@ impl PostFxSettings {
             "auto_exposure": self.auto_exposure,
             "exposure_min": self.exposure_min,
             "exposure_max": self.exposure_max,
-            "adapt_up": self.adapt_up,
-            "adapt_down": self.adapt_down,
+            "adapt_to_bright": self.adapt_to_bright,
+            "adapt_to_dark": self.adapt_to_dark,
             "antialiasing": self.antialiasing,
             "dof_focus": self.dof_focus,
             "dof_range": self.dof_range,
@@ -355,7 +355,8 @@ impl Default for PostFxVolume {
         PostFxVolume {
             half_extents: [10.0; 3],
             priority: 0,
-            blend_radius: 10.0,
+            // Measured outside the box, as Unreal's is, and its default of one meter.
+            blend_radius: 1.0,
             blend_weight: 1.0,
             bounded: true,
         }
@@ -570,10 +571,11 @@ impl PostFxSettings {
             fog_start => FOG_START,
             fog_height_falloff => FOG_HEIGHT_FALLOFF,
             sky_sun => SKY_SUN,
+            auto_exposure => AUTO_EXPOSURE,
             exposure_min => EXPOSURE_MIN,
             exposure_max => EXPOSURE_MAX,
-            adapt_up => ADAPT_UP,
-            adapt_down => ADAPT_DOWN,
+            adapt_to_bright => ADAPT_TO_BRIGHT,
+            adapt_to_dark => ADAPT_TO_DARK,
             dof_focus => DOF_FOCUS,
             dof_range => DOF_RANGE,
             dof_blur => DOF_BLUR,
@@ -602,9 +604,6 @@ impl PostFxSettings {
         if weight >= 0.5 {
             if other.overrides & Self::TONEMAP != 0 {
                 self.tonemap = other.tonemap;
-            }
-            if other.overrides & Self::AUTO_EXPOSURE != 0 {
-                self.auto_exposure = other.auto_exposure;
             }
             if other.overrides & Self::MOTION_VECTORS != 0 {
                 self.motion_vectors = other.motion_vectors;
@@ -636,10 +635,10 @@ pub fn target_exposure(average: f32, min_ev: f32, max_ev: f32) -> f32 {
 }
 
 /// One step of eye adaptation from `current` toward `target`: an exponential approach that uses
-/// `up` as its speed while the exposure rises (the scene got darker) and `down` while it falls
-/// (the scene got brighter), `dt` seconds after the last step.
-pub fn adapt_exposure(current: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
-    let speed = if target > current { up } else { down };
+/// `to_bright` as its speed while the scene got brighter (the exposure falls) and `to_dark` while
+/// it got darker (the exposure rises), `dt` seconds after the last step.
+pub fn adapt_exposure(current: f32, target: f32, to_bright: f32, to_dark: f32, dt: f32) -> f32 {
+    let speed = if target > current { to_dark } else { to_bright };
     let step = 1.0 - (-dt.max(0.0) * speed.max(0.0)).exp();
     current + (target - current) * step
 }

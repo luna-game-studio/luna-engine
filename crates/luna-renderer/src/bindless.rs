@@ -355,8 +355,7 @@ impl Bindless {
         })
     }
 
-    /// Puts material texture `view` at slot `index` of the material array, its texture index:
-    /// a slot in use or the next one.
+    /// Puts material texture `view` at slot `index` of the material array, its texture index.
     pub fn set_material_texture(
         &mut self,
         device: &mut Device,
@@ -379,11 +378,29 @@ impl Bindless {
                 }],
             )?;
         }
-        match self.materials.get_mut(index as usize) {
-            Some(slot) => *slot = view,
-            None => self.materials.push(view),
+        if let Some(p) = &self.placeholders {
+            // wgpu builds each pass's group from this list. An index below this one may have no
+            // view yet (a render target's copy is made later in the frame): a placeholder.
+            let i = index as usize;
+            if self.materials.len() <= i {
+                self.materials.resize(i + 1, p.sampled);
+            }
+            self.materials[i] = view;
         }
         Ok(())
+    }
+
+    /// Takes `view` out of the material array at `index`, before it is destroyed. An index
+    /// that already holds another view keeps it.
+    pub fn clear_material_texture(&mut self, index: u32, view: TextureViewHandle) {
+        // wgpu builds each pass's group from this list, so the index holds a placeholder until
+        // it is reused. Vulkan's one group keeps the dead entry: its arrays are partially bound
+        // and no material row points at the index.
+        if let (Some(p), Some(slot)) = (&self.placeholders, self.materials.get_mut(index as usize))
+            && *slot == view
+        {
+            *slot = p.sampled;
+        }
     }
 
     /// Starts a frame's slot tables; recycles given-back slots when few are left, after waiting

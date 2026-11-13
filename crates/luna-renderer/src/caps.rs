@@ -73,12 +73,19 @@ pub(crate) fn register(
                  `scanned_instances` the instance entities the CPU looked at (only changed ones), \
                  `commands` is the frame's recorded command count. `bindless` tells whether \
                  passes read resources by slot from global binding arrays (Vulkan, native wgpu \
-                 with binding arrays) or bind a group per pass. `texture_bytes` is the resident \
-                 material textures' bytes, `texture_budget_bytes` the `luna-resource` VRAM \
-                 budget in bytes, `texture_uploads` and `texture_evicted` the uploads and \
-                 evictions since the renderer started, and `texture_over_budget` whether the \
-                 resident textures weigh more than that budget. `error` is the last frame's \
-                 error, if any.",
+                 with binding arrays) or bind a group per pass. `textures` counts the texture \
+                 indices in use: the material textures resident in the VRAM cache and the \
+                 render targets a material samples. `texture_bytes` is what the resident \
+                 material textures hold on the GPU (each one's mip chain, or its 1024 x 1024 \
+                 layer where passes bind a group each), `texture_budget_bytes` the \
+                 `luna-resource` VRAM budget in bytes, which bounds material textures and \
+                 nothing else, `texture_pinned` how many of them a live material names (those \
+                 are never evicted), `texture_uploads` and `texture_evicted` the uploads and \
+                 evictions since the renderer started, `texture_evicted_idle` and \
+                 `texture_evicted_budget` the evictions of a texture unused for the idle time \
+                 and of one that had to go for the budget, and `texture_over_budget` whether \
+                 the resident textures weigh more than that budget, which after a sweep means \
+                 the pinned ones alone do. `error` is the last frame's error, if any.",
             )
         },
         {

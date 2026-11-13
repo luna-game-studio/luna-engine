@@ -1157,6 +1157,17 @@ fn bloom_adds_its_chain_between_the_post_process_slot_and_the_tonemap() {
 }
 
 #[test]
+fn the_bloom_chain_of_a_large_frame_halves_all_the_way_down_to_sixteen_pixels() {
+    // A 4096 x 2048 frame has a 2048 x 1024 bloom chain, whose smaller side halves from 1024 to
+    // 16 in six steps: 7 mips.
+    let mut app = scene_sized(4096, 2048);
+    post_fx(&mut app).bloom_intensity = 1.0;
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["bloom_passes"], 13, "bright, 6 down, 6 up");
+}
+
+#[test]
 fn render_stats_reports_the_block_the_main_view_rendered_with() {
     let mut app = scene();
     post_fx(&mut app).saturation = 0.5;
@@ -1204,7 +1215,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "exposure_measure"));
-    post_fx(&mut app).auto_exposure = 1;
+    post_fx(&mut app).auto_exposure = 1.0;
     app.update();
     let with = live_passes(&mut app);
 
@@ -1214,7 +1225,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
         .position(|p| p == "exposure_measure")
         .expect("a measure pass with adaptation on");
     assert_eq!(with[measure + 1], "tonemap");
-    post_fx(&mut app).auto_exposure = 0;
+    post_fx(&mut app).auto_exposure = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
@@ -1235,7 +1246,7 @@ fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
             ..Camera::default()
         },
     ));
-    post_fx(&mut app).auto_exposure = 1;
+    post_fx(&mut app).auto_exposure = 1.0;
     app.update();
     let passes = live_passes(&mut app);
     let count = |name: &str| passes.iter().filter(|p| *p == name).count();
@@ -1246,10 +1257,37 @@ fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
 }
 
 #[test]
+fn a_render_target_is_copied_for_materials_only_once_one_names_it() {
+    let mut app = scene();
+    let target = app.registry.spawn((GpuTexture {
+        width: 32,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.update();
+    let copied = |app: &mut App| live_passes(app).iter().any(|p| p == "material_layers");
+    assert!(!copied(&mut app), "no material samples it");
+    app.registry.spawn((Material {
+        base_color_tex: Some(target),
+        ..Material::default()
+    },));
+    app.update();
+    assert!(copied(&mut app), "a material samples it");
+}
+
+#[test]
 fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     let mut app = scene();
     let fx = post_fx(&mut app);
-    fx.auto_exposure = 1;
+    fx.auto_exposure = 1.0;
     fx.antialiasing = 1;
     fx.dof_blur = 6.0;
     fx.motion_blur = 1.0;

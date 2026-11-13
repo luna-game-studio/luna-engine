@@ -141,6 +141,29 @@ fn the_blend_radius_fades_a_volume_in_from_outside_its_box() {
 }
 
 #[test]
+fn a_default_volume_fades_in_over_the_last_meter_outside_its_box() {
+    let mut registry = Registry::new();
+    // The default box reaches x = 10.
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        PostFxVolume::default(),
+        saturation(0.0),
+    );
+    assert_eq!(post_fx_at(&mut registry, [9.0, 0.0, 0.0]).0.saturation, 0.0);
+    // Half a meter outside: half the weight.
+    assert_eq!(
+        post_fx_at(&mut registry, [10.5, 0.0, 0.0]).0.saturation,
+        0.5
+    );
+    // Two meters outside it is not reached at all.
+    let outside = post_fx_at(&mut registry, [12.0, 0.0, 0.0]);
+    assert_eq!(outside.0.saturation, 1.0);
+    assert_eq!(outside.1, 0);
+}
+
+#[test]
 fn a_bounded_volume_measures_the_distance_along_its_own_axes() {
     let mut registry = Registry::new();
     let mut box_volume = box_volume(1.0, 0, 4.0, 1.0, true);
@@ -357,6 +380,26 @@ fn a_tone_mapping_mode_switches_at_half_weight() {
 }
 
 #[test]
+fn eye_adaptation_fades_in_with_a_volumes_weight() {
+    // How much of the adapted exposure a view takes is an amount: a volume a quarter of the way
+    // in brings a quarter of it, instead of nothing below half weight and all of it from there.
+    let mut settings = PostFxSettings::overriding(&[PostFxSettings::AUTO_EXPOSURE]);
+    settings.auto_exposure = 1.0;
+    for weight in [0.25, 0.5, 0.75] {
+        let mut registry = Registry::new();
+        volume(
+            &mut registry,
+            [0.0; 3],
+            1.0,
+            box_volume(1.0, 0, 0.0, weight, true),
+            settings,
+        );
+        let amount = post_fx_at(&mut registry, [0.0; 3]).0.auto_exposure;
+        assert_eq!(amount, weight, "at weight {weight}");
+    }
+}
+
+#[test]
 fn a_volume_that_is_gone_stops_mattering() {
     let mut registry = Registry::new();
     let e = volume(
@@ -383,12 +426,10 @@ fn a_volume_without_a_pose_is_skipped() {
     assert_eq!(blended, 0);
 }
 
-#[test]
-fn every_field_reaches_the_gpu_block() {
-    // One volume that marks everything, so a field left out of the fold is caught here rather
-    // than in an image test. Every field gets a value no other field has, and none of them is
-    // the neutral one. The fields come from the component itself, so one added later is covered
-    // the day it is added.
+/// A block whose every field holds a value no other field has, none of them the neutral one, and
+/// whose mask marks nothing. The fields come from the component itself, so one added later is
+/// covered the day it is added.
+fn filled() -> PostFxSettings {
     use luna_ecs::{Component, ScalarKind};
     let mut registry = Registry::new();
     let desc = PostFxSettings::descriptor();
@@ -415,7 +456,16 @@ fn every_field_reaches_the_gpu_block() {
     let holder = registry.spawn((PostFxSettings::NEUTRAL,));
     registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
     let mut all = *registry.get::<PostFxSettings>(holder).unwrap();
-    registry.despawn(holder);
+    all.overrides = 0;
+    all
+}
+
+#[test]
+fn every_field_reaches_the_gpu_block() {
+    // One volume that marks everything, so a field left out of the fold is caught here rather
+    // than in an image test.
+    let mut registry = Registry::new();
+    let mut all = filled();
     all.overrides = PostFxSettings::ALL;
     let neutral = PostFxSettings::NEUTRAL;
     assert!(
@@ -439,6 +489,44 @@ fn every_field_reaches_the_gpu_block() {
         seen |= bit;
     }
     assert_eq!(seen, PostFxSettings::ALL);
+}
+
+#[test]
+fn each_overrides_bit_blends_its_own_field_and_no_other() {
+    // Bit n is the nth field after the mask. A volume that fills every field and marks one bit
+    // changes that bit's field alone, so a fold that pairs a bit with a neighbour's field fails
+    // here whatever the two fields are.
+    use luna_ecs::Component;
+    let all = filled();
+    let (neutral, changed) = (PostFxSettings::NEUTRAL.to_json(), all.to_json());
+    let desc = PostFxSettings::descriptor();
+    let fields = desc.fields.iter().filter(|f| f.name != "overrides");
+    for (bit, field) in fields.enumerate() {
+        let mut registry = Registry::new();
+        let marked = PostFxSettings {
+            overrides: 1 << bit,
+            ..all
+        };
+        volume(
+            &mut registry,
+            [0.0; 3],
+            1.0,
+            box_volume(10.0, 0, 0.0, 1.0, false),
+            marked,
+        );
+        let resolved = post_fx_at(&mut registry, [0.0; 3]).0.to_json();
+        for (name, value) in resolved.as_object().unwrap() {
+            let expected = match *name == field.name {
+                true => &changed[name],
+                false => &neutral[name],
+            };
+            assert_eq!(
+                value, expected,
+                "bit {bit} is `{}`'s, and `{name}` is what it left",
+                field.name
+            );
+        }
+    }
 }
 
 #[test]
@@ -477,10 +565,10 @@ fn the_target_exposure_stays_between_its_limits() {
 fn adaptation_uses_the_speed_of_the_direction_it_travels() {
     // Two stops up, as a scene that got darker asks for: a tenth of a second at speed 10 covers
     // 1 - e^-1 of the way.
-    let up = adapt_exposure(0.0, 2.0, 10.0, 1.0, 0.1);
+    let up = adapt_exposure(0.0, 2.0, 1.0, 10.0, 0.1);
     assert!((up - 2.0 * (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{up}");
     // The other way uses the other speed: the same step at speed 1 covers far less.
-    let down = adapt_exposure(2.0, 0.0, 10.0, 1.0, 0.1);
+    let down = adapt_exposure(2.0, 0.0, 1.0, 10.0, 0.1);
     assert!(
         (down - (2.0 - 2.0 * (1.0 - (-0.1f32).exp()))).abs() < 1e-4,
         "{down}"
@@ -488,6 +576,17 @@ fn adaptation_uses_the_speed_of_the_direction_it_travels() {
     // A settled scene does not move, and a zero step is a no-op.
     assert_eq!(adapt_exposure(1.5, 1.5, 3.0, 10.0, 0.1), 1.5);
     assert_eq!(adapt_exposure(1.5, 4.0, 3.0, 10.0, 0.0), 1.5);
+}
+
+#[test]
+fn the_default_speeds_follow_a_brightening_scene_at_three_and_a_darkening_one_at_ten() {
+    let s = PostFxSettings::NEUTRAL;
+    // The scene got a stop brighter, so the exposure falls: a tenth of a second at speed 3.
+    let fell = adapt_exposure(0.0, -1.0, s.adapt_to_bright, s.adapt_to_dark, 0.1);
+    assert!((fell + (1.0 - (-0.3f32).exp())).abs() < 1e-4, "{fell}");
+    // A stop darker, and it rises at speed 10.
+    let rose = adapt_exposure(0.0, 1.0, s.adapt_to_bright, s.adapt_to_dark, 0.1);
+    assert!((rose - (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{rose}");
 }
 
 #[test]
