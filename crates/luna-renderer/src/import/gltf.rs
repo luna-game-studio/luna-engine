@@ -238,17 +238,14 @@ fn build(
         let Some(index) = m.index() else { continue };
         let pbr = m.pbr_metallic_roughness();
         let [r, g, b, a] = pbr.base_color_factor();
-        // The mode says what alpha means. OPAQUE: nothing, so the surface is whole -- alpha 1, and
-        // a cutoff too small to drop a fragment, which keeps an image that happens to carry alpha
-        // from blending it. MASK: a cutout at its cutoff. BLEND: blended, which is alpha without a
-        // cutoff.
-        let (alpha, alpha_cutoff) = match m.alpha_mode() {
-            gltf::material::AlphaMode::Opaque => (1.0, 0.001),
-            gltf::material::AlphaMode::Mask => (a, m.alpha_cutoff().unwrap_or(0.5)),
-            gltf::material::AlphaMode::Blend => (a, 0.0),
+        // The mode says what alpha means, and a cutoff belongs to MASK alone.
+        let (blend, alpha_cutoff) = match m.alpha_mode() {
+            gltf::material::AlphaMode::Opaque => (Material::OPAQUE, 0.0),
+            gltf::material::AlphaMode::Mask => (Material::CUTOUT, m.alpha_cutoff().unwrap_or(0.5)),
+            gltf::material::AlphaMode::Blend => (Material::BLEND, 0.0),
         };
         let material = Material {
-            base_color: [r, g, b, alpha],
+            base_color: [r, g, b, a],
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             emissive: m.emissive_factor(),
@@ -256,7 +253,8 @@ fn build(
             base_color_tex: pbr.base_color_texture().and_then(|t| image_of(t.texture())),
             normal_tex: m.normal_texture().and_then(|t| image_of(t.texture())),
             metal_rough_tex: (pbr.metallic_roughness_texture()).and_then(|t| image_of(t.texture())),
-            translucency: 1,
+            blend,
+            shading: Material::LIT,
             distortion: 0.0,
             // glTF has no lightmap channel; its occlusion texture is not one.
             lightmap_tex: None,

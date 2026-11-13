@@ -274,15 +274,13 @@ component! {
 }
 
 component! {
-    /// Parameters of a surface. It is opaque unless the alpha of `base_color` is below 1 or its
-    /// base-colour [`Texture`] holds a texel that is not opaque: then it is see-through and
-    /// blended, or a cutout when `alpha_cutoff` is above 0. A blended surface casts no shadow,
-    /// whatever its alpha; a cutout casts the shadow of what is drawn of it, its cut-out parts
-    /// letting the light through. Texture fields name [`Texture`]
+    /// Parameters of a surface. `blend` says how it covers what is behind it and `shading` how
+    /// light reaches it; neither is inferred from an alpha. A blended or additive surface casts
+    /// no shadow; a cutout casts the shadow of what is drawn of it, its cut-out parts letting the
+    /// light through. Texture fields name [`Texture`]
     /// entities, or [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots
     /// draw into, sampled as drawn this frame), sampled with the mesh's texture coordinates;
-    /// none, or an entity that is no texture, counts as none. A render target's alpha is never
-    /// looked at, so it makes no surface see-through.
+    /// none, or an entity that is no texture, counts as none.
     /// Every cluster slot of a mesh drawn with it draws this material; [`MaterialSlots`] gives
     /// each slot its own.
     /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
@@ -304,17 +302,20 @@ component! {
         pub lightmap_tex: Option<Entity>,
         // An image multiplied into `emissive`, so what a surface gives off can vary across it.
         pub emissive_tex: Option<Entity>,
-        // A cutout: a fragment whose alpha is below this is not drawn at all, rather than blended.
-        // 0 draws every fragment, which is what a material without a cutout wants. From 1/255 up
-        // the surface is a cutout and never blended. Below that it drops nothing and stops an
-        // image's alpha from making the surface see-through, so a surface whose `base_color` alpha
-        // is 1 is drawn whole; one whose `base_color` alpha is below 1 is blended all the same.
+        // How the surface covers what is behind it, its alpha being `base_color`'s times its
+        // image's: opaque ignores the alpha; a cutout draws a fragment whole or not at all, by
+        // `alpha_cutoff`; blend lays the surface over what is behind by the alpha; add adds its
+        // light, times the alpha, to what is behind and never darkens it.
+        #[values(opaque = 0, cutout = 1, blend = 2, add = 3)]
+        pub blend: u32,
+        // A cutout's threshold: a fragment whose alpha is below it is not drawn, so 0 draws every
+        // fragment. Read for a cutout only.
         pub alpha_cutoff: f32,
-        // How a see-through surface is lit: 0 unlit, 1 lit by every light and the sky, 2 lit and
-        // transmitting, where every light also reaches the eye from the far side, as through a
-        // leaf or a lampshade. Read for a blended surface only: an opaque surface and a cutout are
-        // always lit and never transmit.
-        pub translucency: u32,
+        // How light reaches the surface: lit by every light and the sky; unlit, showing its base
+        // colour and emission whatever lights it; or lit and transmitting, where every light also
+        // reaches the eye from the far side, as through a leaf or a lampshade.
+        #[values(lit = 0, unlit = 1, transmitting = 2)]
+        pub shading: u32,
         // How far a see-through surface bends the opaque scene behind it: its index of refraction
         // minus one. The scene is read shifted by the surface's facing as the eye sees it times
         // this, in fractions of the frame's size. 0 shows the scene straight through. Read for a
@@ -335,11 +336,29 @@ impl Default for Material {
             metal_rough_tex: None,
             lightmap_tex: None,
             emissive_tex: None,
+            blend: Material::OPAQUE,
             alpha_cutoff: 0.0,
-            translucency: 1,
+            shading: Material::LIT,
             distortion: 0.0,
         }
     }
+}
+
+impl Material {
+    /// `blend`: drawn whole, its alpha ignored.
+    pub const OPAQUE: u32 = 0;
+    /// `blend`: a fragment is drawn whole or not at all, by `alpha_cutoff`.
+    pub const CUTOUT: u32 = 1;
+    /// `blend`: laid over what is behind by its alpha.
+    pub const BLEND: u32 = 2;
+    /// `blend`: its light, times its alpha, added to what is behind.
+    pub const ADD: u32 = 3;
+    /// `shading`: lit by every light and the sky.
+    pub const LIT: u32 = 0;
+    /// `shading`: its base colour and emission, whatever lights it.
+    pub const UNLIT: u32 = 1;
+    /// `shading`: lit, and every light also reaches the eye from its far side.
+    pub const TRANSMITTING: u32 = 2;
 }
 
 /// How many cluster slots a [`MaterialSlots`] list names.

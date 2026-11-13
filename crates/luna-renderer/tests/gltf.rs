@@ -277,24 +277,19 @@ fn a_gltf_material_treats_alpha_as_its_alpha_mode_says() {
         let e = part(&app, asset, &format!("materials/{name}"));
         *app.registry.get::<Material>(e).unwrap()
     };
-    // OPAQUE ignores alpha: the surface is whole, and the cutoff no alpha is below keeps it from
-    // being blended by an image that happens to carry some.
-    let solid = material("solid");
-    assert_eq!(solid.base_color[3], 1.0, "an opaque material has no alpha");
-    assert!(
-        solid.alpha_cutoff > 0.0 && solid.alpha_cutoff < 1.0 / 255.0,
-        "an opaque material is never blended and never cut: {}",
-        solid.alpha_cutoff
-    );
-    let leaf = material("leaf");
-    assert_eq!((leaf.base_color[3], leaf.alpha_cutoff), (0.5, 0.25));
+    // Each mode is the material's blend, and only MASK carries a cutoff.
+    let modes = |name: &str| {
+        let m = material(name);
+        (m.blend, m.base_color[3], m.alpha_cutoff)
+    };
+    assert_eq!(modes("solid"), (Material::OPAQUE, 0.5, 0.0));
+    assert_eq!(modes("leaf"), (Material::CUTOUT, 0.5, 0.25));
     assert_eq!(
-        material("fence").alpha_cutoff,
-        0.5,
+        modes("fence"),
+        (Material::CUTOUT, 0.5, 0.5),
         "the cutoff glTF defaults to"
     );
-    let glass = material("glass");
-    assert_eq!((glass.base_color[3], glass.alpha_cutoff), (0.5, 0.0));
+    assert_eq!(modes("glass"), (Material::BLEND, 0.5, 0.0));
 }
 
 #[test]

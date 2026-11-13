@@ -221,10 +221,11 @@ struct Material {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    // 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a cutout's
-    // cutoff in 255ths above it. The fields from here on are scalars rather than one `vec3u`: a
-    // vector aligns to 16, which would push the struct's 64 bytes to 80.
-    translucency: u32,
+    // the shading (0 lit, 1 unlit, 2 transmitting) in bits 0-1, the blend (0 opaque, 1 cutout,
+    // 2 blend, 3 add) in bits 2-3, a cutout's cutoff in 255ths in the second byte. The fields from
+    // here on are scalars rather than one `vec3u`: a vector aligns to 16, which would push the
+    // struct's 64 bytes to 80.
+    modes: u32,
     // the index of refraction minus one: how far the surface bends the opaque scene behind it, in
     // fractions of the frame
     distortion: f32,
@@ -234,15 +235,20 @@ struct Material {
     emissive_tex: u32,
 }
 
-// Whether this material is a cutout: it carries a cutoff, so the raster pass keeps or drops each
-// fragment and nothing of it is blended.
-fn cutout(m: Material) -> bool {
-    return (m.translucency >> 8u) != 0u;
+// How light reaches the surface: 0 lit, 1 unlit, 2 transmitting.
+fn shading_mode(m: Material) -> u32 {
+    return m.modes & 3u;
 }
 
-// Whether the forward pass blends this material: its alpha says see-through and it is no cutout.
+// Whether this material is a cutout: the raster pass keeps or drops each fragment by its cutoff
+// and nothing of it is blended.
+fn cutout(m: Material) -> bool {
+    return ((m.modes >> 2u) & 3u) == 1u;
+}
+
+// Whether the forward pass draws this material: it blends or adds.
 fn blended(m: Material) -> bool {
-    return m.base_color.a < 1.0 && !cutout(m);
+    return ((m.modes >> 2u) & 3u) >= 2u;
 }
 
 // A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
@@ -1176,7 +1182,7 @@ fn cut_away(id: u32, uv: vec2f) -> bool {
         let ddy = dpdy(uv);
         a *= sample_material(material.base_color_tex, uv, ddx, ddy).a;
     }
-    return a < f32(material.translucency >> 8u) / 255.0;
+    return a < f32((material.modes >> 8u) & 0xffu) / 255.0;
 }
 "#;
 
@@ -1470,8 +1476,8 @@ struct ForwardOut {
     @location(1) @interpolate(flat) emissive: vec3f,
     @location(2) @interpolate(flat) metal_rough: vec2f,
     @location(3) world: vec3f,
-    // 0 unlit, 1 lit, 2 lit and transmitting; the name is what it was when there were two.
-    @location(4) @interpolate(flat) unlit: u32,
+    // The material's shading in bits 0-1 and its blend in bits 2-3.
+    @location(4) @interpolate(flat) modes: u32,
     // How far the surface bends what is behind it; a flat interpolant because it is one value per
     // triangle's material, not something to blend across a face.
     @location(5) @interpolate(flat) distortion: f32,
@@ -1504,11 +1510,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         material.emissive,
         vec2f(material.metallic, material.roughness),
         world.xyz,
-        // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's
-        // light. 1 takes it on the side facing the eye, and 2 also lets it through from the far
-        // side, which is what a leaf held up to the sun looks like.
-        // The low byte is the mode.
-        min(material.translucency & 0xffu, 2u),
+        material.modes & 0xfu,
         material.distortion,
         vertex_uv(vert, meshes[inst.mesh]),
         material.base_color_tex,
@@ -1553,10 +1555,34 @@ fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -
     return vec4f(added, 1.0 - through * kept);
 }
 
-// What a transmitting surface shows of a light on its far side: the light that fell there, spread
-// as the lit side spreads it. `n` is the side the eye is on, so the far side faces `-n`.
-fn transmitted(n: vec3f, towards: vec3f, radiance: vec3f, albedo: vec3f) -> vec3f {
-    return albedo / PI * radiance * max(dot(-n, towards), 0.0);
+// What the fragment hands the blend for a surface of colour `colour`, before the fog, and alpha
+// `a`, `to_surface` from the eye. An additive surface adds its light times its alpha and keeps all
+// of what is behind it, so it never darkens it; the fog in front of it hides a share of that light
+// and adds none of its own, since the fog over what is behind is in the frame already. Any other
+// surface lies over the scene, bent where it bends it.
+fn onto_the_frame(
+    colour: vec3f,
+    a: f32,
+    add: bool,
+    n: vec3f,
+    pixel: vec2f,
+    distortion: f32,
+    to_surface: vec3f,
+) -> vec4f {
+    let distance = length(to_surface);
+    let shown = fogged(colour, to_surface / distance, distance);
+    // The fog view shows the nearest surface's fog, as the light complexity view its loop.
+    if view.counts.z == 10u && view.fog.x > 0.0 {
+        return vec4f(shown, 1.0);
+    }
+    if add {
+        var through = 1.0;
+        if view.fog.x > 0.0 {
+            through = 1.0 - fog_along(to_surface / distance, distance).a;
+        }
+        return vec4f(colour * a * through, 0.0);
+    }
+    return over_the_bent_scene(vec4f(shown, a), n, pixel, distortion);
 }
 
 @fragment
@@ -1608,16 +1634,21 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // light, so the light complexity view shows what is behind it.
     // The fog between the eye and the surface, as the lighting pass puts it over an opaque one.
     let to_surface = in.world - view.eye.xyz;
-    let distance = length(to_surface);
-    if in.unlit == 0u {
+    let shading = in.modes & 3u;
+    let add = (in.modes >> 2u) == 3u;
+    if shading == 1u {
         if view.counts.z == 11u {
             return vec4f(0.0);
         }
-        let shown = fogged(base.rgb + emissive, to_surface / distance, distance);
-        if view.counts.z == 10u && view.fog.x > 0.0 {
-            return vec4f(shown, 1.0);
-        }
-        return over_the_bent_scene(vec4f(shown, base.a), n, in.position.xy, in.distortion);
+        return onto_the_frame(
+            base.rgb + emissive,
+            base.a,
+            add,
+            n,
+            in.position.xy,
+            in.distortion,
+            to_surface,
+        );
     }
     // The light of what is around the surface, by the rule the lighting pass lights an opaque one
     // by, and the sun from the view uniform; every other light is read from the light list,
@@ -1643,7 +1674,7 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // on the side facing the eye would put there: the sun through a leaf, a shaded lamp through its
     // paper. The far side is lit when the sun is behind the surface, and it is the side whose
     // shadow counts.
-    if in.unlit == 2u && view.sun_direction.w > 0.0 {
+    if shading == 2u && view.sun_direction.w > 0.0 {
         let to_sun = -normalize(view.sun_direction.xyz);
         color += transmitted(n, to_sun, view.sun_colour.rgb, base.rgb)
             * light_visibility(in.world, -n);
@@ -1678,7 +1709,7 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         // shows what reached its far side, and that side's shadow is the one that counts there.
         color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y)
             * local_visibility(in.world, n, i);
-        if in.unlit == 2u {
+        if shading == 2u {
             color += transmitted(n, towards, radiance, base.rgb) * local_visibility(in.world, -n, i);
         }
     }
@@ -1686,12 +1717,15 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     if view.counts.z == 11u {
         return vec4f(light_complexity(light_count(run), reaching), 1.0);
     }
-    let shown = fogged(color + emissive, to_surface / distance, distance);
-    // The fog view shows the nearest surface's fog, as the light complexity view its loop.
-    if view.counts.z == 10u && view.fog.x > 0.0 {
-        return vec4f(shown, 1.0);
-    }
-    return over_the_bent_scene(vec4f(shown, base.a), n, in.position.xy, in.distortion);
+    return onto_the_frame(
+        color + emissive,
+        base.a,
+        add,
+        n,
+        in.position.xy,
+        in.distortion,
+        to_surface,
+    );
 }
 "#;
 
@@ -1824,7 +1858,8 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     }
     textureStore(albedo_metal, gid.xy, vec4f(base_color, metallic));
     textureStore(normal_rough, gid.xy, vec4f(normal, roughness));
-    textureStore(emissive, gid.xy, vec4f(baked, 0.0));
+    // The emission's spare alpha carries the material's shading to the lighting pass.
+    textureStore(emissive, gid.xy, vec4f(baked, f32(shading_mode(m))));
 }
 "#;
 
@@ -2057,6 +2092,12 @@ fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic:
     let specular = d * g * f / max(4.0 * nv * nl, 1e-4);
     let kd = (1.0 - f) * (1.0 - metallic);
     return (kd * albedo / PI + specular) * radiance * nl;
+}
+
+// What a transmitting surface shows of a light on its far side: the light that fell there, spread
+// as the lit side spreads it. `n` is the side the eye is on, so the far side faces `-n`.
+fn transmitted(n: vec3f, towards: vec3f, radiance: vec3f, albedo: vec3f) -> vec3f {
+    return albedo / PI * radiance * max(dot(-n, towards), 0.0);
 }
 "#;
 
@@ -2486,31 +2527,50 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     let v = normalize(view.eye.xyz - position);
-    // Occlusion removes indirect light, never the emissive the surface gives off itself. With
-    // occlusion off the target is a placeholder nothing wrote.
-    var open = 1.0;
-    if post.shadows_end.z > 0.0 {
-        open = textureLoad(occlusion, gid.xy, 0).r;
-    }
-    var color = environment_light(position, n, v, am.rgb, am.a, nr.a) * open
-        + textureLoad(emissive, gid.xy, 0).rgb;
-    // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
-    // by, which the light complexity view shows beside the ones the loop walked.
-    var reaching = 0u;
+    let glow = textureLoad(emissive, gid.xy, 0);
+    // 0 lit, 1 unlit, 2 transmitting, as the resolve wrote it.
+    let shading = u32(glow.a);
+    // An unlit surface shows what it is made of and walks no light.
+    // shortcut: screen-space reflection still adds its difference over an unlit surface; have the
+    // reflection pass read the shading when that shows.
+    var color = am.rgb + glow.rgb;
+    var lights_walked = 0u;
     // Only the lights that reach this pixel's cluster, which is what stops the loop paying for
     // every light in the frame. A cluster the list had no room for says so, and walking every light
     // is still correct.
     let run = light_run(position);
-    for (var k = 0u; k < light_count(run); k++) {
+    if shading != 1u {
+        // Occlusion removes indirect light, never the emissive the surface gives off itself. With
+        // occlusion off the target is a placeholder nothing wrote.
+        var open = 1.0;
+        if post.shadows_end.z > 0.0 {
+            open = textureLoad(occlusion, gid.xy, 0).r;
+        }
+        color = environment_light(position, n, v, am.rgb, am.a, nr.a) * open + glow.rgb;
+        lights_walked = light_count(run);
+    }
+    // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
+    // by, which the light complexity view shows beside the ones the loop walked.
+    var reaching = 0u;
+    for (var k = 0u; k < lights_walked; k++) {
         let i = light_at(run, k);
         let light = lights[i];
         if light.position.w == 0.0 {
+            let towards = -normalize(light.position.xyz);
             var visible = 1.0;
+            // A transmitting surface also shows what reached its far side, by that side's shadow.
+            var visible_far = 1.0;
             if i == 0u {
                 visible = light_visibility(position, n);
+                if shading == 2u {
+                    visible_far = light_visibility(position, -n);
+                }
             }
             reaching += 1u;
-            color += visible * shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
+            color += visible * shade(n, v, towards, light.color.rgb, am.rgb, am.a, nr.a);
+            if shading == 2u {
+                color += visible_far * transmitted(n, towards, light.color.rgb, am.rgb);
+            }
         } else {
             let arriving = local_light(light, position);
             // A light whose range or cone does not cover this surface contributes nothing, and its
@@ -2522,6 +2582,10 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             reaching += 1u;
             color += shade(n, v, arriving.towards, arriving.radiance, am.rgb, am.a, nr.a)
                 * local_visibility(position, n, i);
+            if shading == 2u {
+                color += transmitted(n, arriving.towards, arriving.radiance, am.rgb)
+                    * local_visibility(position, -n, i);
+            }
         }
     }
     let towards = position - view.eye.xyz;
@@ -2529,7 +2593,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // A pixel that pays for lights that do not reach it is red; one shaded by every light it
     // walked is yellow.
     if view.counts.z == 11u {
-        color = light_complexity(light_count(run), reaching);
+        color = light_complexity(lights_walked, reaching);
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }

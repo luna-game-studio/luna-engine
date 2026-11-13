@@ -221,7 +221,8 @@ pub enum FrameTarget {
     AlbedoMetal = 1,
     /// World normal and roughness, `rgba16float`.
     NormalRough = 2,
-    /// Emitted radiance, `rgba16float`.
+    /// Emitted radiance in rgb, and in alpha how the surface is shaded (0 lit, 1 unlit, 2
+    /// transmitting), `rgba16float`.
     Emissive = 3,
     /// Lit linear HDR color, `rgba16float`.
     Hdr = 4,

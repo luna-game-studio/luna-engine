@@ -136,9 +136,9 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    /// 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a
-    /// cutout's cutoff in 255ths above it.
-    translucency: u32,
+    /// The shading (0 lit, 1 unlit, 2 transmitting) in bits 0-1, the blend (0 opaque, 1 cutout,
+    /// 2 blend, 3 add) in bits 2-3, a cutout's cutoff in 255ths in the second byte.
+    modes: u32,
     /// The index of refraction minus one: how far the surface bends the opaque scene behind it;
     /// the shader's struct pads to 64 bytes.
     distortion: f32,
@@ -3830,8 +3830,6 @@ pub(crate) struct Gpu {
     /// last frame drew.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
-    /// Textures whose texels include transparency, so a material naming one is see-through.
-    textures_with_alpha: HashSet<Entity>,
     /// Textures the policy evicted, until they are uploaded again or their texels change.
     textures_evicted: HashSet<Entity>,
     /// Textures whose upload failed, not tried again until their texels change.
@@ -4002,7 +4000,6 @@ impl Gpu {
             material_textures: HashMap::new(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
-            textures_with_alpha: HashSet::new(),
             textures_evicted: HashSet::new(),
             textures_failed: HashSet::new(),
             started: luna_platform::Instant::now(),
@@ -4400,14 +4397,6 @@ impl Gpu {
             }
         }
         let bytes = self.texture_bytes(width, height);
-        // Whether this image has any transparency at all. Which pass a triangle belongs to is
-        // decided from the material row before a texture is ever read, so the only way a texture's
-        // alpha can make a surface see-through is for the row to be told about it here, once per
-        // upload, rather than per pixel.
-        match rgba.as_chunks::<4>().0.iter().any(|texel| texel[3] < 255) {
-            true => self.textures_with_alpha.insert(e),
-            false => self.textures_with_alpha.remove(&e),
-        };
         let texture = if self.bindless() {
             let d = &mut self.device;
             let mips = mip_count(width, height);
@@ -4877,19 +4866,8 @@ impl Gpu {
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
-        // A material whose base-colour image has transparency is see-through, whatever its own
-        // alpha says: the alpha that matters is in the image, and this is the one place the row can
-        // be told about it.
-        let see_through = &self.textures_with_alpha;
-        let alpha = |m: &Material| match m.base_color_tex {
-            // A cutout decides per fragment in the raster pass, so it keeps its own alpha and stays
-            // in the deferred path; everything else that carries a see-through image is blended.
-            Some(_) if m.alpha_cutoff > 0.0 => m.base_color[3],
-            Some(t) if see_through.contains(&t) => m.base_color[3].min(0.999),
-            _ => m.base_color[3],
-        };
         let gpu_of = |m: &Material| MaterialGpu {
-            base_color: [m.base_color[0], m.base_color[1], m.base_color[2], alpha(m)],
+            base_color: m.base_color,
             emissive: m.emissive,
             metallic: m.metallic,
             roughness: m.roughness,
@@ -4898,11 +4876,14 @@ impl Gpu {
             metal_rough_tex: texture(m.metal_rough_tex),
             lightmap_tex: texture(m.lightmap_tex),
             emissive_tex: texture(m.emissive_tex),
-            // The cutoff rides in the top byte of `translucency`, which uses only its low three
-            // values: the row has no spare slot, and a cutout is one number the shader needs
-            // beside the mode it shares a word with.
-            translucency: (m.translucency.min(2))
-                | ((m.alpha_cutoff.clamp(0.0, 1.0) * 255.0) as u32) << 8,
+            // The two modes and the cutoff share one word: the row has no spare slot, and each is a
+            // few bits. The cutoff is kept for a cutout alone, which is what makes one.
+            modes: m.shading.min(2)
+                | m.blend.min(3) << 2
+                | match m.blend {
+                    Material::CUTOUT => ((m.alpha_cutoff.clamp(0.0, 1.0) * 255.0) as u32) << 8,
+                    _ => 0,
+                },
             distortion: m.distortion,
         };
         let mut dirty = vec![];
@@ -6774,10 +6755,10 @@ impl Gpu {
         // A frame that casts no sun shadow may still cast a local one, so either opens this block.
         if state.shadow || state.tiles {
             // A frame draws the cutout range into the maps only while an instance is drawn with a
-            // material that carries a cutoff, by the row as the cull reads it; otherwise the
+            // material that is a cutout, by the row as the cull reads it; otherwise the
             // range is empty and its draw is not recorded.
             let any_cutout = self.materials.iter().enumerate().any(|(index, m)| {
-                m.translucency >> 8 != 0 && self.instances.uses_material(index as u32)
+                (m.modes >> 2) & 3 == Material::CUTOUT && self.instances.uses_material(index as u32)
             });
             let pipelines = [
                 p.scene_shadow,
@@ -7351,13 +7332,11 @@ impl Gpu {
 
         // Transparency: the triangles of the clusters the cull listed as blended, which no pass
         // before this drew, blended onto what the lighting pass wrote. A frame adds these passes
-        // only while an instance is drawn with a material the cull lists: alpha below 1 and no
-        // cutoff, by the row as the shader reads it. A see-through material nothing names, or a
+        // only while an instance is drawn with a material the cull lists: one that blends or
+        // adds, by the row as the shader reads it. A see-through material nothing names, or a
         // cutout, adds none.
         let any_transparent = self.materials.iter().enumerate().any(|(index, m)| {
-            m.base_color[3] < 1.0
-                && m.translucency >> 8 == 0
-                && self.instances.uses_material(index as u32)
+            (m.modes >> 2) & 3 >= Material::BLEND && self.instances.uses_material(index as u32)
         });
         if any_transparent {
             // The list, the slices' counts and the dispatch start empty, and the list's header

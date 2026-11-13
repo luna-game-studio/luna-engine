@@ -1107,11 +1107,25 @@ fn a_frame_of_opaque_materials_records_no_forward_pass() {
 }
 
 #[test]
+fn a_material_names_how_it_blends_and_how_it_is_shaded() {
+    let mut registry = luna_ecs::Registry::new();
+    let id = registry.register::<Material>();
+    let desc = registry.component_desc(id).unwrap();
+    let names = |field: &str| match &desc.fields.iter().find(|f| f.name == field).unwrap().hint {
+        luna_ecs::FieldHint::Values(v) => v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+        other => panic!("{field} names no values: {other:?}"),
+    };
+    assert_eq!(names("blend"), ["opaque", "cutout", "blend", "add"]);
+    assert_eq!(names("shading"), ["lit", "unlit", "transmitting"]);
+}
+
+#[test]
 fn a_transparent_material_adds_one_forward_pass() {
     let mut app = scene();
     let mesh = mesh_of(&mut app);
     let material = app.registry.spawn((Material {
         base_color: [1.0, 1.0, 1.0, 0.5],
+        blend: Material::BLEND,
         ..Material::default()
     },));
     app.registry.spawn((
@@ -1159,11 +1173,13 @@ fn the_transparent_passes_are_recorded_only_while_an_instance_is_blended() {
     // A see-through material nothing is drawn with.
     let glass = app.registry.spawn((Material {
         base_color: [1.0, 1.0, 1.0, 0.5],
+        blend: Material::BLEND,
         ..Material::default()
     },));
     // A cutout whose own alpha is below 1: kept or dropped per fragment, never blended.
     let cutout = app.registry.spawn((Material {
         base_color: [1.0, 1.0, 1.0, 0.5],
+        blend: Material::CUTOUT,
         alpha_cutoff: 0.3,
         ..Material::default()
     },));
@@ -1216,6 +1232,7 @@ fn reflections_are_added_before_the_see_through_surfaces_and_the_strands_are_dra
     let mesh = mesh_of(&mut app);
     let glass = app.registry.spawn((Material {
         base_color: [1.0, 1.0, 1.0, 0.5],
+        blend: Material::BLEND,
         ..Material::default()
     },));
     app.registry.spawn((
@@ -1850,6 +1867,7 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
         "no cutout: one draw, with the depth-only pipeline"
     );
     let cutout = app.registry.spawn((Material {
+        blend: Material::CUTOUT,
         alpha_cutoff: 0.5,
         ..Material::default()
     },));
@@ -1868,10 +1886,7 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
         [(2, 2); 4],
         "a cutout in use: a second draw, with the pipeline that samples its image"
     );
-    app.registry
-        .get_mut::<Material>(cutout)
-        .unwrap()
-        .alpha_cutoff = 0.0;
+    app.registry.get_mut::<Material>(cutout).unwrap().blend = Material::OPAQUE;
     app.update();
     assert_eq!(shadow_draws(&app), [(1, 1); 4], "no cutout again");
 }

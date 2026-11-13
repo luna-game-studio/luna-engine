@@ -2436,8 +2436,9 @@ const RED_MATERIAL: Material = Material {
     metal_rough_tex: None,
     lightmap_tex: None,
     emissive_tex: None,
+    blend: Material::OPAQUE,
     alpha_cutoff: 0.0,
-    translucency: 1,
+    shading: Material::LIT,
     distortion: 0.0,
 };
 
@@ -4181,8 +4182,9 @@ fn glass_at_a_distance_is_fogged_like_an_opaque_surface_at_that_distance() {
         let glass = |app: &mut App, mesh| {
             let material = app.registry.spawn((Material {
                 base_color: [0.0, 0.0, 0.0, 0.99],
+                blend: Material::BLEND,
                 emissive: glow,
-                translucency: 0,
+                shading: Material::UNLIT,
                 ..Material::default()
             },));
             app.registry.spawn((
@@ -5824,6 +5826,11 @@ fn thin_slab_of(
     let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
     let grey = |alpha: f32| Material {
         base_color: [0.85, 0.85, 0.85, alpha],
+        blend: if alpha < 1.0 {
+            Material::BLEND
+        } else {
+            Material::OPAQUE
+        },
         roughness: 0.7,
         ..Material::default()
     };
@@ -6189,11 +6196,9 @@ fn a_see_through_pane_casts_no_shadow_and_a_slab_made_see_through_stops_casting(
             let cast = thin_slab_shadow(&open, &frame(&mut solid));
             let none = thin_slab_shadow(&open, &frame(&mut pane));
             // The opaque slab's own material becomes the pane's, in the App that drew its shadow.
-            solid
-                .registry
-                .get_mut::<Material>(material)
-                .unwrap()
-                .base_color[3] = 0.05;
+            let m = solid.registry.get_mut::<Material>(material).unwrap();
+            m.base_color[3] = 0.05;
+            m.blend = Material::BLEND;
             solid.update();
             solid.update();
             let edited = thin_slab_shadow(&open, &frame(&mut solid));
@@ -6247,6 +6252,7 @@ fn checker_leaf(
         base_color: [1.0; 4],
         roughness: 0.7,
         base_color_tex: Some(texture),
+        blend: Material::CUTOUT,
         alpha_cutoff: cutoff,
         ..Material::default()
     },));
@@ -7057,8 +7063,9 @@ fn a_black_sky_darkens_hair_and_glass_as_it_darkens_a_wall() {
             let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
             let glass = app.registry.spawn((Material {
                 base_color: [0.9, 0.9, 0.9, 0.7],
+                blend: Material::BLEND,
                 roughness: 0.8,
-                translucency: 1,
+                shading: Material::LIT,
                 ..Material::default()
             },));
             app.registry.spawn((
@@ -10143,7 +10150,8 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
                 let mesh = spawn_mesh(&mut app.registry, &sheet_mesh());
                 let material = app.registry.spawn((Material {
                     base_color: [0.0, 0.0, 0.0, 0.9],
-                    translucency: 0,
+                    blend: Material::BLEND,
+                    shading: Material::UNLIT,
                     ..Material::default()
                 },));
                 app.registry.spawn((
@@ -10208,6 +10216,7 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
 fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Option<App> {
     let glass = |r: f32, b: f32| Material {
         base_color: [r, 0.0, b, 0.8],
+        blend: Material::BLEND,
         roughness: 1.0,
         ..Material::default()
     };
@@ -10288,11 +10297,13 @@ fn surfaces_in_different_slices_blend_back_to_front() {
             let app = new_app(backend, SIZE)?;
             let blue = Material {
                 base_color: [0.0, 0.0, 0.9, 0.8],
+                blend: Material::BLEND,
                 roughness: 1.0,
                 ..Material::default()
             };
             let red = Material {
                 base_color: [0.9, 0.0, 0.0, 0.8],
+                blend: Material::BLEND,
                 roughness: 1.0,
                 ..Material::default()
             };
@@ -10379,8 +10390,9 @@ fn a_see_through_surface_takes_no_ambient_occlusion_from_the_opaque_geometry_beh
             instance.mesh = Some(bowl);
             let glass = Material {
                 base_color: [0.85, 0.85, 0.85, 0.6],
+                blend: Material::BLEND,
                 roughness: 0.8,
-                translucency: 1,
+                shading: Material::LIT,
                 ..Material::default()
             };
             instance.material = Some(app.registry.spawn((glass,)));
@@ -10425,14 +10437,16 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
     for backend in backends() {
         // A lit surface only shades the side facing the light; a transmitting one also shows what
         // came through from the far side, which is the difference between a wall and a lampshade.
-        // So the two differ with the sun behind the ball, and not with the sun behind the camera.
-        let centre = |translucency: u32, light: [f32; 3]| {
+        // So the two differ with the sun behind the ball, and not with the sun behind the camera,
+        // however the surface blends: a cutout leaf transmits as glass does.
+        let centre = |blend: u32, shading: u32, light: [f32; 3]| {
             let material = Material {
                 // Dark, so what comes through is the difference rather than a bright value that
                 // has already run out of range.
                 base_color: [0.2, 0.2, 0.2, 0.95],
+                blend,
                 roughness: 0.8,
-                translucency,
+                shading,
                 ..Material::default()
             };
             let mut app = scene_in(
@@ -10457,26 +10471,34 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
         };
         // The camera looks down -Z, so a sun travelling along +Z shines at it through the ball.
         let (behind, front) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
-        let (Some(lit), Some(through), Some(lit_front), Some(through_front)) = (
-            centre(1, behind),
-            centre(2, behind),
-            centre(1, front),
-            centre(2, front),
-        ) else {
-            continue;
-        };
-        println!(
-            "{backend:?}: sun behind the ball, lit {lit}, transmitting {through}; sun behind the \
-             camera, lit {lit_front}, transmitting {through_front}"
-        );
-        assert!(
-            through > lit + 20,
-            "{backend:?}: the sun does not reach the far side, {through} against {lit}"
-        );
-        assert_eq!(
-            through_front, lit_front,
-            "{backend:?}: light that fell on the near side is not counted again as coming through"
-        );
+        let (lit, through) = (Material::LIT, Material::TRANSMITTING);
+        for (name, blend) in [
+            ("blended", Material::BLEND),
+            ("cutout", Material::CUTOUT),
+            ("opaque", Material::OPAQUE),
+        ] {
+            let (Some(lit), Some(through), Some(lit_front), Some(through_front)) = (
+                centre(blend, lit, behind),
+                centre(blend, through, behind),
+                centre(blend, lit, front),
+                centre(blend, through, front),
+            ) else {
+                continue;
+            };
+            println!(
+                "{backend:?}, {name}: sun behind the ball, lit {lit}, transmitting {through}; sun \
+                 behind the camera, lit {lit_front}, transmitting {through_front}"
+            );
+            assert!(
+                through > lit + 20,
+                "{backend:?}, {name}: the sun does not reach the far side, {through} against {lit}"
+            );
+            assert_eq!(
+                through_front, lit_front,
+                "{backend:?}, {name}: light that fell on the near side is not counted again as \
+                 coming through"
+            );
+        }
     }
 }
 
@@ -10484,14 +10506,16 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
 /// alone: no ambient and no shadows, so the pixel is what that one light does to one layer.
 fn transmitting_ball(
     backend: Backend,
-    translucency: u32,
+    blend: u32,
+    shading: u32,
     sun: [f32; 3],
     light: impl FnOnce(&mut App),
 ) -> Option<[u8; 4]> {
     let material = Material {
         base_color: [0.5, 0.5, 0.5, 0.999],
+        blend,
         roughness: 0.8,
-        translucency,
+        shading,
         ..Material::default()
     };
     let mut app = scene_in(
@@ -10521,8 +10545,20 @@ fn a_backlit_transmitting_surface_is_no_brighter_than_the_same_surface_lit_from_
         // side spreads it; the lit side also has its highlight. So the same sun straight behind
         // the surface cannot make it brighter than straight in front of it.
         let (Some(backlit), Some(front)) = (
-            transmitting_ball(backend, 2, [0.0, 0.0, 1.0], |_| {}),
-            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], |_| {}),
+            transmitting_ball(
+                backend,
+                Material::BLEND,
+                Material::TRANSMITTING,
+                [0.0, 0.0, 1.0],
+                |_| {},
+            ),
+            transmitting_ball(
+                backend,
+                Material::BLEND,
+                Material::TRANSMITTING,
+                [0.0, 0.0, -1.0],
+                |_| {},
+            ),
         ) else {
             continue;
         };
@@ -10557,28 +10593,41 @@ fn a_lamp_behind_a_transmitting_surface_lights_its_near_side() {
                     .illuminance = 0.0;
             }
             app.registry.spawn((
+                // No shadow: an opaque ball's far half would shade its near one, and this is about
+                // what one layer lets through.
                 PointLight {
                     color: [0.1, 0.9, 0.1],
                     intensity: 24.0,
                     range: 8.0,
+                    cast_shadows: false,
                     ..PointLight::default()
                 },
                 Transform::from_translation([0.0, 0.0, -2.0]),
             ));
         };
-        let (Some(lit), Some(through)) = (
-            transmitting_ball(backend, 1, [0.0, 0.0, -1.0], lamp),
-            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], lamp),
-        ) else {
-            continue;
-        };
-        println!(
-            "{backend:?}: a lamp behind a lit surface {lit:?}, behind a transmitting one {through:?}"
-        );
-        assert!(
-            through[1] > lit[1] + 20,
-            "{backend:?}: the lamp does not come through, {through:?} against {lit:?}"
-        );
+        // Blended, the forward pass shades it; opaque, the lighting pass.
+        for (name, blend) in [("blended", Material::BLEND), ("opaque", Material::OPAQUE)] {
+            let (Some(lit), Some(through)) = (
+                transmitting_ball(backend, blend, Material::LIT, [0.0, 0.0, -1.0], lamp),
+                transmitting_ball(
+                    backend,
+                    blend,
+                    Material::TRANSMITTING,
+                    [0.0, 0.0, -1.0],
+                    lamp,
+                ),
+            ) else {
+                continue;
+            };
+            println!(
+                "{backend:?}, {name}: a lamp behind a lit surface {lit:?}, behind a transmitting \
+                 one {through:?}"
+            );
+            assert!(
+                through[1] > lit[1] + 20,
+                "{backend:?}, {name}: the lamp does not come through, {through:?} against {lit:?}"
+            );
+        }
     }
 }
 
@@ -10937,6 +10986,7 @@ fn a_distorting_surface_bends_what_is_behind_it() {
             // A material is an entity the instance names, not a component on the instance itself.
             let material = app.registry.spawn((Material {
                 base_color: [1.0, 1.0, 1.0, 0.15],
+                blend: Material::BLEND,
                 distortion,
                 ..Material::default()
             },));
@@ -11045,6 +11095,7 @@ fn a_distorting_surface_keeps_its_own_tint() {
         // the surface with it.
         let red = Material {
             base_color: [1.0, 0.0, 0.0, 0.6],
+            blend: Material::BLEND,
             roughness: 1.0,
             distortion: 0.3,
             ..Material::default()
@@ -11071,6 +11122,7 @@ fn a_distorting_surface_bends_the_same_whichever_way_the_camera_faces() {
         let differing = |distortion: f32| -> Option<usize> {
             let glass = Material {
                 base_color: [1.0, 1.0, 1.0, 0.15],
+                blend: Material::BLEND,
                 distortion,
                 ..Material::default()
             };
@@ -11130,7 +11182,8 @@ fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
             let sheet = spawn_mesh(&mut app.registry, &box_mesh());
             let red = app.registry.spawn((Material {
                 base_color: [0.9, 0.1, 0.1, 0.75],
-                translucency: 0,
+                blend: Material::BLEND,
+                shading: Material::UNLIT,
                 ..Material::default()
             },));
             app.registry.spawn((
@@ -11143,7 +11196,8 @@ fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
             let ball = spawn_mesh(&mut app.registry, &sphere_mesh());
             let bending = app.registry.spawn((Material {
                 base_color: [1.0, 1.0, 1.0, 0.02],
-                translucency: 0,
+                blend: Material::BLEND,
+                shading: Material::UNLIT,
                 distortion,
                 ..Material::default()
             },));
@@ -11217,6 +11271,7 @@ fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
         let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
         let material = app.registry.spawn((Material {
             base_color: [1.0, 1.0, 1.0, 0.15],
+            blend: Material::BLEND,
             distortion: 0.5,
             ..Material::default()
         },));
@@ -11979,6 +12034,7 @@ fn a_transparent_surface_takes_the_suns_shadow() {
         let build = |strength: f32| -> Option<App> {
             let glass = Material {
                 base_color: [0.8, 0.8, 0.8, 0.6],
+                blend: Material::BLEND,
                 roughness: 0.9,
                 ..Material::default()
             };
@@ -12043,6 +12099,7 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
         let build = |light_z: f32| -> Option<App> {
             let glass = Material {
                 base_color: [0.2, 0.2, 0.2, 0.6],
+                blend: Material::BLEND,
                 roughness: 0.9,
                 ..Material::default()
             };
@@ -12104,6 +12161,7 @@ fn a_second_directional_light_lights_a_transparent_surface() {
         let build = |second: f32| -> Option<[u8; 4]> {
             let glass = Material {
                 base_color: [0.2, 0.2, 0.2, 0.6],
+                blend: Material::BLEND,
                 roughness: 0.9,
                 ..Material::default()
             };
@@ -12375,11 +12433,13 @@ fn overlapping_see_through_surfaces_resolve_the_same_way_every_frame() {
     for backend in backends() {
         let blue = Material {
             base_color: [0.0, 0.0, 0.9, 0.8],
+            blend: Material::BLEND,
             roughness: 1.0,
             ..Material::default()
         };
         let red = Material {
             base_color: [0.9, 0.0, 0.0, 0.8],
+            blend: Material::BLEND,
             roughness: 1.0,
             ..Material::default()
         };
@@ -13023,12 +13083,13 @@ fn a_half_size_render_still_fills_the_target_and_shows_the_scene() {
 }
 
 #[test]
-fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not() {
+fn an_unlit_surface_ignores_the_scenes_light_and_a_lit_one_does_not() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // One transparent ball against nothing but the sky, so the centre pixel shows that ball's own
-        // shading and not a lit surface behind it. The scene's own instance is a small ball far away.
-        let build = |translucency: u32, lit: bool| -> Option<App> {
+        // One ball against a black sky, so the centre pixel shows that ball's own shading and not
+        // a lit surface behind it, and nothing but the sun lights anything. The scene's own
+        // instance is a small ball far away.
+        let build = |blend: u32, shading: u32, lit: bool| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let red = Material {
                 base_color: [0.9, 0.1, 0.1, 1.0],
@@ -13049,8 +13110,9 @@ fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not(
             );
             let glass = Material {
                 base_color: [0.1, 0.2, 0.9, 0.5],
+                blend,
                 roughness: 0.2,
-                translucency,
+                shading,
                 ..Material::default()
             };
             let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
@@ -13079,33 +13141,48 @@ fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not(
                     false => 0.0,
                 };
             }
+            black_sky(&mut app);
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
         };
-        let (Some(mut unlit_on), Some(mut unlit_off), Some(mut lit_on), Some(mut lit_off)) = (
-            build(0, true),
-            build(0, false),
-            build(1, true),
-            build(1, false),
-        ) else {
-            continue;
-        };
-        let (a, b) = (
-            center(&frame(&mut unlit_on)),
-            center(&frame(&mut unlit_off)),
-        );
-        let (c, d) = (center(&frame(&mut lit_on)), center(&frame(&mut lit_off)));
-        println!("{backend:?}: unlit {a:?} with the sun and {b:?} without; lit {c:?} and {d:?}");
-        assert_eq!(
-            a, b,
-            "{backend:?}: an unlit surface does not change with the light"
-        );
-        assert!(
-            luminance(c) > luminance(d) + 8,
-            "{backend:?}: a lit one does, {c:?} against {d:?}"
-        );
+        let (unlit, lit) = (Material::UNLIT, Material::LIT);
+        for (name, blend) in [
+            ("blended", Material::BLEND),
+            ("cutout", Material::CUTOUT),
+            ("opaque", Material::OPAQUE),
+        ] {
+            let (Some(mut unlit_on), Some(mut unlit_off), Some(mut lit_on), Some(mut lit_off)) = (
+                build(blend, unlit, true),
+                build(blend, unlit, false),
+                build(blend, lit, true),
+                build(blend, lit, false),
+            ) else {
+                continue;
+            };
+            let (a, b) = (
+                center(&frame(&mut unlit_on)),
+                center(&frame(&mut unlit_off)),
+            );
+            let (c, d) = (center(&frame(&mut lit_on)), center(&frame(&mut lit_off)));
+            println!(
+                "{backend:?}, {name}: unlit {a:?} with the sun and {b:?} without; lit {c:?} and \
+                 {d:?}"
+            );
+            assert_eq!(
+                a, b,
+                "{backend:?}, {name}: an unlit surface does not change with the light"
+            );
+            assert!(
+                b[2] > 40,
+                "{backend:?}, {name}: an unlit surface shows its base colour in the dark, {b:?}"
+            );
+            assert!(
+                luminance(c) > luminance(d) + 8,
+                "{backend:?}, {name}: a lit one does, {c:?} against {d:?}"
+            );
+        }
     }
 }
 
@@ -13131,6 +13208,11 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
             );
             let glass = Material {
                 base_color: [0.1, 0.2, 0.9, alpha],
+                blend: if alpha < 1.0 {
+                    Material::BLEND
+                } else {
+                    Material::OPAQUE
+                },
                 roughness: 0.2,
                 ..Material::default()
             };
@@ -13210,6 +13292,91 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
     }
 }
 
+#[test]
+fn an_additive_surface_brightens_what_is_behind_it_and_never_darkens_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A grey ball, and in front of it a dark red one that adds its light or, for the
+        // comparison, is laid over it.
+        let build = |front: Option<u32>| -> Option<Image> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.3, 0.3, 0.3, 1.0],
+                    roughness: 0.7,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            if let Some(blend) = front {
+                let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+                let material = app.registry.spawn((Material {
+                    base_color: [0.4, 0.02, 0.02, 0.8],
+                    blend,
+                    roughness: 0.5,
+                    ..Material::default()
+                },));
+                app.registry.spawn((
+                    Transform {
+                        translation: [0.0, 0.0, 1.5],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        scale: [0.8, 0.8, 0.8],
+                    },
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(material),
+                    },
+                ));
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(bare), Some(added), Some(laid)) = (
+            build(None),
+            build(Some(Material::ADD)),
+            build(Some(Material::BLEND)),
+        ) else {
+            continue;
+        };
+        // Pixels where some channel is darker than without the front ball.
+        let darker = |image: &Image| {
+            (0..SIZE * SIZE)
+                .filter(|i| {
+                    let (p, q) = (
+                        image.pixel(i % SIZE, i / SIZE),
+                        bare.pixel(i % SIZE, i / SIZE),
+                    );
+                    p.iter().zip(q).take(3).any(|(x, y)| x + 2 < y)
+                })
+                .count()
+        };
+        let (c, b) = (center(&added), center(&bare));
+        println!(
+            "{backend:?}: added {c:?} over {b:?}; darker pixels added {}, laid over {}",
+            darker(&added),
+            darker(&laid)
+        );
+        assert!(
+            c[0] > b[0] + 10,
+            "{backend:?}: the additive surface brightens what is behind it, {c:?} against {b:?}"
+        );
+        assert_eq!(
+            darker(&added),
+            0,
+            "{backend:?}: an additive surface darkens nothing"
+        );
+        assert!(
+            darker(&laid) > 100,
+            "{backend:?}: the same surface laid over the ball darkens it"
+        );
+    }
+}
+
 /// A frame `size` pixels square of an unlit red surface of alpha 0.5 at the origin, seen from
 /// 2.5 m, before a wall that gives off one white and takes no light. `None` for the surface
 /// leaves the wall alone.
@@ -13242,7 +13409,8 @@ fn red_glass_before_a_white_wall(
         let mesh = spawn_mesh(&mut app.registry, &mesh);
         let material = app.registry.spawn((Material {
             base_color: [0.9, 0.1, 0.1, 0.5],
-            translucency: 0,
+            blend: Material::BLEND,
+            shading: Material::UNLIT,
             ..Material::default()
         },));
         app.registry.spawn((
@@ -13475,6 +13643,7 @@ fn fog_glow(
     if glass {
         let material = app.registry.spawn((Material {
             base_color: [0.7, 0.7, 0.7, 0.5],
+            blend: Material::BLEND,
             roughness: 0.9,
             ..Material::default()
         },));
@@ -14035,10 +14204,9 @@ fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
             let mut app = scene_in(
                 app,
                 sphere_mesh(),
-                // Unlit and white, so the baked image is the only thing that can light it.
+                // White, so the baked image is the only thing that can light it.
                 Material {
                     base_color: [1.0, 1.0, 1.0, 1.0],
-                    translucency: 0,
                     lightmap_tex: baked,
                     ..Material::default()
                 },
@@ -14550,6 +14718,7 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
                 Material {
                     // One layer of it covers what the eye sees: the ball's far half is culled.
                     base_color: [0.1, 0.2, 0.9, 0.7],
+                    blend: Material::BLEND,
                     // Rough, so the middle of the ball shows its colour and not the sun's
                     // highlight.
                     roughness: 0.9,
@@ -14603,9 +14772,10 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
                 Material {
                     // One layer of it covers what the eye sees: the ball's far half is culled.
                     base_color: [0.1, 0.1, 0.1, 0.84],
+                    blend: Material::BLEND,
                     emissive: [0.5, 0.5, 0.5],
                     emissive_tex: texture,
-                    translucency: 0,
+                    shading: Material::UNLIT,
                     ..Material::default()
                 },
                 Transform::IDENTITY,
@@ -14646,6 +14816,11 @@ fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
                 builder::build(&builder::cube_sphere(4)),
                 Material {
                     base_color: [0.8, 0.8, 0.8, alpha],
+                    blend: if alpha < 1.0 {
+                        Material::BLEND
+                    } else {
+                        Material::OPAQUE
+                    },
                     roughness: 0.8,
                     ..Material::default()
                 },
@@ -14764,6 +14939,11 @@ fn a_ball_all_but_opaque_is_lit_as_the_same_ball_opaque() {
                     sphere_mesh(),
                     Material {
                         base_color: [0.8, 0.8, 0.8, alpha],
+                        blend: if alpha < 1.0 {
+                            Material::BLEND
+                        } else {
+                            Material::OPAQUE
+                        },
                         roughness: 0.35,
                         ..Material::default()
                     },
@@ -14843,6 +15023,7 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.8, 0.8, 0.8, 0.6],
+                    blend: Material::BLEND,
                     roughness: 0.9,
                     normal_tex: texture,
                     ..Material::default()
@@ -14902,6 +15083,7 @@ fn a_see_through_surface_reads_roughness_from_green_and_metalness_from_blue() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.8, 0.8, 0.8, 0.6],
+                    blend: Material::BLEND,
                     metallic,
                     roughness: 1.0,
                     metal_rough_tex: texture,
@@ -14939,20 +15121,46 @@ fn a_see_through_surface_reads_roughness_from_green_and_metalness_from_blue() {
     }
 }
 
+/// An 8 x 8 render target a pass fills with `rgba` every frame, the bytes an image of that colour
+/// would hold.
+fn filled_target(app: &mut App, rgba: [u8; 4]) -> luna_ecs::Entity {
+    let target = app.registry.spawn((GpuTexture {
+        width: 8,
+        height: 8,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    let [r, g, b, a] = rgba.map(|c| f32::from(c) / 255.0);
+    let wgsl = format!(
+        "@fragment fn fs_main() -> @location(0) vec4f {{ return vec4f({r:.6}, {g:.6}, {b:.6}, {a:.6}); }}"
+    );
+    let shader = spawn_shader(&mut app.registry, &wgsl);
+    let slot = Slot::Simulate.symbol(&mut app.registry);
+    let pass = app.registry.spawn((RenderPass {
+        slot,
+        kind: RenderPass::FULLSCREEN,
+        shader: Some(shader),
+        target: Some(target),
+        ..RenderPass::default()
+    },));
+    set_pass_bindings(&mut app.registry, pass, &[]);
+    target
+}
+
 #[test]
-fn a_texture_with_transparency_makes_its_surface_see_through() {
+fn an_image_with_transparent_texels_blends_only_when_its_material_says_so() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // Two balls in front of a red one. The front ball's own alpha is 1, so nothing about it
-        // says see-through; only the image it names does.
-        let build = |image_alpha: Option<u8>| -> Option<App> {
+        // A blue ball in front of a red one, its image a quarter opaque, as a file and as a render
+        // target. The material's own alpha is 1, so only its blend can say what the image's alpha
+        // means.
+        let build = |target: bool, blend: Option<u32>| -> Option<[u8; 4]> {
             let mut app = new_app(backend, SIZE)?;
-            let texture = spawn_texture(
-                &mut app.registry,
-                8,
-                8,
-                vec![[20u8, 20, 220, image_alpha.unwrap_or(255)]; 8 * 8].concat(),
-            );
+            let texel = [20u8, 20, 220, 60];
+            let texture = match target {
+                true => filled_target(&mut app, texel),
+                false => spawn_texture(&mut app.registry, 8, 8, texel.repeat(8 * 8)),
+            };
             let mut app = scene_in(
                 app,
                 sphere_mesh(),
@@ -14965,15 +15173,16 @@ fn a_texture_with_transparency_makes_its_surface_see_through() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
-            let material = app.registry.spawn((Material {
-                base_color: [1.0, 1.0, 1.0, 1.0],
-                roughness: 0.4,
-                base_color_tex: Some(texture),
-                ..Material::default()
-            },));
-            // Without an alpha there is no front ball at all: what the red one reads alone.
-            if image_alpha.is_some() {
+            // Without a blend there is no front ball at all: what the red one reads alone.
+            if let Some(blend) = blend {
+                let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+                let material = app.registry.spawn((Material {
+                    base_color: [1.0, 1.0, 1.0, 1.0],
+                    roughness: 0.4,
+                    base_color_tex: Some(texture),
+                    blend,
+                    ..Material::default()
+                },));
                 app.registry.spawn((
                     Transform {
                         translation: [0.0, 0.0, 1.5],
@@ -14989,30 +15198,34 @@ fn a_texture_with_transparency_makes_its_surface_see_through() {
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
-            Some(app)
+            Some(frame(&mut app).pixel(SIZE / 2, SIZE / 2))
         };
-        let (Some(mut solid), Some(mut clear), Some(mut alone)) =
-            (build(Some(255)), build(Some(60)), build(None))
-        else {
-            continue;
-        };
-        let a = frame(&mut solid).pixel(SIZE / 2, SIZE / 2);
-        let b = frame(&mut clear).pixel(SIZE / 2, SIZE / 2);
-        let bare = frame(&mut alone).pixel(SIZE / 2, SIZE / 2);
-        println!(
-            "{backend:?}: opaque image {a:?}, an image with alpha {b:?}, no front ball {bare:?}"
-        );
-        // With an opaque image the front ball hides the red one, so red is low and blue high. With
-        // an alpha image the front ball blends and the red behind shows through.
-        assert!(
-            b[0] > a[0] + 20,
-            "{backend:?}: the red behind shows through the see-through image, {b:?} against {a:?}"
-        );
-        // And the front ball is still there: with nothing drawn the red would show just as well.
-        assert!(
-            b[2] > bare[2] + 20,
-            "{backend:?}: the see-through image adds its blue, {b:?} against {bare:?}"
-        );
+        for (source, target) in [("a file", false), ("a render target", true)] {
+            let (Some(a), Some(b), Some(bare)) = (
+                build(target, Some(Material::OPAQUE)),
+                build(target, Some(Material::BLEND)),
+                build(target, None),
+            ) else {
+                continue;
+            };
+            println!("{backend:?}, {source}: opaque {a:?}, blended {b:?}, no front ball {bare:?}");
+            // Opaque, the front ball hides the red one whatever its image's alpha. Blended, the red
+            // behind shows through, and the front ball still adds its blue.
+            assert!(
+                a[0] + 40 < bare[0],
+                "{backend:?}, {source}: an opaque surface hides what is behind it, {a:?} against \
+                 {bare:?}"
+            );
+            assert!(
+                b[0] > a[0] + 20,
+                "{backend:?}, {source}: the red behind shows through the blended image, {b:?} \
+                 against {a:?}"
+            );
+            assert!(
+                b[2] > bare[2] + 20,
+                "{backend:?}, {source}: the blended image adds its blue, {b:?} against {bare:?}"
+            );
+        }
     }
 }
 
@@ -15047,6 +15260,11 @@ fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
                 base_color: [1.0, 1.0, 1.0, 1.0],
                 roughness: 0.4,
                 base_color_tex: Some(texture),
+                blend: if cutoff > 0.0 {
+                    Material::CUTOUT
+                } else {
+                    Material::BLEND
+                },
                 alpha_cutoff: cutoff,
                 ..Material::default()
             },));
@@ -15106,6 +15324,11 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
                     base_color: [1.0, 1.0, 1.0, 1.0],
                     roughness: 0.5,
                     base_color_tex: Some(texture),
+                    blend: if cutoff > 0.0 {
+                        Material::CUTOUT
+                    } else {
+                        Material::BLEND
+                    },
                     alpha_cutoff: cutoff,
                     ..Material::default()
                 },
@@ -15172,8 +15395,9 @@ fn a_cutout_is_drawn_once_and_never_blended_over_itself() {
                 base_color: [1.0, 1.0, 1.0, alpha],
                 roughness: 0.4,
                 base_color_tex: Some(texture),
+                blend: Material::CUTOUT,
                 alpha_cutoff: 0.5,
-                translucency: 0,
+                shading: Material::UNLIT,
                 ..Material::default()
             },));
             app.registry.spawn((
@@ -15223,6 +15447,11 @@ fn a_cutout_without_an_image_is_kept_or_dropped_whole() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.2, 0.2, 0.2, alpha],
+                    blend: if cutoff > 0.0 {
+                        Material::CUTOUT
+                    } else {
+                        Material::BLEND
+                    },
                     alpha_cutoff: cutoff,
                     ..Material::default()
                 },
@@ -15263,44 +15492,43 @@ fn a_cutout_without_an_image_is_kept_or_dropped_whole() {
 }
 
 #[test]
-fn a_cutoff_below_every_alpha_draws_the_surface_whole_whatever_its_image_holds() {
+fn an_opaque_material_is_part_of_the_deferred_frame_whatever_its_image_holds() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // An image with no alpha at all, under a cutoff smaller than one step of the eight bits a
-        // cutoff is kept in: nothing is cut out, and a cutout is never blended. This is how a
-        // material says its image's alpha means nothing.
-        let Some(mut app) = new_app(backend, SIZE) else {
-            continue;
-        };
-        let texture = spawn_texture(
-            &mut app.registry,
-            8,
-            8,
-            vec![[200u8, 200, 200, 0]; 8 * 8].concat(),
-        );
-        let mut app = scene_in(
-            app,
-            sphere_mesh(),
-            Material {
-                base_color: [1.0, 1.0, 1.0, 1.0],
-                base_color_tex: Some(texture),
-                alpha_cutoff: 0.001,
-                ..Material::default()
-            },
-            Transform::IDENTITY,
-            4.0,
-            [0.0, 0.0, -1.0],
-        );
-        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
-        app.update();
-        app.update();
-        let whole = center(&frame(&mut app));
-        println!("{backend:?}: albedo view of an image with no alpha that is not cut {whole:?}");
-        assert!(
-            (i32::from(whole[0]) - 200).abs() < 20,
-            "{backend:?}: the surface writes its albedo, {whole:?}"
-        );
+        // An image with no alpha at all, as a file and as a render target, on a material marked
+        // opaque: the surface is drawn whole, so the albedo view shows its grey.
+        for (source, target) in [("a file", false), ("a render target", true)] {
+            let Some(mut app) = new_app(backend, SIZE) else {
+                continue;
+            };
+            let texel = [200u8, 200, 200, 0];
+            let texture = match target {
+                true => filled_target(&mut app, texel),
+                false => spawn_texture(&mut app.registry, 8, 8, texel.repeat(8 * 8)),
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [1.0, 1.0, 1.0, 1.0],
+                    base_color_tex: Some(texture),
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            let whole = center(&frame(&mut app));
+            println!("{backend:?}: albedo view of an opaque surface with {source} {whole:?}");
+            assert!(
+                (i32::from(whole[0]) - 200).abs() < 20,
+                "{backend:?}, {source}: the surface writes its albedo, {whole:?}"
+            );
+        }
     }
 }
 
@@ -16071,6 +16299,7 @@ fn check_pane_in_shadow(light: impl Fn(&mut App, f32)) {
             let slab = Some(spawn_mesh(&mut app.registry, &box_mesh()));
             let glass = Some(app.registry.spawn((Material {
                 base_color: [0.9, 0.9, 0.9, 0.5],
+                blend: Material::BLEND,
                 roughness: 0.7,
                 ..Material::default()
             },)));
@@ -16378,6 +16607,7 @@ fn far_transparency_blends_in_the_right_order() {
                 sphere_mesh(),
                 Material {
                     base_color: [1.0, 0.0, 0.0, 0.5],
+                    blend: Material::BLEND,
                     roughness: 0.9,
                     ..Material::default()
                 },
@@ -16389,6 +16619,7 @@ fn far_transparency_blends_in_the_right_order() {
             // one: a ball that reached into it would put its back behind the red one's front.
             let blue = app.registry.spawn((Material {
                 base_color: [0.0, 0.0, 1.0, 0.5],
+                blend: Material::BLEND,
                 roughness: 0.9,
                 ..Material::default()
             },));
@@ -16444,6 +16675,7 @@ fn see_through_surfaces_a_centimetre_apart_far_away_blend_in_order() {
                     // One layer of each ball covers what the eye sees: their far halves are
                     // culled.
                     base_color: [1.0, 0.0, 0.0, 0.75],
+                    blend: Material::BLEND,
                     roughness: 0.9,
                     ..Material::default()
                 },
@@ -16453,6 +16685,7 @@ fn see_through_surfaces_a_centimetre_apart_far_away_blend_in_order() {
             );
             let blue = app.registry.spawn((Material {
                 base_color: [0.0, 0.0, 1.0, 0.75],
+                blend: Material::BLEND,
                 roughness: 0.9,
                 ..Material::default()
             },));
@@ -16504,6 +16737,7 @@ fn a_detailed_see_through_ball_far_away_draws_whole_and_drops_no_triangle() {
         let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
         let material = Some(app.registry.spawn((Material {
             base_color: [0.9, 0.35, 0.1, 0.75],
+            blend: Material::BLEND,
             ..Material::default()
         },)));
         app.registry.spawn((
@@ -16551,6 +16785,7 @@ fn a_detailed_see_through_ball_far_away_draws_whole_and_drops_no_triangle() {
 fn sheets_at_one_depth(backend: Backend, side: u32, z: impl Fn(u32) -> f32) -> Option<App> {
     let glass = |r: f32, b: f32| Material {
         base_color: [r, 0.0, b, 0.75],
+        blend: Material::BLEND,
         roughness: 1.0,
         ..Material::default()
     };
@@ -16688,6 +16923,7 @@ fn render_stats_count_the_see_through_triangles_past_the_views_total() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.2, 0.4, 0.9, 0.5],
+                    blend: Material::BLEND,
                     ..Material::default()
                 },
                 place(0),
@@ -16697,6 +16933,7 @@ fn render_stats_count_the_see_through_triangles_past_the_views_total() {
             let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
             let material = Some(app.registry.spawn((Material {
                 base_color: [0.9, 0.4, 0.2, 0.5],
+                blend: Material::BLEND,
                 ..Material::default()
             },)));
             for i in 1..balls {
@@ -16748,6 +16985,7 @@ fn a_view_lists_more_blended_clusters_than_one_dimension_of_a_dispatch_holds() {
         };
         let glass = Material {
             base_color: [0.2, 0.4, 0.9, 0.5],
+            blend: Material::BLEND,
             ..Material::default()
         };
         let mut app = scene_in(app, sheet_mesh(), glass, place(0), 4.0, [0.0, 0.0, -1.0]);
@@ -16796,6 +17034,7 @@ fn a_see_through_instance_out_of_sight_changes_no_pixel_and_drops_nothing() {
         let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
         let material = Some(app.registry.spawn((Material {
             base_color: [0.2, 0.4, 0.9, 0.5],
+            blend: Material::BLEND,
             ..Material::default()
         },)));
         let ball = app.registry.spawn((
@@ -16832,6 +17071,7 @@ fn the_gather_runs_over_the_clusters_of_what_is_blended_and_no_others() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.2, 0.4, 0.9, 0.5],
+                    blend: Material::BLEND,
                     ..Material::default()
                 },
                 Transform {
@@ -17338,6 +17578,11 @@ fn twenty_lights_overlapping_in_one_cluster_are_each_walked_once_there() {
                 sphere_mesh(),
                 Material {
                     base_color: [0.9, 0.9, 0.9, alpha],
+                    blend: if alpha < 1.0 {
+                        Material::BLEND
+                    } else {
+                        Material::OPAQUE
+                    },
                     roughness: 0.9,
                     ..Material::default()
                 },
@@ -17432,6 +17677,7 @@ fn among_small_lights(
     let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
     let glass = Some(app.registry.spawn((Material {
         base_color: [0.8, 0.8, 0.8, 0.5],
+        blend: Material::BLEND,
         roughness: 0.4,
         ..Material::default()
     },)));
