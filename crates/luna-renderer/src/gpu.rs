@@ -92,13 +92,9 @@ struct ViewGpu {
     sun_colour: [f32; 4],
     /// The sky the forward pass lights transparency with: xyz the sky's colour, w its strength.
     ambient: [f32; 4],
-    /// The shadowing spot's shadow map, seen from that light.
-    spot_shadow_from_world: [f32; 16],
-    /// Its strength (0 turns it off), its reach in metres, how wide one texel is for each metre
-    /// of distance from the light, extra bias.
-    spot_shadow: [f32; 4],
-    /// Which light that map was drawn for, so no other light is blocked by it.
-    spot_shadow_light: u32,
+    /// In the view block of a shadow atlas tile, the light's range in metres, which the tile's
+    /// depth is a share of; 0 in every other view block.
+    tile_reach: f32,
     /// How many decals and how many probes the frame has.
     decal_count: u32,
     probe_count: u32,
@@ -382,8 +378,8 @@ struct ViewState {
     bloom_views: Vec<TextureViewHandle>,
     /// Whether this frame's view fits a shadow map around its frustum.
     shadow: bool,
-    /// Whether a spot light casts a shadow in this frame's view.
-    spot: bool,
+    /// Whether a local light holds a tile of the shadow atlas this frame.
+    tiles: bool,
     /// The resolved history of temporal anti-aliasing, and the frame it is on.
     taa: Option<Taa>,
     /// The last frame's reflections, which the temporal resolve blends with this one's.
@@ -502,7 +498,7 @@ impl ViewState {
             reflections: None,
             frame: 0,
             shadow: false,
-            spot: false,
+            tiles: false,
         })
     }
 
@@ -949,7 +945,7 @@ impl ViewState {
             _ => None,
         };
         self.shadow = scene_shadow.is_some();
-        self.spot = common.spot.is_some();
+        self.tiles = common.tiles;
         // The maps are held only while this view casts the sun's shadow: they are far too large
         // to keep for an effect that is off.
         if self.shadow {
@@ -1026,9 +1022,7 @@ impl ViewState {
                 common.ambient.z,
                 fx.sky_ambient.max(0.0),
             ],
-            spot_shadow_from_world: common.spot.map_or([0.0; 16], |(m, ..)| m.to_cols_array()),
-            spot_shadow: common.spot.map_or([0.0; 4], |(_, lanes, _)| lanes),
-            spot_shadow_light: common.spot.map_or(0, |(.., light)| light),
+            tile_reach: 0.0,
             decal_count: common.decals,
             probe_count: common.probes,
             sky_switches: settings.atmosphere as u32 | (settings.clouds as u32) << 1,
@@ -1284,10 +1278,8 @@ struct ViewCommon {
     sun: Option<LightGpu>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
-    /// The shadowing spot's shadow map: its projection, the view block's `spot_shadow` lanes (the
-    /// shadow's strength, the light's range, how wide one texel is for each metre of distance
-    /// from the light, the extra bias), and which light it is.
-    spot: Option<(Mat4, [f32; 4], u32)>,
+    /// Whether a local light holds a tile of the shadow atlas.
+    tiles: bool,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
@@ -1353,6 +1345,9 @@ struct ViewPlan {
     /// Whether this view makes the prefiltered sky: the texture holds another sky than this
     /// view's when its passes run.
     prefilter_sky: bool,
+    /// Whether this view draws the shadow atlas's tiles, which every view reads: the frame's first
+    /// does.
+    draws_tiles: bool,
 }
 
 impl ViewPlan {
@@ -1421,8 +1416,10 @@ struct Pipelines {
     scene_shadow_far: (Render, Render),
     scene_shadow_c2: (Render, Render),
     scene_shadow_c3: (Render, Render),
-    /// The shadowing spot's shadow map: the same triangles, seen from that light down its cone.
-    scene_shadow_spot: (Render, Render),
+    /// A tile of the shadow atlas: the same triangles, seen from the light whose view block is
+    /// bound. Then the pipeline that empties a tile before it is drawn again.
+    shadow_tile: (Render, Render),
+    shadow_tile_clear: Render,
     /// Puts a depth slice's transparent entries in order after the gather.
     sort_transparent: Compute,
     /// Transparent geometry, blended over the lit image.
@@ -1727,7 +1724,7 @@ impl Pipelines {
         // no fragment stage; the cutout range's samples the material images, bound as the raster
         // pass binds them: the material table makes eight storage buffers on the portable variant,
         // which is as many as a stage may have.
-        let shadow = |device: &mut Device, vertex, fragment: Option<&str>| -> Result<Render> {
+        let shadow = |device: &mut Device, vertex, fragment: Option<&str>, cmp| -> Result<Render> {
             let (module, layout, pipeline_layout) = v.layouts(
                 device,
                 shaders::shadow,
@@ -1765,15 +1762,15 @@ impl Pipelines {
                 depth: Some(DepthState {
                     format: TextureFormat::Depth32Float,
                     write: true,
-                    compare: CompareFn::Less,
+                    compare: cmp,
                 }),
             })?;
             Ok((layout, pipeline))
         };
         let shadow_pair = |device: &mut Device, opaque, cutout| -> Result<(Render, Render)> {
             Ok((
-                shadow(device, opaque, None)?,
-                shadow(device, cutout, Some("shadow_cutout_fs"))?,
+                shadow(device, opaque, None, CompareFn::Less)?,
+                shadow(device, cutout, Some("shadow_cutout_fs"), CompareFn::Less)?,
             ))
         };
         // The visibility pass has a pipeline for each range of the visible triangles, over one set
@@ -1868,6 +1865,9 @@ impl Pipelines {
                             dimension: ViewDimension::D2Array,
                         },
                         BindingKind::Sampler(SamplerKind::Filtering),
+                        // The shadow atlas, so a local light's shadow darkens glass as it darkens
+                        // a wall.
+                        sampled(SampleType::Depth),
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -2117,7 +2117,9 @@ impl Pipelines {
             scene_shadow_far: shadow_pair(device, "shadow_far_vs", "shadow_cutout_far_vs")?,
             scene_shadow_c2: shadow_pair(device, "shadow_c2_vs", "shadow_cutout_c2_vs")?,
             scene_shadow_c3: shadow_pair(device, "shadow_c3_vs", "shadow_cutout_c3_vs")?,
-            scene_shadow_spot: shadow_pair(device, "shadow_spot_vs", "shadow_cutout_spot_vs")?,
+            shadow_tile: shadow_pair(device, "shadow_tile_vs", "shadow_cutout_tile_vs")?,
+            // Writes the far end whatever a texel held.
+            shadow_tile_clear: shadow(device, "shadow_tile_clear_vs", None, CompareFn::Always)?,
             // The list and the slices; the pass that gives the slices their room also counts what
             // it drops.
             transparent_count: compute(
@@ -2326,6 +2328,156 @@ impl ShadowMaps {
             initial,
             Self::REST,
         )
+    }
+}
+
+/// How many tiles the shadow atlas holds.
+const ATLAS_TILES: usize = (shaders::ATLAS_COLUMNS * shaders::ATLAS_ROWS) as usize;
+
+/// The local lights' shadow atlas: one depth texture of the renderer's, which every view of a frame
+/// reads, cut into tiles of `ATLAS_TILE` texels a side, `ATLAS_COLUMNS` across and `ATLAS_ROWS`
+/// down. Each shadow-casting spot a view sees holds a tile while it ranks inside the budget and
+/// keeps the same tile (`Lights::assign_tiles`), so what is drawn into a tile is kept between
+/// frames and drawn again only when what it was drawn from changed.
+struct ShadowAtlas {
+    /// Held while a light holds a tile.
+    texture: Option<TextureHandle>,
+    /// Whether the texture was made this frame, so it holds nothing yet.
+    fresh: bool,
+    /// The light holding each tile.
+    holders: [Option<Entity>; ATLAS_TILES],
+    /// Each tile's view block, which its cull chain and its draw read, and what the tile was drawn
+    /// with; none for a tile that holds nothing.
+    views: Vec<(GpuBuffer, Option<ViewGpu>)>,
+    /// The tiles this frame draws.
+    redraw: Vec<usize>,
+    /// The counters and indirect arguments every tile's cull chain uses in turn.
+    counters: GpuBuffer,
+    args: GpuBuffer,
+    /// Casters a view sees that hold no tile.
+    left_out: u32,
+}
+
+impl ShadowAtlas {
+    const DESC: TextureDesc = TextureDesc {
+        format: TextureFormat::Depth32Float,
+        dimension: TextureDimension::D2,
+        width: shaders::ATLAS_COLUMNS * shaders::ATLAS_TILE,
+        height: shaders::ATLAS_ROWS * shaders::ATLAS_TILE,
+        depth_or_layers: 1,
+        mip_count: 1,
+        usage: TextureUsage::RENDER_TARGET.union(TextureUsage::SAMPLED),
+    };
+    /// Where it rests between frames: the lighting pass reads it.
+    const REST: ResourceState = ResourceState::ShaderRead(CS);
+
+    fn new(device: &mut Device) -> Result<Self> {
+        let storage = BufferUsage::STORAGE | BufferUsage::COPY_SRC;
+        let mut views = vec![];
+        for _ in 0..ATLAS_TILES {
+            let block = GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?;
+            views.push((block, None));
+        }
+        Ok(ShadowAtlas {
+            texture: None,
+            fresh: false,
+            holders: [None; ATLAS_TILES],
+            views,
+            redraw: vec![],
+            counters: GpuBuffer::new(device, 128, storage)?,
+            args: GpuBuffer::new(device, 176, storage | BufferUsage::INDIRECT)?,
+            left_out: 0,
+        })
+    }
+
+    /// Holds the texture while a light holds a tile, writes the view block of each tile that is
+    /// held, and lists the tiles to draw: those whose light, or level of detail, changed since they
+    /// were drawn, and every one in a frame that wrote geometry or a material row, as the cascades
+    /// are. `lights` carry their tiles; `template` is the block every tile's starts from.
+    fn prepare(
+        &mut self,
+        device: &mut Device,
+        lights: &[LightGpu],
+        template: &ViewGpu,
+        geometry_changed: bool,
+    ) -> Result<()> {
+        let held = self.holders.iter().any(Option::is_some);
+        self.fresh = false;
+        match (held, self.texture) {
+            (true, None) => {
+                self.texture = Some(device.create_texture(&Self::DESC)?);
+                self.fresh = true;
+                self.views.iter_mut().for_each(|v| v.1 = None);
+            }
+            (false, Some(texture)) => {
+                device.destroy(texture)?;
+                self.texture = None;
+            }
+            _ => {}
+        }
+        // A tile nobody holds keeps nothing: whoever takes it next draws it.
+        for (holder, view) in self.holders.iter().zip(&mut self.views) {
+            if holder.is_none() {
+                view.1 = None;
+            }
+        }
+        self.redraw.clear();
+        // shortcut: any geometry written redraws every held tile; test what was written against
+        // each tile's frustum when scenes with many tiles and moving objects show the cost.
+        for light in lights.iter().filter(|l| l.shadow[3] > 0.0) {
+            let tile = light.shadow[3] as usize - 1;
+            let block = tile_view(light, template);
+            let (buffer, drawn) = &mut self.views[tile];
+            if geometry_changed || *drawn != Some(block) {
+                self.redraw.push(tile);
+            }
+            if *drawn != Some(block) {
+                buffer.write(device, bytemuck::bytes_of(&block))?;
+                *drawn = Some(block);
+            }
+        }
+        self.redraw.sort_unstable();
+        Ok(())
+    }
+
+    fn import(&self, graph: &mut RenderGraph<'static>) -> Option<TextureId> {
+        let initial = match self.fresh {
+            true => ResourceState::Undefined,
+            false => Self::REST,
+        };
+        let texture = self.texture?;
+        Some(graph.import_texture("shadow_atlas", texture, Self::DESC, initial, Self::REST))
+    }
+
+    /// Tiles held.
+    fn held(&self) -> u32 {
+        self.holders.iter().filter(|h| h.is_some()).count() as u32
+    }
+}
+
+/// The view block a spot's tile is drawn with, and its casters culled with: the light's projection
+/// and the planes of its frustum, out to its range; its level of detail cut from the light, for a
+/// tile's texels across its field of view; the sun's chain's switches, budgets and lists.
+fn tile_view(light: &LightGpu, template: &ViewGpu) -> ViewGpu {
+    let projection = spot_shadow_matrix(light);
+    let tile = shaders::ATLAS_TILE as f32;
+    ViewGpu {
+        clip_from_world: projection.to_cols_array(),
+        planes: frustum_planes(&projection).map(|p| p.to_array()),
+        eye: [
+            light.position[0],
+            light.position[1],
+            light.position[2],
+            SPOT_NEAR,
+        ],
+        viewport: [
+            tile,
+            tile,
+            tile / (2.0 * spot_shadow_half_angle(light).tan()),
+            template.viewport[3],
+        ],
+        tile_reach: light.color[3].max(0.1),
+        ..*template
     }
 }
 
@@ -2927,7 +3079,7 @@ fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
         [-right.dot(eye), -up.dot(eye), forward.dot(eye), 1.0],
     ]);
     let reach = light.color[3].max(0.1);
-    let projection = glam::camera::rh::proj::directx::perspective(fov, 1.0, 0.05, reach);
+    let projection = glam::camera::rh::proj::directx::perspective(fov, 1.0, SPOT_NEAR, reach);
     projection * view
 }
 
@@ -2980,11 +3132,8 @@ pub(crate) const TRANSPARENT_SLICE_HEADER: u32 = 260;
 /// the same number. A cluster holds at least one triangle, so this many is all a view can blend.
 pub(crate) const BLENDED_CLUSTERS: u32 = TRANSPARENT_TOTAL;
 
-/// The shadowing spot's shadow map: square, and fine enough to see the edge of what it lights.
-const SPOT_SHADOW_SIZE: u32 = 1024;
-const SPOT_SHADOW_MAP_NAME: &str = "spot_shadow_map";
-const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
-const SPOT_SHADOW_PASS_NAME_CULL: &str = "spot_shadow_2";
+/// The near plane of a spot's projection, in metres from the light.
+const SPOT_NEAR: f32 = 0.05;
 
 /// Tiles the screen is split into across and down, for the lights that reach each of them. A tile
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
@@ -3386,6 +3535,11 @@ pub(crate) struct FrameStats {
     pub shadow_passes: u32,
     /// Cascade maps the frame's views hold: four for a view whose shadows are on, none otherwise.
     pub shadow_maps: u32,
+    /// Shadow atlas tiles held, tiles drawn this frame, and the casters a view sees that hold no
+    /// tile because the atlas has no more.
+    pub shadow_tiles: u32,
+    pub shadow_tile_passes: u32,
+    pub shadow_casters_left_out: u32,
     /// History images the frame's views hold: two for temporal anti-aliasing and two for the
     /// reflection resolve, each only while its effect is on.
     pub history_images: u32,
@@ -3568,6 +3722,8 @@ pub(crate) struct Gpu {
     main: ViewState,
     /// Views of cameras with a target texture, by camera entity.
     targets: Vec<(Entity, ViewState)>,
+    /// The local lights' shadow atlas, which every view reads.
+    atlas: ShadowAtlas,
     /// The commands the last frame recorded.
     pub last_commands: Vec<Command>,
     surface: Option<Surface>,
@@ -3639,6 +3795,7 @@ impl Gpu {
             compare: None,
         })?;
         let main = ViewState::new(&mut device)?;
+        let atlas = ShadowAtlas::new(&mut device)?;
         let sky = Sky {
             texture: device.create_texture(&Sky::DESC)?,
             key: None,
@@ -3720,6 +3877,7 @@ impl Gpu {
             output: None,
             main,
             targets: vec![],
+            atlas,
             last_commands: vec![],
             surface: None,
             natives: HashMap::new(),
@@ -4949,6 +5107,26 @@ impl Gpu {
             cluster_capacity += n * mesh.cluster_count;
         }
 
+        // The shadow atlas's tiles go to the spots that cast and that a view sees, by how large
+        // their reach looks from the nearest such view, before the lights are written: a record
+        // carries the tile its light holds.
+        let eyes: Vec<Vec3> = (wanted.iter().map(|(_, t, ..)| t))
+            .chain([&cam_t])
+            .map(|t| t.to_scale_rotation_translation().2)
+            .collect();
+        self.atlas.left_out = self
+            .extract
+            .lights
+            .assign_tiles(&mut self.atlas.holders, |l| {
+                let (centre, reach) = (Vec3::from_slice(&l.position[..3]), l.color[3]);
+                (frusta.iter().zip(&eyes))
+                    .filter(|(planes, _)| {
+                        (planes.iter()).all(|p| p.truncate().dot(centre) + p.w >= -reach)
+                    })
+                    .map(|(_, eye)| reach / eye.distance(centre).max(1e-3))
+                    .max_by(f32::total_cmp)
+            });
+
         // Lights: only those that changed are written.
         let dirty = self.extract.lights.take_dirty();
         let lights = self.extract.lights.gpu();
@@ -4987,15 +5165,26 @@ impl Gpu {
                 .probes
                 .write(&mut self.device, bytemuck::cast_slice(&probes))?;
         }
-        // The one spot whose shadow the frame draws, with the strength and the bias that light
-        // sets for itself.
-        let spot = self.extract.lights.shadowing_spot().map(|index| {
-            let l = &lights[index as usize];
-            let reach = l.color[3].max(0.1);
-            let texel = 2.0 * spot_shadow_half_angle(l).tan() / SPOT_SHADOW_SIZE as f32;
-            let lanes = [l.shadow[0], reach, texel, l.shadow[1]];
-            (spot_shadow_matrix(l), lanes, index)
-        });
+        // The tiles' view blocks: the sun's chain's budgets and switches, with no camera in them,
+        // so every view shares the tiles and a tile is drawn again only when its light changed.
+        let template = ViewGpu {
+            viewport: [0.0, 0.0, 0.0, settings.lod_threshold_px],
+            counts: [
+                self.instances.slot_count(),
+                0,
+                0,
+                sun_list(self.max_clusters),
+            ],
+            budgets: [
+                sun_list(self.max_triangles),
+                0,
+                node_capacity,
+                self.mesh_slots.capacity(),
+            ],
+            extra: [material_count, 0, 1, 0],
+            ..ViewGpu::zeroed()
+        };
+        (self.atlas).prepare(&mut self.device, lights, &template, geometry_changed)?;
         // The list keeps the sun at its head.
         let sun_record = lights.first().filter(|l| l.is_directional()).copied();
         let sun = sun_record.map(|l| Vec3::from_slice(&l.position[..3]));
@@ -5055,7 +5244,7 @@ impl Gpu {
             materials: material_count,
             shadow: None,
             time: self.started.elapsed().as_secs_f32(),
-            spot,
+            tiles: self.atlas.texture.is_some(),
             decals: decals.len() as u32,
             probes: probes.len() as u32,
             sun: sun_record,
@@ -5125,6 +5314,7 @@ impl Gpu {
                 redraw_shadows: view.redraw_shadows,
                 shadows_drawn: view.shadows_drawn_before,
                 shadow_passes: view.shadow_passes,
+                draws_tiles: views.is_empty(),
             });
             clips.push(clip);
             slots.use_texture(target.0);
@@ -5175,6 +5365,7 @@ impl Gpu {
             redraw_shadows: self.main.redraw_shadows,
             shadows_drawn: self.main.shadows_drawn_before,
             shadow_passes: self.main.shadow_passes,
+            draws_tiles: views.is_empty(),
         });
         clips.push(clip);
 
@@ -5352,6 +5543,9 @@ impl Gpu {
             shadow_maps: (self.last_views.iter())
                 .map(|v| v.shadows.map_or(0, |maps| maps.count as u32))
                 .sum(),
+            shadow_tiles: self.atlas.held(),
+            shadow_tile_passes: self.atlas.redraw.len() as u32,
+            shadow_casters_left_out: self.atlas.left_out,
             history_images: (self.targets.iter().map(|t| &t.1))
                 .chain([&self.main])
                 .map(|v| 2 * (v.taa.is_some() as u32 + v.reflections.is_some() as u32))
@@ -5610,6 +5804,7 @@ impl Gpu {
             probes: b.probes.import(&mut g, "probes"),
             materials: b.materials.import(&mut g, "materials"),
             sky_faces: self.sky.import(&mut g),
+            atlas: self.atlas.import(&mut g),
         };
         let mut imports = Imports::default();
         // UI roots drawing into textures go first, so every view samples them this frame.
@@ -5736,6 +5931,7 @@ impl Gpu {
             probes,
             materials,
             sky_faces,
+            atlas,
         } = *scene;
         let view = state.view.import(g, "view");
         // This view's own light grid: built from its projection, so each camera has its own.
@@ -6329,12 +6525,11 @@ impl Gpu {
 
         // The scene's shadow maps: the sun's own list, seen from the sun, once per cascade. Each
         // cascade draws through its own entry point, so it projects with the transform it was
-        // fitted to. The spot draws the camera's list: pass 1 clears its map, pass 2 (which only
-        // exists with occlusion culling on) adds to it.
+        // fitted to. Each tile of the atlas draws its own light's list, with that light's view
+        // block bound.
         let mut scene_shadow_map = None;
-        let mut spot_shadow_map = None;
-        // A frame that casts no sun shadow may still cast a spot one, so either opens this block.
-        if state.shadow || state.spot {
+        // A frame that casts no sun shadow may still cast a local one, so either opens this block.
+        if state.shadow || state.tiles {
             // A frame draws the cutout range into the maps only while an instance is drawn with a
             // material that carries a cutoff, by the row as the cull reads it; otherwise the
             // range is empty and its draw is not recorded.
@@ -6347,18 +6542,6 @@ impl Gpu {
                 p.scene_shadow_c2,
                 p.scene_shadow_c3,
             ];
-            let spot_map_early = match state.spot {
-                true => Some(g.create_texture(
-                    SPOT_SHADOW_MAP_NAME,
-                    TextureDesc::d2(
-                        TextureFormat::Depth32Float,
-                        SPOT_SHADOW_SIZE,
-                        SPOT_SHADOW_SIZE,
-                        TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                    ),
-                )),
-                false => None,
-            };
             // The cascades are the view's own, kept between frames: a frame that has to draw them
             // takes them as attachments, and one that does not takes the same textures and only
             // reads them, so the lighting and forward passes see last frame's shadows.
@@ -6372,8 +6555,8 @@ impl Gpu {
                         .map(|i| own[i.min(own.len() - 1)])
                         .collect()
                 }
-                // A spot with no sun: the lighting pass still declares four cascade maps, and
-                // with the split at zero it reads none of them.
+                // A local light's shadow with no sun: the lighting pass still declares four
+                // cascade maps, and with the split at zero it reads none of them.
                 None => {
                     let placeholder = g.create_texture(
                         "no_scene_shadow",
@@ -6387,12 +6570,15 @@ impl Gpu {
                     vec![placeholder; SHADOW_CASCADES]
                 }
             };
+            // A tile of the atlas keeps what the other tiles hold: its pass loads the atlas, draws
+            // inside the tile alone and empties it first.
+            let clear = p.shadow_tile_clear;
             let shadow = |g: &mut RenderGraph<'static>,
                           l: Lists,
-                          name: &'static str,
-                          second: bool,
+                          name: Name,
                           (opaque, cutout): (Render, Render),
-                          map| {
+                          map,
+                          tile: Option<usize>| {
                 let Lists {
                     view,
                     args,
@@ -6400,10 +6586,9 @@ impl Gpu {
                     visible_triangles,
                     ..
                 } = l;
-                let load = if second {
-                    LoadOp::Load
-                } else {
-                    LoadOp::Clear(1.0)
+                let load = match tile {
+                    Some(_) => LoadOp::Load,
+                    None => LoadOp::Clear(1.0),
                 };
                 g.add_pass(name, PassKind::Render)
                     .buffer(args, Access::IndirectArgs)
@@ -6437,13 +6622,41 @@ impl Gpu {
                                 res.push(BindingResource::Sampler(sampler));
                             }
                             let buffer = ctx.buffer(args);
+                            if let Some(tile) = tile {
+                                let size = shaders::ATLAS_TILE;
+                                let (x, y) = (
+                                    tile as u32 % shaders::ATLAS_COLUMNS,
+                                    tile as u32 / shaders::ATLAS_COLUMNS,
+                                );
+                                let (x, y) = (x * size, y * size);
+                                ctx.push(Command::SetViewport {
+                                    x,
+                                    y,
+                                    width: size,
+                                    height: size,
+                                });
+                                ctx.push(Command::SetScissor {
+                                    x,
+                                    y,
+                                    width: size,
+                                    height: size,
+                                });
+                                ctx.push(Command::SetRenderPipeline(clear.1));
+                                binder.bind(ctx, clear.0, &res)?;
+                                ctx.push(Command::Draw {
+                                    vertex_count: 3,
+                                    instance_count: 1,
+                                    first_vertex: 0,
+                                    first_instance: 0,
+                                });
+                            }
                             // The opaque range, then the cutouts, whose stage samples and drops. A
                             // blended cluster is in neither.
                             let ranges = [(opaque, false), (cutout, true)];
                             for (pipeline, cutouts) in &ranges[..1 + usize::from(any_cutout)] {
                                 ctx.push(Command::SetRenderPipeline(pipeline.1));
                                 binder.bind(ctx, pipeline.0, &res)?;
-                                ctx.push(draw_range(buffer, second, *cutouts));
+                                ctx.push(draw_range(buffer, false, *cutouts));
                             }
                             Ok(())
                         }
@@ -6452,12 +6665,11 @@ impl Gpu {
             let cascade_count = plan.shadows.map_or(0, |cache| cache.count);
             // The cascades are skipped, and the sun's cull chain with them, while their maps still
             // hold what they would draw.
-            if plan.redraw_shadows && cascade_count > 0 {
-                let sun_counters = state.sun_counters.import(g, "sun_counters");
-                g.add_pass("shadow_clear", PassKind::Transfer)
-                    .buffer(sun_counters, Access::CopyDst)
+            let clear_counters = |g: &mut RenderGraph<'static>, name, counters| {
+                g.add_pass(name, PassKind::Transfer)
+                    .buffer(counters, Access::CopyDst)
                     .record(move |ctx| {
-                        let buffer = ctx.buffer(sun_counters);
+                        let buffer = ctx.buffer(counters);
                         ctx.push(Command::ClearBuffer {
                             buffer,
                             offset: 0,
@@ -6465,10 +6677,15 @@ impl Gpu {
                         });
                         Ok(())
                     });
-                let list = |g: &mut RenderGraph<'static>, name, size| {
-                    let usage = BufferUsage::STORAGE;
-                    g.create_buffer(name, BufferDesc { size, usage })
-                };
+            };
+            let list = |g: &mut RenderGraph<'static>, name, size| {
+                let usage = BufferUsage::STORAGE;
+                g.create_buffer(name, BufferDesc { size, usage })
+            };
+            let (seeds, first) = (p.traverse_seeds, p.traverse_first);
+            if plan.redraw_shadows && cascade_count > 0 {
+                let sun_counters = state.sun_counters.import(g, "sun_counters");
+                clear_counters(g, "shadow_clear", sun_counters);
                 let sun = Lists {
                     view: state.sun_view.import(g, "sun_view"),
                     counters: sun_counters,
@@ -6484,47 +6701,53 @@ impl Gpu {
                         4 * u64::from(sun_list(self.max_triangles)),
                     ),
                 };
-                let (seeds, first) = (p.traverse_seeds, p.traverse_first);
                 instance_cull(g, sun, "shadow_instance_cull", p.instance_cull_first, false);
                 traverse(g, sun, ["shadow_bvh_args_", "shadow_bvh_"], seeds, first);
                 cull(g, sun, "shadow_cluster_cull", p.cull_first);
                 finalize(g, sun, "shadow_finalize_args".into(), p.finalize_first);
                 expand(g, sun, "shadow_expand", p.expand_first, 16);
                 for (index, map) in maps.iter().enumerate().take(cascade_count) {
-                    shadow(
-                        g,
-                        sun,
-                        SHADOW_PASS_NAMES[index],
-                        false,
-                        pipelines[index],
-                        *map,
-                    );
+                    let name = SHADOW_PASS_NAMES[index].into();
+                    shadow(g, sun, name, pipelines[index], *map, None);
                 }
             }
-            // The spot's map is its own, whether or not a sun drew any cascade this frame.
-            if let Some(spot_map) = spot_map_early {
-                shadow(
+            // The atlas's tiles, drawn in the frame's first view, which lends them its cull work
+            // buffers: each tile runs the sun's chain from its own light's view block, with
+            // counters, arguments and lists every tile uses in turn, and is then drawn.
+            if let (true, Some(atlas)) = (plan.draws_tiles, atlas)
+                && !self.atlas.redraw.is_empty()
+            {
+                let counters = self.atlas.counters.import(g, "tile_counters");
+                let args = self.atlas.args.import(g, "tile_args");
+                let visible = list(
                     g,
-                    camera,
-                    SPOT_SHADOW_PASS_NAME,
-                    false,
-                    p.scene_shadow_spot,
-                    spot_map,
+                    "tile_visible_clusters",
+                    16 * u64::from(sun_list(self.max_clusters)),
                 );
-                // What occlusion culling only found in its second pass casts a shadow too.
-                if f.occlusion {
-                    shadow(
-                        g,
-                        camera,
-                        SPOT_SHADOW_PASS_NAME_CULL,
-                        true,
-                        p.scene_shadow_spot,
-                        spot_map,
-                    );
+                let visible_triangles = list(
+                    g,
+                    "tile_visible_triangles",
+                    4 * u64::from(sun_list(self.max_triangles)),
+                );
+                for &tile in &self.atlas.redraw {
+                    let l = Lists {
+                        view: self.atlas.views[tile].0.import(g, "tile_view"),
+                        counters,
+                        args,
+                        visible,
+                        visible_triangles,
+                    };
+                    clear_counters(g, "tile_clear", counters);
+                    instance_cull(g, l, "tile_instance_cull", p.instance_cull_first, false);
+                    traverse(g, l, ["tile_bvh_args_", "tile_bvh_"], seeds, first);
+                    cull(g, l, "tile_cluster_cull", p.cull_first);
+                    finalize(g, l, "tile_finalize_args".into(), p.finalize_first);
+                    expand(g, l, "tile_expand", p.expand_first, 16);
+                    let name = Name::indexed("shadow_tile_", tile as u64);
+                    shadow(g, l, name, p.shadow_tile, atlas, Some(tile));
                 }
             }
             scene_shadow_map = Some(maps);
-            spot_shadow_map = spot_map_early;
         }
 
         // The forward pass declares the four cascade maps either way; with no shadow map bound it
@@ -6544,12 +6767,12 @@ impl Gpu {
                 [placeholder; 4]
             }
         };
-        // The lighting pass declares the spot map either way; a view with no spot light binds a
-        // 1 x 1 placeholder, whose strength is zero, which reads as fully lit.
-        let spot_map = match spot_shadow_map {
-            Some(map) => map,
+        // The lighting and forward passes declare the atlas either way; a frame in which no light
+        // holds a tile binds a 1 x 1 placeholder, which reads as fully lit.
+        let atlas = match atlas {
+            Some(atlas) => atlas,
             None => g.create_texture(
-                "no_spot_shadow",
+                "no_shadow_atlas",
                 TextureDesc::d2(
                     TextureFormat::Depth32Float,
                     1,
@@ -6649,7 +6872,7 @@ impl Gpu {
             }
         }
         if scene_shadowed {
-            lighting_pass = lighting_pass.texture(spot_map, Access::Sampled(CS));
+            lighting_pass = lighting_pass.texture(atlas, Access::Sampled(CS));
         }
         lighting_pass.record({
             let binder = binder.clone();
@@ -6675,7 +6898,7 @@ impl Gpu {
                 )?));
                 res.push(BindingResource::whole(ctx.buffer(probes)));
                 if scene_shadowed {
-                    res.push(tex(ctx, spot_map)?);
+                    res.push(tex(ctx, atlas)?);
                 }
                 // The cluster grid, after everything the variant already declared.
                 res.push(BindingResource::whole(ctx.buffer(light_runs)));
@@ -7058,6 +7281,7 @@ impl Gpu {
                 .texture(behind, Access::Sampled(FS))
                 .buffer(light_runs, Access::StorageRead(FS))
                 .buffer(light_indices, Access::StorageRead(FS))
+                .texture(atlas, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -7088,6 +7312,8 @@ impl Gpu {
                             res.push(BindingResource::TextureView(view));
                             res.push(BindingResource::Sampler(sampler));
                         }
+                        // Last, after the material images the portable variant binds.
+                        res.push(tex(ctx, atlas)?);
                         ctx.push(Command::SetRenderPipeline(forward.1));
                         binder.bind(ctx, forward.0, &res)?;
                         // One draw of the whole list, which is in order farthest first: a draw
@@ -7595,6 +7821,8 @@ struct Scene {
     materials: BufferId,
     /// The prefiltered sky every view's lighting reads.
     sky_faces: TextureId,
+    /// The shadow atlas, while a light holds a tile of it.
+    atlas: Option<TextureId>,
 }
 
 /// What only the main view draws: presenting, the debug overlay, strands, dynamic meshes, UI.

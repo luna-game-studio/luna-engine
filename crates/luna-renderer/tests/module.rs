@@ -1511,6 +1511,179 @@ fn a_camera_moving_within_a_shadow_texel_redraws_no_cascade() {
     assert!(culls >= 3);
 }
 
+/// A spot at `at` that casts as it comes, aimed at the scene's sphere.
+fn spot(app: &mut App, at: [f32; 3]) -> luna_ecs::Entity {
+    app.registry.spawn((
+        Transform {
+            translation: at,
+            ..Transform::looking_along([-at[0], -at[1], -at[2]])
+        },
+        SpotLight {
+            color: [1.0; 3],
+            intensity: 10.0,
+            range: 10.0,
+            outer_angle: 0.5,
+            ..SpotLight::default()
+        },
+    ))
+}
+
+/// The atlas tiles the last frame held, drew, and the casters it left without one.
+fn tiles(app: &mut App) -> (u64, u64, u64) {
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    let n = |name: &str| {
+        stats[name]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{name}: {stats}"))
+    };
+    (
+        n("shadow_tiles"),
+        n("shadow_tile_passes"),
+        n("shadow_casters_left_out"),
+    )
+}
+
+/// The passes of the last frame whose names start with `prefix`.
+fn passes_named(app: &mut App, prefix: &str) -> usize {
+    (live_passes(app).iter())
+        .filter(|p| p.starts_with(prefix))
+        .count()
+}
+
+#[test]
+fn each_spot_that_casts_draws_its_own_tile_and_a_still_frame_draws_none() {
+    let mut app = scene();
+    let atlas = |app: &mut App| {
+        let frame = app.invoke("render.frame.describe", json!({})).unwrap();
+        (frame["resources"].as_array().unwrap().iter())
+            .any(|r| r["name"].as_str().unwrap() == "shadow_atlas")
+    };
+    assert_eq!(tiles(&mut app), (0, 0, 0));
+    assert!(!atlas(&mut app), "no light casts: no atlas");
+    let spots: Vec<_> = [-1.0, 0.0, 1.0]
+        .map(|x| spot(&mut app, [x, 1.0, 1.0]))
+        .into();
+    app.update();
+    assert_eq!(tiles(&mut app), (3, 3, 0), "a tile each, drawn");
+    assert!(atlas(&mut app));
+    let passes = live_passes(&mut app);
+    let drawn: Vec<_> = (passes.iter().enumerate())
+        .filter(|(_, p)| p.starts_with("shadow_tile"))
+        .map(|(i, _)| i)
+        .collect();
+    let culled: Vec<_> = (passes.iter().enumerate())
+        .filter(|(_, p)| *p == "tile_cluster_cull")
+        .map(|(i, _)| i)
+        .collect();
+    let lighting = passes.iter().position(|p| p == "lighting").unwrap();
+    assert_eq!((drawn.len(), culled.len()), (3, 3), "{passes:?}");
+    // Each tile's casters are culled from the light's own view before the tile is drawn, and every
+    // tile is drawn before the lighting reads it.
+    for (cull, draw) in culled.iter().zip(&drawn) {
+        assert!(cull < draw && *draw < lighting, "{passes:?}");
+    }
+    app.update();
+    assert_eq!(tiles(&mut app), (3, 0, 0), "nothing changed");
+    assert_eq!(passes_named(&mut app, "tile_"), 0);
+    // A spot that turns redraws its own tile.
+    app.registry.insert(
+        spots[1],
+        (Transform {
+            translation: [0.0, 1.0, 1.0],
+            ..Transform::looking_along([0.1, -1.0, -1.0])
+        },),
+    );
+    app.update();
+    assert_eq!(tiles(&mut app), (3, 1, 0), "the one light that changed");
+    // A caster that moves redraws them all, as it redraws the cascades.
+    let mut ball = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, _)| ball = Some(e));
+    app.registry
+        .get_mut::<Transform>(ball.unwrap())
+        .unwrap()
+        .translation[0] = 0.25;
+    app.update();
+    assert_eq!(tiles(&mut app), (3, 3, 0), "a caster moved");
+    // A spot that stops casting gives its tile back.
+    app.registry
+        .get_mut::<SpotLight>(spots[0])
+        .unwrap()
+        .cast_shadows = false;
+    app.update();
+    assert_eq!(tiles(&mut app).0, 2);
+    for spot in &spots[1..] {
+        app.registry
+            .get_mut::<SpotLight>(*spot)
+            .unwrap()
+            .cast_shadows = false;
+    }
+    app.update();
+    assert_eq!(tiles(&mut app), (0, 0, 0));
+    assert!(
+        !atlas(&mut app),
+        "the atlas is given back with its last tile"
+    );
+}
+
+#[test]
+fn more_casters_than_tiles_keep_their_tiles_and_the_rest_are_counted() {
+    let mut app = scene();
+    for i in 0..10 {
+        spot(&mut app, [i as f32 * 0.4 - 2.0, 1.0, 1.0 + i as f32 * 0.1]);
+    }
+    // Behind the camera and out of its reach: no view sees it, so it does not compete.
+    spot(&mut app, [0.0, 0.0, 20.0]);
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 8, 2));
+    app.update();
+    assert_eq!(
+        tiles(&mut app),
+        (8, 0, 2),
+        "the same holders, nothing redrawn"
+    );
+    // A light that holds no tile comes and goes, moving other records in the list: no tile
+    // changes hands.
+    let lamp = app.registry.spawn((
+        Transform::from_translation([0.0, 2.0, 0.0]),
+        PointLight {
+            color: [1.0; 3],
+            intensity: 1.0,
+            range: 5.0,
+        },
+    ));
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 0, 2));
+    app.registry.despawn(lamp);
+    app.update();
+    assert_eq!(tiles(&mut app), (8, 0, 2));
+}
+
+#[test]
+fn the_views_of_a_frame_share_the_tiles() {
+    let mut app = scene();
+    spot(&mut app, [-1.0, 1.0, 1.0]);
+    spot(&mut app, [1.0, 1.0, 1.0]);
+    let target = app.registry.spawn((GpuTexture {
+        width: 48,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.update();
+    assert_eq!(tiles(&mut app), (2, 2, 0), "drawn once for both views");
+    assert_eq!(passes_named(&mut app, "shadow_tile"), 2);
+    assert_eq!(passes_named(&mut app, "lighting"), 2);
+}
+
 /// The pipelines each depth-only pass of the last frame set and the draws it recorded, which are
 /// the shadow passes: one pair per pass, in the order they ran.
 fn shadow_draws(app: &App) -> Vec<(u32, u32)> {

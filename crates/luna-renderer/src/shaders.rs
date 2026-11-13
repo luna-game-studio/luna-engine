@@ -80,12 +80,9 @@ struct View {
     sun_colour: vec4f,
     // the sky the forward pass lights with: xyz its colour, w its strength
     ambient: vec4f,
-    // the shadowing spot's shadow, seen from that light
-    spot_shadow_from_world: mat4x4f,
-    // strength (0 turns it off), its reach in metres, texel in meters, extra bias in meters
-    spot_shadow: vec4f,
-    // which light that map was drawn for, so no other light is blocked by it
-    spot_shadow_light: u32,
+    // in the view block of a shadow atlas tile, the light's range in metres, which the tile's
+    // depth is a share of; 0 in every other view block
+    tile_reach: f32,
     // how many decals and how many probes the frame has: their buffers only grow, so what lies
     // past these counts is left over from an earlier frame
     decal_count: u32,
@@ -1184,9 +1181,9 @@ const SHADOW: &str = r#"
 // The triangles the raster pass draws, both its ranges, seen from a light: depth only, no colour.
 // A blended cluster reserved no triangle, so a see-through surface casts no shadow. The opaque
 // range is drawn with no fragment stage; the cutout range with one that drops what the raster pass
-// drops, so a cutout casts the shadow of what is left of it. The cascades and the spot differ only
-// in which of the frame's transforms they project with, so each has its own entry point rather
-// than the pass changing the uniform between draws.
+// drops, so a cutout casts the shadow of what is left of it. The cascades differ only in which of
+// the frame's transforms they project with, so each has its own entry point rather than the pass
+// changing the uniform between draws; an atlas tile binds a view block of its own.
 
 // The corner of a visible triangle that a vertex index names.
 struct ShadowCorner {
@@ -1225,12 +1222,14 @@ fn cascade_position(c: ShadowCorner, from_world: mat4x4f) -> vec4f {
     return vec4f(clip.xy, max(clip.z, 0.0), clip.w);
 }
 
-fn spot_position(c: ShadowCorner) -> vec4f {
-    let clip = shadow_position(c, view.spot_shadow_from_world);
-    // A perspective divide makes depth non-linear, so this map stores the distance from the light
+// A tile of the shadow atlas is drawn with the view block of its own light bound, whose
+// projection is the light's.
+fn tile_position(c: ShadowCorner) -> vec4f {
+    let clip = shadow_position(c, view.clip_from_world);
+    // A perspective divide makes depth non-linear, so a tile stores the distance from the light
     // itself: the lookup then compares one linear number, and the nearer surface still wins the
     // `Less` test.
-    let reach = max(view.spot_shadow.y, 0.001);
+    let reach = max(view.tile_reach, 0.001);
     let linear = clamp(clip.w / reach, 0.0, 1.0);
     return vec4f(clip.x, clip.y, linear * clip.w, clip.w);
 }
@@ -1256,8 +1255,16 @@ fn shadow_c3_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 }
 
 @vertex
-fn shadow_spot_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return spot_position(shadow_corner(index));
+fn shadow_tile_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return tile_position(shadow_corner(index));
+}
+
+// Empties a tile before it is drawn again: a triangle over the whole viewport, at the far end,
+// written whatever the tile held.
+@vertex
+fn shadow_tile_clear_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let corner = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4f(corner * 2.0 - 1.0, 1.0, 1.0);
 }
 
 // The cutout range: the same positions, with what its fragment stage reads the image by.
@@ -1296,9 +1303,9 @@ fn shadow_cutout_c3_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
 }
 
 @vertex
-fn shadow_cutout_spot_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+fn shadow_cutout_tile_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
     let c = shadow_corner(index);
-    return shadow_cutout(c, spot_position(c));
+    return shadow_cutout(c, tile_position(c));
 }
 
 @fragment
@@ -1375,7 +1382,8 @@ const FORWARD: &str = r#"
 @group(0) @binding(8) var<storage, read> materials: array<Material>;
 // The fragment stage's own two: the geometry above is the vertex stage's, and the two stages of a
 // pipeline may declare different bindings.
-// The light list and the post-process block sit after the four maps the shadowed part declares.
+// The light list and the post-process block sit after the four maps the shadowed part declares,
+// and the shadow atlas is the pass's last binding.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
 @group(0) @binding(14) var<uniform> post: PostFx;
 @group(0) @binding(15) var depth: texture_depth_2d;
@@ -1589,9 +1597,12 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
             towards = arriving.towards;
             radiance = arriving.radiance;
         }
-        color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y);
+        // A local light's tile blocks it as it does on an opaque surface; a transmitting surface
+        // shows what reached its far side, and that side's shadow is the one that counts there.
+        color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y)
+            * local_visibility(in.world, n, i);
         if in.unlit == 2u {
-            color += transmitted(n, towards, radiance, base.rgb);
+            color += transmitted(n, towards, radiance, base.rgb) * local_visibility(in.world, -n, i);
         }
     }
     // The light complexity view shows this surface's own loop, over whatever is behind it.
@@ -2135,7 +2146,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             }
             reaching += 1u;
             color += shade(n, v, arriving.towards, arriving.radiance, am.rgb, am.a, nr.a)
-                * spot_visibility(position, n, i);
+                * local_visibility(position, n, i);
         }
     }
     // Fog: optical depth along the ray to this pixel, thinned by height, then mixed in.
@@ -4736,7 +4747,7 @@ const LIGHTING_PARTS: &[&str] = &[
     PROBE_AT_10,
     PROBE_LOOKUP,
     ENVIRONMENT,
-    SPOT_NONE,
+    UNSHADOWED_LOCAL,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -4751,7 +4762,7 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     PROBE_AT_11,
     PROBE_LOOKUP,
     ENVIRONMENT,
-    SPOT_NONE,
+    UNSHADOWED_LOCAL,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PRELUDE,
@@ -4767,65 +4778,88 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PROBE_AT_14,
     PROBE_LOOKUP,
     ENVIRONMENT,
-    SPOT_AT_15,
 ];
-/// A lighting variant that binds no spot map: nothing blocks a spot's light.
-const SPOT_NONE: &str = r#"
-fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
+/// A lighting variant that binds no shadow atlas: nothing blocks a local light.
+const UNSHADOWED_LOCAL: &str = r#"
+fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     return 1.0;
 }
 "#;
 
-/// The shadowing spot's map, at the binding after the probes' own.
-const SPOT_AT_15: &str = r#"
-@group(0) @binding(15) var spot_shadow_map: texture_depth_2d;
+/// The side of a shadow atlas tile in texels, and how many tiles lie across and down the atlas.
+pub(crate) const ATLAS_TILE: u32 = 1024;
+pub(crate) const ATLAS_COLUMNS: u32 = 4;
+pub(crate) const ATLAS_ROWS: u32 = 2;
 
-// The share of light `light` reaching `position`, from the texels around it: the same 4 x 4 filter
-// the cascades use, in that light's own projection, where its cone was the field of view. Only the
-// light the map was drawn from is blocked by it; every other one arrives whole.
-fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
-    let settings = view.spot_shadow;
-    let strength = clamp(settings.x, 0.0, 1.0);
-    if strength <= 0.0 || light != view.spot_shadow_light {
+/// The shadow atlas at portable binding `binding`, and the lookup of a local light in the tile it
+/// holds. The pass binds the light list as `lights`.
+fn local_shadows(binding: usize) -> String {
+    r#"
+@group(0) @binding(@BINDING@) var shadow_atlas: texture_depth_2d;
+
+const ATLAS_TILE: i32 = @TILE@;
+const ATLAS_COLUMNS: i32 = @COLUMNS@;
+
+// The share of light `index` reaching `position`, from the texels around it in the tile the light
+// holds: the cascades' 4 x 4 filter, in the light's own projection, whose field of view is its
+// cone. A light that holds no tile arrives whole.
+fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
+    let light = lights[index];
+    let tile = i32(light.shadow.w) - 1;
+    let strength = clamp(light.shadow.x, 0.0, 1.0);
+    if tile < 0 || strength <= 0.0 || textureDimensions(shadow_atlas).x < 2u {
         return 1.0;
     }
-    let size = vec2i(textureDimensions(spot_shadow_map));
-    if size.x < 2 {
-        return 1.0;
+    // The frame the tile was drawn in, built from the record as the renderer builds it: down the
+    // cone's axis, half the field of view its outer angle, never more than eighty degrees.
+    let forward = light.cone.xyz;
+    var hint = vec3f(0.0, 1.0, 0.0);
+    if abs(forward.y) > 0.99 {
+        hint = vec3f(0.0, 0.0, 1.0);
     }
-    let m = view.spot_shadow_from_world;
-    let reach = max(settings.y, 0.001);
-    // A texel of the map is as wide as the cone is where the surface stands, so the offsets that
+    let right = normalize(cross(forward, hint));
+    let up = cross(right, forward);
+    let tan_half = tan(clamp(acos(clamp(light.cone.w, -1.0, 1.0)), 0.005, radians(80.0)));
+    let reach = max(light.color.w, 0.1);
+    // A texel of the tile is as wide as the cone is where the surface stands, so the offsets that
     // keep the surface out of its own shadow are taken at its distance from the light: taken at
     // the end of the range they would hide the shadow of anything thin and near.
-    let texel = settings.z * max((m * vec4f(position, 1.0)).w, 0.0);
-    let p = m * vec4f(position + 1.5 * texel * n, 1.0);
-    // Behind the light there is no map to read.
-    if p.w <= 0.0 {
+    let along = max(dot(position - light.position.xyz, forward), 0.0);
+    let texel = 2.0 * tan_half / f32(ATLAS_TILE) * along;
+    // The tile's casters are cut to the light's level of detail and this surface to the eye's,
+    // which may be coarser: a coarser cut of a rounded surface lies inside the finer one by up to
+    // the error the eye's cut allows here, so the surface is moved out by that much as well.
+    let slack = view.viewport.w * max(length(position - view.eye.xyz), view.eye.w) / view.viewport.z;
+    let p = position + (1.5 * texel + slack) * n - light.position.xyz;
+    let ahead = dot(p, forward);
+    // Behind the light there is nothing to read.
+    if ahead <= 0.0 {
         return 1.0;
     }
-    // The map was drawn through a perspective, so the lookup divides as the rasteriser did.
-    let ndc = p.xy / p.w;
+    // Where the rasteriser put it: the perspective divide, then the tile's own texels.
+    let ndc = vec2f(dot(p, right), dot(p, up)) / (ahead * tan_half);
     let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
         return 1.0;
     }
-    // The map holds distance from the light divided by its reach, so compare on that scale.
-    let distance = p.w / reach;
+    // The tile holds distance from the light over its reach, so compare on that scale.
+    let distance = ahead / reach;
     // As for the cascades, the offset a texel needs grows where the surface grazes the light.
-    let away = normalize(position - lights[light].position.xyz);
+    let away = normalize(position - light.position.xyz);
     let cosine = clamp(abs(dot(n, away)), 0.05, 1.0);
-    let bias = (settings.w + 2.0 * texel / cosine) / reach;
-    let f = uv * vec2f(size) - 0.5;
+    let bias = (light.shadow.y + 2.0 * texel / cosine) / reach;
+    let f = uv * f32(ATLAS_TILE) - 0.5;
     let base = vec2i(floor(f)) - 1;
     let t = fract(f);
+    // The filter reads inside the tile alone: past its edge lie another light's texels.
+    let origin = vec2i(tile % ATLAS_COLUMNS, tile / ATLAS_COLUMNS) * ATLAS_TILE;
     var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
     var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
     var lit = 0.0;
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
-            let at = clamp(base + vec2i(x, y), vec2i(0), size - 1);
-            let caster = textureLoad(spot_shadow_map, at, 0);
+            let at = origin + clamp(base + vec2i(x, y), vec2i(0), vec2i(ATLAS_TILE - 1));
+            let caster = textureLoad(shadow_atlas, at, 0);
             if caster >= 1.0 || distance <= caster + bias {
                 lit += wx[x] * wy[y];
             }
@@ -4833,7 +4867,11 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     }
     return mix(1.0, lit / 9.0, strength);
 }
-"#;
+"#
+    .replace("@BINDING@", &binding.to_string())
+    .replace("@TILE@", &ATLAS_TILE.to_string())
+    .replace("@COLUMNS@", &ATLAS_COLUMNS.to_string())
+}
 
 const ORDER_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, ORDER_TRANSPARENT];
 const SORT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, SORT_TRANSPARENT];
@@ -5163,11 +5201,18 @@ pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
 pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
-/// The forward pass: the light grid at 17 and 18, then the material images, so on the bindless
-/// path the slot table ends at 18.
+/// The forward pass: the light grid at 17 and 18, then the material images (19 and 20 on the
+/// portable variant), then the shadow atlas last, so on the bindless path the slot table ends at 19.
+const FORWARD_GRID: usize = 17;
 pub(crate) fn forward(v: Variant) -> Shader {
-    let mut shader = lit(v, FORWARD_PARTS, 17);
-    shader.source += &material_fetch(v, 19);
+    let atlas = local_shadows(match v {
+        Variant::Portable => FORWARD_GRID + 4,
+        Variant::Bindless => FORWARD_GRID + 2,
+    });
+    let mut parts = FORWARD_PARTS.to_vec();
+    parts.push(&atlas);
+    let mut shader = lit(v, &parts, FORWARD_GRID);
+    shader.source += &material_fetch(v, FORWARD_GRID + 2);
     shader
 }
 
@@ -5229,7 +5274,11 @@ pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
     lit(v, LIGHTING_SHADOWED_PARTS, 12)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
-    lit(v, LIGHTING_SCENE_SHADOWED_PARTS, 16)
+    // The atlas at the binding after the probes' own.
+    let atlas = local_shadows(15);
+    let mut parts = LIGHTING_SCENE_SHADOWED_PARTS.to_vec();
+    parts.push(&atlas);
+    lit(v, &parts, 16)
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)

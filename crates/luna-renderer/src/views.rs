@@ -26,7 +26,8 @@ pub(crate) struct LightGpu {
     pub cone: [f32; 4],
     /// The shadow the light casts: x its strength, which is 0 for a light that casts none, y
     /// meters of depth added to the bias. Then z, the cosine of a spot's inner angle, which has no
-    /// lane left beside the outer one.
+    /// lane left beside the outer one, and w one more than the shadow atlas tile the light holds,
+    /// 0 for none.
     pub shadow: [f32; 4],
 }
 
@@ -190,8 +191,7 @@ enum Kind {
 ///
 /// The sun is the brightest directional light, whatever its shadow settings, and of two as bright
 /// the one with the lower entity id; its cascades are drawn only while it casts, and no other
-/// directional light casts in its place. The shadowing spot is the brightest of the spots that
-/// cast, by the same order.
+/// directional light casts in its place. Spots that cast hold tiles of the shadow atlas.
 #[derive(Default)]
 pub(crate) struct Lights {
     gpu: Vec<LightGpu>,
@@ -213,7 +213,9 @@ impl Lights {
 
     fn set(&mut self, key: (Entity, Kind), light: Option<LightGpu>) {
         match (self.index.get(&key).copied(), light) {
-            (Some(i), Some(l)) => {
+            (Some(i), Some(mut l)) => {
+                // The tile the light holds is the renderer's to give, not the Registry's.
+                l.shadow[3] = self.gpu[i as usize].shadow[3];
                 if self.gpu[i as usize] != l {
                     self.gpu[i as usize] = l;
                     self.dirty.push(i);
@@ -257,9 +259,50 @@ impl Lights {
             .map(|i| i as u32)
     }
 
-    /// The spot whose shadow map the frame draws: the brightest of those that cast one.
-    pub fn shadowing_spot(&self) -> Option<u32> {
-        self.chosen(|l| l.is_spot() && l.casts_shadows())
+    /// Gives the shadow atlas's tiles to the spots that cast, and writes each record's tile lane.
+    /// `held` is which light holds each tile, kept between frames; `size` how large a light's
+    /// reach looks from the nearest view, `None` when no view sees it. The casters a view sees
+    /// are ranked by that size, the lower entity id of two as large, so neither the order of the
+    /// list nor a light that leaves it decides who casts. The first `held.len()` hold tiles, and
+    /// one that held a tile keeps the same one, so the depth cached in it stays good. Returns how
+    /// many casters a view sees were left without a tile.
+    pub fn assign_tiles(
+        &mut self,
+        held: &mut [Option<Entity>],
+        size: impl Fn(&LightGpu) -> Option<f32>,
+    ) -> u32 {
+        let mut ranked: Vec<(f32, Entity, usize)> = (0..self.gpu.len())
+            .filter(|&i| self.gpu[i].is_spot() && self.gpu[i].casts_shadows())
+            .filter_map(|i| Some((size(&self.gpu[i])?, self.owners[i].0, i)))
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let left_out = ranked.len().saturating_sub(held.len()) as u32;
+        ranked.truncate(held.len());
+        for holder in held.iter_mut() {
+            if holder.is_some_and(|e| ranked.iter().all(|r| r.1 != e)) {
+                *holder = None;
+            }
+        }
+        let mut lanes = vec![0.0; self.gpu.len()];
+        for &(_, light, i) in &ranked {
+            let tile = match held.iter().position(|h| *h == Some(light)) {
+                Some(tile) => tile,
+                None => {
+                    // As many casters as tiles at most, so a tile is free.
+                    let tile = held.iter().position(Option::is_none).unwrap();
+                    held[tile] = Some(light);
+                    tile
+                }
+            };
+            lanes[i] = tile as f32 + 1.0;
+        }
+        for (i, lane) in lanes.into_iter().enumerate() {
+            if self.gpu[i].shadow[3] != lane {
+                self.gpu[i].shadow[3] = lane;
+                self.dirty.push(i as u32);
+            }
+        }
+        left_out
     }
 
     fn swap(&mut self, i: u32, j: u32) {
@@ -507,27 +550,114 @@ mod tests {
         }
     }
 
+    /// A spot marked `x` whose reach looks `x` large from the nearest view, casting or not.
+    fn spot(x: f32, casts: bool) -> Option<LightGpu> {
+        Some(LightGpu {
+            position: [x, 0.0, 0.0, 2.0],
+            ..sun(x, 1.0, casts).unwrap()
+        })
+    }
+
+    /// How large a spot's reach looks in these tests: its mark, and unseen when the mark is
+    /// negative.
+    fn size(l: &LightGpu) -> Option<f32> {
+        (l.position[0] >= 0.0).then_some(l.position[0])
+    }
+
+    /// The tile the spot of entity `owner` holds, as its record says.
+    fn tile(l: &Lights, owner: u64) -> Option<usize> {
+        let lane = l.gpu()[l.index[&(e(owner), Kind::Cone)] as usize].shadow[3];
+        (lane > 0.0).then(|| lane as usize - 1)
+    }
+
     #[test]
-    fn the_shadowing_spot_is_the_brightest_spot_that_casts_a_shadow() {
-        let spot = |x: f32, brightness: f32, casts: bool| {
-            Some(LightGpu {
-                position: [x, 0.0, 0.0, 2.0],
-                ..sun(x, brightness, casts).unwrap()
-            })
-        };
+    fn the_casters_whose_reach_looks_largest_hold_the_tiles_whatever_order_they_arrive_in() {
+        let mut found = vec![];
+        for order in [
+            [1u64, 2, 3, 4, 5, 6, 7],
+            [7, 6, 5, 4, 3, 2, 1],
+            [4, 1, 7, 2, 6, 3, 5],
+        ] {
+            let mut l = Lights::default();
+            l.set((e(9), Kind::Lamp), light(false, 9.0));
+            for i in order {
+                // 1 casts none and 2 is in no view; 3 and 4 look as large, 5, 6 and 7 larger.
+                let light = match i {
+                    1 => spot(50.0, false),
+                    2 => spot(-1.0, true),
+                    3 | 4 => spot(2.0, true),
+                    _ => spot(i as f32, true),
+                };
+                l.set((e(i), Kind::Cone), light);
+            }
+            let mut held = [None; 4];
+            let left_out = l.assign_tiles(&mut held, size);
+            assert_eq!(
+                left_out, 1,
+                "{order:?}: five casters compete for four tiles"
+            );
+            let tiles: Vec<_> = (1..=7).map(|i| tile(&l, i)).collect();
+            // Of the two as large, the lower entity id.
+            assert!(
+                tiles[2].is_some() && tiles[3].is_none(),
+                "{order:?}: {tiles:?}"
+            );
+            assert!(
+                tiles[0].is_none() && tiles[1].is_none(),
+                "{order:?}: {tiles:?}"
+            );
+            assert!(
+                tiles[4..].iter().all(Option::is_some),
+                "{order:?}: {tiles:?}"
+            );
+            let lamp = l.index[&(e(9), Kind::Lamp)] as usize;
+            assert_eq!(
+                l.gpu()[lamp].shadow[3],
+                0.0,
+                "{order:?}: a lamp holds no tile"
+            );
+            for (t, holder) in held.iter().enumerate() {
+                let i = holder.unwrap().to_bits() & 0xffff_ffff;
+                assert_eq!(tile(&l, i), Some(t), "{order:?}");
+            }
+            found.push(tiles);
+        }
+        assert!(found.windows(2).all(|w| w[0] == w[1]), "{found:?}");
+    }
+
+    #[test]
+    fn a_caster_keeps_its_tile_while_other_lights_come_and_go() {
         let mut l = Lights::default();
-        assert_eq!(l.shadowing_spot(), None);
-        l.set((e(1), Kind::Cone), spot(1.0, 9.0, false));
-        assert_eq!(l.shadowing_spot(), None, "the only spot casts none");
-        l.set((e(2), Kind::Cone), spot(2.0, 1.0, true));
-        l.set((e(3), Kind::Cone), spot(3.0, 4.0, true));
-        l.set((e(4), Kind::Cone), spot(4.0, 4.0, true));
-        let chosen = l.shadowing_spot().unwrap();
-        assert_eq!(l.gpu()[chosen as usize].position[0], 3.0);
-        // A sun at index 0 is never taken for it.
-        l.set((e(5), Kind::Sun), sun(5.0, 50.0, true));
-        let chosen = l.shadowing_spot().unwrap();
-        assert_eq!(l.gpu()[chosen as usize].position[0], 3.0);
+        l.set((e(8), Kind::Lamp), light(false, 8.0));
+        for i in 1..=5u64 {
+            l.set((e(i), Kind::Cone), spot(i as f32, true));
+        }
+        let mut held = [None; 3];
+        assert_eq!(l.assign_tiles(&mut held, size), 2);
+        let before: Vec<_> = (1..=5).map(|i| tile(&l, i)).collect();
+        assert_eq!(&before[..2], [None, None]);
+        // An unrelated light leaves, moving the last record into its place: nothing changes hands,
+        // and a second assignment writes no record.
+        l.set((e(8), Kind::Lamp), None);
+        l.take_dirty();
+        assert_eq!(l.assign_tiles(&mut held, size), 2);
+        assert_eq!((1..=5).map(|i| tile(&l, i)).collect::<Vec<_>>(), before);
+        assert!(l.take_dirty().is_empty());
+        // A larger caster comes: the smallest holder gives its tile up, and the newcomer takes
+        // that tile while the others keep theirs.
+        l.set((e(6), Kind::Cone), spot(6.0, true));
+        assert_eq!(l.assign_tiles(&mut held, size), 3);
+        assert_eq!(tile(&l, 3), None);
+        assert_eq!(tile(&l, 6), before[2]);
+        assert_eq!((tile(&l, 4), tile(&l, 5)), (before[3], before[4]));
+        // A holder stops casting: the largest left out takes its tile.
+        l.set((e(5), Kind::Cone), spot(5.0, false));
+        assert_eq!(l.assign_tiles(&mut held, size), 2);
+        assert_eq!(tile(&l, 5), None);
+        assert_eq!(tile(&l, 3), before[4]);
+        // Moving a light's record keeps the tile it holds.
+        l.set((e(4), Kind::Cone), spot(4.5, true));
+        assert_eq!(tile(&l, 4), before[3]);
     }
 }
 

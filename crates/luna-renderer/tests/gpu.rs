@@ -13790,17 +13790,10 @@ fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
             (Some(0), Some(0)),
             "{backend:?}: no light casts, so no cascade is drawn or held"
         );
-        let describe = app.invoke("render.frame.describe", json!({})).unwrap();
-        let spot_passes = |describe: &serde_json::Value| {
-            let passes = describe["passes"].as_array().unwrap();
-            (passes.iter())
-                .filter(|p| p["name"].as_str().unwrap().starts_with("spot_shadow"))
-                .count()
-        };
         assert_eq!(
-            spot_passes(&describe),
-            0,
-            "{backend:?}: no spot casts, so no spot map is drawn"
+            s["shadow_tiles"].as_u64(),
+            Some(0),
+            "{backend:?}: no spot casts, so it holds no atlas tile"
         );
         let sun_only = lit_by(&mut app, |l| l.cast_shadows = true, |_| {});
         let spot_only = lit_by(
@@ -13808,8 +13801,10 @@ fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
             |l| l.cast_shadows = false,
             |l| l.cast_shadows = true,
         );
-        let describe = app.invoke("render.frame.describe", json!({})).unwrap();
-        assert!(spot_passes(&describe) > 0, "{backend:?}: the spot casts");
+        // As for the cascades, a still frame draws no tile: what tells that the spot casts is
+        // the tile it holds.
+        let tiles = stats(&mut app)["shadow_tiles"].as_u64();
+        assert_eq!(tiles, Some(1), "{backend:?}: the spot casts");
         // A strength of nothing is the other way to cast none: the same frame.
         let zero = lit_by(
             &mut app,
@@ -13993,6 +13988,240 @@ fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
         assert!(
             middle < 200,
             "{backend:?}: the revealed blocker shadows the ball in its first frame, {middle}"
+        );
+    }
+}
+
+/// A floor seen from above and in front, three spots in a row over it, red, green and blue, each
+/// with a small ball under it: the lights reach across one another's patches, and each colour is
+/// one light's alone. No sun, no sky light and no tonemap curve, so a channel of a pixel moves only
+/// with its own light. Returns the spots.
+fn three_spots(backend: Backend, size: u32) -> Option<(App, Vec<luna_ecs::Entity>)> {
+    let mut app = new_app(backend, size)?;
+    let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let floor = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, 3.0, 3.0],
+            ..Transform::looking_along([0.0, -3.0, -3.0])
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, -0.5, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [10.0, 0.5, 10.0],
+        },
+        MeshInstance {
+            mesh: floor,
+            material,
+        },
+    ));
+    let mut spots = vec![];
+    for (i, x) in [-1.2f32, 0.0, 1.2].into_iter().enumerate() {
+        app.registry.spawn((
+            Transform {
+                translation: [x, 0.6, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.2; 3],
+            },
+            MeshInstance {
+                mesh: ball,
+                material,
+            },
+        ));
+        let mut color = [0.0; 3];
+        color[i] = 1.0;
+        spots.push(app.registry.spawn((
+            Transform {
+                translation: [x, 2.0, 0.0],
+                ..Transform::looking_along([0.0, -1.0, 0.0])
+            },
+            SpotLight {
+                color,
+                intensity: 12.0,
+                range: 10.0,
+                inner_angle: soft_edge(0.9),
+                outer_angle: 0.9,
+                ..SpotLight::default()
+            },
+        )));
+    }
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.sky_ambient = 0.0;
+        fx.tonemap = 2;
+    });
+    app.update();
+    Some((app, spots))
+}
+
+/// Pixels whose channel `c` is darker in `with` than in `without` by more than a rounding step.
+fn channel_darkened(without: &Image, with: &Image, c: usize) -> usize {
+    (0..without.height)
+        .flat_map(|y| (0..without.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| u32::from(with.pixel(x, y)[c]) + 8 < u32::from(without.pixel(x, y)[c]))
+        .count()
+}
+
+/// Pixels whose channel `c` differs between `a` and `b` by more than a rounding step.
+fn channel_changed(a: &Image, b: &Image, c: usize) -> usize {
+    (0..a.height)
+        .flat_map(|y| (0..a.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.pixel(x, y)[c].abs_diff(b.pixel(x, y)[c]) > 2)
+        .count()
+}
+
+#[test]
+fn three_spots_each_cast_their_own_shadow_in_one_frame_and_darken_only_their_own_light() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some((mut app, spots)) = three_spots(backend, 2 * SIZE) else {
+            continue;
+        };
+        // The frame with the shadows of the spots `on` and no other.
+        let mut lit = |on: [bool; 3]| {
+            for (spot, on) in spots.iter().zip(on) {
+                let l = app.registry.get_mut::<SpotLight>(*spot).unwrap();
+                l.shadow_strength = if on { 1.0 } else { 0.0 };
+            }
+            app.update();
+            app.update();
+            frame(&mut app)
+        };
+        let none = lit([false; 3]);
+        let alone: Vec<Image> = (0..3)
+            .map(|c| {
+                let mut on = [false; 3];
+                on[c] = true;
+                lit(on)
+            })
+            .collect();
+        let all = lit([true; 3]);
+        let tiles = stats(&mut app)["shadow_tiles"].as_u64();
+        for (c, alone) in alone.iter().enumerate() {
+            let own = channel_darkened(&none, alone, c);
+            let others: Vec<usize> = (0..3)
+                .filter(|&o| o != c)
+                .map(|o| channel_changed(&none, alone, o))
+                .collect();
+            let together = channel_changed(alone, &all, c);
+            println!(
+                "{backend:?}, light {c}: its shadow darkens {own} pixels of its light, changes \
+                 {others:?} of the others', and {together} differ with every shadow on"
+            );
+            assert!(
+                own > 100,
+                "{backend:?}: light {c} casts its own shadow, {own} pixels"
+            );
+            assert_eq!(
+                others,
+                [0, 0],
+                "{backend:?}: light {c}'s shadow darkens no other light"
+            );
+            assert_eq!(
+                together, 0,
+                "{backend:?}: with every shadow on, light {c}'s is as it is alone"
+            );
+        }
+        assert_eq!(tiles, Some(3), "{backend:?}: a tile each");
+    }
+}
+
+#[test]
+fn a_see_through_pane_in_a_spots_shadow_is_darker_than_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A pane that lets half through, lying flat with nothing under it but the sky, a ball
+        // over part of it and a spot over the ball: only the pane can show the ball's shadow.
+        let build = |strength: f32| {
+            let mut app = new_app(backend, SIZE)?;
+            let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let slab = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+            let glass = Some(app.registry.spawn((Material {
+                base_color: [0.9, 0.9, 0.9, 0.5],
+                roughness: 0.7,
+                ..Material::default()
+            },)));
+            let solid = Some(app.registry.spawn((Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },)));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 2.5, 2.5],
+                    ..Transform::looking_along([0.0, -2.5, -2.5])
+                },
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            for (translation, scale, mesh, material) in [
+                ([0.0; 3], [1.5, 0.02, 1.5], slab, glass),
+                ([0.5, 1.0, 0.0], [0.3; 3], ball, solid),
+            ] {
+                app.registry.spawn((
+                    Transform {
+                        translation,
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        scale,
+                    },
+                    MeshInstance { mesh, material },
+                ));
+            }
+            app.registry.spawn((
+                Transform {
+                    translation: [0.5, 2.5, 0.0],
+                    ..Transform::looking_along([0.0, -1.0, 0.0])
+                },
+                SpotLight {
+                    color: [1.0; 3],
+                    intensity: 20.0,
+                    range: 10.0,
+                    inner_angle: soft_edge(0.8),
+                    outer_angle: 0.8,
+                    shadow_strength: strength,
+                    ..SpotLight::default()
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(open), Some(cast)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let pane = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(open.pixel(x, y)) > luminance(open.pixel(0, 0)) + 25)
+            .count();
+        let shadowed = darkened(&open, &cast);
+        println!(
+            "{backend:?}: {shadowed} pixels of the lit pane's {pane} are in the ball's shadow"
+        );
+        assert!(
+            shadowed > 30,
+            "{backend:?}: the pane darkens in the spot's shadow, {shadowed} pixels"
+        );
+        assert!(
+            shadowed * 2 < pane,
+            "{backend:?}: and stays lit beside it, {shadowed} of {pane} pixels"
         );
     }
 }
