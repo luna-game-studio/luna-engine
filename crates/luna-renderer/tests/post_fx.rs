@@ -387,63 +387,41 @@ fn a_volume_without_a_pose_is_skipped() {
 fn every_field_reaches_the_gpu_block() {
     // One volume that marks everything, so a field left out of the fold is caught here rather
     // than in an image test. Every field gets a value no other field has, and none of them is
-    // the neutral one.
+    // the neutral one. The fields come from the component itself, so one added later is covered
+    // the day it is added.
+    use luna_ecs::{Component, ScalarKind};
     let mut registry = Registry::new();
-    let mut all = PostFxSettings {
-        overrides: PostFxSettings::ALL,
-        ..PostFxSettings::NEUTRAL
-    };
-    let mut n = 0.0;
-    let mut next = || {
-        n += 0.25;
-        n
-    };
-    for field in [
-        &mut all.bloom_intensity,
-        &mut all.bloom_threshold,
-        &mut all.bloom_threshold_knee,
-        &mut all.bloom_clamp,
-        &mut all.bloom_base_mix,
-        &mut all.bloom_high_mix,
-        &mut all.exposure,
-        &mut all.saturation,
-        &mut all.contrast,
-        &mut all.gamma,
-        &mut all.gain,
-        &mut all.offset,
-        &mut all.vignette,
-        &mut all.vignette_shape,
-        &mut all.saturation_shadows,
-        &mut all.contrast_shadows,
-        &mut all.gamma_shadows,
-        &mut all.gain_shadows,
-        &mut all.offset_shadows,
-        &mut all.saturation_midtones,
-        &mut all.contrast_midtones,
-        &mut all.gamma_midtones,
-        &mut all.gain_midtones,
-        &mut all.offset_midtones,
-        &mut all.saturation_highlights,
-        &mut all.contrast_highlights,
-        &mut all.gamma_highlights,
-        &mut all.gain_highlights,
-        &mut all.offset_highlights,
-        &mut all.shadows_max,
-        &mut all.highlights_min,
-        &mut all.grain,
-        &mut all.grain_size,
-        &mut all.grain_speed,
-        &mut all.chromatic_aberration,
-        &mut all.fade,
-        &mut all.fog_density,
-        &mut all.fog_start,
-        &mut all.fog_height_falloff,
-        &mut all.sky_sun,
-    ] {
-        *field = next();
+    let desc = PostFxSettings::descriptor();
+    let mut fields = serde_json::Map::new();
+    let mut n = 0u32;
+    for field in &desc.fields {
+        let mut scalars = vec![];
+        for _ in 0..field.count {
+            n += 1;
+            scalars.push(match field.kind {
+                ScalarKind::F32 => serde_json::json!(n as f32 * 0.25 + 100.0),
+                _ => serde_json::json!(n + 100),
+            });
+        }
+        let value = match field.count {
+            1 => scalars.remove(0),
+            _ => serde_json::Value::Array(scalars),
+        };
+        fields.insert(field.name.clone(), value);
     }
-    all.tonemap = 2;
-    all.fog_color = [0.1, 0.2, 0.3];
+    let mut bytes = vec![0u8; desc.size as usize];
+    luna_app::reflect::write(&mut registry, &desc, &fields.into(), &mut bytes).unwrap();
+    let id = registry.register::<PostFxSettings>();
+    let holder = registry.spawn((PostFxSettings::NEUTRAL,));
+    registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
+    let mut all = *registry.get::<PostFxSettings>(holder).unwrap();
+    registry.despawn(holder);
+    all.overrides = PostFxSettings::ALL;
+    let neutral = PostFxSettings::NEUTRAL;
+    assert!(
+        all.reflection_temporal != neutral.reflection_temporal && all.tonemap != neutral.tonemap,
+        "the block was filled: {all:?}"
+    );
     volume(
         &mut registry,
         [0.0; 3],

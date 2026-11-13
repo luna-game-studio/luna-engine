@@ -2126,7 +2126,7 @@ pub(crate) struct PostFxGpu {
     pub shadows_end: [f32; 4],
     /// Midtone range: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
-    /// Midtone range: offset, unused, unused, unused.
+    /// Midtone range: offset, how much the tonemap sharpens, unused, unused.
     pub midtones_extra: [f32; 4],
     /// Highlight range: saturation, contrast, gamma, gain.
     pub highlights: [f32; 4],
@@ -2141,7 +2141,8 @@ pub(crate) struct PostFxGpu {
     /// Motion blur strength (0 turns it off), its longest smear in pixels, whether the temporal
     /// history is valid, how much of it to keep.
     pub motion: [f32; 4],
-    /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at.
+    /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
+    /// how much of the previous frame's reflection to keep.
     pub reflections: [f32; 4],
     /// The temperature the image is shown at in kelvin, its green-magenta tint, then unused.
     pub white: [f32; 4],
@@ -2304,6 +2305,107 @@ impl PostFxGpu {
     /// Whether this view collects a bloom chain at all.
     fn blooms(&self) -> bool {
         self.bloom[0] > 0.0
+    }
+}
+
+#[cfg(test)]
+mod post_fx_block_tests {
+    use super::*;
+    use luna_ecs::{Component, Registry};
+
+    /// Settings the CPU acts on itself: the eye adaptation's limits and speeds, which passes a
+    /// frame records, and the shadow numbers, which travel in the view's own block.
+    const NOT_IN_THE_BLOCK: [&str; 9] = [
+        "exposure_min",
+        "exposure_max",
+        "adapt_up",
+        "adapt_down",
+        "antialiasing",
+        "motion_vectors",
+        "shadow_strength",
+        "shadow_distance",
+        "shadow_bias",
+    ];
+
+    fn block(settings: &PostFxSettings, frame: u32) -> PostFxGpu {
+        let temporal = Temporal {
+            antialiasing: true,
+            reflections: true,
+            frame,
+        };
+        let look = Look {
+            sharpened: 0.0,
+            white: [6500.0, 0.0],
+        };
+        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, look)
+    }
+
+    #[test]
+    fn every_setting_an_effect_reads_changes_the_block_and_no_other_does() {
+        let mut registry = Registry::new();
+        let desc = PostFxSettings::descriptor();
+        let id = registry.register::<PostFxSettings>();
+        let holder = registry.spawn((PostFxSettings::NEUTRAL,));
+        let mut built = |fields: &serde_json::Value| {
+            let mut bytes = vec![0u8; desc.size as usize];
+            luna_app::reflect::write(&mut registry, &desc, fields, &mut bytes).unwrap();
+            registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
+            *registry.get::<PostFxSettings>(holder).unwrap()
+        };
+        // Every number at 0.6 and every switch off: inside every limit the block applies, so a
+        // step to 1.7 or to on moves whatever lane the field reaches.
+        let mut base = PostFxSettings::NEUTRAL.to_json();
+        for (_, value) in base.as_object_mut().unwrap() {
+            let settled = match &*value {
+                serde_json::Value::Array(a) => serde_json::json!(vec![0.6; a.len()]),
+                v if v.is_u64() => serde_json::json!(0),
+                _ => serde_json::json!(0.6),
+            };
+            *value = settled;
+        }
+        let before = block(&built(&base), 7);
+        let names: Vec<String> = base.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            names.len() + 1,
+            desc.fields.len(),
+            "every field but the mask"
+        );
+        for name in names {
+            let mut changed = base.clone();
+            changed[&name] = match &base[&name] {
+                serde_json::Value::Array(a) => serde_json::json!(vec![1.7; a.len()]),
+                v if v.is_u64() => serde_json::json!(1),
+                _ => serde_json::json!(1.7),
+            };
+            let reaches = block(&built(&changed), 7) != before;
+            assert_eq!(
+                reaches,
+                !NOT_IN_THE_BLOCK.contains(&name.as_str()),
+                "`{name}` and the block the shaders read"
+            );
+        }
+    }
+
+    #[test]
+    fn the_reflection_sample_index_still_changes_every_frame_after_days_of_frames() {
+        let sampling = PostFxSettings {
+            reflections: 1.0,
+            reflection_temporal: 0.9,
+            ..PostFxSettings::NEUTRAL
+        };
+        // Past 2^24 a float no longer holds every whole number.
+        let late = 1 << 25;
+        assert_ne!(
+            block(&sampling, late).lens[3],
+            block(&sampling, late + 1).lens[3]
+        );
+        // With nothing averaging the frames there is no sample to index.
+        let still = PostFxSettings {
+            reflection_temporal: 0.0,
+            ..sampling
+        };
+        assert_eq!(block(&still, late).lens[3], 0.0);
+        assert_ne!(block(&sampling, 0).lens[3], 0.0);
     }
 }
 

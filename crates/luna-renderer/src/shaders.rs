@@ -97,11 +97,11 @@ struct PostFx {
     lens: vec4f,
     // shadow range: saturation, contrast, gamma, gain
     shadows: vec4f,
-    // shadow range: offset, luma where shadows end, unused, unused
+    // shadow range: offset, luma where shadows end, ambient occlusion strength, its radius
     shadows_end: vec4f,
     // midtone range: saturation, contrast, gamma, gain
     midtones: vec4f,
-    // midtone range: offset, unused, unused, unused
+    // midtone range: offset, how much the tonemap sharpens, unused, unused
     midtones_extra: vec4f,
     // highlight range: saturation, contrast, gamma, gain
     highlights: vec4f,
