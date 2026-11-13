@@ -1893,14 +1893,23 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             let g = 0.6;
             let gg = g * g;
             let phase = (1.0 - gg) / (12.566371 * pow(max(1.0 + gg - 2.0 * g * cos_t, 1e-4), 1.5));
-            // The medium takes no sun where the sun cannot reach it, so the glow is shadowed with
-            // the surface it lies over: a beam through a gap is bright and the air behind a wall is
-            // not. One sample at the surface rather than a march along the ray -- the midpoint
-            // between the eye and the surface is out in front of everything in the way and is
-            // shadowed nowhere, which is why sampling there measured nothing at all.
+            // The medium takes no sun where the sun cannot reach it, so a beam through a gap is
+            // bright and the air behind a wall is not. Shadowed along the ray rather than at the
+            // surface: the surface's own shadow says whether *it* is lit, not what the air in front
+            // of it sees, so a sample there makes the air over a shadow as dark as the shadow even
+            // though most of that air is in the sun. Eight midpoints are enough for the light to
+            // fall off along a beam rather than switch, and none of them sits on the eye or on the
+            // surface.
             var reach = 1.0;
             if view.extra.w == 1u {
-                reach = light_visibility(position, n);
+                let start = view.eye.xyz;
+                let along = position - start;
+                var sum = 0.0;
+                for (var i = 0u; i < 8u; i++) {
+                    let t = (f32(i) + 0.5) / 8.0;
+                    sum += light_visibility(start + along * t, vec3f(0.0));
+                }
+                reach = sum / 8.0;
             }
             lit += view.sun_colour.rgb * phase * reach;
         }

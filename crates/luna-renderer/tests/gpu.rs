@@ -6710,3 +6710,103 @@ fn depth_slices_separate_lights_that_share_a_tile() {
         "the slices should cut what a pixel walks: {per_cluster:.2}"
     );
 }
+
+#[test]
+fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
+    // A ball over a floor with the sun low behind it: the ball's shadow lands on the floor, and
+    // almost all of the air between the eye and that shadow is in sun. Shadowing the glow with one
+    // sample at the surface makes the air over the shadow black, because the floor it lies on is
+    // shadowed; shadowing it along the ray leaves it lit, because most of the ray is not.
+    //
+    // The shadowed pixel is found rather than guessed: the scene is drawn lit with the shadows on
+    // and off, and the pixel that darkens most is on the shadow.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.8,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            5.0,
+            [0.2, -0.8, 1.0],
+        );
+        let floor = spawn_mesh(&mut app.registry, &sphere_mesh());
+        let mut instance = None;
+        app.registry
+            .query::<&MeshInstance>()
+            .for_each(&mut app.registry, |m| instance = Some(*m));
+        let mut ground = instance.unwrap();
+        ground.mesh = Some(floor);
+        app.registry.spawn((
+            Transform {
+                translation: [0.0, -1.4, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [8.0, 0.3, 8.0],
+            },
+            ground,
+        ));
+        set_fx(&mut app, |fx| {
+            fx.fog_density = 0.06;
+            fx.fog_start = 0.0;
+            fx.fog_color = [0.01, 0.01, 0.01];
+            fx.shadow_distance = 30.0;
+            fx.bloom_intensity = 0.0;
+        });
+        let draw = |app: &mut App, view: u32, strength: f32| {
+            set(app, |s| {
+                s.debug_view = view;
+                s.fog_shadows = true;
+            });
+            set_fx(app, |fx| fx.shadow_strength = strength);
+            app.update();
+            app.update();
+            frame(app)
+        };
+        let lit = draw(&mut app, DebugView::Lit as u32, 0.0);
+        let shadowed = draw(&mut app, DebugView::Lit as u32, 1.0);
+        // Where there is a surface at all: the sky is not fog and its reading would be neither
+        // shadowed nor sunlit, it is the sky colour.
+        let depth = draw(&mut app, DebugView::Depth as u32, 1.0);
+        let on_surface = |x: u32, y: u32| depth.pixel(x, y)[0] > 2;
+        // The pixel the shadow lands on, and the one furthest from being shadowed.
+        let (mut dark, mut dark_at) = (0i32, (0u32, 0u32));
+        let (mut bright, mut bright_at) = (i32::MAX, (0u32, 0u32));
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let d = luminance(lit.pixel(x, y)) as i32 - luminance(shadowed.pixel(x, y)) as i32;
+                if !on_surface(x, y) {
+                    continue;
+                }
+                if d > dark {
+                    dark = d;
+                    dark_at = (x, y);
+                }
+                if d < bright {
+                    bright = d;
+                    bright_at = (x, y);
+                }
+            }
+        }
+        assert!(dark > 10, "{backend:?}: the ball has to shadow the floor");
+        let fog = draw(&mut app, DebugView::Fog as u32, 1.0);
+        let in_shadow = luminance(fog.pixel(dark_at.0, dark_at.1));
+        let in_sun = luminance(fog.pixel(bright_at.0, bright_at.1));
+        println!(
+            "{backend:?}: fog over the shadow {in_shadow} at {dark_at:?}, fog in the sun {in_sun} at {bright_at:?}"
+        );
+        assert!(in_sun > 0, "{backend:?}: the sunlit fog has to carry light");
+        // One sample at the surface gives the fog colour alone over the shadow -- near zero.
+        // Along the ray most of it is sunlit, so it should be a good share of the sunlit reading.
+        assert!(
+            in_shadow * 2 > in_sun,
+            "{backend:?}: the air in front of the shadow is still lit, {in_shadow} against {in_sun}"
+        );
+    }
+}
