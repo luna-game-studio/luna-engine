@@ -959,6 +959,53 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
 }
 
 #[test]
+fn a_texture_named_in_the_same_frame_as_a_render_target_keeps_its_own_index() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        // The render target is the older entity, so it takes the first texture index and the
+        // checker the second; the target's view only exists once its frame has drawn.
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        app.registry.spawn((Material {
+            base_color_tex: Some(target),
+            ..Material::default()
+        },));
+        let texture = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(texture),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        app.update();
+        stats(&mut app);
+        let image = frame(&mut app);
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+        println!("{backend:?}: {b:?} and {r:?}");
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+    }
+}
+
+#[test]
 fn frames_draw_after_a_render_target_a_material_samples_is_despawned() {
     let _gpu = one_at_a_time();
     for backend in backends() {

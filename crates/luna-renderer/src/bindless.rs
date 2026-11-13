@@ -355,8 +355,7 @@ impl Bindless {
         })
     }
 
-    /// Puts material texture `view` at slot `index` of the material array, its texture index:
-    /// a slot in use or the next one.
+    /// Puts material texture `view` at slot `index` of the material array, its texture index.
     pub fn set_material_texture(
         &mut self,
         device: &mut Device,
@@ -379,9 +378,14 @@ impl Bindless {
                 }],
             )?;
         }
-        match self.materials.get_mut(index as usize) {
-            Some(slot) => *slot = view,
-            None => self.materials.push(view),
+        if let Some(p) = &self.placeholders {
+            // wgpu builds each pass's group from this list. An index below this one may have no
+            // view yet (a render target's copy is made later in the frame): a placeholder.
+            let i = index as usize;
+            if self.materials.len() <= i {
+                self.materials.resize(i + 1, p.sampled);
+            }
+            self.materials[i] = view;
         }
         Ok(())
     }
