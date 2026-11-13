@@ -84,7 +84,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
 
 ### Debug views
 
@@ -124,7 +124,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -154,7 +154,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 - **Textures and materials as entities (R11-24).** `Texture` entities with valid texels get a texture index (freed indices are reused) in the first frame that draws a material naming them; on the bindless path each is its own mipmapped texture at that index of the material array (`Bindless::set_material_texture`; a freed index keeps its texture until reused, and reusing waits for the device to go idle first, since frames in flight may still sample it), on the portable path each is a layer of one array texture: an upload into a layer the array has writes that layer alone, an index past its last layer builds the array again larger, and it is built again smaller, the indices compacted and the material rows written again, once half its layers have stayed free for the resource policy's idle time (`docs/design/resources.md` §4). Materials follow the logs of `Material` and the `slots` blob, each entity in a range of its own since R11-33 ("Extraction by change"). An instance's material index is its entity's place there; when those places move, every instance is resolved again. `render.stats` reports `materials` and `textures`. A texture is kept on the GPU while frames draw it: an instance inside the frustum of a view of the frame, hidden or not, has a material that names it. Once none does, it is freed after the resource policy's idle time, or sooner under its VRAM budget (the one drawn longest ago first), though its material is alive, and its material rows name no texture, so its surfaces show the material's own factors. The frame that draws it again uploads it again from its blob, 16 MiB of returning textures a frame (`docs/design/resources.md` §4).
 - **Instances (GPU-driven).** The instance buffer is persistent: one slot per visible entity with `GlobalTransform` + `MeshInstance` (`src/instances.rs`), `Instance { world_from_local, normal_from_local, prev_world_from_local, material, max_scale, mesh }`. Each frame the CPU reads the luna-ecs change logs of `GlobalTransform`, `RenderTransform`, `InheritedVisibility` and `MeshInstance` (`Registry::track_changes` / `read_changes`: entities whose component was inserted, written, removed or despawned since the last read), looks only those entities up and writes only their slots, merged into contiguous ranges (the whole buffer when it grows); an entity that lost its pose or `MeshInstance`, or became hidden, frees its slot, written as `mesh = u32::MAX`. CPU work per frame follows the changed instances, not all of them: `render.stats` reports `scanned_instances` (tested: 0 for an unchanged frame and 2 after one move and one despawn, with 10 or 2000 instances). The first frame, a change of the material count, and a log that dropped entries before they were read (it keeps at least four per live entity) fall back to looking at every instance once. A changed instance gets `prev_world_from_local` = its last uploaded transform and is written once more the next frame with prev = current. A change of the material count re-sends every instance (material indices are clamped on the CPU). The CPU neither culls instances nor iterates clusters: node and cluster queue capacities come from per-mesh instance counts. `render.stats` reports `uploaded_instances` and `commands` (the frame's recorded command count, independent of the instance count).
 - **Per-frame lists.** `visible_clusters` entries are `vec4<u32>` `(instance, global cluster, first triangle slot, kept triangle count)` instead of `vec2`, so expand needs no second counter. Triangle slots are reserved with one `atomicAdd`; a reservation past the budget fails, and every later one too, so kept triangles stay contiguous. Cluster overflow and triangle overflow are counted separately.
-- **A cluster's path is settled when it is culled.** Which path a surface takes — deferred, cutout or blended — is a fact about its instance's material, so `cluster_cull` reads the material row of every cluster that passed its tests (`draw` in the `CULL` part; the materials are the stage's seventh storage buffer of the eight a stage may declare, counted by a unit test) and routes it. An **opaque** cluster takes a slot of `visible_clusters` from 0 up and a range at the front of `visible_triangles`. A **cutout** (a row with a cutoff) takes a slot the same way and a range from the end of `visible_triangles` down. The two ranges share `max_visible_triangles`: one counter is the gate — a reservation past the budget fails and so does every later one — and each range has a counter of its own for the place, so each is contiguous from its own end and the two never meet. A **blended** cluster (alpha below 1 and no cutoff: `blended` in the shader prelude, which the cull alone calls) takes no slot among those and reserves no triangle: it is written after the `max_visible_clusters` slots, in room for 262 144 more entries, and that tail is the list the transparent gather reads. That is as many clusters as a view blends triangles, and a cluster holds at least one, so the list is never what runs out first; a view with more blended clusters in sight drops the rest and counts them as dropped clusters. So a blended triangle is in neither the visibility buffer nor any shadow pass, which draw the two ranges. `raster` has a pipeline for each range over one set of bindings: `raster_vs` / `raster_fs` for the opaque range, whose fragment stage returns the id and reads nothing — no `discard`, so the depth test runs before it — and `cutout_vs` / `cutout_fs` for the cutouts, which carries the texture coordinate, reads the material and discards below the cutoff. `finalize_args` writes a draw record for each range of each cull pass (the cutouts' at bytes 144 and 160 of the args buffer, their counts at 120 and 124) and the gather's dispatch (byte 128), a grid of at least one workgroup per listed cluster. `render.stats` reports `blended_clusters`; `visible_clusters` includes them, and `visible_triangles` is the two ranges, which is what the visibility and shadow passes draw. Dynamic meshes and strands have passes of their own and are not routed.
+- **A cluster's path is settled when it is culled.** Which path a surface takes — deferred, cutout or blended — is a fact about its instance's material, so `cluster_cull` reads the material row of every cluster that passed its tests (`draw` in the `CULL` part; the materials are the stage's seventh storage buffer of the eight a stage may declare, counted by a unit test) and routes it. An **opaque** cluster takes a slot of `visible_clusters` from 0 up and a range at the front of `visible_triangles`. A **cutout** (a row with a cutoff) takes a slot the same way and a range from the end of `visible_triangles` down. The two ranges share `max_visible_triangles`: one counter is the gate — a reservation past the budget fails and so does every later one — and each range has a counter of its own for the place, so each is contiguous from its own end and the two never meet. A **blended** cluster (alpha below 1 and no cutoff: `blended` in the shader prelude, which the cull alone calls) takes no slot among those and reserves no triangle: it is written after the `max_visible_clusters` slots, in room for 262 144 more entries, and that tail is the list the transparent gather reads. That is as many clusters as a view blends triangles, and a cluster holds at least one, so the list is never what runs out first; a view with more blended clusters in sight drops the rest and counts them as dropped clusters. So a blended triangle is in neither the visibility buffer nor any shadow pass, which draw the two ranges. `raster` has a pipeline for each range over one set of bindings: `raster_vs` / `raster_fs` for the opaque range, whose fragment stage returns the id and reads nothing — no `discard`, so the depth test runs before it — and `cutout_vs` / `cutout_fs` for the cutouts, which carries the texture coordinate, reads the material and discards below the cutoff. `finalize_args` writes a draw record for each range of each cull pass (the cutouts' at bytes 144 and 160 of the args buffer, their counts at 120 and 124) and the gather's dispatch (byte 128), a grid of at least one workgroup per listed cluster. `render.stats` reports `blended_clusters`; `visible_clusters` includes them, and `visible_triangles` is the two ranges, which is what the visibility and spot shadow passes draw. The sun's cull chain routes the same way into lists of its own, which the cascades draw, except that its view block lists no blended cluster (`extra.z`), so its lists have no room for them ("Directional shadows"). Dynamic meshes and strands have passes of their own and are not routed.
 - **Back-face culling.** On by default; `RenderSettings::backface_culling` and `render.backface_culling.set { enabled }` switch it. `cluster_cull` drops a cluster in the LOD cut and the frustum whose normal cone (`VgCluster::cone`) faces away from the eye, before the occlusion test, and counts it in `backfacing_clusters`. The test runs in mesh space with the eye moved there by the inverse instance transform (`transpose(normal_from_local)`): facing is invariant under any invertible affine map, so rotated, non-uniformly scaled and mirrored instances need no special case. The raster pipeline culls back faces (`CullMode::Back`, front faces counter-clockwise); for an instance whose transform has a negative determinant the vertex shader swaps corners 1 and 2, which restores the winding. Closed opaque meshes draw the same image either way, and a closed see-through one is one layer with it and two without ("Transparency") (tested: three spheres, one mirrored and squashed, 512 px at 0.25 px: 111 instead of 159 clusters and 12 994 instead of 18 772 triangles, 0 pixels differ, on every backend).
 - **Material slots.** A cluster's `material` slot picks among its instance's materials: slot `s` of an instance whose material is at index `m` draws index `m + s`, or `m` when that index does not exist (the view uniform carries the material count). Slot `s` is the `s`-th entity of the material's `slots` blob; a slot past that list draws whichever material the renderer placed next.
 - **Passes.** `upload` is host `write_buffer` before the graph is built (not a pass). `clear` is a transfer `ClearBuffer` of the 32 counter words. `instance_cull` (one thread per instance slot; a direct dispatch sized from the slot count, the only CPU-sized dispatch) tests each instance's mesh bounds against the frustum and seeds the node queue with its `level_count` BVH roots. Then the BVH traversal (below) and `cluster_cull` (indirect). A one-thread `finalize_args` pass after the cull writes `draw_args` (offset 0) and the expand dispatch (offset 16, a 2D grid when there are more than 65535 visible clusters) into one 112-byte args buffer. Then `expand`, `raster` (`CullMode::Back`, or `None` with back-face culling off; `DrawIndirectCount` with the GPU-written count at byte 112 / 116 of the args buffer, 176 bytes with the cutouts' draw records and the gather's dispatch, where `draw_indirect_count` exists), `material_resolve` (ray/triangle barycentrics for normals and UVs, analytic UV derivatives from the neighbouring pixels' rays, material textures sampled with `textureSampleGrad`), `lighting`, `tonemap`. With `Target::Window` a `present` pass copies the offscreen output to the surface (manual sRGB encode when the surface format is not sRGB).
@@ -851,6 +851,35 @@ probe from the scene.
   them only while it casts the sun's shadow and gives them back when it does not, or when the
   size or the count changes, which makes new ones: four of 2048² are 64 MiB. `render.stats`
   reports `shadow_maps`, and `render.frame.describe` lists each map with its size.
+- **The sun's casters.** Each camera view runs one more cull chain for its sun, in a frame that
+  redraws its cascades and in no other, and every cascade draws that one list. It is the camera's
+  chain -- `shadow_instance_cull`, `shadow_bvh_*`, `shadow_cluster_cull`,
+  `shadow_finalize_args`, `shadow_expand`, after `shadow_clear` zeroes its counters -- with a
+  view block of its own (`ViewState::sun_view`, written in the frames that redraw): the camera's
+  block with other planes, budgets and switches. Its planes are the box in the light's frame around
+  every cascade's box (`sun_cull_planes`): the four sides and the far end, each the farthest of
+  the cascades' own, and nothing towards the sun, since anything between a cascade and the sun
+  can shadow it. It runs the first pass only, with no depth pyramid (`budgets.y` 0: the camera's
+  pyramid says nothing about what the sun sees, though a texture is still bound) and no cone
+  test (`extra.y` 0: a cluster facing away from the camera may face the sun). Its level-of-detail
+  cut is the camera's -- the eye and the projection scale in its block are the camera's -- so what
+  casts is cut as what receives, and a caster out of the camera's view is cut by its distance from
+  the camera's eye. It routes by material as the camera's cull does: the opaque range and the
+  cutout range, drawn by the two pipelines below, and no blended cluster. So a caster the camera
+  cannot see casts: one outside its view, one facing away from it, one hidden behind another
+  surface. The chain shares the camera's node queue and cluster work, which the scene sizes, and
+  has its own counters and indirect arguments (`sun_counters`, `sun_args`).
+- **The sun's lists and their memory.** `sun_visible_clusters` and `sun_visible_triangles` hold a
+  quarter of `max_visible_clusters` and `max_visible_triangles` (`SUN_LIST_SHARE`, a constant):
+  at the default budgets 262 144 clusters of 16 bytes and 4 194 304 triangles of 4 bytes, 4 MiB
+  and 16 MiB, so 20 MiB per camera view with shadows -- the main view and every view into a texture
+  that casts the sun's shadow, each running its own chain -- beside the camera's own 84 MiB (20 MiB
+  of clusters with the blended list, 64 MiB of triangles). They are transient: a frame whose
+  cascades are kept runs no chain and creates neither. The view block, counters and arguments a
+  view keeps are 1 KiB. What is past the budget is dropped and counted: `render.stats` reports
+  the main view's `shadow_visible_clusters`, `shadow_visible_triangles`,
+  `shadow_dropped_clusters` and `shadow_dropped_triangles`, from the last frame that ran the
+  chain, read back without waiting as the camera's are.
 - **The fit.** A pixel picks its cascade by its distance from the eye, so what a cascade has to
   hold is the part of the view between two spheres around the eye, its two splits. `scene_shadow_view`
   takes the smallest sphere centred on the view's axis that holds that part, and
@@ -877,8 +906,8 @@ probe from the scene.
   shining across the view — but its texels would change size with every turn of the camera, which
   is what the sphere is for.
 - **Passes.** `scene_shadow`, `scene_shadow_far`, `scene_shadow_c2` and `scene_shadow_c3`, as
-  many of them as there are cascades, after the raster passes and before `lighting`: the frame's
-  visible triangle list, drawn depth-only from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
+  many of them as there are cascades, after the sun's cull chain and before `lighting`: the sun's
+  list, drawn depth-only from the sun into each cascade's own map, once. All four matrices ride in the view uniform, so no map
   needs a binding of its own: each cascade draws through its own entry point (`shadow_vs`,
   `shadow_far_vs`, `shadow_c2_vs`, `shadow_c3_vs`) and each pass sets its own pipeline. A pass
   draws the opaque range of the list through a pipeline with no fragment stage and the cutout
@@ -896,8 +925,7 @@ probe from the scene.
   per-cascade uniform between draws in one command list is not something this renderer can do — a
   resource's contents are fixed once recording starts. Both faces are drawn so the nearest surface
   wins the depth test — culling front faces would store the far side of a closed mesh and shadow
-  nothing. When occlusion culling is on each cascade is drawn twice (`scene_shadow_2` and so on),
-  its first pass clearing the map and its second adding to it. The view uniform carries each
+  nothing. The view uniform carries each
   cascade's `scene_shadow_from_world` and `scene_shadow` (the sun's shadow strength, the share
   of a cascade that fades into the next, one texel in meters, the sun's extra bias) plus
   `scene_shadow_split`, the distance at which each of the four ends, and the share of the range
@@ -908,15 +936,22 @@ probe from the scene.
   clipped: it is nearer the sun than every receiver in the box either way. The clamp is per
   vertex, so a triangle reaching from in front of the box deep into it reads nearer than it is
   between its corners.
-- **The maps are redrawn only when they would change.** A frame skips every cascade pass and
-  reads last frame's maps when it wrote no instance, no mesh and no material row to the GPU,
-  its view block, the fitted cascades included, equals last frame's, and the maps have been
-  drawn before. A material row counts because it decides whether its surfaces cast: an opaque
-  material edited to a blended one stops casting in the frame of the edit. The temporal jitter is left out of that
-  comparison, so a still scene keeps its maps while the projection is jittered. Anything else
-  redraws, a camera that moved less than a texel included, because the maps hold what that camera
-  sees: a stale shadow is worse than a repeated pass. `render.stats` reports `shadow_passes`,
-  one for each cascade in a frame that redraws and none in one that does not.
+- **The maps are redrawn only when they would change.** A frame skips the sun's cull chain and
+  every cascade pass and reads last frame's maps when it wrote no instance, no mesh and no
+  material row to the GPU, the maps have been drawn before, and what they were drawn from is the
+  same: each cascade's transform and lanes (`scene_shadow*_from_world`, `scene_shadow*`,
+  `scene_shadow_split`, `sun_direction`, which carry the sun's direction, distance, strength,
+  fade and bias), the casters' level-of-detail inputs (`viewport.zw`: the projection scale and
+  the threshold), the maps' side and their number. A material row counts because it decides
+  whether its surfaces cast: an opaque material edited to a blended one stops casting in the frame
+  of the edit. Nothing else in the view block feeds a map -- not the camera's own projection, its
+  jitter, the lights, decals or probes. A cascade's box snaps its depth to a texel as it snaps its
+  other two axes (half a texel deeper each way to keep the sphere inside), so a camera that moves
+  less than a texel of the finest cascade, any way, gives the same transforms and keeps the maps.
+  While it does, the maps hold casters cut at the level of detail of the frame that drew them; the
+  camera's cut moves by no more than that texel's worth of eye. A stale shadow is worse than a
+  repeated pass, so anything else redraws. `render.stats` reports `shadow_passes`, one for each
+  cascade in a frame that redraws and none in one that does not.
 - **The seams are ramps.** `DirectionalLight::shadow_blend` (0.1 by default, 0 cuts, at most 0.9)
   is the share of a cascade's own range over which it fades into the next one: `cascade_of` returns
   the cascade and how far into its band the point sits, and `light_visibility` mixes the two
@@ -957,10 +992,9 @@ probe from the scene.
   where a perspective depth is not, so the lookup compares one number: it projects the receiver
   through the same perspective, divides as the rasteriser did, and applies the cascades' 4 x 4
   filter. Only the light the map was drawn for is darkened by it (`spot_shadow_light` in the view
-  uniform names it, and `spot_shadow` carries that light's strength and bias); every other light arrives whole. The map is drawn every frame.
-- **Not here.** Casters are the camera's visible triangle list, so what the camera cannot see
-  casts nothing: geometry outside the view frustum, clusters that face away from the eye, objects
-  hidden behind others, and dynamic meshes, which are not in that list. **A blended surface
+  uniform names it, and `spot_shadow` carries that light's strength and bias); every other light arrives whole. The map is drawn every frame, from the camera's visible triangle list, so a spot's caster the camera cannot see casts nothing (#347 gives each local light's tile a cull chain of its own).
+- **Not here.** Dynamic meshes and strands are in no cluster list, so they cast nothing (#366),
+  and the spot's casters are the camera's list. **A blended surface
   casts no shadow**, however much or little it lets through: the cull reserves no triangle for
   a blended cluster, so it is in no shadow pass ("A cluster's path is settled when it is
   culled"). That is a decision, not a gap: Flax casts a solid shadow where a blended material's
@@ -969,8 +1003,12 @@ probe from the scene.
   drawn of it ("Passes"). One spot casts a shadow, point lights cast
   none, and a directional light that is not the sun casts none.
 - **Cost and tests.** A frame in which no light casts adds no pass, no texture and keeps the plain
-  lighting pipeline. Null backend: four depth passes only while the sun casts (eight with occlusion
-  culling), in the order raster, shadow, lighting, and none once `cast_shadows` is off; the maps
+  lighting pipeline. Null backend: four depth passes only while the sun casts, after the sun's
+  cluster cull and expand and before lighting, with no second cull pass for the sun, and none
+  once `cast_shadows` is off; a frame that changed nothing runs no pass of the sun's chain and
+  draws no cascade, and one whose caster moved runs both again; a camera moved a few micrometres
+  every way, the sun's axis among them, draws no cascade and culls nothing, and one moved a meter
+  draws all four; the maps
   are held only while the sun casts, and new ones enter their first frame undefined; a view into a
   48 x 24 texture holds 128² maps beside the main view's 2048², both follow a smaller
   `shadow_map_size`, and `shadow_cascades` is how many maps a view holds and how many passes it
@@ -1009,11 +1047,15 @@ probe from the scene.
   nothing to spare. For the stillness: a camera moved without turning, by a centimeter or a
   kilometer, leaves every cascade's texel the same size; and for cameras a fraction of a texel
   apart, a walk apart and turned three ways, three fixed points of the world keep their place
-  within a texel of every cascade to a fiftieth of a texel. GPU: a long lens looks at a wall 22 m
+  within a texel of every cascade to a fiftieth of a texel; a camera moved a thousandth of the
+  first cascade's texel along each axis, along the sun and along all three gives every cascade
+  the same transform, bit for bit; the sun's box holds every corner of every cascade and every
+  point a kilometre towards the sun from one, and nothing 100 m past the far end or beside it.
+  GPU: a long lens looks at a wall 22 m
   away with a small ball in front of it and creeps forward four millimeters at a time; over five
   stops no pixel's shadow swings by more than 24 of 765 (the widest swing is 7) — a box hugging the slice, whose
-  texels slide under the casters, makes 105 of the 96² pixels flicker by up to 292 — and each move
-  redraws the four maps. A pair only the near cascade of a 48 m range reaches is drawn pixel for pixel as a
+  texels slide under the casters, makes 105 of the 96² pixels flicker by up to 292; each of those
+  moves crosses a texel of the first cascade, so each redraws the four maps. A pair only the near cascade of a 48 m range reaches is drawn pixel for pixel as a
   6 m range draws it with its last cascade alone, 118 pixels shadowed, since at that camera's wide
   angle both are fitted to the same sphere. GPU: a tall caster far ahead of the camera shadows the ground at its feet; a
   still scene stops redrawing its cascades, also while the frame is jittered, and a caster that
@@ -1025,6 +1067,25 @@ probe from the scene.
   reads between none and all while the other light's keeps its own. The pair is shadowed alike
   with one, two, three and four cascades, and the cascades view shows none past the last. Of two
   suns the brighter one that casts is the one whose shadow is drawn, whichever was spawned first.
+  GPU, for the sun's own casters, at 256² with the ball and the pillar drawn at a 0.25 px cut so
+  they are many clusters: a ball lit from the side shadows 4245 pixels of ground seen from either
+  side of its shadow, with the camera's occlusion and cone tests on or off (the camera's list cast
+  3984 to 4109 with them on, the part of the ball facing away from the camera missing); a pillar
+  behind a wall shadows 791 pixels of ground past the wall's end, as many as with occlusion culling
+  off (357 from the camera's list), and changes no pixel with the shadows off; a ball behind the
+  camera shadows 14 897 pixels in front of it and changes none with the shadows off, and the sun
+  lists more clusters with it than without (none from the camera's list). With the camera's
+  cluster budget twice what it lists of a ball seen from the front, the camera drops nothing and
+  the sun, listing the whole ball, keeps its quarter of the budget and counts the rest dropped;
+  `render.stats` reports the same count without waiting.
+  Measured on the build machine (release, 1024², 400 balls on a ground under the sun, one frame
+  from `update` to the read-back, averaged over 200): on a frame whose cascades are kept the sun's
+  chain costs nothing, 0.48 to 0.52 ms on Vulkan and 0.38 on WebGPU, against 0.43 to 0.56 and
+  0.37 before it; on a frame whose cascades redraw, with the balls cut finely (255 thousand
+  triangles in the camera's list, 590 thousand in the sun's) it costs 0.06 to 0.13 ms on Vulkan
+  (0.60 to 0.67 against 0.54) and 0.12 on WebGPU (0.66 against 0.54), and at the default cut
+  (70 thousand and 130 thousand) 0.05 ms on WebGPU and less than the run-to-run spread on
+  Vulkan.
 
 ## Motion vectors
 

@@ -64,12 +64,13 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.
 - [0028](adr/0028-grant-checks-sit-at-host-boundaries-not-on-static-modules.md) Grant checks sit where a host boundary exists, not on static modules.
 - [0029](adr/0029-post-fx-settings-are-registry-data-folded-per-view.md) Post-process settings are Registry data, folded per view from volumes.
-- [0030](adr/0030-directional-shadows-draw-the-visible-triangle-list.md) Directional shadows draw the frame's own visible triangle list (the single map is superseded by 0033).
+- [0030](adr/0030-directional-shadows-draw-the-visible-triangle-list.md) Directional shadows draw the frame's own visible triangle list (the single map is superseded by 0033, the casters by 0037).
 - [0031](adr/0031-indirect-light-is-one-irradiance-term-in-the-lighting-pass.md) Indirect light is an irradiance term in the lighting pass, and ambient occlusion multiplies it.
 - [0032](adr/0032-a-reflection-samples-the-lobe-and-the-frames-average-it.md) A reflection samples the surface's lobe once per frame, and the frames average it.
 - [0033](adr/0033-directional-shadows-split-the-range-into-cascades.md) Directional shadows split the range into four cascades.
 - [0034](adr/0034-the-scale-up-is-the-pass-after-the-tonemap.md) The scale-up is the pass after the tonemap.
 - [0035](adr/0035-a-transparent-surface-reads-a-copy-of-the-scene-depth.md) A transparent surface reads a copy of the scene depth.
+- [0037](adr/0037-the-suns-casters-are-culled-from-the-suns-own-view.md) The sun's casters are culled from the sun's own view (supersedes 0030's casters).
 
 ## Research notes
 

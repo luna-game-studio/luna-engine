@@ -36,6 +36,8 @@ fixed bias in metres is enough, and `shadow_distance` becomes a setting the arti
 
 ## Status
 
+Superseded by ADR 0037 in its casters: the cascades draw a list the sun's own cull chain builds against the box around them, not the camera's visible list, so a caster the camera cannot see casts; the cascades are kept while the camera moves inside a texel. The spot's map still draws the camera's list.
+
 Superseded in part by ADR 0033: the one map became four cascades. Drawing the frame's visible triangle list, fitting to the camera's frustum, the slope-scaled bias and drawing both faces stand.
 
 Amended 2026-11-12.

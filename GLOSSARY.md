@@ -400,7 +400,7 @@ What a surface reflects of its environment, in the lighting pass, for every surf
 _Avoid_: Reflection fallback (it is not what a missed ray falls back to; it is there first), IBL, specular ambient
 
 **Directional Shadow Map**:
-The depth a view's visible triangles cast from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
+The depth what can shadow a view casts from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Its casters are culled from the sun's own view, once a frame for each camera view and only in a frame that redraws the maps, so a caster outside the frame, facing away from the eye or hidden behind another surface casts too; the maps are kept while nothing they were drawn from changes, a camera moving inside a texel of the nearest cascade included. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
 _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 
 **Cascade**:
