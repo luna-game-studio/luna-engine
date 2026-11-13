@@ -4191,6 +4191,8 @@ fn a_lamp_in_fog_glows_around_it_up_to_its_range_and_no_further() {
                 color: [1.0; 3],
                 intensity: 20.0,
                 range: 2.0,
+                cast_shadows: false,
+                ..PointLight::default()
             },
         );
         let points = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.6, 0.0, 0.0)];
