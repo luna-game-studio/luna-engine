@@ -2021,13 +2021,17 @@ fn cascade_of(position: vec3f) -> Cascade {
 }
 "#;
 
-/// Lighting whose first directional light the scene's own shadow map can block.
-const SCENE_SHADOWED: &str = r#"
+/// The four cascade maps, at the bindings the lighting and forward passes give them.
+const SCENE_SHADOW_MAPS: &str = r#"
 @group(0) @binding(9) var scene_shadow_map: texture_depth_2d;
 @group(0) @binding(10) var scene_shadow_map_c1: texture_depth_2d;
 @group(0) @binding(11) var scene_shadow_map_c2: texture_depth_2d;
 @group(0) @binding(12) var scene_shadow_map_c3: texture_depth_2d;
+"#;
 
+/// Reading those maps: `cascade_of`, the cascade test, and the visibility a surface takes from it.
+/// No declarations, so a pass can put the maps wherever its own bindings leave room.
+const CASCADE_BODIES: &str = r#"
 // The share of the first directional light reaching `position`: a bilinear-weighted 4 x 4 filter of
 // the shadow map, mixed by the effect's strength so a low strength only darkens.
 //
@@ -4162,7 +4166,16 @@ const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
-const FORWARD_PARTS: &[&str] = &[PRELUDE, SRGB, SHADE, GEOMETRY, AO, FORWARD, SCENE_SHADOWED];
+const FORWARD_PARTS: &[&str] = &[
+    PRELUDE,
+    SRGB,
+    SHADE,
+    GEOMETRY,
+    AO,
+    FORWARD,
+    SCENE_SHADOW_MAPS,
+    CASCADE_BODIES,
+];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
@@ -4201,7 +4214,8 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SHADING,
     AO,
     LIGHTING,
-    SCENE_SHADOWED,
+    SCENE_SHADOW_MAPS,
+    CASCADE_BODIES,
     SKY_AT_13,
     SKY_LOOKUP,
     PROBE_AT_14,
