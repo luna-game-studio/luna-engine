@@ -26,9 +26,9 @@ fn stats(app: &mut App) -> Value {
     app.invoke("render.stats", json!({})).unwrap()
 }
 
-/// Bytes the per-view light grid holds: a count per cluster, and an index per (cluster, light
-/// slot). A cluster is a 16 x 16 tile cut into 8 depth slices.
-const GRID_BYTES: u64 = (16 * 16 * 8 + 16 * 16 * 8 * 16) as u64 * 4;
+/// Bytes of the per-view light grid's runs: an offset and a count per cluster, a cluster being a
+/// 16 x 16 tile cut into 8 depth slices.
+const RUN_BYTES: u64 = 16 * 16 * 8 * 8;
 
 fn uploaded(app: &mut App) -> u64 {
     stats(app)["uploaded_bytes"].as_u64().unwrap()
@@ -36,11 +36,15 @@ fn uploaded(app: &mut App) -> u64 {
 
 /// `uploaded`, without the light grid the frame wrote: a grid is rebuilt whole whenever a light or
 /// the camera moves, and it is many times larger than what moved, so a bound that includes it says
-/// nothing about the rest.
+/// nothing about the rest. The grid is the main view's runs and its list, one index per (cluster,
+/// light) pair it holds.
 fn uploaded_besides_the_light_grid(app: &mut App) -> u64 {
     let stats = stats(app);
     let grids = stats["light_grid_writes"].as_u64().unwrap();
-    stats["uploaded_bytes"].as_u64().unwrap() - grids * GRID_BYTES
+    assert!(grids <= 1, "one view's grid");
+    assert_eq!(stats["light_overflow"], 0);
+    let list = 4 * stats["light_entries"].as_u64().unwrap();
+    stats["uploaded_bytes"].as_u64().unwrap() - grids * (RUN_BYTES + list)
 }
 
 /// `instances` static instances of one mesh over a few materials, `lights` point lights, a sun
