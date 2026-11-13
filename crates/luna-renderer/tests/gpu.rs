@@ -3032,10 +3032,11 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
 fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The balls sit near five meters out and the range is five, whose splits fall at 0.625, 1.25
-        // and 2.5, so both are wholly inside the last cascade: the shadow can only come out of that
-        // map, drawn with its own transform. With another cascade's transform reaching it, nothing
-        // lands where it should.
+        // The far ball sits five to seven meters out and the range is eight, whose splits fall at
+        // 1, 2 and 4 and whose fade starts at 7.2, so the side of it the eye sees is wholly inside
+        // the last cascade at full strength: the shadow on it can only come out of that map, drawn
+        // with its own transform. With another cascade's transform reaching it, nothing lands
+        // where it should.
         let build = |strength: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -3061,7 +3062,7 @@ fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
             ));
             set_fx(&mut app, |fx| {
                 fx.shadow_strength = strength;
-                fx.shadow_distance = 5.0;
+                fx.shadow_distance = 8.0;
             });
             app.update();
             app.update();
@@ -3081,6 +3082,91 @@ fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
         assert!(
             darkened > 100,
             "{backend:?}: the far cascade carries the shadow past the split, {darkened} pixels"
+        );
+    }
+}
+
+#[test]
+fn shadows_fade_out_over_the_last_tenth_of_their_distance_and_end_there() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The pair of the test above: the near ball's shadow covers the far one, whose nearest
+        // point is 5.1 m from the eye. A range of eight shadows that point in full; one of 5.4
+        // has it half-way through the last tenth, where the shadow is fading out; one of five
+        // ends short of the whole far ball, and nothing past it is shadowed, though the last
+        // cascade's map reaches further than the range it was fitted to.
+        let build = |strength: f32, distance: f32| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, -0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -3.0]),
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = distance;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(off), Some(full), Some(fading), Some(ended)) = (
+            build(0.0, 8.0),
+            build(1.0, 8.0),
+            build(1.0, 5.4),
+            build(1.0, 5.0),
+        ) else {
+            continue;
+        };
+        let eye = Vec3::new(0.0, 0.0, 3.0);
+        let ball = Vec3::new(1.1, 0.0, -3.0);
+        let nearest = ball + (eye - ball).normalize();
+        let (x, y) = pixel_from(eye, glam::Quat::IDENTITY, nearest);
+        let at = |image: &Image| luminance(image.pixel(x, y));
+        let past = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(ended.pixel(x, y)) + 25 < luminance(off.pixel(x, y)))
+            .count();
+        println!(
+            "{backend:?}: the far ball's nearest point reads {} lit, {} shadowed in full, {} \
+             half-way through the fade; {past} pixels shadowed past a range of five",
+            at(&off),
+            at(&full),
+            at(&fading),
+        );
+        assert!(
+            at(&full) + 100 < at(&off),
+            "{backend:?}: inside the range the point is shadowed, {} against {}",
+            at(&full),
+            at(&off)
+        );
+        assert!(
+            at(&full) + 40 < at(&fading) && at(&fading) + 40 < at(&off),
+            "{backend:?}: in the last tenth the shadow is part of the way out, {} between {} \
+             and {}",
+            at(&fading),
+            at(&full),
+            at(&off)
+        );
+        assert_eq!(
+            past, 0,
+            "{backend:?}: nothing past the range is shadowed, {past} pixels"
         );
     }
 }

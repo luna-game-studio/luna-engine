@@ -2271,7 +2271,20 @@ fn cascade_of(position: vec3f) -> Cascade {
     );
 }
 
+// The share of the first directional light reaching `position`. Shadows end where they are set to:
+// over the last tenth of the range they fade out, and past it nothing is tested, though the last
+// cascade's map reaches further than the range it was fitted to.
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let range = view.scene_shadow_split.w;
+    let left = (range - length(position - view.eye.xyz)) / (0.1 * range);
+    // Written this way round so a view with no range, where the division has no answer, is lit.
+    if !(left > 0.0) {
+        return 1.0;
+    }
+    return mix(1.0, cascaded_visibility(position, n), min(left, 1.0));
+}
+
+fn cascaded_visibility(position: vec3f, n: vec3f) -> f32 {
     let chosen = cascade_of(position);
     // A point its own cascade's map does not hold is answered by the next one that holds it, and
     // is lit only when none does.
