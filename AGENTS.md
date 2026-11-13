@@ -25,15 +25,15 @@ Builds and tests run on the build machine, never on this one: it has the GPU and
 
 `tools/remote.sh` copies the code there, uncommitted changes included, and runs one command:
 
-    tools/remote.sh cargo test --workspace
-    tools/remote.sh cargo clippy --workspace --all-targets
+    tools/remote.sh cargo test-all     # every test on every backend, about eight minutes
+    tools/remote.sh cargo clippy-all
+    tools/remote.sh cargo test -p luna-ecs
     tools/remote.sh                    # a shell on the build machine
 
-The Vulkan backend's tests are behind a feature; `cargo test --workspace` runs the WebGPU paths only:
-
-    tools/remote.sh cargo test -p luna-renderer --features vulkan
-
-With the feature, the renderer's GPU test file (`tests/gpu.rs`) takes about ten minutes.
+`test-all` and `clippy-all` are aliases in `.cargo/config.toml`: the workspace with every crate's
+`vulkan` feature on. A plain `cargo test --workspace` leaves the Vulkan backend out and runs the
+WebGPU paths only. Most of the time is the renderer's GPU tests (`crates/luna-renderer/tests/gpu.rs`),
+which run one at a time: about five and a half minutes; filter them by name while iterating.
 
 A second checkout (a worktree) builds in its own directory there, so the two never mix:
 

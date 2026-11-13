@@ -5,8 +5,8 @@ A Rust game engine for native (Vulkan) and the browser (WebGPU): archetype ECS w
 Documentation: [docs/README.md](docs/README.md).
 
 ```sh
-tools/remote.sh cargo test --workspace      # all tests (GPU tests skip without an adapter)
-tools/remote.sh cargo test -p luna-renderer --features vulkan
+tools/remote.sh cargo test-all              # all tests on every backend (GPU tests skip without an adapter)
+tools/remote.sh cargo clippy-all
 cargo run -p luna-mcp                       # MCP bridge for agents (stdio)
 ```
 

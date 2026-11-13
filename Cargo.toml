@@ -9,3 +9,18 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 rayon = "1.11"
+
+# Development and test builds are optimized, because the tests' time is spent running, not
+# compiling: the dependencies fully (translating shaders and driving the GPU are theirs), and the
+# engine's own crates lightly, which keeps debug assertions and overflow checks and still compiles
+# fast. Debug information is cut to what a backtrace needs, file and line in the engine's crates
+# and names in the dependencies: full information made every test binary's link several times
+# slower and the target directory five times larger. A debugger session that wants variables
+# asks for them: `--config 'profile.dev.debug=true'`.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
