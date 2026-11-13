@@ -29,6 +29,12 @@ Builds and tests run on the build machine, never on this one: it has the GPU and
     tools/remote.sh cargo clippy --workspace --all-targets
     tools/remote.sh                    # a shell on the build machine
 
+The Vulkan backend's tests are behind a feature; `cargo test --workspace` runs the WebGPU paths only:
+
+    tools/remote.sh cargo test -p luna-renderer --features vulkan
+
+With the feature, the renderer's GPU test file (`tests/gpu.rs`) takes about ten minutes.
+
 A second checkout (a worktree) builds in its own directory there, so the two never mix:
 
     LUNA_BUILD_DIR=luna-build/<name> tools/remote.sh cargo test -p luna-ecs
