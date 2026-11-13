@@ -1012,9 +1012,40 @@ fn a_transparent_material_adds_one_forward_pass() {
         1,
         "one forward pass for the whole frame: {passes:?}"
     );
-    // It comes after the lighting pass and before reflections.
+    // It comes after the lighting pass.
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert!(at("forward") > at("lighting"));
+}
+
+#[test]
+fn reflections_are_added_before_the_see_through_surfaces_and_the_strands_are_drawn() {
+    let mut app = scene();
+    let mesh = mesh_of(&mut app);
+    let glass = app.registry.spawn((Material {
+        base_color: [1.0, 1.0, 1.0, 0.5],
+        ..Material::default()
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, -1.0]),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(glass),
+        },
+    ));
+    add_strands(&mut app, 10);
+    post_fx(&mut app).reflections = 1.0;
+    app.update();
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert!(
+        at("lighting") < at("ssr") && at("ssr_add") < at("behind_copy"),
+        "what the glass bends and covers already holds the reflections: {passes:?}"
+    );
+    assert!(
+        at("ssr_add") < at("forward") && at("ssr_add") < at("strands"),
+        "glass and strands are drawn over the reflections: {passes:?}"
+    );
 }
 
 #[test]

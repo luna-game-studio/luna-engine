@@ -5878,6 +5878,141 @@ impl Gpu {
             }
         });
 
+        // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
+        // into a buffer of its own, then add it. Two passes, so the reflection alone can be looked
+        // at (the debug view) and denoised later without touching the lit image. They are added
+        // before anything see-through is drawn, so glass and strands cover a reflection as they
+        // cover the surface that carries it, and the scene a distorting surface bends holds it.
+        let mut reflection_buffer = None;
+        let wants_reflections =
+            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
+        let hdr = if wants_reflections {
+            let found = g.create_texture(
+                "ssr",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            // The frame from here on, so it is made as `hdr` is: the forward pass and the strands
+            // draw into it, and a slot's passes find it as the HDR image.
+            let hdr_desc = targets[FrameTarget::Hdr as usize].unwrap().1;
+            let combined = g.create_texture("hdr_ssr", hdr_desc);
+            targets[FrameTarget::Hdr as usize] = Some((combined, hdr_desc));
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = hdr;
+            let binder_add = binder.clone();
+            let binder_resolve = binder.clone();
+            g.add_pass("ssr", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::StorageRead(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(normal, Access::Sampled(CS))
+                .texture(albedo, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
+                .texture(found, Access::StorageWrite(CS))
+                .buffer(lights, Access::StorageRead(CS))
+                .texture(sky_faces, Access::Sampled(CS))
+                .buffer(probes, Access::StorageRead(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    res.push(tex(ctx, depth)?);
+                    res.push(tex(ctx, normal)?);
+                    res.push(tex(ctx, albedo)?);
+                    res.push(tex(ctx, source)?);
+                    res.push(tex(ctx, found)?);
+                    res.push(BindingResource::whole(ctx.buffer(lights)));
+                    // Every mip: the roughness picks one per pixel, so a single-mip view will not do.
+                    res.push(BindingResource::TextureView(ctx.texture_view(
+                        sky_faces,
+                        ViewDimension::D2Array,
+                        TextureRange::ALL,
+                    )?));
+                    res.push(BindingResource::whole(ctx.buffer(probes)));
+                    ctx.push(Command::SetComputePipeline(p.ssr.1));
+                    binder.bind(ctx, p.ssr.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            // One sample per frame is noise until the frames are averaged: the resolve blends this
+            // frame's reflections with the last frame's, taken where this pixel's surface was.
+            let mut reflected = found;
+            if let Some(history) = state.reflections.as_ref()
+                && plan.fx_settings.reflection_temporal > 0.0
+                && let Some(map) = velocity
+            {
+                let desc = TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    history.size.0,
+                    history.size.1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                );
+                let (read, _) = history.images[history.read()];
+                let (written, _) = history.images[history.write()];
+                let past = g.import_texture(
+                    "ssr_history",
+                    read,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                let kept = g.import_texture(
+                    "ssr_history_out",
+                    written,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                g.add_pass("ssr_resolve", PassKind::Compute)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .texture(map, Access::Sampled(CS))
+                    .texture(found, Access::Sampled(CS))
+                    .texture(past, Access::Sampled(CS))
+                    .texture(kept, Access::StorageWrite(CS))
+                    .record(move |ctx| {
+                        let mut res = buffers(ctx, &[view]);
+                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                        res.push(tex(ctx, map)?);
+                        res.push(tex(ctx, found)?);
+                        res.push(tex(ctx, past)?);
+                        res.push(tex(ctx, kept)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
+                        binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    });
+                // What the resolve wrote is both the next frame's history and this frame's
+                // reflection.
+                reflected = kept;
+            }
+            g.add_pass("ssr_add", PassKind::Compute)
+                .texture(source, Access::Sampled(CS))
+                .texture(reflected, Access::Sampled(CS))
+                .texture(combined, Access::StorageWrite(CS))
+                .side_effect()
+                .record({
+                    move |ctx| {
+                        let mut res = buffers(ctx, &[]);
+                        res.push(tex(ctx, source)?);
+                        res.push(tex(ctx, reflected)?);
+                        res.push(tex(ctx, combined)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_add.1));
+                        binder_add.bind(ctx, p.ssr_add.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    }
+                });
+            reflection_buffer = Some(reflected);
+            combined
+        } else {
+            hdr
+        };
+
         // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
         // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
         // only transparent geometry; a frame whose materials are all opaque adds no pass at all.
@@ -6110,140 +6245,6 @@ impl Gpu {
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         let mut scene_hdr = hdr;
-        // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
-        // into a buffer of its own, then add it. Two passes, so the reflection alone can be looked
-        // at (the debug view) and denoised later without touching the lit image.
-        let mut reflection_buffer = None;
-        let wants_reflections =
-            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
-        if wants_reflections {
-            let found = g.create_texture(
-                "ssr",
-                TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    f.width,
-                    f.height,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                ),
-            );
-            let combined = g.create_texture(
-                "hdr_ssr",
-                TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    f.width,
-                    f.height,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                ),
-            );
-            let binder = binder.clone();
-            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
-            let source = scene_hdr;
-            let binder_add = binder.clone();
-            let binder_resolve = binder.clone();
-            g.add_pass("ssr", PassKind::Compute)
-                .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
-                .texture(depth, Access::Sampled(CS))
-                .texture(normal, Access::Sampled(CS))
-                .texture(albedo, Access::Sampled(CS))
-                .texture(source, Access::Sampled(CS))
-                .texture(found, Access::StorageWrite(CS))
-                .buffer(lights, Access::StorageRead(CS))
-                .texture(sky_faces, Access::Sampled(CS))
-                .buffer(probes, Access::StorageRead(CS))
-                .record(move |ctx| {
-                    let mut res = buffers(ctx, &[view]);
-                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                    res.push(tex(ctx, depth)?);
-                    res.push(tex(ctx, normal)?);
-                    res.push(tex(ctx, albedo)?);
-                    res.push(tex(ctx, source)?);
-                    res.push(tex(ctx, found)?);
-                    res.push(BindingResource::whole(ctx.buffer(lights)));
-                    // Every mip: the roughness picks one per pixel, so a single-mip view will not do.
-                    res.push(BindingResource::TextureView(ctx.texture_view(
-                        sky_faces,
-                        ViewDimension::D2Array,
-                        TextureRange::ALL,
-                    )?));
-                    res.push(BindingResource::whole(ctx.buffer(probes)));
-                    ctx.push(Command::SetComputePipeline(p.ssr.1));
-                    binder.bind(ctx, p.ssr.0, &res)?;
-                    ctx.push(Command::Dispatch { x, y, z: 1 });
-                    Ok(())
-                });
-            // One sample per frame is noise until the frames are averaged: the resolve blends this
-            // frame's reflections with the last frame's, taken where this pixel's surface was.
-            let mut reflected = found;
-            if let Some(history) = state.reflections.as_ref()
-                && plan.fx_settings.reflection_temporal > 0.0
-                && let Some(map) = velocity
-            {
-                let desc = TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    history.size.0,
-                    history.size.1,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                );
-                let (read, _) = history.images[history.read()];
-                let (written, _) = history.images[history.write()];
-                let past = g.import_texture(
-                    "ssr_history",
-                    read,
-                    desc,
-                    ResourceState::ShaderRead(CS),
-                    ResourceState::ShaderRead(CS),
-                );
-                let kept = g.import_texture(
-                    "ssr_history_out",
-                    written,
-                    desc,
-                    ResourceState::ShaderRead(CS),
-                    ResourceState::ShaderRead(CS),
-                );
-                g.add_pass("ssr_resolve", PassKind::Compute)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(fx_buffer, Access::StorageRead(CS))
-                    .texture(map, Access::Sampled(CS))
-                    .texture(found, Access::Sampled(CS))
-                    .texture(past, Access::Sampled(CS))
-                    .texture(kept, Access::StorageWrite(CS))
-                    .record(move |ctx| {
-                        let mut res = buffers(ctx, &[view]);
-                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                        res.push(tex(ctx, map)?);
-                        res.push(tex(ctx, found)?);
-                        res.push(tex(ctx, past)?);
-                        res.push(tex(ctx, kept)?);
-                        ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
-                        binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
-                        ctx.push(Command::Dispatch { x, y, z: 1 });
-                        Ok(())
-                    });
-                // What the resolve wrote is both the next frame's history and this frame's
-                // reflection.
-                reflected = kept;
-            }
-            g.add_pass("ssr_add", PassKind::Compute)
-                .texture(source, Access::Sampled(CS))
-                .texture(reflected, Access::Sampled(CS))
-                .texture(combined, Access::StorageWrite(CS))
-                .side_effect()
-                .record({
-                    move |ctx| {
-                        let mut res = buffers(ctx, &[]);
-                        res.push(tex(ctx, source)?);
-                        res.push(tex(ctx, reflected)?);
-                        res.push(tex(ctx, combined)?);
-                        ctx.push(Command::SetComputePipeline(p.ssr_add.1));
-                        binder_add.bind(ctx, p.ssr_add.0, &res)?;
-                        ctx.push(Command::Dispatch { x, y, z: 1 });
-                        Ok(())
-                    }
-                });
-            scene_hdr = combined;
-            reflection_buffer = Some(reflected);
-        }
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.

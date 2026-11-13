@@ -5100,6 +5100,92 @@ fn sheet_mesh() -> VgMesh {
     })
 }
 
+#[test]
+fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror ball, and between it and the eye a black pane that lets a tenth through. What
+        // the reflections add to the middle of the ball has to come through the pane as the ball
+        // itself does: a tenth of it. The frame is written without a tone curve and two stops
+        // down, so a pixel decodes to the light it stands for.
+        let middle = |reflections: f32, pane: bool| -> Option<f32> {
+            let mirror = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.05,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                mirror,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            if pane {
+                let mesh = spawn_mesh(&mut app.registry, &sheet_mesh());
+                let material = app.registry.spawn((Material {
+                    base_color: [0.0, 0.0, 0.0, 0.9],
+                    translucency: 0,
+                    ..Material::default()
+                },));
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 2.0]),
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(material),
+                    },
+                ));
+            }
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.reflection_roughness = 0.4;
+                fx.bloom_intensity = 0.0;
+                fx.tonemap = 2;
+                fx.exposure = -2.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            let patch = (SIZE / 2 - 4..SIZE / 2 + 4)
+                .flat_map(|y| (SIZE / 2 - 4..SIZE / 2 + 4).map(move |x| (x, y)));
+            let light = patch
+                .map(|(x, y)| {
+                    let c = f32::from(image.pixel(x, y)[1]) / 255.0;
+                    match c <= 0.04045 {
+                        true => c / 12.92,
+                        false => ((c + 0.055) / 1.055).powf(2.4),
+                    }
+                })
+                .sum::<f32>();
+            Some(light / 64.0)
+        };
+        let (Some(bare_off), Some(bare_on), Some(pane_off), Some(pane_on)) = (
+            middle(0.0, false),
+            middle(1.0, false),
+            middle(0.0, true),
+            middle(1.0, true),
+        ) else {
+            continue;
+        };
+        let (bare, through) = (bare_on - bare_off, pane_on - pane_off);
+        println!(
+            "{backend:?}: reflections add {bare:.4} to the bare mirror ({bare_off:.4} to \
+             {bare_on:.4}) and {through:.4} through the pane ({pane_off:.4} to {pane_on:.4})"
+        );
+        assert!(
+            bare > 0.03 && bare_on < 0.95,
+            "{backend:?}: the mirror reflects, inside the range the frame holds: {bare_off} to \
+             {bare_on}"
+        );
+        assert!(
+            through > 0.05 * bare && through < 0.2 * bare,
+            "{backend:?}: the pane lets a tenth of the reflection through, {through} of {bare}"
+        );
+    }
+}
+
 fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Option<App> {
     let glass = |r: f32, b: f32| Material {
         base_color: [r, 0.0, b, 0.8],
