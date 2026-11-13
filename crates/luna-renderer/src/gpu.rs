@@ -2908,7 +2908,11 @@ mod post_fx_block_tests {
         };
         // Limits given the other way round still bound the exposure.
         assert_eq!(at(&settings, 0.5), [-3.0, 4.0, 1.5, 5.0]);
-        assert_eq!(at(&settings, 0.0)[2..], [0.0; 2], "the first frame steps nowhere");
+        assert_eq!(
+            at(&settings, 0.0)[2..],
+            [0.0; 2],
+            "the first frame steps nowhere"
+        );
         // Off, the lane stays the same from frame to frame, so the block is not written again.
         let off = PostFxSettings {
             auto_exposure: 0.0,

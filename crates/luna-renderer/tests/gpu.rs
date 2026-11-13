@@ -4379,7 +4379,11 @@ fn eye_adaptation_puts_middle_grey_on_the_measured_mean() {
     for backend in backends() {
         // Middle grey needs no shift, twice as bright needs one stop less, and a frame bright
         // enough to ask for more than twelve stops less gets them.
-        for (level, wanted) in [(0.18, 0.0), (0.36, -1.0), (1000.0, (0.18f32 / 1000.0).log2())] {
+        for (level, wanted) in [
+            (0.18, 0.0),
+            (0.36, -1.0),
+            (1000.0, (0.18f32 / 1000.0).log2()),
+        ] {
             let Some(mut app) = grey_frame_adapting(backend, level, 200.0) else {
                 continue;
             };
@@ -4435,7 +4439,9 @@ fn eye_adaptation_stops_at_its_limits() {
                 app.update();
             }
             let ev = adapted_ev(&app, None).unwrap();
-            println!("{backend:?}: a frame of {level} between {min} and {max} EV adapts to {ev:.3}");
+            println!(
+                "{backend:?}: a frame of {level} between {min} and {max} EV adapts to {ev:.3}"
+            );
             assert!(
                 (ev - wanted).abs() < 0.01,
                 "{backend:?}: a frame of {level} stops at {wanted} EV, got {ev}"
@@ -4498,10 +4504,8 @@ fn a_view_into_a_texture_adapts_to_its_own_frame() {
             active: 1,
             target,
         };
-        app.registry.spawn((
-            Transform::from_translation([0.0, 0.0, 1.2]),
-            camera(None),
-        ));
+        app.registry
+            .spawn((Transform::from_translation([0.0, 0.0, 1.2]), camera(None)));
         let target = app.registry.spawn((GpuTexture {
             width: SIZE / 2,
             height: SIZE / 2,
@@ -4560,7 +4564,11 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
         }
         let s = stats(&mut app);
         assert_eq!(s["post_fx"]["auto_exposure"], json!(0.0), "{backend:?}");
-        assert_eq!(adapted_ev(&app, None), None, "{backend:?}: nothing measured");
+        assert_eq!(
+            adapted_ev(&app, None),
+            None,
+            "{backend:?}: nothing measured"
+        );
     }
 }
 
