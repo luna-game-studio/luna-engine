@@ -458,7 +458,8 @@ fn the_target_exposure_stays_between_its_limits() {
 
 #[test]
 fn adaptation_uses_the_speed_of_the_direction_it_travels() {
-    // Ten stops of dark-to-bright in a tenth of a second at speed 10 covers 1 - e^-1 of the way.
+    // Two stops up, as a scene that got darker asks for: a tenth of a second at speed 10 covers
+    // 1 - e^-1 of the way.
     let up = adapt_exposure(0.0, 2.0, 10.0, 1.0, 0.1);
     assert!((up - 2.0 * (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{up}");
     // The other way uses the other speed: the same step at speed 1 covers far less.

@@ -2613,39 +2613,19 @@ fn the_sky_brightens_around_the_sun() {
 fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A very dim sun: the frame is dark until the eye adapts to it.
-        let dim = |app: &mut App| {
-            let mut lamps = vec![];
-            let mut query = app
-                .registry
-                .query::<(luna_ecs::Entity, &DirectionalLight)>();
-            query.for_each(&mut app.registry, |(e, _)| lamps.push(e));
-            for e in lamps {
-                app.registry
-                    .get_mut::<DirectionalLight>(e)
-                    .unwrap()
-                    .illuminance = 0.05;
-            }
-        };
-        let Some(mut steady) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+        // A frame far darker than middle grey. The sky would not do: it fills most of this scene
+        // and is brighter than middle grey whatever the sun is set to.
+        let Some(mut steady) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        dim(&mut steady);
+        set_fx(&mut steady, |fx| fx.auto_exposure = 0);
         steady.update();
         let fixed = frame(&mut steady);
 
-        let Some(mut adapting) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+        // Fast, so a handful of frames is enough in a test.
+        let Some(mut adapting) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        dim(&mut adapting);
-        set_fx(&mut adapting, |fx| {
-            fx.auto_exposure = 1;
-            // Fast, so a handful of frames is enough in a test.
-            fx.adapt_up = 200.0;
-            fx.adapt_down = 200.0;
-            fx.exposure_min = -8.0;
-            fx.exposure_max = 8.0;
-        });
         let mut ev = 0.0;
         for _ in 0..40 {
             adapting.update();
@@ -2661,6 +2641,79 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
         assert!(
             luminance(b) > luminance(a) + 40,
             "{backend:?}: adaptation brightens the dark scene: {a:?} -> {b:?}"
+        );
+    }
+}
+
+/// A scene whose whole HDR image is the grey `level`, adapting to it.
+fn grey_frame_adapting(backend: Backend, level: f32, speed: f32) -> Option<App> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    let grey = format!(
+        "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+    return vec4f(vec3f({level}) + textureLoad(hdr, vec2i(p.xy), 0).rgb * 0.0, 1.0);
+}}"
+    );
+    slot_pass(
+        &mut app,
+        Slot::PostProcess,
+        RenderPass::FULLSCREEN,
+        &grey,
+        &[Binding::Target(FrameTarget::Hdr)],
+    );
+    set_fx(&mut app, |fx| {
+        fx.auto_exposure = 1;
+        fx.adapt_up = speed;
+        fx.adapt_down = speed;
+        fx.exposure_min = -8.0;
+        fx.exposure_max = 8.0;
+    });
+    Some(app)
+}
+
+#[test]
+fn eye_adaptation_puts_middle_grey_on_the_measured_mean() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Middle grey needs no shift, and twice as bright needs one stop less.
+        for (level, wanted) in [(0.18, 0.0), (0.36, -1.0)] {
+            let Some(mut app) = grey_frame_adapting(backend, level, 200.0) else {
+                continue;
+            };
+            let mut ev = 0.0;
+            for _ in 0..40 {
+                app.update();
+                ev = stats(&mut app)["exposure_ev"].as_f64().unwrap();
+            }
+            println!("{backend:?}: a frame of {level} adapts to {ev:.3} EV");
+            assert!(
+                (ev - wanted).abs() < 0.25,
+                "{backend:?}: a frame of {level} asks for {wanted} EV, got {ev}"
+            );
+        }
+    }
+}
+
+#[test]
+fn eye_adaptation_starts_at_its_first_measurement() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Speeds this slow would take minutes to cover a stop: the first measurement is where the
+        // adaptation starts, not something it creeps towards from zero.
+        let Some(mut app) = grey_frame_adapting(backend, 0.72, 0.001) else {
+            continue;
+        };
+        let mut ev = 0.0;
+        for _ in 0..40 {
+            app.update();
+            ev = stats(&mut app)["exposure_ev"].as_f64().unwrap();
+        }
+        println!("{backend:?}: a frame of 0.72 starts at {ev:.3} EV");
+        assert!(
+            (ev + 2.0).abs() < 0.25,
+            "{backend:?}: four times middle grey starts two stops down, got {ev}"
         );
     }
 }

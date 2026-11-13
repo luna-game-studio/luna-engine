@@ -1033,14 +1033,17 @@ impl ViewState {
     }
 }
 
-/// Eye adaptation: the exposure shift in EV the renderer applies, stepped toward what the main
-/// view's luminance asks for as measurements arrive some frames later.
+/// Eye adaptation: the exposure shift in EV the renderer applies, stepped every frame toward what
+/// the main view's luminance last asked for; measurements arrive some frames after their frame.
 #[derive(Default)]
 struct Exposure {
-    /// The adapted shift, in EV.
+    /// The adapted shift, in EV. Only the main view is measured and only it renders with this:
+    /// a view into a texture gets no shift.
     ev: f32,
     /// The newest average luminance that arrived.
     measured: Option<f32>,
+    /// Whether a measurement has been stepped toward yet.
+    adapting: bool,
     /// Reads on their way back.
     reads: std::collections::VecDeque<PendingRead>,
     /// When the last step ran, for the elapsed time.
@@ -1050,18 +1053,23 @@ struct Exposure {
 }
 
 impl Exposure {
-    /// Takes the measurement that arrived, if any, and steps the adaptation over the time since
-    /// the last frame.
+    /// Steps the adaptation toward the newest measurement over the time since the last frame.
     fn step(&mut self, now: luna_platform::Instant) {
         let dt = self
             .last
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
         self.last = Some(now);
-        let Some(average) = self.measured.take() else {
+        let Some(average) = self.measured else {
             return;
         };
         let s = &self.settings;
         let target = crate::post_fx::target_exposure(average, s.exposure_min, s.exposure_max);
+        // The first measurement is where the adaptation starts: there is no earlier light to
+        // have adapted to.
+        if !self.adapting {
+            self.adapting = true;
+            self.ev = target;
+        }
         self.ev = crate::post_fx::adapt_exposure(self.ev, target, s.adapt_up, s.adapt_down, dt);
     }
 
@@ -1087,6 +1095,28 @@ impl Exposure {
         if let Ok(read) = device.read_buffer_async(buffer, 0, 8) {
             self.reads.push_back(read);
         }
+    }
+}
+
+#[cfg(test)]
+mod exposure_tests {
+    use super::*;
+
+    #[test]
+    fn adaptation_keeps_moving_on_frames_that_bring_no_measurement() {
+        let mut exposure = Exposure::default();
+        let start = luna_platform::Instant::now();
+        let frame = std::time::Duration::from_millis(16);
+        exposure.measured = Some(0.18);
+        exposure.step(start);
+        // The scene gets four times brighter: two stops down, a few frames away.
+        exposure.measured = Some(0.72);
+        exposure.step(start + frame);
+        let first = exposure.ev;
+        assert!(first < 0.0 && first > -2.0, "{first}");
+        // Measurements arrive some frames apart; the frames between still move.
+        exposure.step(start + frame * 2);
+        assert!(exposure.ev < first, "{} after {first}", exposure.ev);
     }
 }
 

@@ -631,8 +631,8 @@ pub fn target_exposure(average: f32, min_ev: f32, max_ev: f32) -> f32 {
 }
 
 /// One step of eye adaptation from `current` toward `target`: an exponential approach that uses
-/// `up` as its speed when the image got brighter and `down` when it got darker, `dt` seconds
-/// after the last step.
+/// `up` as its speed while the exposure rises (the scene got darker) and `down` while it falls
+/// (the scene got brighter), `dt` seconds after the last step.
 pub fn adapt_exposure(current: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
     let speed = if target > current { up } else { down };
     let step = 1.0 - (-dt.max(0.0) * speed.max(0.0)).exp();

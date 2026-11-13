@@ -2248,7 +2248,7 @@ const EXPOSURE_MEASURE: &str = r#"
 
 // One invocation per 8 x 8 block: it averages the block's luminance into a fixed-point sum and
 // counts one sample, so a frame's mean arrives in two words the CPU can read back.
-@compute @workgroup_size(8, 8, 1)
+@compute @workgroup_size(1, 1, 1)
 fn main(@builtin(workgroup_id) block: vec3u) {
     let size = vec2i(textureDimensions(hdr));
     let base = vec2i(block.xy) * 8;
@@ -2260,15 +2260,16 @@ fn main(@builtin(workgroup_id) block: vec3u) {
             if p.x >= size.x || p.y >= size.y {
                 continue;
             }
-            // Clamped so a single firefly cannot swamp the fixed-point sum.
-            sum += min(luminance(textureLoad(hdr, p, 0).rgb), 64.0);
+            // Clamped so a single firefly cannot swamp the mean, and so the fixed-point sum of a
+            // 4K frame full of them still fits its word.
+            sum += min(luminance(textureLoad(hdr, p, 0).rgb), 16.0);
             count += 1u;
         }
     }
     if count > 0u {
         let average = sum / f32(count);
         atomicAdd(&measured[0], u32(average * 1024.0));
-        atomicAdd(&measured[1], count);
+        atomicAdd(&measured[1], 1u);
     }
 }
 "#;
