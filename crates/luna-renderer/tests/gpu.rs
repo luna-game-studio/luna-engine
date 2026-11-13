@@ -1520,7 +1520,9 @@ fn a_spot_light_lights_a_strand_only_inside_its_cone() {
         ) else {
             continue;
         };
-        println!("{backend:?}: strand with no spot {none:?}, spot aimed away {away:?}, at it {at:?}");
+        println!(
+            "{backend:?}: strand with no spot {none:?}, spot aimed away {away:?}, at it {at:?}"
+        );
         assert!(
             luminance(at) > luminance(none) + 30,
             "{backend:?}: a spot aimed at the strand lights it, {at:?} against {none:?}"

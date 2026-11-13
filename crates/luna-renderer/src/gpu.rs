@@ -2523,8 +2523,8 @@ const SPOT_SHADOW_PASS_NAME_CULL: &str = "spot_shadow_2";
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
 /// instead of every light in the frame.
 pub(crate) const LIGHT_TILES: u32 = 16;
-/// Depth slices each tile is cut into. A light far behind a surface in the same tile is still
-/// visited without them, which is half of what Flax's clusters save.
+/// Depth slices each tile is cut into. Without them a light far behind a surface in the same tile
+/// is still visited.
 pub(crate) const LIGHT_SLICES: u32 = 8;
 /// The most lights one cluster may hold. A cluster with more falls back to walking every light,
 /// which is what a frame did before there was a grid, rather than dropping one.
@@ -6917,8 +6917,14 @@ mod light_grid_tests {
         assert_eq!((light_slice(0.5), light_slice(3.0)), (0, 1));
         let grid = LightGrid::assign(&[sun, around], clip());
         let first = (LIGHT_TILES * LIGHT_TILES) as usize;
-        assert!(grid.counts[..first].iter().all(|&n| n == 2), "the slice it reaches");
-        assert!(grid.counts[first..].iter().all(|&n| n == 1), "the slices past it");
+        assert!(
+            grid.counts[..first].iter().all(|&n| n == 2),
+            "the slice it reaches"
+        );
+        assert!(
+            grid.counts[first..].iter().all(|&n| n == 1),
+            "the slices past it"
+        );
     }
 
     #[test]

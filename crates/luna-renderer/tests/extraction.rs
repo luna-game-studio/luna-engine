@@ -175,7 +175,10 @@ fn a_hidden_directional_light_is_not_drawn() {
     app.update();
     app.update();
     assert_eq!(stats(&mut app)["lights"], 3);
-    app.registry.get_mut::<luna_scene::Visibility>(sun).unwrap().visible = true;
+    app.registry
+        .get_mut::<luna_scene::Visibility>(sun)
+        .unwrap()
+        .visible = true;
     app.update();
     app.update();
     assert_eq!(stats(&mut app)["lights"], 4);
