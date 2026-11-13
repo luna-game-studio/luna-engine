@@ -29,6 +29,13 @@ Builds and tests run on the build machine, never on this one: it has the GPU and
     tools/remote.sh cargo clippy --workspace --all-targets
     tools/remote.sh                    # a shell on the build machine
 
+A second checkout (a worktree) builds in its own directory there, so the two never mix:
+
+    LUNA_BUILD_DIR=luna-build/<name> tools/remote.sh cargo test -p luna-ecs
+
+The script copies the checkout it lives in from whatever directory it is started in, and two
+runs into one directory take turns.
+
 Login is by SSH key, so no password is kept in this repository. The copy goes one way only:
 `target/` is excluded and stays on the build machine, never copied back. Settings that belong
 to that machine's drivers live in `~/luna-build/env.sh` there, sourced before every command.
