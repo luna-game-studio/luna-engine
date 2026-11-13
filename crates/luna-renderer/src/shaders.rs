@@ -3068,13 +3068,15 @@ fn kelvin_rgb(temp: f32) -> vec3f {
     return clamp(vec3f(r, g, b), vec3f(0.0), vec3f(255.0)) / 255.0;
 }
 
-// The white point the image is shown at: a lower temperature warms it and a higher one cools it,
-// and the tint leans it green against magenta. Dividing by the default's own colour makes 6500 K
-// with no tint multiply by exactly one, so the neutral setting is not a near miss.
+// The white the image is balanced for, as the setting is in Flax and Unreal: the colour of the
+// light that should come out white. Balancing for a hotter, bluer light warms the image, for a
+// cooler one cools it, and for a greener one (a positive tint) leans it magenta. The default's own
+// colour over itself makes 6500 K with no tint multiply by exactly one, so the neutral setting is
+// not a near miss. Below 2000 K the fit has no blue left to divide by.
 fn white_balance() -> vec3f {
-    let white = kelvin_rgb(clamp(post.white.x, 1000.0, 40000.0)) / kelvin_rgb(6500.0);
     let tint = clamp(post.white.y, -1.0, 1.0);
-    return white * vec3f(1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint);
+    let white = kelvin_rgb(clamp(post.white.x, 2000.0, 40000.0)) * vec3f(1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint);
+    return kelvin_rgb(6500.0) / white;
 }
 
 fn grade(c: vec3f) -> vec3f {

@@ -290,9 +290,13 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   while the first directional light is in the frame and its pixel is sky: the lighting pass
   writes alpha 0 for sky and 1 for geometry, and every pass between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve) carries that alpha through.
-- **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral) and `white_tint` (−1
-  magenta to 1 green) multiply the exposed image before grading by a blackbody fit of the
-  temperature divided by its own value at 6500 K, so the neutral setting multiplies by exactly one.
+- **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral, from 2000) and
+  `white_tint` (−1 to 1) are the white the image is balanced for: the colour of the light that
+  should come out white, which is what the two settings of these names are in Flax and Unreal.
+  The exposed image is multiplied before grading by a blackbody fit's value at 6500 K divided by
+  its value at `white_temp`, the latter leaned green by a positive tint, so a higher temperature
+  warms the image, a positive tint leans it magenta, and the neutral setting multiplies by
+  exactly one. It is an RGB gain, not a chromatic adaptation through a cone space.
 - **Render scale and where the scale-up happens.** `RenderSettings::render_scale` (0.05 to 1) is
   the fraction of the target's size the frame is drawn at; the target keeps its own size, so a
   scale below one is what makes an upscale necessary. The seam is the tonemap's output: every pass

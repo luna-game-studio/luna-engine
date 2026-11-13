@@ -442,10 +442,12 @@ component! {
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
         pub lens_flare: f32,
-        // The temperature the image is shown at, in kelvin. 6500 is the neutral white a scene is
-        // lit and graded against; a lower value warms the image and a higher one cools it.
+        // The white the image is balanced for, in kelvin, as the setting of this name is in Flax
+        // and Unreal: the temperature of the light that should come out white. 6500 is neutral; a
+        // higher value warms the image and a lower one cools it, from 2000 up.
         pub white_temp: f32,
-        // How far the white point leans green (positive) or magenta (negative), from -1 to 1.
+        // How far that white leans green (positive) or magenta (negative), from -1 to 1: balancing
+        // for a greener light leans the image magenta.
         pub white_tint: f32,
     }
 }

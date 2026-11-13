@@ -2296,7 +2296,7 @@ impl PostFxGpu {
                 TAA_HISTORY,
             ],
             white: [
-                look.white[0].clamp(1000.0, 40000.0),
+                look.white[0].clamp(2000.0, 40000.0),
                 look.white[1].clamp(-1.0, 1.0),
                 // Apart from the artist's exposure: the bloom's threshold is a level of the
                 // adapted scene, so this one is applied before it and that one after.
