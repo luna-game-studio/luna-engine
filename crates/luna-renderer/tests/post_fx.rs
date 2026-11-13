@@ -153,7 +153,10 @@ fn a_default_volume_fades_in_over_the_last_meter_outside_its_box() {
     );
     assert_eq!(post_fx_at(&mut registry, [9.0, 0.0, 0.0]).0.saturation, 0.0);
     // Half a meter outside: half the weight.
-    assert_eq!(post_fx_at(&mut registry, [10.5, 0.0, 0.0]).0.saturation, 0.5);
+    assert_eq!(
+        post_fx_at(&mut registry, [10.5, 0.0, 0.0]).0.saturation,
+        0.5
+    );
     // Two meters outside it is not reached at all.
     let outside = post_fx_at(&mut registry, [12.0, 0.0, 0.0]);
     assert_eq!(outside.0.saturation, 1.0);

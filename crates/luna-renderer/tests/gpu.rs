@@ -1436,7 +1436,12 @@ fn a_debug_line_sits_in_the_same_place_when_the_frame_is_drawn_at_half_size() {
             // A level red line above the middle and an upright green one left of it, both tested
             // against the scene's depth.
             overlay(&mut app, |_, d| {
-                d.line(Vec3::new(-1.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 0.0), RED, true);
+                d.line(
+                    Vec3::new(-1.0, 0.5, 0.0),
+                    Vec3::new(1.0, 0.5, 0.0),
+                    RED,
+                    true,
+                );
                 d.line(
                     Vec3::new(-0.6, -1.0, 0.0),
                     Vec3::new(-0.6, 1.0, 0.0),
@@ -1474,7 +1479,10 @@ fn a_debug_line_sits_in_the_same_place_when_the_frame_is_drawn_at_half_size() {
         );
         // Three meters off, half a meter up and 0.6 to the left.
         let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
-        let (row, column) = (SIZE as f32 / 2.0 - 0.5 * scale, SIZE as f32 / 2.0 - 0.6 * scale);
+        let (row, column) = (
+            SIZE as f32 / 2.0 - 0.5 * scale,
+            SIZE as f32 / 2.0 - 0.6 * scale,
+        );
         for (size, at) in [("full", a), ("half", b)] {
             // A pixel of the frame drawn at half size is two of the image's.
             assert!(
@@ -2182,7 +2190,9 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
         let (Some(plain), Some(inside)) = (shown(false), shown(true)) else {
             continue;
         };
-        println!("{backend:?}: the target view shows the ball as {plain:?}, and {inside:?} in the volume");
+        println!(
+            "{backend:?}: the target view shows the ball as {plain:?}, and {inside:?} in the volume"
+        );
         assert!(
             plain[0] > plain[1] + 40,
             "{backend:?}: the ball is red: {plain:?}"
@@ -2966,7 +2976,9 @@ fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue(
         // Sharpening steepens the ball's edge in every channel, the two the aberration reads
         // apart included.
         let red = (0..SIZE * SIZE)
-            .filter(|i| split.pixel(i % SIZE, i / SIZE)[0] != split_sharp.pixel(i % SIZE, i / SIZE)[0])
+            .filter(|i| {
+                split.pixel(i % SIZE, i / SIZE)[0] != split_sharp.pixel(i % SIZE, i / SIZE)[0]
+            })
             .count();
         println!("{backend:?}: sharpening moves the red of {red} pixels under aberration");
         assert!(
@@ -5718,7 +5730,10 @@ fn a_lens_flare_is_ghosts_on_the_line_from_the_sun_through_the_middle_of_the_fra
             off.pixel(SIZE / 2, SIZE / 8),
             on.pixel(SIZE / 2, SIZE / 8)
         );
-        assert!(moved > 100, "{backend:?}: no ghost is drawn, {moved} pixels");
+        assert!(
+            moved > 100,
+            "{backend:?}: no ghost is drawn, {moved} pixels"
+        );
         assert!(
             moved < SIZE * SIZE / 2,
             "{backend:?}: the flare is a brightening of the frame, {moved} pixels"
@@ -6828,13 +6843,20 @@ fn a_data_view_is_not_sharpened_and_scales_up_without_mixing_its_values() {
         for y in (0..SIZE).step_by(2) {
             for x in (0..SIZE).step_by(2) {
                 let block = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
-                mixed += block.iter().any(|&(bx, by)| half.pixel(bx, by) != half.pixel(x, y)) as u32;
+                mixed += block
+                    .iter()
+                    .any(|&(bx, by)| half.pixel(bx, by) != half.pixel(x, y))
+                    as u32;
             }
         }
         // And the view still shows the ball against the sky.
-        let colours: std::collections::BTreeSet<[u8; 4]> =
-            (0..SIZE * SIZE).map(|i| half.pixel(i % SIZE, i / SIZE)).collect();
-        println!("{backend:?}: {mixed} blocks hold a mixed colour, {} colours in all", colours.len());
+        let colours: std::collections::BTreeSet<[u8; 4]> = (0..SIZE * SIZE)
+            .map(|i| half.pixel(i % SIZE, i / SIZE))
+            .collect();
+        println!(
+            "{backend:?}: {mixed} blocks hold a mixed colour, {} colours in all",
+            colours.len()
+        );
         assert!(colours.len() > 1, "{backend:?}: {colours:?}");
         assert_eq!(mixed, 0, "{backend:?}: the scale-up mixed cluster colours");
     }

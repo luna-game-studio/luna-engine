@@ -1091,13 +1091,8 @@ impl Exposure {
             self.adapting = true;
             self.ev = target;
         }
-        self.ev = crate::post_fx::adapt_exposure(
-            self.ev,
-            target,
-            s.adapt_to_bright,
-            s.adapt_to_dark,
-            dt,
-        );
+        self.ev =
+            crate::post_fx::adapt_exposure(self.ev, target, s.adapt_to_bright, s.adapt_to_dark, dt);
     }
 
     /// Takes the reads that arrived.
@@ -2301,12 +2296,7 @@ impl PostFxGpu {
             midtones: ranges[1],
             midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
             highlights: ranges[2],
-            highlights_start: [
-                offsets[2],
-                s.highlights_min.clamp(0.0, 1.0),
-                0.0,
-                0.0,
-            ],
+            highlights_start: [offsets[2], s.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
             dof_blur_range: [
                 s.dof_focus.max(0.0),
                 s.dof_range.max(1e-3),
