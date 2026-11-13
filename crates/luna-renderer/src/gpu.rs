@@ -2695,12 +2695,11 @@ fn sorted<C: luna_ecs::Component>(
     all
 }
 
-/// One material texture resident in the VRAM cache: its GPU objects (bindless only), its texture
-/// index (the material array's layer on the portable path), and its mip chain in the RAM cache.
+/// One material texture resident in the VRAM cache: its GPU objects (bindless only) and its
+/// texture index (the material array's layer on the portable path).
 struct TextureGpu {
     texture: Option<(TextureHandle, TextureViewHandle)>,
     slot: u32,
-    ram: ResourceRef,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -3183,6 +3182,9 @@ impl Gpu {
         let mut any = !self.bindless() && self.material_array.is_none();
         let ram = luna_resource::ram(registry);
         for e in changed {
+            // The texels changed, or are gone: a cached mip chain of the old ones must not be
+            // reused, whether or not the texture is on the GPU now.
+            Self::forget_ram(&ram, e);
             if render_target(registry, e) {
                 // Drawn on the GPU: bound or copied into its layer every frame.
                 if self.texture_slots.get(e).is_none() {
@@ -3194,9 +3196,7 @@ impl Gpu {
             let texels = texels(registry, e, blob);
             let resident = self.texture_slots.get(e).is_some() || self.textures.find(&e).is_some();
             if resident {
-                self.free_texture(e, &ram)?;
-                // The blob changed: a cached mip chain of the old texels must not be reused.
-                Self::forget_ram(&ram, e);
+                self.free_texture(e)?;
                 any = true;
             }
             let Some((width, height, rgba)) = texels else {
@@ -3208,8 +3208,10 @@ impl Gpu {
         Ok(any)
     }
 
-    /// Uploads texture `e` and inserts it into the resource cache, pinning its flattened mip
-    /// chain in the RAM cache when `luna.resource` is loaded. The entity must have no slot yet.
+    /// Uploads texture `e` and inserts it into the resource cache, leaving its flattened mip
+    /// chain in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's budget
+    /// and idle time decide how long a later upload can skip making the chain again. The entity
+    /// must have no slot yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
         e: Entity,
@@ -3219,9 +3221,25 @@ impl Gpu {
         ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         let slot = self.texture_slots.insert(e);
+        let uploaded = self.upload_texture_at(slot, e, width, height, rgba, ram);
+        if uploaded.is_err() {
+            // A texture that is not on the GPU holds no index for a material row to point at.
+            self.texture_slots.remove(e);
+        }
+        uploaded
+    }
+
+    fn upload_texture_at(
+        &mut self,
+        slot: u32,
+        e: Entity,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
+    ) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms();
-        let mut ram_ref = luna_resource::ResourceRef::NONE;
         let mut flat: Option<Vec<u8>> = None;
         if let Some(store) = ram {
             let mut store = store.lock().unwrap();
@@ -3230,8 +3248,7 @@ impl Gpu {
                 && let Some(bytes) = store.get(r)
             {
                 flat = Some(bytes.clone());
-                ram_ref = r;
-                store.acquire(r, now);
+                store.touch(r, now);
             }
             if flat.is_none() {
                 let chain = mip_chain(width, height, rgba);
@@ -3240,9 +3257,7 @@ impl Gpu {
                     bytes.extend_from_slice(level);
                 }
                 let len = bytes.len() as u64;
-                let r = store.insert(key, bytes.clone(), len, now);
-                store.acquire(r, now);
-                ram_ref = r;
+                store.insert(key, bytes.clone(), len, now);
                 flat = Some(bytes);
             }
         }
@@ -3298,11 +3313,7 @@ impl Gpu {
         };
         self.textures.insert(
             e,
-            TextureGpu {
-                texture,
-                slot,
-                ram: ram_ref,
-            },
+            TextureGpu { texture, slot },
             bytes,
             now,
         );
@@ -3310,17 +3321,12 @@ impl Gpu {
         Ok(())
     }
 
-    /// Frees texture `e`: its GPU objects, slot, cache entry and RAM chain reference.
-    fn free_texture(
-        &mut self,
-        e: Entity,
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
-    ) -> Result<()> {
+    /// Frees texture `e`: its GPU objects, slot and cache entry.
+    fn free_texture(&mut self, e: Entity) -> Result<()> {
         self.texture_refs.remove(&e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
         {
-            Self::release_ram(ram, res.ram);
             if let Some((texture, view)) = res.texture {
                 self.device.wait_idle()?;
                 self.device.destroy(view)?;
@@ -3338,17 +3344,6 @@ impl Gpu {
     fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
         if let Some(store) = ram {
             store.lock().unwrap().remove_key(&e.to_bits());
-        }
-    }
-
-    fn release_ram(
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
-        r: luna_resource::ResourceRef,
-    ) {
-        if !r.is_none()
-            && let Some(store) = ram
-        {
-            store.lock().unwrap().release(r, luna_resource::now_ms());
         }
     }
 
@@ -3380,7 +3375,7 @@ impl Gpu {
                 continue;
             };
             if self.texture_slots.get(e).is_some() {
-                self.free_texture(e, ram)?;
+                self.free_texture(e)?;
             }
             self.upload_texture(e, width, height, rgba, ram)?;
             uploaded = true;
@@ -3432,10 +3427,8 @@ impl Gpu {
             return Ok(false);
         }
         self.texture_evicted += evicted.len() as u64;
-        let ram = luna_resource::ram(registry);
         let mut any = false;
         for luna_resource::Evicted { key: e, value, .. } in evicted {
-            Self::release_ram(&ram, value.ram);
             if let Some((texture, view)) = value.texture {
                 self.device.wait_idle()?;
                 self.device.destroy(view)?;

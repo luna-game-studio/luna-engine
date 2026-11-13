@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use luna_app::App;
 use luna_ecs::Entity;
-use luna_renderer::{Backend, Material, RendererConfig, RendererModule, Target, spawn_texture};
+use luna_renderer::{
+    Backend, Material, RENDERER, RendererConfig, RendererModule, Target, spawn_texture,
+};
 use luna_resource::{RESOURCE, ResourceModule, ResourceSettings};
 use luna_scene::SceneModule;
 use serde_json::{Value, json};
@@ -29,6 +31,16 @@ fn app() -> App {
         .unwrap()
         .idle_ms = 1;
     app
+}
+
+/// Turns idle eviction off, for a test that reads the RAM cache: a mip chain is not pinned
+/// there, so it would go a millisecond after its upload.
+fn no_idle_eviction(app: &mut App) {
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = 0;
 }
 
 fn texture(app: &mut App, width: u32, height: u32) -> Entity {
@@ -101,13 +113,76 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
 #[test]
 fn the_ram_chain_is_a_resource_too() {
     let mut app = app();
+    no_idle_eviction(&mut app);
     texture(&mut app, 4, 4);
     app.update();
     let s = app.invoke("resource.stats", json!({})).unwrap();
     // A 4 x 4 RGBA8 chain is 4*4*4 + 2*2*4 + 1*1*4 bytes.
     assert_eq!(s["ram"]["bytes"], 84, "{s}");
     assert_eq!(s["ram"]["entries"], 1);
-    assert_eq!(s["ram"]["pinned"], 1);
+    // Kept for the next upload, not held: the RAM policy decides how long.
+    assert_eq!(s["ram"]["pinned"], 0);
+}
+
+#[test]
+fn resident_textures_do_not_keep_the_ram_cache_over_its_budget() {
+    let mut app = app();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    {
+        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
+        settings.idle_ms = 0;
+        settings.ram_budget_mb = 1;
+    }
+    // Four 256 x 256 chains are 1,398,096 bytes.
+    for _ in 0..4 {
+        let tex = texture(&mut app, 256, 256);
+        material(&mut app, Some(tex));
+    }
+    app.update();
+    std::thread::sleep(Duration::from_millis(1_050));
+    app.update();
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    assert!(s["ram"]["bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
+    assert_eq!(stats(&mut app)["textures"], 4, "all still on the GPU");
+}
+
+#[test]
+fn unloading_the_renderer_leaves_nothing_pinned_in_the_ram_cache() {
+    let mut app = app();
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
+    app.update();
+    app.disable_module(RENDERER).unwrap();
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    assert_eq!(s["ram"]["pinned"], 0, "{s}");
+}
+
+#[test]
+fn a_chain_uploaded_long_after_the_resource_module_loaded_is_not_idle_at_once() {
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(ResourceModule::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    app.add_module(RendererModule::new(RendererConfig {
+        target: Target::Offscreen {
+            width: 8,
+            height: 8,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    }))
+    .unwrap();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = 250;
+    texture(&mut app, 4, 4);
+    app.update();
+    app.update();
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    assert_eq!(s["ram"]["entries"], 1, "{s}");
+    assert_eq!(s["ram"]["evicted"], 0, "{s}");
 }
 
 #[test]
@@ -207,6 +282,7 @@ fn the_budget_evicts_the_texture_let_go_longest_ago() {
 #[test]
 fn changed_texels_drop_the_cached_mip_chain() {
     let mut app = app();
+    no_idle_eviction(&mut app);
     let tex = texture(&mut app, 4, 4);
     let _mat = material(&mut app, Some(tex));
     app.update();
@@ -233,6 +309,53 @@ fn changed_texels_drop_the_cached_mip_chain() {
     let s = stats(&mut app);
     assert_eq!(s["texture_bytes"], 20);
     assert_eq!(s["texture_uploads"], 2);
+}
+
+#[test]
+fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
+    let mut app = app();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    {
+        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
+        settings.idle_ms = 0;
+        settings.vram_budget_mb = 1;
+    }
+    // Four pinned 256 x 256 textures keep the cache over 1 MiB, so the small one goes as soon
+    // as nothing names it.
+    const BIG: u64 = 349_524;
+    for _ in 0..4 {
+        let big = texture(&mut app, 256, 256);
+        material(&mut app, Some(big));
+    }
+    let tex = texture(&mut app, 4, 4);
+    let mat = material(&mut app, Some(tex));
+    app.update();
+    std::thread::sleep(Duration::from_millis(1_050));
+    app.update();
+    app.registry.despawn(mat);
+    std::thread::sleep(Duration::from_millis(1_050));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["texture_bytes"], 4 * BIG, "{s}");
+
+    // Its chain is still in RAM when the entity gets a 2 x 2 image.
+    let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
+    app.registry.insert(
+        tex,
+        (luna_renderer::Texture {
+            width: 2,
+            height: 2,
+        },),
+    );
+    app.registry.set_blob(tex, blob, vec![9; 16]);
+    app.update();
+
+    let s = stats(&mut app);
+    assert_eq!(s["error"], Value::Null, "{s}");
+    assert_eq!(s["texture_bytes"], 4 * BIG + 20, "{s}");
+    let s = app.invoke("resource.stats", json!({})).unwrap();
+    assert_eq!(s["ram"]["bytes"], 4 * BIG + 20, "{s}");
 }
 
 #[test]
