@@ -361,7 +361,7 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
 **Post FX Settings**:
-The block of post-process parameters one holder sets (bloom, exposure, tone mapping mode, grading, vignette), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution.
+The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, fog, shadows, indirect light, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. The mask is full, so a look setting added since is a `RenderSettings` field that no volume blends.
 _Avoid_: Post-process material, effects list
 
 **Post FX Volume**:
@@ -385,27 +385,37 @@ Where a pixel's surface was in the previous frame, as `current_ndc - previous_nd
 _Avoid_: Velocity buffer (in prose), optical flow
 
 **Ambient Occlusion**:
-How much of the hemisphere above a surface nearby geometry leaves open, measured in the lighting pass from the depth buffer within `ao_radius`. It multiplies indirect light only, so it can never darken a surface the sun reaches.
-_Avoid_: Contact shadow (that is the shadow map), SSAO (the technique, not the term)
+How much of the hemisphere above a surface nearby geometry leaves open, estimated inside the lighting pass from the depth buffer within `ao_radius`; geometry further in front of the surface than that radius does not count. It multiplies indirect light only, so it can never darken a surface the sun reaches.
+_Avoid_: Contact shadow (that is the shadow map), SSAO (the technique, not the term), AO pass (it has no pass of its own)
 
 **Indirect Light**:
-What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one hemisphere term tinted by the sky above and the atmosphere below, scaled by `sky_ambient`. Ambient occlusion multiplies it, and a prefiltered sky or a screen-space bounce would replace it.
+What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one term that mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, scaled by `sky_ambient`. A probe the surface stands in replaces it by how much of the probe there is, and ambient occlusion multiplies it.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Directional Shadow Map**:
-The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
+The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
 _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 
 **Cascade**:
-One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so a boundary never crawls as the camera moves.
+One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.
 _Avoid_: Shadow level, shadow stage
 
 **Decal**:
-A box in the world whose colour repaints the albedo of the surfaces inside it, applied in the lighting pass where the surface's position and normal are already in hand, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it.
-_Avoid_: Stamp, projector (nothing is projected; the box is tested per pixel)
+A box in the world whose colour repaints the albedo of the surfaces inside it, applied in the lighting pass where the surface's position and normal are already in hand, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it. Its mode says how it lands: mixing by the colour's alpha as paint does, adding, or multiplying what is under it.
+_Avoid_: Stamp, projector (nothing is projected; the box is tested per pixel), deferred texture
+
+**Probe**:
+A sphere carrying an environment, so the reflection and the indirect light of a surface inside it can be taken from it rather than from the sky.
+The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
+_Avoid_: Reflection capture, envmap, IBL probe
+
+**Prefiltered Sky**:
+The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.
+Indirect light reads that last mip around the surface's own normal, and a rough reflection whose ray leaves the frame reads the mip its roughness stands for.
+_Avoid_: Skybox, env cubemap, specular probe
 
 **Translucency**:
-How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes, and 1 for lit by every light and the sky, taking the sun's shadow and the point lights' falloff the way an opaque surface does.
+How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes; 1 for lit by the sun under its shadow, the point and spot lights and the sky; and 2 for lit and transmitting, where the sun also arrives through the surface from its far side. A material with an alpha cutoff is a cutout and not translucent: each fragment is either drawn opaque or dropped.
 _Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
 
 **Render Scale**:
@@ -413,7 +423,7 @@ The fraction of the target's own size a view is drawn at, with a filter pass aft
 _Avoid_: Resolution scaling, upscale factor
 
 **Eye Adaptation**:
-The shift in exposure a frame applies because its luminance differs from the value it is settling towards, read from a downsampled pass over the frame and eased over several frames rather than snapped.
+The shift in exposure a frame applies because its luminance differs from the value it is settling towards, measured as the mean luminance of the main view's frame and eased towards over time; only the first measurement is taken whole.
 _Avoid_: Auto exposure (Flax's name for the same thing; the engine says eye adaptation), tonemap exposure
 
 **Bloom**:
@@ -597,18 +607,3 @@ _Avoid_: Draw command, quad
 **Glyph Atlas**:
 A texture page holding rasterized glyphs (coverage, colour or MSDF) that text is drawn from.
 _Avoid_: Font texture, glyph cache
-
-**Decal**:
-A box that repaints the surfaces it covers, in the lighting pass where the world position and the normal already are.
-Its `Decal::mode` says how it lands: mixing by the colour's alpha as paint does, adding, or multiplying what is under it.
-_Avoid_: Projector, deferred texture
-
-**Probe**:
-A sphere carrying an environment, so a reflection can be taken from it rather than from the sky.
-The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
-_Avoid_: Reflection capture, envmap, IBL probe
-
-**Prefiltered Sky**:
-The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.
-Indirect light reads that last mip in the surface's own direction, and a reflection whose ray leaves the frame reads the mip its roughness stands for.
-_Avoid_: Skybox, env cubemap, specular probe
