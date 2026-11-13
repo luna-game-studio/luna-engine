@@ -308,7 +308,11 @@ impl SceneLights {
             Some((c, t)) => self.cameras.by_entity.insert(e, (t, c)),
             None => self.cameras.by_entity.remove(&e),
         };
-        let sun = registry.get::<DirectionalLight>(e).map(|l| {
+        let visible = registry
+            .get::<InheritedVisibility>(e)
+            .is_none_or(|v| v.visible);
+        let sun = registry.get::<DirectionalLight>(e).filter(|_| visible);
+        let sun = sun.map(|l| {
             let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
             LightGpu {
                 position: d.extend(0.0).to_array(),
@@ -319,9 +323,6 @@ impl SceneLights {
             }
         });
         self.lights.set((e, Kind::Sun), sun);
-        let visible = registry
-            .get::<InheritedVisibility>(e)
-            .is_none_or(|v| v.visible);
         let lamp = registry.get::<PointLight>(e).filter(|_| visible);
         let lamp = lamp.zip(pose()).map(|(l, t)| LightGpu {
             position: Vec3::from_array(t.translation).extend(1.0).to_array(),

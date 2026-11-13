@@ -251,6 +251,25 @@ fn spot_cone(light: Light, to_light: vec3f) -> f32 {
     return smoothstep(outer, inner, cos_angle);
 }
 
+// A point or spot light as a point in the world sees it.
+struct Arriving {
+    // the unit direction from the point towards the light
+    towards: vec3f,
+    // what arrives there, before the surface's own response; zero where the light does not reach
+    radiance: vec3f,
+}
+
+// The one rule every pass shades a point or spot light by: its intensity over the square of the
+// distance, inside a window that takes it to nothing at its range, times a spot's cone.
+fn local_light(light: Light, position: vec3f) -> Arriving {
+    let to_light = light.position.xyz - position;
+    let d2 = max(dot(to_light, to_light), 1e-4);
+    let range = light.color.w;
+    let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+    let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
+    return Arriving(to_light / sqrt(d2), radiance);
+}
+
 struct CounterValues {
     // visible cluster slots taken, reserved triangles, kept triangles, dropped clusters and
     // triangles, clusters culled by occlusion
@@ -1376,27 +1395,23 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
         let through = max(dot(-n, to_sun), 0.0);
         color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, -n);
     }
-    // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
-    // front of a window should show through it.
+    // Every other light, by the rule the lighting pass shades it by: a lamp in front of a window
+    // should show through it, and a second directional light lights glass as it lights a wall.
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
+        var towards = -normalize(light.position.xyz);
+        var radiance = light.color.rgb;
         if light.position.w == 0.0 {
-            continue;
+            // The first directional light is the sun, shaded above with its shadow.
+            if i == 0u {
+                continue;
+            }
+        } else {
+            let arriving = local_light(light, in.world);
+            towards = arriving.towards;
+            radiance = arriving.radiance;
         }
-        let to_light = light.position.xyz - in.world;
-        let d2 = max(dot(to_light, to_light), 1e-4);
-        let range = light.color.w;
-        let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-        let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
-        color += shade(
-            n,
-            v_dir,
-            to_light / sqrt(d2),
-            radiance,
-            base.rgb,
-            metal_rough.x,
-            metal_rough.y,
-        );
+        color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y);
     }
     return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
 }
@@ -1914,7 +1929,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
-    // by, which the light complexity view shows.
+    // by, which the light complexity view shows beside the ones the loop walked.
     var reaching = 0u;
     // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
     // light in the frame. A tile that could not list them all says so, and walking every light is
@@ -1933,20 +1948,15 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             reaching += 1u;
             color += visible * shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
         } else {
-            let to_light = light.position.xyz - position;
-            let d2 = max(dot(to_light, to_light), 1e-4);
-            let range = light.color.w;
-            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let cone = spot_cone(light, to_light);
+            let arriving = local_light(light, position);
             // A light whose range or cone does not cover this surface contributes nothing, and its
             // radiance is exactly zero, so the shading below is skipped rather than multiplied by
             // that zero: the BRDF is the most expensive thing this loop does.
-            if window <= 0.0 || cone <= 0.0 {
+            if all(arriving.radiance <= vec3f(0.0)) {
                 continue;
             }
             reaching += 1u;
-            let radiance = light.color.rgb * window * window / d2 * cone;
-            color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a)
+            color += shade(n, v, arriving.towards, arriving.radiance, am.rgb, am.a, nr.a)
                 * spot_visibility(position, n, i);
         }
     }
@@ -2016,13 +2026,16 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             color = lit;
         }
     }
-    // The count as a ramp, so a pixel no light reaches is black and a crowded one is white.
+    // Two counts: red is how many lights this pixel's loop walked, which is what it paid, and green
+    // how many of them reached it, which is what it is shaded by. A pixel that pays for lights that
+    // do not reach it is red; one shaded by every light it walked is yellow.
     if view.counts.z == 11u {
-        // Out of a fixed eight rather than out of the lights there are: a scene where every light
-        // reaches every pixel would otherwise read the same however many lights it has.
-        let level = clamp(f32(reaching) / 8.0, 0.0, 1.0);
-        color = vec3f(level * 2.0, level * 2.0 - 1.0, level * 2.0 - 2.0);
-        color = clamp(color, vec3f(0.0), vec3f(1.0));
+        // Out of twice what a cluster lists rather than out of the lights there are, so the counts
+        // read the same in every scene and a cluster too full to list its lights, which walks
+        // every one, stands above a full one.
+        let most = f32(2u * LIGHT_CAP);
+        let counts = vec2f(f32(light_count(run)), f32(reaching)) / most;
+        color = vec3f(clamp(counts, vec2f(0.0), vec2f(1.0)), 0.0);
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }
@@ -2176,7 +2189,9 @@ fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     // Depth grows away from the light, so the gradient is the way the light travels.
     let away = gradient / depth_per_meter;
     let texel = settings.z;
-    let cosine = clamp(abs(dot(n, away)), 0.15, 1.0);
+    // Held above a twentieth, not higher: nothing constant is added to the bias, so a higher
+    // floor leaves the last degrees before the light's horizon shadowing themselves.
+    let cosine = clamp(abs(dot(n, away)), 0.05, 1.0);
     let bias = (settings.w + 2.0 * texel / cosine) * depth_per_meter;
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
@@ -2256,7 +2271,20 @@ fn cascade_of(position: vec3f) -> Cascade {
     );
 }
 
+// The share of the first directional light reaching `position`. Shadows end where they are set to:
+// over the last tenth of the range they fade out, and past it nothing is tested, though the last
+// cascade's map reaches further than the range it was fitted to.
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let range = view.scene_shadow_split.w;
+    let left = (range - length(position - view.eye.xyz)) / (0.1 * range);
+    // Written this way round so a view with no range, where the division has no answer, is lit.
+    if !(left > 0.0) {
+        return 1.0;
+    }
+    return mix(1.0, cascaded_visibility(position, n), min(left, 1.0));
+}
+
+fn cascaded_visibility(position: vec3f, n: vec3f) -> f32 {
     let chosen = cascade_of(position);
     // A point its own cascade's map does not hold is answered by the next one that holds it, and
     // is lit only when none does.
@@ -4176,12 +4204,8 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
         if light.position.w == 0.0 {
             color += kajiya_kay(t, v, -normalize(light.position.xyz), light.color.rgb, albedo);
         } else {
-            let to_light = light.position.xyz - in.world;
-            let d2 = max(dot(to_light, to_light), 1e-4);
-            let range = light.color.w;
-            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let radiance = light.color.rgb * window * window / d2;
-            color += kajiya_kay(t, v, to_light / sqrt(d2), radiance, albedo);
+            let arriving = local_light(light, in.world);
+            color += kajiya_kay(t, v, arriving.towards, arriving.radiance, albedo);
         }
     }
     return vec4f(color, 1.0);
@@ -4445,8 +4469,11 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
         return 1.0;
     }
     let m = view.spot_shadow_from_world;
-    let texel = settings.z;
     let reach = max(settings.y, 0.001);
+    // A texel of the map is as wide as the cone is where the surface stands, so the offsets that
+    // keep the surface out of its own shadow are taken at its distance from the light: taken at
+    // the end of the range they would hide the shadow of anything thin and near.
+    let texel = settings.z * max((m * vec4f(position, 1.0)).w, 0.0);
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     // Behind the light there is no map to read.
     if p.w <= 0.0 {
@@ -4460,7 +4487,10 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     }
     // The map holds distance from the light divided by its reach, so compare on that scale.
     let distance = p.w / reach;
-    let bias = (settings.w + 2.0 * texel) / reach;
+    // As for the cascades, the offset a texel needs grows where the surface grazes the light.
+    let away = normalize(position - lights[light].position.xyz);
+    let cosine = clamp(abs(dot(n, away)), 0.05, 1.0);
+    let bias = (settings.w + 2.0 * texel / cosine) / reach;
     let f = uv * vec2f(size) - 0.5;
     let base = vec2i(floor(f)) - 1;
     let t = fract(f);
@@ -4553,40 +4583,9 @@ fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id)
 /// in the renderer because the shader source spells them.
 use crate::gpu::{LIGHT_CAP, LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
 
-/// The cluster grid, for the portable variant: two storage buffers at the bindings that variant's
-/// own kinds leave free. The bindless variant cannot take them -- its passes share one pipeline
-/// layout built once, and a pass cannot add a storage binding to it -- so it walks every light,
-/// which is the same shading and only the cost the grid exists to remove.
-fn light_grid(v: Variant, first: usize) -> String {
-    if v == Variant::Bindless {
-        return r#"
-const LIGHT_TILES: u32 = 16u;
-const LIGHT_CAP: u32 = 32u;
-const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
-
-// No grid here: the tile always says "every light".
-fn light_run(ndc: vec2f, distance: f32) -> vec2u {
-    return vec2u(0u, LIGHT_SENTINEL);
-}
-
-fn light_count(run: vec2u) -> u32 {
-    return view.counts.y;
-}
-
-fn light_at(run: vec2u, k: u32) -> u32 {
-    return k;
-}
-"#
-        .replace(
-            "LIGHT_TILES: u32 = 16u",
-            &format!("LIGHT_TILES: u32 = {LIGHT_TILES}u"),
-        )
-        .replace(
-            "LIGHT_CAP: u32 = 32u",
-            &format!("LIGHT_CAP: u32 = {LIGHT_CAP}u"),
-        );
-    }
-    let _ = v;
+/// The cluster grid of a lighting pass: two storage buffers at `first` and the binding after it,
+/// which are the two after everything else that pass binds.
+fn light_grid(first: usize) -> String {
     // Substituted rather than formatted, because the shader is full of braces.
     let source = r#"
 const LIGHT_TILES: u32 = @TILES@u;
@@ -4750,21 +4749,22 @@ pub(crate) fn resolve(v: Variant) -> Shader {
     shader.source += &material_fetch(v, 12);
     shader
 }
+/// A lighting pass's shader: its parts, then the light grid at `grid` and the binding after it.
+fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
+    let grid = light_grid(grid);
+    let mut parts = parts.to_vec();
+    parts.push(&grid);
+    variant(v, &parts)
+}
 pub(crate) fn lighting(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_PARTS);
-    shader.source += &light_grid(v, 11);
-    shader
+    lit(v, LIGHTING_PARTS, 11)
 }
 /// Lighting whose first directional light the debug shadow map can block.
 pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_SHADOWED_PARTS);
-    shader.source += &light_grid(v, 12);
-    shader
+    lit(v, LIGHTING_SHADOWED_PARTS, 12)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_SCENE_SHADOWED_PARTS);
-    shader.source += &light_grid(v, 16);
-    shader
+    lit(v, LIGHTING_SCENE_SHADOWED_PARTS, 16)
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)

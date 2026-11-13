@@ -118,7 +118,10 @@ component! {
 }
 
 component! {
-    /// Light arriving from infinitely far along `direction` (the way it travels).
+    /// Light arriving from infinitely far along `direction` (the way it travels), a world
+    /// direction. `color` times `illuminance` is what the light delivers to a surface facing it,
+    /// per unit of area: a white diffuse surface facing it reflects `illuminance` over pi. A glTF
+    /// light's lux are taken as `illuminance` unchanged.
     pub struct DirectionalLight {
         pub direction: [f32; 3],
         #[color(linear)]
@@ -129,6 +132,10 @@ component! {
 
 component! {
     /// Light emitted from the entity's `GlobalTransform` position, fading out at `range`.
+    /// `color` times `intensity` is what the lamp delivers to a surface facing it one meter away;
+    /// at distance `d` it is `intensity` over `d` squared, inside a window
+    /// `(1 - (d / range)^4)^2` that takes it to exactly zero at `range`. A glTF light's candela
+    /// are taken as `intensity` unchanged.
     pub struct PointLight {
         #[color(linear)]
         pub color: [f32; 3],
@@ -141,9 +148,9 @@ component! {
 component! {
     /// The same lamp as a [`PointLight`], but shining only inside a cone: `direction` is the way it
     /// travels in the entity's own axes, so the entity's rotation turns the cone, and
-    /// `outer_angle` is the half-angle of the cone in radians. The edge of the cone is
-    /// softened over the quarter of its cosine range nearest the edge, so it falls off rather than
-    /// cutting.
+    /// `outer_angle` is the half-angle of the cone in radians, at most a quarter turn. The edge
+    /// of the cone is softened over the quarter of its cosine range nearest the edge, so it falls
+    /// off rather than cutting. `intensity` and `range` are a [`PointLight`]'s, inside the cone.
     pub struct SpotLight {
         #[color(linear)]
         pub color: [f32; 3],
@@ -366,8 +373,9 @@ pub enum DebugView {
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
     Fog = 10,
-    /// How many lights reach each pixel, as a ramp from black through red and green to white: the
-    /// shading runs one loop over every light, so this is what a pixel pays for.
+    /// Two counts a pixel, each out of 32: red is how many lights its loop walks, which is what
+    /// the pixel pays for, and green how many of them reach it. Red without green is a light walked
+    /// for nothing.
     LightComplexity = 11,
 }
 

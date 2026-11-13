@@ -101,7 +101,7 @@ The effect families described below add passes around these eight. A frame with 
 | 8 `depth` | the reverse-Z depth as it is: brightest nearest the eye, black where nothing was drawn |
 | 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame, its coarsest on the right ("Sky, atmosphere and fog") |
 | 10 `fog` | with fog on, the fog's own radiance at each surface, before it is mixed into the colour |
-| 11 `light complexity` | how many lights reach the pixel, of the ones its light cluster lists, as a ramp from black through red to yellow at eight or more ("Lights") |
+| 11 `light complexity` | two counts, each out of 32: red is how many lights the pixel's loop walks, green how many of them reach it, so red without green is a light walked for nothing ("Lights") |
 
 The cascade, depth, fog and light complexity views are written by the *lighting* pass, not the tonemap: each needs the depth buffer, or the world position rebuilt from it, and the tonemap binds no depth. Cascades, depth and light complexity are data, so the tonemap shows them as written instead of tone mapping them.
 
@@ -149,7 +149,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 - **Module cache (R11-24).** `Renderer` (the `luna_rhi::Device`, the transient pool, the pipelines, every GPU buffer and what was uploaded from the Registry) is the module's cache: `RendererModule` owns it behind a `RendererHandle` (`Arc<Mutex<Option<Renderer>>>`, `with(|r| ..)`) that its render system and capabilities capture, so a frame takes no Registry lookup and takes nothing out of the Registry. Disabling the module drops it, which releases every GPU object; enabling builds an empty cache that the first frame fills from the Registry with one full pass over `Mesh`, `Texture` and `Material` entities and every instance (tested: after disable/enable the mesh and the instance are uploaded again and the LOD threshold set before is kept). While enabled, `luna_renderer::renderer_handle(registry)` finds the handle from the Registry (a `luna_app::ModuleCache` keyed by the Registry) for Rust code that reads frames back (tests, `ui.screenshot`; until R11-40 also GPU hair, which recorded on the renderer's device); `RendererModule::handle()` gives it before the module is added. The manifest lists the module's components and blobs as its contract and `check_module` passes. `RenderSettings` is a component on the `luna.renderer` singleton (inserted with defaults when missing) and read every frame, so `ecs.get` shows it and `ecs.set` changes the next frame like the `render.set_*` capabilities do.
 - **Pools.** Pool copies of `VgCluster`/`VgGroup`/`VgBvhNode` get global vertex, triangle, group, cluster and node offsets at upload, so shaders need no per-mesh offsets. Two pools are added at upload: `node_bounds` (per node, a mesh-space sphere around the cull spheres of every cluster below it, since node LOD spheres do not bound geometry) and `meshes` (`{ bounds, node_offset, level_count, position_min, position_extent, uv }` per mesh slot; `bounds` encloses every cluster cull sphere, the rest is the mesh's `VgQuantization`). Raster and material resolve decode vertices through their instance's mesh (`vertex_position`, `vertex_uv` in the prelude, on both shader variants). The CPU keeps per mesh slot its entity, its node and cluster counts, its tree height and its range in each pool, and the tallest tree of all meshes.
 - **Meshes as entities (R11-24).** The renderer follows the change logs of `Mesh` and the `mesh` blob (`src/assets.rs`). A logged entity frees its mesh slot and its pool ranges (first-fit free lists that merge neighbours; a free range at a pool's end shortens it), then, if it still holds `Mesh` and a valid blob, takes a free mesh slot and free ranges and writes only its own bytes with `write_buffer`. A pool whose buffer is too small grows to the next power of two by a `CopyBufferToBuffer` on the GPU (pool buffers carry `COPY_SRC`), so growing uploads nothing old. A blob that is not LVGM is logged as a warning and not drawn. When meshes come or go every instance is resolved again (marked shortcut), so instances of a despawned mesh stop drawing and instances spawned before their mesh start. `render.stats` reports `meshes`, `uploaded_meshes` and `uploaded_mesh_bytes` of the frame, and `mesh_pool_bytes` up to the last mesh in use (tested: a second sphere uploads exactly the first one's bytes and the pools hold twice them; after a mesh is despawned, its instance is no longer drawn and a mesh of the same size takes its place without growing the pools; an instance of a `Mesh` without a blob draws once the blob is set; on the GPU, the lit sphere re-added after a larger mesh grew the pools and a small mesh took the start of its freed ranges, so it lands at new offsets in grown pools, draws the same image, 0 pixels differing on wgpu, wgpu with binding arrays and Vulkan). Unchanged frames read empty logs and upload nothing.
-- **Extraction by change (R11-33).** What a frame uploads follows what changed in the Registry; `render.stats` reports the frame's `uploaded_bytes`, counted by the device (`luna_rhi::Device::uploaded_bytes`, every `write_buffer` and `write_texture`). Cameras and lights follow one set of change-log cursors on `Camera`, `DirectionalLight`, `PointLight`, `SpotLight`, `GlobalTransform`, `RenderTransform` and `InheritedVisibility` (`src/views.rs`): only logged entities are looked at, so a frame where 1000 instances move looks at those 1000 and finds no light among them. Lights live in a dense persistent buffer, one 48-byte entry per light, written only where an entry changed (a removed light's place takes the last one, writing two entries; a directional light, when there is one, stays at index 0, the one the debug shadow map darkens). Each view's uniform is computed every frame from the cached camera and written only when it differs from what the buffer holds; after a camera moves it is written twice (the second frame catches the previous clip-from-world up). Materials: each material entity owns a range of the materials buffer (itself, then its slot materials; index 0 is the default material) taken from a first-fit allocator; a changed material, or one listing a changed material as a slot, is evaluated again and only entries that differ are written. A material whose slot count changes moves, and every instance is resolved again; a change of the textures evaluates every material (marked shortcut) but still uploads only entries that differ. On the bindless path a pass's slot table is written only when it differs from what that table held last frame. So a steady frame uploads 0 bytes (tested on the null backend: 10 000 static instances, 100 point lights and a sun; moving one light uploads that light's entry and the view's light grid, which the portable path rebuilds ("Lights"), and not the other lights; editing one material uploads its 64-byte row; moving the camera uploads its view uniform and its light grid; lights come and go and a hidden point light is not counted).
+- **Extraction by change (R11-33).** What a frame uploads follows what changed in the Registry; `render.stats` reports the frame's `uploaded_bytes`, counted by the device (`luna_rhi::Device::uploaded_bytes`, every `write_buffer` and `write_texture`). Cameras and lights follow one set of change-log cursors on `Camera`, `DirectionalLight`, `PointLight`, `SpotLight`, `GlobalTransform`, `RenderTransform` and `InheritedVisibility` (`src/views.rs`): only logged entities are looked at, so a frame where 1000 instances move looks at those 1000 and finds no light among them. Lights live in a dense persistent buffer, one 48-byte entry per light, written only where an entry changed (a removed light's place takes the last one, writing two entries; a directional light, when there is one, stays at index 0, the one the debug shadow map darkens). Each view's uniform is computed every frame from the cached camera and written only when it differs from what the buffer holds; after a camera moves it is written twice (the second frame catches the previous clip-from-world up). Materials: each material entity owns a range of the materials buffer (itself, then its slot materials; index 0 is the default material) taken from a first-fit allocator; a changed material, or one listing a changed material as a slot, is evaluated again and only entries that differ are written. A material whose slot count changes moves, and every instance is resolved again; a change of the textures evaluates every material (marked shortcut) but still uploads only entries that differ. On the bindless path a pass's slot table is written only when it differs from what that table held last frame. So a steady frame uploads 0 bytes (tested on the null backend: 10 000 static instances, 100 point lights and a sun; moving one light uploads that light's entry and the view's light grid, which is rebuilt ("Lights"), and not the other lights; editing one material uploads its 64-byte row; moving the camera uploads its view uniform and its light grid; lights come and go and a hidden point or directional light is not counted).
 - **Several cameras (R11-33).** Every active camera renders: the first active camera (in entity order) without a `target` is the main camera and draws to the output as before; a camera whose `target` names a `GpuTexture` entity of format `RGBA8` with usage `RENDER_TARGET` renders a view of its own into that texture every frame, sized to the texture, with its own view uniform, cull counters, indirect arguments and HZB (occlusion culling against its own previous frame). Its transient lists (visible clusters and triangles at the configured budgets, queues, G-buffer at its size) are its own too, since the graph pool does not alias transients, so each target view costs another set of them. Offscreen UI roots and the material render-target copies (U3b) run once per frame before every view, so all views sample them; target views then run before the main view in the frame's graph, with the scene passes only (culling, raster, material resolve, lighting, tonemap): no debug overlay, strands, dynamic meshes, UI or slot passes. The texture is imported through the frame's GPU data imports, so a slot pass or a UI batch sampling it in the same frame reads the finished view; it rests in shader-read state afterwards. A camera whose target is missing or does not fit renders nothing; a despawned camera frees its view. On the bindless path each view's uniform buffer has its own group 1, made on first use and dropped after a frame that did not render the view. `render.stats` reports `views`; cull counters (`visible_*`) are the main view's. Tested on the null backend (a second camera adds a second set of scene passes, steady frames upload nothing, unfitting targets add no view) and on the GPU (wgpu, wgpu with binding arrays, Vulkan; RTX 5090 with synchronization validation): with the main camera turned away, a second camera where it stood renders into a 96² texture that an `overlay` slot pass shows, and the frame matches the main camera's own image of the scene within 2 levels in every pixel.
 - **Textures and materials as entities (R11-24).** `Texture` entities with valid texels get a texture index (freed indices are reused) from the logs of `Texture` and the `pixels` blob; on the bindless path each is its own mipmapped texture at that index of the material array (`Bindless::set_material_texture`; a freed index keeps its texture until reused, and reusing waits for the device to go idle first, since frames in flight may still sample it), on the portable path any change rebuilds the array texture with a layer per index. Materials follow the logs of `Material` and the `slots` blob, each entity in a range of its own since R11-33 ("Extraction by change"). An instance's material index is its entity's place there; when those places move, every instance is resolved again. `render.stats` reports `materials` and `textures`. A texture a material has named is kept on the GPU while a live material names it; once none does, it is freed after the resource policy's idle time, or sooner under its VRAM budget, and uploaded again from its blob the next time a material names it (`docs/design/resources.md`).
 - **Instances (GPU-driven).** The instance buffer is persistent: one slot per visible entity with `GlobalTransform` + `MeshInstance` (`src/instances.rs`), `Instance { world_from_local, normal_from_local, prev_world_from_local, material, max_scale, mesh }`. Each frame the CPU reads the luna-ecs change logs of `GlobalTransform`, `RenderTransform`, `InheritedVisibility` and `MeshInstance` (`Registry::track_changes` / `read_changes`: entities whose component was inserted, written, removed or despawned since the last read), looks only those entities up and writes only their slots, merged into contiguous ranges (the whole buffer when it grows); an entity that lost its pose or `MeshInstance`, or became hidden, frees its slot, written as `mesh = u32::MAX`. CPU work per frame follows the changed instances, not all of them: `render.stats` reports `scanned_instances` (tested: 0 for an unchanged frame and 2 after one move and one despawn, with 10 or 2000 instances). The first frame, a change of the material count, and a log that dropped entries before they were read (it keeps at least four per live entity) fall back to looking at every instance once. A changed instance gets `prev_world_from_local` = its last uploaded transform and is written once more the next frame with prev = current. A change of the material count re-sends every instance (material indices are clamped on the CPU). The CPU neither culls instances nor iterates clusters: node and cluster queue capacities come from per-mesh instance counts. `render.stats` reports `uploaded_instances` and `commands` (the frame's recorded command count, independent of the instance count).
@@ -177,7 +177,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 `crates/luna-renderer/src/strands.rs` (added with the ticket "Hair state and strand rendering"). Strands, such as GPU simulated hair, drawn as camera-facing ribbons straight from GPU buffers on the renderer's device, without reading anything back. Strand sets are Registry data since R11-34.
 
 - **API.** A `StrandSet { positions, segments, world_from_local, color, width }` entity draws every frame until it changes or is despawned: `positions` and `segments` name `GpuBuffer` entities with `STORAGE` usage (`positions` packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per segment, the first of the two consecutive vertices it joins; the segment count is its size / 4), `world_from_local` is a column-major matrix, `color` linear RGB, `width` meters. A set whose buffers are not (yet) there is skipped. `luna.physics_hair` names per groom its render positions buffer, which its `simulate` passes write, and a segments buffer with a `data` blob (since R11-40; before, `Renderer::share_buffer` shared a buffer the hair made on the renderer's device under an entity).
-- **Pass.** One render pass `strands` after `lighting`, before `tonemap`: it draws into `hdr` (which gained `RENDER_TARGET`) with the scene `depth` as its depth attachment, tested `GreaterEqual` and written, so tonemapping, debug views and the overlay see strands like the scene. Each strand set is one `Draw` of 6 vertices per segment with `first_instance` = its item; the vertex shader pulls both ends of its segment, transforms them by the item's matrix and offsets the corner sideways by half the width along `cross(tangent, to_eye)`, never less than 1.5 pixels wide. The fragment shader lights with Kajiya-Kay per light (diffuse `sin(t, l)` times albedo / π, specular `sin(t, h)^80` times 0.08) plus an ambient 0.06 times albedo. `GpuBuffer` entities come in and leave in the shader-read state they rest in, imported once per frame with the slot passes' imports, so the graph puts the barriers after `simulate` passes that wrote them. Same WGSL for the bindless variant (`strand_positions: array<f32>` and the item array add global arrays); each draw binds its own buffers (one `binder.bind` per draw).
+- **Pass.** One render pass `strands` after `lighting`, before `tonemap`: it draws into `hdr` (which gained `RENDER_TARGET`) with the scene `depth` as its depth attachment, tested `GreaterEqual` and written, so tonemapping, debug views and the overlay see strands like the scene. Each strand set is one `Draw` of 6 vertices per segment with `first_instance` = its item; the vertex shader pulls both ends of its segment, transforms them by the item's matrix and offsets the corner sideways by half the width along `cross(tangent, to_eye)`, never less than 1.5 pixels wide. The fragment shader lights with Kajiya-Kay per light (diffuse `sin(t, l)` times albedo / π, specular `sin(t, h)^80` times 0.08) plus an ambient 0.06 times albedo; a point or spot light arrives by the rule every pass shares (`local_light`, see "Lights"), so a spot lights a strand only inside its cone. `GpuBuffer` entities come in and leave in the shader-read state they rest in, imported once per frame with the slot passes' imports, so the graph puts the barriers after `simulate` passes that wrote them. Same WGSL for the bindless variant (`strand_positions: array<f32>` and the item array add global arrays); each draw binds its own buffers (one `binder.bind` per draw).
 - **Cost (R5.3).** No strand sets: no pass, no pipeline (made on the first frame with strands), nothing uploaded. With sets, CPU work and commands follow the number of strand sets, never their strand or segment count: per set one 80-byte item (matrix, color, width) is uploaded per frame.
 - **Tests.** Naga validation of both variants. Null backend: the pass sits between `lighting` and `tonemap`, 10 and 100 000 segments from `GpuBuffer` entities record the same commands, `strand_segments` reports them, and despawning the set returns to the plain command count; a set naming an entity without a `GpuBuffer` draws once it has one and stops when it is removed. GPU (96 px; wgpu, wgpu with binding arrays, Vulkan; B580 and lavapipe; no validation errors): a vertical 0.3 m strand from `GpuBuffer` entities 1.5 m from the eye is brown at the view center over the lit sphere and leaves the sphere 8 pixels to the side unchanged; behind the sphere it is hidden at the center and shows above it.
 - Not done: self-shadowing, shadows, transparency or thickness falloff, per-vertex colors or widths, anti-aliasing of thin ribbons. Soft bodies are drawn as dynamic meshes (below).
@@ -328,31 +328,52 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   The cone is full inside and nothing outside `outer_angle`, and its edge is a smoothstep between
   the outer angle's cosine and a cosine a quarter of the way from it to 1, so the inner edge is a
   fraction of the outer one rather than a second setting.
-- **The loop.** Per pixel the lighting pass shades each light with the same `shade` (GGX specular
-  plus Lambert) and, for point and spot lights, the windowed inverse square (`1 − d⁴/range⁴`
-  squared, over `d²`). A light whose window or cone is zero at the surface is skipped before the
-  BRDF runs.
-- **The light grid (portable path).** Each view keeps a grid of light clusters: 16 × 16 tiles of
+- **Units.** A directional light's `color` times `illuminance` is what it delivers to a surface
+  facing it, per unit of area: a white diffuse surface facing it reflects `illuminance / π`. A
+  point or spot light's `color` times `intensity` is what it delivers at one meter: a surface
+  facing it at distance `d` receives `intensity / d²` inside the window below. The glTF importer
+  takes a directional light's lux and a point or spot light's candela as these numbers unchanged.
+  `range` is in meters and `outer_angle` in radians.
+- **One rule for a local light.** `local_light` in the shader prelude gives a point or spot
+  light's direction and radiance at a point: the intensity over `d²`, inside the window
+  `(1 − d⁴/range⁴)²` that takes it to exactly zero at the range, times a spot's cone. The lighting
+  pass, the forward pass and the strands all call it, so a light cannot fall off one way on a wall
+  and another on glass or hair.
+- **The loops.** The lighting pass shades each light of the pixel's cluster with `shade` (GGX
+  specular plus Lambert); a local light whose radiance is zero at the surface is skipped before
+  the BRDF runs. The forward pass walks every light and shades every directional one, the first
+  with the sun's shadow. The strands walk every light with Kajiya-Kay.
+- **The light grid.** Each view keeps a grid of light clusters: 16 × 16 tiles of
   the screen, each cut into 8 depth slices spanning twelve octaves of view depth from one meter,
   each cluster listing up to 16 lights (`light_counts` and `light_indices`, two storage buffers of
   139 264 bytes together). `LightGrid::assign` builds it on the CPU from the view's own projection
   without the temporal jitter: a point or spot light goes to the clusters the screen rectangle and
-  depth span of its range box reach, a directional light and a light whose box straddles the eye
-  go to every cluster. The lighting pass finds the pixel's cluster and walks only that list. A
-  cluster with more than 16 lights is marked, and its pixels walk every light, so a light is never
-  dropped. The grid is built and written only when the lights or the projection changed.
-- **The bindless path walks every light.** Its passes share one pipeline layout, which has no
-  room for the grid's two storage bindings, so its lighting shader visits all lights for every
-  pixel: the same image, without what the grid saves. No grid is built or uploaded on that path.
+  depth span of its range box reach, and a directional light to every cluster. A light whose box
+  lies wholly behind the eye's plane goes to no cluster. One whose box crosses that plane has no
+  screen rectangle, so it goes to every tile, from the first slice to the slice its farthest
+  corner falls in. The lighting pass finds the pixel's cluster and walks only that list, on both
+  shader variants: the grid's two buffers are the last two bindings of each lighting layout, and
+  on the bindless path they are two slots of the pass's slot table. The grid is built and written
+  only when the lights or the projection changed.
+- **The cap is a cliff.** A cluster lists at most 16 lights. A 17th does not cost one more light:
+  the cluster is marked and its pixels walk every light in the frame, so no light is dropped and
+  the cost jumps from 16 to all of them. The scenes that hit it are the ones where more than 16
+  ranges overlap in one cluster: a string of lamps seen end on, a crowd carrying torches in the
+  far slices (the last slice spans 512 m to the horizon, and a tile is wide there), or more than
+  15 lights with long ranges around the camera on top of the sun, which every cluster already
+  lists. Lists of any length need an offset and a count per cluster instead of a fixed row.
 - **Reporting.** `render.stats`: `lights`; `light_entries`, the (cluster, light) pairs the main
   view's pixels can walk (a marked cluster counts as every light); `light_entries_flat`, what
-  walking every light in every cluster costs, which is what `light_entries` equals on the bindless
-  path; `light_entries_tiles`, the same grid with one depth slice; `light_occupied`, clusters
+  walking every light in every cluster costs; `light_entries_tiles`, the same grid with one depth
+  slice; `light_occupied`, clusters
   holding a light; `light_grid_writes`, grids built this frame. `DebugView::LightComplexity` shows
-  the lights that reach each pixel.
-- **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows").
-  Clustered lighting on the bindless path. A second directional light is shaded by the lighting
-  pass but not shadowed, and does not light see-through surfaces ("Transparency").
+  how many lights each pixel's loop walks and how many of them reach it, read from the shader's
+  own loop: it is the measure the grid is judged by, where `light_entries` only says what was built.
+- **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows"). The
+  forward pass and the strands do not read the grid: they walk every light. A second directional
+  light is shaded but not shadowed. Strands take no shadow, the sun's included. A hidden light of
+  any kind is not in the list, which needs the entity to have a `Transform`: visibility is
+  inherited through the scene's poses.
 
 ## Decals
 
@@ -559,8 +580,9 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
 (`src/debug_draw.rs::shadow_view`, added with the ticket "Directional shadow map").
 
 - **Settings.** `shadow_strength` (0 turns shadows off — the default, so a frame that asks for
-  nothing records nothing), `shadow_distance` (how far from the eye the maps reach) and
-  `shadow_bias` (meters of depth offset). They are `PostFxSettings` fields like the rest, so
+  nothing records nothing), `shadow_distance` (how far from the eye shadows reach: they fade out
+  over its last tenth and end there) and `shadow_bias` (meters of depth offset added to the
+  automatic one, 0 by default). They are `PostFxSettings` fields like the rest, so
   volumes blend them per view. `RenderSettings::shadow_blend` is the fade between cascades, below.
   The sun is the first directional light; without one the view casts no directional shadow.
 - **Four cascades.** One map cannot be sharp near the eye and long at once, so the range is split
@@ -636,16 +658,29 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   first directional light is scaled by the share of a 4 x 4 texel filter whose casters are not in
   front of the receiver. A point its own cascade's map does not hold is answered by the next
   cascade that holds it, and is lit only when none does; where no caster wrote depth it is lit.
-  The bias grows with the cosine: `scene_shadow_from_world`'s third row is linear in world space,
-  so one world unit along it is that row's length, and a texel's offset is divided by |cos| before
-  it is converted to depth. A scene shadow takes precedence over the overlay's own map; the
+  The bias is automatic: the receiver is moved 1.5 texels along its normal, and two texels of
+  depth are divided by the cosine between the normal and the light, held above 0.05, before they
+  are converted to depth (`scene_shadow_from_world`'s third row is linear in world space, so one
+  world unit along it is that row's length). `shadow_bias` adds meters to that and is 0 by
+  default, because a constant hides the shadow of whatever is thinner than it: with the first
+  cascade's 3.8 mm texel a slab 3 cm thick shadows the floor beside it, which 5 cm of constant
+  bias would remove whole.
+- **Where shadows end.** `light_visibility` mixes the sun's shadow towards lit over the last
+  tenth of `shadow_distance`, by the point's distance from the eye, and tests nothing past it.
+  The last cascade's map reaches further than the range it is fitted to — its sphere holds the
+  whole view out to the range, and the map is the square around that sphere — so it is the range
+  and not the map's edge that ends the shadows. A scene shadow takes precedence over the overlay's own map; the
   overlay keeps its map only for frames that ask for both, in which case its casters' shadows are
   not drawn.
 - **The spot light's shadow.** The first spot light in the light list casts one, under the same
   `shadow_strength` and `shadow_bias`; it needs no sun. `spot_shadow` (and `spot_shadow_2` with
   occlusion culling) draws the frame's visible triangle list into a transient 1024² map through a
-  perspective whose field of view is the cone and whose far plane is the light's range
-  (`shadow_spot_vs`). The map stores the distance from the light over its range, which is linear
+  perspective whose field of view is the cone, never wider than 160°, and whose far plane is the
+  light's range (`shadow_spot_vs`). A texel's width grows with the tangent of half that view, so a
+  cone wider than 160° casts its shadows inside those 160° and none in the rim outside them. The
+  automatic bias is the cascades', with the texel taken where the receiver stands: the map's
+  texel is as wide as the cone is at that distance, a twentieth as wide two meters from a light
+  whose range is forty. The map stores the distance from the light over its range, which is linear
   where a perspective depth is not, so the lookup compares one number: it projects the receiver
   through the same perspective, divides as the rasteriser did, and applies the cascades' 4 x 4
   filter. Only the light the map was drawn for is darkened by it (`spot_shadow_light` in the view
@@ -663,11 +698,16 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
   GPU (three backends with `--features vulkan`): a near ball darkens 225 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
-  (no self-shadow acne). For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
+  (no self-shadow acne). At the settings the renderer starts with, a slab 3 cm thick on a floor
+  shadows 358 pixels of the floor beside it under the sun, and 432 under a spot two meters away
+  whose range is forty, with no other pixel darkened; a spot whose cone is a quarter turn either
+  side of its axis casts a blocker's shadow. For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
   10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 225,
   227, 227 and 226 pixels — the same shadow at four densities, each drawn with its own transform. A
-  pair wholly past every split is shadowed by the last cascade alone, 135 pixels, which is 0 with
-  another cascade's transform reaching it. CPU: the first cascade's texel is at least 7.5 times
+  ball past the first three splits and inside the range is shadowed by the last cascade alone, 135
+  pixels, which is 0 with another cascade's transform reaching it. With the range set short of
+  that ball no pixel of it is shadowed, and a point half-way through the last tenth of the range
+  reads between lit and shadowed (666 lit, 573 there, 77 in full shadow). CPU: the first cascade's texel is at least 7.5 times
   finer than a single map over the whole range, and each cascade is at least 1.9 times as coarse as
   the one before it. For the fit: for suns from
   five directions, points on the middle and the corner rays of the view, at a cascade's start, at
@@ -852,11 +892,12 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   triangles, instances, meshes, materials). The two sides of a pipeline may declare different ones —
   `layout_split`'s `fragment_from` gives the bindings before it to the vertex stage and the ones from
   it on to the fragment stage alone — so the fragment stage has room for the light list and the
-  post-process block. It runs a loop over the point and spot lights with the same windowed inverse
-  square (`1 - d⁴/range⁴` squared, over `d²`), the same cone and the same `shade` call as the
-  lighting pass, over every light rather than a light cluster's list. So a lamp in front of a
+  post-process block. It runs a loop over the lights with the rule the lighting pass shades a point or spot light by
+  (`local_light`, see "Lights") and the same `shade` call, over every light rather than a light
+  cluster's list. So a lamp in front of a
   window shows through it. The first directional light's direction and colour ride in the view
-  uniform; directional lights after the first are skipped, and the spot light's shadow does not
+  uniform; directional lights after the first are shaded in the loop, unshadowed as they are on
+  an opaque surface, and the spot light's shadow does not
   reach this pass.
   **The sun's shadow reaches it.** The four cascade maps are sampled depth textures rather than
   storage buffers, so they fit beside the light list: this pass binds them at 9 to 12, the lights and

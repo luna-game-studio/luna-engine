@@ -90,7 +90,8 @@ struct ViewGpu {
     ambient: [f32; 4],
     /// The first spot light's shadow map, seen from that light.
     spot_shadow_from_world: [f32; 16],
-    /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
+    /// Its strength (0 turns it off), its reach in metres, how wide one texel is for each metre
+    /// of distance from the light, extra bias.
     spot_shadow: [f32; 4],
     /// Which light that map was drawn for, so no other light is blocked by it, then how many
     /// decals and how many probes the frame has.
@@ -651,27 +652,14 @@ impl ViewState {
     }
 
     /// Brings this view's light grid up to date with `lights` seen through `clip_from_world`, and
-    /// with it the numbers `render.stats` reports. `read` is whether the lighting pass walks the
-    /// grid at all: a path that walks every light has nothing built or written for it.
+    /// with it the numbers `render.stats` reports.
     fn light_grid(
         &mut self,
         device: &mut Device,
         lights: &[LightGpu],
         clip_from_world: Mat4,
-        read: bool,
     ) -> Result<()> {
         self.light_grid_writes = 0;
-        if !read {
-            // Every pixel walks every light, and the numbers say so.
-            let n = lights.len() as u32;
-            self.light_entries = (
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_TILES * LIGHT_TILES,
-                LIGHT_CLUSTERS * n.min(1),
-            );
-            return Ok(());
-        }
         // Built and written only when the lights or the projection moved: a still frame reuses the
         // grid. Every number the assignment reads goes into the key -- the whole projection, not
         // just where the eye stands, because turning the camera moves every tile's rectangle.
@@ -826,7 +814,7 @@ impl ViewState {
         // Which lights reach each tile of this view, from this view's own projection: the grid is
         // per view because a light's screen extent depends on the camera looking at it. Without
         // the jitter, which moves no light to another tile and would rebuild the grid every frame.
-        self.light_grid(device, lights, unjittered, common.light_grid)?;
+        self.light_grid(device, lights, unjittered)?;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
@@ -1163,15 +1151,13 @@ struct ViewCommon {
     sun_light: Option<(Vec3, Vec3)>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
-    /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
-    /// range, that range, and which light it is.
+    /// The first spot light's shadow map: its projection, how wide one texel is for each metre of
+    /// distance from the light, its range, and which light it is.
     spot: Option<(Mat4, f32, f32, u32)>,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
     probes: u32,
-    /// Whether the lighting pass walks the light grid, which only the portable path does.
-    light_grid: bool,
 }
 
 /// Where a view's tonemapped image goes.
@@ -2464,13 +2450,21 @@ fn scene_shadow_view(
     crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius)
 }
 
+/// Half the field of view a spot light's shadow map is drawn with: its cone's outer angle, and
+/// never more than eighty degrees. A texel's width grows with the tangent of this angle, without
+/// bound towards a quarter turn, so a wider cone casts its shadows inside those eighty degrees and
+/// none in the rim outside them.
+fn spot_shadow_half_angle(light: &LightGpu) -> f32 {
+    let half = light.cone[3].clamp(-1.0, 1.0).acos();
+    half.clamp(0.005, 80f32.to_radians())
+}
+
 /// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
-/// light reaches is exactly what the map covers.
+/// light reaches is what the map covers, up to the widest view a map is drawn with.
 fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
     let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]).normalize_or(Vec3::NEG_Z);
     let eye = Vec3::new(light.position[0], light.position[1], light.position[2]);
-    let half = light.cone[3].clamp(-1.0, 1.0).acos();
-    let fov = (2.0 * half).clamp(0.01, std::f32::consts::PI - 0.01);
+    let fov = 2.0 * spot_shadow_half_angle(light);
     let hint = match dir.y.abs() > 0.99 {
         true => Vec3::Z,
         false => Vec3::Y,
@@ -2531,8 +2525,8 @@ const SPOT_SHADOW_PASS_NAME_CULL: &str = "spot_shadow_2";
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
 /// instead of every light in the frame.
 pub(crate) const LIGHT_TILES: u32 = 16;
-/// Depth slices each tile is cut into. A light far behind a surface in the same tile is still
-/// visited without them, which is half of what Flax's clusters save.
+/// Depth slices each tile is cut into. Without them a light far behind a surface in the same tile
+/// is still visited.
 pub(crate) const LIGHT_SLICES: u32 = 8;
 /// The most lights one cluster may hold. A cluster with more falls back to walking every light,
 /// which is what a frame did before there was a grid, rather than dropping one.
@@ -2565,9 +2559,10 @@ struct LightGrid {
 impl LightGrid {
     /// Worked out here rather than on the GPU: the assignment is a projection and a rectangle per
     /// light, and doing it on the CPU keeps it unit-testable and off the second compute pass.
-    /// Over-assignment is free -- the per-pixel range and cone tests still run -- so the only thing
-    /// that would be wrong is a *missing* light, which is why a light that cannot be projected
-    /// lands in every tile.
+    /// Over-assignment costs time and never light -- the per-pixel range and cone tests still run
+    /// -- so the only thing that would be wrong is a *missing* light, which is why a light whose
+    /// box crosses the eye's plane, and so has no rectangle, lands in every tile of the slices it
+    /// reaches.
     fn assign(lights: &[LightGpu], clip_from_world: Mat4) -> Self {
         let tiles = LIGHT_CLUSTERS as usize;
         let mut counts = vec![0u32; tiles];
@@ -2608,7 +2603,7 @@ impl LightGrid {
             // can reach: `clip.w` is the distance along the view axis.
             let mut near = f32::INFINITY;
             let mut far = f32::NEG_INFINITY;
-            let mut behind = false;
+            let mut behind = 0;
             for corner in 0..8 {
                 let offset = Vec3::new(
                     if corner & 1 == 0 { -radius } else { radius },
@@ -2616,23 +2611,24 @@ impl LightGrid {
                     if corner & 4 == 0 { -radius } else { radius },
                 );
                 let clip = clip_from_world * (centre + offset).extend(1.0);
+                far = far.max(clip.w);
                 if clip.w <= 1e-3 {
-                    // Straddling the eye: no rectangle describes it, so every tile has it.
-                    behind = true;
-                    break;
+                    behind += 1;
+                    continue;
                 }
                 let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
                 lo = lo.min(ndc);
                 hi = hi.max(ndc);
                 near = near.min(clip.w);
-                far = far.max(clip.w);
             }
-            if behind {
-                for tile in 0..tiles {
-                    push(tile, i);
-                }
-                tile_only += LIGHT_TILES * LIGHT_TILES;
+            // Wholly behind the eye: nothing the view draws is in its range.
+            if behind == 8 {
                 continue;
+            }
+            // Straddling the eye: no rectangle describes it, so every tile has it, from the eye
+            // out to as deep as its range goes.
+            if behind > 0 {
+                (lo, hi, near) = (Vec2::splat(-1.0), Vec2::splat(1.0), 0.0);
             }
             let to_tile = |v: Vec2| {
                 let t = (v * 0.5 + Vec2::splat(0.5)) * LIGHT_TILES as f32;
@@ -2888,7 +2884,7 @@ pub(crate) struct FrameStats {
     /// Clusters holding at least one light, so the pairs divide into what a pixel walks.
     pub light_occupied: u32,
     /// Light grids built and written this frame: none in a frame whose lights and camera stood
-    /// still, and none at all on a path that walks every light.
+    /// still.
     pub light_grid_writes: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
@@ -4289,8 +4285,7 @@ impl Gpu {
         let spot = lights.iter().enumerate().find(|(_, l)| l.is_spot());
         let spot = spot.map(|(index, l)| {
             let reach = l.color[3].max(0.1);
-            let half = l.cone[3].clamp(-1.0, 1.0).acos();
-            let texel = 2.0 * half.tan() * reach / SPOT_SHADOW_SIZE as f32;
+            let texel = 2.0 * spot_shadow_half_angle(l).tan() / SPOT_SHADOW_SIZE as f32;
             (spot_shadow_matrix(l), texel, reach, index as u32)
         });
         let sun = lights.first().filter(|l| l.is_directional());
@@ -4362,7 +4357,6 @@ impl Gpu {
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
-            light_grid: !self.bindless(),
         };
         let wanted: Vec<_> = self
             .extract
@@ -4972,7 +4966,6 @@ impl Gpu {
         let hzb_view = state.hzb_views[0];
         let mip_views = &state.hzb_views[1..];
         // The portable resolve binds the material array texture and its sampler.
-        let bindless = self.bindless();
         let material_fetch = match (binder, self.material_array) {
             (Binder::Portable, Some(a)) => Some((a.view, self.sampler)),
             _ => None,
@@ -5830,13 +5823,9 @@ impl Gpu {
                 if scene_shadowed {
                     res.push(tex(ctx, spot_map)?);
                 }
-                // The cluster grid, after everything the variant already declared. Only the
-                // portable variant takes it: a bindless pass shares one pipeline layout and cannot
-                // add a storage binding to it, so its shader walks every light instead.
-                if !bindless {
-                    res.push(BindingResource::whole(ctx.buffer(light_counts)));
-                    res.push(BindingResource::whole(ctx.buffer(light_indices)));
-                }
+                // The cluster grid, after everything the variant already declared.
+                res.push(BindingResource::whole(ctx.buffer(light_counts)));
+                res.push(BindingResource::whole(ctx.buffer(light_indices)));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -6878,18 +6867,41 @@ mod light_grid_tests {
     }
 
     #[test]
-    fn a_sun_and_a_light_around_the_eye_are_in_every_cluster() {
+    fn a_sun_is_in_every_cluster_and_a_light_around_the_eye_in_the_slices_it_reaches() {
         let sun = LightGpu {
             position: [0.0, -1.0, 0.0, 0.0],
             color: [1.0; 4],
             cone: [0.0; 4],
         };
+        // Half a meter behind the eye with a meter's range: it reaches half a meter ahead, which
+        // is the first slice, across the whole screen.
         let around = LightGpu {
             position: [0.0, 0.0, 0.5, 1.0],
             ..lamp()
         };
+        assert_eq!((light_slice(0.5), light_slice(3.0)), (0, 1));
         let grid = LightGrid::assign(&[sun, around], clip());
-        assert!(grid.counts.iter().all(|&n| n == 2), "{:?}", grid.counts);
+        let first = (LIGHT_TILES * LIGHT_TILES) as usize;
+        assert!(
+            grid.counts[..first].iter().all(|&n| n == 2),
+            "the slice it reaches"
+        );
+        assert!(
+            grid.counts[first..].iter().all(|&n| n == 1),
+            "the slices past it"
+        );
+    }
+
+    #[test]
+    fn a_light_wholly_behind_the_eye_is_in_no_cluster() {
+        let behind = LightGpu {
+            position: [0.0, 0.0, 10.0, 1.0],
+            ..lamp()
+        };
+        let grid = LightGrid::assign(&[behind], clip());
+        let listed = grid.counts.iter().filter(|&&n| n != 0).count();
+        assert_eq!(listed, 0, "clusters that list it");
+        assert_eq!(grid.entries(1), (0, LIGHT_CLUSTERS, 0, 0));
     }
 
     #[test]
