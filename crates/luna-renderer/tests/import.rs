@@ -345,13 +345,24 @@ fn a_spot_light_survives_a_scene_round_trip() {
         .registry
         .get::<SpotLight>(e)
         .unwrap_or_else(|| panic!("the scene format does not know `SpotLight`"));
-    assert_eq!(loaded.outer_angle, 0.6, "{loaded:?}");
+    let written = SpotLight {
+        color: [0.25, 1.0, 0.5],
+        intensity: 30.0,
+        range: 7.0,
+        direction: [0.0, 0.0, -1.0],
+        outer_angle: 0.6,
+    };
+    assert_eq!(*loaded, written);
     let saved = app
         .invoke("scene.save", json!({ "root": e.to_bits() }))
         .unwrap();
     let text = saved.as_str().unwrap_or_default();
-    assert!(
-        text.contains("SpotLight"),
-        "the saved scene lost the light: {text}"
+    // Every field comes back out of the saved text, not only the component's name.
+    let again = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    let again = app.registry.get::<SpotLight>(entity(&again["root"]));
+    assert_eq!(
+        again,
+        Some(&written),
+        "the saved scene changed the light: {text}"
     );
 }

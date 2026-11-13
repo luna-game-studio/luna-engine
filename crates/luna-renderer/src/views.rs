@@ -338,15 +338,20 @@ impl SceneLights {
             .get::<SpotLight>(e)
             .filter(|_| visible)
             .zip(pose())
-            .map(|(l, t)| LightGpu {
-                position: Vec3::from_array(t.translation).extend(2.0).to_array(),
-                color: (Vec3::from_array(l.color) * l.intensity)
-                    .extend(l.range.max(1e-3))
-                    .to_array(),
-                cone: Vec3::from_array(l.direction)
-                    .normalize_or(Vec3::NEG_Z)
-                    .extend(l.outer_angle.clamp(1e-3, std::f32::consts::FRAC_PI_2).cos())
-                    .to_array(),
+            .map(|(l, t)| {
+                // The direction is given in the entity's own axes, so turning the entity turns
+                // the cone with it.
+                let (_, rotation, _) = t.to_scale_rotation_translation();
+                LightGpu {
+                    position: Vec3::from_array(t.translation).extend(2.0).to_array(),
+                    color: (Vec3::from_array(l.color) * l.intensity)
+                        .extend(l.range.max(1e-3))
+                        .to_array(),
+                    cone: (rotation * Vec3::from_array(l.direction))
+                        .normalize_or(Vec3::NEG_Z)
+                        .extend(l.outer_angle.clamp(1e-3, std::f32::consts::FRAC_PI_2).cos())
+                        .to_array(),
+                }
             });
         self.lights.set((e, Kind::Cone), cone);
     }

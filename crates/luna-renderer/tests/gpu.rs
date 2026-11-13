@@ -5753,6 +5753,59 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
 }
 
 #[test]
+fn turning_a_spot_lights_entity_turns_its_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The lamp of the test above, with a cone that points along its entity's +X: off to one
+        // side of the ball. A quarter turn of the entity round Y brings +X onto -Z, which is at
+        // the ball -- the direction is the entity's, not the world's.
+        let build = |rotation: [f32; 4]| -> Option<u32> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.9, 0.9, 1.0],
+                    roughness: 0.9,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let e = app.registry.spawn((Transform {
+                translation: [0.0, 0.0, 2.5],
+                rotation,
+                scale: [1.0; 3],
+            },));
+            app.registry.insert(
+                e,
+                (SpotLight {
+                    color: [1.0, 0.85, 0.6],
+                    intensity: 40.0,
+                    range: 12.0,
+                    direction: [1.0, 0.0, 0.0],
+                    outer_angle: 0.35,
+                },),
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(luminance(center(&frame(&mut app))))
+        };
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let (Some(aside), Some(turned)) = (build([0.0, 0.0, 0.0, 1.0]), build([0.0, half, 0.0, half]))
+        else {
+            continue;
+        };
+        println!("{backend:?}: the ball reads {aside} with the cone aside, {turned} turned onto it");
+        assert!(
+            aside + 60 < turned,
+            "{backend:?}: turning the entity aims the cone at the ball, {aside} against {turned}"
+        );
+    }
+}
+
+#[test]
 fn the_light_complexity_view_rises_where_more_lights_reach() {
     let _gpu = one_at_a_time();
     for backend in backends() {

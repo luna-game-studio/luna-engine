@@ -140,7 +140,8 @@ component! {
 
 component! {
     /// The same lamp as a [`PointLight`], but shining only inside a cone: `direction` is the way it
-    /// travels, and `outer_angle` the half-angle of the cone in radians. The edge of the cone is
+    /// travels in the entity's own axes, so the entity's rotation turns the cone, and
+    /// `outer_angle` is the half-angle of the cone in radians. The edge of the cone is
     /// softened over the last quarter of the angle, so it falls off rather than cutting.
     pub struct SpotLight {
         #[color(linear)]

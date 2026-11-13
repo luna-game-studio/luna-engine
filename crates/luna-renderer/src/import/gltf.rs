@@ -452,7 +452,9 @@ impl Nodes {
                         color,
                         intensity,
                         range: range * self.s.scale,
-                        direction: (turn * Vec3::NEG_Z).to_array(),
+                        // Down the node's own -Z: the entity carries the node's rotation, and a
+                        // spot's direction is read in its entity's axes.
+                        direction: Vec3::NEG_Z.to_array(),
                         outer_angle: outer_cone_angle,
                     };
                     w.insert(e, (cone,));

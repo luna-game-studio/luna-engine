@@ -213,6 +213,47 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
 }
 
 #[test]
+fn a_spot_on_a_turned_node_points_down_the_nodes_own_axis() {
+    let (mut app, root) = app("turned-spot");
+    // A spot under a parent turned a quarter round Y, itself turned a quarter round X. glTF aims
+    // a light down its node's -Z; the node's rotation is what turns it, so the light keeps -Z and
+    // the entity keeps the rotation, and neither is applied twice.
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let gltf = json!({
+        "asset": { "version": "2.0" },
+        "extensionsUsed": ["KHR_lights_punctual"],
+        "extensions": { "KHR_lights_punctual": { "lights": [{
+            "type": "spot",
+            "color": [1.0, 1.0, 1.0],
+            "intensity": 10.0,
+            "range": 5.0,
+            "spot": { "innerConeAngle": 0.2, "outerConeAngle": 0.6 }
+        }] } },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "name": "arm", "rotation": [0.0, half, 0.0, half], "children": [1] },
+            {
+                "name": "torch",
+                "rotation": [half, 0.0, 0.0, half],
+                "extensions": { "KHR_lights_punctual": { "light": 0 } }
+            }
+        ]
+    });
+    std::fs::write(root.join("models/torch.gltf"), gltf.to_string()).unwrap();
+    let asset = entity(&import(&mut app, "models/torch.gltf")["asset"]);
+    let torch = part(&app, asset, "scene/arm/torch");
+    let light = app.registry.get::<SpotLight>(torch).unwrap();
+    assert!(
+        close(light.direction, [0.0, 0.0, -1.0]),
+        "{:?}",
+        light.direction
+    );
+    let pose = app.registry.get::<Transform>(torch).unwrap();
+    assert_eq!(pose.rotation, [half, 0.0, 0.0, half]);
+}
+
+#[test]
 fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
     let (mut app, _) = app("glb");
     let gltf = entity(&import(&mut app, "models/ship.gltf")["asset"]);
