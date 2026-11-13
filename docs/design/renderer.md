@@ -64,16 +64,16 @@ Meshes and textures can also be imported as assets (R11-35, `docs/design/paradig
    - its cull sphere intersects the frustum; and
    - its normal cone does not face away from the eye (back-face culling, see Implementation).
 
-   Kept clusters are appended to `visible_clusters`; the triangle count goes into `draw_args.vertex_count` with `atomicAdd(3 * n)`; the expansion goes into `dispatch_args`.
+   Kept clusters are appended to `visible_clusters`; the triangle count goes into `draw_args.vertex_count` with `atomicAdd(3 * n)`; the expansion goes into `dispatch_args`. The cull also sends each kept cluster down the path of its instance's material: opaque, cutout or blended (see Implementation, "Per-frame lists").
 4. **expand** (compute, indirect dispatch, one workgroup per visible cluster): write the cluster's triangle ids into `visible_triangles`.
-5. **raster** (render, `drawIndirect`): vertex pulling from pools via `visible_triangles[vertex_index / 3]`, flat id output, reverse-Z depth test `Greater`, back faces culled, clear vis to `0xFFFFFFFF` and depth to 0.
+5. **raster** (render, `drawIndirect`): vertex pulling from pools via `visible_triangles[vertex_index / 3]`, flat id output, reverse-Z depth test `Greater`, back faces culled, clear vis to `0xFFFFFFFF` and depth to 0. Two draws: the opaque triangles through a fragment stage that writes the id and nothing else, the cutouts through one that samples the material's alpha and discards.
 6. **material resolve** (compute, per pixel):
    - decode `vis` into the triangle, fetch its 3 vertices, transform them, and compute barycentrics from the pixel ray;
    - interpolate the normal and uv;
    - write the G-buffer: `albedo_metal: Rgba8Unorm`, `normal_rough: Rgba16Float` (world normal xyz + roughness), `emissive: Rgba16Float`.
 7. **lighting** (compute, per pixel): decals repaint the albedo ("Decals"), then GGX/Lambert for the directional, point and spot lights ("Lights"), plus indirect light ("Indirect light") and fog ("Sky, atmosphere and fog") → `hdr: Rgba16Float`. Background pixels get the sky, with alpha 0 where every drawn pixel has 1.
-   Triangles the forward pass blends are discarded by the raster pass and drawn after the
-   lighting pass (see Transparency).
+   Clusters the forward pass blends are never in the raster pass's triangle list; they are
+   drawn after the lighting pass (see Transparency).
 8. **tonemap** (render, fullscreen triangle): tonemap of `hdr` into the output target, which is the surface frame or an offscreen `Rgba8Unorm` target for headless runs and tests. With a debug view it instead shows data (see "Debug views").
 
 Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Implementation):
@@ -84,7 +84,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds.
 
 ### Debug views
 
@@ -154,9 +154,10 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 - **Textures and materials as entities (R11-24).** `Texture` entities with valid texels get a texture index (freed indices are reused) from the logs of `Texture` and the `pixels` blob; on the bindless path each is its own mipmapped texture at that index of the material array (`Bindless::set_material_texture`; a freed index keeps its texture until reused, and reusing waits for the device to go idle first, since frames in flight may still sample it), on the portable path any change rebuilds the array texture with a layer per index. Materials follow the logs of `Material` and the `slots` blob, each entity in a range of its own since R11-33 ("Extraction by change"). An instance's material index is its entity's place there; when those places move, every instance is resolved again. `render.stats` reports `materials` and `textures`. A texture a material has named is kept on the GPU while a live material names it; once none does, it is freed after the resource policy's idle time, or sooner under its VRAM budget, and uploaded again from its blob the next time a material names it (`docs/design/resources.md`).
 - **Instances (GPU-driven).** The instance buffer is persistent: one slot per visible entity with `GlobalTransform` + `MeshInstance` (`src/instances.rs`), `Instance { world_from_local, normal_from_local, prev_world_from_local, material, max_scale, mesh }`. Each frame the CPU reads the luna-ecs change logs of `GlobalTransform`, `RenderTransform`, `InheritedVisibility` and `MeshInstance` (`Registry::track_changes` / `read_changes`: entities whose component was inserted, written, removed or despawned since the last read), looks only those entities up and writes only their slots, merged into contiguous ranges (the whole buffer when it grows); an entity that lost its pose or `MeshInstance`, or became hidden, frees its slot, written as `mesh = u32::MAX`. CPU work per frame follows the changed instances, not all of them: `render.stats` reports `scanned_instances` (tested: 0 for an unchanged frame and 2 after one move and one despawn, with 10 or 2000 instances). The first frame, a change of the material count, and a log that dropped entries before they were read (it keeps at least four per live entity) fall back to looking at every instance once. A changed instance gets `prev_world_from_local` = its last uploaded transform and is written once more the next frame with prev = current. A change of the material count re-sends every instance (material indices are clamped on the CPU). The CPU neither culls instances nor iterates clusters: node and cluster queue capacities come from per-mesh instance counts. `render.stats` reports `uploaded_instances` and `commands` (the frame's recorded command count, independent of the instance count).
 - **Per-frame lists.** `visible_clusters` entries are `vec4<u32>` `(instance, global cluster, first triangle slot, kept triangle count)` instead of `vec2`, so expand needs no second counter. Triangle slots are reserved with one `atomicAdd`; a reservation past the budget fails, and every later one too, so kept triangles stay contiguous. Cluster overflow and triangle overflow are counted separately.
+- **A cluster's path is settled when it is culled.** Which path a surface takes — deferred, cutout or blended — is a fact about its instance's material, so `cluster_cull` reads the material row of every cluster that passed its tests (`draw` in the `CULL` part; the materials are the stage's seventh storage buffer of the eight a stage may declare, counted by a unit test) and routes it. An **opaque** cluster takes a slot of `visible_clusters` from 0 up and a range at the front of `visible_triangles`. A **cutout** (a row with a cutoff) takes a slot the same way and a range from the end of `visible_triangles` down. The two ranges share `max_visible_triangles`: one counter is the gate — a reservation past the budget fails and so does every later one — and each range has a counter of its own for the place, so each is contiguous from its own end and the two never meet. A **blended** cluster (alpha below 1 and no cutoff: `blended` in the shader prelude, which the cull alone calls) takes no slot among those and reserves no triangle: it is written after the `max_visible_clusters` slots, in room for 65 535 more entries, and that tail is the list the transparent gather reads. A view with more blended clusters in sight drops the rest and counts them as dropped clusters (marked shortcut: the slices hold 262 144 triangles, far fewer than that many clusters carry). So a blended triangle is in neither the visibility buffer nor any shadow pass, which draw the two ranges. `raster` has a pipeline for each range over one set of bindings: `raster_vs` / `raster_fs` for the opaque range, whose fragment stage returns the id and reads nothing — no `discard`, so the depth test runs before it — and `cutout_vs` / `cutout_fs` for the cutouts, which carries the texture coordinate, reads the material and discards below the cutoff. `finalize_args` writes a draw record for each range of each cull pass (the cutouts' at bytes 144 and 160 of the args buffer, their counts at 120 and 124) and the gather's dispatch (byte 128), one workgroup per listed cluster. `render.stats` reports `blended_clusters`; `visible_clusters` includes them, and `visible_triangles` is the two ranges, which is what the visibility and shadow passes draw. Dynamic meshes and strands have passes of their own and are not routed.
 - **Back-face culling.** On by default; `RenderSettings::backface_culling` and `render.backface_culling.set { enabled }` switch it. `cluster_cull` drops a cluster in the LOD cut and the frustum whose normal cone (`VgCluster::cone`) faces away from the eye, before the occlusion test, and counts it in `backfacing_clusters`. The test runs in mesh space with the eye moved there by the inverse instance transform (`transpose(normal_from_local)`): facing is invariant under any invertible affine map, so rotated, non-uniformly scaled and mirrored instances need no special case. The raster pipeline culls back faces (`CullMode::Back`, front faces counter-clockwise); for an instance whose transform has a negative determinant the vertex shader swaps corners 1 and 2, which restores the winding. Closed opaque meshes draw the same image either way, and a closed see-through one is one layer with it and two without ("Transparency") (tested: three spheres, one mirrored and squashed, 512 px at 0.25 px: 111 instead of 159 clusters and 12 994 instead of 18 772 triangles, 0 pixels differ, on every backend).
 - **Material slots.** A cluster's `material` slot picks among its instance's materials: slot `s` of an instance whose material is at index `m` draws index `m + s`, or `m` when that index does not exist (the view uniform carries the material count). Slot `s` is the `s`-th entity of the material's `slots` blob; a slot past that list draws whichever material the renderer placed next.
-- **Passes.** `upload` is host `write_buffer` before the graph is built (not a pass). `clear` is a transfer `ClearBuffer` of the 32 counter words. `instance_cull` (one thread per instance slot; a direct dispatch sized from the slot count, the only CPU-sized dispatch) tests each instance's mesh bounds against the frustum and seeds the node queue with its `level_count` BVH roots. Then the BVH traversal (below) and `cluster_cull` (indirect). A one-thread `finalize_args` pass after the cull writes `draw_args` (offset 0) and the expand dispatch (offset 16, a 2D grid when there are more than 65535 visible clusters) into one 112-byte args buffer. Then `expand`, `raster` (`CullMode::Back`, or `None` with back-face culling off; `DrawIndirectCount` with the GPU-written count at byte 112 / 116 of the args buffer, now 128 bytes, where `draw_indirect_count` exists), `material_resolve` (ray/triangle barycentrics for normals and UVs, analytic UV derivatives from the neighbouring pixels' rays, material textures sampled with `textureSampleGrad`), `lighting`, `tonemap`. With `Target::Window` a `present` pass copies the offscreen output to the surface (manual sRGB encode when the surface format is not sRGB).
+- **Passes.** `upload` is host `write_buffer` before the graph is built (not a pass). `clear` is a transfer `ClearBuffer` of the 32 counter words. `instance_cull` (one thread per instance slot; a direct dispatch sized from the slot count, the only CPU-sized dispatch) tests each instance's mesh bounds against the frustum and seeds the node queue with its `level_count` BVH roots. Then the BVH traversal (below) and `cluster_cull` (indirect). A one-thread `finalize_args` pass after the cull writes `draw_args` (offset 0) and the expand dispatch (offset 16, a 2D grid when there are more than 65535 visible clusters) into one 112-byte args buffer. Then `expand`, `raster` (`CullMode::Back`, or `None` with back-face culling off; `DrawIndirectCount` with the GPU-written count at byte 112 / 116 of the args buffer, 176 bytes with the cutouts' draw records and the gather's dispatch, where `draw_indirect_count` exists), `material_resolve` (ray/triangle barycentrics for normals and UVs, analytic UV derivatives from the neighbouring pixels' rays, material textures sampled with `textureSampleGrad`), `lighting`, `tonemap`. With `Target::Window` a `present` pass copies the offscreen output to the surface (manual sRGB encode when the surface format is not sRGB).
 - **Output.** Every frame is tonemapped into a persistent `Rgba8UnormSrgb` texture (not `Rgba8Unorm`), which `render.screenshot` and `Renderer::read_frame` read back. Shading units are not physical yet: radiance is `color * illuminance` (directional) or `color * intensity / d²` with a smooth range window (point and spot, the spot times its cone); the ambient term is "Indirect light" and the sky is "Sky, atmosphere and fog".
 - **Projection.** `Camera::fov_y` is the vertical field of view up to a 16:9 view; wider views keep the horizontal field of view 16:9 has (and see less vertically). Pixels are square at every aspect (`lod::perspective`; tested: equal view-space offsets across and up cover equal pixels at 1280 x 577, 600 x 800, 3000 x 400 and square views, and 1280 x 577 has the horizontal extent of 1280 x 720). Added after Chrome screenshots of the demo looked stretched sideways: the headless page is 1280 x 577 (2.2:1), where a fixed vertical field of view of 57° means 101° across, and perspective stretches balls off center by up to 1.6 at the sides. Canvas, surface and camera agreed (see `platform.md`); a ball straight ahead was round.
 - **LOD.** `LodProjection` is the CPU form of the shader's test, written as `error * max_scale * proj_scale <= threshold * max(dist - r * max_scale, near)` (no division, so `parent_error = f32::MAX` is always perceptible). Tests pass it to `luna_vgeo::select_cut`.
@@ -712,8 +713,10 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   vertex, so a triangle reaching from in front of the box deep into it reads nearer than it is
   between its corners.
 - **The maps are redrawn only when they would change.** A frame skips all four cascade passes and
-  reads last frame's maps when it wrote no instance and no mesh to the GPU and its view block,
-  the four fitted cascades included, equals last frame's. The temporal jitter is left out of that
+  reads last frame's maps when it wrote no instance, no mesh and no material row to the GPU and
+  its view block, the four fitted cascades included, equals last frame's. A material row counts
+  because it decides whether its surfaces cast: an opaque material edited to a blended one stops
+  casting in the frame of the edit. The temporal jitter is left out of that
   comparison, so a still scene keeps its maps while the projection is jittered. Anything else
   redraws, a camera that moved less than a texel included, because the maps hold what that camera
   sees: a stale shadow is worse than a repeated pass. `render.stats` reports `shadow_passes`,
@@ -760,9 +763,15 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   uniform names it); every other light arrives whole. The map is drawn every frame.
 - **Not here.** Casters are the camera's visible triangle list, so what the camera cannot see
   casts nothing: geometry outside the view frustum, clusters that face away from the eye, objects
-  hidden behind others, and dynamic meshes, which are not in that list. The shadow passes read no
-  material, so a see-through surface and the cut-out parts of a cutout cast the shadow of the
-  whole triangle. Only the first spot light casts a shadow, point lights
+  hidden behind others, and dynamic meshes, which are not in that list. **A blended surface
+  casts no shadow**, however much or little it lets through: the cull reserves no triangle for
+  a blended cluster, so it is in no shadow pass ("A cluster's path is settled when it is
+  culled"). That is a decision, not a gap: Flax casts a solid shadow where a blended material's
+  opacity passes a threshold, which darkens the floor behind a pane as a wall would, and a
+  shadow thinned by the surface's alpha is not built. A cutout casts, and the
+  shadow passes read no material, so it casts the shadow of its whole triangles, cut-out parts
+  included; its triangles are a range of their own in the visible triangle list, which a stage
+  that samples the cutout can draw. Only the first spot light casts a shadow, point lights
   cast none, and directional lights after the first are not shadowed.
 - **Cost and tests.** Shadows off (the default) add no pass, no texture and keep the plain lighting
   pipeline. Null backend: four depth passes only while on (eight with occlusion culling), in the
@@ -774,7 +783,9 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   (no self-shadow acne). At the settings the renderer starts with, a slab 3 cm thick on a floor
   shadows 358 pixels of the floor beside it under the sun, and 432 under a spot two meters away
   whose range is forty, with no other pixel darkened; a spot whose cone is a quarter turn either
-  side of its axis casts a blocker's shadow. For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
+  side of its axis casts a blocker's shadow. The same slab as a pane that lets 95 percent
+  through darkens no pixel under the sun or under the spot, and the opaque slab stops casting
+  in the frames after its material's alpha is set to 0.05. For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
   10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 225,
   227, 227 and 226 pixels — the same shadow at four densities, each drawn with its own transform. A
   ball past the first three splits and inside the range is shadowed by the last cascade alone, 135
@@ -859,22 +870,25 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 
 ## Transparency
 
-`crates/luna-renderer/src/shaders.rs` (`raster_fs` and the `TRANSPARENT`, `SORT_TRANSPARENT` and
-`FORWARD` parts) and the `forward` pass in `src/gpu.rs`.
+`crates/luna-renderer/src/shaders.rs` (`draw` in the `CULL` part, `cutout_fs`, and the
+`TRANSPARENT`, `SORT_TRANSPARENT` and `FORWARD` parts) and the `forward` pass in `src/gpu.rs`.
 
 - **What makes a surface see-through.** The alpha of its material's `base_color`, or a base-colour
   image with any texel that is not opaque: the upload notes that once per texture, and the
   material's row then carries an alpha below 1, because which pass a triangle belongs to is
   decided from the row before any texture is read. A render target named as the image is never
   uploaded, so its alpha makes nothing see-through. The deferred path has no way to blend — it
-  resolves one triangle per pixel into a G-buffer — so the raster pass's fragment stage discards
-  the triangles of such a material. They claim no G-buffer texel and write no depth, so lighting,
-  ambient occlusion, velocity, reflections and the temporal resolve do not see them. The shadow
-  passes do ("Directional shadows").
+  resolves one triangle per pixel into a G-buffer — so the cluster cull keeps the clusters of
+  such a material out of the visible triangle list and lists them for this section's passes
+  instead ("A cluster's path is settled when it is culled"). They claim no G-buffer texel and
+  write no depth, so lighting, ambient occlusion, velocity, reflections and the temporal resolve
+  do not see them, and neither do the shadow passes: a blended surface casts no shadow
+  ("Directional shadows").
 - **Cutouts.** `Material::alpha_cutoff` above 0 makes the surface a cutout instead: it is never
-  blended. The raster pass keeps a fragment whose alpha — the material's times its base-colour
-  image's — reaches the cutoff and drops the rest, so what is kept stays in the deferred path
-  with its lighting, occlusion and reflections. Without an image the whole surface is kept or
+  blended. Its clusters are a range of their own in the visible triangle list, drawn by the
+  raster pass's second pipeline, which keeps a fragment whose alpha — the material's times its
+  base-colour image's — reaches the cutoff and drops the rest, so what is kept stays in the
+  deferred path with its lighting, occlusion and reflections. Without an image the whole surface is kept or
   dropped by the material's own alpha. The row carries the cutoff in 255ths, in the second byte
   of the word whose low byte is the translucency mode. A cutoff below 1/255 is a zero there, so
   the surface is no cutout and drops nothing; the cutoff still keeps an image's alpha from making
@@ -883,14 +897,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 - **glTF.** The importer follows a material's `alphaMode`: `BLEND` keeps its alpha, `MASK` becomes
   `alpha_cutoff` (0.5 when the file names none), and `OPAQUE` is imported with alpha 1 and a
   cutoff of 0.001, so alpha left in an opaque material's factor or image blends nothing.
-- **The forward pass** draws the blended triangles a second time, after the lighting and the
-  reflections, into `hdr`: the scene's own depth is bound read-only with `GreaterEqual`, so a
+- **The forward pass** draws the blended triangles, which no pass before it drew, after the
+  lighting and the reflections, into `hdr`: the scene's own depth is bound read-only with `GreaterEqual`, so a
   see-through surface behind an opaque one is hidden and see-through surfaces do not hide each
   other; the colour target blends premultiplied-alpha-over, and the fragment stage multiplies its
   colour by its alpha.
 - **Only while something is blended.** The passes in this section are recorded while an instance
   is drawn with a blended material: a row whose alpha is below 1 and whose cutoff byte is 0,
-  which is the shaders' own test. The renderer counts the live instances of each material index
+  which is the cull's own test. The renderer counts the live instances of each material index
   for it. A see-through material no instance names records none of them, and neither does a
   cutout whose `base_color` alpha is below 1.
 - **Back faces.** The pass has two pipelines, as the raster pass has, and follows
@@ -908,38 +922,37 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   slice is taken from its fourth root, which keeps the order and spreads the slices over the
   distances a scene has. Slice 0 is the farthest and is drawn first. A slice holds 1024 triangles
   and drops what does not fit; `render.stats` counts them as `dropped_transparent_triangles`.
-- **The gather is two stages.** Telling which clusters are blended takes the counters, the
-  visible clusters, the instances and the materials; a triangle's own depth takes the clusters,
-  the vertices, the indices and the meshes — a vertex is stored quantised against its mesh's
-  bounds, so a corner cannot be decoded without the mesh. With the two buffers the gather writes
-  that is ten storage buffers, and a stage may declare eight. So two compute passes share one
-  indirect dispatch, a workgroup per visible cluster. `transparent_clusters` writes one word per
-  cluster: 1 when its material is blended, 0 otherwise. `transparent_gather` reads that word in
-  place of the counters and the materials, and for a blended cluster decodes each triangle and
-  appends it to its slice, one thread per triangle. It declares exactly eight storage buffers; a
-  unit test counts both stages' declarations. The dispatch covers the clusters of both cull
-  passes at once: the second pass's finalize step writes its arguments beside the others, and a
-  frame without occlusion culling uses the first pass's, which then covers every cluster. So the
-  gather is two passes whether or not occlusion culling is on.
+- **The gather walks the blended list and nothing else.** The cluster cull has already told
+  which clusters are blended and written them after the visible clusters' slots, so
+  `transparent_gather` is one compute pass with one workgroup per listed cluster: workgroup `i`
+  reads entry `max_visible_clusters + i`, decodes each triangle and appends it to its slice, one
+  thread per triangle. A triangle's own depth takes the clusters, the vertices, the indices and
+  the meshes — a vertex is stored quantised against its mesh's bounds, so a corner cannot be
+  decoded without the mesh — and with the visible clusters, the instances and the two buffers
+  the gather writes that is exactly the eight storage buffers a stage may declare; a unit test
+  counts them. The dispatch is indirect, one dimension long, and written by the finalize step of
+  each cull pass from the count of listed clusters, so it covers the clusters of both cull
+  passes and is the same pass whether or not occlusion culling is on. A small glass object in a
+  large opaque scene dispatches its own clusters and no more.
 - **In order inside a slice.** The gather appends with an atomic, so entries land in a slice in
   whatever order the threads ran. `transparent_sort`, one workgroup per slice, gives each entry
   its place by counting the entries of its slice that sort before it: by depth, and at equal
   depth — which the triangles either side of a mesh's own symmetry have — by instance, then
   cluster, then the triangle's index. Nothing in that key depends on arrival, so a scene draws
   the same image every run.
-- **One buffer: three regions and a list.** The transparent buffer holds three regions of
+- **One buffer, three regions.** The transparent buffer holds three regions of
   slices × capacity words: the entries as gathered, their depths, and the entries in order. The
   sort reads the first two and writes the third, so no thread reads what another writes. The
   forward vertex shader reads `transparent[vertex_index / 3]` and a draw's `vertex_index` starts
   at the arguments' `first_vertex`, so the gather writes that field for each slice:
   `3 · capacity · (2 · slices + slice)`, the slice's place in the third region. The pass makes
-  one indirect draw per slice. After the regions comes the first stage's list, one word per
-  cluster the view may hold visible.
-- **Memory, per view.** The three regions are 3 MiB (3 × 256 × 1024 words). The list is four
-  bytes per cluster of `max_visible_clusters`: 4 MiB at the default budget of 2²⁰ clusters, beside
-  the 16 MiB the visible clusters themselves take at that budget. The draw arguments and slice
-  counts are 5 KiB. The transparent buffer exists only in a frame that draws a blended
-  instance: no pass names it otherwise, and the graph makes no buffer that no pass uses.
+  one indirect draw per slice.
+- **Memory, per view.** The three regions are 3 MiB (3 × 256 × 1024 words), and the draw
+  arguments and slice counts are 5 KiB. The transparent buffer exists only in a frame that
+  draws a blended instance: no pass names it otherwise, and the graph makes no buffer that no
+  pass uses. The list of blended clusters is the last 65 535 entries of the visible clusters'
+  buffer, 1 MiB beside the 16 MiB that buffer takes at the default budget of 2²⁰ clusters, in
+  every frame.
 - **What the slicing delivers, measured.** Two half-transparent balls three and six meters from a
   camera at four land in different slices, and swapping their depths swaps the pixel exactly:
   `[50, 13, 224]` with the blue one in front against `[225, 13, 47]` with it behind, identical on all
@@ -964,7 +977,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   from the camera at full detail (12 288 triangles over about two metres of depth), drops 549.
 - **What it costs, measured.** The renderer reports no time per pass, so this is whole frames on
   the build machine: 512 × 512, two see-through balls filling the frame, 300 frames timed to the
-  end of the GPU's work, the median of nine runs, in milliseconds a frame.
+  end of the GPU's work, the median of nine runs, in milliseconds a frame. These rows were
+  measured with a gather of two stages over every visible cluster, the first telling which are
+  blended; what the cull's routing changes is the bullet after this one.
 
   | Frame | Vulkan | wgpu | wgpu, binding arrays |
   |---|---|---|---|
@@ -979,9 +994,28 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   puts at 3 % on Vulkan and wgpu and 8 % with binding arrays. With occlusion culling off the second stage is one pass more than ordering
   by cluster took, and that row measured 0.581, 1.594 and 11.05: 0.015, 0.04 and 0.5 ms more. A
   frame that draws no blended instance records none of these passes.
-- **Vertex pulling, again.** The pass reads the same pools the deferred path does, and the vertex
-  shader sends every triangle whose material is not blended off the clip volume, so no second cull
-  exists.
+- **What routing at the cull changes, measured.** Whole frames again, rough: 1024 × 1024 on
+  Vulkan, 64 balls at full detail before a wall under a sun and a spot that both cast (275 958
+  triangles in the visibility pass), every eighth ball drawn with the material under test, 200
+  frames timed to the end of the GPU's work, fifteen runs, on an Intel Arc B580 that other work
+  shared while it ran — so the fastest run is given beside the range of the medians, in
+  milliseconds a frame. "Before" is a per-fragment decision in the visibility pass, blended
+  triangles in every shadow pass, and a gather of two stages over every visible cluster.
+
+  | Scene | before, fastest | before, medians | after, fastest | after, medians |
+  |---|---|---|---|---|
+  | all opaque | 0.95–1.00 | 1.04–1.15 | 0.97–1.05 | 1.14–1.36 |
+  | 8 balls cutouts with an image | 1.00 | 1.02 | 0.97–1.09 | 1.20–1.35 |
+  | 8 balls blended (315 clusters) | 3.04–3.09 | 3.07 | 2.94–3.01 | 3.00–3.05 |
+
+  The opaque and the cutout frame do not move outside what two runs of one build differ by
+  here; the blended frame is 1 to 3 % shorter. The same three scenes on an RTX 5090, before
+  and after measured back to back, read 0.55 and 0.55, 0.55 and 0.55, and 1.12 and 1.09. At
+  this size the visibility pass's fragments are a small share of a frame, so what the opaque
+  stage no longer loads does not show in a whole frame's time.
+- **Vertex pulling, again.** The pass reads the same pools the deferred path does and draws the
+  triangles the gather sliced, which are those of the clusters the cull listed as blended: no
+  second cull exists, and the vertex stage does not ask the material which path it is on.
 - **What it can light with.** A stage may declare eight storage buffers and this pass needs all eight
   for geometry in its **vertex** stage (the sorted list, the visible clusters, clusters, vertices,
   triangles, instances, meshes, materials). The two sides of a pipeline may declare different ones —
@@ -1054,8 +1088,8 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   that surface is dimmed with the scene. Measured with a pane that lets a tenth through, before
   a black ball on a wall giving off 0.8, and a clear distorting ball before the pane: where the
   shift moves the wall onto the ball the pixel reads 0.81, and 0.10 would be right. See-through
-  surfaces take no fog and no decals, and their shadows are those of solid triangles
-  ("Directional shadows"). Alpha is read on cluster meshes alone: a dynamic mesh is drawn opaque
+  surfaces take no fog and no decals, and cast no shadow ("Directional shadows"). A view lists
+  65 535 blended clusters and drops the rest. Alpha is read on cluster meshes alone: a dynamic mesh is drawn opaque
   whatever its material's alpha or cutoff, and strands have no transparency.
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
   records exactly one; an unused see-through material and a cutout in use record none of this
@@ -1080,7 +1114,11 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   way the camera faces, reads inside the frame at its edge, and shows a red see-through sheet
   behind it as it does when it does not bend. A cutout is drawn once
   and never blended over itself, and without an image is kept or dropped whole. A see-through
-  surface reads roughness from green and metalness from blue.
+  surface reads roughness from green and metalness from blue. A small glass ball lists 2
+  blended clusters alone and 2 in front of a hundred opaque balls, where the frame has 102
+  visible clusters, and alone it puts no triangle in the visibility pass. CPU: the opaque
+  fragment stage names no `discard`, no material and no buffer; the cluster cull is the one
+  caller of `blended`; the cull and the gather each declare at most eight storage buffers.
 
 ## Debug draw overlay
 
