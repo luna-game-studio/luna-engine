@@ -419,7 +419,7 @@ How a surface with alpha below 1.0 is lit, as a number on its material: 0 for un
 _Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
 
 **Render Scale**:
-The fraction of the target's own size a view is drawn at, with a filter pass after the tonemap and after antialiasing scaling it back up. Every pass that reads its sources by pixel index runs at the smaller size too, so the seam is the one place the two sizes meet.
+The fraction of the target's own size a view is drawn at, with a filter pass after the tonemap, antialiasing and the debug overlay scaling it back up. Every pass that reads its sources by pixel index runs at the smaller size too, so the seam is the one place the two sizes meet.
 _Avoid_: Resolution scaling, upscale factor
 
 **Eye Adaptation**:

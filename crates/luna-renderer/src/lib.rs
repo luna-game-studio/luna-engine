@@ -422,12 +422,13 @@ component! {
         pub occlusion: bool,
         pub backface_culling: bool,
         // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
-        // the tonemap brings it back to the target's size.
+        // the tonemap, antialiasing and the debug overlay brings it back to the target's size.
         pub render_scale: f32,
         // Share of a cascade's own range over which it fades into the next one.
         pub shadow_blend: f32,
-        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass when the
-        // frame is rendered below the target's size, and by the tonemap when it is not.
+        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass, with one
+        // filter at every render scale, limited by the contrast around each pixel. A frame
+        // rendered at the target's size runs that pass for the sharpening alone.
         pub sharpen: f32,
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.

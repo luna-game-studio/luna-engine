@@ -960,12 +960,16 @@ impl ViewState {
                 false => [0.0; 4],
             },
             // z is how strongly the lens flares, w how hard the scale-up sharpens: the two effects
-            // that live in the passes after this one.
+            // that live in the passes after this one. A debug view shows data, which is not
+            // sharpened.
             output_size: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
                 settings.lens_flare.max(0.0),
-                settings.sharpen.max(0.0),
+                match lit {
+                    true => settings.sharpen.max(0.0),
+                    false => 0.0,
+                },
             ],
         };
         // The cascades hold what the visible triangles looked like from the sun. They are still
@@ -1016,16 +1020,7 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
-            Look {
-                // The scale-up sharpens, so the tonemap must not: two passes steepening the same
-                // edge would overshoot. When the frame is drawn at the target's own size there is
-                // no scale-up pass, and the tonemap keeps the job.
-                sharpened: match (width, height) == output {
-                    true => settings.sharpen,
-                    false => 0.0,
-                },
-                white: [settings.white_temp, settings.white_tint],
-            },
+            [settings.white_temp, settings.white_tint],
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -1211,6 +1206,8 @@ struct ViewPlan {
     exposure_ev: f32,
     /// The debug view this frame draws, so a pass that only serves one can skip itself.
     debug_view: u32,
+    /// Whether the renderer sharpens, which a lit view does in the scale-up pass.
+    sharpens: bool,
     /// 1 when the view recorded a motion-vector pass.
     motion_vectors: u32,
     /// The four cascade maps this view keeps between frames.
@@ -2149,7 +2146,7 @@ pub(crate) struct PostFxGpu {
     pub shadows_end: [f32; 4],
     /// Midtone range, folded the same way: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
-    /// Midtone range: offset, how much the tonemap sharpens, unused, unused.
+    /// Midtone range: offset, then unused.
     pub midtones_extra: [f32; 4],
     /// Highlight range, folded the same way: saturation, contrast, gamma, gain.
     pub highlights: [f32; 4],
@@ -2202,16 +2199,6 @@ fn white_balance(temp: f32, tint: f32) -> [f32; 3] {
     std::array::from_fn(|i| neutral[i] / (white[i] * lean[i]))
 }
 
-/// What the tonemap pass is given that no other block holds: how hard the scale-up already steepened
-/// the edge, and the white the image is balanced for.
-#[derive(Clone, Copy)]
-struct Look {
-    /// How much the scale-up sharpened, which the tonemap's own mask stands down for.
-    sharpened: f32,
-    /// The temperature in kelvin of the white the image is balanced for, and its green-magenta tint.
-    white: [f32; 2],
-}
-
 /// What the temporal effects of a view have to work with this frame: each one's history, and the
 /// frame's index, which the sampling effects seed their noise with.
 #[derive(Clone, Copy)]
@@ -2224,7 +2211,9 @@ struct Temporal {
 }
 
 impl PostFxGpu {
-    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
+    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long. `white` is
+    /// the temperature in kelvin of the white the image is balanced for, and its green-magenta
+    /// tint.
     fn new(
         s: &PostFxSettings,
         bloom_width: u32,
@@ -2232,7 +2221,7 @@ impl PostFxGpu {
         time: f32,
         adapted_ev: f32,
         temporal: Temporal,
-        look: Look,
+        white: [f32; 2],
     ) -> PostFxGpu {
         // The grade of the whole image is multiplied into each tonal range here, and its offset
         // added, as Flax does: the shader then corrects each range once, and a gain over the whole
@@ -2267,7 +2256,7 @@ impl PostFxGpu {
         ];
         let offsets =
             [s.offset_shadows, s.offset_midtones, s.offset_highlights].map(|o| s.offset + o);
-        let white = white_balance(look.white[0], look.white[1]);
+        let white = white_balance(white[0], white[1]);
         // A look that changes nothing is skipped in the shader instead of being computed.
         let graded = white != [1.0; 3] || ranges != [[1.0; 4]; 3] || offsets != [0.0; 3];
         PostFxGpu {
@@ -2324,7 +2313,7 @@ impl PostFxGpu {
                 s.ao_radius.max(1e-3),
             ],
             midtones: ranges[1],
-            midtones_extra: [offsets[1], look.sharpened.max(0.0), 0.0, 0.0],
+            midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
             highlights: ranges[2],
             highlights_start: [
                 offsets[2],
@@ -2407,11 +2396,7 @@ mod post_fx_block_tests {
             reflections: true,
             frame,
         };
-        let look = Look {
-            sharpened: 0.0,
-            white: [6500.0, 0.0],
-        };
-        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, look)
+        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, [6500.0, 0.0])
     }
 
     #[test]
@@ -2506,11 +2491,7 @@ mod post_fx_block_tests {
                 reflections: false,
                 frame: 0,
             };
-            let look = Look {
-                sharpened: 0.0,
-                white,
-            };
-            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, look)
+            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, white)
         };
         let neutral = with([6500.0, 0.0]);
         assert_eq!(neutral.white[..3], [1.0; 3], "the neutral white is exact");
@@ -4606,6 +4587,7 @@ impl Gpu {
                 exposure_ev: fx.exposure_ev(),
                 fx_settings,
                 debug_view: settings.debug_view,
+                sharpens: settings.sharpen > 0.0,
                 motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
                 shadows: view.shadows,
                 redraw_shadows: view.redraw_shadows,
@@ -4648,6 +4630,7 @@ impl Gpu {
             exposure_ev: fx.exposure_ev(),
             fx_settings,
             debug_view: settings.debug_view,
+            sharpens: settings.sharpen > 0.0,
             motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
             shadows: self.main.shadows,
             redraw_shadows: self.main.redraw_shadows,
@@ -6632,7 +6615,9 @@ impl Gpu {
         // transient and the pass that follows fills the output. A frame drawn below the target's size
         // needs that second image for the same reason -- it is where the scale-up happens, since the
         // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
-        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height);
+        // The same pass sharpens, so a sharpened frame runs it at the target's own size too.
+        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height)
+            || (plan.sharpens && plan.lit());
         // 1 is FXAA and 3 the morphological pass, both after the tonemap; 2 is the temporal
         // resolve before it, which needs no pass here.
         let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
@@ -6666,17 +6651,13 @@ impl Gpu {
         });
         // The tonemap reads its sources by pixel index, so it writes at the frame's own size; the
         // pass after it is the seam where that size becomes the target's.
-        let intermediate = |g: &mut RenderGraph<'static>, name| {
-            g.create_texture(
-                name,
-                TextureDesc::d2(
-                    OUTPUT_FORMAT,
-                    f.width,
-                    f.height,
-                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                ),
-            )
-        };
+        let ldr_desc = TextureDesc::d2(
+            OUTPUT_FORMAT,
+            f.width,
+            f.height,
+            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+        );
+        let intermediate = |g: &mut RenderGraph<'static>, name| g.create_texture(name, ldr_desc);
         let tonemap_target = match smoothing.is_some() || upscaled {
             true => intermediate(g, "ldr"),
             false => out,
@@ -6748,9 +6729,21 @@ impl Gpu {
                 });
             filtered = next;
         }
+        // The debug overlay and the overlay slot draw where the depth they test against is: into
+        // the image at the frame's own size, before the scale-up, so they land where the scene
+        // put them.
+        targets[FrameTarget::Output as usize] = Some(match upscaled {
+            true => (filtered, ldr_desc),
+            false => (out, out_desc),
+        });
+        if let Some((debug, buffers)) = debug {
+            debug.add_pass(g, binder, view, buffers, filtered, depth);
+        }
+        let [.., overlaid] = slot(g, Slot::Overlay, &mut targets, imports);
+        targets[FrameTarget::Output as usize] = Some((out, out_desc));
         if upscaled {
             let binder = binder.clone();
-            let source = filtered;
+            let source = overlaid;
             g.add_pass("upscale", PassKind::Render)
                 .buffer(view, Access::Uniform(FS))
                 .texture(source, Access::Sampled(FS))
@@ -6764,11 +6757,6 @@ impl Gpu {
                     Ok(())
                 });
         }
-
-        if let Some((debug, buffers)) = debug {
-            debug.add_pass(g, binder, view, buffers, out, depth);
-        }
-        slot(g, Slot::Overlay, &mut targets, imports);
 
         if let Some((ui, imported)) = ui {
             ui.add_passes(g, binder, &imported, (out, out_desc));

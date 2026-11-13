@@ -1420,6 +1420,138 @@ fn debug_lines_and_text_draw_over_the_sky() {
 }
 
 #[test]
+fn a_debug_line_sits_in_the_same_place_when_the_frame_is_drawn_at_half_size() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |scale: f32| {
+            let mut app = scene_with(
+                backend,
+                SIZE,
+                sphere_mesh(),
+                Transform::from_translation([100.0, 0.0, 0.0]),
+                3.0,
+                [0.0, 0.0, -1.0],
+            )?;
+            set(&mut app, |s| s.render_scale = scale);
+            // A level red line above the middle and an upright green one left of it, both tested
+            // against the scene's depth.
+            overlay(&mut app, |_, d| {
+                d.line(Vec3::new(-1.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 0.0), RED, true);
+                d.line(
+                    Vec3::new(-0.6, -1.0, 0.0),
+                    Vec3::new(-0.6, 1.0, 0.0),
+                    GREEN,
+                    true,
+                );
+            });
+            app.update();
+            stats(&mut app);
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        // The row the red line is on and the column the green one is on: the middle of what each
+        // adds to the sky, which has more blue than green and more green than red.
+        let place = |image: &Image| {
+            let (mut red, mut row, mut green, mut column) = (0.0, 0.0, 0.0, 0.0);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let p = image.pixel(x, y);
+                    let r = (p[0] as f32 - p[1] as f32).max(0.0);
+                    let g = (p[1] as f32 - p[2] as f32).max(0.0);
+                    red += r;
+                    row += r * (y as f32 + 0.5);
+                    green += g;
+                    column += g * (x as f32 + 0.5);
+                }
+            }
+            (row / red, column / green, red, green)
+        };
+        let (a, b) = (place(&full), place(&half));
+        println!(
+            "{backend:?}: row, column and how much of each line: {a:?} at full size, {b:?} at half"
+        );
+        // Three meters off, half a meter up and 0.6 to the left.
+        let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
+        let (row, column) = (SIZE as f32 / 2.0 - 0.5 * scale, SIZE as f32 / 2.0 - 0.6 * scale);
+        for (size, at) in [("full", a), ("half", b)] {
+            // A pixel of the frame drawn at half size is two of the image's.
+            assert!(
+                (at.0 - row).abs() < 1.0 && (at.1 - column).abs() < 1.0,
+                "{backend:?}: at {size} size the lines are at row {} and column {}, not at \
+                 {row} and {column}",
+                at.0,
+                at.1
+            );
+            assert!(at.2 > 1000.0 && at.3 > 1000.0, "{backend:?}: {at:?}");
+        }
+    }
+}
+
+#[test]
+fn an_overlay_pass_reads_the_frames_depth_where_it_draws_when_the_frame_is_drawn_at_half_size() {
+    // Paints green wherever the scene's depth holds a surface (reverse-Z: the sky is at 0).
+    const MARK: &str = "
+@group(0) @binding(0) var depth: texture_depth_2d;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    if textureLoad(depth, vec2i(p.xy), 0) <= 0.0 {
+        discard;
+    }
+    return vec4f(0.0, 1.0, 0.0, 1.0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |scale: f32| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set(&mut app, |s| s.render_scale = scale);
+            slot_pass(
+                &mut app,
+                Slot::Overlay,
+                RenderPass::FULLSCREEN,
+                MARK,
+                &[Binding::Target(FrameTarget::Depth)],
+            );
+            app.update();
+            app.update();
+            assert_eq!(stats(&mut app)["slot_passes"], 1, "{backend:?}");
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        // The marked pixels: how many, and their middle.
+        let marked = |image: &Image| {
+            let (mut n, mut x, mut y) = (0.0, 0.0, 0.0);
+            for py in 0..SIZE {
+                for px in 0..SIZE {
+                    if is_green(image.pixel(px, py)) {
+                        n += 1.0;
+                        x += px as f32 + 0.5;
+                        y += py as f32 + 0.5;
+                    }
+                }
+            }
+            (n, x / n, y / n)
+        };
+        let (a, b) = (marked(&full), marked(&half));
+        println!("{backend:?}: the mark is {a:?} at full size and {b:?} at half");
+        let middle = SIZE as f32 / 2.0;
+        for (size, at) in [("full", a), ("half", b)] {
+            assert!(
+                (at.1 - middle).abs() < 1.0 && (at.2 - middle).abs() < 1.0,
+                "{backend:?}: at {size} size the mark is not on the ball: {at:?}"
+            );
+        }
+        assert!(
+            b.0 > a.0 * 0.8 && b.0 < a.0 * 1.25,
+            "{backend:?}: the mark is not the ball's size: {a:?} at full size, {b:?} at half"
+        );
+    }
+}
+
+#[test]
 fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -6429,6 +6561,44 @@ fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
             after > before,
             "{backend:?}: sharpening steepens the edge, {after} against {before}"
         );
+    }
+}
+
+#[test]
+fn sharpening_a_full_size_frame_is_limited_by_the_contrast_around_each_pixel() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let amount = 2.0;
+        let (Some(plain), Some(crisp)) = (
+            scaled_up_ball(backend, 1.0, 0.0),
+            scaled_up_ball(backend, 1.0, amount),
+        ) else {
+            continue;
+        };
+        // The filter a frame drawn smaller is sharpened with never moves a pixel by more than a
+        // quarter of the spread among it and the four around it, times the amount: a frame drawn
+        // at full size is sharpened by the same filter, so it keeps the same limit.
+        let (mut moved, mut over, mut worst) = (0, 0, 0.0f32);
+        for y in 1..SIZE - 1 {
+            for x in 1..SIZE - 1 {
+                let cross = [(x, y), (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
+                for c in 0..3 {
+                    let around = cross.map(|(x, y)| plain.pixel(x, y)[c]);
+                    let spread = around.iter().max().unwrap() - around.iter().min().unwrap();
+                    let limit = 0.25 * amount * spread as f32 + 1.0;
+                    let step = plain.pixel(x, y)[c].abs_diff(crisp.pixel(x, y)[c]) as f32;
+                    moved += (step > 0.0) as u32;
+                    over += (step > limit) as u32;
+                    worst = worst.max(step - limit);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: sharpening moves {moved} values, {over} of them past the limit, the \
+             worst by {worst}"
+        );
+        assert!(moved > 100, "{backend:?}: nothing was sharpened");
+        assert_eq!(over, 0, "{backend:?}: the worst is {worst} past its limit");
     }
 }
 

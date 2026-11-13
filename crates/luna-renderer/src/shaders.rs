@@ -106,7 +106,7 @@ struct PostFx {
     shadows_end: vec4f,
     // midtone range, folded the same way: saturation, contrast, gamma, gain
     midtones: vec4f,
-    // midtone range: offset, how much the tonemap sharpens, unused, unused
+    // midtone range: offset, then unused
     midtones_extra: vec4f,
     // highlight range, folded the same way: saturation, contrast, gamma, gain
     highlights: vec4f,
@@ -2842,10 +2842,10 @@ const UPSCALE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var src: texture_2d<f32>;
 
-// The frame was drawn smaller than the image it goes into. The tonemap reads its sources by pixel
-// index, so it has to write at the frame's own size; this pass is the seam where that size becomes
-// the target's. The filter is made of plain loads, so the pass needs no sampler and is the same on
-// both paths.
+// The frame was drawn smaller than the image it goes into, or is to be sharpened. The tonemap reads
+// its sources by pixel index, so it has to write at the frame's own size; this pass is the seam
+// where that size becomes the target's, and the one place a frame is sharpened whatever its size.
+// The filter is made of plain loads, so the pass needs no sampler and is the same on both paths.
 fn texel(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(src));
     return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
@@ -2873,20 +2873,27 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let f = frag.xy * size / view.output_size.xy - vec2f(0.5);
     let base = vec2i(floor(f));
     let t = fract(f);
-    let wx = cubic(t.x);
-    let wy = cubic(t.y);
     var colour = vec3f(0.0);
-    for (var j = 0; j < 4; j++) {
-        for (var i = 0; i < 4; i++) {
-            let at = base + vec2i(i - 1, j - 1);
-            let weight = wx[i] * wy[j];
-            colour += texel(at) * weight;
+    if all(size == view.output_size.xy) {
+        // A frame drawn at the target's own size is here only to be sharpened: a pixel is its texel.
+        colour = texel(vec2i(frag.xy));
+    } else {
+        let wx = cubic(t.x);
+        let wy = cubic(t.y);
+        for (var j = 0; j < 4; j++) {
+            for (var i = 0; i < 4; i++) {
+                let at = base + vec2i(i - 1, j - 1);
+                let weight = wx[i] * wy[j];
+                colour += texel(at) * weight;
+            }
         }
     }
     // Contrast-adaptive sharpening, after the scale-up rather than before the tonemap: the amount
     // is the view's own fourth slot. The correction is limited to a fraction of the local contrast,
     // so a flat area gains nothing and a strong edge gains only so much -- that limit is what keeps
-    // a sharpener from ringing, and it is why this is not simply "add the difference".
+    // a sharpener from ringing, and it is why this is not simply "add the difference". It is the
+    // same filter at every render scale, so the image does not change character as the scale
+    // crosses one.
     let amount = view.output_size.w;
     if amount > 0.0 {
         // The nearest texel and the cross around it. The contrast is the spread of those five, not
@@ -3110,7 +3117,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     var color = here;
     // Chromatic aberration: the red and blue channels are read slightly apart, growing with the
     // distance from the middle of the image. It reads the scene, so it comes before what the lens
-    // and the sharpening add to it.
+    // adds to it.
     if view.counts.z == 0u && post.lens.x > 0.0 {
         let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
         // A fraction of a pixel near the middle, so the fetches are between texels.
@@ -3157,20 +3164,6 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // product already is the direction and its w is 0 -- dividing by it collapses every ray.
         let h = view.world_from_clip * vec4f(ndc.x, -ndc.y, 0.0, 1.0);
         color = sky_texel(normalize(h.xyz), select(0u, SKY_MIPS - 1u, ndc.x > 0.0));
-    }
-    // Sharpening: the colour minus a blurred copy of it, added back. Four taps of the cross around
-    // the pixel are the blur, which is enough to bring an edge back without ringing around it. The
-    // amount is `render.sharpen` and 0 leaves the image alone.
-    let crisp = post.midtones_extra.y;
-    if crisp > 0.0 {
-        let span = vec2i(textureDimensions(hdr)) - vec2i(1);
-        let pi = vec2i(p);
-        let right = textureLoad(hdr, vec2u(clamp(pi + vec2i(1, 0), vec2i(0), span)), 0).rgb;
-        let left = textureLoad(hdr, vec2u(clamp(pi + vec2i(-1, 0), vec2i(0), span)), 0).rgb;
-        let down = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, 1), vec2i(0), span)), 0).rgb;
-        let up = textureLoad(hdr, vec2u(clamp(pi + vec2i(0, -1), vec2i(0), span)), 0).rgb;
-        let blur = (right + left + down + up) * 0.25;
-        color += (here - blur) * crisp;
     }
     if view.counts.z == 0u {
         // The eye's adaptation comes before the bloom, which was collected from the adapted
