@@ -31,7 +31,9 @@ env=${LUNA_BUILD_ENV:-$beside/env.sh}
 exec 9>"${TMPDIR:-/tmp}/luna-remote-$(printf '%s' "$host:$dir" | tr -c 'A-Za-z0-9' _).lock"
 flock 9
 
-rsync -az --mkpath --delete \
+# Compared by content and stamped on arrival: a file edited while an earlier run was building
+# would otherwise arrive older than what that run built, and cargo would not rebuild it.
+rsync -rlpcz --mkpath --delete \
     --exclude=/target --exclude=/.git --exclude=.luna-cache \
     --exclude=/.claude --exclude=/.pi \
     --exclude=/crates/luna-demo/web/pkg --exclude=/crates/luna-demo/web/docs \
