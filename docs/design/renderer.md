@@ -514,10 +514,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   two slots of each pass's slot table. The grid is built and written only when the lights or the
   projection changed.
 - **Where the grid's buffers sit.** The lighting layouts end with them. The forward pass has them
-  at bindings 17 and 18, then the prefiltered sky at 19, the material images and the shadow atlas
-  last: its vertex stage binds eight storage buffers of the eight a stage may and its fragment
-  stage three (the lights and the grid's two), and on the bindless path its slot table holds
-  bindings 0 to 20 of its 24. The strands have them at 5 and 6 and the sky at 7, six storage
+  at bindings 17 and 18, then the prefiltered sky at 19, the material images, the shadow atlas and
+  the probes last: its vertex stage binds eight storage buffers of the eight a stage may and its
+  fragment stage four (the lights, the grid's two and the probes), and on the bindless path its
+  slot table holds bindings 0 to 21 of its 24. The strands have them at 5 and 6 and the sky at 7, six storage
   buffers in each stage.
 - **A crowded cluster lists all its lights.** Twenty lights overlapping in one cluster are twenty
   entries of its run, walked once each. The runs are laid end to end in cluster order, nearest
@@ -582,6 +582,11 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   calls: the lighting pass for the opaque scene, the forward pass for see-through surfaces and the
   strands pass for hair, which has no normal and takes it around the direction to the eye across
   the strand. Each binds the prefiltered sky it reads.
+- **One function for both terms.** The lighting pass and the forward pass take the two terms
+  through `environment_light(position, normal, view, albedo, metallic, roughness)`: the probe mix,
+  the environment BRDF's weight, the environment specular and the diffuse term. So a see-through
+  surface takes from its surroundings what the same surface takes opaque. The strands take
+  `indirect` alone.
 - **Sky and ground.** `indirect` mixes two sources by how far the normal faces up
   (`n.y · 0.5 + 0.5`): the sky's irradiance around the normal, from the last mip of the
   prefiltered sky (`sky_irradiance`, "Sky, atmosphere and fog"), and the ground's bounce of the
@@ -597,8 +602,8 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   [177, 206, 227]: a sky that lights as bright as it looks has to look darker for a sunlit wall to
   keep its brightness.
 - **Probes.** A surface inside a probe takes the probe's radiance in place of that term, by the
-  probe's coverage there ("Probes"). Only the lighting pass reads the probes: the forward pass and
-  the strands take the sky.
+  probe's coverage there ("Probes"). The lighting pass and the forward pass read the probes; the
+  strands take the sky.
 - **The environment specular.** `environment(position, mirror, roughness)` is the light that
   arrives along the mirror direction: a mirror reads `sky_colour` itself, a rougher surface the
   prefiltered sky at the place along its mips the roughness stands for (the rule "Reflections"
@@ -617,8 +622,8 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   0.8 and roughness 0.5 lit by point lights gains 2 of 765 (the three channels' sum) at a pixel a
   third of the way to its rim, nothing at its middle. The environment specular is always on: `reflections` at 0 turns off only the
   screen-space part that replaces it ("Reflections"). One function, `environment`, computes it
-  for the lighting pass and for the reflection pass; `probe_radiance` is the one probe rule both
-  read, for the diffuse term too.
+  for the lighting pass, the forward pass and the reflection pass; `probe_radiance` is the one
+  probe rule all three read, for the diffuse term too.
 - **Occlusion.** `ambient_occlusion` (0 off) multiplies both terms: `ssao(position, normal, pixel)`
   casts 8 golden-angle taps into the hemisphere within `ao_radius`, each starting 8 cm off the
   surface, projects each to the screen, reconstructs the depth buffer's surface there and counts a
@@ -787,13 +792,13 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   with `d` the distance from the centre over the radius: full in the middle, zero at the radius,
   and with `blend` at 0 full up to the edge. Where probes overlap their radiances are averaged
   by weight, and the *coverage* is the largest weight.
-- **Where it is read.** The lighting pass mixes both indirect terms towards the probes' radiance
-  by the coverage at the surface: `indirect` and the sky the environment
+- **Where it is read.** The lighting pass and the forward pass mix both indirect terms towards
+  the probes' radiance by the coverage at the surface: `indirect` and the sky the environment
   specular reads along the mirror direction ("Indirect light"). Outside every probe both keep the
   sky.
 - **Cost.** The frame's probes are written to one buffer and counted in the view block, so a
-  despawned probe stops lighting, and the lighting and reflection passes walk every probe of the
-  frame. `probe_environment` is the same rule on the CPU, which the unit tests measure; the
+  despawned probe stops lighting, and the lighting, forward and reflection passes walk every
+  probe of the frame. `probe_environment` is the same rule on the CPU, which the unit tests measure; the
   shaders share one copy of it, `probe_radiance`.
 - **Not here.** The capture. Nothing renders the scene into a probe, so a probe has no cube and
   holds what its `color` says.
@@ -898,7 +903,9 @@ probe from the scene.
   a reflection as they draw over the surface that carries it — glass that lets a tenth through
   lets a tenth of the reflection through — and the copy a distorting surface bends holds it. A
   ray reads the lit opaque scene: a see-through surface, a strand and what a render-slot pass
-  draws after lighting are in no reflection.
+  draws after lighting are in no reflection. Nor does a see-through surface take one: it takes the
+  environment specular where the same surface opaque would also take the screen-space
+  reflection.
 - **The environment it replaces.** `environment` reads the sky along the mirror direction, not
   along the frame's sample of the lobe: the prefiltered sky is the lobe already, and reading it
   along a sample would put the sample's noise back into it. The roughness is a place along the
@@ -1618,10 +1625,10 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   for geometry in its **vertex** stage (the sorted list, the visible clusters, clusters, vertices,
   triangles, instances, meshes, materials). The two sides of a pipeline may declare different ones —
   `layout_split`'s `fragment_from` gives the bindings before it to the vertex stage and the ones from
-  it on to the fragment stage alone — so the fragment stage has room for the light list and the
-  post-process block. It runs a loop over the lights with the rule the lighting pass shades a point or spot light by
-  (`local_light`, see "Lights") and the same `shade` call, over every light rather than a light
-  cluster's list. So a lamp in front of a
+  it on to the fragment stage alone — so the fragment stage has room for the light list, the light
+  grid's two and the probes, four of its eight, and the post-process block. It runs a loop over the
+  lights of its cluster with the rule the lighting pass shades a point or spot light by
+  (`local_light`, see "Lights") and the same `shade` call. So a lamp in front of a
   window shows through it. The sun's direction and colour ride in the view
   uniform; the other directional lights are shaded in the loop, unshadowed as they are on
   an opaque surface, and a spot that holds a tile of the shadow atlas under its shadow, read by
@@ -1638,9 +1645,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   pass (`depth_copy`) before the forward pass: a pass may not sample the depth it attaches, so the
   taps read the copy while the pass still draws against the real one. The copy is bound after the
   post block, and with occlusion off it is a 1 x 1 placeholder nothing reads.
-  Its ambient term is `indirect`, the one every lit surface takes ("Indirect light"), from the
-  prefiltered sky bound after the scene behind, times that occlusion: not the probes, and no
-  environment specular.
+  Its light from the surroundings is the lighting pass's own `environment_light` ("Indirect
+  light"): `indirect` from the prefiltered sky bound after the scene behind, the environment
+  specular, and the probes, bound last (23 on the portable variant, after the atlas at 22; 21 of
+  the bindless slot table, after the atlas at 20), times that occlusion. Two screen-space terms
+  read the opaque scene and stay that scene's: the occlusion is estimated from the opaque depth,
+  in which the see-through surface is not, so near opaque geometry behind it the surface is
+  occluded differently from the same surface opaque; and the screen-space reflection, which
+  marches the opaque depth, does not reach it ("Reflections").
 - **The material's images.** The fragment stage samples the base-colour image (rgb and alpha
   together, so a see-through surface varies across itself), the metal-roughness image (roughness
   in green and metalness in blue, as the deferred path reads it), the emissive image and the
@@ -1718,7 +1730,11 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   way the camera faces, reads inside the frame at its edge, and shows a red see-through sheet
   behind it as it does when it does not bend. A cutout is drawn once
   and never blended over itself, and without an image is kept or dropped whole. A see-through
-  surface reads roughness from green and metalness from blue. A small glass ball lists 2
+  surface reads roughness from green and metalness from blue. A glossy ball at alpha 0.999 is lit
+  as the same ball opaque, every channel of every pixel inside its rim within 2 of 255 (1
+  measured), in the sun, in a cascade shadow, inside a probe, in fog and under a spot whose atlas
+  tile holds a small ball's shadow, with screen-space reflection and occlusion off, on all three
+  backends. A small glass ball lists 2
   blended clusters alone and 2 in front of a hundred opaque balls, where the frame has 102
   visible clusters, and alone it puts no triangle in the visibility pass. CPU: the opaque
   fragment stage names no `discard`, no material and no buffer; the cluster cull is the one

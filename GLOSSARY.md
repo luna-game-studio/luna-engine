@@ -389,14 +389,14 @@ How much of the hemisphere above a surface nearby geometry leaves open, estimate
 _Avoid_: Contact shadow (a light's shadow at small scale, found by a short ray towards the light through the depth buffer; this renderer has none, and occlusion never dims direct light), SSAO (the technique, not the term), AO pass (it has no pass of its own)
 
 **Indirect Light**:
-What a lit surface receives from the rest of the scene rather than from a light, at the radiance the Sky is drawn with: the share the surface scatters, `indirect`, which mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce of the sky and is the one function the lighting pass, the forward pass and the strands all call, and in the lighting pass the share it reflects, the Environment Specular. A probe the surface stands in replaces the sky in both by how much of the probe there is, and ambient occlusion multiplies both.
+What a lit surface receives from the rest of the scene rather than from a light, at the radiance the Sky is drawn with: the share the surface scatters, `indirect`, which mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce of the sky and is the one function the lighting pass, the forward pass and the strands all call, and in the lighting and forward passes the share it reflects, the Environment Specular. A probe the surface stands in replaces the sky in both by how much of the probe there is (not for strands, which take the sky), and ambient occlusion multiplies both.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Sun**:
 The one directional light a frame's sky, fog and lens flare follow: the brightest directional light, whatever its shadow settings, and of two as bright the one with the lower entity id. The cascades are drawn from the sun alone, while it casts a shadow (its `cast_shadows` on and its `shadow_strength` above 0); a sun that casts none leaves the frame without cascades, and no other directional light casts in its place.
 _Avoid_: First directional light, main light
 **Environment Specular**:
-What a surface reflects of its environment, in the lighting pass, for every surface: the sky along its mirror direction, blurred by its roughness from the Prefiltered Sky, or the probe it stands in, weighted by the share of the environment its BRDF reflects (an analytic fit, so a metal reflects in its own colour). The light it reflects is not also scattered. Screen-Space Reflection replaces it where it finds something on screen.
+What a surface reflects of its environment, in the lighting pass for every opaque surface and in the forward pass for every lit see-through one: the sky along its mirror direction, blurred by its roughness from the Prefiltered Sky, or the probe it stands in, weighted by the share of the environment its BRDF reflects (an analytic fit, so a metal reflects in its own colour). The light it reflects is not also scattered. Screen-Space Reflection replaces it where it finds something on screen.
 _Avoid_: Reflection fallback (it is not what a missed ray falls back to; it is there first), IBL, specular ambient
 
 **Directional Shadow Map**:
