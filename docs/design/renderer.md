@@ -124,7 +124,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -476,38 +476,49 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `(1 − d⁴/range⁴)²` that takes it to exactly zero at the range, times a spot's cone. The lighting
   pass, the forward pass and the strands all call it, so a light cannot fall off one way on a wall
   and another on glass or hair.
-- **The loops.** The lighting pass shades each light of the pixel's cluster with `shade` (GGX
-  specular plus Lambert); a local light whose radiance is zero at the surface is skipped before
-  the BRDF runs. The forward pass walks every light and shades every directional one, the first
-  with the sun's shadow. The strands walk every light with Kajiya-Kay.
+- **The loops.** Every light loop walks the lights of its surface's cluster, found by one WGSL
+  function, `light_run`, from the world position: the lighting pass shades each with `shade` (GGX
+  specular plus Lambert), the forward pass the same, the sun with its shadow, and the strands with
+  Kajiya-Kay. In all three a local light whose radiance is zero at the surface is skipped before
+  the BRDF runs.
 - **The light grid.** Each view keeps a grid of light clusters: 16 × 16 tiles of
   the screen, each cut into 8 depth slices spanning twelve octaves of view depth from one meter,
-  each cluster listing up to 16 lights (`light_counts` and `light_indices`, two storage buffers of
-  139 264 bytes together). `LightGrid::assign` builds it on the CPU from the view's own projection
+  each cluster a run of the view's one light list: `light_runs`, an offset and a count per
+  cluster (16 KB), and `light_indices`, the list, 65 536 entries (256 KB), which is room for 32
+  lights in every cluster at once. `LightGrid::assign` builds it on the CPU from the view's own projection
   without the temporal jitter: a point or spot light goes to the clusters the screen rectangle and
   depth span of its range box reach, and a directional light to every cluster. A light whose box
   lies wholly behind the eye's plane goes to no cluster. One whose box crosses that plane has no
   screen rectangle, so it goes to every tile, from the first slice to the slice its farthest
-  corner falls in. The lighting pass finds the pixel's cluster and walks only that list, on both
-  shader variants: the grid's two buffers are the last two bindings of each lighting layout, and
-  on the bindless path they are two slots of the pass's slot table. The grid is built and written
-  only when the lights or the projection changed.
-- **The cap is a cliff.** A cluster lists at most 16 lights. A 17th does not cost one more light:
-  the cluster is marked and its pixels walk every light in the frame, so no light is dropped and
-  the cost jumps from 16 to all of them. The scenes that hit it are the ones where more than 16
-  ranges overlap in one cluster: a string of lamps seen end on, a crowd carrying torches in the
-  far slices (the last slice spans 512 m to the horizon, and a tile is wide there), or more than
-  15 lights with long ranges around the camera on top of the sun, which every cluster already
-  lists. Lists of any length need an offset and a count per cluster instead of a fixed row.
+  corner falls in. The lighting pass, the forward pass and the strands each find their cluster
+  and walk only its run, on both shader variants; on the bindless path the grid's two buffers are
+  two slots of each pass's slot table. The grid is built and written only when the lights or the
+  projection changed.
+- **Where the grid's buffers sit.** The lighting layouts end with them. The forward pass has them
+  at bindings 17 and 18, before the material images: its vertex stage binds eight storage buffers
+  of the eight a stage may and its fragment stage three (the lights and the grid's two), and on
+  the bindless path its slot table holds bindings 0 to 18 of its 20. The strands have them at 5
+  and 6, six storage buffers in each stage.
+- **A crowded cluster lists all its lights.** Twenty lights overlapping in one cluster are twenty
+  entries of its run, walked once each. The runs are laid end to end in cluster order, nearest
+  slice first; a cluster whose run no longer fits in what is left of the list walks every light
+  in the frame instead, so no light is dropped, and `render.stats` counts those clusters as
+  `light_overflow`. shortcut: the clusters past a full list fall back whatever their own count;
+  hand out the room by count, or grow the list, when a scene shows it.
+- **The baseline.** `RendererConfig::light_grid` false gives every cluster the fallback: every
+  loop walks every light at every pixel. It draws the same image, which is what the grid is
+  tested against.
 - **Reporting.** `render.stats`: `lights`; `light_entries`, the (cluster, light) pairs the main
   view's pixels can walk (a marked cluster counts as every light); `light_entries_flat`, what
   walking every light in every cluster costs; `light_entries_tiles`, the same grid with one depth
   slice; `light_occupied`, clusters
-  holding a light; `light_grid_writes`, grids built this frame. `DebugView::LightComplexity` shows
-  how many lights each pixel's loop walks and how many of them reach it, read from the shader's
-  own loop: it is the measure the grid is judged by, where `light_entries` only says what was built.
-- **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows"). The
-  forward pass and the strands do not read the grid: they walk every light. A second directional
+  holding a light; `light_overflow`, clusters the list had no room for; `light_grid_writes`, grids
+  built this frame. `DebugView::LightComplexity` shows how many lights each pixel's loop walks and
+  how many of them reach it, read from the shader's own loop: the lighting pass's, or where a
+  see-through surface or a strand covers the pixel, the nearest one's own (an unlit see-through
+  surface walks none and shows what is behind it). It is the measure the grid is judged by, where
+  `light_entries` only says what was built.
+- **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows"). A second directional
   light is shaded but not shadowed. Strands take no shadow, the sun's included. A hidden light of
   any kind is not in the list, which needs the entity to have a `Transform`: visibility is
   inherited through the scene's poses.
